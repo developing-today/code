@@ -437,7 +437,7 @@ records = |m| {
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
     { key: "hand_counts", value: RocJson.Array(List.map(m.hands, |hand| RocJson.Number(U64.to_str(List.len(hand))))) },
     { key: "deck_commitment", value: RocJson.String(m.commitment) },
-    { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
+    { key: "auction_calls", value: RocJson.from_strings(m.auction_calls) },
     { key: "contract", value: RocJson.String(if m.highest_contract == 0 { "" } else { call_text(m.highest_contract) }) },
     { key: "doubled", value: RocJson.Number(U64.to_str(m.doubled)) },
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
@@ -485,8 +485,8 @@ snapshot = |m| {
         { key: "v", value: RocJson.String("BRIDGE2") },
         { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
         { key: "viewer", value: RocJson.String(m.viewer) },
-        { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
-        { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
+        { key: "auction_calls", value: RocJson.from_strings(m.auction_calls) },
+        { key: "play_calls", value: RocJson.from_strings(m.play_calls) },
     ]
     saved = if is_notice(m.viewer, m.last_msg) {
         List.append(fields, { key: "notice", value: RocJson.String(m.last_msg) })

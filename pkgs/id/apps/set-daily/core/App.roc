@@ -359,12 +359,12 @@ records : Model -> Str
 records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("set-daily") },
     { key: "puzzle", value: num(model.seed) },
-    { key: "cards", value: RocJson.Array(List.map(card_lines(model), |l| RocJson.String(l))) },
+    { key: "cards", value: RocJson.from_strings(card_lines(model)) },
     { key: "found", value: RocJson.Array(List.map(model.found, |t| RocJson.String(triple_text(t)))) },
     { key: "sets_total", value: num(set_count) },
     { key: "hints", value: num(model.hints) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -388,7 +388,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "seed", value: num(model.seed) },
     { key: "found", value: RocJson.Array(List.map(model.found, |t| RocJson.String(triple_text(t)))) },
     { key: "hints", value: num(model.hints) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")

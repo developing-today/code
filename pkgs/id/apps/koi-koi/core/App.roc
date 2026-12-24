@@ -641,7 +641,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "cards_held", value: RocJson.Array(List.map(seq(seats), |s| num(List.len(hand_of(model, s))))) },
     { key: "pile", value: num(List.len(model.pile)) },
     { key: "scores", value: RocJson.Array(List.map(model.scores, num)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -649,7 +649,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
         value: RocJson.Object([
             { key: "app_id", value: RocJson.String("koi-koi") },
             { key: "result_kind", value: RocJson.String("match") },
-            { key: "players", value: RocJson.Array(List.map(seat_names, |s| RocJson.String(s))) },
+            { key: "players", value: RocJson.from_strings(seat_names) },
             { key: "outcome", value: RocJson.String(outcome_text(model)) },
         ]),
     },
@@ -669,7 +669,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("KOIKOI-1") },
     { key: "seed", value: num(model.seed) },
     { key: "rounds", value: num(model.rounds_total) },
-    { key: "moves", value: RocJson.Array(List.map(model.moves, |m| RocJson.String(m))) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -695,7 +695,7 @@ restore = |raw| match RocJson.decode(raw) {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             total = RocJson.get_u64_or(obj, "rounds", 0)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
-            moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
+            moves = RocJson.get_strings_or(obj, "moves", [])
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or total < 1 or total > 12 or List.len(moves) > max_moves or !(seat_index(viewer) < seats or viewer == "spectator") {
                 init(0)
@@ -736,7 +736,7 @@ holds : List(U64), U64 -> Bool
 holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
@@ -759,9 +759,6 @@ digits = |bytes, start, count| {
         })
     }
 }
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 # --- Tests ---------------------------------------------------------------------
 

@@ -377,7 +377,7 @@ records = |m| RocJson.encode_or(RocJson.Object([
     { key: "score", value: RocJson.Number(m.score.to_str()) },
     { key: "lives", value: RocJson.Number(m.lives.to_str()) },
     { key: "phase", value: RocJson.String(m.phase) },
-    { key: "rows", value: RocJson.Array(List.map(rows_text(m), |row| RocJson.String(row))) },
+    { key: "rows", value: RocJson.from_strings(rows_text(m)) },
     { key: "digger", value: numbers([m.px, m.py, m.face]) },
     { key: "enemies", value: RocJson.Array(List.map(m.enemies, |e| numbers([e.id, e.x, e.y, e.inflate]))) },
     { key: "apples", value: RocJson.Array(List.map(m.apples, |a| numbers([a.id, a.x, a.y, a.state, a.wob, a.fell, a.crushed]))) },

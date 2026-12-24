@@ -2072,7 +2072,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "month", value: RocJson.Number(U64.to_str(model.month)) },
     { key: "agenda_from", value: RocJson.Number(U64.to_str(model.agenda_from)) },
     { key: "agenda_days", value: RocJson.Number(U64.to_str(model.agenda_days)) },
-    { key: "pending", value: RocJson.Array(List.map(model.pending, |line| RocJson.String(line))) },
+    { key: "pending", value: RocJson.from_strings(model.pending) },
     { key: "exported", value: RocJson.Bool(model.exported) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },

@@ -487,7 +487,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "winner", value: RocJson.String(model.winner) },
     { key: "counts", value: RocJson.Array(List.map(model.seats, |s| RocJson.Number(U64.to_str(s.count)))) },
     { key: "commits", value: RocJson.Array(List.map(model.seats, |s| RocJson.String(s.commit))) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     {
         key: "app_result",
@@ -515,7 +515,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     {
         key: "seats",
         value: RocJson.Array(List.map(model.seats, |s| RocJson.Object([

@@ -518,7 +518,7 @@ records = |model| {
             { key: "scores", value: RocJson.Array(List.map(model.scores, number)) },
             { key: "commit", value: RocJson.String(model.commit) },
             { key: "viewer", value: RocJson.String(model.viewer) },
-            { key: "journal", value: RocJson.Array(List.map(model.journal, |entry| RocJson.String(entry))) },
+            { key: "journal", value: RocJson.from_strings(model.journal) },
             {
                 key: "app_result",
                 value: RocJson.Object([

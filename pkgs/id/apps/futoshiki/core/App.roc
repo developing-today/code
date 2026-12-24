@@ -542,7 +542,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("futoshiki") },
     { key: "puzzle", value: num(model.puzzle + 1) },
     { key: "view", value: num(model.transform + 1) },
-    { key: "grid", value: RocJson.Array(List.map(grid_lines(model), |l| RocJson.String(l))) },
+    { key: "grid", value: RocJson.from_strings(grid_lines(model)) },
     { key: "cells", value: RocJson.String(cells_text(model.cells)) },
     { key: "givens", value: RocJson.String(cells_text(model.givens)) },
     { key: "pencils", value: RocJson.Array(List.map(model.pencils, num)) },
@@ -550,7 +550,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "moves", value: num(model.moves) },
     { key: "hints", value: num(model.hints) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -581,7 +581,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "pencils", value: RocJson.Array(List.map(model.pencils, num)) },
     { key: "moves", value: num(model.moves) },
     { key: "hints", value: num(model.hints) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -619,7 +619,7 @@ restore = |raw| match RocJson.decode(raw) {
                         pencils: pencils,
                         moves: RocJson.get_u64_or(obj, "moves", 0),
                         hints: RocJson.get_u64_or(obj, "hints", 0),
-                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                        journal: Panel.journal_read(obj, max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY futoshiki")),
                     }
@@ -636,7 +636,7 @@ at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
@@ -644,9 +644,6 @@ seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
