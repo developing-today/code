@@ -844,7 +844,7 @@ mod tests {
         for i in 0..MAX_RETAINED_PROVIDER_REQUESTS {
             let frame = json!({
                 "type": "provider_request",
-                "nonce": format!("n-{i}"),
+                "nonce": format!("{i:04x}"),
                 "provider": "client.file.read",
                 "args": {},
                 "deadline_ms": 5000
@@ -856,7 +856,7 @@ mod tests {
         }
         let overflow = json!({
             "type": "provider_request",
-            "nonce": "overflow",
+            "nonce": "ff00",
             "provider": "client.file.read",
             "args": {},
             "deadline_ms": 5000
