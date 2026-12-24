@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run hosted-session-join/routed-speech-format/host-class-ci-gate/nodeid-alpn-allowlist tests (#20629 #20421 #19978 #14720 lane-JI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_hosted_session_join_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_routed_speech_format_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_host_class_ci_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nodeid_alpn_allowlist.py' -v
+          python3 scripts/hosted_session_join_policy.py
+          python3 scripts/routed_speech_format_policy.py
+          python3 scripts/host_class_ci_gate.py
+          python3 scripts/nodeid_alpn_allowlist.py
       - name: Run pg-rewind/pg-host-qualification/k8s-recursive-readonly/k8s-crashloop tests (#26998 #26938 #26936 #26902 lane-JE)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_rewind_guard.py' -v
