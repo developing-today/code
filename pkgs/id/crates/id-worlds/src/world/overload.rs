@@ -165,7 +165,9 @@ impl OverloadController {
             target = OverloadLevel::RefusingNewWork;
         }
 
-        if target >= self.level || (hotness.samples >= OVERLOAD_RECOVERY_WINDOW_SAMPLES && !has_backlog) {
+        if target >= self.level
+            || (hotness.samples >= OVERLOAD_RECOVERY_WINDOW_SAMPLES && !has_backlog)
+        {
             // Entry follows sustained hotness immediately; recovery waits for a
             // full healthy window with no live outbound backlog.
             self.level = target;
@@ -373,7 +375,8 @@ mod proptest_invariants {
         ]
     }
 
-    fn step_strategy() -> impl Strategy<Value = (HotnessBand, HotnessSignal, usize, u64, u64, u64)> {
+    fn step_strategy() -> impl Strategy<Value = (HotnessBand, HotnessSignal, usize, u64, u64, u64)>
+    {
         (
             band_strategy(),
             signal_strategy(),

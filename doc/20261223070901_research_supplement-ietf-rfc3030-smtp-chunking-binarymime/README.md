@@ -28,11 +28,11 @@ Classic SMTP (`DATA` command) requires byte-stuffing leading dots (`CRLF.CRLF` t
 
 ## Comparison: Classic `DATA` vs. `CHUNKING` (`BDAT`) vs. `BINARYMIME`
 
-| Mechanism | EHLO Keyword(s) | Framing Delimiter | Binary Octets Allowed | Pipelining Friendly |
-| --- | --- | --- | --- | --- |
-| Classic SMTP `DATA` | None | `CRLF.CRLF` with dot-stuffing | No (7bit lines) | Partial (sync barrier after `DATA`) |
-| `CHUNKING` | `CHUNKING` | Explicit octet count (`BDAT <n> [LAST]`) | With `BINARYMIME` | Yes (`RFC 2920` pipelining) |
-| `BINARYMIME` | `CHUNKING` + `BINARYMIME` | `BDAT <n> [LAST]` + `BODY=BINARYMIME` | Yes (arbitrary binary MIME) | Yes |
+| Mechanism           | EHLO Keyword(s)           | Framing Delimiter                        | Binary Octets Allowed       | Pipelining Friendly                 |
+| ------------------- | ------------------------- | ---------------------------------------- | --------------------------- | ----------------------------------- |
+| Classic SMTP `DATA` | None                      | `CRLF.CRLF` with dot-stuffing            | No (7bit lines)             | Partial (sync barrier after `DATA`) |
+| `CHUNKING`          | `CHUNKING`                | Explicit octet count (`BDAT <n> [LAST]`) | With `BINARYMIME`           | Yes (`RFC 2920` pipelining)         |
+| `BINARYMIME`        | `CHUNKING` + `BINARYMIME` | `BDAT <n> [LAST]` + `BODY=BINARYMIME`    | Yes (arbitrary binary MIME) | Yes                                 |
 
 ## Operational Notes
 

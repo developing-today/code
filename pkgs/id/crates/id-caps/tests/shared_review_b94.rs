@@ -23,7 +23,14 @@ fn queue_refuses_non_agent_offer_and_missing_request_deny() {
         },
     };
     assert_eq!(
-        queue.offer(&surfaces, &registry, "owner", &SurfaceActor::owner("owner"), op, 100),
+        queue.offer(
+            &surfaces,
+            &registry,
+            "owner",
+            &SurfaceActor::owner("owner"),
+            op,
+            100
+        ),
         Err(OfferRefusal::NotAnAgent)
     );
     assert_eq!(queue.deny(99, "owner", 100), Err(DecideError::NotPending));

@@ -28,6 +28,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
@@ -432,7 +438,7 @@ jobs:
           python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v
       - name: Run recovery import pipeline tests (#17718)
         run: |
-          for t in test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
+          for t in test_exact_flags.py test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
             test -f "scripts/recovery/$t"
             python3 -I -m unittest discover -s scripts/recovery -p "$t" -v
           done

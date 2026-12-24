@@ -1,3 +1,11 @@
+## Three-mode terminal presentation harness over Plaza ABI v1 `Screen` frames (`ABI.md`).
+##
+## `Alternate` transports `Screen.render_json` across `plaza_view` / `plaza_layout`
+## (and `web_view` / `web_layout` under `../roc-web-wasm/ABI.md`), while `Primary`
+## (`paint_primary`, `paint_primary_full`) and `Text` (`text_lines`, `diff_lines`,
+## `render_diff_lines`) derive pure ANSI or plain-text frame transitions from the
+## same `Screen` value (`Screen.roc`). Exposed by `platform.roc`,
+## `platform-pure.roc`, and `package.roc`.
 import Screen
 
 ## The three-mode terminal harness for Roc world programs (#14861).

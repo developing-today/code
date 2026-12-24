@@ -12,8 +12,14 @@ use id_import_atproto::live::{
 fn parse_and_apply_jetstream_create_and_delete_events() {
     let did = "did:plc:liveb87";
     let record = Value::Map(vec![
-        ("$type".to_string(), Value::Text("app.bsky.feed.post".to_string())),
-        ("text".to_string(), Value::Text("hello jetstream".to_string())),
+        (
+            "$type".to_string(),
+            Value::Text("app.bsky.feed.post".to_string()),
+        ),
+        (
+            "text".to_string(),
+            Value::Text("hello jetstream".to_string()),
+        ),
     ]);
     let bytes = record.encode_canonical().unwrap();
     let cid = Cid::for_bytes(&bytes);
@@ -44,7 +50,12 @@ fn parse_and_apply_jetstream_create_and_delete_events() {
     assert_eq!(report.put, 1);
     assert_eq!(report.deleted, 0);
     assert!(!report.filtered);
-    assert!(store.get_record(did, "app.bsky.feed.post", "rec1").unwrap().is_some());
+    assert!(
+        store
+            .get_record(did, "app.bsky.feed.post", "rec1")
+            .unwrap()
+            .is_some()
+    );
 
     let delete_msg = serde_json::to_vec(&serde_json::json!({
         "did": did,
@@ -61,7 +72,12 @@ fn parse_and_apply_jetstream_create_and_delete_events() {
     let del_event = parse_jetstream_event(&delete_msg).unwrap();
     let del_report = follow.apply_event(&mut store, &del_event).unwrap();
     assert_eq!(del_report.deleted, 1);
-    assert!(store.get_record(did, "app.bsky.feed.post", "rec1").unwrap().is_none());
+    assert!(
+        store
+            .get_record(did, "app.bsky.feed.post", "rec1")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

@@ -3,8 +3,8 @@
 - **Track**: Track F (`F769-F771`)
 - **Batch**: `21513-b581` (`code-producer-seat`)
 - **Primary Sources**:
-  - Kubernetes Reference: *Declarative API Validation* (`https://kubernetes.io/docs/reference/using-api/declarative-validation/`)
-  - Kubernetes Enhancements Tracking Issue: *KEP-5073: Declarative Validation Of Kubernetes Native Types With `validation-gen`* (`https://github.com/kubernetes/enhancements/issues/5073`, SIG API Machinery)
+  - Kubernetes Reference: _Declarative API Validation_ (`https://kubernetes.io/docs/reference/using-api/declarative-validation/`)
+  - Kubernetes Enhancements Tracking Issue: _KEP-5073: Declarative Validation Of Kubernetes Native Types With `validation-gen`_ (`https://github.com/kubernetes/enhancements/issues/5073`, SIG API Machinery)
   - KEP Document: `https://www.kubernetes.dev/resources/keps/5073/`
 
 ## 1. Motivation and Code-Generation Model
@@ -12,6 +12,7 @@
 Historically, Kubernetes native API types relied on hand-written Go validation functions scattered across versioned and internal packages, making rules hard to audit, prone to subtle drift across types, and opaque to machine-readable tooling. KEP-5073 introduces **`validation-gen`**, a code generator that compiles declarative `+k8s:` struct-tag annotations on API types into generated Go validation code, aligning native Kubernetes types with the declarative validation model used by CRDs.
 
 Key capabilities added through the KEP-5073 rollout (Beta in 1.34, expanding across native types such as `ReplicationController` and `CertificateSigningRequest`):
+
 - Structured tags for field constraints, enums (`+k8s:enum`), union rules, immutability, cross-field references, list/map element rules (`+k8s:listType=set`, `+k8s:listType=map`, `+k8s:unique`), and default validation ratcheting.
 - Feature-gate-scoped conditional rules via `+k8s:ifEnabled`, `+k8s:ifDisabled`, and mode-discriminator rules via `+k8s:ifMode`.
 - Subresource-scoped package tags so subresource validation remains isolated from the root object or sibling subresources.

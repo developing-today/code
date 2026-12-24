@@ -10,12 +10,18 @@ fn refusal_codes_and_features_expose_canonical_names() {
 
     assert_eq!(Feature::JoinUnsupported.name(), "join_unsupported");
     assert_eq!(Feature::BooleanUnsupported.name(), "boolean_unsupported");
-    assert_eq!(Feature::TextPatternUnsupported.name(), "text_pattern_unsupported");
+    assert_eq!(
+        Feature::TextPatternUnsupported.name(),
+        "text_pattern_unsupported"
+    );
     assert_eq!(Feature::OffsetUnsupported.name(), "offset_unsupported");
     assert_eq!(Feature::CountUnsupported.name(), "count_unsupported");
     assert_eq!(Feature::RpcUnsupported.name(), "rpc_unsupported");
     assert_eq!(Feature::WriteUnsupported.name(), "write_unsupported");
-    assert_eq!(Feature::DiscoveryUnsupported.name(), "discovery_unsupported");
+    assert_eq!(
+        Feature::DiscoveryUnsupported.name(),
+        "discovery_unsupported"
+    );
     assert_eq!(Feature::FieldUnsupported.name(), "field_unsupported");
     assert_eq!(Feature::SqlUnsupported.name(), "sql_unsupported");
     assert_eq!(Feature::LimitExceeded.name(), "limit_exceeded");

@@ -13,10 +13,10 @@ The nightly `rustc` compiler flag `-Z trace-macros` instructs the compiler to em
 
 Rust provides two ways to enable macro expansion tracing on nightly toolchains:
 
-| Mechanism | Scope of Tracing | Invocation Form |
-| --- | --- | --- |
-| `-Z trace-macros` | Whole-crate (all declarative macro invocations compiled by `rustc`) | `cargo +nightly rustc --profile=check -- -Z trace-macros` |
-| `trace_macros!(true)` / `trace_macros!(false)` | Fine-grained lexical region inside source code | Requires `#![feature(trace_macros)]` and toggling `true`/`false` around specific invocations |
+| Mechanism                                      | Scope of Tracing                                                    | Invocation Form                                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `-Z trace-macros`                              | Whole-crate (all declarative macro invocations compiled by `rustc`) | `cargo +nightly rustc --profile=check -- -Z trace-macros`                                    |
+| `trace_macros!(true)` / `trace_macros!(false)` | Fine-grained lexical region inside source code                      | Requires `#![feature(trace_macros)]` and toggling `true`/`false` around specific invocations |
 
 When combined with `-Z unstable-options --pretty=expanded` (or `cargo expand`), developers can inspect both the intermediate recursive expansion trace and the final expanded source output.
 

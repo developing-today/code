@@ -295,7 +295,7 @@ export function movement(p, api = {}) {
           (q.y < 220 && (q.x < -WAREHOUSE_HALF_W + 20 || q.x > WAREHOUSE_W * 2147483647 || q.y < -WAREHOUSE_H * 2147483647 || (q.y > 195 && Math.abs(q.x) > 49))) ||
           (q.y >= 220 && (
             (q.x <= -60 && q.y <= 1852 && readState('arcade', false) && !(p.x > -72 && q.x > p.x)) ||
-            (q.x >= 1888 && q.y <= 1312 && readState('den', false) && !(p.x < 1900 && q.x < p.x))
+            (q.x >= 828 && q.y <= 1312 && readState('den', false) && !(p.x < 840 && q.x < p.x))
           )) ||
           (q.y >= 220 && (q.x < -1440 || q.x > 3052 || q.y > 5316))
         // Cancel only the blocked component so a held stick slides along

@@ -20,7 +20,9 @@ struct MemAccess {
 
 impl WorldAccess for MemAccess {
     fn is_current_member(&self, world: &str, requester: &EndpointId) -> bool {
-        self.members.iter().any(|(w, m)| w == world && m == requester)
+        self.members
+            .iter()
+            .any(|(w, m)| w == world && m == requester)
     }
 
     fn worlds_referencing(&self, hash: &Hash) -> Vec<String> {
@@ -40,8 +42,20 @@ fn default_policy_denies_observe_but_allows_member_fetch() {
     };
     let policy = BlobPolicy::default();
     assert!(!policy.observe_allowed("alpha"));
-    assert!(decide(&access, &policy, &peer(1), &blob(10), Request::Fetch));
-    assert!(!decide(&access, &policy, &peer(1), &blob(10), Request::Observe));
+    assert!(decide(
+        &access,
+        &policy,
+        &peer(1),
+        &blob(10),
+        Request::Fetch
+    ));
+    assert!(!decide(
+        &access,
+        &policy,
+        &peer(1),
+        &blob(10),
+        Request::Observe
+    ));
 }
 
 #[test]
@@ -54,8 +68,20 @@ fn multi_world_reference_grants_fetch_to_member_of_any_referencing_world() {
         ],
     };
     let policy = BlobPolicy::default();
-    assert!(decide(&access, &policy, &peer(2), &blob(20), Request::Fetch));
-    assert!(!decide(&access, &policy, &peer(3), &blob(20), Request::Fetch));
+    assert!(decide(
+        &access,
+        &policy,
+        &peer(2),
+        &blob(20),
+        Request::Fetch
+    ));
+    assert!(!decide(
+        &access,
+        &policy,
+        &peer(3),
+        &blob(20),
+        Request::Fetch
+    ));
 }
 
 #[test]
@@ -65,6 +91,18 @@ fn unreferenced_hash_is_refused_for_all_peers() {
         refs: vec![(blob(10), "alpha".to_owned())],
     };
     let policy = BlobPolicy::default().with_observe();
-    assert!(!decide(&access, &policy, &peer(1), &blob(99), Request::Fetch));
-    assert!(!decide(&access, &policy, &peer(1), &blob(99), Request::Observe));
+    assert!(!decide(
+        &access,
+        &policy,
+        &peer(1),
+        &blob(99),
+        Request::Fetch
+    ));
+    assert!(!decide(
+        &access,
+        &policy,
+        &peer(1),
+        &blob(99),
+        Request::Observe
+    ));
 }

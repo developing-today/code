@@ -25,7 +25,10 @@ fn new_with_ranges_keeps_hashes_and_ranges_in_order() {
     assert!(!ann.truncated);
     assert_eq!(ann.hashes, vec![hash_n(1), hash_n(2), hash_n(3)]);
     assert_eq!(ann.ranges.len(), 3);
-    assert_eq!(ann.ranges[1].1, HeldRanges::Ranges(vec![(0, 64), (128, 256)]));
+    assert_eq!(
+        ann.ranges[1].1,
+        HeldRanges::Ranges(vec![(0, 64), (128, 256)])
+    );
 }
 
 #[test]

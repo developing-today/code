@@ -45,7 +45,11 @@ fn arbitrate_picks_highest_valid_seq_and_marks_older_superseded() {
     .unwrap();
     assert_eq!(res.layer, Layer::Pkarr);
     assert_eq!(res.announcement, fresh);
-    assert!(res.considered.iter().any(|(l, o)| *l == Layer::Pkarr && *o == Outcome::Chosen));
+    assert!(
+        res.considered
+            .iter()
+            .any(|(l, o)| *l == Layer::Pkarr && *o == Outcome::Chosen)
+    );
     assert!(
         res.considered
             .iter()
@@ -60,7 +64,10 @@ fn arbitrate_errors_when_no_valid_offer_exists() {
         &world_id,
         vec![
             (Layer::Pkarr, Offer::Absent),
-            (Layer::Registry([1u8; 32]), Offer::Delisted("spam".to_owned())),
+            (
+                Layer::Registry([1u8; 32]),
+                Offer::Delisted("spam".to_owned()),
+            ),
         ],
         2_000,
     );

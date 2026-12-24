@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_cli::helpers::{
-    download_output_path, parse_duration_secs, parse_get_spec, parse_put_spec,
-};
+use id_cli::helpers::{download_output_path, parse_duration_secs, parse_get_spec, parse_put_spec};
 
 #[test]
 fn parse_put_and_get_specs_handle_optional_separators() {
@@ -12,10 +10,7 @@ fn parse_put_and_get_specs_handle_optional_separators() {
         ("local.txt", Some("remote.txt"))
     );
     assert_eq!(parse_get_spec("doc.md"), ("doc.md", None));
-    assert_eq!(
-        parse_get_spec("doc.md:out.md"),
-        ("doc.md", Some("out.md"))
-    );
+    assert_eq!(parse_get_spec("doc.md:out.md"), ("doc.md", Some("out.md")));
 }
 
 #[test]

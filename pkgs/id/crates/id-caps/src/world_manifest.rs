@@ -413,7 +413,9 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
         // no module installed and none desired there is no installed
         // program whose seed could change, so a seed difference alone
         // emits nothing there.
-        if current.seed.is_some_and(|current_seed| seed != current_seed)
+        if current
+            .seed
+            .is_some_and(|current_seed| seed != current_seed)
             && (desired.module_hash.is_some() || current.module_hash.is_some())
         {
             steps.push(ApplyStep::InstallModule {
@@ -1433,7 +1435,10 @@ native_memory_bytes = 16777216",
             ..WorldState::default()
         };
 
-        assert_eq!(plan(&manifest, &state), [] as [crate::world_manifest::ApplyStep; 0]);
+        assert_eq!(
+            plan(&manifest, &state),
+            [] as [crate::world_manifest::ApplyStep; 0]
+        );
         assert_eq!(diff(&manifest, &state), "no drift");
     }
 
@@ -1449,7 +1454,10 @@ native_memory_bytes = 16777216",
             ..WorldState::default()
         };
 
-        assert_eq!(plan(&manifest, &state), [] as [crate::world_manifest::ApplyStep; 0]);
+        assert_eq!(
+            plan(&manifest, &state),
+            [] as [crate::world_manifest::ApplyStep; 0]
+        );
         assert_eq!(diff(&manifest, &state), "no drift");
     }
 

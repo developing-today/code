@@ -16,12 +16,12 @@ Historically, restarting the `kubelet` (for example, during node upgrades or con
 
 ## Trade-Offs and Rollback Profile
 
-| Dimension | Legacy Kubelet Behavior | KEP-4781 Behavior |
-| --- | --- | --- |
-| Healthy running Pod during kubelet restart | Flips to `NotReady` until probes re-run, dropping Service traffic. | Inherits `Started`/`Ready` state; Service traffic continues uninterrupted. |
-| Pod that became unhealthy *during* kubelet restart | Immediately marked `NotReady` on restart. | Slightly delayed `NotReady` transition until the first post-restart probe fails. |
-| Pod that was `NotReady` *before* kubelet restart | Stays `NotReady`. | Explicitly kept `NotReady` until readiness probe succeeds. |
-| Deployment / rollback risk | -- | Stateless startup-only logic; rollback requires only a kubelet restart without restarting running workload Pods. |
+| Dimension                                          | Legacy Kubelet Behavior                                            | KEP-4781 Behavior                                                                                                |
+| -------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Healthy running Pod during kubelet restart         | Flips to `NotReady` until probes re-run, dropping Service traffic. | Inherits `Started`/`Ready` state; Service traffic continues uninterrupted.                                       |
+| Pod that became unhealthy _during_ kubelet restart | Immediately marked `NotReady` on restart.                          | Slightly delayed `NotReady` transition until the first post-restart probe fails.                                 |
+| Pod that was `NotReady` _before_ kubelet restart   | Stays `NotReady`.                                                  | Explicitly kept `NotReady` until readiness probe succeeds.                                                       |
+| Deployment / rollback risk                         | --                                                                 | Stateless startup-only logic; rollback requires only a kubelet restart without restarting running workload Pods. |
 
 ## Operational Takeaways
 

@@ -13,7 +13,9 @@ fn server_config_empty_toml_uses_defaults() {
 
 #[test]
 fn server_config_rejects_malformed_toml() {
-    let err = ServerConfig::parse("[[users]
-bad =");
+    let err = ServerConfig::parse(
+        "[[users]
+bad =",
+    );
     assert!(err.is_err());
 }

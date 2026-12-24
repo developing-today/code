@@ -822,8 +822,8 @@ written to disk.
 - `wrangler.jsonc` — `id-explorer` Worker + container + Durable Object wiring.
 - `wrangler.launchpad.jsonc` — `id-launchpad` Worker (`src/realms-release.ts`,
   `PublicLaunchpad` + `SuperWorld` Durable Objects, `GRAPH` D1, `GRAPH_BLOBS`
-  + `PACKAGES` R2; also deployed by `.github/workflows/id-explorer-deploy.yml`
-  and tracked in `pm-stack/platform/workers.json`).
+  - `PACKAGES` R2; also deployed by `.github/workflows/id-explorer-deploy.yml`
+    and tracked in `pm-stack/platform/workers.json`).
 - `deploy.mjs` / `deploy.sh` — the release verbs (strict command
   line, #3352 pattern from pkgs/cf-container-hello).
 

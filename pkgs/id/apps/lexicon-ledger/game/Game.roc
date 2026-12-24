@@ -1,4 +1,5 @@
 import ledger.Ledger
+import lib.RocText
 
 ## Chants of Sennaar-style multi-chapter conlang glyph-decoding adventure.
 ## Chapter 1 wraps id-lexicon-ledger (Ledger.roc, Garden & Observatory editions).
@@ -385,19 +386,6 @@ record_cmd = |m, cmd| {
     else { ..m, command_log: List.append(m.command_log, cmd) }
 }
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 parse_glyph_index : ChapterSpec, Str -> Try(U64, [Invalid])
 parse_glyph_index = |spec, raw_token| {
     tok = ascii_lower(Str.trim(raw_token))
@@ -406,7 +394,7 @@ parse_glyph_index = |spec, raw_token| {
     } else {
         tok
     }
-    match parse_canonical_u64(stripped) {
+    match RocText.canonical_u64(stripped) {
         Ok(idx) => if idx < List.len(spec.glyphs) { Ok(idx) } else { Err(Invalid) }
         Err(_) => find_glyph_code(spec.glyphs, tok, 0)
     }
@@ -423,7 +411,7 @@ find_glyph_code = |glyphs, tok, idx| {
 parse_meaning_index : ChapterSpec, Str -> Try(U8, [Invalid])
 parse_meaning_index = |spec, raw_token| {
     tok = ascii_lower(Str.trim(raw_token))
-    match parse_canonical_u64(tok) {
+    match RocText.canonical_u64(tok) {
         Ok(idx) => if idx < List.len(spec.meanings) { Ok(idx.to_u8_wrap()) } else { Err(Invalid) }
         Err(_) => find_meaning_idx(spec.meanings, tok, 0)
     }
@@ -531,7 +519,7 @@ update = |m, _pid, raw| {
         { ..fresh, notice: "Ledger reset (seed ${m.seed.to_str()}, ${edition_title(fresh.edition)} edition)." }
     } else if Str.starts_with(lower, "seed ") {
         arg = Str.trim(Str.drop_prefix(lower, "seed "))
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(new_seed) => {
                 fresh = init(new_seed)
                 { ..fresh, notice: "Switched to seed ${fresh.seed.to_str()} (${edition_title(fresh.edition)} edition)." }
@@ -1234,7 +1222,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["LL1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= max_seed or count > max_command_log {
                         init(0)

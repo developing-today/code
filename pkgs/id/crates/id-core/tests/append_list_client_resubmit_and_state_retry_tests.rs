@@ -75,7 +75,10 @@ fn resubmit_recovers_sequence_and_state_retries_transport_errors() {
     let req = single.request("r/a", b"payload".to_vec());
 
     // First attempt applies on server but loses reply.
-    assert_eq!(single.resubmit(&mut svc, &req), Err(ClientError::Transport("timeout")));
+    assert_eq!(
+        single.resubmit(&mut svc, &req),
+        Err(ClientError::Transport("timeout"))
+    );
     // Resubmitting the saved request recovers sequence 0 without duplicating.
     assert_eq!(single.resubmit(&mut svc, &req), Ok(Landed::Appended(0)));
     assert_eq!(svc.inner.read("r/a", None, None).unwrap().len(), 1);

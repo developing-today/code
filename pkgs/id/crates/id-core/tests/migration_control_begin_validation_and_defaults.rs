@@ -11,11 +11,27 @@ fn begin_rejects_invalid_inputs() {
     let us = Jurisdiction("us-east".to_owned());
 
     assert_eq!(
-        MigrationRecord::begin(MigrationId(String::new()), "acct", eu.clone(), us.clone(), "op", 100, 500),
+        MigrationRecord::begin(
+            MigrationId(String::new()),
+            "acct",
+            eu.clone(),
+            us.clone(),
+            "op",
+            100,
+            500
+        ),
         Err(MigrationError::EmptyMigrationId)
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId("m1".to_owned()), "", eu.clone(), us.clone(), "op", 100, 500),
+        MigrationRecord::begin(
+            MigrationId("m1".to_owned()),
+            "",
+            eu.clone(),
+            us.clone(),
+            "op",
+            100,
+            500
+        ),
         Err(MigrationError::EmptyAccount)
     );
     assert_eq!(
@@ -31,7 +47,15 @@ fn begin_rejects_invalid_inputs() {
         Err(MigrationError::EmptyJurisdiction)
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId("m1".to_owned()), "acct", eu.clone(), eu.clone(), "op", 100, 500),
+        MigrationRecord::begin(
+            MigrationId("m1".to_owned()),
+            "acct",
+            eu.clone(),
+            eu.clone(),
+            "op",
+            100,
+            500
+        ),
         Err(MigrationError::SameJurisdiction("eu-west".to_owned()))
     );
     assert_eq!(
