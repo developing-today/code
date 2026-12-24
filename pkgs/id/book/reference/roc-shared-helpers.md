@@ -53,6 +53,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Save, replay and report a seeded Midway game                     | `Tape.write`, `Tape.replay`, `Record.completion`                                                        | `kit: "../../../packages/id-midway-kit/package.roc"`     |
 | A Midway game's whole `stdio/main.roc`                           | `program = Inspect.stdio(Game.program)`, or `Inspect.stdio_resettable` for `state` and `reset`          | `midway: "../../../packages/id-midway-kit/package.roc"`  |
 | The same with saves: `snapshot`, `restore`, `view` and `quit`    | `Inspect.stdio_full(Game.program, app_id)`                                                              | `midway`                                                 |
+| A two-seat board game's `stdio/main.roc` line protocol           | `program = Inspect.stdio_turns(Game.program, app_id, summary, seat)`                                    | `midway`                                                 |
 | Save every command, or the history with a hash                   | `CommandLog.write`/`restore`, `HistorySave.write`/`restore`                                             | `midway`                                                 |
 | The level word, and the key-path cap                             | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                         | `midway`                                                 |
 
