@@ -63,6 +63,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/",
       "/try/super/",
       "/try/live/",
+      "/try/live/races/",
       "/try/sprites/",
       "/try/reach/",
       "/try/haven/",

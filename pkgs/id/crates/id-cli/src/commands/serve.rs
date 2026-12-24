@@ -137,7 +137,7 @@ use worlds::{
     resolve_compiler,
 };
 #[cfg(feature = "world-state")]
-pub use worlds::{WORLDS_DIR, world_dir};
+pub use worlds::WORLDS_DIR;
 use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
 
 /// Print a status line to stdout **without panicking** if stdout is gone.
