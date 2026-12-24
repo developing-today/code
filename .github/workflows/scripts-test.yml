@@ -208,6 +208,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run credits-refusal/quota-provenance/conductor-rotation/keyring-audit tests (#16913 #12200 #16840 #10724 lane-NI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_credits_refusal_retry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_reading_provenance_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_conductor_credential_rotation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keyring_unlock_audit_guard.py' -v
+          python3 scripts/credits_refusal_retry_guard.py
+          python3 scripts/quota_reading_provenance_guard.py
+          python3 scripts/conductor_credential_rotation_guard.py
+          python3 scripts/keyring_unlock_audit_guard.py
+          echo LANE-NI-VERIFY-PASS
       - name: Run dispatch-journal/telemetry-order/stamp-atomicity/model-inventory tests (#19567 #16904 #16096 #1241 lane-NL)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_dispatch_launch_journal_guard.py' -v
