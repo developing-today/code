@@ -71,14 +71,23 @@ fn constants_persistence_policy_and_refusal_codes_contract() {
         assert_eq!(policy.name(), expected_name);
         assert_eq!(PersistencePolicy::from_name(expected_name), Some(policy));
     }
-    for invalid in ["", "Ephemeral", "local_durable", " local-durable ", "forever"] {
+    for invalid in [
+        "",
+        "Ephemeral",
+        "local_durable",
+        " local-durable ",
+        "forever",
+    ] {
         assert_eq!(PersistencePolicy::from_name(invalid), None);
     }
 
     // Exhaustive machine-readable refusal code contract across all 13 variants.
     let cases = [
         (WorldFactsRefusal::BadSignature, "bad_signature"),
-        (WorldFactsRefusal::UnsupportedFormat(2), "unsupported_format"),
+        (
+            WorldFactsRefusal::UnsupportedFormat(2),
+            "unsupported_format",
+        ),
         (
             WorldFactsRefusal::UnsupportedHashAlgorithm("sha-512".to_owned()),
             "unsupported_hash_algorithm",
