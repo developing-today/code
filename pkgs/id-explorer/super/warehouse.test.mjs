@@ -464,11 +464,11 @@ test('WAVE5 immutable registry • pinned cabinet entries are unique, frozen, an
   assert.equal(CABINET_REGISTRY[0],'rally')
 })
 
-test('WAVE5 progressive spreading • inner r=0 stays pinned while outer rings spread wider with zero overlaps',t=>{
+test('WAVE5 progressive spreading • outer rings spread wider with zero overlaps',t=>{
   const inner=layoutForStation({x:0,y:1})
   const outer1=layoutForStation({x:4,y:5})
   const outer6=layoutForStation({x:24,y:25})
-  assert.deepEqual(layoutForStation({x:0,y:0}),layoutForStation({x:3,y:0}))
+  assert.notDeepEqual(layoutForStation({x:0,y:0}),layoutForStation({x:3,y:0}))
   const meanRadius=pts=>pts.reduce((s,[x,y])=>s+Math.hypot(x,y),0)/pts.length
   assert.ok(meanRadius(outer1)>meanRadius(inner),'r=1 spreads beyond r=0')
   assert.ok(meanRadius(outer6)>meanRadius(outer1),'r=6 spreads beyond r=1')
@@ -501,4 +501,60 @@ test('WAVE5 per-walk-in single-copy map & random cabinet selector',()=>{
   const pick=pickRandomCabinetStation(cat,()=>0.5)
   assert.equal(pick.game.id,'app-30')
   assert.deepEqual(pick.station,directory(30))
+})
+
+
+test('Warehouse geometry oracle • varied stable bays, wide aisles and accessible approaches from row zero to MAX',t=>{
+  const {floor}=station(t)
+  const layouts=new Set()
+  for(let i=0;i<1024;i++){
+    const x=i<32?i:i<64?MAX-i:Math.imul(i,19349663)&MAX
+    const y=i<32?0:i<64?MAX-4:Math.imul(i,73856093)&MAX
+    if(!address(x,y))continue
+    const p={x,y},layout=layoutForStation(p)
+    assert.deepEqual(layoutForStation(p),layout)
+    layouts.add(JSON.stringify(layout))
+    assert.equal(layout.length,24)
+    const furniture=floor.objects(x*W,-y*H).filter(o=>o.kind!=='cabinet')
+    for(const [slot,[dx,dy]] of layout.entries()){
+      assert.ok(Math.abs(dx)>=150&&Math.abs(dx)<=825)
+      assert.ok(Math.abs(dy)>=132&&Math.abs(dy)<=815)
+      if(!y)assert.ok(dy<0,'row zero must leave the hotel entrance clear')
+      if(slot%2===1)assert.ok(layout[slot-1][0]*dx<0,'neighbors in the catalog are on opposite aisles')
+      for(const [tx,ty] of layout.slice(0,slot)){
+        assert.ok(Math.hypot(dx-tx,dy-ty)>=(y?228:162),'cabinet spacing leaves room to play and pass')
+      }
+      for(const prop of furniture){
+        assert.ok(Math.abs(x*W+dx-prop.x)>prop.w/2+60||Math.abs(-y*H+dy-prop.y)>prop.h/2+60,
+          'clear of '+prop.kind)
+      }
+    }
+  }
+  assert.ok(layouts.size>=900,'independent stations must not reuse the same local geometry')
+})
+
+test('Warehouse discovery oracle • each advertised cabinet exists and districts exhaust the deck before repeating',()=>{
+  for(const n of [1,17,24,59,60,359,360,361,385,400,720,1024]){
+    const catalog=Array.from({length:n},(_,i)=>({id:'app-'+i,title:'Game '+i}))
+    const floor=warehouse({catalog,player:local,local:(k,d)=>d})
+    for(const origin of [local,{x:4,y:0},{x:8,y:12},{x:MAX-3,y:MAX-3}]){
+      const seen=new Set(),listing=walkInDirectory(origin,catalog)
+      assert.equal(listing.size,n)
+      for(let i=0;i<15;i++){
+        const x=origin.x+i%4,y=origin.y+Math.floor(i/4)
+        const ids=floor.objects(x*W,-y*H).filter(o=>o.game).map(o=>o.game.id)
+        assert.equal(new Set(ids).size,Math.min(n,24))
+        for(const id of ids)seen.add(id)
+      }
+      assert.equal(seen.size,Math.min(n,360))
+      for(const [id,p] of listing){
+        const stock=floor.objects(p.x*W,-p.y*H)
+        assert.ok(stock.some(o=>o.game?.id===id),'map sends players to a real copy')
+        if(origin!==local&&seen.has(id)){
+          assert.equal((p.x>>2)*4,origin.x)
+          assert.equal((p.y>>2)*4,origin.y)
+        }
+      }
+    }
+  }
 })
