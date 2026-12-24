@@ -41,7 +41,12 @@ fn base_frame(sender: [u8; 32], seq: u64, ts: u64) -> FrameV1 {
     }
 }
 
-fn make_chain(root_key: &SigningKey, delegate_key: &SigningKey, root_exp: u64, del_exp: u64) -> CapabilityChainV1 {
+fn make_chain(
+    root_key: &SigningKey,
+    delegate_key: &SigningKey,
+    root_exp: u64,
+    del_exp: u64,
+) -> CapabilityChainV1 {
     let mut chain = CapabilityChainV1 {
         root_issuer: root_key.verifying_key().to_bytes(),
         root_scope: vec!["sync.read".to_owned(), "sync.write".to_owned()],

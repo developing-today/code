@@ -239,11 +239,7 @@ pub(crate) async fn seitan_invite_handler(
     // Re-registering an existing token for a *different* world is a
     // conflict — refuse with 409 instead of returning 200 OK while
     // silently keeping the first world binding.
-    let mut inner = state
-        .seitan
-        .inner
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut inner = state.seitan.inner.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = inner.invites.get(&invite_id) {
         if existing.world != request.world {
             return error_response(StatusCode::CONFLICT, "invite_world_mismatch");

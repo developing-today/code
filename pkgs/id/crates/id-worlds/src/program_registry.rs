@@ -819,7 +819,12 @@ mod proptests {
     use super::*;
     use crate::program_bundle::{ProgramSpec, export};
 
-    fn make_bundle(payload: Vec<u8>, name: &str, version: u64, author: &SigningKey) -> ProgramBundle {
+    fn make_bundle(
+        payload: Vec<u8>,
+        name: &str,
+        version: u64,
+        author: &SigningKey,
+    ) -> ProgramBundle {
         export(
             payload,
             ProgramSpec {

@@ -1146,9 +1146,8 @@ mod proptests {
                 }
             ),
             (0u32..4).prop_map(|pointer_id| TouchInput::Cancel { pointer_id }),
-            (any::<u16>(), any::<u16>(), -1000i64..1000, -1000i64..1000).prop_map(
-                |(x, y, dx, dy)| TouchInput::Pan { x, y, dx, dy }
-            ),
+            (any::<u16>(), any::<u16>(), -1000i64..1000, -1000i64..1000)
+                .prop_map(|(x, y, dx, dy)| TouchInput::Pan { x, y, dx, dy }),
             Just(TouchInput::PinchStart),
             (any::<u16>(), any::<u16>()).prop_map(|(x, y)| TouchInput::StylusHover { x, y }),
             (any::<u16>(), any::<u16>()).prop_map(|(x, y)| TouchInput::SecondaryDown { x, y }),

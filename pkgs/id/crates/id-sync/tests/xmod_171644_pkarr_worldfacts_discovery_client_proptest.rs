@@ -8,8 +8,7 @@ use ed25519_dalek::SigningKey;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::announcement_pkarr::{
     DEFAULT_LIFETIME_SECONDS, MAX_DNS_PACKET_BYTES, PkarrItem, Publisher, announcement_records,
-    bep44_signable, dns_packet, dns_packet_len, max_signed_announcement_bytes, resolve,
-    z32_encode,
+    bep44_signable, dns_packet, dns_packet_len, max_signed_announcement_bytes, resolve, z32_encode,
 };
 use id_sync::discovery_client::{
     ClientDiscoveryConfig, direct_connections_allowed, pkarr_publishable, registry_listable,

@@ -839,11 +839,17 @@ mod tests {
         assert_eq!(DivergenceKind::MissingRemote.as_str(), "missing_remote");
         assert_eq!(DivergenceKind::MissingLocal.as_str(), "missing_local");
         assert_eq!(DivergenceKind::ContentMismatch.as_str(), "content_mismatch");
-        assert_eq!(DivergenceKind::DeletedByPolicy.as_str(), "deleted_by_policy");
+        assert_eq!(
+            DivergenceKind::DeletedByPolicy.as_str(),
+            "deleted_by_policy"
+        );
         assert_eq!(DivergenceKind::OutsideScope.as_str(), "outside_scope");
         assert_eq!(DivergenceKind::TenantBoundary.as_str(), "tenant_boundary");
         assert_eq!(DivergenceKind::NotAuthorized.as_str(), "not_authorized");
-        assert_eq!(DivergenceKind::ExpiredRetention.as_str(), "expired_retention");
+        assert_eq!(
+            DivergenceKind::ExpiredRetention.as_str(),
+            "expired_retention"
+        );
         assert_eq!(DivergenceKind::HeldAtCapacity.as_str(), "held_at_capacity");
         assert_eq!(DivergenceKind::LinkDenied.as_str(), "link_denied");
     }

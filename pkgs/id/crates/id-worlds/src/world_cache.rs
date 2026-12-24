@@ -446,7 +446,8 @@ impl WorldCache {
         if self.lru_bytes == 0 {
             return 0;
         }
-        let ratio = u128::from(self.total_bytes()).saturating_mul(1_000) / u128::from(self.lru_bytes);
+        let ratio =
+            u128::from(self.total_bytes()).saturating_mul(1_000) / u128::from(self.lru_bytes);
         u64::try_from(ratio.min(1_000)).unwrap_or(1_000)
     }
 
@@ -1778,7 +1779,13 @@ mod tests {
 
         let artifact = vec![0xAB_u8; 250];
         let outcome = cache
-            .store(&input, "author-1", CacheScope::Author, &artifact, "roc-test")
+            .store(
+                &input,
+                "author-1",
+                CacheScope::Author,
+                &artifact,
+                "roc-test",
+            )
             .unwrap();
         assert_eq!(outcome, StoreOutcome::Stored);
         assert!(!cache.is_empty());

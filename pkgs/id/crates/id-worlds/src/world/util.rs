@@ -177,9 +177,9 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        blob_decode, blob_encode, blob_id, constant_time_eq, hex_decode, hex_decode_32,
-        hex_encode, is_pre_fix_mint_display_name, legacy_sanitize_display_name,
-        pre_fix_sanitize_display_name, sanitize_chat, sanitize_display_name, token_digest,
+        blob_decode, blob_encode, blob_id, constant_time_eq, hex_decode, hex_decode_32, hex_encode,
+        is_pre_fix_mint_display_name, legacy_sanitize_display_name, pre_fix_sanitize_display_name,
+        sanitize_chat, sanitize_display_name, token_digest,
     };
 
     #[test]

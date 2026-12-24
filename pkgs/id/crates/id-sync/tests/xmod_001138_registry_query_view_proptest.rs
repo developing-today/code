@@ -7,7 +7,9 @@ use ed25519_dalek::SigningKey;
 use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject, Visibility};
 use id_sync::registry::{Registry, SignedRegistryList};
 use id_sync::registry_query::{Standing, fresh_search, list_freshness, staleness_bound};
-use id_sync::registry_view::{DetailError, RegistryFilter, detail, normalized_name, query, statements};
+use id_sync::registry_view::{
+    DetailError, RegistryFilter, detail, normalized_name, query, statements,
+};
 use proptest::prelude::*;
 
 fn make_signed_announcement(

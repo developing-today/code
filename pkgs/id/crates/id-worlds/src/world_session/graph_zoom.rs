@@ -437,11 +437,7 @@ mod proptest_invariants {
     }
 
     fn non_finite() -> impl Strategy<Value = f64> {
-        prop_oneof![
-            Just(f64::NAN),
-            Just(f64::INFINITY),
-            Just(f64::NEG_INFINITY),
-        ]
+        prop_oneof![Just(f64::NAN), Just(f64::INFINITY), Just(f64::NEG_INFINITY),]
     }
 
     proptest! {

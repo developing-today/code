@@ -2,13 +2,11 @@
 //! and `federation::slices::b02_key_revocation` (Refs #4406).
 
 use ed25519_dalek::{Signer, SigningKey};
-use id_sync::federation::slices::b01_key_lifecycle::{
-    KeyLineage, LifecycleError,
-};
+use id_sync::federation::slices::b01_key_lifecycle::{KeyLineage, LifecycleError};
 use id_sync::federation::slices::b02_key_revocation::{
-    AffectCause, Decision, DenyReason, HistoricalValidity, RecordStatus,
-    RevalidationEvidence, RevalidationMethod, RevocationError, RevocationReason,
-    RevocationRecord, RevocationRegistry, RevocationSubject,
+    AffectCause, Decision, DenyReason, HistoricalValidity, RecordStatus, RevalidationEvidence,
+    RevalidationMethod, RevocationError, RevocationReason, RevocationRecord, RevocationRegistry,
+    RevocationSubject,
 };
 use proptest::prelude::*;
 

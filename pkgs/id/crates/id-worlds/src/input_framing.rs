@@ -377,7 +377,10 @@ fn utf8_scalar(bytes: &[u8], start: usize) -> Result<Option<usize>, AssemblyErro
     if bytes.len() < end {
         return Ok(None);
     }
-    match bytes.get(start..end).and_then(|slice| std::str::from_utf8(slice).ok()) {
+    match bytes
+        .get(start..end)
+        .and_then(|slice| std::str::from_utf8(slice).ok())
+    {
         Some(_) => Ok(Some(width)),
         None => Err(AssemblyError::InvalidUtf8 {
             token: bytes.to_vec(),
