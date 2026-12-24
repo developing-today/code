@@ -193,8 +193,15 @@ impl FrameV1 {
     /// [`FrameError::Oversized`] when the encoding is over the cap, and
     /// [`FrameError::ReservedExtension`] for an extension of type 0.
     pub fn encode(&self) -> Result<Vec<u8>, FrameError> {
-        if self.extensions.iter().any(|(kind, _)| *kind == 0) {
-            return Err(FrameError::ReservedExtension);
+        let mut min_bytes = self.payload.len();
+        for (kind, value) in &self.extensions {
+            if *kind == 0 {
+                return Err(FrameError::ReservedExtension);
+            }
+            min_bytes = min_bytes.saturating_add(value.len());
+        }
+        if min_bytes > MAX_FRAME_BYTES {
+            return Err(FrameError::Oversized(min_bytes));
         }
         let bytes =
             postcard::to_allocvec(self).map_err(|err| FrameError::Malformed(err.to_string()))?;
@@ -417,13 +424,19 @@ pub mod carrier {
             }
             CarrierClass::Text => {
                 // Four text characters carry three bytes, so the cap on
-                // the decoded frame bounds the text before decoding.
+                // the decoded frame bounds the text before decoding; verify
+                // the exact decoded byte cap as well so 1..2 extra bytes from
+                // the ceiling rounding cannot slip through.
                 if unit.len() > MAX_FRAME_BYTES.div_ceil(3) * 4 {
                     return Err(FrameError::Oversized(unit.len()));
                 }
-                URL_SAFE_NO_PAD
+                let decoded = URL_SAFE_NO_PAD
                     .decode(unit)
-                    .map_err(|err| FrameError::Malformed(format!("text armor: {err}")))
+                    .map_err(|err| FrameError::Malformed(format!("text armor: {err}")))?;
+                if decoded.len() > MAX_FRAME_BYTES {
+                    return Err(FrameError::Oversized(decoded.len()));
+                }
+                Ok(decoded)
             }
             CarrierClass::IdBundle => {
                 if unit.len() > MAX_IDBUNDLE_BYTES {
@@ -466,7 +479,13 @@ pub mod carrier {
     }
 
     fn sender_text(sender: &[u8; 32]) -> String {
-        sender.iter().map(|byte| format!("{byte:02x}")).collect()
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = String::with_capacity(64);
+        for &byte in sender {
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+        out
     }
 
     fn bundle_error(action: &str, error: impl std::fmt::Display) -> FrameError {
@@ -543,5 +562,65 @@ mod idbundle_carrier_tests {
         let tampered = archive.to_bytes().unwrap();
 
         assert!(carrier::unwrap(class, &tampered).is_err());
+    }
+
+    #[test]
+    fn encode_rejects_oversized_payload_and_extensions_before_allocating() {
+        let oversized_payload = FrameV1 {
+            major: 1,
+            minor: 0,
+            kind: 2,
+            flags: 0,
+            sender: [1; 32],
+            recipient: None,
+            stream_id: 0,
+            sequence: 0,
+            timestamp_ms: 0,
+            extensions: Vec::new(),
+            payload: vec![0_u8; super::MAX_FRAME_BYTES + 1],
+        };
+        assert!(matches!(
+            oversized_payload.encode(),
+            Err(super::FrameError::Oversized(_))
+        ));
+
+        let oversized_ext = FrameV1 {
+            major: 1,
+            minor: 0,
+            kind: 2,
+            flags: 0,
+            sender: [1; 32],
+            recipient: None,
+            stream_id: 0,
+            sequence: 0,
+            timestamp_ms: 0,
+            extensions: vec![(1, vec![0_u8; super::MAX_FRAME_BYTES + 1])],
+            payload: Vec::new(),
+        };
+        assert!(matches!(
+            oversized_ext.encode(),
+            Err(super::FrameError::Oversized(_))
+        ));
+    }
+
+    #[test]
+    fn text_carrier_unwrap_enforces_exact_max_frame_bytes() {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+        let over_by_one = vec![0_u8; super::MAX_FRAME_BYTES + 1];
+        let encoded = URL_SAFE_NO_PAD.encode(&over_by_one).into_bytes();
+        assert_eq!(
+            carrier::unwrap(carrier::CarrierClass::Text, &encoded),
+            Err(super::FrameError::Oversized(super::MAX_FRAME_BYTES + 1))
+        );
+    }
+
+    #[test]
+    fn idbundle_author_is_canonical_lowercase_hex_sender() {
+        let frame = frame_bytes(b"hex-check".to_vec());
+        let archive_bytes = carrier::wrap(carrier::CarrierClass::IdBundle, &frame).unwrap();
+        let archive = IdBundleV1::from_bytes_verified(&archive_bytes).unwrap();
+        assert_eq!(archive.author, "07".repeat(32));
     }
 }

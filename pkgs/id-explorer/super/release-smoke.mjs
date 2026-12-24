@@ -98,6 +98,9 @@ async function join(mobile) {
     })
   })
   await context.route('**/*',route=>{
+    // Chromium may keep the service worker online after setOffline(true).
+    // Cut the entire context before switching the page and its socket.
+    if(probe.goingOffline)return route.abort('internetdisconnected')
     const request=route.request(), url=new URL(request.url())
     const readonly=request.method()==='GET'||request.method()==='HEAD'||
       (request.method()==='POST'&&url.pathname==='/try/store/save-session'&&request.postData()==='{"op":"status"}')
@@ -188,6 +191,9 @@ try{
   stage='verifying offline departure'
   second.goingOffline=true
   await second.context.setOffline(true)
+  second.context.on('response',response=>{
+    if(!response.fromServiceWorker())faults.add('Network response during offline probe')
+  })
   await checkSoon(()=>first.left.has(second.id)&&!first.peers.has(second.id),'Missing leave notification')
   requireCheck(await first.page.locator('#status').innerText().then(t=>t.includes('Online')),'Remaining visitor disconnected')
   // The initial offline reload and a warm one share the same fresh guest.

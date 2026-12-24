@@ -1,3 +1,4 @@
+import {accountSuffix} from "./club/identity.mjs";
 // A versioned private working copy. Only the host can access the backup
 // API. The public host separately saves the user's named checkpoints.
 import { validProgress } from "./saves.mjs";
@@ -134,6 +135,15 @@ export async function progressOwner(refresh=false) {
   } catch { return undefined; }
 }
 
+export function gameBackupEnabled() {
+  try { return privateSaves?.backupsEnabled()===true; } catch { return false; }
+}
+
+export async function signedInDevice(owner) {
+  if (!/^u-[a-f0-9]{64}$/.test(owner)) return false;
+  try { return await account()===owner; } catch { return false; }
+}
+
 export async function deviceOwner(owner) {
   try { return !!owner && !!await privateSaves?.isDeviceOwner(owner); }
   catch { return false; }
@@ -166,7 +176,8 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
       !row.copy && enabled() ? "Private backup on" :
       !row.copy ? owner && !row.enabled ? "Back up this app" : "On this device" :
       row.enabled && row.earlier ? "Earlier version · Saved on device" :
-      row.enabled && !row.unsent && row.base && remote?.head === row.base ? "Backed up" :
+      row.enabled && !row.unsent && row.base && remote?.head === row.base ?
+        (meta.id==="abyss-ledger" ? "Backed up to your private graph" : "Backed up") :
       row.enabled && row.unsent ? "Saved on device · Backup pending" :
       previousSession ? "Checkpoint from "+when(row.copy.time) : "Saved on device");
     if ($("note").textContent !== note) $("note").textContent = note;
@@ -449,7 +460,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     if (manualOpened && row.enabled) persist({enabled:false,preference:false});
     ready = true;
     $("description").textContent =
-      (owner ? "Private to "+(device ? "device" : "Launchpad")+" ID · "+owner.slice(-8)+". "
+      (owner ? "Private to "+(device ? "device" : "Launchpad")+" ID"+accountSuffix(owner)+". "
         : "Anyone using this browser profile can open device saves. ")+
       "Open checkpoint restores the last committed changes. "+
       (namespace==="unverified" ? "Account unavailable. These offline saves stay separate." : "");

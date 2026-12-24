@@ -1,3 +1,4 @@
+import {accountIdSetting,accountSuffix,showAccountIds} from "../player/club/identity.mjs";
 import {socialPanel} from "./social.mjs";
 import {avatarPicker,presetGallery} from "./portrait-editor.mjs";
 import {formatIdLink} from "./id-links.mjs";
@@ -24,13 +25,8 @@ export function setStreamerMode(on) {
   } catch {}
   return enabled;
 }
-export function maskId(id) {
-  if (typeof id!=="string" || !id) return "••••";
-  return "••••"+id.slice(-4);
-}
-export function maskName(_name,id="") {
-  return id ? "Streamer · "+maskId(id) : "Streamer";
-}
+export function maskId(){ return ""; }
+export function maskName(){ return "Player"; }
 export const MAX_NICKNAMES=12;
 export const KNOWN_APPS=Object.freeze(["forums","chat","pages","vault","player","super","graph","store"]);
 const APP_ID_RE=/^[a-z0-9][a-z0-9._-]{0,47}$/;
@@ -38,7 +34,9 @@ const APP_ID_RE=/^[a-z0-9][a-z0-9._-]{0,47}$/;
 export function resolveDisplayIdentity(profile,{appId=null,streamerMode=isStreamerMode()}={}){
   const id=typeof profile?.id==="string"?profile.id:"";
   if(streamerMode){
-    return {name:maskName(profile?.alias,id),id:maskId(id),masked:true,source:"streamer",showTrueName:false};
+    const name=profile?.pet?.trim() || profile?.defaultNickname?.trim() ||
+      (personID(id)?defaultAlias(trueColor(id)):"Player");
+    return {name,id:"",masked:true,source:"streamer",showTrueName:false};
   }
   const pet=typeof profile?.pet==="string"?profile.pet.trim():"";
   if(pet)return {name:pet,id,masked:false,source:"pet",showTrueName:false};
@@ -76,11 +74,13 @@ function signInLink(text){
 }
 const enabled=()=>document.body.hasAttribute("data-people") && !hasOverride(new URL(location.href).searchParams);
 const registry=new Map();
+const badgeOwners=new WeakMap();
+export const badgeOwner=node=>badgeOwners.get(node);
 let pending,epoch=0,refreshAt=0,policy,dialog,channel,inspector;
 const fresh=id=>({id,alias:"",hue:null});
 const hue=row=>pickedColor(row.id,row.hue,policy.strict);
 const paint=(node,value)=>node.style.backgroundColor=colorCSS(value,policy.palette);
-const reduced=id=>isStreamerMode()?maskId(id):shortID(id);
+const reduced=id=>showAccountIds()?shortID(id):"";
 async function command(body) {
   if(!enabled())throw Error("Profiles are available on Launchpad.");
   const res=await fetch("/try/community/profiles",{method:"POST",cache:"no-store",credentials:"same-origin",mode:"same-origin",redirect:"error",
@@ -106,9 +106,10 @@ function recolor(){
 function init(){
   if(policy)return;
   policy=colorPolicy();
-  window.addEventListener("storage",e=>{if(e.key===policyKey || e.key===STREAMER_MODE_KEY)recolor();});
+  window.addEventListener("storage",e=>{if(e.key===policyKey || e.key===STREAMER_MODE_KEY || e.key==="id.showAccountIds" || !e.key)recolor();});
   window.addEventListener("id-color-policy",recolor);
   window.addEventListener("id-streamer-mode",recolor);
+  window.addEventListener("id-account-ids",recolor);
   function suspend(){
     epoch++;
     for(const r of registry.values())if(r.current.pet)draw(r,{...r.current,pet:""});
@@ -132,8 +133,8 @@ function draw(record,row){
   record.current=row;
   const resolved=resolveDisplayIdentity(row,{appId:record.appId??null,streamerMode:isStreamerMode()});
   label.textContent=resolved.name;
-  if(hash)hash.textContent=resolved.masked?resolved.id:shortID(row.id);
-  if(node)node.title=resolved.masked?resolved.name:row.id;
+  if(hash)hash.textContent=reduced(row.id);
+  if(node)node.title=showAccountIds()?row.id:resolved.name;
   drawAvatar(dot,row.id,row.avatar,hue(row),policy.palette);
 }
 function apply(data){
@@ -184,11 +185,12 @@ export function refreshPeople(){
   if(registry.size)schedule();
 }
 export function personBadge(id,viewer,appId=null){
-  if(!personID(id)||!enabled())return el("bdi",personID(id)?reduced(id):id);
+  if(!personID(id)||!enabled())return el("bdi",personID(id)?defaultAlias(trueColor(id))+accountSuffix(id):id);
   init();
   const node=button("",()=>inspectPerson(id,viewer,null,false,appId),"id-person");
   const dot=el("i",null,"id-swatch"),label=el("bdi"),hash=el("small",reduced(id));
-  node.title=isStreamerMode()?maskName("",id):id;node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
+  node.title=showAccountIds()?id:"";node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
+  badgeOwners.set(node,id);
   node.append(dot,label,hash);
   const r={id,viewer,appId,label,dot,hash,node};
   draw(r,fresh(id));
@@ -213,12 +215,17 @@ function displaySettings(host,preview){
     catch {message.textContent="Device storage is unavailable.";check.checked=policy.strict;palette.value=policy.palette;}
     preview?.();
   };
+  const ids=accountIdSetting();
+  ids.firstChild.disabled=streamer.checked;
+  ids.addEventListener("change",()=>preview?.());
   streamer.onchange=()=>{
     setStreamerMode(streamer.checked);
+    ids.firstChild.disabled=streamer.checked;
+    ids.firstChild.checked=showAccountIds();
     message.textContent=streamer.checked?"Streamer mode enabled.":"Streamer mode disabled.";
     preview?.();
   };
-  section.append(legend,line,streamerLine,label,message);
+  section.append(legend,line,streamerLine,ids,label,message);
   host.append(section);
 }
 function colorLine(label,value) {
@@ -325,7 +332,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   function preview(){
     const resolved=resolveDisplayIdentity(row,{appId,streamerMode:isStreamerMode()});
     name.textContent=resolved.name;
-    hash.textContent=resolved.masked?resolved.id:shortID(id);
+    hash.textContent=reduced(id);
     drawAvatar(dot,id,row.avatar,hue(row),policy.palette);
     bio.textContent=row.about||"";
     bio.hidden=!row.about;
@@ -342,6 +349,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
         control.textContent="Link copied";
         setTimeout(()=>{control.textContent=label;},1500);
       }catch{
+        if(!showAccountIds()){control.textContent="Clipboard unavailable";return;}
         manual.value=value;manual.hidden=false;manual.focus();manual.select();
       }
     });
@@ -369,33 +377,34 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   const colors=el("div",null,"id-colors");
   function describe(){
     const masked=isStreamerMode();
-    const shownAlias=masked?maskName(row.alias,id):(row.alias||fallback+" (generated)");
-    const hexTail=masked?"••••"+id.slice(-4):id.slice(-6);
+    const shownAlias=masked?resolveDisplayIdentity(row).name:(row.alias||fallback+" (generated)");
+    const hexTail=showAccountIds()?id.slice(-6):"";
     colors.replaceChildren(el("p","Public name · "+shownAlias),
-      colorLine("True color · "+(masked?"hidden in Streamer mode":trueColor(id)),trueColor(id)%360));
+      colorLine("True color · "+(showAccountIds()?trueColor(id):"hidden"),trueColor(id)%360));
     if(row.hue!==null)colors.append(colorLine("Chosen hue · "+row.hue+"°",row.hue));
     const origin=el("details"), number=trueColor(id);
     origin.append(el("summary","How is true color calculated?"),
-      el("p",masked?"Exact ID digits are hidden while Streamer mode is on (ends in "+hexTail+").":
+      el("p",!showAccountIds()?"ID digits are hidden.":
         "The last six digits of this public ID are "+hexTail+" in hexadecimal. That gives "+number+" in decimal. Dividing by 360 leaves "+(number%360)+", the default hue in degrees."),
       el("p","A chosen hue or a display palette can change the shade you see. The ID and its true color stay the same."));
     colors.append(origin,el("small","Colors and names can repeat. Compare the full ID with a copy you trust to confirm who you are talking to."));
   }
   describe();
-  let revealFull=!isStreamerMode();
+  let revealFull=showAccountIds();
   const full=el("details"),fullCode=el("code",revealFull?id:maskId(id)),copy=button("Copy ID",async()=>{
     try {await navigator.clipboard.writeText(id);copy.textContent="Copied";}
     catch {copy.textContent="Select the ID above to copy";}
   });
   const revealBtn=button(revealFull?"Hide full ID":"Reveal full ID",()=>{
-    revealFull=!revealFull;
+    revealFull=showAccountIds()&&!revealFull;
     fullCode.textContent=revealFull?id:maskId(id);
     revealBtn.textContent=revealFull?"Hide full ID":"Reveal full ID";
   });
+  full.hidden=!showAccountIds();
   full.append(el("summary","Inspect full ID"),fullCode,revealBtn,copy);
   const editor=el("section",null,"id-edit"),feedback=el("p",null,"id-feedback");
   feedback.setAttribute("role","status");
-  let picker,about,chooseName;
+  let picker,about,chooseName,refreshPrivacy=()=>{};
   let draftNicknames=Array.isArray(row.nicknames)?[...row.nicknames]:[];
   let draftDefault=typeof row.defaultNickname==="string"?row.defaultNickname:"";
   let draftVisibility=row.showTrueNameByApp && typeof row.showTrueNameByApp==="object"?{...row.showTrueNameByApp}:{};
@@ -404,6 +413,13 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     const field=el("label",own?"Public alias":"Private nickname");
     const input=el("input");input.type="text";input.autocomplete="off";input.maxLength=20;
     input.value=own?row.alias:row.pet||"";input.placeholder=own?fallback:row.alias||fallback;
+    refreshPrivacy=()=>{
+      if(own)input.type=isStreamerMode()?"password":"text";
+      else input.placeholder=isStreamerMode()?fallback:row.alias||fallback;
+      manual.hidden=true;
+      manual.value="";
+    };
+    refreshPrivacy();
     field.append(input);
     editor.append(field,el("small",own?"Other people see this name. Clear it to use your generated name.":
       "Only you see this nickname. Leave it blank to follow changes to their public name."));
@@ -567,10 +583,11 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   recent.append(el("h3",scoped?"Recent activity across apps":"Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
   content.append(presetGallery(id,fallback,chooseName),editor,recent,colors,full);
   displaySettings(content,()=>{
-    revealFull=!isStreamerMode();
+    full.hidden=!showAccountIds();
+    revealFull=showAccountIds();
     fullCode.textContent=revealFull?id:maskId(id);
     revealBtn.textContent=revealFull?"Hide full ID":"Reveal full ID";
-    preview();describe();
+    refreshPrivacy();preview();describe();
     if(own)editor.querySelector("input[type=range]").oninput();
   });
 
@@ -614,7 +631,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
         const input=editor.querySelector("input");
         if(input && input.value===(row.pet||""))input.value=check.people[0].pet||"";
         Object.assign(row,fresh(id),{pet:"",avatar:"",about:""},check.people[0]);
-        preview();describe();
+        refreshPrivacy();preview();describe();
       }
       content.hidden=false;
       social?.refresh();
