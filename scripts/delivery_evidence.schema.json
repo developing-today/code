@@ -1,0 +1,411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developing-today.github.io/schemas/fleet.delivery-evidence.v1.json",
+  "title": "Fleet Delivery Evidence Index (fleet.delivery-evidence/v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "repo",
+    "manifest_schema",
+    "overall_verdict",
+    "summary",
+    "proofs",
+    "units",
+    "disagreements",
+    "index_sha256"
+  ],
+  "properties": {
+    "schema": {
+      "const": "fleet.delivery-evidence/v1"
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[^/\\s]+/[^/\\s]+$"
+    },
+    "manifest_schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "overall_verdict": {
+      "$ref": "#/$defs/verdict"
+    },
+    "summary": {
+      "$ref": "#/$defs/summary"
+    },
+    "proofs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/proof_result"
+      }
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/unit_record"
+      }
+    },
+    "disagreements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/disagreement"
+      }
+    },
+    "index_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "observation_meta": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "fail", "inconclusive"]
+    },
+    "proof_status": {
+      "type": "string",
+      "enum": ["pass", "fail", "inconclusive", "blocked-hands"]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "released",
+        "failed",
+        "carried-forward",
+        "blocked",
+        "skipped-no-change",
+        "refused",
+        "verify-failed",
+        "planned-only"
+      ]
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "sha40": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_proofs",
+        "pass",
+        "fail",
+        "inconclusive",
+        "blocked_hands",
+        "disagreements",
+        "total_assertions",
+        "assertions_pass",
+        "assertions_fail",
+        "assertions_inconclusive"
+      ],
+      "properties": {
+        "total_proofs": { "type": "integer", "minimum": 0 },
+        "pass": { "type": "integer", "minimum": 0 },
+        "fail": { "type": "integer", "minimum": 0 },
+        "inconclusive": { "type": "integer", "minimum": 0 },
+        "blocked_hands": { "type": "integer", "minimum": 0 },
+        "disagreements": { "type": "integer", "minimum": 0 },
+        "total_assertions": { "type": "integer", "minimum": 0 },
+        "assertions_pass": { "type": "integer", "minimum": 0 },
+        "assertions_fail": { "type": "integer", "minimum": 0 },
+        "assertions_inconclusive": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "disagreement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "claim", "observed", "detail"],
+      "properties": {
+        "proof": { "type": ["string", "null"] },
+        "unit": { "type": ["string", "null"] },
+        "field": { "type": "string", "minLength": 1 },
+        "claim": {},
+        "observed": {},
+        "detail": { "type": "string" }
+      }
+    },
+    "assertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "verdict", "oracle", "detail", "evidence_refs"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "oracle": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string" },
+        "evidence_refs": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "conclusion"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "check_run_id": { "type": ["integer", "null"] },
+        "job_id": { "type": ["integer", "null"] },
+        "run_id": { "type": ["integer", "null"] },
+        "attempt": { "type": ["integer", "null"] },
+        "conclusion": { "type": ["string", "null"] },
+        "runner_id": { "type": ["integer", "null"] },
+        "started_at": { "type": ["string", "null"] },
+        "completed_at": { "type": ["string", "null"] },
+        "url": { "type": ["string", "null"] }
+      }
+    },
+    "artifact_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "artifact_id": { "type": ["integer", "null"] },
+        "run_id": { "type": ["integer", "null"] },
+        "created_at": { "type": ["string", "null"] },
+        "size": { "type": ["integer", "null"], "minimum": 0 },
+        "expired": { "type": ["boolean", "null"] },
+        "api_digest": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+        "claimed_digest": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] }
+      }
+    },
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "env", "ref"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["github-release", "cf-worker", "tofu", "laptop", "fake", "none"]
+        },
+        "env": { "type": "string" },
+        "ref": { "type": ["string", "null"] }
+      }
+    },
+    "tag_attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parsed", "agrees"],
+      "properties": {
+        "parsed": { "type": "boolean" },
+        "agrees": { "type": "boolean" },
+        "app": { "type": ["string", "null"] },
+        "version": { "type": ["string", "null"] },
+        "commit": { "type": ["string", "null"] }
+      }
+    },
+    "tag_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "annotated", "peeled_commit"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "annotated": { "type": "boolean" },
+        "tag_object": { "type": ["string", "null"] },
+        "peeled_commit": { "type": ["string", "null"] },
+        "attestation": { "$ref": "#/$defs/tag_attestation" }
+      }
+    },
+    "release_asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "size": { "type": ["integer", "null"], "minimum": 0 },
+        "digest": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+        "state": { "type": ["string", "null"] }
+      }
+    },
+    "release_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tag"],
+      "properties": {
+        "id": { "type": ["integer", "null"] },
+        "tag": { "type": "string" },
+        "prerelease": { "type": ["boolean", "null"] },
+        "draft": { "type": ["boolean", "null"] },
+        "target_commitish": { "type": ["string", "null"] },
+        "published_at": { "type": ["string", "null"] },
+        "author": { "type": ["string", "null"] },
+        "assets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/release_asset" }
+        }
+      }
+    },
+    "fleet_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "digest", "mode"],
+      "properties": {
+        "version": { "type": ["string", "null"] },
+        "digest": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+        "mode": { "type": ["string", "null"] }
+      }
+    },
+    "live_verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "agrees"],
+      "properties": {
+        "method": { "type": "string" },
+        "url": { "type": ["string", "null"] },
+        "expected": { "type": ["string", "null"] },
+        "observed": { "type": ["string", "null"] },
+        "http_status": { "type": ["integer", "null"] },
+        "at": { "type": ["string", "null"] },
+        "probe": { "type": "string", "enum": ["workflow", "generator", "none"] },
+        "agrees": { "type": "boolean" }
+      }
+    },
+    "timings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["queue_s", "build_s", "test_s", "deploy_s"],
+      "properties": {
+        "batch_wait_s": { "type": ["number", "null"], "minimum": 0 },
+        "queue_s": { "type": ["number", "null"], "minimum": 0 },
+        "build_s": { "type": ["number", "null"], "minimum": 0 },
+        "test_s": { "type": ["number", "null"], "minimum": 0 },
+        "deploy_s": { "type": ["number", "null"], "minimum": 0 },
+        "verify_s": { "type": ["number", "null"], "minimum": 0 },
+        "other_s": { "type": ["number", "null"], "minimum": 0 },
+        "wall_s": { "type": ["number", "null"], "minimum": 0 },
+        "sla_15min_met": { "type": ["boolean", "null"] },
+        "t0_source": { "type": ["string", "null"] },
+        "unclassified_jobs": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "attempt_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_attempt", "reruns"],
+      "properties": {
+        "run_attempt": { "type": "integer", "minimum": 1 },
+        "reruns": {
+          "type": "array",
+          "items": { "type": "integer" }
+        }
+      }
+    },
+    "source_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "path"],
+      "properties": {
+        "kind": { "type": "string" },
+        "path": { "type": "string" },
+        "etag": { "type": ["string", "null"] },
+        "observed_at": { "type": ["string", "null"] }
+      }
+    },
+    "unit_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "proof",
+        "unit",
+        "sha",
+        "artifact_digest",
+        "checks",
+        "outcome",
+        "destination",
+        "live_verify",
+        "timings",
+        "disagreements"
+      ],
+      "properties": {
+        "schema": { "const": "fleet.delivery-evidence/v1" },
+        "proof": { "type": "string", "minLength": 1 },
+        "unit": { "type": "string", "minLength": 1 },
+        "sha": { "type": "string" },
+        "artifact_digest": { "oneOf": [{ "$ref": "#/$defs/digest" }, { "type": "null" }] },
+        "artifact": { "oneOf": [{ "$ref": "#/$defs/artifact_record" }, { "type": "null" }] },
+        "checks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/check" }
+        },
+        "outcome": { "$ref": "#/$defs/outcome" },
+        "destination": { "$ref": "#/$defs/destination" },
+        "tags": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/tag_record" }
+        },
+        "release": { "oneOf": [{ "$ref": "#/$defs/release_record" }, { "type": "null" }] },
+        "fleet": { "oneOf": [{ "$ref": "#/$defs/fleet_info" }, { "type": "null" }] },
+        "live_verify": { "oneOf": [{ "$ref": "#/$defs/live_verify" }, { "type": "null" }] },
+        "timings": { "$ref": "#/$defs/timings" },
+        "attempt": { "oneOf": [{ "$ref": "#/$defs/attempt_info" }, { "type": "null" }] },
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/source_ref" }
+        },
+        "disagreements": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/disagreement" }
+        }
+      }
+    },
+    "proof_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "scenario",
+        "verdict",
+        "status",
+        "assertions",
+        "disagreements",
+        "units",
+        "links",
+        "notes"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^(P[1-8]|X([1-9]|1[0-4]))$" },
+        "title": { "type": "string", "minLength": 1 },
+        "scenario": { "type": "string" },
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "status": { "$ref": "#/$defs/proof_status" },
+        "base_sha": { "type": ["string", "null"] },
+        "batch_sha": { "type": ["string", "null"] },
+        "assertions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/assertion" }
+        },
+        "disagreements": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/disagreement" }
+        },
+        "timings": { "oneOf": [{ "$ref": "#/$defs/timings" }, { "type": "null" }] },
+        "units": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/unit_record" }
+        },
+        "links": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

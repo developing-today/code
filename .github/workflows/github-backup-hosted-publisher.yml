@@ -30,7 +30,7 @@ jobs:
 
       - name: Create least-privilege backup App token
         id: mirror-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: "5562183"
           private-key: ${{ secrets.BACKUP_APP_PRIVATE_KEY }}
@@ -58,7 +58,7 @@ jobs:
         # the publish. When the token exists, the guard's loud-failure
         # doctrine (#18167) applies unchanged.
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: "5562183"
           private-key: ${{ secrets.BACKUP_APP_PRIVATE_KEY }}
@@ -97,11 +97,18 @@ jobs:
           python3 infra/github-backup/bin/plain_mirror_all.py --root "$HOSTED_BACKUP_ROOT"
 
       - name: Install rclone for R2 bundles
+        id: install-rclone
+        # Run this independent backup toolchain after a prior mirror failure,
+        # but not after cancellation or when setup never created its root.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
 
       - name: Upload verified R2 bundles
+        # This upload is independent of the plain-mirror publish, but depends
+        # on both the reconstructed source root and a successful rclone install.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' }}
         env:
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
           RCLONE_CONFIG_R2BAK_TYPE: s3

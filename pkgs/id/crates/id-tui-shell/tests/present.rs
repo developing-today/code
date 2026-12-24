@@ -14,7 +14,12 @@ use id_tui_shell::session::Session;
 use serde_json::{Value, json};
 
 fn recorded(name: &str) -> Vec<Value> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // Relocated test bundles can supply their own manifest directory.
+    // Do not silently fall back when an explicit directory was wrong.
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .or_else(|| option_env!("CARGO_MANIFEST_DIR").map(Into::into))
+        .expect("a runtime or build-time Cargo manifest directory");
+    let path = PathBuf::from(manifest_dir)
         .join("../../contract/sessions")
         .join(name);
     std::fs::read_to_string(path)
@@ -45,6 +50,7 @@ fn a_fresh_session_shows_placeholders_in_every_panel() {
             selector: lines(&[NO_RECORDS]),
             document: lines(&[NO_VIEW]),
             chat: lines(&[NO_MESSAGES]),
+            form_field_count: 0,
         }
     );
 }
@@ -244,4 +250,24 @@ fn a_diverged_reconnect_holds_no_document_until_the_fresh_snapshot() {
     let panels = present::project(&session);
     assert_eq!(panels.document, lines(&[DIVERGED]));
     assert_eq!(panels.chat, lines(&[NO_MESSAGES]));
+}
+
+#[test]
+fn terminal_panels_preserve_rtl_words_without_directional_formatting() {
+    let mut session = Session::new();
+    session.apply(&snapshot(0)).unwrap();
+    session
+        .apply(&event(
+            1,
+            1,
+            json!({"kind": "chat", "data": "\u{2067}أهلاً بكم\u{2069}"}),
+        ))
+        .unwrap();
+    session
+        .apply(&json!({"type": "view", "sequence": 1, "data": "Notes: \u{2067}مرحباً\u{2069}", "view_revision": 1}))
+        .unwrap();
+    let panels = present::project(&session);
+    assert_eq!(panels.chat, lines(&["[1] ann: أهلاً بكم"]));
+    assert_eq!(panels.document, lines(&["Notes: مرحباً"]));
+    assert_eq!(present::escape_free("Cafe\u{0301}"), "Cafe\u{0301}");
 }

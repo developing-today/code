@@ -37,7 +37,7 @@ import (
 
 // SupervisorProtocolVersion is the attach-handshake version. A mismatch
 // is refused with an explicit error; there is no silent fallback.
-const SupervisorProtocolVersion = 1
+const SupervisorProtocolVersion = 2
 
 // SupervisorOwnerEnv names the environment variable that arms the
 // supervisor owner watch: its value is the PID of the process a
@@ -83,6 +83,11 @@ const DefaultUnattachedBuffer = 1 << 20
 // DefaultAttachedWriteTimeout is the default bound on a single write to
 // the attached daemon (see AttachedWriteTimeout).
 const DefaultAttachedWriteTimeout = 5 * time.Second
+
+// DefaultAttachedStdinWriteTimeout bounds writes into a child that stops
+// reading. Expiry releases the attachment but requires an explicit restart
+// before reuse, because the child may already have consumed a partial frame.
+const DefaultAttachedStdinWriteTimeout = 5 * time.Second
 
 // AttachedWriteTimeout bounds every write to the attached daemon's
 // connection. A daemon that stops reading must not wedge the supervisor:
@@ -169,9 +174,12 @@ type supervisorReply struct {
 	Error        string `json:"error,omitempty"`
 	PID          int    `json:"pid,omitempty"`
 	DroppedBytes int64  `json:"droppedBytes,omitempty"`
-	ChildState   string `json:"childState,omitempty"` // "running" | "exited"
-	ExitErr      string `json:"exitErr,omitempty"`
-	StderrTail   string `json:"stderrTail,omitempty"`
+	// RequestIDBase is the highest client request delivered to this child.
+	// Child output remains raw/replayable, so a successor must continue above it.
+	RequestIDBase int64  `json:"requestIDBase,omitempty"`
+	ChildState    string `json:"childState,omitempty"` // "running" | "exited"
+	ExitErr       string `json:"exitErr,omitempty"`
+	StderrTail    string `json:"stderrTail,omitempty"`
 }
 
 // SupervisorSocketPath names the socket of a server's primary
@@ -393,17 +401,30 @@ type SupervisorOptions struct {
 
 // supervisor is the runtime state of RunSupervisor.
 type supervisor struct {
-	opts    SupervisorOptions
-	child   *exec.Cmd
-	stdin   *os.File
-	stdoutR *os.File
-	stderr  *ringBuffer
-	closeLn func()
+	opts       SupervisorOptions
+	child      *exec.Cmd
+	stdin      *os.File
+	stdoutR    *os.File
+	stderrR    *os.File
+	stderrDone chan struct{}
+	stderr     *ringBuffer
+	closeLn    func()
 
 	mu           sync.Mutex
 	attached     *connWriter
 	attachedEver bool
 	reported     bool
+	// A closed stdout connection may release attached before the stdin
+	// copier notices it. Never allow a new attachment or restart to race
+	// that copier's writes into the same child pipe.
+	stdinPumping bool
+	stdinDirty   bool
+	// lastRequestID is the highest complete numeric request ID delivered to
+	// or observed from this child. It seeds the next attachment's Client so
+	// replies from an earlier attachment cannot match a fresh request.
+	lastRequestID int64
+	stdoutPending []byte
+	stdoutDiscard bool
 	// generation increments on every supervisor-side child restart
 	// (#9963): the per-child watcher goroutines capture their
 	// generation and a stale generation's finishWhenDone returns
@@ -437,6 +458,12 @@ func (s *supervisor) closeListener() {
 // report (#16797). Package variable so in-package tests can verify grace-expiry
 // behaviour without waiting 10s.
 var exitReportGrace = 10 * time.Second
+
+// liveExitReportGrace is the shorter reconnect window after a daemon that was
+// already attached observes EOF. SupervisedTransport retries for two seconds;
+// keep a small scheduling margin without making every completed supervisor
+// linger for the first-attach grace.
+const liveExitReportGrace = 3 * time.Second
 
 // onFinishGraceStart, when non-nil, is invoked by finishWhenDone right after it
 // starts the report-grace timer for a child generation. Package variable so
@@ -545,10 +572,23 @@ func (s *supervisor) launchWatchers(gen int, pumpDone, waitDone chan struct{}) {
 	s.mu.Lock()
 	child := s.child
 	outR := s.stdoutR
+	errR := s.stderrR
+	errDone := s.stderrDone
 	s.mu.Unlock()
 	go s.pumpStdout(outR, pumpDone)
 	go func() {
 		err := child.Wait()
+		// cmd.Wait only reaps the child; stderr is drained by a separate
+		// goroutine. Do not publish the exit report until that goroutine has
+		// copied the child's final diagnostic into the tail. A descendant may
+		// have inherited stderr and keep the pipe open, so bound the wait and
+		// close our read end if it does not reach EOF in time.
+		select {
+		case <-errDone:
+		case <-time.After(defaults.StdioDrainGrace):
+			_ = errR.Close()
+			<-errDone
+		}
 		s.mu.Lock()
 		if gen == s.generation {
 			s.exitErr = err
@@ -644,10 +684,14 @@ func (s *supervisor) spawnChild() error {
 	s.stdin = stdinW
 	// The stdout pump reads outR; keep it on the supervisor.
 	s.stdoutR = outR
+	s.stderrR = errR
+	s.stderrDone = make(chan struct{})
+	errDone := s.stderrDone
 	s.mu.Unlock()
 	go func() {
+		defer close(errDone)
+		defer func() { _ = errR.Close() }()
 		_, _ = io.Copy(s.stderr, errR)
-		_ = errR.Close()
 	}()
 	return nil
 }
@@ -678,6 +722,7 @@ func (s *supervisor) pumpStdout(outR *os.File, pumpDone chan struct{}) {
 			// holding s.mu across it does not restore the #2390
 			// hazard.
 			s.mu.Lock()
+			s.trackChildRequestIDsLocked(data)
 			w := s.attached
 			if w == nil {
 				s.buf.Write(data)
@@ -738,6 +783,49 @@ func (s *supervisor) pumpStdout(outR *os.File, pumpDone chan struct{}) {
 	}
 }
 
+// trackChildRequestIDsLocked remembers numeric IDs from complete JSON-RPC
+// requests sent by the child. A server request can still be awaiting an
+// answer when its attachment disconnects; seeding the next client's IDs above
+// it prevents a late server-request response from colliding with a new client
+// call. Child output is still forwarded byte-for-byte; this only tracks IDs.
+// The caller holds s.mu.
+func (s *supervisor) trackChildRequestIDsLocked(data []byte) {
+	for len(data) > 0 {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			if s.stdoutDiscard {
+				return
+			}
+			if len(s.stdoutPending)+len(data) <= int(defaults.StdioMaxLine) {
+				s.stdoutPending = append(s.stdoutPending, data...)
+			} else {
+				s.stdoutPending = nil
+				s.stdoutDiscard = true
+			}
+			return
+		}
+		if s.stdoutDiscard {
+			s.stdoutDiscard = false
+			data = data[i+1:]
+			continue
+		}
+		line := append(s.stdoutPending, data[:i]...)
+		s.stdoutPending = nil
+		if len(line) <= int(defaults.StdioMaxLine) {
+			var request struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			var id int64
+			if json.Unmarshal(line, &request) == nil && request.Method != "" &&
+				json.Unmarshal(request.ID, &id) == nil && id > s.lastRequestID {
+				s.lastRequestID = id
+			}
+		}
+		data = data[i+1:]
+	}
+}
+
 // handleAttach runs the handshake for one connection. On success the
 // connection becomes the attached daemon (buffered output first, then
 // the live pump) and a stdin pump starts; detach is the connection
@@ -793,9 +881,18 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	if s.attached != nil {
+	if s.attached != nil || s.stdinPumping {
 		s.mu.Unlock()
 		_ = writeReply(conn, supervisorReply{Error: "already attached"})
+		_ = conn.Close()
+		return
+	}
+	// Once the child has exited, stdin can no longer be contaminated by a
+	// successor attachment. Allow a reporting attach to read the exit status
+	// and stderr even if the dying child's stdin pump observed a broken pipe.
+	if s.stdinDirty && !s.exited {
+		s.mu.Unlock()
+		_ = writeReply(conn, supervisorReply{Error: "child stdin stream contaminated; explicit supervisor restart required"})
 		_ = conn.Close()
 		return
 	}
@@ -804,10 +901,11 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		pid = s.child.Process.Pid
 	}
 	reply := supervisorReply{
-		Version:      SupervisorProtocolVersion,
-		PID:          pid,
-		DroppedBytes: s.buf.Dropped(),
-		ChildState:   "running",
+		Version:       SupervisorProtocolVersion,
+		PID:           pid,
+		DroppedBytes:  s.buf.Dropped(),
+		RequestIDBase: s.lastRequestID,
+		ChildState:    "running",
 	}
 	if s.exited {
 		reply.ChildState = "exited"
@@ -833,10 +931,14 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		s.reported = true
 	}
 	stdin := s.stdin
+	s.stdinPumping = reply.ChildState != "exited"
 	s.mu.Unlock()
 	werr := w.flushLocked(reply, buffered)
 	w.mu.Unlock()
 	if werr != nil {
+		s.mu.Lock()
+		s.stdinPumping = false // No stdin copier was started.
+		s.mu.Unlock()
 		s.detach(w)
 		return
 	}
@@ -851,29 +953,138 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		s.detach(w)
 		return
 	}
-	go func() {
-		_, _ = io.Copy(stdin, r)
-		// The daemon detached (clean close or death). The child's
-		// stdin stays open: EOF there is a lifecycle signal a
-		// supervised child must not see just because a daemon left.
-		s.detach(w)
-	}()
+	go s.pumpStdin(w, r, stdin, DefaultAttachedStdinWriteTimeout)
 }
+
+// deadlineStdinWriter prevents a child that stops reading from holding the
+// attachment slot forever, even after the daemon closes its socket. A wrapper
+// also prevents io.Copy's *os.File fast path from bypassing the deadline.
+// Do not close the pipe to cancel a write: EOF is a child lifecycle signal.
+type deadlineStdinWriter struct {
+	stdin   *os.File
+	timeout time.Duration
+}
+
+func (w deadlineStdinWriter) Write(p []byte) (int, error) {
+	if err := w.stdin.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+		return 0, err // Fail closed on a pipe without deadline support.
+	}
+	return w.stdin.Write(p)
+}
+
+// copyStdinFrames forwards only complete newline-delimited stdio frames. Its
+// pending bytes belong to this attachment alone: a clean EOF discards a final
+// incomplete frame, so the next attachment can never complete an old prefix.
+// The same line limit used by stdio receive bounds attachment-local memory.
+type requestIDTrackingWriter struct {
+	supervisor *supervisor
+	dst        io.Writer
+}
+
+func (w requestIDTrackingWriter) Write(frame []byte) (int, error) {
+	n, err := w.dst.Write(frame)
+	if err != nil || n != len(frame) {
+		return n, err
+	}
+	var request struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+	}
+	if json.Unmarshal(frame, &request) == nil && request.Method != "" {
+		var id int64
+		if json.Unmarshal(request.ID, &id) == nil && id > 0 {
+			w.supervisor.mu.Lock()
+			if id > w.supervisor.lastRequestID {
+				w.supervisor.lastRequestID = id
+			}
+			w.supervisor.mu.Unlock()
+		}
+	}
+	return n, nil
+}
+
+// stdinWriteError marks a failure while writing a complete frame to the child's
+// stdin pipe. Only a write failure can leave a partial prefix in the pipe and
+// contaminate it; read errors on a detaching daemon's socket (EOF, ECONNRESET,
+// net.ErrClosed when stdout detaches first) or rejected oversized frames occur
+// strictly in attachment-local memory before any byte reaches the child pipe.
+type stdinWriteError struct{ err error }
+
+func (e stdinWriteError) Error() string { return e.err.Error() }
+func (e stdinWriteError) Unwrap() error { return e.err }
+
+func copyStdinFrames(dst io.Writer, src io.Reader, maxLine int) error {
+	r := bufio.NewReader(src)
+	var pending []byte
+	for {
+		fragment, err := r.ReadSlice('\n')
+		if len(fragment) > maxLine-len(pending) {
+			return errors.New("supervisor stdin frame exceeds stdio line limit")
+		}
+		pending = append(pending, fragment...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil // Never forward an attachment's unterminated suffix.
+			}
+			return err
+		}
+		n, werr := dst.Write(pending)
+		if werr != nil {
+			return stdinWriteError{err: werr}
+		}
+		if n != len(pending) {
+			return stdinWriteError{err: io.ErrShortWrite}
+		}
+		pending = pending[:0]
+	}
+}
+
+func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeout time.Duration) {
+	dst := requestIDTrackingWriter{
+		supervisor: s,
+		dst:        deadlineStdinWriter{stdin: stdin, timeout: timeout},
+	}
+	err := copyStdinFrames(dst, r, int(defaults.StdioMaxLine))
+	_ = stdin.SetWriteDeadline(time.Time{})
+	var werr stdinWriteError
+	s.mu.Lock()
+	// On a child-pipe write failure an arbitrary prefix may already be in the
+	// child pipe. A new daemon must not append to it. Only restartChild clears
+	// this bit.
+	if errors.As(err, &werr) {
+		s.stdinDirty = true
+	}
+	s.stdinPumping = false
+	s.mu.Unlock()
+	s.detach(w)
+}
+
+// Complete stdin frames are attachment-local. Client IDs advance above every
+// complete numeric request ID observed in either direction, keeping replayed
+// responses from earlier attachments outside the successor's pending range.
 
 // handleTerminate answers a terminate handshake (#9963): it refuses
 // while a daemon is attached (that supervisor is in use, not an
-// orphan), otherwise it closes the listener (unlinking the socket)
-// synchronously before replying, then kills the child so RunSupervisor
-// waits for the child to be reaped and returns. It is
-// the reap mechanism of the adopt-or-reap scan: the scan only sends
-// it to supervisors no configured server maps to.
+// orphan), otherwise it kills and reaps the child synchronously, then
+// closes the listener (unlinking the socket) before replying so
+// callers observing a nil return from TerminateSupervisorSocket or
+// observing the socket disappear immediately see both the child reaped
+// (ESRCH) and the socket gone (#28173). It is the reap mechanism of
+// the adopt-or-reap scan: the scan only sends it to supervisors no
+// configured server maps to.
 func (s *supervisor) handleTerminate(conn net.Conn) {
 	s.mu.Lock()
-	attached := s.attached != nil
+	attached := s.attached != nil || s.stdinPumping
 	pid := 0
 	if s.child != nil && s.child.Process != nil {
 		pid = s.child.Process.Pid
 	}
+	child := s.child
+	exited := s.exited
+	waitDone := s.waitDone
 	if !attached {
 		s.closing = true
 	}
@@ -883,26 +1094,25 @@ func (s *supervisor) handleTerminate(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	// Kill and reap the child BEFORE unlinking the socket and replying:
+	// handleAttach runs synchronously on RunSupervisor's loop, so
+	// callers polling socket removal or awaiting TerminateSupervisorSocket
+	// (e.g. StopSupervisors and TestSameServerTwoScopesGetDistinctSupervisors)
+	// can never observe the socket gone while the child is still alive,
+	// and RunSupervisor will not return until writeReply finishes.
+	if !exited {
+		killChildProcess(child, syscall.SIGTERM, 2*time.Second, waitDone)
+	} else {
+		<-waitDone
+	}
 	// Close the listener (unlinking the socket) synchronously BEFORE
 	// replying so callers observing a nil return from
 	// TerminateSupervisorSocket immediately see the socket gone and can
 	// safely spawn a replacement without racing RunSupervisor's return.
-	// Closing a UnixListener does not close already-accepted conn, and
-	// RunSupervisor still blocks on <-s.waitDone until killChild reaps
-	// the child.
+	// Closing a UnixListener does not close already-accepted conn.
 	s.closeListener()
 	_ = writeReply(conn, supervisorReply{Version: SupervisorProtocolVersion, PID: pid})
 	_ = conn.Close()
-	go func() {
-		s.mu.Lock()
-		child := s.child
-		exited := s.exited
-		waitDone := s.waitDone
-		s.mu.Unlock()
-		if !exited {
-			killChildProcess(child, syscall.SIGTERM, 2*time.Second, waitDone)
-		}
-	}()
 }
 
 // killChildProcess signals the given child's process group and
@@ -935,12 +1145,13 @@ func (s *supervisor) restartChild() error {
 		s.mu.Unlock()
 		return errors.New("supervisor closing")
 	}
-	if s.attached != nil {
+	if s.attached != nil || s.stdinPumping {
 		s.mu.Unlock()
 		return errors.New("already attached")
 	}
 	oldChild := s.child
 	oldStdin := s.stdin
+	oldStderrR := s.stderrR
 	oldPumpDone := s.pumpDone
 	oldWaitDone := s.waitDone
 	wasExited := s.exited
@@ -984,7 +1195,16 @@ func (s *supervisor) restartChild() error {
 	if oldStdin != nil {
 		_ = oldStdin.Close()
 	}
+	if oldStderrR != nil {
+		_ = oldStderrR.Close()
+	}
 	s.buf.Drain()
+	s.mu.Lock()
+	s.stdinDirty = false // Only a new child supplies a fresh stdin stream.
+	s.lastRequestID = 0  // Request IDs are scoped to the new child process.
+	s.stdoutPending = nil
+	s.stdoutDiscard = false
+	s.mu.Unlock()
 
 	// Re-check s.closing before spawning so an owner exit observed while
 	// reaping the old child aborts the restart cleanly without leaking a
@@ -1085,20 +1305,16 @@ func (s *supervisor) watchOwner(pid int) {
 }
 
 // finishWhenDone ends the supervisor once the child has exited and
-// its remaining output has drained: an attached daemon gets EOF after
-// the drain, which is how a direct child's exit surfaces today. If no
-// daemon has ever attached — the common case being a child that died
-// before the daemon that spawned this supervisor for it could attach —
-// the supervisor waits a bounded grace for that first, reporting
-// attach; with nobody attached after that there is nobody to report
-// to, so it exits (no lingering supervisors for dead children). Once
-// the exit has been reported the supervisor keeps serving the same
-// report until the grace runs out rather than exiting on the first
-// detach: two spawners can race for one socket (a daemon's warm start
-// and a restart's fallback spawn, #16797), and the loser of that race
-// must collect the child's real failure from the report — if the
-// socket is already gone it can only dial a path that will never
-// exist and burn its whole spawn timeout reporting "did not attach".
+// its remaining output has drained. An attached daemon gets EOF, then
+// can reconnect for the child's exit report during the bounded grace.
+// If no daemon has ever attached — the common case being a child that
+// died before its spawning daemon could attach — the grace allows that
+// first reporting attach. Once the exit has been reported the
+// supervisor keeps serving the same report until the grace runs out
+// rather than exiting on the first detach: two spawners can race for
+// one socket (a daemon's warm start and a restart's fallback spawn,
+// #16797), and the loser must collect the child's real failure from
+// the report instead of dialing a path that will never exist.
 func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 	<-waitDone
 	<-pumpDone
@@ -1117,10 +1333,23 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		s.onGraceStart(gen)
 	}
 	graceExpired := false
+	var liveReconnectGrace *time.Timer
+	liveReconnectExpired := false
 	for {
 		s.mu.Lock()
 		if gen != s.generation {
 			s.mu.Unlock()
+			return
+		}
+		if liveReconnectExpired {
+			attached := s.attached
+			s.attached = nil
+			s.closing = true
+			s.mu.Unlock()
+			if attached != nil {
+				attached.closeAfterFlush()
+			}
+			s.closeListener()
 			return
 		}
 		attached := s.attached
@@ -1133,11 +1362,20 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 			// finish on the detach alone — the report stays
 			// servable for the rest of the grace (#16797, see the
 			// doc comment above).
-			select {
-			case <-s.stateChanged:
-				continue
-			case <-grace.C:
-				graceExpired = true
+			if liveReconnectGrace != nil {
+				select {
+				case <-s.stateChanged:
+					continue
+				case <-liveReconnectGrace.C:
+					liveReconnectExpired = true
+				}
+			} else {
+				select {
+				case <-s.stateChanged:
+					continue
+				case <-grace.C:
+					graceExpired = true
+				}
 			}
 			s.mu.Lock()
 			if gen != s.generation {
@@ -1156,7 +1394,12 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		}
 		if attached != nil && ever {
 			// The exit reaches the attached daemon as EOF after the
-			// drain.
+			// drain. Keep the listener up for the shorter live reconnect
+			// window so the daemon can collect the child's exit status
+			// and stderr tail after EOF.
+			if liveReconnectGrace == nil {
+				liveReconnectGrace = time.NewTimer(liveExitReportGrace)
+			}
 			attached.closeAfterFlush()
 			s.mu.Lock()
 			if gen != s.generation {
@@ -1167,7 +1410,15 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 				s.attached = nil
 			}
 			s.mu.Unlock()
-			break
+			continue
+		}
+		if liveReconnectGrace != nil {
+			select {
+			case <-s.stateChanged:
+			case <-liveReconnectGrace.C:
+				liveReconnectExpired = true
+			}
+			continue
 		}
 		if reported && !graceExpired {
 			// The exit has been reported and the reporter is gone,
@@ -1259,17 +1510,20 @@ type SupervisedTransport struct {
 	conn    net.Conn
 	stdout  *bufio.Reader
 	pending []byte
+	sock    string
+	opts    SupervisedOptions
 
 	writeMu sync.Mutex
 	readMu  sync.Mutex
 	closed  atomic.Bool
 
-	pid        int
-	dropped    int64
-	label      string
-	exited     bool
-	exitErr    string
-	stderrTail string
+	pid           int
+	dropped       int64
+	requestIDBase int64
+	label         string
+	exited        bool
+	exitErr       string
+	stderrTail    string
 }
 
 // NewSupervised attaches to the server's supervisor, spawning it
@@ -1516,14 +1770,17 @@ func attachSupervisorBounded(sock string, opts SupervisedOptions, action string,
 			reply.Version, SupervisorProtocolVersion)}
 	}
 	tr := &SupervisedTransport{
-		conn:       conn,
-		stdout:     r,
-		pid:        reply.PID,
-		dropped:    reply.DroppedBytes,
-		label:      strings.TrimSpace(opts.Command+" "+strings.Join(opts.Args, " ")) + " (supervised)",
-		exited:     reply.ChildState == "exited",
-		exitErr:    reply.ExitErr,
-		stderrTail: reply.StderrTail,
+		conn:          conn,
+		stdout:        r,
+		sock:          sock,
+		opts:          opts,
+		pid:           reply.PID,
+		dropped:       reply.DroppedBytes,
+		requestIDBase: reply.RequestIDBase,
+		label:         strings.TrimSpace(opts.Command+" "+strings.Join(opts.Args, " ")) + " (supervised)",
+		exited:        reply.ChildState == "exited",
+		exitErr:       reply.ExitErr,
+		stderrTail:    reply.StderrTail,
 	}
 	return tr, nil
 }
@@ -1630,6 +1887,9 @@ func (t *SupervisedTransport) Recv() ([]byte, error) {
 				return nil, fmt.Errorf("%s exited: %s (stderr: %s)", t.label, t.exitErr, t.stderrTail)
 			}
 			if errors.Is(err, io.EOF) {
+				if exitErr, stderrTail, ok := t.exitReport(); ok {
+					return nil, fmt.Errorf("%s exited: %s (stderr: %s)", t.label, exitErr, stderrTail)
+				}
 				return nil, fmt.Errorf("%s exited: supervised connection closed after child exit (stderr: %s)", t.label, t.stderrTail)
 			}
 			return nil, err
@@ -1642,6 +1902,26 @@ func (t *SupervisedTransport) Recv() ([]byte, error) {
 			continue
 		}
 		return line, nil
+	}
+}
+
+// exitReport reconnects after a live attachment is closed on child exit.
+// The supervisor keeps the final report available for its bounded grace;
+// a brief "already attached" refusal can occur while it clears the old
+// connection after EOF.
+func (t *SupervisedTransport) exitReport() (exitErr, stderrTail string, ok bool) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		report, err := attachSupervisor(t.sock, t.opts, "")
+		if err == nil {
+			exitErr, stderrTail, ok = report.exitErr, report.stderrTail, report.exited
+			_ = report.Close()
+			return exitErr, stderrTail, ok
+		}
+		if !IsSupervisorRefusal(err) || !strings.Contains(err.Error(), "already attached") || time.Now().After(deadline) {
+			return "", "", false
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -1673,6 +1953,10 @@ func (t *SupervisedTransport) Close() error {
 	}
 	return t.conn.Close()
 }
+
+// initialRequestID returns the highest client request ID already delivered to
+// this persistent child. Client uses it as the base for this attachment's IDs.
+func (t *SupervisedTransport) initialRequestID() int64 { return t.requestIDBase }
 
 // Info describes the supervised child.
 func (t *SupervisedTransport) Info() string { return t.label }

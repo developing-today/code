@@ -134,11 +134,18 @@ fn empty_singleton_and_all_refused_batches_behave_cleanly() {
     let env = carrier(&ev);
     let single = adm.admit_batch_shared(
         &shared,
-        &[BatchAdmissionItem::new(OperationId::new("op-ok").unwrap(), &env, &ctx)],
+        &[BatchAdmissionItem::new(
+            OperationId::new("op-ok").unwrap(),
+            &env,
+            &ctx,
+        )],
         0,
     );
     assert!(matches!(
         &single[0],
-        Ok(EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. })
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        })
     ));
 }

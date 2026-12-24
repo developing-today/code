@@ -1,0 +1,23 @@
+[app]
+id = "cribbage"
+name = "Cribbage"
+version = "0.1.0"
+description = "Two-seat Cribbage to 121: a hidden crib, pegging to 31, hand and crib counting, per-viewer hands, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal."
+primary_genre = "card"
+genres = ["card", "tabletop"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/cribbage"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/cribbage-web.wasm"
+purity = "pure"
+permissions = []

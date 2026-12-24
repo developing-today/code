@@ -55,7 +55,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -109,10 +115,16 @@ use id::admission::{Annotation, HookId, PrepareDecision, PrepareHook, PrepareInp
 
 struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ev" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ev"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("ev", "src", b"local".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("ev", "src", b"local".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -132,15 +144,25 @@ fn events_admission_preserves_prepare_annotations_on_commit_and_replay() {
     let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
-    match admission.admit(&mut store, op("ev-ann-1"), &env, &ctx("alice", TENANT_A), 0).unwrap() {
-        EventsAdmissionOutcome::Committed { annotations, .. } => assert_eq!(annotations[0].value(), b"local"),
+    match admission
+        .admit(&mut store, op("ev-ann-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap()
+    {
+        EventsAdmissionOutcome::Committed { annotations, .. } => {
+            assert_eq!(annotations[0].value(), b"local")
+        }
         other => panic!("expected Committed, got {other:?}"),
     }
-    match admission.admit(&mut store, op("ev-ann-1"), &env, &ctx("alice", TENANT_A), 0).unwrap() {
+    match admission
+        .admit(&mut store, op("ev-ann-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap()
+    {
         EventsAdmissionOutcome::AlreadyCommitted { .. } => {
             // The replay outcome itself carries no annotations; they persist
             // in the operation ledger's record of the original admission.
-            let entry = ledger.entry(&op("ev-ann-1")).expect("ledger entry for the replayed op");
+            let entry = ledger
+                .entry(&op("ev-ann-1"))
+                .expect("ledger entry for the replayed op");
             assert_eq!(entry.annotations[0].value(), b"local");
         }
         other => panic!("expected AlreadyCommitted, got {other:?}"),

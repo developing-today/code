@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/daemon"
+	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
 // ensureTestClient builds a client whose autostart "daemon" is a fake
@@ -207,5 +210,48 @@ func TestEnsureDaemonCancelVisibleOnlyAtDeadline(t *testing.T) {
 	err := c.EnsureDaemon(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestEnsureDaemonWaitsWhenSiblingDaemonWonRace(t *testing.T) {
+	// Regression for #26579: when concurrent CLI commands autostart at once,
+	// a losing child logs "a daemon is already listening on ..." and exits.
+	// EnsureDaemon must keep polling for the winning daemon rather than
+	// failing fast on the loser's exit log.
+	dir := testsupport.SocketDir(t)
+	sock := filepath.Join(dir, "daemon.sock")
+	bin := filepath.Join(dir, "loser.sh")
+	script := "#!/bin/sh\necho 'a daemon is already listening on " + sock + "' >&2\nexit 1\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	paths := daemon.Paths{State: dir, Cache: dir, Socket: sock}
+	c := NewClientAt(paths, "", "unix://"+sock)
+	for path, raw := range map[string]string{
+		"autostart.connectTimeout": "3s",
+		"autostart.pollInterval":   "30ms",
+		"autostart.bin":            bin,
+	} {
+		if err := c.set.SetRuntime(path, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Bring up the "winning" daemon's health listener slightly after the loser exits.
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})}
+	t.Cleanup(func() { _ = srv.Close() })
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		ln, err := net.Listen("unix", sock)
+		if err == nil {
+			_ = srv.Serve(ln)
+		}
+	}()
+
+	if err := c.EnsureDaemon(context.Background()); err != nil {
+		t.Fatalf("EnsureDaemon failed when sibling won startup race: %v", err)
 	}
 }

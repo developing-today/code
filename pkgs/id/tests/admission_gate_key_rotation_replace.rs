@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -44,7 +50,11 @@ fn re_registering_signer_key_invalidates_old_key_and_admits_new_key() {
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", old_k.verifying_key().to_bytes());
     dir.register("alice", new_k.verifying_key().to_bytes());
-    let gate = AdmissionGate::new(GatePolicy::admitting([DOMAIN.to_string()]), dir, ScopeBindingAuthorizer);
+    let gate = AdmissionGate::new(
+        GatePolicy::admitting([DOMAIN.to_string()]),
+        dir,
+        ScopeBindingAuthorizer,
+    );
 
     let old_env = signed_env(DOMAIN, "alice", &old_k, TENANT_A, b"old".to_vec());
     let new_env = signed_env(DOMAIN, "alice", &new_k, TENANT_A, b"new".to_vec());

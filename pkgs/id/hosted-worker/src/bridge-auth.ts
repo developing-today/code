@@ -26,14 +26,88 @@ import type { BridgeStore } from "./bridge-store.ts";
 
 export const NONCE_TTL_MS = 5 * 60 * 1000;
 export const RESUME_TOKEN_TTL_MS = 24 * 3600 * 1000;
+export const VERIFIED_PEER_TTL_MS = 24 * 3600 * 1000;
+export const MAX_META_SESSIONS_PER_PREFIX = 32;
 
 /** The leg a proof authorizes. `b02-snapshot` is the tenant root
  * key publishing B02 revocation policy (#19800): a distinct context,
  * so an ordinary Bridge batch proof can never be replayed as policy. */
 export type AuthContext = "push" | "pull" | "heads" | "ws" | "export" | "b02-snapshot";
 
+const TEXT_ENCODER = new TextEncoder();
+let cachedEmptyBodyHashHex: string | null = null;
+
+function emptyBodyHashHex(): string {
+  if (cachedEmptyBodyHashHex === null) {
+    cachedEmptyBodyHashHex = bodyHashHex(new Uint8Array(0));
+  }
+  return cachedEmptyBodyHashHex;
+}
+
+/** Byte-wise constant-time string equality over UTF-8 bytes. */
+function constantTimeStringEqual(a: string, b: string): boolean {
+  const ab = TEXT_ENCODER.encode(a);
+  const bb = TEXT_ENCODER.encode(b);
+  const len = Math.max(ab.length, bb.length);
+  let diff = ab.length ^ bb.length;
+  for (let i = 0; i < len; i++) {
+    diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function isValidFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 const verifiedPeers = new WeakSet<object>();
 const verifiedBatches = new WeakSet<object>();
+
+/** Isolate-scoped operational counters for Bridge authentication paths. */
+export interface BridgeAuthStats {
+  noncesIssued: number;
+  proofsVerified: number;
+  proofsRejected: number;
+  emptyBodyHashHits: number;
+  peersRestored: number;
+  peersExpired: number;
+  peersRejected: number;
+  resumeTokensIssued: number;
+  resumeTokensValid: number;
+  resumeTokensRejected: number;
+}
+
+const bridgeAuthMetrics: BridgeAuthStats = {
+  noncesIssued: 0,
+  proofsVerified: 0,
+  proofsRejected: 0,
+  emptyBodyHashHits: 0,
+  peersRestored: 0,
+  peersExpired: 0,
+  peersRejected: 0,
+  resumeTokensIssued: 0,
+  resumeTokensValid: 0,
+  resumeTokensRejected: 0,
+};
+
+/** Returns a snapshot of Bridge authentication telemetry counters. */
+export function bridgeAuthStats(): BridgeAuthStats {
+  return { ...bridgeAuthMetrics };
+}
+
+/** Resets Bridge authentication telemetry counters to zero. */
+export function resetBridgeAuthStats(): void {
+  bridgeAuthMetrics.noncesIssued = 0;
+  bridgeAuthMetrics.proofsVerified = 0;
+  bridgeAuthMetrics.proofsRejected = 0;
+  bridgeAuthMetrics.emptyBodyHashHits = 0;
+  bridgeAuthMetrics.peersRestored = 0;
+  bridgeAuthMetrics.peersExpired = 0;
+  bridgeAuthMetrics.peersRejected = 0;
+  bridgeAuthMetrics.resumeTokensIssued = 0;
+  bridgeAuthMetrics.resumeTokensValid = 0;
+  bridgeAuthMetrics.resumeTokensRejected = 0;
+}
 
 /** Runtime capability minted only after a Bridge proof succeeds. */
 export interface VerifiedBridgePeer {
@@ -72,9 +146,18 @@ export async function restoreVerifiedBridgePeer(
   bindingId: string,
   peerId: string,
   topic: AuthContext,
+  nowMs: number = Date.now(),
 ): Promise<VerifiedBridgePeer | null> {
-  const raw = store.metaGet(`bridge:verified-peer:${receiptId}`);
-  if (!raw) return null;
+  if (!isValidFiniteNumber(nowMs)) {
+    bridgeAuthMetrics.peersRejected++;
+    return null;
+  }
+  const metaKey = `bridge:verified-peer:${receiptId}`;
+  const raw = store.metaGet(metaKey);
+  if (!raw) {
+    bridgeAuthMetrics.peersRejected++;
+    return null;
+  }
   try {
     const persisted = JSON.parse(raw) as {
       bindingId: string;
@@ -82,15 +165,42 @@ export async function restoreVerifiedBridgePeer(
       topic: AuthContext;
       nonce: string;
       signatureHex: string;
+      expiresAt?: unknown;
     };
-    if (persisted.bindingId !== bindingId || persisted.peerId !== peerId || persisted.topic !== topic) return null;
+    if (
+      persisted.bindingId !== bindingId ||
+      persisted.peerId !== peerId ||
+      persisted.topic !== topic ||
+      typeof persisted.nonce !== "string" ||
+      typeof persisted.signatureHex !== "string"
+    ) {
+      bridgeAuthMetrics.peersRejected++;
+      return null;
+    }
+    if (!isValidFiniteNumber(persisted.expiresAt)) {
+      bridgeAuthMetrics.peersRejected++;
+      return null;
+    }
+    if (nowMs > persisted.expiresAt) {
+      store.metaDelete?.(metaKey);
+      bridgeAuthMetrics.peersExpired++;
+      return null;
+    }
     const key = hexToBytes(peerId);
     const signature = hexToBytes(persisted.signatureHex);
-    if (key.length !== 32 || signature.length !== 64) return null;
-    const transcript = authTranscript(bindingId, persisted.nonce, topic, bodyHashHex(new Uint8Array(0)));
-    if (!(await verifyEd25519(key, signature, transcript))) return null;
+    if (key.length !== 32 || signature.length !== 64) {
+      bridgeAuthMetrics.peersRejected++;
+      return null;
+    }
+    const transcript = authTranscript(bindingId, persisted.nonce, topic, emptyBodyHashHex());
+    if (!(await verifyEd25519(key, signature, transcript))) {
+      bridgeAuthMetrics.peersRejected++;
+      return null;
+    }
+    bridgeAuthMetrics.peersRestored++;
     return mintVerifiedBridgePeer(bindingId, peerId, topic, receiptId);
   } catch {
+    bridgeAuthMetrics.peersRejected++;
     return null;
   }
 }
@@ -131,7 +241,7 @@ export function authTranscript(
   context: AuthContext,
   bodyHashHex: string,
 ): Uint8Array {
-  return new TextEncoder().encode(`id.bridge-auth.v1\n${bindingId}\n${nonceHex}\n${context}\n${bodyHashHex}`);
+  return TEXT_ENCODER.encode(`id.bridge-auth.v1\n${bindingId}\n${nonceHex}\n${context}\n${bodyHashHex}`);
 }
 
 export function bodyHashHex(body: Uint8Array): string {
@@ -147,9 +257,13 @@ function randomHex(bytes: number): string {
 /** Mints a challenge nonce and records it in the store's meta. One
  * live nonce per binding: minting replaces the previous one. */
 export function issueNonce(store: BridgeStore, nowMs: number): { nonce: string; expiresAt: number } {
+  if (!isValidFiniteNumber(nowMs)) {
+    throw new RangeError("issueNonce requires a finite nowMs timestamp");
+  }
   const nonce = randomHex(32);
   const expiresAt = nowMs + NONCE_TTL_MS;
   store.metaSet("bridge:nonce", JSON.stringify({ nonce, expiresAt }));
+  bridgeAuthMetrics.noncesIssued++;
   return { nonce, expiresAt };
 }
 
@@ -171,26 +285,50 @@ export async function verifyProof(
 ): Promise<VerifiedBridgePeer | null> {
   const raw = store.metaGet("bridge:nonce");
   store.metaDelete("bridge:nonce");
-  if (!raw) return null;
+  if (!raw) {
+    bridgeAuthMetrics.proofsRejected++;
+    return null;
+  }
   let record: { nonce: string; expiresAt: number };
   try {
     record = JSON.parse(raw) as { nonce: string; expiresAt: number };
   } catch {
+    bridgeAuthMetrics.proofsRejected++;
     return null;
   }
-  if (record.nonce !== args.nonce || args.nowMs > record.expiresAt) return null;
+  if (
+    typeof record.nonce !== "string" ||
+    !isValidFiniteNumber(record.expiresAt) ||
+    !isValidFiniteNumber(args.nowMs) ||
+    !constantTimeStringEqual(record.nonce, args.nonce) ||
+    args.nowMs > record.expiresAt
+  ) {
+    bridgeAuthMetrics.proofsRejected++;
+    return null;
+  }
   let signature: Uint8Array;
   let key: Uint8Array;
   try {
     signature = hexToBytes(args.signatureHex);
     key = hexToBytes(args.irohHex);
   } catch {
+    bridgeAuthMetrics.proofsRejected++;
     return null;
   }
-  const transcript = authTranscript(args.bindingId, args.nonce, args.context, bodyHashHex(args.body));
-  if (!(await verifyEd25519(key, signature, transcript))) return null;
+  if (key.length !== 32 || signature.length !== 64) {
+    bridgeAuthMetrics.proofsRejected++;
+    return null;
+  }
+  const digestHex =
+    args.body.length === 0 ? (bridgeAuthMetrics.emptyBodyHashHits++, emptyBodyHashHex()) : bodyHashHex(args.body);
+  const transcript = authTranscript(args.bindingId, args.nonce, args.context, digestHex);
+  if (!(await verifyEd25519(key, signature, transcript))) {
+    bridgeAuthMetrics.proofsRejected++;
+    return null;
+  }
   const receiptId = args.persistPeer ? randomHex(32) : null;
   if (receiptId) {
+    store.pruneMetaByPrefix?.("bridge:verified-peer:", args.nowMs, MAX_META_SESSIONS_PER_PREFIX - 1);
     store.metaSet(
       `bridge:verified-peer:${receiptId}`,
       JSON.stringify({
@@ -199,9 +337,11 @@ export async function verifyProof(
         topic: args.context,
         nonce: args.nonce,
         signatureHex: args.signatureHex,
+        expiresAt: args.nowMs + VERIFIED_PEER_TTL_MS,
       }),
     );
   }
+  bridgeAuthMetrics.proofsVerified++;
   return mintVerifiedBridgePeer(args.bindingId, args.irohHex, args.context, receiptId);
 }
 
@@ -211,18 +351,46 @@ export async function verifyProof(
  * presents with it are evidence, never authority — the range
  * exchange re-derives the truth either way. */
 export function issueResumeToken(store: BridgeStore, bindingId: string, nowMs: number): string {
+  if (typeof bindingId !== "string" || bindingId.length === 0) {
+    throw new RangeError("issueResumeToken requires a non-empty bindingId");
+  }
+  if (!isValidFiniteNumber(nowMs)) {
+    throw new RangeError("issueResumeToken requires a finite nowMs timestamp");
+  }
+  store.pruneMetaByPrefix?.("bridge:resume:", nowMs, MAX_META_SESSIONS_PER_PREFIX - 1);
   const token = randomHex(32);
   store.metaSet(`bridge:resume:${token}`, JSON.stringify({ bindingId, expiresAt: nowMs + RESUME_TOKEN_TTL_MS }));
+  bridgeAuthMetrics.resumeTokensIssued++;
   return token;
 }
 
 export function checkResumeToken(store: BridgeStore, token: string, bindingId: string, nowMs: number): boolean {
-  const raw = store.metaGet(`bridge:resume:${token}`);
-  if (!raw) return false;
+  if (!isValidFiniteNumber(nowMs)) {
+    bridgeAuthMetrics.resumeTokensRejected++;
+    return false;
+  }
+  const metaKey = `bridge:resume:${token}`;
+  const raw = store.metaGet(metaKey);
+  if (!raw) {
+    bridgeAuthMetrics.resumeTokensRejected++;
+    return false;
+  }
   try {
-    const record = JSON.parse(raw) as { bindingId: string; expiresAt: number };
-    return record.bindingId === bindingId && nowMs <= record.expiresAt;
+    const record = JSON.parse(raw) as { bindingId?: unknown; expiresAt?: unknown };
+    if (!isValidFiniteNumber(record.expiresAt) || nowMs > record.expiresAt) {
+      store.metaDelete?.(metaKey);
+      bridgeAuthMetrics.resumeTokensRejected++;
+      return false;
+    }
+    const valid = typeof record.bindingId === "string" && record.bindingId === bindingId;
+    if (valid) {
+      bridgeAuthMetrics.resumeTokensValid++;
+    } else {
+      bridgeAuthMetrics.resumeTokensRejected++;
+    }
+    return valid;
   } catch {
+    bridgeAuthMetrics.resumeTokensRejected++;
     return false;
   }
 }

@@ -37,6 +37,21 @@ const SESSION_PER_PRINCIPAL: usize = SESSION_LIMIT / 16;
 const CODE_TTL_MS: u64 = 15 * 60 * 1000;
 const CODE_RESEND_MS: u64 = 60 * 1000;
 const CODE_ATTEMPTS: u32 = 5;
+
+/// Context carrying an accurate retry delay for a directory refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetryAfterMs {
+    /// The remaining cooldown, in milliseconds.
+    pub remaining: u64,
+}
+
+impl std::fmt::Display for RetryAfterMs {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "retry after {} milliseconds", self.remaining)
+    }
+}
+
+impl std::error::Error for RetryAfterMs {}
 /// Hard cap on pending email codes across every address (#5749). The map
 /// can never grow past this, so issuance cost — the expired-entry sweep
 /// plus the per-account count below — stays bounded no matter how many
@@ -268,12 +283,18 @@ impl DirectoryAuth {
         let kind = purpose.kind();
         let key = (address.to_owned(), kind);
         if let Some(pending) = self.codes.get(&key)
-            && pending.sent_at + CODE_RESEND_MS > now
+            && pending.sent_at.saturating_add(CODE_RESEND_MS) > now
         {
-            return Err(Refusal::RateLimited(
+            let retry_after_ms = pending
+                .sent_at
+                .saturating_add(CODE_RESEND_MS)
+                .saturating_sub(now);
+            return Err(anyhow::Error::new(Refusal::RateLimited(
                 "a code was sent a moment ago; wait a minute before asking again".to_owned(),
-            )
-            .into());
+            ))
+            .context(RetryAfterMs {
+                remaining: retry_after_ms,
+            }));
         }
         if !self.codes.contains_key(&key) {
             if self.codes.len() >= CODE_PENDING_LIMIT {
@@ -830,6 +851,10 @@ mod tests {
             error.downcast_ref::<Refusal>(),
             Some(Refusal::RateLimited(_))
         ));
+        assert_eq!(
+            error.downcast_ref::<RetryAfterMs>(),
+            Some(&RetryAfterMs { remaining: 59_999 })
+        );
     }
 
     #[test]

@@ -16,7 +16,10 @@ fn adapt_maps_satisfied_to_allow_and_non_ip_adverse_directly() {
     let sat = PredicateResult::Satisfied {
         mechanism: NetworkMechanism::SourceIp,
     };
-    assert_eq!(adapt(&sat, FailureBehaviour::Deny, true), FrameworkOutcome::Allow);
+    assert_eq!(
+        adapt(&sat, FailureBehaviour::Deny, true),
+        FrameworkOutcome::Allow
+    );
 
     let unsat = PredicateResult::Unsatisfied {
         reason: "outside".to_string(),

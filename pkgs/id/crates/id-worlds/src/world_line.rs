@@ -19,15 +19,24 @@ pub enum WorldLine {
     /// `/input <hex>`: an opaque participant input, hex-encoded.
     Input(String),
     /// `/records [prefix]`: read the world's structured records.
-    Records { prefix: Option<String> },
+    Records {
+        /// Optional record key prefix filter.
+        prefix: Option<String>,
+    },
     /// `/documents [prefix]`: list public documents.
-    Documents { prefix: Option<String> },
+    Documents {
+        /// Optional document name prefix filter.
+        prefix: Option<String>,
+    },
     /// `/document <name>`: read one public document.
     Document(String),
     /// `/stats`: the world's module, capability and profile state.
     Stats,
     /// `/logs [seconds]`: tail the world's events.
-    Logs { seconds: Option<u64> },
+    Logs {
+        /// Optional lookback window in seconds.
+        seconds: Option<u64>,
+    },
     /// `/caps`: the world's capability report.
     Caps,
     /// `/anchor <target> [type]`: anchor the current conversation to an
@@ -172,6 +181,11 @@ pub fn parse_line(line: &str) -> Option<WorldLine> {
     }
     if let Some(rest) = line.strip_prefix("/anchor ") {
         let rest = rest.trim();
+        if rest.is_empty() {
+            return Some(WorldLine::Message(
+                "usage: /anchor <target> [type] | /anchor confirm <n> | /anchor list".to_owned(),
+            ));
+        }
         if rest == "list" {
             return Some(WorldLine::AnchorList);
         }
@@ -361,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn glued_and_bare_verbs_do_not_parse_as_commands() {
+    fn test_glued_and_bare_verbs_do_not_parse_as_commands() {
         // #1507: every verb needs its boundary — exact, or the verb, a space,
         // and its argument. A glued argument is not the command.
         assert_eq!(
@@ -554,5 +568,166 @@ mod tests {
             parse_line("/logs soon"),
             Some(WorldLine::Message("usage: /logs [seconds]".into()))
         );
+    }
+
+    mod world_line_proptests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        const ALL_VERBS: [&str; 15] = [
+            "help",
+            "quit",
+            "stats",
+            "caps",
+            "queue",
+            "flush",
+            "records",
+            "documents",
+            "document",
+            "logs",
+            "anchors",
+            "anchor",
+            "talk",
+            "resolve",
+            "input",
+        ];
+
+        const RELATIONS: [&str; 4] = ["about", "anchored-to-part", "derived-from", "talk-for"];
+
+        proptest! {
+            #[test]
+            fn parse_line_never_panics_and_partitions_chat_vs_commands(s in ".*") {
+                let parsed = parse_line(&s);
+                if s.is_empty() {
+                    prop_assert_eq!(parsed, None);
+                } else if !s.starts_with('/') {
+                    prop_assert_eq!(parsed, Some(WorldLine::Chat(s)));
+                } else {
+                    prop_assert!(parsed.is_some());
+                    prop_assert!(!matches!(parsed, Some(WorldLine::Chat(_))));
+                }
+            }
+
+            #[test]
+            fn tab_is_never_a_verb_separator_for_any_verb(
+                verb_idx in 0usize..ALL_VERBS.len(),
+                arg in "[a-zA-Z0-9._/-]{0,24}",
+            ) {
+                let verb = ALL_VERBS[verb_idx];
+                let line = format!("/{verb}\t{arg}");
+                prop_assert_eq!(
+                    parse_line(&line),
+                    Some(WorldLine::Message("unknown command; type /help".to_owned()))
+                );
+            }
+
+            #[test]
+            fn whitespace_only_required_args_always_return_usage(
+                spaces in 1usize..=8,
+            ) {
+                let pad = " ".repeat(spaces);
+                for (verb, expected_prefix) in [
+                    ("/document", "usage: /document <name>"),
+                    ("/anchors", "usage: /anchors <target>"),
+                    ("/anchor", "usage: /anchor <target> [type]"),
+                    ("/talk", "usage: /talk <target>"),
+                    ("/resolve", "usage: /resolve <thread> [into <target>]"),
+                    ("/input", "usage: /input <hex>"),
+                ] {
+                    let line = format!("{verb}{pad}");
+                    match parse_line(&line) {
+                        Some(WorldLine::Message(msg)) => {
+                            prop_assert!(
+                                msg.starts_with(expected_prefix),
+                                "for {line:?}, got {msg:?}"
+                            );
+                        }
+                        other => prop_assert!(false, "for {line:?}, expected usage message, got {other:?}"),
+                    }
+                }
+            }
+
+            #[test]
+            fn logs_and_anchor_confirm_roundtrip_arbitrary_u64(
+                n in any::<u64>(),
+                pad in 1usize..=4,
+            ) {
+                let spaces = " ".repeat(pad);
+                prop_assert_eq!(
+                    parse_line(&format!("/logs{spaces}{n}")),
+                    Some(WorldLine::Logs { seconds: Some(n) })
+                );
+                prop_assert_eq!(
+                    parse_line(&format!("/anchor{spaces}confirm{spaces}{n}")),
+                    Some(WorldLine::AnchorConfirm { proposal: n })
+                );
+            }
+
+            #[test]
+            fn anchor_relation_extraction_and_friendly_target_preservation(
+                target in "[a-z][a-z0-9-]{1,12}( [a-z][a-z0-9-]{1,8}){0,2}"
+                    .prop_filter("must not start with confirm or be list", |s| {
+                        s != "list" && s != "confirm" && !s.starts_with("confirm ")
+                    }),
+                rel_idx in 0usize..RELATIONS.len(),
+            ) {
+                let rel = RELATIONS[rel_idx];
+                let with_rel = format!("/anchor {target} {rel}");
+                prop_assert_eq!(
+                    parse_line(&with_rel),
+                    Some(WorldLine::Anchor {
+                        target: target.clone(),
+                        relation: Some(rel.to_owned()),
+                    })
+                );
+
+                // Without a trailing relation word, the target is preserved verbatim.
+                let plain_target = format!("{target} note");
+                prop_assert_eq!(
+                    parse_line(&format!("/anchor {plain_target}")),
+                    Some(WorldLine::Anchor {
+                        target: plain_target,
+                        relation: None,
+                    })
+                );
+            }
+
+            #[test]
+            fn input_hex_accepts_only_nonempty_even_ascii_hex_and_lowercases(
+                hex in "[0-9a-fA-F]{1,32}",
+            ) {
+                let parsed = parse_line(&format!("/input {hex}"));
+                if hex.len() % 2 == 0 {
+                    prop_assert_eq!(parsed, Some(WorldLine::Input(hex.to_ascii_lowercase())));
+                } else {
+                    prop_assert_eq!(
+                        parsed,
+                        Some(WorldLine::Message("usage: /input <hex>".to_owned()))
+                    );
+                }
+            }
+
+            #[test]
+            fn resolve_with_into_requires_both_sides_nonempty(
+                thread in "[a-z0-9_-]{1,16}",
+                target in "[a-z0-9_/:.-]{1,20}",
+            ) {
+                prop_assert_eq!(
+                    parse_line(&format!("/resolve {thread} into {target}")),
+                    Some(WorldLine::Resolve {
+                        thread: thread.clone(),
+                        into: Some(target),
+                    })
+                );
+                prop_assert_eq!(
+                    parse_line(&format!("/resolve {thread}")),
+                    Some(WorldLine::Resolve {
+                        thread,
+                        into: None,
+                    })
+                );
+            }
+        }
     }
 }

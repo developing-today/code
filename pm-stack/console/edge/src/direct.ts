@@ -34,6 +34,7 @@ import type { Json } from "../../../../pkgs/fleet/hosted-worker/src/queue-valida
 import type { Config } from "../../src/config.ts";
 import type { EdgeConfig } from "../../src/edge-proto.ts";
 import { OpError } from "../../src/errors.ts";
+import { githubAppInstallationToken } from "./github-app-auth.ts";
 import { type Fetch, Ops, type Run, type RunResult } from "../../src/ops.ts";
 import { Plan } from "../../src/plan.ts";
 import { timed } from "../../src/timed.ts";
@@ -109,6 +110,9 @@ export const READ_FROM: Record<(typeof DIRECT_READ_SECTIONS)[number], Outward["t
 
 export interface DirectSecrets {
   githubToken?: string;
+  githubAppId?: string;
+  githubAppPrivateKey?: string;
+  githubAppInstallationId?: string;
   queueToken?: string;
   /** The PM stack's own bridge credential (#14373): minted on the
    * bridge for service:pm-stack, held here as a Worker secret (put
@@ -715,13 +719,15 @@ async function ghApi(
   argv: string[],
   stdin: string | undefined,
   token: string | undefined,
+  appAuth: { appId?: string; privateKey?: string; installationId?: string } | undefined,
   fetchImpl: Fetch,
   origin: string,
   seen?: (call: Outward) => void,
   memory?: GitHubMemory,
   now: () => number = Date.now,
 ): Promise<RunResult> {
-  if (!token) throw new OpError(502, "the edge has no GitHub token");
+  const appConfigured = Boolean(appAuth?.appId || appAuth?.privateKey || appAuth?.installationId);
+  if (!token && !appConfigured) throw new OpError(502, "the edge has no GitHub token");
   let method = "GET";
   let path = "";
   const fields: [string, string][] = [];
@@ -778,11 +784,21 @@ async function ghApi(
     // The answer and its body, within the time; and no timer left
     // running after (see `timed`).
     got = await timed(GITHUB_ASK_MS, async (signal) => {
+      const authToken = appConfigured
+        ? await githubAppInstallationToken(
+            appAuth?.appId ?? "",
+            appAuth?.privateKey ?? "",
+            appAuth?.installationId ?? "",
+            fetchImpl as unknown as typeof fetch,
+            now,
+          )
+        : token;
+      if (!authToken) throw new OpError(502, "the edge has no GitHub token");
       const res = await fetchImpl(url, {
         method,
         headers: {
           accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
+          authorization: `Bearer ${authToken}`,
           // The Workers runtime supplies no User-Agent of its own, and
           // GitHub requires one: without it every direct call is refused.
           "user-agent": "pm-console-edge",
@@ -1137,6 +1153,11 @@ export function edgeRun(config: Config, secrets: DirectSecrets, fetchImpl: Fetch
         rest.slice(1),
         opts?.stdin,
         secrets.githubToken,
+        {
+          appId: secrets.githubAppId,
+          privateKey: secrets.githubAppPrivateKey,
+          installationId: secrets.githubAppInstallationId,
+        },
         fetchImpl,
         origin,
         secrets.seen,

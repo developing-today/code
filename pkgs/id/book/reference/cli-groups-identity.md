@@ -1,8 +1,8 @@
 # Groups, documents, claims and keys
 
-Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/groups.rs`, `pkgs/id/crates/id-cli/src/cli/doc.rs`, `pkgs/id/crates/id-cli/src/cli/claim.rs`, `pkgs/id/crates/id-cli/src/cli/talk.rs`, `pkgs/id/crates/id-cli/src/cli/writer_sets.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/mod.rs — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/groups.rs`, `pkgs/id/crates/id-cli/src/cli/doc.rs`, `pkgs/id/crates/id-cli/src/cli/claim.rs`, `pkgs/id/crates/id-cli/src/cli/talk.rs`, `pkgs/id/crates/id-cli/src/cli/writer_sets.rs`, `pkgs/id/crates/id-cli/src/cli/hosted.rs`, `pkgs/id/crates/id-cli/src/cli/login.rs`, `pkgs/id/crates/id-cli/src/cli/setup.rs`, `pkgs/id/crates/id-cli/src/cli/petname.rs`, `pkgs/id/crates/id-cli/src/cli/moderation.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/mod.rs — provenance only; this chapter is complete without following it.
 
-This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; and the identity commands `id`, `key`, `keyset` and `peers`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
+This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; `hosted`; the identity commands `id`, `key`, `keyset`, `login`, `setup` and `peers`; and the local inspection commands `petname` and `moderation`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
 
 Two global flags place the stores (see [The id command line](cli.md) and [Configuration and environment](configuration.md)):
 
@@ -11,7 +11,7 @@ Two global flags place the stores (see [The id command line](cli.md) and [Config
 | `--groups-log`  | file path      | `groups.jsonl` in the data dir | The group log for `group`, `delegate` and `revoke`. A relative path is relative to the data dir.           |
 | `--event-store` | directory path | `events` in the data dir       | The event store for `doc`, `claim`, `talk` and `writer-sets`. A relative path is relative to the data dir. |
 
-`group`, `doc`, `claim`, `talk` and `writer-sets` each take a `--json` flag that is global to that parent command: it may appear before or after the subcommand. With `--json`, an action prints one JSON object; `group list`, `doc` lists, `claim list`/`search`, `talk list` and `writer-sets discover` print one JSON array. `delegate` and `revoke` are top-level commands with their own `--json` flag.
+`group`, `doc`, `claim`, `talk`, `writer-sets`, `hosted`, `login`, `petname` and `moderation` each take a `--json` flag that is global to that parent command: it may appear before or after the subcommand. With `--json`, an action prints one JSON object; `group list`, `doc` lists, `claim list`/`search`, `talk list`/`threads`, `writer-sets discover` and `petname list` print one JSON array. `delegate` and `revoke` are top-level commands with their own `--json` flag.
 
 Exit behaviour, all commands in this chapter unless a command states otherwise: success exits `0`; a handler error prints `Error: <message>` to stderr and exits `1`; a clap parse error prints the error and usage to stderr and exits `2`. Accounts and groups are 64 hex characters throughout. The toy group used in the examples is the invented ID `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`; the toy accounts are `fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210` and `1111111111111111111111111111111111111111111111111111111111111111`.
 
@@ -73,6 +73,10 @@ Failures: an unknown group fails the command, exit `1`.
 ### `group list`
 
 Lists the groups in the log, one line each, or one JSON array with `--json`.
+
+The local [`/groups` page](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/groups.rs) reports member-count tiers at 96, 128 and 1,000. These are advisory thresholds, not a device inventory or an admission cap. For example, a group at 128 current members enters the 128 tier; that alone does not block admitting another member. A group’s separately configured `--max` policy can still impose a limit.
+
+The [local warning evaluator](https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-groups/src/groups/warnings.rs) tracks re-adds separately. It warns at four re-adds in a rolling 24-hour window and re-arms at two or fewer. This is not a re-add count in the `/groups` page or a shared cross-node limit.
 
 ```
 id group list
@@ -197,7 +201,7 @@ Failures: this command has no success path. A malformed ticket fails earlier, wi
 Grants a delegate a scope in a group, with the group's delegation mode. It prints the grant's event ID; that ID is the `<GRANT>` argument of `revoke`.
 
 ```
-id delegate <GROUP> <GRANTEE> [--scope <ROLE>] [--redelegate] [--mode <MODE>] [--json]
+id delegate <GROUP> <GRANTEE> [--scope <ROLE>] [--redelegate] [--expires-at <EXPIRES_AT>] [--mode <MODE>] [--json]
 ```
 
 | Flag           | Argument                           | Default             | Meaning                                                                                                                                             |
@@ -206,6 +210,7 @@ id delegate <GROUP> <GRANTEE> [--scope <ROLE>] [--redelegate] [--mode <MODE>] [-
 | `<GRANTEE>`    | account (64 hex)                   | required positional | The account that is granted the scope.                                                                                                              |
 | `--scope`      | `pull\|read\|write\|manage\|admin` | `read`              | The scope to grant.                                                                                                                                 |
 | `--redelegate` | switch                             | off                 | Let the grantee pass the scope on to others. Only a redelegatable grant extends a chain.                                                            |
+| `--expires-at` | integer (Unix seconds)             | — (none)            | Optional signed expiry bound: the grant carries no authority at or past this time (design §7.4, D1).                                                |
 | `--mode`       | `keep_prior\|cascade\|transfer`    | — (none)            | The group's delegation mode, set first if it differs. The spellings use underscores. `cascade` is the delegation default in the group policy layer. |
 | `--json`       | switch                             | off                 | Print JSON instead of a line.                                                                                                                       |
 
@@ -217,7 +222,7 @@ $ id delegate 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
     --scope write --redelegate
 ```
 
-Failures: a grant the author is not authorised to make is refused, exit `1`. An unknown `--scope` or `--mode` value is a clap error, exit `2`. Note the mode spellings: `--mode keep-prior` (with a hyphen) is the spelling of `group remove --mode`; `delegate --mode` takes `keep_prior` (with an underscore). The hyphen form here is a clap error, exit `2`.
+Failures: a grant the author is not authorised to make is refused, exit `1`. Passing `--expires-at` at or before the current Unix timestamp fails with `--expires-at <N> is not after now (<NOW>): the grant would carry no authority; nothing was recorded`, exit `1`. An unknown `--scope` or `--mode` value is a clap error, exit `2`. Note the mode spellings: `--mode keep-prior` (with a hyphen) is the spelling of `group remove --mode`; `delegate --mode` takes `keep_prior` (with an underscore). The hyphen form here is a clap error, exit `2`.
 
 ## `revoke`
 
@@ -346,11 +351,11 @@ Prints a document's blob bytes, by document event ID. It resolves the `document.
 id doc content <DOCUMENT> [OUTPUT]
 ```
 
-| Flag         | Argument          | Default             | Meaning                                                            |
-| ------------ | ----------------- | ------------------- | ------------------------------------------------------------------ |
-| `<DOCUMENT>` | event ID          | required positional | The document's event ID, as `publish` printed it.                  |
-| `[OUTPUT]`   | file path, or `-` | `-` (stdout)        | Output path, or `-` for stdout.                                    |
-| `--json`     | switch            | off                 | Parent flag (effect on this subcommand's byte output: unverified). |
+| Flag         | Argument          | Default             | Meaning                                                                                             |
+| ------------ | ----------------- | ------------------- | --------------------------------------------------------------------------------------------------- |
+| `<DOCUMENT>` | event ID          | required positional | The document's event ID, as `publish` printed it.                                                   |
+| `[OUTPUT]`   | file path, or `-` | `-` (stdout)        | Output path, or `-` for stdout.                                                                     |
+| `--json`     | switch            | off                 | Parent flag: accepted by clap, but ignored by `doc content` (raw blob bytes are written unchanged). |
 
 Example — write a toy document back out to a file, and to stdout:
 
@@ -511,7 +516,7 @@ A talk page is the signed discussion attached to one object, where an object is 
 
 Visibility is the only gate. This node may post on, and list, the talk page of an object it can see: an event its store has applied, and, when that event belongs to a group, one whose group this node's key is a member of. An object it cannot see and an object it does not hold are refused with the same message, `the object is not visible to this node`, so the refusal never confirms that an object exists.
 
-Post IDs are content IDs in their text form, `content/raw-blake3-256.<HEX>`. `--reply-to` and `--supersedes` take them as `talk list` prints them.
+For `<OBJECT>`, use the object's event ID (64 hex characters) from the same event store. For `--reply-to` and `--supersedes`, use the `post` field from `talk post` or `talk list`, including the `content/raw-blake3-256.` prefix. The `event` field identifies the signed event that carries the post and is not the post ID.
 
 ### `talk post`
 
@@ -531,11 +536,13 @@ id talk post <OBJECT> <BODY> [--reply-to <POST>] [--supersedes <POST>]
 
 Behaviour: prints `post object= post= author= authored_at= [reply_to=] [supersedes=] event= body=`. A superseded post is not changed: `talk list` keeps listing it and marks it `superseded_by=` the correction.
 
-Example — a post, then a correction of it:
+For example, set `OBJECT_ID` to the event ID of an object you can see.
+Post once, then copy the returned `post` value into `POST_ID` before
+sending the correction:
 
-```
-$ id talk post toy-document-event-id "teh wording"
-$ id talk post toy-document-event-id "the wording" --supersedes toy-post-id
+```sh
+id talk post "$OBJECT_ID" "teh wording" --json
+id talk post "$OBJECT_ID" "the wording" --supersedes "$POST_ID"
 ```
 
 Failures: an object this node cannot see, a `--reply-to` or `--supersedes` post that is not on the page, a `--supersedes` post by another author, and an empty or oversized body are refused, exit `1`.
@@ -558,7 +565,7 @@ Behaviour: one line per post, with the fields `talk post` prints and no command 
 Example:
 
 ```
-$ id talk list toy-document-event-id --json
+id talk list "$OBJECT_ID" --json
 ```
 
 Failures: an object this node cannot see is refused, exit `1`.
@@ -715,12 +722,12 @@ Failures: none specific to this subcommand beyond the common exit behaviour.
 
 Moves events between the local event store (the global `--event-store`) and your store on a hosted ID instance, over the signed-object bridge. Every request carries a fresh proof signed by the ID key your binding names, so the key file must be the one you bound. Each action takes the same target flags:
 
-| Flag         | Argument | Default                            | Meaning                                                                                       |
-| ------------ | -------- | ---------------------------------- | --------------------------------------------------------------------------------------------- |
-| `--url`      | URL      | `ID_HOSTED_URL`, else required     | The instance's front-door origin. `http://` is accepted only for localhost or `127.0.0.1`.    |
-| `--binding`  | hex      | `ID_HOSTED_BINDING`, else required | Your binding id: 32 lowercase hex characters.                                                 |
-| `--key-file` | path     | this node's key file               | The key file holding the ID key the binding names. A missing file fails; no key is generated. |
-| `--json`     | switch   | off                                | Parent flag: print one JSON object instead of lines.                                          |
+| Flag         | Argument | Default                            | Meaning                                                                                                |
+| ------------ | -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `--url`      | URL      | `ID_HOSTED_URL`, else required     | The instance's front-door origin. `http://` is accepted only for `localhost`, `127.0.0.1`, or `[::1]`. |
+| `--binding`  | hex      | `ID_HOSTED_BINDING`, else required | Your binding id: 32 lowercase hex characters.                                                          |
+| `--key-file` | path     | this node's key file               | The key file holding the ID key the binding names. A missing file fails; no key is generated.          |
+| `--json`     | switch   | off                                | Parent flag: print one JSON object instead of lines.                                                   |
 
 ### `hosted heads`
 
@@ -740,15 +747,54 @@ id hosted push --url https://id.example --binding <HEX>
 
 ### `hosted pull`
 
-Reads everything the hosted store holds past the local heads, page by page, and ingests it into the local event store.
+Reads everything the hosted store holds that the local store lacks and ingests it into the local event store. By default it resumes from this node's consumer group on the hosted log (#29679): one poll reads the entries after the group's last commit, and the group commits each batch only after the local store holds it, so a pull reads only what is new. The first pull, or one the log cannot serve, reads past the local heads author by author instead; the first such pull also creates the group, so the next pull uses the log.
 
 ```
-id hosted pull --url https://id.example --binding <HEX>
+id hosted pull --url https://id.example --binding <HEX> [--log-group <NAME> | --per-author]
 ```
 
-`push` and `pull` print one line, `<push|pull> events=<N> calls=<N> accepted=<N> duplicate=<N> waiting=<N> forks=<N> refused=<N>`, then one `refused <reason>: <message>` line per refused event.
+| Flag           | Argument | Default                               | Meaning                                                                                         |
+| -------------- | -------- | ------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `--log-group`  | name     | `peer:` and the ID key's first 16 hex | The consumer group to resume from: lowercase letters, digits and `:._-`, 64 characters at most. |
+| `--per-author` | switch   | off                                   | Skip the log and read past the local heads author by author.                                    |
 
-Failures: a wrong key or binding fails with the instance's error; any refused event fails the command, exit `1`, after the summary prints, so a script never mistakes a partial transfer for a complete one.
+`push` and `pull` print one line, `<push|pull> events=<N> calls=<N> accepted=<N> duplicate=<N> waiting=<N> forks=<N> refused=<N>`, then one `refused <reason>: <message>` line per refused event. `pull` then prints `pull-path log committed=<N>`, or `pull-path per-author reason=<WHY>`, where the reason is `new_group`, `log_not_ready`, `group_busy`, `no_log_routes` or `requested`. With `--json`, `pull` adds `path`, `log_committed` and `fallback` to its object.
+
+### `hosted sync`
+
+Synchronizes local-first graph events and the offline outbox with the central hosted store, advancing verbatim custody states.
+
+```
+id hosted sync --url https://id.example --binding <HEX> [--direction <push|pull|both>]
+```
+
+| Flag          | Argument           | Default | Meaning                                                                |
+| ------------- | ------------------ | ------- | ---------------------------------------------------------------------- |
+| `--direction` | `push\|pull\|both` | `both`  | Sync direction. An invalid value fails with `invalid --direction ...`. |
+
+Prints `sync pushed=<N> pulled=<N> accepted=<N> duplicate=<N> refused=<N> pending=<N>`, or pretty-printed JSON with `--json`. If any events are refused, exits `1` with `sync: <N> event(s) were refused` after printing the summary.
+
+### `hosted custody`
+
+Inspects local-first and hosted verbatim custody states (`saved`, `pending`, `accepted`, `retained-until`, `refused`) from the local coordinator state without loading `--key-file` or contacting the network.
+
+```
+id hosted custody --url https://id.example --binding <HEX>
+```
+
+Prints `custody binding=<HEX> saved=<N> pending=<N> accepted=<N> retained-until=<N> refused=<N>` followed by one `item id=<ID> state=<STATE> peer=<PEER|->` line per tracked record, or pretty-printed JSON with `--json`.
+
+### `hosted export`
+
+Exports everything the hosted store holds (#29830): every signed object and every blob the objects cite, read a page at a time so a store of any size can leave. It writes `objects.json` (the objects in the `ExportObject` wire shape, sorted by hash) and one file per cited blob under `blobs/`, named by its SHA-256, into `--out`. If the store changes between pages, the export starts again, up to three times. Every object and blob is checked against its hash.
+
+```
+id hosted export --url https://id.example --binding <HEX> --out <DIR>
+```
+
+Prints `export objects=<N> blobs=<N> watermark=<N> pages=<N> out=<DIR>`, or one JSON object with `--json`. Fails, exit `1`, if `--out` already holds an `objects.json`, or if the store keeps changing.
+
+Failures: a wrong key or binding fails with the instance's error; an invalid `--direction` fails with `invalid --direction `<value>`; expected push|pull|both`, exit `1`; any refused event in `push`, `pull`, or `sync` fails the command, exit `1`, after the summary prints, so a script never mistakes a partial transfer for a complete one.
 
 ## `id`
 
@@ -1437,6 +1483,54 @@ $ id login serve --audience id-login --oidc-issuer https://accounts.google.com \
 
 Failures: with `--oidc-issuer`, a provider that cannot be discovered, a discovery document for another issuer, an endpoint that is neither https nor loopback http, or an unreadable or empty secret file stops the start, exit `1`.
 
+## `setup`
+
+Creates a native ID through the setup ceremony (#5884 §7, #20411). It generates a fresh Ed25519 key into its own key file (32 secret bytes, owner-only), records the custody variant you chose, shows the ten recovery codes once under the #5888 §7.1 disclosure, asks you to type one of them back, then signs and publishes the genesis record. The ID is not presented as created until that record is published.
+
+```
+id setup --variant <b|c|d-ready> [--key-file PATH] [--journal DIR] [--resume]
+id setup --abort [--key-file PATH] [--journal DIR]
+```
+
+| Flag         | Argument | Default          | Meaning                                                                                                  |
+| ------------ | -------- | ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `--variant`  | variant  | none             | Custody variant to attest: `b`, `c` or `d-ready`. Needed unless aborting. `a` is refused.                |
+| `--key-file` | path     | `.id-native-key` | The native ID key file. Separate from the node keys `.iroh-key` and `.iroh-key-client`.                  |
+| `--journal`  | dir      | `.id-genesis`    | Directory the public genesis record is written to, as `<identity hex>.genesis`.                          |
+| `--resume`   | switch   | off              | Finish an incomplete setup with the key it already holds. New codes are shown.                           |
+| `--abort`    | switch   | off              | Delete the key file of an incomplete setup. Refused once the ID is published. Conflicts with `--resume`. |
+
+Variant `a`, service custody, starts only through a service's own enrolment, so a local setup refuses it at parse time.
+
+Example (codes elided: they are secret values, and only their shape is documented here):
+
+```
+$ id setup --variant c
+Keep these ten codes: they can get you back in if you lose access to your current key.
+...
+  Code 1 of 10   XXXX-XXXX-XXXX-XXXX-XXXX
+  ...
+  Code 10 of 10  XXXX-XXXX-XXXX-XXXX-XXXX
+
+Print or write these down. ...
+
+To check you can read them back, type Code 8 of 10: (typed code)
+Your ID is created: <64 hex characters>
+```
+
+The typed code may be in any case, with or without dashes and spaces. A wrong code may be retried three times.
+
+States and resumption:
+
+- No key file: setup generates a key, then runs the ceremony.
+- A key file whose ID has a published genesis: setup prints `This ID already exists` and changes nothing.
+- A key file with no published genesis is an incomplete setup. Plain `id setup` refuses to continue and names `--resume` and `--abort`. Setup never generates a second key over it.
+- If setup stops before publication (input ends, three wrong codes, a publication failure), the key file stays and nothing is published. Codes shown in that run are never used: `--resume` shows a new set.
+
+Limitations: the key file needs a Unix filesystem with owner-only permissions; on other platforms custody refuses. The journal is a local directory; publishing it to a replicated store is later work.
+
+Failures: a missing `--variant`, an incomplete setup without `--resume` or `--abort`, `--resume` or `--abort` with no key file, `--abort` after publication, a typed code that does not match after three tries, or a publication error fail the command, exit `1`.
+
 ## `peers`
 
 Discovers and lists known peers. It discovers other `id` servers via gossip-based networking, RPC queries to a running serve instance, or both, and supports depth-based recursive crawling to find peers-of-peers.
@@ -1460,6 +1554,7 @@ id peers [NODE] [OPTIONS]
 | `--no-default-topic`     | switch                   | off                                                              | Skip the topic and secret from `defaults.json`; fall back to the hardcoded constant values.                                                                                                                                                                                                                                                                                                                  |
 | `--no-relay`             | switch                   | off                                                              | Disable relay servers and use direct connections only.                                                                                                                                                                                                                                                                                                                                                       |
 | `--no-mdns`              | switch                   | off                                                              | Disable mDNS local peer discovery, which is on by default.                                                                                                                                                                                                                                                                                                                                                   |
+| `--dht`                  | switch                   | off                                                              | Enable BitTorrent Mainline DHT peer discovery (requires `--features dht`).                                                                                                                                                                                                                                                                                                                                   |
 | `--abuse`                | switch                   | off                                                              | Show the local serve instance's per-peer abuse counters instead of listing peers: frames and bytes admitted by the abuse evaluator, split by direction, with the policy rates shown alongside. Read-only. Local serve only; cannot be combined with `--gossip` or a remote `[NODE]`. The counters cover world-protocol traffic only: a serve running without `--world` records none and the report is empty. |
 
 Behaviour: the default mode is RPC-then-gossip: try RPC (query the local serve), then gossip as fallback. `--rpc` and `--gossip` each pin one mode. The topic and topic-secret defaults follow the same resolution as `serve`: file defaults from `defaults.json` are consulted first and the named constants are the fallback, which is why `--no-default-topic` exists (the same pattern as disagreement CLI-6 for `serve`).
@@ -1480,10 +1575,34 @@ Failures: an invalid `[NODE]` fails with `invalid node ID: must be 64 hex charac
 Lists the petnames one owner gave, read-only, from a `petnames.jsonl` journal. Petnames are private to their owner: the command changes no petname state and shares nothing with peers.
 
 ```
-id petname list --file <PATH> --owner <ACCOUNT>
+id petname list --file <PATH> --owner <ACCOUNT> [--json]
 ```
 
-| Flag      | Argument          | Default      | Meaning                               |
-| --------- | ----------------- | ------------ | ------------------------------------- |
-| `--file`  | path              | — (required) | The `petnames.jsonl` journal to read. |
-| `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.     |
+| Flag      | Argument          | Default      | Meaning                                                                                        |
+| --------- | ----------------- | ------------ | ---------------------------------------------------------------------------------------------- |
+| `--file`  | path              | — (required) | The `petnames.jsonl` journal to read.                                                          |
+| `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.                                                              |
+| `--json`  | switch            | off          | Parent flag: print one JSON array of `{"account": ..., "name": ...}` objects instead of lines. |
+
+## `moderation`
+
+Signs, inspects and resolves `id.label/1` moderation labels from local files (#21550). A label is a labeler's signed, advisory statement about one `id://` object, such as `spam` or `!hide`. Each user decides which labelers to follow and what each value means to them. These commands read and write only the files they are given: nothing is published, sent to peers, hidden or deleted.
+
+```
+id moderation sign --key <PATH> --target <URI> --value <VALUE> --out <PATH> [--hash <HEX>] [--retract] [--reason <CATEGORY>] [--created <SECS>] [--expires <SECS>]
+id moderation inspect <FILE>
+id moderation resolve --subscriptions <PATH> --target <URI> [--hash <HEX>] [--now <SECS>] <LABEL>...
+```
+
+`sign` signs with an existing raw 32-byte key file and refuses to replace an existing `--out` file. `--retract` writes a label that withdraws the labeler's earlier label with the same target and value. `inspect` verifies one envelope and prints its fields. `resolve` verifies each label file, reports any that do not verify, and prints the action the subscriptions give the target, with the labeler and value behind it. `--json` prints JSON instead of lines.
+
+The subscriptions file is JSON. Each action is one of `allow`, `warn`, `collapse`, `blur` or `hide`; the most severe one wins, the newest label per labeler and value counts, and a retraction wins a tie. `clock_skew_secs` (default 300) is how far into the future a label's creation time may be.
+
+```json
+{
+  "clock_skew_secs": 300,
+  "labelers": {
+    "<64 hex labeler key>": { "spam": "hide", "nsfw": "blur" }
+  }
+}
+```

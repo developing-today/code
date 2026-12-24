@@ -1565,6 +1565,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_reordered_receipts_keep_the_match_finality_and_objection_disposition() {
+        let mut world = World::with_terms();
+        objected(&mut world, Some(4000));
+
+        let chronological = world.reduce();
+        assert_eq!(chronological.state, V1MatchState::Final);
+        assert_eq!(chronological.basis, Basis::WitnessPartial);
+        assert_eq!(
+            chronological.finality,
+            Finality::Proven {
+                closure: h("closure")
+            },
+        );
+        assert_eq!(chronological.outcome, Some(win(A)));
+        assert_eq!(chronological.late_objections, vec![h("objection")]);
+
+        // Arrival order is not a substitute for issuer receipt times.
+        world.receipts.reverse();
+        world.positions.reverse();
+        world.genesis.reverse();
+        let recovered = world.reduce();
+        assert_eq!(recovered.state, chronological.state);
+        assert_eq!(recovered.basis, chronological.basis);
+        assert_eq!(recovered.outcome, chronological.outcome);
+        assert_eq!(recovered.finality, chronological.finality);
+        assert_eq!(recovered.late_objections, chronological.late_objections);
+    }
+
     fn fallback_after(w: &mut World, at: u64) {
         w.claim("claim a", A, &win(A), "final");
         w.received("claim a", A, 100);

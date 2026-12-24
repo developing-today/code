@@ -1,14 +1,14 @@
 ---
 created: 2026-11-23
-last-modified: 2026-12-07
-revision: 2
+last-modified: 2026-12-14
+revision: 3
 ---
 
 # Iroh — Talks, Videos, Releases & Announcements
 
 _Lane IROH-MEDIA, companion to the iroh investigation (developing-today/code#13779). Researched 2026-11-23 from primary sources: n0's blog (iroh.computer/blog), FOSDEM and conference archives, YouTube, podcast archives, Delta Chat, Raspberry Pi, Pubky. Dates are as published by the venue or poster; where a date could not be verified it is marked as such rather than guessed. Drew's brief: "people showing off is good to bring to the forefront" — so demos and production show-and-tell get their own section._
 
-**Counts: 10 talks/videos · 9 written announcements/releases · 6 demos/showcases — 25 items.**
+**Counts: 11 talks/videos · 9 written announcements/releases · 6 demos/showcases — 26 items.**
 
 ---
 
@@ -93,6 +93,14 @@ _Lane IROH-MEDIA, companion to the iroh investigation (developing-today/code#137
 - **Why it matters:** n0's founder teaching QUIC protocol-building hands-on to the Rust community — the "you can just build on this" pitch in workshop form, and the week's only new talk-format item.
 - **Links:** https://www.meetup.com/rust-nyc/events/317259308/?eventOrigin=home_logged_out_near_location · https://luma.com/fkm536ya
 
+### 11. Software Engineering Daily podcast — "Iroh and Rethinking the Networking Stack"
+
+- **Who:** Brendan O'Brien (b5, n0 co-founder) with host Kevin Ball
+- **Venue/date:** Software Engineering Daily podcast, episode 1962, 2026-12-08 (53 min)
+- **What's shown:** A mainstream-developer-audience interview on dialing public keys instead of IP addresses: why today's networking model forces manual coordination, NAT traversal as the hardest problem (including carrier-grade NAT variance by region), QUIC, relays, language bindings, and the file/stream/gossip protocol family — plus the argument that, as people ship more small apps, the networking should live inside the app rather than on a server hosted forever.
+- **Why it matters:** The widest-reach audio introduction to iroh published this season — Software Engineering Daily puts the dial-keys model in front of a general software-engineering audience, not the p2p niche.
+- **Link:** https://hrtz.dscd.io/podcast/software-engineering-daily/6756
+
 ---
 
 ## (b) Written announcements & releases
@@ -160,7 +168,7 @@ _Lane IROH-MEDIA, companion to the iroh investigation (developing-today/code#137
 - **Why it matters:** The first public post-quantum roadmap for the stack — it sets the next wire-visible change every iroh deployment will have to absorb, and names the identity-design problem the project has not yet solved.
 - **Link:** https://www.iroh.computer/blog/iroh-the-nsa-and-pqc
 
-_Release cadence note:_ the 1.0 line kept moving after June — the n0 blog index lists iroh 1.4.2 (security fixes, 2026-11-18), iroh 1.5.0 "Stream Affinity, Then Heads Down" (2026-11-19) and iroh 1.6.0 "Hardening" (2026-12-02, Relay Protocol v3 + noq 1.6.0) as the latest release posts: https://www.iroh.computer/blog
+_Release cadence note:_ the 1.0 line kept moving after June — the n0 blog index lists iroh 1.4.2 (security fixes, 2026-11-18), iroh 1.5.0 "Stream Affinity, Then Heads Down" (2026-11-19) and iroh 1.6.0 "Hardening" (2026-12-02, Relay Protocol v3 + noq 1.6.0) and iroh 1.7.0 "Post-Quantum Key Exchange by Default" (2026-12-10, hybrid X25519MLKEM768 by default + noq 1.7.0) as the latest release posts: https://www.iroh.computer/blog
 
 ---
 
@@ -220,4 +228,5 @@ _Release cadence note:_ the 1.0 line kept moving after June — the n0 blog inde
 ## Change log
 
 - r1 (2026-11-24): Migrated from hatch-personal workspace/iroh-investigation/ under #13877; content unchanged.
+- r3 (2026-12-14): Weekly media sweep append (job `iroh-weekly-news-digest`, week of 2026-12-07 → 2026-12-14): added talk #11 (Software Engineering Daily podcast, "Iroh and Rethinking the Networking Stack", 2026-12-08); release cadence note updated through iroh 1.7.0 (2026-12-10). Counts: 11 · 9 · 6 — 26 items.
 - r2 (2026-12-07): Weekly media sweep append (job `iroh-weekly-news-digest`, week of 2026-11-30 → 2026-12-07): added talk #10 (Rust NYC UnConf workshop, 2026-12-04) and announcement #9 ("iroh, the NSA and PQC", 2026-12-03); release cadence note updated through iroh 1.6.0 (2026-12-02). Counts: 10 · 9 · 6 — 25 items.

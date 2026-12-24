@@ -61,21 +61,54 @@ Output is one JSON document: the `source` read (`door` / `log` /
 `fixture`), the `evaluation` (status, age, last cycle) and the
 planned `actions` (`file` / `update` / `none`).
 
+### Dispatch evidence (bounded observability slice of #16840)
+
+The separate `dispatch_evidence` object is read-only, not a new health
+verdict. It does not change silence actions, exit codes, schedules, or
+runtime identity. It reports only the first `DOOR_CYCLES_LIMIT` (5) rows
+returned by the existing door read (or `door_cycles` fixture), not the
+entire history. `window: {"limit": 5, "rows": N}` makes that scope explicit.
+
+- `latest_cycle`: newest row completed at or before `now`, with
+  `cycle_id`, `driver`, `finished_at`, and `swept`/`dispatched`/`nudged`
+  counts. Missing or invalid counts become null; booleans are not counts.
+- `newest_measured`: newest such row with a nonnegative integer
+  `dispatched` count, even when a newer hosted row has null counts.
+  Future, incomplete, non-object, or unparseable-completion rows cannot
+  supply measured dispatch. Selection uses completion time, not row order.
+- `status: "measured"` means `newest_measured` exists. Zero means a
+  measured cycle launched nothing; positive means reported launches,
+  **not proof of an enrolled conductor identity**.
+- `status: "unobserved"` means the readable bounded door window contains
+  no measured dispatch. A fresh hosted/null cycle still has heartbeat
+  `evaluation.status: "ok"` while dispatch is unobserved. Empty windows
+  are unobserved too; this says nothing about older history.
+- `status: "unavailable"` means a legacy timestamp fixture/log or a door
+  read error cannot provide this evidence (`window` and cycle fields are
+  null). It must not be mistaken for a readable but unobserved window.
+- `identity.status` is always `"unavailable"`: this API supplies no
+  verified enrollment evidence. Driver labels and free-text notes never
+  establish identity. Notes are deliberately omitted from the summary.
+
+This is evidence visibility only, not the identity-enrollment repair or
+closure of #16840. No live dispatch or identity check is performed.
+
 ## Wiring
 
-The shipped systemd user timer (`systemd/`) runs the probe every
-30 minutes, so a silence surfaces within ~2.5h (threshold + one
-tick) instead of 33h. It is repo-shipped, **not yet installed**:
-installing it is
+The shipped systemd user timer (`systemd/conductor-silence.timer`:
+`OnBootSec=5m`, `OnUnitActiveSec=30m`, `RandomizedDelaySec=30s`) runs
+the probe every 30 minutes, so a silence surfaces within ~2.5h
+(threshold + one tick) instead of 33h. It was installed on the laptop
+on 2026-11-26 (PR #15161, apply mode; registered in
+`doc/fleet-schedule-registry.md` Surface 2b). Re-installing or
+installing on a fresh host is
 `cp systemd/conductor-silence.{service,timer} ~/.config/systemd/user/`
 plus `systemctl --user enable --now conductor-silence.timer`, and
 installing the door caller token at
 `~/.config/fleet/conductor-door-token` (0600; plaintext in Bitwarden
 Secrets by the name `fleet.conductor-hosted-token` — the probe only
-ever calls `GET /cycles` with it). The timer is registered in
-`doc/fleet-schedule-registry.md` (Surface 2b) in the same pass, per
-the registry's same-pass rule. The probe is observe-only until
-`~/.config/conductor-silence/mode` reads `apply`.
+ever calls `GET /cycles` with it). The probe defaults to observe-only
+until `~/.config/conductor-silence/mode` reads `apply`.
 
 Repoint history: as installed 2026-11-26 (PR #15161) the probe read
 the laptop-local `conductor-log.md`; the 2026-12-01 repoint
@@ -115,3 +148,25 @@ the door source: row parsing (`finished_at` preferred,
 `started_at` fallback, malformed rows skipped, non-list rejected),
 door-shaped fixtures firing and staying quiet, and an unreachable
 door or missing token as an error, never a verdict.
+
+The #16840 tests name the bounded completed-row model as their oracle:
+all permutations of null/zero/positive cycles must select the newest
+completed and newest measured rows independently, with exact-integer
+count checks, malformed/future/incomplete filtering, the inclusive `now`
+boundary, window truncation, identity non-inference, and unavailable
+legacy/error sources. Real-door routing is exercised with stubbed reads;
+these are not live dispatch or enrollment acceptance tests.
+
+Verification for lane `code-h` (2026-12-11): documentation and tests were
+written first. Before implementation, the 18 existing tests passed and
+the new cases failed with missing `dispatch_evidence` (29 subtest errors).
+After implementation, the targeted lightweight offline Python check
+passed all 28 tests in 3.444s:
+
+```bash
+python3 -I -m unittest discover -s scripts/fleet/conductor-silence -p test_check_conductor.py -v
+```
+
+This fixture-only local check was explicitly permitted for this slice;
+no heavy build, remote test, live API read, schedule change, or runtime
+mutation was performed.

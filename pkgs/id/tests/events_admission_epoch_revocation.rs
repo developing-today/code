@@ -140,13 +140,25 @@ fn policy_revocation_blocks_event_ingest_until_restored() {
 
     reauth.revoked.store(true, Ordering::SeqCst);
     let err = admission
-        .admit(&mut store, op("op-ev-rev"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-ev-rev"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "reauthorize");
 
     reauth.revoked.store(false, Ordering::SeqCst);
     let ok = admission
-        .admit(&mut store, op("op-ev-rev"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-ev-rev"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
     assert!(matches!(ok, EventsAdmissionOutcome::Committed { .. }));
 }

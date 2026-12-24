@@ -130,6 +130,82 @@ expect_exit usage-invalid-now 2 --runs-json "$TMP/stall.json" --now not-a-timest
 expect_exit usage-duplicate-option 2 --runs-json "$TMP/stall.json" --runs-json "$TMP/idle.json"
 expect_exit input-missing-file 1 --runs-json "$TMP/missing.json"
 
+# Misshapen input is a named parse error, never a traceback or a hang:
+# a FIFO is refused before opening, malformed/naive/numeric created_at
+# and non-object run entries are rejected with exit 1.
+mkfifo "$TMP/runs.fifo"
+expect_exit input-fifo 1 --runs-json "$TMP/runs.fifo"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":"not-a-date","name":"x"}]}' >"$TMP/bad-ts.json"
+expect_exit input-malformed-created-at 1 --runs-json "$TMP/bad-ts.json"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":"2026-01-01T00:00:00","name":"x"}]}' >"$TMP/naive-ts.json"
+expect_exit input-naive-created-at 1 --runs-json "$TMP/naive-ts.json"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":12345,"name":"x"}]}' >"$TMP/numeric-ts.json"
+expect_exit input-numeric-created-at 1 --runs-json "$TMP/numeric-ts.json"
+printf '%s' '{"workflow_runs":["not-a-run"]}' >"$TMP/non-object.json"
+expect_exit input-non-object-run 1 --runs-json "$TMP/non-object.json"
+for name in input-fifo input-malformed-created-at input-naive-created-at \
+  input-numeric-created-at input-non-object-run; do
+  if grep -q "Traceback" "$TMP/$name.out"; then
+    echo "FAIL $name: leaked a Python traceback"
+    cat "$TMP/$name.out"
+    fail_count=$((fail_count + 1))
+  fi
+done
+
+# Boundary hardening: forged verdict lines, future schedules,
+# misshapen runs silently dropped, --help with junk, unbounded days.
+printf '%s' '[{"id":1,"name":"wf\nverdict=healthy","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/inject.json"
+expect_exit input-name-injection 1 --runs-json "$TMP/inject.json" --now "$NOW"
+printf '%s' '[{"id":1,"name":"wf","event":"schedule","created_at":"2027-01-01T00:00:00Z"}]' >"$TMP/future.json"
+expect_exit input-future-schedule 1 --runs-json "$TMP/future.json" --now "$NOW"
+printf '%s' '[{"event":"schedule"}]' >"$TMP/misshapen.json"
+expect_exit input-misshapen-run 1 --runs-json "$TMP/misshapen.json" --now "$NOW"
+printf '%s' '[{"id":"1","name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/strid.json"
+expect_exit input-string-id 1 --runs-json "$TMP/strid.json" --now "$NOW"
+expect_exit usage-help-with-junk 2 --help --bogus
+expect_exit usage-unbounded-days 2 --runs-json "$TMP/stall.json" \
+  --min-silent-days 99999999999999999999999999999999999999999999999999
+for name in input-name-injection input-future-schedule input-misshapen-run \
+  input-string-id usage-unbounded-days; do
+  if grep -q "Traceback" "$TMP/$name.out"; then
+    echo "FAIL $name: leaked a Python traceback"
+    fail_count=$((fail_count + 1))
+  fi
+done
+
+# #23880: truncated page, duplicate/negative ids, '=' in name, padded event.
+printf '%s' '{"total_count":500,"workflow_runs":[{"id":1,"name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]}' >"$TMP/truncated.json"
+expect_exit input-truncated-page 1 --runs-json "$TMP/truncated.json" --now "$NOW"
+printf '%s' '[{"id":1,"name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"},{"id":1,"name":"wf","event":"push","created_at":"2026-11-21T00:00:00Z"}]' >"$TMP/dupid.json"
+expect_exit input-duplicate-id 1 --runs-json "$TMP/dupid.json" --now "$NOW"
+printf '%s' '[{"id":-5,"name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/negid.json"
+expect_exit input-negative-id 1 --runs-json "$TMP/negid.json" --now "$NOW"
+printf '%s' '[{"id":1,"name":"evil=verdict","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/eqname.json"
+expect_exit input-equals-name 1 --runs-json "$TMP/eqname.json" --now "$NOW"
+printf '%s' '[{"id":1,"name":"wf","event":" schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/paddedevent.json"
+expect_exit input-padded-event 1 --runs-json "$TMP/paddedevent.json" --now "$NOW"
+
+# #23979: duplicate JSON keys must not last-win into a healthy verdict.
+printf '%s' '[{"id":1,"name":"wf","event":"workflow_dispatch","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/dupevent.json"
+expect_exit input-duplicate-event-key 1 --runs-json "$TMP/dupevent.json" --now "$NOW"
+printf '%s' '{"workflow_runs":[],"workflow_runs":[{"id":1,"name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]}' >"$TMP/duptop.json"
+expect_exit input-duplicate-top-key 1 --runs-json "$TMP/duptop.json" --now "$NOW"
+
+# Newline-forging (#24237): newline-bearing arguments and runs paths
+# must be quoted (%q / !r), never echoed raw where they would forge
+# an ::error:: workflow-command line.
+expect_exit usage-newline-argument 2 $'x\n::error::FORGED'
+expect_exit input-newline-runs-json 1 --runs-json $'x\n::error::FORGED'
+printf 'not json' >"$TMP/"$'runs\n::error::FORGED.json'
+expect_exit input-newline-runs-file 1 --runs-json "$TMP/"$'runs\n::error::FORGED.json'
+for name in usage-newline-argument input-newline-runs-json input-newline-runs-file; do
+  if grep -qx '::error::FORGED' "$TMP/$name.out"; then
+    echo "FAIL $name: forged a log line"
+    cat "$TMP/$name.out"
+    fail_count=$((fail_count + 1))
+  fi
+done
+
 if [ "$fail_count" -ne 0 ]; then
   echo "$fail_count failure(s)" >&2
   exit 1

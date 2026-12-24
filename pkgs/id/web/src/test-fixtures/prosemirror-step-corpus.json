@@ -138,6 +138,265 @@
             "content": [
               {
                 "type": "text",
+                "text": "hello world"
+              }
+            ]
+          }
+        ]
+      },
+      "stepsA": [
+        {
+          "stepType": "replace",
+          "from": 12,
+          "to": 12,
+          "slice": {
+            "content": [
+              {
+                "type": "text",
+                "text": "!"
+              }
+            ]
+          }
+        }
+      ],
+      "stepsB": [
+        {
+          "stepType": "replace",
+          "from": 1,
+          "to": 1,
+          "slice": {
+            "content": [
+              {
+                "type": "text",
+                "text": ">> "
+              }
+            ]
+          }
+        }
+      ],
+      "accepted": true,
+      "final": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": ">> hello world!"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "mode": "rich",
+      "base": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello world"
+              }
+            ]
+          }
+        ]
+      },
+      "stepsA": [
+        {
+          "stepType": "replace",
+          "from": 1,
+          "to": 6,
+          "slice": {
+            "content": [
+              {
+                "type": "text",
+                "text": "HELLO"
+              }
+            ]
+          }
+        }
+      ],
+      "stepsB": [
+        {
+          "stepType": "replace",
+          "from": 12,
+          "to": 12,
+          "slice": {
+            "content": [
+              {
+                "type": "text",
+                "text": "?"
+              }
+            ]
+          }
+        }
+      ],
+      "accepted": true,
+      "final": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "HELLO world?"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "mode": "raw",
+      "base": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "code_block",
+            "attrs": {
+              "language": "txt"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          }
+        ]
+      },
+      "stepsA": [
+        {
+          "stepType": "replace",
+          "from": 6,
+          "to": 6,
+          "slice": {
+            "content": [
+              {
+                "type": "text",
+                "text": "!"
+              }
+            ]
+          }
+        }
+      ],
+      "stepsB": [
+        {
+          "stepType": "replace",
+          "from": 1,
+          "to": 2
+        }
+      ],
+      "accepted": true,
+      "final": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "code_block",
+            "attrs": {
+              "language": "txt"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "ello!"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "mode": "rich",
+      "base": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello world"
+              }
+            ]
+          }
+        ]
+      },
+      "stepsA": [
+        {
+          "stepType": "replace",
+          "from": 6,
+          "to": 6,
+          "slice": {
+            "content": [
+              {
+                "type": "text",
+                "text": "-"
+              }
+            ]
+          }
+        },
+        {
+          "stepType": "replace",
+          "from": 7,
+          "to": 7,
+          "slice": {
+            "content": [
+              {
+                "type": "text",
+                "text": "-"
+              }
+            ]
+          }
+        }
+      ],
+      "stepsB": [
+        {
+          "stepType": "replace",
+          "from": 7,
+          "to": 12,
+          "slice": {
+            "content": [
+              {
+                "type": "text",
+                "text": "there"
+              }
+            ]
+          }
+        }
+      ],
+      "accepted": true,
+      "final": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello-- there"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "mode": "rich",
+      "base": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
                 "text": "hello"
               }
             ]

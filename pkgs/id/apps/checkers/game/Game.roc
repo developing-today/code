@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.Screen
 import lib.Key
+import lib.RocText
 
 # Checkers, as a Roc world program (slice 1 of #14862).
 #
@@ -444,7 +445,7 @@ input = |model, pid, ev|
         } else if seated.phase == "playing" and side != seated.turn {
             seated
         } else {
-            trimmed = trim_ascii(ev)
+            trimmed = RocText.trim(ev)
             if trimmed == "reset" or trimmed == "RESET" {
                 restart(seated)
             } else {
@@ -740,7 +741,11 @@ complete_turn = |model| {
 }
 
 complete_turn_coord : Model -> Model
-complete_turn_coord = |model| {
+# Presence-aware games use the same AI as the cursor. A host without
+# presence can still send alternating coordinates for two distinct pids.
+complete_turn_coord = |model| if !List.is_empty(model.roster) {
+    complete_turn(model)
+} else {
     mover = model.turn
     passed = { ..model, turn: other_side(mover), note: "" }
     if side_beaten(passed.board, passed.turn) {
@@ -998,9 +1003,22 @@ result_summary = |model|
         "Checkers in progress (${model.plies.to_str()} plies, ${model.turn} to move)"
     }
 
+# Board indexes a touch host may highlight. Start squares can repeat for
+# pieces with several legal moves. After selection show only next landings.
+tap_choices : Model -> List(U64)
+tap_choices = |model|
+    if model.phase != "playing" {
+        []
+    } else if model.selected == 1 {
+        List.map(current_options(model), first_landing)
+    } else {
+        List.map(legal_moves(model.board, model.turn), |m| m.from)
+    }
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
+        { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
         { key: "red", value: RocJson.Number(count_side(model.board, "red").to_str()) },
         { key: "black", value: RocJson.Number(count_side(model.board, "black").to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
@@ -1123,28 +1141,6 @@ sanitize = |name| {
         Ok(text) => Screen.fit(text, 64).text
         Err(_) => ""
     }
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
 }
 
 ## Clamp a restored scalar into the range the game can render and
@@ -1443,3 +1439,14 @@ expect Str.contains(records(both_seated), "\"board\":\"${start_board}\"")
 expect restore(snapshot(black_moved)) == { ..black_moved, roster: [] }
 expect restore(snapshot({ ..both_seated, red: { pid: 7, name: "a\"b" } })).red == { pid: 7, name: "ab" }
 
+# Oracle: legal opening squares from the known positions above.
+expect tap_choices(picked) == [33]
+
+expect {
+    typed = update(red_seated, 7, "a3b4")
+    typed.plies == 2 and typed.turn == "red" and typed.black.pid == 0
+}
+expect {
+    typed = update(both_seated, 7, "a3b4")
+    typed.plies == 1 and typed.turn == "black" and typed.black.pid == 9
+}

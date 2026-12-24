@@ -67,9 +67,16 @@ import {
   RangeParty,
   type RangeEntry,
   type RangeParams,
+  type RangeResponder,
   DEFAULT_RANGE_PARAMS,
   ENTRY_CHARGE,
 } from "./range.ts";
+import {
+  AsyncIndexedRangeParty,
+  IndexedRangeParty,
+  type AsyncRangeIndexSource,
+  type RangeIndexSource,
+} from "./range-index.ts";
 
 export const TAG = {
   challenge: 0x01,
@@ -286,8 +293,28 @@ function frame(tag: number, payload: Uint8Array): Uint8Array {
   return out;
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const HELD_EVENT_CONCURRENCY = 32;
+
+async function fetchHeldEventsInChunks(events: SyncEventStore, ids: readonly string[]): Promise<(HeldEvent | null)[]> {
+  if (events.heldEventsById) {
+    const found = await events.heldEventsById(ids);
+    return ids.map((id) => found.get(id) ?? null);
+  }
+  const out: (HeldEvent | null)[] = new Array(ids.length);
+  for (let i = 0; i < ids.length; i += HELD_EVENT_CONCURRENCY) {
+    const slice = ids.slice(i, i + HELD_EVENT_CONCURRENCY);
+    const results = await Promise.all(slice.map((id) => events.heldEvent(id)));
+    for (let j = 0; j < results.length; j++) {
+      out[i + j] = results[j];
+    }
+  }
+  return out;
+}
+
 function jsonFrame(tag: number, value: unknown): Uint8Array {
-  return frame(tag, new TextEncoder().encode(JSON.stringify(value)));
+  return frame(tag, TEXT_ENCODER.encode(JSON.stringify(value)));
 }
 
 /**
@@ -298,7 +325,7 @@ function jsonFrame(tag: number, value: unknown): Uint8Array {
  * refusal names the repeated key, in the native gate's vocabulary.
  */
 export function parseJson(payload: Uint8Array): unknown {
-  const text = new TextDecoder().decode(payload);
+  const text = TEXT_DECODER.decode(payload);
   const value: unknown = JSON.parse(text);
   assertNoDuplicateKeys(text);
   return value;
@@ -397,6 +424,16 @@ export interface SyncEventStore {
   heads(authors?: string[]): Awaitable<Head[]>;
   syncEntries(): Awaitable<{ author: string; seq: number; id: string }[]>;
   heldEvent(id: string): Awaitable<HeldEvent | null>;
+  /** The ids among `ids` this store holds, in fewer round trips
+   * than one `heldEvent` each. Optional: a store without it is asked
+   * id by id (#29742). */
+  heldIds?(ids: readonly string[]): Awaitable<Set<string>>;
+  /** The store's range index, built first if it has none yet; a store
+   * without one answers range flights from `syncEntries` (#29782). */
+  rangeIndex?(): Awaitable<RangeIndexSource | AsyncRangeIndexSource>;
+  /** The events among `ids` this store holds, with their bytes, in
+   * fewer round trips than one `heldEvent` each. Optional (#29745). */
+  heldEventsById?(ids: readonly string[]): Awaitable<Map<string, HeldEvent>>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
   ingestVerifiedBatch(
     receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
@@ -406,7 +443,8 @@ export interface SyncEventStore {
     rawEvents: Uint8Array[],
     nowMs: number,
   ): Awaitable<IngestOutcome[]>;
-  conflictReports(): Awaitable<ConflictReport[]>;
+  /** Open fork reports; given authors, only theirs (#30230). */
+  conflictReports(authors?: readonly string[]): Awaitable<ConflictReport[]>;
 }
 
 export interface ServerSessionOptions {
@@ -465,6 +503,32 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
+export const MAX_ANNOUNCED_HEADS = 256;
+
+function parseHeads(raw: unknown): Head[] {
+  if (!Array.isArray(raw) || raw.length > MAX_ANNOUNCED_HEADS) {
+    throw new Error(`announced heads must be an array of at most ${MAX_ANNOUNCED_HEADS} entries`);
+  }
+  return raw.map((item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error("each head must be an object");
+    }
+    const h = item as Record<string, unknown>;
+    if (
+      typeof h.author !== "string" ||
+      h.author.length === 0 ||
+      h.author.length > 128 ||
+      typeof h.next_seq !== "number" ||
+      !Number.isSafeInteger(h.next_seq) ||
+      h.next_seq < 0 ||
+      (h.head !== null && (typeof h.head !== "string" || h.head.length > 128))
+    ) {
+      throw new Error("invalid head entry");
+    }
+    return { author: h.author, next_seq: h.next_seq, head: h.head as string | null };
+  });
+}
+
 /** Parse a stored snapshot; throws on anything that is not exactly
  * a version-1 snapshot, so a damaged row never half-restores. */
 export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
@@ -488,6 +552,7 @@ export function parseSessionSnapshot(value: unknown): BridgeSessionSnapshot {
   ) {
     throw new Error("not a bridge session snapshot");
   }
+  parseHeads(s.announced);
   for (const f of s.rangeFlight) hexToBytes(f);
   return s as BridgeSessionSnapshot;
 }
@@ -498,6 +563,12 @@ export class BridgeSessionServer {
   private announced: Head[] = [];
   private learned = new Set<string>();
   private rangeFlight: Uint8Array[] = [];
+  /** The sync set's range party, built once per session and rebuilt
+   * only after this session ingests a batch: loading and sorting the
+   * whole set on every flight cost O(n log n) per round. Other writers'
+   * events reach the next session, as they would have if they had
+   * landed a moment later. Not snapshotted: a resumed session rebuilds. */
+  private rangeParty: RangeResponder | AsyncIndexedRangeParty | null = null;
   private spent = 0;
   private closed = false;
   private tokenIssued = false;
@@ -553,7 +624,7 @@ export class BridgeSessionServer {
       return;
     }
     const { nonce } = issueNonce(this.opts.store, this.now());
-    this.send(frame(TAG.challenge, new TextEncoder().encode(nonce)));
+    this.send(frame(TAG.challenge, TEXT_ENCODER.encode(nonce)));
   }
 
   /** The session's state between messages (#15484). */
@@ -609,7 +680,7 @@ export class BridgeSessionServer {
       }
       switch (tag) {
         case TAG.hello:
-          this.announced = parseJson(payload) as Head[];
+          this.announced = parseHeads(parseJson(payload));
           this.send(jsonFrame(TAG.hello, await this.events.heads()));
           return;
         case TAG.resume:
@@ -652,22 +723,31 @@ export class BridgeSessionServer {
       persistPeer: true,
     });
     if (!peer) return this.fail("auth_failed", "the ID-key proof did not verify");
+    if (this.opts.store.metaGet("bridge:b02:revocations:v1") !== null) {
+      try {
+        new BridgeRevocationRegistry(this.opts.store).check(this.opts.irohHex, [], this.now(), this.opts.bindingId);
+      } catch {
+        this.opts.store.metaDelete?.(`bridge:verified-peer:${peer.receiptId}`);
+        return this.fail("bridge_peer_revoked", "peer is revoked under the installed B02 snapshot");
+      }
+    }
     this.verifiedPeer = peer;
     this.authed = true;
   }
 
   private async onResume(payload: Uint8Array): Promise<void> {
-    const body = parseJson(payload) as {
-      token: string;
-      positions: { author: string; next_seq: number; head: string | null }[];
-    };
+    const body = parseJson(payload) as { token?: unknown; positions?: unknown };
+    if (typeof body?.token !== "string" || body.token.length === 0 || body.token.length > 128) {
+      return this.fail("resume_rejected", "the resume token is unknown or expired");
+    }
+    const positions = parseHeads(body.positions);
     if (!checkResumeToken(this.opts.store, body.token, this.opts.bindingId, this.now())) {
       return this.fail("resume_rejected", "the resume token is unknown or expired");
     }
-    this.announced = body.positions;
+    this.announced = positions;
     this.send(
       jsonFrame(TAG.resumed, {
-        positions: await this.events.heads(body.positions.map((p) => p.author)),
+        positions: await this.events.heads(positions.map((p) => p.author)),
       }),
     );
   }
@@ -688,21 +768,36 @@ export class BridgeSessionServer {
       this.send(frame(TAG.range, frameFlight([{ upper: null, mode: { t: "skip" } }], this.params.frameBudget)[0]));
       return;
     }
-    const party = new RangeParty(await this.events.syncEntries());
-    const reply = party.respond(flight, this.params, this.learned);
+    // A store with a range index answers from it (#29782), so the
+    // session never holds the whole sync set; one without it builds
+    // the set in memory as before.
+    if (this.rangeParty === null) {
+      const index = this.events.rangeIndex ? await this.events.rangeIndex() : null;
+      this.rangeParty =
+        index === null
+          ? new RangeParty(await this.events.syncEntries())
+          : "async" in index
+            ? new AsyncIndexedRangeParty(index)
+            : new IndexedRangeParty(index);
+    }
+    const reply = await this.rangeParty.respond(flight, this.params, this.learned);
     for (const wire of frameFlight(reply, this.params.frameBudget)) {
       this.send(frame(TAG.range, wire));
     }
   }
 
   private async onWant(payload: Uint8Array): Promise<void> {
-    const ids = parseJson(payload) as string[];
-    if (!Array.isArray(ids) || ids.length > this.limits.maxWantIds) {
+    const rawIds = parseJson(payload);
+    if (!Array.isArray(rawIds) || rawIds.length > this.limits.maxWantIds) {
       return this.fail("want_too_large", `a want may name at most ${this.limits.maxWantIds} ids`);
     }
+    if (!rawIds.every((id): id is string => typeof id === "string")) {
+      return this.fail("want_invalid", "every want entry must be a string event id");
+    }
+    const uniqueIds = [...new Set(rawIds)];
+    const lookedUp = await fetchHeldEventsInChunks(this.events, uniqueIds);
     const held: Uint8Array[] = [];
-    for (const id of ids) {
-      const event = await this.events.heldEvent(id);
+    for (const event of lookedUp) {
       if (event) held.push(event.bytes);
     }
     this.sendBatches(held);
@@ -710,11 +805,17 @@ export class BridgeSessionServer {
     // Answering done: now the store asks for what it learned it is
     // missing (bounded like any want). The client answers with
     // batches and its own WANT_END, then closes with DONE.
+    const learnedIds = [...this.learned];
     const missing: string[] = [];
-    for (const id of this.learned) {
-      if (!(await this.events.heldEvent(id))) missing.push(id);
+    for (let i = 0; i < learnedIds.length && missing.length < this.limits.maxWantIds; i += HELD_EVENT_CONCURRENCY) {
+      const chunk = learnedIds.slice(i, i + HELD_EVENT_CONCURRENCY);
+      const held = this.events.heldIds ? await this.events.heldIds(chunk) : null;
+      const results = held ? null : await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
+      for (let j = 0; j < chunk.length && missing.length < this.limits.maxWantIds; j++) {
+        if (held ? !held.has(chunk[j]) : !results?.[j]) missing.push(chunk[j]);
+      }
     }
-    this.send(jsonFrame(TAG.want, missing.slice(0, this.limits.maxWantIds)));
+    this.send(jsonFrame(TAG.want, missing));
   }
 
   private sendBatches(events: Uint8Array[]): void {
@@ -751,9 +852,20 @@ export class BridgeSessionServer {
       outboxHooks: this.opts.outboxHooks,
       preflight: async (events) => {
         if (!this.opts.guardBatch) return;
-        let newBytes = 0;
+        const uniqueEvents: SignedEvent[] = [];
+        const seenIds = new Set<string>();
         for (const event of events) {
-          if (!(await this.events.heldEvent(event.id))) newBytes += event.bytes.length;
+          if (!seenIds.has(event.id)) {
+            seenIds.add(event.id);
+            uniqueEvents.push(event);
+          }
+        }
+        const ids = uniqueEvents.map((event) => event.id);
+        const heldIds = this.events.heldIds ? await this.events.heldIds(ids) : null;
+        const existing = heldIds ? null : await fetchHeldEventsInChunks(this.events, ids);
+        let newBytes = 0;
+        for (let i = 0; i < uniqueEvents.length; i++) {
+          if (heldIds ? !heldIds.has(ids[i]) : !existing?.[i]) newBytes += uniqueEvents[i].bytes.length;
         }
         const verdict = await this.opts.guardBatch(newBytes);
         if (verdict === false) {
@@ -765,6 +877,7 @@ export class BridgeSessionServer {
       afterCommit: this.opts.afterBatchCommit,
     });
     const outcomes = admission.outcomes;
+    this.rangeParty = null;
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),
@@ -870,7 +983,7 @@ export class BridgeClient {
     const store = this.opts.store;
     // AUTH: answer the server's challenge with the ID-key proof.
     const challenge = await this.nextTag(TAG.challenge);
-    const nonce = new TextDecoder().decode(challenge);
+    const nonce = TEXT_DECODER.decode(challenge);
     const transcriptBytes = authTranscript(this.opts.bindingId, nonce, "ws", bodyHashHex(new Uint8Array(0)));
     const signature = await this.opts.key.sign(transcriptBytes);
     this.transport.send(jsonFrame(TAG.auth, { nonce, signature: bytesToHex(signature) }));
@@ -891,7 +1004,7 @@ export class BridgeClient {
     const learned = new Set<string>();
     const authored: { author: string; id: string }[] = [];
     let spent = 0;
-    let myParty = new RangeParty(store.syncEntries());
+    const myParty = new RangeParty(store.syncEntries());
     let msg: RangeEntry[] = [myParty.fullRange()];
     let sentSkip = false;
     let receivedSkip = false;
@@ -916,7 +1029,6 @@ export class BridgeClient {
         msg = [{ upper: null, mode: { t: "skip" } }];
         continue;
       }
-      myParty = new RangeParty(store.syncEntries());
       msg = myParty.respond(flight, this.params, learned);
     }
 

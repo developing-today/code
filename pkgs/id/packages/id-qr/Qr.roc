@@ -165,14 +165,54 @@ Qr := {}.{
         }
     }
 
+    ## Side length in modules (`17 + 4 * version`) for a QR symbol version.
+    version_size : U8 -> U64
+    version_size = |version| 17.U64 + 4.U64 * U8.to_u64(version)
+
+    ## Total number of modules stored in the matrix (`size * size` when valid).
+    module_count : QrMatrix -> U64
+    module_count = |qr| List.len(qr.modules)
+
+    ## Count of dark (`Bool.True`) modules in the matrix.
+    dark_module_count : QrMatrix -> U64
+    dark_module_count = |qr| List.fold(qr.modules, 0.U64, |acc, dark| if dark { acc + 1 } else { acc })
+
+    ## Rendered side length in modules including the standard quiet zone on both sides.
+    total_size_with_quiet : QrMatrix -> U64
+    total_size_with_quiet = |qr| qr.size + 2 * quiet_zone
+
+    ## True when `text` is non-empty and every byte belongs to the 45-character
+    ## ISO/IEC 18004 QR Alphanumeric character set.
+    is_alphanumeric_text : Str -> Bool
+    is_alphanumeric_text = |text| {
+        bytes = Str.to_utf8(text)
+        len = List.len(bytes)
+        len > 0 and all_alnum(bytes, 0, len)
+    }
+
     # =========================================================================
     # Renderers: SVG (`id-core/src/qr.rs` exact), Halfblock, ASCII
     # =========================================================================
 
+    ## Rendering accepts the same version/side profile as the encoder.
+    ## A raw record with inconsistent dimensions does not start a render.
+    renderable_shape : QrMatrix -> Bool
+    renderable_shape = |qr| {
+        if qr.version == 0 or qr.version > max_version or qr.size != 17 + 4 * U8.to_u64(qr.version) {
+            Bool.False
+        } else {
+            List.len(qr.modules) == qr.size * qr.size
+        }
+    }
+
     ## Render QR code as compact SVG matching `id-core/src/qr.rs` verbatim
     ## (`QUIET_ZONE = 4`, single `<path>` with `M{x} {y}h1v1h-1z` per dark module).
+    ## An inconsistent matrix shape yields an empty string.
     to_svg : QrMatrix -> Str
-    to_svg = |qr| {
+    to_svg = |qr| if renderable_shape(qr) { render_svg(qr) } else { "" }
+
+    render_svg : QrMatrix -> Str
+    render_svg = |qr| {
         total = qr.size + 2 * quiet_zone
         total_s = U64.to_str(total)
         qz_s = U64.to_str(quiet_zone)
@@ -202,7 +242,7 @@ Qr := {}.{
     ## Render QR code using Unicode half-block characters (`▀`, `▄`, `█`, ` `)
     ## with a 4-module light quiet zone and zero ANSI escape sequences.
     to_halfblock : QrMatrix -> Str
-    to_halfblock = |qr| to_halfblock_with_quiet(qr, quiet_zone)
+    to_halfblock = |qr| if renderable_shape(qr) { to_halfblock_with_quiet(qr, quiet_zone) } else { "" }
 
     to_halfblock_with_quiet : QrMatrix, U64 -> Str
     to_halfblock_with_quiet = |qr, qz| {
@@ -243,7 +283,10 @@ Qr := {}.{
 
     ## Render QR code as plain ASCII (`##` dark, `  ` light) with 4-module quiet zone.
     to_ascii : QrMatrix -> Str
-    to_ascii = |qr| {
+    to_ascii = |qr| if renderable_shape(qr) { render_ascii(qr) } else { "" }
+
+    render_ascii : QrMatrix -> Str
+    render_ascii = |qr| {
         total = qr.size + 2 * quiet_zone
         rows = ascii_rows(qr, quiet_zone, total, 0, [])
         Str.join_with(rows, "\n")
@@ -1717,6 +1760,23 @@ expect {
             }
             Qr.decode_matrix(corrupted, qr.size) == Err(ReedSolomonError)
         }
+        Err(_) => Bool.False
+    }
+}
+
+# Matrix dimension, density, quiet-zone, and alphanumeric-set queries
+expect Qr.version_size(1.U8) == 21
+expect Qr.version_size(10.U8) == 57
+expect Qr.is_alphanumeric_text("HELLO WORLD 123") == Bool.True
+expect Qr.is_alphanumeric_text("hello") == Bool.False
+expect Qr.is_alphanumeric_text("") == Bool.False
+expect {
+    match Qr.encode("HELLO", M) {
+        Ok(qr) =>
+            Qr.module_count(qr) == qr.size * qr.size
+            and Qr.total_size_with_quiet(qr) == qr.size + 8
+            and Qr.dark_module_count(qr) > 0
+            and Qr.dark_module_count(qr) < Qr.module_count(qr)
         Err(_) => Bool.False
     }
 }

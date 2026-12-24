@@ -37,11 +37,9 @@ struct EcTestIssuer {
 impl EcTestIssuer {
     fn new() -> Self {
         let rng = SystemRandom::new();
-        let pkcs8 =
-            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
-                .unwrap();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
         Self { pair, rng }
     }
 
@@ -103,8 +101,14 @@ fn exp_and_iat_leeway_boundaries_are_enforced() {
     let mut future_iat = valid_claims("n-time");
     future_iat["iat"] = json!(NOW + policy.leeway_secs + 1);
     assert_eq!(
-        validate_id_token(&issuer.sign(&hdr, &future_iat), &jwks, &policy, "n-time", NOW)
-            .unwrap_err(),
+        validate_id_token(
+            &issuer.sign(&hdr, &future_iat),
+            &jwks,
+            &policy,
+            "n-time",
+            NOW
+        )
+        .unwrap_err(),
         OidcError::Claim("iat")
     );
 

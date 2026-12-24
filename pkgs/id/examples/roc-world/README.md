@@ -18,13 +18,14 @@ The host/guest boundary is specified in [ABI v1](ABI.md), including the
 A world program provides these functions:
 
 ```
-init    : U64 -> model                    # seed from the host
-update  : model, U64, Str -> model        # second argument is the participant id
-view    : model -> Str                    # legacy text or a portable screen document
-records : model -> Str                    # optional JSON object projection
-wants : model -> Str                      # optional: subscriptions and requests
+init     : U64 -> model                   # seed from the host
+update   : model, U64, Str -> model       # second argument is the participant id
+view     : model -> Str                   # legacy text or a portable screen document
+layout   : model, U64, U64 -> Str         # viewport-sized rendering
+records  : model -> Str                   # optional JSON object projection
+wants    : model -> Str                   # optional: subscriptions and requests
 snapshot : model -> Str                   # state as text, for journal checkpoints
-restore : Str -> model                    # inverse of snapshot
+restore  : Str -> model                   # inverse of snapshot
 ```
 
 `update` and `view` are pure: they read the model and their arguments and
@@ -59,16 +60,23 @@ viewport metadata.
 `wants` is the capability protocol: a JSON document of the subscriptions the
 program holds and the one-shot requests it has outstanding
 (`{"v":1,"subscribe":["players","time.tick:5000"],"requests":[{"id":"r1","cap":"time.now"}]}`).
-The host answers each new request with a host event (participant 0) carrying
-`{"cap":"result","id":"r1","ok":true,"value":...}` or `"ok":false` with an
-error code, and delivers subscription events (`time.tick`, `players`) as host
-events too. Every host event is journaled once the program accepts it, so
-replay is exact. A request to a capability the world has not granted is
-answered with `cap_denied` — never silently. See the design doc for the catalog
-(`time.now`, `time.tick`, `random.u64`, `players`, `players.list`,
-`chat.say`, `chat.history`, `records.read`, `schedule.at`, `schedule.cancel`,
-`world.info`, and the platform modules `Key`, `Screen`, `RocJson`, `RocGrid`,
-`RocCap`, `RocText`).
+The host parses wants JSON with duplicate-key rejection
+(`parse_json_without_duplicate_keys`), requires each request's `args` to be a
+JSON object or `null`, caps `loc.watch` subscriptions at `MAX_LOC_WATCHES = 4`
+(minimum interval `MIN_LOC_WATCH_INTERVAL_MS = 5000` ms), and caps host-to-guest
+result events at `MAX_EVENT_BYTES = 65536` (`result_too_large`). The host answers
+each new request with a host event (participant 0) carrying
+`{"cap":"result","id":"r1","ok":true,"value":...}` or `"ok":false` with a
+stable error code (and an optional advisory `"reason"` string on refusals), and
+delivers subscription events (`time.tick`, `players`) as host events too. Every
+host event is journaled once the program accepts it, so replay is exact. A
+request to a capability the world has not granted is answered with `cap_denied`
+— never silently. See [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)
+for the wire contract and catalog (`time.now`, `time.tick`, `random.u64`,
+`players`, `players.list`, `chat.say`, `chat.history`, `records.read`,
+`schedule.at`, `schedule.cancel`, `world.info`, plus the nine exposed platform
+modules `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`,
+`Ui`, and `Line`).
 
 `schedule.at` asks for one fire of a named schedule at a unix-millisecond time
 (a time already past fires on the next wakeup; one more than 30 days ahead is refused).
@@ -85,7 +93,10 @@ floating-point conversion. Decode accepts at most 65,536 UTF-8 bytes and 64
 nested arrays/objects; exceeding either bound is an explicit error. Encoding
 also validates number lexemes and returns an error rather than emitting
 malformed JSON. Duplicate object keys are preserved, and `get` returns the
-first matching key.
+first matching key. `get_digits_u64_or(value, key, max_digits, fallback)`
+reads a numeric field as 1 to `max_digits` ASCII digits (capped at 19 so
+the result always fits in `U64`), returning `fallback` for missing keys,
+non-numbers, signs, fractions, exponents, or overlong digit runs.
 
 The platform also exposes `RocGrid.roc` as `pf.RocGrid` for row-major byte
 grids. `new`, `in_bounds`, `index`, `get`, `set`, `count`, `neighbors4`, and
@@ -122,6 +133,13 @@ as trimmed plain lines and a transition as only the changed lines.
 The currency underneath all three is `Screen.diff_cells`, the minimal
 set of cells a transition must write, so a game never changes when
 the mode does.
+
+`Ui.roc` is exposed as `pf.Ui`: the pure semantic UI builder emitting
+`semantic/1` and `semantic/2` JSON documents for `plaza_view`.
+
+`Line.roc` is exposed as `pf.Line`: the pure line-oriented stdio command parser
+and escape-free text formatter (guaranteeing zero `0x1B` ESC and C0/C1 control
+characters).
 
 One nightly caveat: with
 nightly-2026-10-04-130536d's wasm backend, `List.get` past the second
@@ -160,12 +178,15 @@ uploads before receiving upload chunks; authorized source compilation still
 installs through the normal Wasm validation and execution bounds. The default
 remains backward-compatible and accepts admin-authenticated raw modules.
 
-Source-only mode is not a compiler sandbox or compiler provenance guarantee:
-the server operator must trust the configured compiler and platform. The
-compiler version/digest is not yet recorded with each module; see the [source
-policy design record](../../../../doc/2026-10-14T20-00-05Z_feature_source_only_world_installs/2026-10-14T20-00-05Z_feature_source_only_world_installs.md)
-for tracked follow-ups. Native execution remains a separate opt-in and retains
-OS sandboxing.
+Source-only mode is not a compiler sandbox or a compiler supply-chain
+attestation: the server operator must trust the configured compiler and
+platform. What the server does record with each source-built module is the
+compiler's identity: every source build journals a source-build provenance
+record (the BLAKE3 digest of the compiler executable bytes and the version
+string the compiler reports for itself, alongside the platform-tree and
+source digests) in the install event, and that record is exposed in module
+info and via `id world provenance`. Native execution remains a separate
+opt-in and retains OS sandboxing.
 
 The host passes the id of the participant who sent an event as the second
 argument of `update`, so programs can implement turn-taking or per-player
@@ -182,3 +203,12 @@ cp ./out/roc_platform_abi.zig host/src/roc_platform_abi.zig
 Keep the Roc compiler pinned to the nightly the bindings were generated with
 (see the top of `host/src/roc_platform_abi.zig`); the ABI is pre-1.0 and
 changes between nightlies.
+
+After regenerating, `./build-host.sh` checks every symbol in the bindings
+against `host/src/host.zig` at compile time. A signature that no longer
+matches stops the build with one message per symbol, naming it, the
+signature `roc_platform_abi.zig` declares, the signature the host has and
+the ownership rule that symbol carries, instead of a bare linker or loader
+error later. Update the host function, or the `HostCalls` entry for an
+entrypoint, to match. `host/abi-diagnostics-test.sh` proves the check by
+mis-signing `roc_dbg` and `roc_init` in a copy of the host.

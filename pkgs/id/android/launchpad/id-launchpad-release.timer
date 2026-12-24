@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for verified Launchpad builds on the Fleet signing host
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

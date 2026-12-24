@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -42,7 +48,11 @@ fn gate_refuses_envelope_with_unknown_signature_suite() {
     let k = key(37);
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", k.verifying_key().to_bytes());
-    let gate = AdmissionGate::new(GatePolicy::admitting([DOMAIN.to_string()]), dir, ScopeBindingAuthorizer);
+    let gate = AdmissionGate::new(
+        GatePolicy::admitting([DOMAIN.to_string()]),
+        dir,
+        ScopeBindingAuthorizer,
+    );
 
     let payload = b"suite-check".to_vec();
     let body = Body {

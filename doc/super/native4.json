@@ -1,0 +1,146 @@
+{
+  "node": "v24.24.0",
+  "events": 1000000,
+  "samples": 500,
+  "actors": 61,
+  "cabinets": 31,
+  "scope": "Disposable SQLite, native ID descriptors, Worker feed and adjacency SQL. FTS, network, auth and hosted writes excluded.",
+  "loadMs": 248517.117502,
+  "objectRowsPerSecond": 16095.595507491787,
+  "sampledPacks": 101,
+  "indexMs": 16740.89603200002,
+  "counts": {
+    "objects": 4000031,
+    "blobs": 2000031,
+    "events": 1000000,
+    "post_context": 1000000,
+    "publication_actions": 1000000,
+    "publication_refs": 2000000
+  },
+  "beforeProjectionBytes": 6099914752,
+  "projectionBuildMs": 2106.248743000033,
+  "afterProjectionBytes": 6206263296,
+  "projectionBytes": 106348544,
+  "plans": {
+    "target": [
+      "CO-ROUTINE page",
+      "SEARCH post_context USING COVERING INDEX by_target (target=? AND seq>? AND seq<?)",
+      "SCAN page",
+      "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN",
+      "SEARCH o USING INDEX sqlite_autoindex_objects_1 (id=?) LEFT-JOIN",
+      "SEARCH b USING INDEX sqlite_autoindex_blobs_1 (hash=?) LEFT-JOIN"
+    ],
+    "adjacent": [
+      "CO-ROUTINE page",
+      "MERGE (UNION)",
+      "LEFT",
+      "CO-ROUTINE (subquery-1)",
+      "SEARCH objects USING COVERING INDEX symmetric_outgoing (src=? AND seq<?)",
+      "SCAN (subquery-1)",
+      "USE TEMP B-TREE FOR ORDER BY",
+      "RIGHT",
+      "CO-ROUTINE (subquery-4)",
+      "SEARCH objects USING INDEX incoming (dst=? AND seq<?)",
+      "CORRELATED SCALAR SUBQUERY 3",
+      "SEARCH publication_actions USING COVERING INDEX sqlite_autoindex_publication_actions_2 (edge=?)",
+      "SCAN (subquery-4)",
+      "USE TEMP B-TREE FOR ORDER BY",
+      "SCAN page",
+      "SEARCH o USING INTEGER PRIMARY KEY (rowid=?)"
+    ],
+    "baseline": [
+      "CO-ROUTINE hit",
+      "SEARCH e USING COVERING INDEX event_actor (actor=? AND seq>? AND seq<?)",
+      "SEARCH c USING COVERING INDEX by_target (target=? AND seq=? AND rowid>? AND rowid<?)",
+      "SCAN hit",
+      "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "projection": [
+      "CO-ROUTINE hit",
+      "SEARCH super_actor_target USING PRIMARY KEY (actor=? AND target=? AND seq>? AND seq<?)",
+      "SCAN hit",
+      "SEARCH e USING INTEGER PRIMARY KEY (rowid=?)",
+      "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ]
+  },
+  "queries": {
+    "recent_before": {
+      "samples": 250,
+      "firstMs": 1.3570330000366084,
+      "p50Ms": 0.6686120000085793,
+      "p95Ms": 0.8203349999967031,
+      "p99Ms": 1.056382000038866,
+      "perSecond": 1434.284955967117
+    },
+    "mine_before": {
+      "samples": 250,
+      "firstMs": 1.1120840000221506,
+      "p50Ms": 0.8024880000157282,
+      "p95Ms": 1.0031329999910668,
+      "p99Ms": 3.723589000001084,
+      "perSecond": 1165.3895271598692
+    },
+    "target_before": {
+      "samples": 250,
+      "firstMs": 1.0234540000092238,
+      "p50Ms": 0.7673669999931008,
+      "p95Ms": 0.9435960000264458,
+      "p99Ms": 1.7519630000460893,
+      "perSecond": 1237.4979112908072
+    },
+    "incoming": {
+      "samples": 500,
+      "firstMs": 0.4223499999498017,
+      "p50Ms": 0.3600289999740198,
+      "p95Ms": 0.4156610000063665,
+      "p99Ms": 0.8251020000316203,
+      "perSecond": 2719.094669393047
+    },
+    "intersection": {
+      "samples": 500,
+      "firstMs": 0.6859479999984615,
+      "p50Ms": 0.5659209999721497,
+      "p95Ms": 0.6506560000125319,
+      "p99Ms": 1.0764210000052117,
+      "perSecond": 1823.3789388085374
+    },
+    "projected": {
+      "samples": 500,
+      "firstMs": 0.16340999997919425,
+      "p50Ms": 0.2469730000011623,
+      "p95Ms": 0.3100049999775365,
+      "p99Ms": 0.42210000002523884,
+      "perSecond": 4512.366388262837
+    },
+    "recent_after": {
+      "samples": 250,
+      "firstMs": 0.8525929999887012,
+      "p50Ms": 0.6569249999593012,
+      "p95Ms": 0.7650039999862202,
+      "p99Ms": 0.9564049999462441,
+      "perSecond": 1440.50039341945
+    },
+    "mine_after": {
+      "samples": 250,
+      "firstMs": 1.0250249999808148,
+      "p50Ms": 0.8010169999906793,
+      "p95Ms": 0.9826139999786392,
+      "p99Ms": 1.2758239999529906,
+      "perSecond": 1210.2194922807562
+    },
+    "target_after": {
+      "samples": 250,
+      "firstMs": 1.252959999954328,
+      "p50Ms": 0.7659250000142492,
+      "p95Ms": 0.9530199999571778,
+      "p99Ms": 1.3997760000056587,
+      "perSecond": 1253.5397141069284
+    }
+  },
+  "intersectionSpeedupP95": 2.098856470249446,
+  "peakRssKiB": 737348
+}

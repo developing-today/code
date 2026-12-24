@@ -1,0 +1,25 @@
+name: Fleet conductor hosted automatic deploy
+
+# U6 automatic release for the hosted conductor. The shared workflow
+# builds and tests the Worker, stages the exact main commit, checks
+# /health and /version, promotes only after the gate, and records the
+# deployed SHA. Its manual workflow_dispatch remains the rollback surface.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/fleet/conductor-hosted/**"
+      - ".github/workflows/fleet-conductor-hosted-deploy.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: fleet-conductor-hosted
+      operation: deploy
+      record_workflow: fleet-conductor-hosted-deploy.yml
+    secrets: inherit

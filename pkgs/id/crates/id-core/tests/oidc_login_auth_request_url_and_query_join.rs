@@ -37,11 +37,9 @@ struct EcTestIssuer {
 impl EcTestIssuer {
     fn new() -> Self {
         let rng = SystemRandom::new();
-        let pkcs8 =
-            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
-                .unwrap();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
         Self { pair, rng }
     }
 
@@ -114,4 +112,15 @@ fn authorization_request_url_encodes_params_and_preserves_existing_query() {
             .url()
             .starts_with("https://idp.example/auth?prompt=consent&")
     );
+
+    let req_with_fragment = AuthorizationRequest::new(
+        "https://idp.example/auth#section",
+        "client-3",
+        "https://app.example/cb",
+        &pkce,
+    );
+    let url = req_with_fragment.url();
+    assert!(url.starts_with("https://idp.example/auth?response_type=code&"));
+    assert!(url.ends_with("#section"));
+    assert!(url.find("response_type=code").unwrap() < url.find('#').unwrap());
 }

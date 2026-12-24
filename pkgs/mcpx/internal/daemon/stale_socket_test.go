@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/developing-today/code/pkgs/mcpx/internal/config"
 	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
@@ -161,4 +163,73 @@ func TestClearStaleSocketAbsentPath(t *testing.T) {
 	if err := s.clearStaleSocket(); err != nil {
 		t.Fatalf("absent socket path should be a no-op, got: %v", err)
 	}
+}
+
+func TestConcurrentServerListenAllowsExactlyOneWinner(t *testing.T) {
+	// Regression for #26579: concurrent autostart daemons targeting the same
+	// socket must serialize through the startup lock so at most one daemon
+	// binds the socket and publishes daemon info; losers must fail with
+	// "already listening" without unlinking the winner's socket.
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := testsupport.SocketDir(t)
+	sock := filepath.Join(dir, "daemon.sock")
+	infoPath := filepath.Join(dir, "daemon.json")
+
+	const n = 8
+	servers := make([]*Server, n)
+	for i := 0; i < n; i++ {
+		srv, err := NewServer(Options{
+			Config:  &config.Config{MCPServers: map[string]*config.Server{}},
+			Paths:   Paths{State: dir, Cache: dir, Socket: sock, Info: infoPath},
+			Version: "test",
+			Logger:  log.New(io.Discard, "", 0),
+		})
+		if err != nil {
+			t.Fatalf("NewServer %d: %v", i, err)
+		}
+		servers[i] = srv
+		t.Cleanup(srv.reg.Close)
+	}
+
+	start := make(chan struct{})
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			errs[i] = servers[i].Listen(0)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	winners := 0
+	for i, err := range errs {
+		if err == nil {
+			winners++
+			srv := servers[i]
+			t.Cleanup(func() {
+				if srv.unixLn != nil {
+					_ = srv.unixLn.Close()
+				}
+				if srv.tcpLn != nil {
+					_ = srv.tcpLn.Close()
+				}
+			})
+			continue
+		}
+		if !strings.Contains(err.Error(), "already listening") {
+			t.Errorf("loser %d unexpected error: %v", i, err)
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("winners = %d, want exactly 1 (errs=%v)", winners, errs)
+	}
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("winning socket is not connectable: %v", err)
+	}
+	_ = c.Close()
 }

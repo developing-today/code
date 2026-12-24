@@ -9,6 +9,7 @@ import type { FlowAnalytics } from "./flow-analytics.ts";
 import { flowChartsHtml } from "./flow-charts.ts";
 import type { DashAction } from "./actions.ts";
 import { cardState } from "./card-state.ts";
+import { isEpicChildDone } from "./epics.ts";
 import { serviceHomeLinks } from "./service-links.ts";
 import {
   type GhItem,
@@ -88,6 +89,17 @@ import {
 import { forecastSummaryHtml, timelineTable, epicRollupHtml } from "./render-board.ts";
 import { renderSectionPrompt } from "./prompt-widget.ts";
 import { coverageSectionHtml, statusTaxonomyHtml } from "./render-views.ts";
+
+function noEpicBucketHtml(pool: readonly ProjectPoolItem[]): string {
+  const items = uniqueProjectItemsByRef(pool).filter((item) => item.kind !== "Epic" && !isValidRef(item.epicRef));
+  const rows = items
+    .map(
+      (item) =>
+        `<li><a href="${esc(item.issueUrl)}">${esc(item.repo)}#${item.number} — ${esc(item.title)}</a> <span class="muted">${esc(item.status?.trim() || "no status")} · issue ${esc(item.state)}</span></li>`,
+    )
+    .join("");
+  return `<section class="no-epic-bucket"><h2>No epic (${items.length})</h2>${items.length ? `<ul>${rows}</ul>` : '<p class="muted">No unassigned pool items.</p>'}</section>`;
+}
 
 export function projectsBodyHtml(
   pool: ProjectPoolItem[],
@@ -286,6 +298,7 @@ export function projectsBodyHtml(
         ]
       : []),
   ].join("")}</div>
+${noEpicBucketHtml(shown)}
 ${opts.audit && (opts.audit.poolTotalItems ?? opts.audit.totalItems) > pool.length ? `<div class="banner">Board total ${opts.audit.poolTotalItems ?? opts.audit.totalItems} items; this pool renders ${pool.length} linked issue/PR items. ${(opts.audit.poolTotalItems ?? opts.audit.totalItems) - pool.length} board item${(opts.audit.poolTotalItems ?? opts.audit.totalItems) - pool.length === 1 ? " is" : "s are"} draft or unlinked (no issue/PR to link to) and not rendered as cards \u2014 counted in the audit in <a href="/api/projects.json">/api/projects.json</a>, never silently dropped.</div>` : ""}
 ${shown.length !== pool.length ? `<p class="muted">Filters show ${shown.length} of ${pool.length} pool items.</p>` : ""}
 ${unsetCount > 0 ? `<div class="banner">${unsetCount} pool item${unsetCount === 1 ? "" : "s"} carry no Area — they belong to no project page until Area is set on the Project. Setting Area is the orchestrator's reconciliation job; this count keeps the gap visible. <a href="${base}?area=${encodeURIComponent(UNSET_AREA)}">View the (unset) bucket →</a></div>` : ""}
@@ -607,7 +620,7 @@ function graphNodeActionsHtml(nodeRef: RefKey, context?: EpicGraphActionContext)
   const tier = drewItem ? "needs-drew" : "needs-orchestrator";
   const objectRef = tierItemObjectRef(item);
   const actions = context?.actionsByObject?.get(objectRef);
-  const state = cardState(actions);
+  const state = cardState(actions, Date.now(), item);
   const disabledReason =
     item.source === "watchdog" || context?.orchestrationState === "live"
       ? undefined
@@ -658,7 +671,7 @@ function epicGraphOneHtml(
   const poolByRef = new Map(items.map((p) => [p.ref, p]));
   const unresolvedOf = (ref: RefKey): boolean => {
     const held = poolByRef.get(ref);
-    return held === undefined || held.state === "open";
+    return held === undefined || (held.state === "open" && !isEpicChildDone(held));
   };
   const summary = `<p class="muted"><strong>${g.memberCount} item${g.memberCount === 1 ? "" : "s"} in this epic</strong> · ${g.blockedCount} blocked on an unresolved blocker · ${g.externalCount} one-hop reference${g.externalCount === 1 ? "" : "s"} outside this pool (unresolved — status unknown, never counted as resolved).</p>`;
   const cycleGroupsHtml = g.cycleGroups.length
@@ -1055,10 +1068,10 @@ export function queuePanelHtml(snapshot: QueueSnapshot | null): string {
   const streamRows = snapshot.queues
     .map(
       (q) =>
-        `<tr><td>${esc(q.queue)}</td><td>${q.queued}</td><td>${q.claimed}</td><td>${q.parked}</td><td>${q.blocked}</td><td>${q.done}</td><td>${esc(age(q.oldestQueuedAgeMs))}</td><td>${q.terminalEvents24h} / ${q.terminalEvents7d}</td></tr>`,
+        `<tr><td>${esc(q.queue)}</td><td>${q.queued}</td><td>${q.claimed}</td><td>${q.parked}</td><td>${q.blocked}</td><td>${q.done}</td><td>${esc(age(q.oldestQueuedAgeMs))}</td><td>${q.terminalEvents24h} / ${q.terminalEvents7d}</td><td>${q.failedEvents24h} / ${q.failedEvents7d}</td></tr>`,
     )
     .join("");
-  const streams = `<table><caption>Queue streams</caption><thead><tr><th scope="col">Queue stream</th><th scope="col">Queued</th><th scope="col">Claimed</th><th scope="col">Parked</th><th scope="col">Blocked</th><th scope="col">Done</th><th scope="col">Oldest queued</th><th scope="col">Terminal 24h / 7d</th></tr></thead><tbody>${streamRows}</tbody></table>`;
+  const streams = `<table><caption>Queue streams</caption><thead><tr><th scope="col">Queue stream</th><th scope="col">Queued</th><th scope="col">Claimed</th><th scope="col">Parked</th><th scope="col">Blocked</th><th scope="col">Done</th><th scope="col">Oldest queued</th><th scope="col">Terminal 24h / 7d</th><th scope="col">Failed events 24h / 7d</th></tr></thead><tbody>${streamRows}</tbody></table>`;
   const idItems = snapshot.tasks.filter(
     (task) =>
       task.repo === "developing-today/code" &&

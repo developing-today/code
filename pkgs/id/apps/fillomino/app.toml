@@ -1,0 +1,23 @@
+[app]
+id = "fillomino"
+name = "Fillomino"
+version = "0.1.0"
+description = "Region-growing logic puzzle: fill a 5x5 to 7x7 grid with numbers so every region of equal numbers has exactly that many cells. Seeded deals from a bank of puzzles, each checked for a unique solution."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/fillomino"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/fillomino-web.wasm"
+purity = "pure"
+permissions = []

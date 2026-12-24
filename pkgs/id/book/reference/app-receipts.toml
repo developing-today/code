@@ -1,0 +1,2407 @@
+[[receipt]]
+app = "qotd"
+surface = "host:roc-stdio"
+task = "date, clear corpus and quit"
+revision = "6d09a4a870e03fa842a6b7567ffb9e5f53733cba"
+run = "https://github.com/dezren39/fleet/actions/runs/48729870637"
+
+[[receipt]]
+app = "tic-tac-toe"
+surface = "host:roc-stdio"
+task = "complete a game and read records"
+revision = "6d09a4a870e03fa842a6b7567ffb9e5f53733cba"
+run = "https://github.com/dezren39/fleet/actions/runs/48729870637"
+
+[[receipt]]
+app = "checklist"
+surface = "host:roc-stdio"
+task = "export reconciled VTODO from native stdio"
+revision = "eb0f7a1f3e339023218843bb0446375e40d739c2"
+run = "https://github.com/dezren39/fleet/actions/runs/48700008269"
+
+[[receipt]]
+app = "checklist"
+surface = "host:roc-web-wasm"
+task = "export reconciled VTODO in WebWasmApp"
+revision = "eb0f7a1f3e339023218843bb0446375e40d739c2"
+run = "https://github.com/dezren39/fleet/actions/runs/48700008269"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "search, inspect and open using Chromium and isolated Atlas"
+revision = "cd940dce9ba4b39fa120ca0e40ebd2b672ef3604"
+run = "https://github.com/dezren39/fleet/actions/runs/48695437064"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:cli"
+task = "search, inspect and open using the terminal and isolated Atlas"
+revision = "cd940dce9ba4b39fa120ca0e40ebd2b672ef3604"
+run = "https://github.com/dezren39/fleet/actions/runs/48695437064"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "export an authorized revision in Chromium and refuse revoked access"
+revision = "c4d6d38b1f8db4e4b88a4ced25949d8dce1328c8"
+run = "https://github.com/dezren39/fleet/actions/runs/48884148240"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:cli"
+task = "save an authorized revision without overwriting an existing file"
+revision = "c4d6d38b1f8db4e4b88a4ced25949d8dce1328c8"
+run = "https://github.com/dezren39/fleet/actions/runs/48884148240"
+
+[[receipt]]
+app = "meeting-planner"
+surface = "interface:cli"
+task = "resolve daylight-saving gaps and folds and export a shared calendar slot"
+revision = "84a868ed0db701d8dede6813e95b9b51c8d41562"
+run = "https://github.com/dezren39/fleet/actions/runs/48884975530"
+
+[[receipt]]
+app = "meeting-planner"
+surface = "interface:web"
+task = "download the same iCalendar event in Chromium and check the suggested slot"
+revision = "84a868ed0db701d8dede6813e95b9b51c8d41562"
+run = "https://github.com/dezren39/fleet/actions/runs/48884975530"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "search and open in script-disabled Chromium and reject open after revocation"
+revision = "152648ec9ee861145eda1d2fb9565f478444d853"
+run = "https://github.com/dezren39/fleet/actions/runs/48888050243"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "load the basic HTML form, search and open a permitted revision with Lynx"
+revision = "152648ec9ee861145eda1d2fb9565f478444d853"
+run = "https://github.com/dezren39/fleet/actions/runs/48888050243"
+
+[[receipt]]
+app = "bellhop-peak"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "bellhop-peak"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "bellhop-peak"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "cairn"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "cairn"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "cairn"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "cistern-keep"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "cistern-keep"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "cistern-keep"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crank-castle"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crank-castle"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crank-castle"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crest-tricks"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crest-tricks"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crest-tricks"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crown-crossing"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crown-crossing"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "crown-crossing"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "delta-works"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "delta-works"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "delta-works"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "dockyard-dash"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "dockyard-dash"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "dockyard-dash"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "drift-salvage"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "drift-salvage"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "drift-salvage"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "emberhold"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "emberhold"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "emberhold"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "faultline"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "faultline"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "faultline"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "fleet-five"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "fleet-five"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "fleet-five"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "gilded-draw"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "gilded-draw"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "gilded-draw"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "glass-orchard"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "glass-orchard"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "glass-orchard"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "glimmer-otter"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "glimmer-otter"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "glimmer-otter"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "honey-run"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "honey-run"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "honey-run"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "lantern-boxes"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "lantern-boxes"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "lantern-boxes"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "lantern-karts"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "lantern-karts"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "lantern-karts"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "moon-wheel"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "moon-wheel"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "moon-wheel"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "morris-mill"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "morris-mill"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "morris-mill"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "night-ferryman"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "night-ferryman"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "night-ferryman"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "orchard-eights"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "orchard-eights"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "orchard-eights"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pairs-parlor"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pairs-parlor"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pairs-parlor"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "paper-comet"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "paper-comet"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "paper-comet"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pebble-sow"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pebble-sow"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pebble-sow"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pig-picnic"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pig-picnic"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pig-picnic"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pinwheel-pier"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pinwheel-pier"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pinwheel-pier"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "prism-quay"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "prism-quay"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "prism-quay"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pyramid-sun"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pyramid-sun"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "pyramid-sun"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "rain-diver"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "rain-diver"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "rain-diver"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "shutter-nine"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "shutter-nine"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "shutter-nine"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "summit-dice"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "summit-dice"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "summit-dice"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "switchback"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "switchback"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "switchback"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "tidal-abbey"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "tidal-abbey"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "tidal-abbey"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "twin-banco"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "twin-banco"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "twin-banco"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "velvet-twenty-one"
+surface = "host:roc-web-wasm"
+task = "complete the scripted game and compare records, reset and exercise 256 mixed inputs"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "velvet-twenty-one"
+surface = "host:roc-world"
+task = "match each scripted web snapshot and restore sampled frames and records from the mixed trace"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "velvet-twenty-one"
+surface = "host:roc-stdio"
+task = "play the same command tape and match final records from the web guest"
+revision = "fc189c34d4ec08af3a94490fdf7e3f1f1dd9eed4"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49024717132"
+
+[[receipt]]
+app = "delta-works"
+surface = "host:roc-web-wasm"
+task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
+revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "delta-works"
+surface = "host:roc-world"
+task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
+revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "glass-orchard"
+surface = "host:roc-web-wasm"
+task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
+revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "glass-orchard"
+surface = "host:roc-world"
+task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
+revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-web-wasm"
+task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
+revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-world"
+task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
+revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-web-wasm"
+task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
+revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-world"
+task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
+revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "bill-split"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "bill-split"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "bill-split"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "recipe-scaler"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "recipe-scaler"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "recipe-scaler"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "unit-price"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "unit-price"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "unit-price"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "savings-goal"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "savings-goal"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "savings-goal"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "sale-price"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "sale-price"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "sale-price"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "trip-cost"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "trip-cost"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "trip-cost"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "shift-hours"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "shift-hours"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "shift-hours"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "paint-plan"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "paint-plan"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "paint-plan"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "checklist"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: add a task, move it and mark it done"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "obsidian"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: save a note and link to it from a second note"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "sheets"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: edit a cell and recompute dependent totals after a second edit"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "jira"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: create two issues across the transfer"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "mind-map"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: add a named node and link it to Projects"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "sticky-didit"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: add two sticky notes across the transfer"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "phpbb"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: create a local topic and reply after import"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "irc"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: send two local messages across the transfer"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "calc-basic"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: carry the exact decimal answer into a multiplication"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "sketch"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: draw a rectangle and undo it after import"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "cloud-cobbler"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: cross the bridge and reach the perch"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "basalt-borough"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: build both stairs across a save and reach depth two"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "bellhop-peak"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 59 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "bellhop-peak"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "bellhop-peak"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "burrow-bell"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 21 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "burrow-bell"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "burrow-bell"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "cairn"
+surface = "host:roc-web-wasm"
+task = "verify outcome=X, reset and run 256 mixed inputs (largest sampled save 10 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "cairn"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "cairn"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=X and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "cistern-keep"
+surface = "host:roc-web-wasm"
+task = "verify outcome=survived, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "cistern-keep"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "cistern-keep"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=survived and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "citadel-race"
+surface = "host:roc-web-wasm"
+task = "verify outcome=p1, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "citadel-race"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "citadel-race"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=p1 and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "comet-rally"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 23 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "comet-rally"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "comet-rally"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "compass-flip"
+surface = "host:roc-web-wasm"
+task = "verify a winning player or draw, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "compass-flip"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "compass-flip"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including a winning player or draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "coral-casino"
+surface = "host:roc-web-wasm"
+task = "verify a winning player or draw, reset and run 256 mixed inputs (largest sampled save 18 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "coral-casino"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "coral-casino"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including a winning player or draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crank-castle"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 29 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crank-castle"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crank-castle"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crest-tricks"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crest-tricks"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crest-tricks"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crown-crossing"
+surface = "host:roc-web-wasm"
+task = "verify outcome=A, reset and run 256 mixed inputs (largest sampled save 6 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crown-crossing"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "crown-crossing"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=A and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "delta-works"
+surface = "host:roc-web-wasm"
+task = "verify outcome=irrigated, reset and run 256 mixed inputs (largest sampled save 26 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "delta-works"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "delta-works"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=irrigated and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "dockyard-dash"
+surface = "host:roc-web-wasm"
+task = "verify outcome=A, reset and run 256 mixed inputs (largest sampled save 22 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "dockyard-dash"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "dockyard-dash"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=A and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "drift-salvage"
+surface = "host:roc-web-wasm"
+task = "verify outcome=docked, reset and run 256 mixed inputs (largest sampled save 15 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "drift-salvage"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "drift-salvage"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=docked and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "emberhold"
+surface = "host:roc-web-wasm"
+task = "verify outcome=survived, reset and run 256 mixed inputs (largest sampled save 40 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "emberhold"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "emberhold"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=survived and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "euchre-table"
+surface = "host:roc-web-wasm"
+task = "verify a winning player or draw, reset and run 256 mixed inputs (largest sampled save 20 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "euchre-table"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "euchre-table"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including a winning player or draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "faultline"
+surface = "host:roc-web-wasm"
+task = "verify outcome=rescued, reset and run 256 mixed inputs (largest sampled save 21 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "faultline"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "faultline"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=rescued and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "fleet-five"
+surface = "host:roc-web-wasm"
+task = "verify outcome=delivered, reset and run 256 mixed inputs (largest sampled save 28 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "fleet-five"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "fleet-five"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=delivered and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "gilded-draw"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 35 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "gilded-draw"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "gilded-draw"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "glass-orchard"
+surface = "host:roc-web-wasm"
+task = "verify outcome=B, reset and run 256 mixed inputs (largest sampled save 95 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "glass-orchard"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "glass-orchard"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=B and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "glimmer-otter"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 27 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "glimmer-otter"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "glimmer-otter"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "harbor-auction"
+surface = "host:roc-web-wasm"
+task = "verify a winning player or draw, reset and run 256 mixed inputs (largest sampled save 21 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "harbor-auction"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "harbor-auction"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including a winning player or draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "honey-run"
+surface = "host:roc-web-wasm"
+task = "verify outcome=harvested, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "honey-run"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "honey-run"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=harvested and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-boxes"
+surface = "host:roc-web-wasm"
+task = "verify outcome=B, reset and run 256 mixed inputs (largest sampled save 18 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-boxes"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-boxes"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=B and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-karts"
+surface = "host:roc-web-wasm"
+task = "verify outcome=draw, reset and run 256 mixed inputs (largest sampled save 22 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-karts"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-karts"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-lanes"
+surface = "host:roc-web-wasm"
+task = "verify a winning player or draw, reset and run 256 mixed inputs (largest sampled save 18 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-lanes"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "lantern-lanes"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including a winning player or draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-web-wasm"
+task = "verify outcome=draw, reset and run 256 mixed inputs (largest sampled save 118 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "moon-wheel"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 27 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "moon-wheel"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "moon-wheel"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "morris-mill"
+surface = "host:roc-web-wasm"
+task = "verify outcome=A, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "morris-mill"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "morris-mill"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=A and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "night-ferryman"
+surface = "host:roc-web-wasm"
+task = "verify outcome=rescued, reset and run 256 mixed inputs (largest sampled save 16 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "night-ferryman"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "night-ferryman"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=rescued and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "orchard-eights"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 20 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "orchard-eights"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "orchard-eights"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pairs-parlor"
+surface = "host:roc-web-wasm"
+task = "verify outcome=rose, reset and run 256 mixed inputs (largest sampled save 23 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pairs-parlor"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pairs-parlor"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=rose and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "paper-comet"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 11 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "paper-comet"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "paper-comet"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pebble-sow"
+surface = "host:roc-web-wasm"
+task = "verify outcome=A, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pebble-sow"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pebble-sow"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=A and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pig-picnic"
+surface = "host:roc-web-wasm"
+task = "verify outcome=p1, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pig-picnic"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pig-picnic"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=p1 and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pinwheel-pier"
+surface = "host:roc-web-wasm"
+task = "verify outcome=jackpot, reset and run 256 mixed inputs (largest sampled save 17 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pinwheel-pier"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pinwheel-pier"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=jackpot and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "prism-quay"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 51 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "prism-quay"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "prism-quay"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pyramid-sun"
+surface = "host:roc-web-wasm"
+task = "verify outcome=cleared, reset and run 256 mixed inputs (largest sampled save 26 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pyramid-sun"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "pyramid-sun"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=cleared and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "quarry-four"
+surface = "host:roc-web-wasm"
+task = "verify outcome=p1, reset and run 256 mixed inputs (largest sampled save 14 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "quarry-four"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "quarry-four"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=p1 and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "rain-diver"
+surface = "host:roc-web-wasm"
+task = "verify outcome=landed, reset and run 256 mixed inputs (largest sampled save 12 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "rain-diver"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "rain-diver"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=landed and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "rune-caverns"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 28 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "rune-caverns"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "rune-caverns"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "shutter-nine"
+surface = "host:roc-web-wasm"
+task = "verify outcome=blocked, reset and run 256 mixed inputs (largest sampled save 13 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "shutter-nine"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "shutter-nine"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=blocked and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "summit-bluff"
+surface = "host:roc-web-wasm"
+task = "verify a winning player or draw, reset and run 256 mixed inputs (largest sampled save 19 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "summit-bluff"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "summit-bluff"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including a winning player or draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "summit-dice"
+surface = "host:roc-web-wasm"
+task = "verify outcome=summited, reset and run 256 mixed inputs (largest sampled save 18 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "summit-dice"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "summit-dice"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=summited and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "switchback"
+surface = "host:roc-web-wasm"
+task = "verify outcome=finished, reset and run 256 mixed inputs (largest sampled save 8 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "switchback"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "switchback"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=finished and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tidal-abbey"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 15 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tidal-abbey"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tidal-abbey"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-web-wasm"
+task = "verify outcome=X, reset and run 256 mixed inputs (largest sampled save 77 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=X and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tide-merge"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 28 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tide-merge"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "tide-merge"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "twin-banco"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 27 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "twin-banco"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "twin-banco"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "velvet-twenty-one"
+surface = "host:roc-web-wasm"
+task = "verify outcome=draw, reset and run 256 mixed inputs (largest sampled save 24 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "velvet-twenty-one"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "velvet-twenty-one"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=draw and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "volt-vault"
+surface = "host:roc-web-wasm"
+task = "verify outcome=won, reset and run 256 mixed inputs (largest sampled save 25 bytes)"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "volt-vault"
+surface = "host:roc-world"
+task = "compare each scripted snapshot with web, then restore sampled saves and match views and records"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "volt-vault"
+surface = "host:roc-stdio"
+task = "replay scripted inputs, match web records including outcome=won and exit successfully"
+revision = "bdd37740ebca99380b1939d76636d64729d0ecfc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49030628055"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-web-wasm"
+task = "run 32 uninterrupted reference games for 4096 events each and compare with the recovering Plaza rooms"
+revision = "ab23c112768cb5b8328b088262c6054340ec23dc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49032829388"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-world"
+task = "recover 32 rooms after five process exits and retry unacknowledged inputs without duplicate updates"
+revision = "ab23c112768cb5b8328b088262c6054340ec23dc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49032829388"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-web-wasm"
+task = "run 32 uninterrupted reference games for 4096 events each and compare with the recovering Plaza rooms"
+revision = "ab23c112768cb5b8328b088262c6054340ec23dc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49032829388"
+
+[[receipt]]
+app = "tide-lines"
+surface = "host:roc-world"
+task = "recover 32 rooms after five process exits and retry unacknowledged inputs without duplicate updates"
+revision = "ab23c112768cb5b8328b088262c6054340ec23dc"
+run = "https://github.com/developing-today-forks/fleet/actions/runs/49032829388"
+
+[[receipt]]
+app = "meeting-planner"
+surface = "interface:web"
+task = "choose and revoke a date offer in three browser engines and export a portable date without a handler"
+revision = "4f221563fa1594b54cde5e7b6ab7b26adeec6f9d"
+run = "https://github.com/dezren39/fleet/actions/runs/49033759605"
+
+[[receipt]]
+app = "meeting-planner"
+surface = "interface:cli"
+task = "issue a date handoff, retry the browser save from a fresh process and match a portable date export"
+revision = "4f221563fa1594b54cde5e7b6ab7b26adeec6f9d"
+run = "https://github.com/dezren39/fleet/actions/runs/49033759605"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:web"
+task = "reveal and grade a fixture notebook card, advance one day and export matching progress in three browser engines"
+revision = "0c58e7941ef1cfb4b72c6f8468c0cc1edc4a9da9"
+run = "https://github.com/dezren39/fleet/actions/runs/49033490734"
+
+[[receipt]]
+app = "atlas-notes"
+surface = "interface:cli"
+task = "mark a miss after the browser review and export the fixture card at box 0 due on day 2"
+revision = "0c58e7941ef1cfb4b72c6f8468c0cc1edc4a9da9"
+run = "https://github.com/dezren39/fleet/actions/runs/49033490734"
+
+[[receipt]]
+app = "bricks"
+surface = "host:roc-web-wasm"
+task = "Chromium player, pause the clock and step once, watching the displayed time advance by exactly one"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "burrow"
+surface = "host:roc-web-wasm"
+task = "Chromium player, dig east twice, south once and walk east, then verify three cleared cells"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "cells"
+surface = "host:roc-web-wasm"
+task = "Chromium player, step once and read generation 1"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "chess"
+surface = "host:roc-web-wasm"
+task = "Chromium player, select seat two and confirm the records identify p2"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "chip8"
+surface = "host:roc-web-wasm"
+task = "Chromium player, advance one frame and check nine cycles with V0 equal to 5"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "colony"
+surface = "host:roc-web-wasm"
+task = "Chromium player, mine east, walk west and deposit a unit of ore in storage"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "connect-four"
+surface = "host:roc-web-wasm"
+task = "Chromium player, play column 3 by click, check X at cell 38 and play a second move by keyboard"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "instagram"
+surface = "host:roc-web-wasm"
+task = "Chromium player, enter the Garden caption on a local media item and inspect the guest record"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "orbit"
+surface = "host:roc-web-wasm"
+task = "Chromium player, move right and fire, then check tick 1 and score 10"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "tic-tac-toe"
+surface = "host:roc-web-wasm"
+task = "Chromium player, play cells 0, 3, 1, 4 and 2 and see X win"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "timers"
+surface = "host:roc-web-wasm"
+task = "Chromium player, start a one-second tea timer and wait for one recorded ring"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "twitter"
+surface = "host:roc-web-wasm"
+task = "Chromium player, submit Good day through the local form and check the latest post"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-web-wasm"
+task = "Chromium player, click First day in the classic player and confirm Day 1 and the Next day action"
+revision = "cb6de375b80a54a2415595a9168b1aa8d85d9ab5"
+run = "https://github.com/dezren39/fleet/actions/runs/49038853798"

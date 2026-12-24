@@ -17,7 +17,8 @@ fn author(id: u8) -> AuthorKey {
 
 #[test]
 fn dep_free_inserts_bypass_hold_and_preserve_order_in_take_ready() {
-    let mut pool = WaitingPool::<u32, &'static str>::new(WaitingLimits::new(0, 1_000).with_total(0));
+    let mut pool =
+        WaitingPool::<u32, &'static str>::new(WaitingLimits::new(0, 1_000).with_total(0));
     pool.insert(author(1), 1, [], "first", 10).unwrap();
     pool.insert(author(1), 2, [], "second", 11).unwrap();
     pool.insert(author(1), 1, [], "dup-in-ready", 12).unwrap();

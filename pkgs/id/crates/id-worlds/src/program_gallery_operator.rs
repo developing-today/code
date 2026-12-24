@@ -341,11 +341,11 @@ impl OperatorData {
         let collection = signed.verify()?;
         let dir = gallery_dir.join(OPERATOR_DIR).join(COLLECTIONS_DIR);
         std::fs::create_dir_all(&dir).map_err(|e| storage(&dir, &e))?;
-        let path = dir.join(format!(
-            "{}-{}.json",
-            &collection.operator[..16],
-            collection.name
-        ));
+        let prefix = collection
+            .operator
+            .get(..16)
+            .unwrap_or(&collection.operator);
+        let path = dir.join(format!("{prefix}-{}.json", collection.name));
         let bytes =
             serde_json::to_vec_pretty(signed).map_err(|e| OperatorError::Storage(e.to_string()))?;
         std::fs::write(&path, bytes).map_err(|e| storage(&path, &e))
@@ -518,5 +518,111 @@ mod tests {
         assert!(check_author_key(&"ab".repeat(32)).is_ok());
         assert!(check_author_key(&"AB".repeat(32)).is_err());
         assert!(check_author_key("chess").is_err());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn portable_name_strategy() -> impl Strategy<Value = String> {
+        "[a-z][a-z0-9-]{0,14}[a-z0-9]"
+    }
+
+    fn safe_title_strategy() -> impl Strategy<Value = String> {
+        "[A-Za-z0-9 _.-]{1,48}"
+    }
+
+    fn hex32_strategy() -> impl Strategy<Value = String> {
+        prop::array::uniform32(any::<u8>()).prop_map(|bytes| encode_hex(&bytes))
+    }
+
+    proptest! {
+        #[test]
+        fn signed_collection_sign_verify_roundtrip_and_tamper_rejection(
+            name in portable_name_strategy(),
+            title in safe_title_strategy(),
+            revision in any::<u64>(),
+            seed in any::<[u8; 32]>(),
+            other_seed in any::<[u8; 32]>(),
+        ) {
+            prop_assume!(seed != other_seed);
+            let key = SigningKey::from_bytes(&seed);
+            let other = SigningKey::from_bytes(&other_seed);
+
+            let signed = SignedCollection::sign(&name, &title, revision, Vec::new(), &key).unwrap();
+            let verified = signed.verify().unwrap();
+            prop_assert_eq!(verified.name, name);
+            prop_assert_eq!(verified.title, title);
+            prop_assert_eq!(verified.revision, revision);
+            prop_assert_eq!(verified.operator, encode_hex(&key.verifying_key().to_bytes()));
+
+            let forged = SignedCollection {
+                signature: encode_hex(&other.sign(&collection_message(&signed.collection)).to_bytes()),
+                ..signed
+            };
+            prop_assert_eq!(forged.verify(), Err(OperatorError::Signature));
+        }
+
+        #[test]
+        fn collection_bounds_reject_control_chars_and_oversized_titles(
+            name in portable_name_strategy(),
+            extra in 1_usize..=32,
+            seed in any::<[u8; 32]>(),
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let too_long = "a".repeat(MAX_TITLE_BYTES + extra);
+            prop_assert!(matches!(
+                SignedCollection::sign(&name, &too_long, 1, Vec::new(), &key),
+                Err(OperatorError::Collection(_))
+            ));
+            prop_assert!(matches!(
+                SignedCollection::sign(&name, "line1
+    line2", 1, Vec::new(), &key),
+                Err(OperatorError::Collection(_))
+            ));
+            prop_assert!(matches!(
+                SignedCollection::sign("Invalid Name", "ok", 1, Vec::new(), &key),
+                Err(OperatorError::Collection(_))
+            ));
+        }
+
+        #[test]
+        fn operator_overlay_enforces_hex_keys_portable_tags_and_tag_limit(
+            key_hex in hex32_strategy(),
+            tags in prop::collection::vec(portable_name_strategy(), 0..=MAX_OPERATOR_TAGS),
+        ) {
+            let mut overlay = OperatorOverlay::default();
+            overlay.programs.insert(key_hex.clone(), tags);
+            prop_assert!(overlay.check().is_ok());
+
+            let too_many = vec!["tag".to_owned(); MAX_OPERATOR_TAGS + 1];
+            overlay.authors.insert(key_hex, too_many);
+            prop_assert!(matches!(overlay.check(), Err(OperatorError::Overlay(_))));
+        }
+
+        #[test]
+        fn insert_collection_is_monotonic_on_revision(
+            name in portable_name_strategy(),
+            title in safe_title_strategy(),
+            r1 in any::<u64>(),
+            r2 in any::<u64>(),
+            seed in any::<[u8; 32]>(),
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let c1 = SignedCollection::sign(&name, &title, r1, Vec::new(), &key).unwrap();
+            let c2 = SignedCollection::sign(&name, &title, r2, Vec::new(), &key).unwrap();
+
+            let mut data = OperatorData::default();
+            prop_assert!(data.insert_collection(c1).unwrap());
+            let replaced = data.insert_collection(c2).unwrap();
+            prop_assert_eq!(replaced, r2 > r1);
+
+            let op_key = encode_hex(&key.verifying_key().to_bytes());
+            let kept = data.collections.get(&(op_key, name)).unwrap().verify().unwrap();
+            prop_assert_eq!(kept.revision, r1.max(r2));
+        }
     }
 }

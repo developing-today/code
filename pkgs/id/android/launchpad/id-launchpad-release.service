@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify and sign ID Launchpad releases from developing-today/code
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/bin:/bin
+Environment=ANDROID_BUILD_TOOLS=%h/.local/share/id-launchpad-signer/build-tools
+ExecStart=/etc/profiles/per-user/%u/bin/python3 -I %h/.local/share/id-launchpad-signer/publish.py
+UMask=0077
+TimeoutStartSec=900

@@ -11,9 +11,11 @@ use super::*;
 /// instead of delivering it; view-only frames (`resize`,
 /// `screen_subscribe`, reads) pass through.
 const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
+    "add_tag",
     "attenuate",
     "cancel_schedule",
     "chat",
+    "clear_world_lock",
     "compile",
     "create_world",
     "delegate_to_friend",
@@ -26,6 +28,7 @@ const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
     "invite",
     "paste",
     "pointer",
+    "remove_tag",
     "set_caps_ceiling",
     "set_cross_world_write",
     "set_execution_profile",
@@ -33,6 +36,7 @@ const READ_ONLY_REFUSED_FRAME_TYPES: &[&str] = &[
     "set_isolation",
     "set_presentation_policy",
     "set_schedule",
+    "set_world_lock",
     "update_caps",
 ];
 
@@ -83,6 +87,10 @@ impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
         self.inner.send(frame)
     }
 
+    fn send_shared(&mut self, frame: &str) -> impl std::future::Future<Output = bool> + Send {
+        self.inner.send_shared(frame)
+    }
+
     fn supports_bytes(&self) -> bool {
         self.inner.supports_bytes()
     }
@@ -95,11 +103,168 @@ impl<I: SessionIo> SessionIo for ReadOnlyIo<'_, I> {
         self.inner.mark_authorized();
     }
 
+    fn set_revocation_flag(
+        &mut self,
+        revoked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) {
+        self.inner.set_revocation_flag(revoked);
+    }
+
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
     }
 
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.inner.authenticated_caller_jurisdiction()
+    }
+
     fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
         self.inner.outbound_metrics()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use futures_lite::future::block_on;
+    use proptest::prelude::*;
+    use std::collections::VecDeque;
+    use std::future::Future;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ScriptedIo {
+        inbound: VecDeque<Inbound>,
+        accept_send: bool,
+        sent: Vec<String>,
+        revocation_flag: Option<Arc<AtomicBool>>,
+    }
+
+    impl ScriptedIo {
+        fn new(inbound: Vec<Inbound>, accept_send: bool) -> Self {
+            Self {
+                inbound: inbound.into(),
+                accept_send,
+                sent: Vec::new(),
+                revocation_flag: None,
+            }
+        }
+    }
+
+    impl SessionIo for ScriptedIo {
+        fn recv(&mut self) -> impl Future<Output = Inbound> + Send {
+            std::future::ready(self.inbound.pop_front().unwrap_or(Inbound::Closed))
+        }
+
+        fn send(&mut self, frame: String) -> impl Future<Output = bool> + Send {
+            if self.accept_send {
+                self.sent.push(frame);
+            }
+            std::future::ready(self.accept_send)
+        }
+
+        fn set_revocation_flag(&mut self, revoked: Option<Arc<AtomicBool>>) {
+            self.revocation_flag = revoked;
+        }
+    }
+
+    #[test]
+    fn set_revocation_flag_forwards_to_inner_transport() {
+        let mut inner = ScriptedIo::new(Vec::new(), true);
+        let flag = Arc::new(AtomicBool::new(false));
+        {
+            let mut ro = ReadOnlyIo { inner: &mut inner };
+            ro.set_revocation_flag(Some(Arc::clone(&flag)));
+        }
+        let installed = inner.revocation_flag.as_ref().unwrap();
+        flag.store(true, Ordering::SeqCst);
+        assert!(installed.load(Ordering::SeqCst));
+        {
+            let mut ro = ReadOnlyIo { inner: &mut inner };
+            ro.set_revocation_flag(None);
+        }
+        assert!(inner.revocation_flag.is_none());
+    }
+
+    proptest! {
+        #[test]
+        fn every_refused_frame_type_is_intercepted_and_never_delivered(
+            idx in 0..READ_ONLY_REFUSED_FRAME_TYPES.len(),
+            payload in "[a-zA-Z0-9 _-]{0,48}",
+        ) {
+            let refused_type = READ_ONLY_REFUSED_FRAME_TYPES[idx];
+            let mutating = serde_json::json!({
+                "type": refused_type,
+                "payload": payload,
+            }).to_string();
+            let follow_up = serde_json::json!({ "type": "resize", "cols": 80, "rows": 24 }).to_string();
+
+            let mut inner = ScriptedIo::new(
+                vec![Inbound::Text(mutating), Inbound::Text(follow_up.clone())],
+                true,
+            );
+            let received = {
+                let mut ro = ReadOnlyIo { inner: &mut inner };
+                block_on(ro.recv())
+            };
+
+            match received {
+                Inbound::Text(text) => prop_assert_eq!(text, follow_up),
+                other => prop_assert!(false, "expected follow-up text frame, got {:?}", other),
+            }
+            prop_assert_eq!(inner.sent.len(), 1);
+            let refusal: serde_json::Value = serde_json::from_str(&inner.sent[0]).unwrap();
+            prop_assert_eq!(refusal["type"].as_str(), Some("error"));
+            let msg = refusal["message"].as_str().unwrap();
+            prop_assert!(msg.contains(refused_type));
+        }
+
+        #[test]
+        fn non_refused_and_non_json_frames_pass_through_without_refusal(
+            suffix in "[a-z0-9_]{1,20}",
+            raw_non_json in "[a-zA-Z0-9 :;-]{1,32}",
+        ) {
+            let frame_type = format!("read_only_safe_{suffix}");
+            let safe_json = serde_json::json!({ "type": frame_type }).to_string();
+
+            let mut inner = ScriptedIo::new(
+                vec![Inbound::Text(safe_json.clone()), Inbound::Text(raw_non_json.clone())],
+                true,
+            );
+            let (first, second) = {
+                let mut ro = ReadOnlyIo { inner: &mut inner };
+                (block_on(ro.recv()), block_on(ro.recv()))
+            };
+
+            match first {
+                Inbound::Text(text) => prop_assert_eq!(text, safe_json),
+                other => prop_assert!(false, "expected safe JSON pass-through, got {:?}", other),
+            }
+            match second {
+                Inbound::Text(text) => prop_assert_eq!(text, raw_non_json),
+                other => prop_assert!(false, "expected raw text pass-through, got {:?}", other),
+            }
+            prop_assert!(inner.sent.is_empty());
+        }
+
+        #[test]
+        fn failed_refusal_send_closes_session_immediately(
+            idx in 0..READ_ONLY_REFUSED_FRAME_TYPES.len(),
+        ) {
+            let refused_type = READ_ONLY_REFUSED_FRAME_TYPES[idx];
+            let mutating = serde_json::json!({ "type": refused_type }).to_string();
+            let trailing = serde_json::json!({ "type": "resize" }).to_string();
+
+            let mut inner = ScriptedIo::new(
+                vec![Inbound::Text(mutating), Inbound::Text(trailing)],
+                false,
+            );
+            let received = {
+                let mut ro = ReadOnlyIo { inner: &mut inner };
+                block_on(ro.recv())
+            };
+            prop_assert!(matches!(received, Inbound::Closed));
+        }
     }
 }

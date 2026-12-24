@@ -39,6 +39,15 @@ SnakeText := {}.{
         }
     }
 
+    ## Continue using a trusted state from start, step or replay.
+    ## The 256-command cap and any rejection ordinal apply to this suffix.
+    ## This does not decode or validate a serialized checkpoint.
+    resume : Snake.State, List(Str) -> Try(Snake.State, ReplayFailure)
+    resume = |state, commands| {
+        if List.len(commands) > 256 { Err(ReplayFailure.TooManyCommands) }
+        else { replay_at(state, commands, 0) }
+    }
+
     ## ASCII board for valid game states. H=head, o=body, *=food, .=empty.
     render : Snake.State -> Str
     render = |state| {

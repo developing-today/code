@@ -1,0 +1,278 @@
+{
+  "node": "v24.24.0",
+  "sqlite": "3.54.1",
+  "parallelism": 4,
+  "scope": "One disposable local SQLite file, real ID property digests, sorted offline rebuilds, no hosted traffic.",
+  "stages": [1000000, 5000000, 10000000],
+  "workers": 3,
+  "samples": 2000,
+  "freeAtStart": 86436696064,
+  "results": [
+    {
+      "rows": 1000000,
+      "ingestion": {
+        "added": 1000000,
+        "elapsedMs": 5035.559254999999,
+        "insertMs": 1504.9394249999996,
+        "rowsPerSecond": 198587.67405170773
+      },
+      "pointBuildMs": 1159.5143279999993,
+      "rankBuildMs": 431.40180599999985,
+      "size": {
+        "fileBytes": 105021440,
+        "bytesPerProperty": 105.02144,
+        "schemaBytes": 4096,
+        "courtsBytes": 73728,
+        "tableBytes": 46522368,
+        "pointIndexBytes": 41422848,
+        "rankIndexBytes": 16998400,
+        "indexBytes": 58421248,
+        "unusedBytes": 0,
+        "cabinetPackBytes": 73042
+      },
+      "plans": {
+        "point": ["SEARCH points USING INDEX point_id (id=?)"],
+        "top": ["SEARCH points USING INDEX board_top (board=?)"],
+        "page": ["SEARCH points USING INDEX board_top (board=? AND score<?)"]
+      },
+      "counts": {
+        "n": 1000000,
+        "lo": 1,
+        "hi": 1000000,
+        "shortest": 32,
+        "longest": 32
+      },
+      "checkedRows": 100880,
+      "quickCheck": "ok",
+      "packBytes": 88556,
+      "packObjects": 320,
+      "queries": {
+        "hit": {
+          "n": 2000,
+          "firstMs": 0.06425699999999779,
+          "p50Ms": 0.020751000000018394,
+          "p95Ms": 0.08901400000013382,
+          "p99Ms": 0.1391590000002907,
+          "maxMs": 0.1684030000005805,
+          "perSecond": 36158.29537645386
+        },
+        "verifiedHit": {
+          "n": 2000,
+          "firstMs": 0.14433700000063254,
+          "p50Ms": 0.03161700000055134,
+          "p95Ms": 0.10518899999988207,
+          "p99Ms": 0.1537109999999302,
+          "maxMs": 0.22996499999953812,
+          "perSecond": 25191.605144456196
+        },
+        "miss": {
+          "n": 2000,
+          "firstMs": 0.027831999999762047,
+          "p50Ms": 0.01447100000041246,
+          "p95Ms": 0.019318999999995867,
+          "p99Ms": 0.05784700000003795,
+          "maxMs": 0.1291639999999461,
+          "perSecond": 63092.79625372948
+        },
+        "top": {
+          "n": 2000,
+          "firstMs": 0.21045599999979459,
+          "p50Ms": 0.05957900000066729,
+          "p95Ms": 0.08077200000025186,
+          "p99Ms": 0.10407699999996112,
+          "maxMs": 0.3457699999999022,
+          "perSecond": 15945.301111501907
+        },
+        "deep": {
+          "n": 2000,
+          "firstMs": 0.04890300000079151,
+          "p50Ms": 0.08379600000080245,
+          "p95Ms": 0.18626000000040221,
+          "p99Ms": 0.2295749999993859,
+          "maxMs": 0.30867400000079215,
+          "perSecond": 10689.548343279195
+        }
+      },
+      "elapsedMs": 8255.032428,
+      "peakRssKiB": 404284
+    },
+    {
+      "rows": 5000000,
+      "ingestion": {
+        "added": 4000000,
+        "elapsedMs": 18080.54097,
+        "insertMs": 5048.468250000005,
+        "rowsPerSecond": 221232.3185814501
+      },
+      "pointBuildMs": 6547.611384,
+      "rankBuildMs": 2686.540105,
+      "size": {
+        "fileBytes": 527818752,
+        "bytesPerProperty": 105.5637504,
+        "schemaBytes": 4096,
+        "courtsBytes": 73728,
+        "tableBytes": 235388928,
+        "pointIndexBytes": 207089664,
+        "rankIndexBytes": 85262336,
+        "indexBytes": 292352000,
+        "unusedBytes": 0,
+        "cabinetPackBytes": 73042
+      },
+      "plans": {
+        "point": ["SEARCH points USING INDEX point_id (id=?)"],
+        "top": ["SEARCH points USING INDEX board_top (board=?)"],
+        "page": ["SEARCH points USING INDEX board_top (board=? AND score<?)"]
+      },
+      "counts": {
+        "n": 5000000,
+        "lo": 1,
+        "hi": 5000000,
+        "shortest": 32,
+        "longest": 32
+      },
+      "checkedRows": 100880,
+      "quickCheck": "ok",
+      "packBytes": 88605,
+      "packObjects": 320,
+      "queries": {
+        "hit": {
+          "n": 2000,
+          "firstMs": 0.06497700000181794,
+          "p50Ms": 0.02122199999575969,
+          "p95Ms": 0.032209000004513655,
+          "p99Ms": 0.08499699999811128,
+          "maxMs": 0.2525600000008126,
+          "perSecond": 42309.720651947224
+        },
+        "verifiedHit": {
+          "n": 2000,
+          "firstMs": 0.08812200000102166,
+          "p50Ms": 0.031998000005842187,
+          "p95Ms": 0.04840200000035111,
+          "p99Ms": 0.11451300000044284,
+          "maxMs": 0.3680330000061076,
+          "perSecond": 28141.74196200675
+        },
+        "miss": {
+          "n": 2000,
+          "firstMs": 0.02118200000404613,
+          "p50Ms": 0.014873000000079628,
+          "p95Ms": 0.019129000000248197,
+          "p99Ms": 0.03185700000176439,
+          "maxMs": 0.06792200000199955,
+          "perSecond": 63890.711104882874
+        },
+        "top": {
+          "n": 2000,
+          "firstMs": 0.21493300000292948,
+          "p50Ms": 0.05755700000008801,
+          "p95Ms": 0.07746700000279816,
+          "p99Ms": 0.10066099999676226,
+          "maxMs": 0.2738610000014887,
+          "perSecond": 16546.773434624447
+        },
+        "deep": {
+          "n": 2000,
+          "firstMs": 0.045518999999330845,
+          "p50Ms": 0.11665499999799067,
+          "p95Ms": 0.25111699999979464,
+          "p99Ms": 0.33621499999571824,
+          "maxMs": 0.4570869999952265,
+          "perSecond": 7814.642371993111
+        }
+      },
+      "elapsedMs": 29946.171671999997,
+      "peakRssKiB": 911860
+    },
+    {
+      "rows": 10000000,
+      "ingestion": {
+        "added": 5000000,
+        "elapsedMs": 22714.659901,
+        "insertMs": 5536.884211999975,
+        "rowsPerSecond": 220122.15995273952
+      },
+      "pointBuildMs": 13629.582476000003,
+      "rankBuildMs": 5616.590786999994,
+      "size": {
+        "fileBytes": 1060790272,
+        "bytesPerProperty": 106.0790272,
+        "schemaBytes": 4096,
+        "courtsBytes": 73728,
+        "tableBytes": 472756224,
+        "pointIndexBytes": 414162944,
+        "rankIndexBytes": 173793280,
+        "indexBytes": 587956224,
+        "unusedBytes": 0,
+        "cabinetPackBytes": 73042
+      },
+      "plans": {
+        "point": ["SEARCH points USING INDEX point_id (id=?)"],
+        "top": ["SEARCH points USING INDEX board_top (board=?)"],
+        "page": ["SEARCH points USING INDEX board_top (board=? AND score<?)"]
+      },
+      "counts": {
+        "n": 10000000,
+        "lo": 1,
+        "hi": 10000000,
+        "shortest": 32,
+        "longest": 32
+      },
+      "checkedRows": 100880,
+      "quickCheck": "ok",
+      "packBytes": 88630,
+      "packObjects": 320,
+      "queries": {
+        "hit": {
+          "n": 2000,
+          "firstMs": 0.07164799999736715,
+          "p50Ms": 0.02300499999546446,
+          "p95Ms": 0.038848999989568256,
+          "p99Ms": 0.09028600000601728,
+          "maxMs": 0.10989500000141561,
+          "perSecond": 38294.482463697066
+        },
+        "verifiedHit": {
+          "n": 2000,
+          "firstMs": 0.09049600000435021,
+          "p50Ms": 0.03386100000352599,
+          "p95Ms": 0.05772599999909289,
+          "p99Ms": 0.10528800000611227,
+          "maxMs": 0.2300050000048941,
+          "perSecond": 26356.937160979374
+        },
+        "miss": {
+          "n": 2000,
+          "firstMs": 0.020430999997188337,
+          "p50Ms": 0.015903999999864027,
+          "p95Ms": 0.018467000001692213,
+          "p99Ms": 0.029074000005493872,
+          "maxMs": 0.0727889999980107,
+          "perSecond": 61358.364354979465
+        },
+        "top": {
+          "n": 2000,
+          "firstMs": 0.23011600000609178,
+          "p50Ms": 0.06175300000177231,
+          "p95Ms": 0.0760840000002645,
+          "p99Ms": 0.09422199999971781,
+          "maxMs": 0.29902900000161026,
+          "perSecond": 15605.928823502989
+        },
+        "deep": {
+          "n": 2000,
+          "firstMs": 0.0607810000074096,
+          "p50Ms": 0.15264899999601766,
+          "p95Ms": 0.24565900000743568,
+          "p99Ms": 0.27555399999255314,
+          "maxMs": 0.4674620000005234,
+          "perSecond": 6326.828537439902
+        }
+      },
+      "elapsedMs": 46074.05093,
+      "peakRssKiB": 911860
+    }
+  ],
+  "pageSize": 4096,
+  "elapsedMs": 84305.842194
+}

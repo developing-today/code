@@ -509,6 +509,44 @@ class TestResponseShapes(unittest.TestCase):
         ):
             client.assert_repo_in_scope("developing-today/code")  # no SystemExit
 
+    def test_assert_repo_in_scope_accepts_mixed_case(self):
+        client = object.__new__(fp.AppClient)
+        with (
+            unittest.mock.patch.object(fp.AppClient, "token_for", return_value="tok"),
+            unittest.mock.patch.object(
+                fp,
+                "http",
+                return_value=(
+                    200,
+                    {
+                        "repositories": [{"full_name": "Developing-Today/Code"}],
+                        "total_count": 1,
+                    },
+                ),
+            ),
+        ):
+            client.assert_repo_in_scope("DEVELOPING-TODAY/cOdE")
+
+    def test_assert_repo_in_scope_still_rejects_other_repository(self):
+        client = object.__new__(fp.AppClient)
+        with (
+            unittest.mock.patch.object(fp.AppClient, "token_for", return_value="tok"),
+            unittest.mock.patch.object(
+                fp,
+                "http",
+                return_value=(
+                    200,
+                    {
+                        "repositories": [{"full_name": "developing-today/other"}],
+                        "total_count": 1,
+                    },
+                ),
+            ),
+            unittest.mock.patch("sys.stderr"),
+        ):
+            with self.assertRaises(SystemExit):
+                client.assert_repo_in_scope("DEVELOPING-TODAY/code")
+
     def test_find_by_exact_title_skips_non_object_items(self):
         def fake_http(method, path, token, payload=None, **kw):
             return 200, {"items": ["bare-string", {"title": "T", "number": 5}]}
@@ -590,6 +628,64 @@ class TestPageBounds(unittest.TestCase):
             self.assertIsNone(c.assert_repo_in_scope("o/target"))
 
 
+class TestApiUrlGuard(unittest.TestCase):
+    """#25771: the installation token must never leave the GitHub API host.
+
+    Oracle: `_api_url` / `http_raw` / `cmd_api` reject every absolute or
+    authority-carrying path with SystemExit before any request is sent
+    or token minted, and a plain relative REST path still resolves to
+    API + path unchanged.
+    """
+
+    def test_absolute_https_rejected(self):
+        with self.assertRaises(SystemExit):
+            fp._api_url("https://attacker.example/collect")
+
+    def test_absolute_http_rejected(self):
+        with self.assertRaises(SystemExit):
+            fp._api_url("http://attacker.example/collect")
+
+    def test_protocol_relative_rejected(self):
+        with self.assertRaises(SystemExit):
+            fp._api_url("//attacker.example/collect")
+
+    def test_bare_word_rejected(self):
+        with self.assertRaises(SystemExit):
+            fp._api_url("repos/developing-today/code")
+
+    def test_relative_path_resolves_to_api_base(self):
+        self.assertEqual(
+            fp._api_url("/repos/developing-today/code"),
+            fp.API + "/repos/developing-today/code",
+        )
+
+    def test_http_raw_rejects_before_any_request(self):
+        with (
+            unittest.mock.patch.object(
+                fp.urllib.request,
+                "urlopen",
+                side_effect=AssertionError("request must not be sent"),
+            ),
+            self.assertRaises(SystemExit),
+        ):
+            fp.http_raw("GET", "https://attacker.example/collect", "tok")
+
+    def test_cmd_api_rejects_before_token_minted(self):
+        args = unittest.mock.Mock()
+        args.path = "https://attacker.example/collect"
+        args.repo = "developing-today/code"
+        args.sops = None
+        with (
+            unittest.mock.patch.object(
+                fp,
+                "AppClient",
+                side_effect=AssertionError("token must not be minted"),
+            ),
+            self.assertRaises(SystemExit),
+        ):
+            fp.cmd_api(args)
+
+
 class TestTransportTimeout(unittest.TestCase):
     """#11214: the tool has exactly one transport (`http_raw`), and it used
     to block forever on a connection that was accepted and then stalled.
@@ -644,9 +740,12 @@ class TestTransportTimeout(unittest.TestCase):
         outcome = {}
         err = io.StringIO()
 
+        base, _, rest = url.rpartition("/stall")
+        path = "/stall"
+
         def call():
             try:
-                outcome["result"] = fp.http_raw("GET", url, "tok")
+                outcome["result"] = fp.http_raw("GET", path, "tok")
             except SystemExit as exc:
                 outcome["exit"] = exc.code
             except BaseException as exc:  # pre-fix: a bare TimeoutError
@@ -658,6 +757,7 @@ class TestTransportTimeout(unittest.TestCase):
             unittest.mock.patch.object(
                 fp, "REQUEST_TIMEOUT_SECONDS", timeout, create=True
             ),
+            unittest.mock.patch.object(fp, "API", base),
             unittest.mock.patch("sys.stderr", err),
         ):
             started = time.monotonic()
@@ -710,103 +810,27 @@ class _FakeCloseClient:
         return "test-token"
 
 
-class TestCmdClosePullRequestGuard(unittest.TestCase):
-    """cmd_close must never close a pull request (#6900): the issues API
-    returns PRs as issues, so a PR-shaped GET payload (carrying a
-    `pull_request` key) must be refused before any PATCH — including
-    under --dry-run — while an issue-shaped payload still closes and
-    verifies."""
+class TestCloseAuthority(unittest.TestCase):
+    """Oracle: no app token is minted for a close, even with an issue ID or dry run."""
 
-    def setUp(self):
-        self.tmp = tempfile.NamedTemporaryFile("w", suffix=".tsv", delete=False)
-        self.tmp.close()
-        self.old_env = os.environ.get("FLEET_PAPERWORK_LEDGER")
-        os.environ["FLEET_PAPERWORK_LEDGER"] = self.tmp.name
+    def test_close_refused_before_auth(self):
+        for dry in (True, False):
+            with unittest.mock.patch.object(fp, "AppClient") as client:
+                with self.assertRaises(SystemExit):
+                    fp.cmd_close(_CloseArgs(4242, dry_run=dry))
+                client.assert_not_called()
 
-    def tearDown(self):
-        try:
-            os.unlink(self.tmp.name)
-        except FileNotFoundError:
-            pass
-        if self.old_env is None:
-            os.environ.pop("FLEET_PAPERWORK_LEDGER", None)
-        else:
-            os.environ["FLEET_PAPERWORK_LEDGER"] = self.old_env
-
-    def run_close(self, item, dry_run=False):
-        calls = []
-        state = dict(item)
-
-        def fake_http(method, path, token, payload=None):
-            calls.append(method)
-            if method == "PATCH":
-                state["state"] = payload["state"]
-                return 200, dict(state)
-            return 200, dict(state)
-
-        args = _CloseArgs(state["number"], dry_run=dry_run)
-        with (
-            unittest.mock.patch.object(
-                fp, "AppClient", lambda sops: _FakeCloseClient()
-            ),
-            unittest.mock.patch.object(fp, "http", fake_http),
-        ):
-            result = fp.cmd_close(args)
-        return result, calls, state
-
-    def test_pr_payload_is_refused_before_any_patch(self):
-        pr = {
-            "number": 4242,
-            "state": "open",
-            "title": "a live pull request",
-            "pull_request": {"url": "https://api.github.com/x/pulls/4242"},
-        }
-        calls = []
-        state = dict(pr)
-
-        def fake_http(method, path, token, payload=None):
-            calls.append(method)
-            return 200, dict(state)
+    def test_api_refuses_issue_close_before_auth(self):
+        from argparse import Namespace
 
         with (
-            unittest.mock.patch.object(
-                fp, "AppClient", lambda sops: _FakeCloseClient()
-            ),
-            unittest.mock.patch.object(fp, "http", fake_http),
+            tempfile.NamedTemporaryFile("w") as f,
+            unittest.mock.patch.object(fp, "AppClient") as client,
         ):
+            f.write('{"state":"closed"}')
+            f.flush()
             with self.assertRaises(SystemExit):
-                fp.cmd_close(_CloseArgs(4242))
-        self.assertNotIn("PATCH", calls)
-        self.assertEqual(state["state"], "open")
-
-    def test_pr_payload_is_refused_under_dry_run(self):
-        pr = {
-            "number": 4243,
-            "state": "open",
-            "title": "a live pull request",
-            "pull_request": {"url": "https://api.github.com/x/pulls/4243"},
-        }
-        calls = []
-        state = dict(pr)
-
-        def fake_http(method, path, token, payload=None):
-            calls.append(method)
-            return 200, dict(state)
-
-        args = _CloseArgs(4243, dry_run=True)
-        with (
-            unittest.mock.patch.object(
-                fp, "AppClient", lambda sops: _FakeCloseClient()
-            ),
-            unittest.mock.patch.object(fp, "http", fake_http),
-        ):
-            with self.assertRaises(SystemExit):
-                fp.cmd_close(args)
-        self.assertNotIn("PATCH", calls)
-
-    def test_issue_payload_still_closes_and_verifies(self):
-        issue = {"number": 4244, "state": "open", "title": "a real issue"}
-        result, calls, state = self.run_close(issue)
-        self.assertEqual(result, 0)
-        self.assertIn("PATCH", calls)
-        self.assertEqual(state["state"], "closed")
+                fp.cmd_api(
+                    Namespace(path="/repos/o/r/issues/1", method="PATCH", input=f.name)
+                )
+            client.assert_not_called()

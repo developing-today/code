@@ -2,6 +2,7 @@
 //! (#12818).
 //!
 //! ```text
+//! id-tui-shell (--ticket <uri> | --ticket-file <path>) [--addr <ip:port>]... [--no-relay]
 //! id-tui-shell --node <node-id> --capability <cap> [--world <name>]
 //!              [--module-hash <hash> [--release-identity <id>]]
 //!              [--addr <ip:port>]... [--no-relay]
@@ -21,10 +22,12 @@
 //! resumes from its last applied sequence; a host refusal ends the
 //! session with the host's message.
 
+use std::io::Read;
 use std::net::SocketAddr;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use id::commands::world::{TicketRelease, TicketTarget};
 use id::frames::{read_frame, write_frame};
 use id::world_net::{WorldClient, route_frame};
 use id_tui_shell::app::{App, Input, Step};
@@ -39,7 +42,8 @@ use ratatui::crossterm::execute;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-const USAGE: &str = "usage: id-tui-shell --node <node-id> --capability <cap> \
+const USAGE: &str = "Usage: id-tui-shell (--ticket <uri> | --ticket-file <path>) [--addr <ip:port>]... [--no-relay]\n\
+                     \x20      id-tui-shell --node <node-id> --capability <cap> \
                      [--world <name>] [--module-hash <hash> [--release-identity <id>]] \
                      [--addr <ip:port>]... [--no-relay]";
 
@@ -51,7 +55,7 @@ const REDIAL_MAX_WAIT: Duration = Duration::from_secs(30);
 const PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where and how to join.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Args {
     node: String,
     capability: String,
@@ -60,17 +64,49 @@ struct Args {
     release_identity: Option<String>,
     addrs: Vec<SocketAddr>,
     no_relay: bool,
+    ticket: Option<TicketRelease>,
 }
 
-fn parse_args() -> Result<Args> {
+const TICKET_REFUSAL: &str =
+    "Invitation refused. Check the world and ask the host for a fresh ticket.";
+
+fn read_ticket(path: &str) -> Result<String> {
+    // Allow a single trailing CRLF beyond the wire limit, but never
+    // allocate an unbounded file or print a secret mistaken for a path.
+    let source = std::fs::File::open(path);
+    let file = source.map_err(|_| anyhow::anyhow!("cannot open ticket file"))?;
+    let limit = TicketTarget::MAX_TEXT_BYTES + 2;
+    let mut text = String::new();
+    file.take(limit as u64 + 1)
+        .read_to_string(&mut text)
+        .context("cannot read ticket file")?;
+    anyhow::ensure!(text.len() <= limit, "ticket file is too large");
+    Ok(text)
+}
+
+fn parse_args(mut iter: impl Iterator<Item = String>) -> Result<Args> {
     let mut args = Args::default();
-    let mut iter = std::env::args().skip(1);
+    let mut ticket = None;
+    let mut manual = false;
     while let Some(flag) = iter.next() {
         let mut value = |name: &str| -> Result<String> {
             iter.next()
                 .with_context(|| format!("{name} needs a value\n{USAGE}"))
         };
+        manual |= matches!(
+            flag.as_str(),
+            "--node" | "--capability" | "--world" | "--module-hash" | "--release-identity"
+        );
         match flag.as_str() {
+            "--ticket" | "--ticket-file" => {
+                anyhow::ensure!(ticket.is_none(), "provide only one ticket");
+                let input = value(&flag)?;
+                ticket = Some(if flag == "--ticket-file" {
+                    read_ticket(&input)?
+                } else {
+                    input
+                });
+            }
             "--node" => args.node = value("--node")?,
             "--capability" => args.capability = value("--capability")?,
             "--world" => args.world = Some(value("--world")?),
@@ -80,12 +116,23 @@ fn parse_args() -> Result<Args> {
                 let text = value("--addr")?;
                 args.addrs.push(
                     text.parse()
-                        .with_context(|| format!("parse --addr {text}\n{USAGE}"))?,
+                        .with_context(|| format!("invalid --addr\n{USAGE}"))?,
                 );
             }
             "--no-relay" => args.no_relay = true,
-            other => bail!("unknown argument `{other}`\n{USAGE}"),
+            _ => bail!("unknown argument\n{USAGE}"),
         }
+    }
+    if let Some(text) = ticket {
+        anyhow::ensure!(!manual, "use only --addr or --no-relay with a ticket");
+        let target = TicketTarget::decode(&text, &args.addrs).map_err(anyhow::Error::msg)?;
+        // Reject capabilities beyond the shell contract before dialing.
+        frames::join(&target.capability, None, None)?;
+        args.node = target.node;
+        args.capability = target.capability;
+        args.world = Some(target.world);
+        args.addrs = target.addrs;
+        args.ticket = Some(target.release);
     }
     if args.node.is_empty() || args.capability.is_empty() {
         bail!("--node and --capability are required\n{USAGE}");
@@ -137,7 +184,7 @@ enum Message {
 fn spawn_reader(
     generation: u64,
     mut recv: RecvStream,
-    messages: mpsc::UnboundedSender<Message>,
+    messages: mpsc::Sender<Message>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -151,6 +198,7 @@ fn spawn_reader(
             let closed = input == Input::HostClosed;
             if messages
                 .send(Message::Connection(generation, input))
+                .await
                 .is_err()
                 || closed
             {
@@ -181,9 +229,10 @@ impl Connection {
 async fn preflight_release(
     send: &mut SendStream,
     recv: &mut RecvStream,
-    world: Option<&str>,
+    args: &Args,
     app: &mut App,
 ) -> Result<Option<VerifiedRelease>> {
+    let world = args.world.as_deref();
     let query = frames::info(app.capability())?;
     write_frame(send, route_frame(&query, world).as_bytes())
         .await
@@ -194,7 +243,12 @@ async fn preflight_release(
         .context("read release preflight reply")?
         .context("the host closed the stream before answering the release preflight")?;
     let reply: Value = serde_json::from_slice(&body).context("decode release preflight reply")?;
-    let release = release::verify_module_info(&reply)?;
+    let release = if let Some(ticket) = &args.ticket {
+        let name = world.context(TICKET_REFUSAL)?;
+        Some(release::verify_ticket(&reply, name, ticket).context(TICKET_REFUSAL)?)
+    } else {
+        release::verify_module_info(&reply)?
+    };
     app.set_module_identity(release.as_ref().map(|release| release.identity.clone()));
     Ok(release)
 }
@@ -205,19 +259,19 @@ async fn preflight_release(
 async fn open(
     endpoint: &Endpoint,
     addr: &EndpointAddr,
-    world: Option<&str>,
+    args: &Args,
     app: &mut App,
-    preflight: bool,
     size: (u16, u16),
     generation: u64,
-    messages: &mpsc::UnboundedSender<Message>,
+    messages: &mpsc::Sender<Message>,
 ) -> Result<Connection> {
     let client = WorldClient::connect(endpoint, addr.clone())
         .await
         .context("connect to world host")?;
     let (client, mut send, mut recv) = client.into_parts();
-    if preflight {
-        let release = preflight_release(&mut send, &mut recv, world, app).await?;
+    let world = args.world.as_deref();
+    if args.ticket.is_some() || args.module_hash.is_none() {
+        let release = preflight_release(&mut send, &mut recv, args, app).await?;
         // The first connection names the publisher it verified; a
         // redial keeps the reconnect status the loop shows.
         if let (0, Some(release)) = (generation, release) {
@@ -245,8 +299,8 @@ async fn run(
     args: &Args,
     endpoint: &Endpoint,
     addr: &EndpointAddr,
-    messages_tx: &mpsc::UnboundedSender<Message>,
-    messages: &mut mpsc::UnboundedReceiver<Message>,
+    messages_tx: &mpsc::Sender<Message>,
+    messages: &mut mpsc::Receiver<Message>,
 ) -> Result<()> {
     let world = args.world.as_deref();
     let mut app = match &args.module_hash {
@@ -261,29 +315,42 @@ async fn run(
     };
     // A pinned module skips the preflight; otherwise every connection
     // verifies the world's current release before it joins.
-    let preflight = args.module_hash.is_none();
     let size = terminal.size()?;
     let mut generation = 0;
     let mut connection = open(
         endpoint,
         addr,
-        world,
+        args,
         &mut app,
-        preflight,
         (size.width, size.height),
         generation,
         messages_tx,
     )
     .await?;
+    // Fold every frame in order, but coalesce paints when there is a
+    // backlog. Flush before waiting for more input and during a flood.
+    let mut pending = 0;
     loop {
-        terminal.draw(|frame| app.draw(frame))?;
+        if pending >= 16 || messages.is_empty() {
+            terminal.draw(|frame| app.draw(frame))?;
+            pending = 0;
+        }
         let Some(message) = messages.recv().await else {
             return Ok(());
         };
+        pending += 1;
         let input = match message {
             Message::Connection(from, _) if from != generation => continue,
             Message::Connection(_, input) | Message::Key(input) => input,
         };
+        if args.ticket.is_some()
+            && let Input::Host(frame) = &input
+            && (frame["type"] == "error"
+                || (frame["type"] == "snapshot" && frame["snapshot"]["world_id"].as_str() != world))
+        {
+            connection.close();
+            bail!(TICKET_REFUSAL);
+        }
         let step = match app.handle(input) {
             Some(Step::Send(frame)) => {
                 match write_frame(&mut connection.send, route_frame(&frame, world).as_bytes()).await
@@ -302,6 +369,7 @@ async fn run(
             }
             Some(Step::End(message)) => {
                 connection.close();
+                let message = id_tui_shell::present::escape_free(&message);
                 bail!("world host refused the session: {message}");
             }
             Some(Step::Reconnect) => {
@@ -315,16 +383,18 @@ async fn run(
                     match open(
                         endpoint,
                         addr,
-                        world,
+                        args,
                         &mut app,
-                        preflight,
                         (size.width, size.height),
                         generation,
                         messages_tx,
                     )
                     .await
                     {
-                        Ok(connection) => break connection,
+                        Ok(connection) => {
+                            app.set_status(Some(id_tui_shell::app::RECONNECTING.to_owned()));
+                            break connection;
+                        }
                         Err(error) => {
                             tries += 1;
                             if tries >= REDIAL_TRIES {
@@ -344,7 +414,12 @@ async fn run(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = match parse_args() {
+    let mut options = std::env::args().skip(1).peekable();
+    if matches!(options.peek().map(String::as_str), Some("-h" | "--help")) {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let args = match parse_args(options) {
         Ok(args) => args,
         Err(error) => {
             eprintln!("{error:#}");
@@ -356,7 +431,9 @@ async fn main() -> Result<()> {
     let mut terminal = ratatui::try_init().context("open terminal")?;
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
 
-    let (messages_tx, mut messages) = mpsc::unbounded_channel();
+    // Apply backpressure on busy worlds instead of indefinitely queuing
+    // decoded frames while the terminal is drawing or reconnecting.
+    let (messages_tx, mut messages) = mpsc::channel(64);
     let keys_tx = messages_tx.clone();
     // Keys are read on their own thread once the terminal is in raw
     // mode, and reach the loop through the same channel as host frames.
@@ -365,7 +442,9 @@ async fn main() -> Result<()> {
         .spawn(move || {
             while let Ok(event) = event::read() {
                 if let Some(key) = term::key(&event)
-                    && keys_tx.send(Message::Key(Input::Key(key))).is_err()
+                    && keys_tx
+                        .blocking_send(Message::Key(Input::Key(key)))
+                        .is_err()
                 {
                     break;
                 }
@@ -391,4 +470,111 @@ async fn main() -> Result<()> {
     ratatui::restore();
     endpoint.close().await;
     result
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::io::Write;
+
+    use super::{Args, TicketTarget, parse_args};
+
+    // A canonical, unpadded base32 version-1 ticket fixture. The fields
+    // below use synthetic IDs and a nonfunctional test capability.
+    const URI: &str = concat!(
+        "id://ticket/PMRHMZLSONUW63RCHIYSYITON5SGKIR2EIYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGE",
+        "YTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJREIWCE53POJWGIIR2EJQXEZLO",
+        "MERCYITDMFYGCYTJNRUXI6JCHIRGO5LFON2C25DFON2C233ONR4SELBCNVXWI5LMMVPWQYLTNARDUIRSGIZDEM",
+        "RSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZD",
+        "EMRSGIZDEIRMEJZGK3DFMFZWKX3JMRSW45DJOR4SEORCGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGM",
+        "ZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZCFQRHA5LCNRUXG2DFOIRDUIRU",
+        "GQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DIN",
+        "BUGQ2DINBUGQ2DIIRMEJSW4ZDQN5UW45C7NBUW45DTEI5FWIRRGI3S4MBOGAXDCORUGI2DEIS5PU",
+    );
+
+    fn parse(args: &[&str]) -> anyhow::Result<Args> {
+        parse_args(args.iter().map(|s| (*s).to_owned()))
+    }
+
+    /// Oracle: ticket metadata is an expectation rather than a
+    /// manual pin, so every connection must verify its signed release.
+    #[test]
+    fn an_invitation_configures_the_world_and_keeps_preflight_enabled() {
+        let args = parse(&["--ticket", URI]).unwrap();
+        assert_eq!(args.node, "11".repeat(32));
+        assert_eq!(args.world.as_deref(), Some("arena"));
+        assert_eq!(args.capability, "guest-test-only");
+        assert_eq!(args.addrs[0].to_string(), "127.0.0.1:4242");
+        assert!(args.module_hash.is_none() && args.release_identity.is_none());
+        let expected = args.ticket.unwrap();
+        assert_eq!(expected.module_hash, "22".repeat(32));
+        assert_eq!(expected.release_identity, "33".repeat(32));
+        assert_eq!(expected.publisher, "44".repeat(32));
+        let other = parse(&["--addr", "[::1]:42", "--ticket", URI, "--no-relay"]).unwrap();
+        assert_eq!(other.addrs.len(), 1);
+        assert_eq!(other.addrs[0].to_string(), "[::1]:42");
+        assert!(other.no_relay);
+        assert_eq!(other.ticket, Some(expected));
+    }
+
+    /// Oracle: mixing trust or identity modes fails before any dial,
+    /// and parsing diagnostics never include the supplied bearer.
+    #[test]
+    fn ticket_and_manual_identity_inputs_cannot_be_mixed() {
+        for flag in [
+            "--node",
+            "--world",
+            "--capability",
+            "--module-hash",
+            "--release-identity",
+            "--ticket",
+        ] {
+            for argv in [["--ticket", URI, flag, "x"], [flag, "x", "--ticket", URI]] {
+                let err = parse(&argv).err().unwrap();
+                assert!(!format!("{err:#}").contains(URI));
+            }
+        }
+        for argv in [
+            vec![URI],
+            vec!["--ticket", "bad-secret"],
+            vec!["--ticket-file", URI],
+            vec!["--addr", URI],
+        ] {
+            let err = parse(&argv).err().unwrap();
+            let message = format!("{err:#}");
+            assert!(!message.contains(URI) && !message.contains("bad-secret"));
+        }
+        let args = parse(&[
+            "--node",
+            "node",
+            "--capability",
+            "guest",
+            "--module-hash",
+            "pin",
+        ])
+        .unwrap();
+        assert!(args.ticket.is_none());
+        assert_eq!(args.module_hash.as_deref(), Some("pin"));
+    }
+
+    /// Oracle: a file holding the QR payload plus a newline is equivalent
+    /// to the URI. An overlong file cannot be silently truncated.
+    #[test]
+    fn ticket_file_is_bounded_and_reads_the_same_payload() {
+        let path = std::env::temp_dir().join(format!("id-tui-ticket-{}", std::process::id()));
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        writeln!(file, "{URI}").unwrap();
+        let argv = ["--ticket-file", path.to_str().unwrap()];
+        let parsed = parse(&argv);
+        file.write_all(&vec![b' '; TicketTarget::MAX_TEXT_BYTES])
+            .unwrap();
+        drop(file);
+        let rejected = parse(&argv);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            parsed.unwrap().ticket,
+            parse(&["--ticket", URI]).unwrap().ticket
+        );
+        assert!(rejected.is_err());
+    }
 }

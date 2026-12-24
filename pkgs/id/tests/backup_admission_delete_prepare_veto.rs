@@ -121,15 +121,35 @@ fn prepare_veto_on_delete_preserves_existing_backup() {
     let up_sig = sign_upload(&alice, &blob, 1).unwrap();
     let env_up = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob.clone());
     admission
-        .admit_upload(&mut store, op("op-up-1"), &env_up, &alice_pub, 1, &up_sig, &ctx("alice", TENANT_A), 1000)
+        .admit_upload(
+            &mut store,
+            op("op-up-1"),
+            &env_up,
+            &alice_pub,
+            1,
+            &up_sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
         .unwrap();
 
     let del_msg = delete_message(&key_hash(&alice_pub), 2);
     let del_sig = sign_delete(&alice, 2);
     let env_del = carrier(BACKUP_DELETE_DOMAIN, "alice", 11, TENANT_A, del_msg);
     let err = admission
-        .admit_delete(&mut store, op("op-del-1"), &env_del, &alice_pub, 2, &del_sig, &ctx("alice", TENANT_A))
+        .admit_delete(
+            &mut store,
+            op("op-del-1"),
+            &env_del,
+            &alice_pub,
+            2,
+            &del_sig,
+            &ctx("alice", TENANT_A),
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "prepare");
-    assert_eq!(store.record(&alice_pub).unwrap().envelope(), blob.as_slice());
+    assert_eq!(
+        store.record(&alice_pub).unwrap().envelope(),
+        blob.as_slice()
+    );
 }

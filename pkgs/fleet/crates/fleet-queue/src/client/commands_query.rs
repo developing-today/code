@@ -142,13 +142,20 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
 /// `/lane-share-rows` terminal-task rows for an inclusive date
 /// range, tally them with the pure lane-share core, and print the
 /// `lane-share.json` document (per-day tallies, rolling 7-day
-/// executed share, below-floor alert fire dates). `--from` and
+/// executed share, below-floor alert dates with their miss breakdowns).
+/// `--from` and
 /// `--through` name the range; without them, `--days <n>` (default
 /// 8 — a full 7-day window plus the day it closes on) ending today
 /// (UTC) is used. `--out <path>` also writes the document to a
-/// file, which is how the daily producer publishes it.
+/// file, which is how the daily producer publishes it. `--summary`
+/// prints a single current-window line for the morning readout/log.
 pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
-    let args = parse_verb_args("lane-share", rest, &["from", "through", "days", "out"], &[]);
+    let args = parse_verb_args(
+        "lane-share",
+        rest,
+        &["from", "through", "days", "out"],
+        &["summary"],
+    );
     reject_extra_pos("lane-share", &args, 0);
     let (from, through) = match (args.get("from"), args.get("through")) {
         (Some(from), Some(through)) => (from, through),
@@ -204,7 +211,11 @@ pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
             die(1, &format!("lane-share: write {out}: {e}"));
         }
     }
-    print_json(&report);
+    if args.has("summary") {
+        println!("{}", crate::lane_share::summary_line(&rows, &through));
+    } else {
+        print_json(&report);
+    }
     0
 }
 

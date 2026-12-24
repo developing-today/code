@@ -885,7 +885,7 @@ fn publish(mut y: Group, output: OperationOutput<VerifyingKey, Hash, Roster>) ->
 }
 
 /// The associated text of every history answer, so an answer opens only as one (P4.6).
-const HISTORY_INFO: &[u8] = b"id/history-answer/v1";
+pub(super) const HISTORY_INFO: &[u8] = b"id/history-answer/v1";
 
 /// A device's long-term keys: its identity and one pre-key.
 pub fn new_keys(

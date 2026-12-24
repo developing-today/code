@@ -139,16 +139,25 @@ fn three_authors_commit_independently_and_cross_author_forgery_is_isolated() {
     let out = adm.admit_batch_shared(&shared, &items, 0);
     assert!(matches!(
         &out[0],
-        Ok(EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. })
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        })
     ));
     assert_eq!(out[1].as_ref().unwrap_err().class(), "signer_binding");
     assert!(matches!(
         &out[2],
-        Ok(EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. })
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        })
     ));
     assert!(matches!(
         &out[3],
-        Ok(EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. })
+        Ok(EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        })
     ));
     assert!(shared.read(|s| Ok(s.event_applied(&a0.id)?)).unwrap());
     assert!(shared.read(|s| Ok(s.event_applied(&b0.id)?)).unwrap());

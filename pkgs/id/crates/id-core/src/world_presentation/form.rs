@@ -13,6 +13,11 @@ use super::*;
 pub struct FormSurface {
     pub version: u8,
     pub form_id: String,
+    /// Monotonic revision of this form definition. The host-issued
+    /// presentation token pins the exact revision accepted by a result.
+    /// Older documents without this field are revision 1.
+    #[serde(default = "initial_form_revision")]
+    pub revision: u32,
     /// Opaque host-generated token identifying one presentation of this form.
     /// Programs copy it from the `form.present` result into their view; hosts
     /// require it on deferred submissions to reject stale widget callbacks.
@@ -20,7 +25,24 @@ pub struct FormSurface {
     pub presentation_token: Option<String>,
     pub title: String,
     pub fields: Vec<FormField>,
+    /// Equality branches for fields that are visible only after an earlier
+    /// answer matches. Empty for forms without branching.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub branches: Vec<FormBranch>,
     pub actions: Vec<FormAction>,
+}
+
+const fn initial_form_revision() -> u32 {
+    1
+}
+
+/// Show `field_id` when the earlier field `depends_on` equals `equals`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormBranch {
+    pub field_id: String,
+    pub depends_on: String,
+    pub equals: Value,
 }
 
 /// Closed set of supported form input fields.
@@ -96,6 +118,7 @@ pub enum FormActionKind {
 pub struct FormResult {
     pub form_id: String,
     /// Host-generated token returned by the matching `form.present` request.
+    /// This token pins the submitted answer to the exact form revision.
     pub presentation_token: String,
     pub action: String,
     pub values: serde_json::Map<String, Value>,
@@ -118,6 +141,7 @@ impl FormSurface {
             safe_form_id(&self.form_id) && safe_form_text(&self.title),
             "invalid form id or title"
         );
+        ensure!(self.revision > 0, "form revision must be positive");
         ensure!(
             !self.fields.is_empty() && self.fields.len() <= MAX_FORM_ITEMS,
             "invalid form field count"
@@ -195,6 +219,41 @@ impl FormSurface {
                 "invalid form action id or label"
             );
             ensure!(ids.insert(action.id.as_str()), "duplicate form id");
+        }
+        ensure!(
+            self.branches.len() <= MAX_FORM_ITEMS,
+            "invalid form branch count"
+        );
+        let positions: std::collections::HashMap<_, _> = self
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| (field.id(), index))
+            .collect();
+        let mut branch_targets = std::collections::HashSet::new();
+        for branch in &self.branches {
+            ensure!(
+                safe_form_id(&branch.field_id) && safe_form_id(&branch.depends_on),
+                "invalid form branch field id"
+            );
+            ensure!(
+                branch_targets.insert(branch.field_id.as_str()),
+                "duplicate form branch target"
+            );
+            let target = positions
+                .get(branch.field_id.as_str())
+                .context("form branch target is not declared")?;
+            let source = positions
+                .get(branch.depends_on.as_str())
+                .context("form branch source is not declared")?;
+            ensure!(source < target, "form branch source must precede target");
+            ensure!(
+                !branch.equals.is_null(),
+                "form branch cannot match a skipped value"
+            );
+            self.fields[*source]
+                .validate_value(&branch.equals)
+                .context("invalid form branch comparison value")?;
         }
         ensure!(
             self.presentation_token
@@ -338,62 +397,87 @@ impl FormSurface {
             );
         }
         for field in &self.fields {
+            let branch = self
+                .branches
+                .iter()
+                .find(|branch| branch.field_id == field.id());
+            let visible = branch.is_none_or(|branch| {
+                result
+                    .values
+                    .get(&branch.depends_on)
+                    .is_some_and(|value| value == &branch.equals)
+            });
+            if !visible {
+                ensure!(
+                    !result.values.contains_key(field.id()),
+                    "form result contains a hidden field"
+                );
+                continue;
+            }
             let Some(value) = result.values.get(field.id()) else {
                 ensure!(!field.required(), "required form value is missing");
                 continue;
             };
-            ensure!(!value.is_null(), "form value must not be null");
-            match field {
-                FormField::Text { max_length, .. } => {
-                    let text = value.as_str().context("text form value must be a string")?;
-                    ensure!(
-                        !field.required() || !text.trim().is_empty(),
-                        "required text form value is empty"
-                    );
-                    ensure!(
-                        text.graphemes(true).count() <= usize::from(*max_length),
-                        "text form value exceeds max_length"
-                    );
-                }
-                FormField::Choice { options, .. } => {
-                    let choice = value
-                        .as_str()
-                        .context("choice form value must be a string")?;
-                    ensure!(
-                        options.iter().any(|option| option == choice),
-                        "invalid choice value"
-                    );
-                }
-                FormField::Number { min, max, .. } => {
-                    let number = value
-                        .as_i64()
-                        .context("number form value must be an integer")?;
-                    ensure!(
-                        (*min..=*max).contains(&number),
-                        "number form value is out of range"
-                    );
-                }
-                FormField::Date { min, max, .. } => {
-                    let date = value.as_str().context("date form value must be a string")?;
-                    ensure!(valid_form_date(date), "date form value must be YYYY-MM-DD");
-                    ensure!(
-                        min.as_deref().is_none_or(|bound| date >= bound)
-                            && max.as_deref().is_none_or(|bound| date <= bound),
-                        "date form value is out of range"
-                    );
-                }
-                FormField::Confirm { .. } => {
-                    value
-                        .as_bool()
-                        .context("confirm form value must be a boolean")?;
-                }
-            }
+            field.validate_value(value)?;
         }
         Ok(())
     }
 }
 
 impl FormField {
+    fn validate_value(&self, value: &Value) -> Result<()> {
+        if value.is_null() {
+            ensure!(!self.required(), "required form value must not be skipped");
+            return Ok(());
+        }
+        match self {
+            Self::Text { max_length, .. } => {
+                let text = value.as_str().context("text form value must be a string")?;
+                ensure!(
+                    !self.required() || !text.trim().is_empty(),
+                    "required text form value is empty"
+                );
+                ensure!(
+                    text.graphemes(true).count() <= usize::from(*max_length),
+                    "text form value exceeds max_length"
+                );
+            }
+            Self::Choice { options, .. } => {
+                let choice = value
+                    .as_str()
+                    .context("choice form value must be a string")?;
+                ensure!(
+                    options.iter().any(|option| option == choice),
+                    "invalid choice value"
+                );
+            }
+            Self::Number { min, max, .. } => {
+                let number = value
+                    .as_i64()
+                    .context("number form value must be an integer")?;
+                ensure!(
+                    (*min..=*max).contains(&number),
+                    "number form value is out of range"
+                );
+            }
+            Self::Date { min, max, .. } => {
+                let date = value.as_str().context("date form value must be a string")?;
+                ensure!(valid_form_date(date), "date form value must be YYYY-MM-DD");
+                ensure!(
+                    min.as_deref().is_none_or(|bound| date >= bound)
+                        && max.as_deref().is_none_or(|bound| date <= bound),
+                    "date form value is out of range"
+                );
+            }
+            Self::Confirm { .. } => {
+                value
+                    .as_bool()
+                    .context("confirm form value must be a boolean")?;
+            }
+        }
+        Ok(())
+    }
+
     fn id(&self) -> &str {
         match self {
             Self::Text { id, .. }

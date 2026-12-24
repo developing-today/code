@@ -16,6 +16,7 @@ mod tests {
     use crate::world_compile::Compiler;
     use crate::world_hub::WorldHub;
     use crate::world_session::*;
+    use crate::world_store::FileJournal;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -65,6 +66,7 @@ mod tests {
         inbound: mpsc::Receiver<Inbound>,
         outbound: mpsc::Sender<String>,
         authenticated_caller_account: Option<String>,
+        authenticated_caller_jurisdiction: Option<String>,
     }
 
     impl SessionIo for ChannelIo {
@@ -77,6 +79,10 @@ mod tests {
 
         fn authenticated_caller_account(&self) -> Option<&str> {
             self.authenticated_caller_account.as_deref()
+        }
+
+        fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+            self.authenticated_caller_jurisdiction.as_deref()
         }
     }
 
@@ -116,6 +122,15 @@ mod tests {
             config: SessionConfig,
             authenticated_caller_account: Option<String>,
         ) -> Self {
+            Self::connect_hub_with_context(hub, config, authenticated_caller_account, None)
+        }
+
+        fn connect_hub_with_context(
+            hub: WorldHub,
+            config: SessionConfig,
+            authenticated_caller_account: Option<String>,
+            authenticated_caller_jurisdiction: Option<String>,
+        ) -> Self {
             let (to_server, inbound) = mpsc::channel(16);
             let (outbound, from_server) = mpsc::channel(64);
             let task = tokio::spawn(async move {
@@ -123,6 +138,7 @@ mod tests {
                     inbound,
                     outbound,
                     authenticated_caller_account,
+                    authenticated_caller_jurisdiction,
                 };
                 run_session_with(&hub, &mut io, config).await;
             });
@@ -527,6 +543,387 @@ mod tests {
         assert_eq!(ack["ok"], true);
         assert_eq!(results.lock().unwrap()[0]["values"]["name"], "Ada");
         peer.close().await;
+    }
+
+    #[tokio::test]
+    async fn joined_blob_put_frame_stores_by_address_and_refuses_a_mismatch() {
+        let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        core.ledger
+            .set_granted(BTreeSet::from(["blob.put".to_owned()]));
+        let world = WorldHandle::spawn(core);
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut peer = Peer::connect(WorldService::new(world, None), SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "join",
+            "capability": capability.expose(),
+        }))
+        .await;
+        assert_eq!(peer.next().await.unwrap()["type"], "snapshot");
+
+        let bytes = b"joined blob".to_vec();
+        let hash = crate::world::blob_id(&bytes);
+        peer.say(serde_json::json!({
+            "type": "blob_put",
+            "hash": hash,
+            "data_base64": crate::world::blob_encode(&bytes),
+        }))
+        .await;
+        let receipt = next_reply(&mut peer).await;
+        assert_eq!(receipt["type"], "blob_stored");
+        assert_eq!(receipt["hash"], serde_json::json!(hash));
+        assert_eq!(receipt["size"], serde_json::json!(bytes.len()));
+
+        peer.say(serde_json::json!({
+            "type": "blob_put",
+            "hash": "a".repeat(64),
+            "data_base64": crate::world::blob_encode(b"other bytes"),
+        }))
+        .await;
+        let refused = next_reply(&mut peer).await;
+        assert_eq!(refused["type"], "error");
+        peer.close().await;
+    }
+
+    #[tokio::test]
+    async fn form_retry_after_host_process_restart_returns_one_durable_response() {
+        // Oracle: a synced journal receipt survives a real actor shutdown and
+        // restore; the same capability/attempt returns the original response,
+        // while changed values are refused without adding another receipt.
+        let dir = tempfile::tempdir().unwrap();
+        let journal_path = dir.path().join("journal.jsonl");
+        let (capability, issued_revision) =
+            submit_form_to_durable_host(&journal_path, None, None).await;
+        retry_form_on_restored_host(&journal_path, &capability, issued_revision, None).await;
+    }
+
+    #[test]
+    fn form_retry_across_separate_host_executables_returns_one_durable_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let mut pids = Vec::new();
+        for phase in ["submit", "retry"] {
+            let output = std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "world_session::tests::tests::form_restart_child_phase",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("ID_FORM_RESTART_FIXTURE_DIR", dir.path())
+                .env("ID_FORM_RESTART_FIXTURE_PHASE", phase)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed; 0 failed"),
+                "phase {phase} failed: {stdout} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let marker = format!("ID_FORM_PROCESS_{phase}=");
+            pids.push(
+                stdout
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&marker))
+                    .expect("phase must report a completed process")
+                    .parse::<u32>()
+                    .unwrap(),
+            );
+        }
+        assert_ne!(pids[0], pids[1]);
+        assert!(!pids.contains(&std::process::id()));
+        println!("ID_FORM_SEPARATE_HOST_PROCESSES_OK");
+    }
+
+    #[test]
+    fn form_retry_after_abrupt_host_exit_keeps_one_durable_response() {
+        use std::io::{BufRead as _, BufReader};
+        use std::process::{Command, Stdio};
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let command = |phase| {
+            let mut cmd = Command::new(&exe);
+            cmd.args([
+                "--exact",
+                "world_session::tests::tests::form_restart_child_phase",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ID_FORM_RESTART_FIXTURE_DIR", dir.path())
+            .env("ID_FORM_RESTART_FIXTURE_PHASE", phase);
+            cmd
+        };
+        let mut original = command("crash").stdout(Stdio::piped()).spawn().unwrap();
+        let output = original.stdout.take().unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if line.contains("ID_FORM_COMMITTED_BEFORE_KILL") {
+                    let _ = ready_tx.send(());
+                    break;
+                }
+            }
+        });
+        let ready = ready_rx.recv_timeout(std::time::Duration::from_secs(20));
+        let killed = original.kill();
+        let status = original.wait().unwrap();
+        reader.join().unwrap();
+        ready.expect("first process did not commit before the deadline");
+        killed.expect("first process must still be alive when killed");
+        assert!(!status.success(), "first phase must not exit gracefully");
+
+        let retry = command("retry").output().unwrap();
+        let stdout = String::from_utf8_lossy(&retry.stdout);
+        assert!(
+            retry.status.success()
+                && stdout.contains("1 passed; 0 failed")
+                && stdout.contains("ID_FORM_PROCESS_retry="),
+            "fresh process did not verify the receipt: {stdout} {}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        println!("ID_FORM_ABRUPT_HOST_RESTART_OK");
+    }
+
+    #[tokio::test]
+    #[ignore = "internal subprocess phase; launched by the parent test"]
+    async fn form_restart_child_phase() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("ID_FORM_RESTART_FIXTURE_DIR").expect("fixture directory"),
+        );
+        let journal = dir.join("journal.jsonl");
+        let attempt = dir.join("synthetic-attempt.json");
+        let phase = std::env::var("ID_FORM_RESTART_FIXTURE_PHASE").expect("fixture phase");
+        match phase.as_str() {
+            "submit" => {
+                let wire = submit_form_to_durable_host(&journal, None, None).await;
+                std::fs::write(attempt, serde_json::to_vec(&wire).unwrap()).unwrap();
+            }
+            "crash" => {
+                submit_form_to_durable_host(&journal, Some(&attempt), None).await;
+                panic!("crash phase must never shut down normally");
+            }
+            "browser-submit" => {
+                submit_form_to_durable_host(&journal, Some(&attempt), Some(&dir)).await;
+                panic!("browser submit phase must wait for process replacement");
+            }
+            "browser-retry" => {
+                let (capability, revision): (String, u64) =
+                    serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+                let frame = read_fixture_frame(&dir.join("retry.json")).await;
+                retry_form_on_restored_host(&journal, &capability, revision, Some(frame)).await;
+            }
+            "retry" => {
+                let (capability, revision): (String, u64) =
+                    serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+                retry_form_on_restored_host(&journal, &capability, revision, None).await;
+            }
+            _ => panic!("unknown fixture phase"),
+        }
+        println!("ID_FORM_PROCESS_{phase}={}", std::process::id());
+    }
+
+    async fn submit_form_to_durable_host(
+        journal_path: &std::path::Path,
+        crash_attempt_path: Option<&std::path::Path>,
+        browser_dir: Option<&std::path::Path>,
+    ) -> (String, u64) {
+        let limits = WorldLimits::default();
+        let (journal, _) = FileJournal::open(journal_path, "lobby").unwrap();
+        let mut core = WorldCore::new("lobby", limits.clone()).unwrap();
+        let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
+        core.ledger.set_granted(form_caps.clone());
+
+        let form_token = Arc::new(std::sync::Mutex::new(None));
+        let results = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let world = WorldHandle::spawn_durable_with_device_manifest(
+            core,
+            Box::new(FormSessionProgram {
+                token: Arc::clone(&form_token),
+                results: Arc::clone(&results),
+            }),
+            Some(Box::new(journal)),
+            Some(WorldHandle::host_device_manifest()),
+        );
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut first = Peer::connect(
+            WorldService::new(world.clone(), Some("admin".to_owned())),
+            SessionConfig::default(),
+        );
+        first
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+            }))
+            .await;
+        assert_eq!(first.next().await.unwrap()["type"], "snapshot");
+        let view = first.next().await.unwrap();
+        assert_eq!(view["surface"]["kind"], "form");
+        // Form documents that omit a revision use the version-one surface default.
+        let issued_revision = view["surface"]["revision"].as_u64().unwrap_or(1);
+        let presentation_token = view["surface"]["presentation_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let submitted = if let Some(dir) = browser_dir {
+            let mut surface = view["surface"].clone();
+            surface["revision"] = issued_revision.into();
+            let pending = dir.join("view.tmp");
+            std::fs::write(&pending, serde_json::to_vec(&surface).unwrap()).unwrap();
+            std::fs::rename(pending, dir.join("view.json")).unwrap();
+            read_fixture_frame(&dir.join("submit.json")).await
+        } else {
+            serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": presentation_token,
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": issued_revision,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            })
+        };
+        let attempt_id = submitted["attempt_id"].as_str().unwrap().to_owned();
+        assert_eq!(submitted["values"]["name"], "Ada");
+        first.say(submitted).await;
+        let lost_ack = next_reply(&mut first).await;
+        assert_eq!(lost_ack["type"], "form_result_status");
+        assert_eq!(
+            lost_ack["ok"], true,
+            "fixture submission refused: {}",
+            lost_ack["reason"]
+        );
+        assert_eq!(results.lock().unwrap().len(), 1);
+        assert_eq!(results.lock().unwrap()[0]["attempt_id"], attempt_id);
+        if let Some(attempt_path) = crash_attempt_path {
+            // The harness keeps the synthetic client's retry input. It never
+            // delivers the server's result frame to an external client.
+            let wire = (capability.expose().to_string(), issued_revision);
+            std::fs::write(attempt_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+            println!("ID_FORM_COMMITTED_BEFORE_KILL");
+            std::io::Write::flush(&mut std::io::stdout()).unwrap();
+            std::future::pending::<()>().await;
+        }
+        first.close().await;
+        world.shutdown().await.unwrap();
+        (capability.expose().to_string(), issued_revision)
+    }
+
+    async fn retry_form_on_restored_host(
+        journal_path: &std::path::Path,
+        capability: &str,
+        issued_revision: u64,
+        browser_frame: Option<serde_json::Value>,
+    ) {
+        let limits = WorldLimits::default();
+        let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
+        // The fixture client's capability and attempt survive; actor-local
+        // pending forms do not. Open a fresh handle to the on-disk journal.
+        let (journal, entries) = FileJournal::open(journal_path, "lobby").unwrap();
+        fn is_form_receipt(event: &WorldEvent) -> bool {
+            matches!(&event.kind, crate::world::WorldEventKind::System { event } if
+                serde_json::from_str::<serde_json::Value>(event)
+                    .is_ok_and(|event| event["cap"] == "form.result"))
+        }
+        let journal_count = entries.iter().filter(|entry| {
+            matches!(entry, crate::world::JournalEntry::System { event } if is_form_receipt(event))
+        }).count();
+        let mut restored = WorldCore::restore("lobby", limits, entries).unwrap().core;
+        assert_eq!(journal_count, 1);
+        assert_eq!(
+            restored
+                .admin_history
+                .iter()
+                .filter(|event| is_form_receipt(event))
+                .count(),
+            1
+        );
+        restored.ledger.set_granted(form_caps);
+        let restarted = WorldHandle::spawn_restored(
+            restored,
+            Box::new(NoProgram),
+            Some(Box::new(journal)),
+            Some(WorldHandle::host_device_manifest()),
+        );
+        let mut retry_peer = Peer::connect(
+            WorldService::new(restarted.clone(), Some("admin".to_owned())),
+            SessionConfig::default(),
+        );
+        retry_peer
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": capability,
+            }))
+            .await;
+        assert_eq!(retry_peer.next().await.unwrap()["type"], "snapshot");
+
+        let mut retried = browser_frame.unwrap_or_else(|| {
+            serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": "00000000000000000000000000000000",
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": issued_revision,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            })
+        });
+        let attempt_id = retried["attempt_id"].as_str().unwrap().to_owned();
+        assert_eq!(retried["values"]["name"], "Ada");
+        retry_peer.say(retried.clone()).await;
+        let retry = next_reply(&mut retry_peer).await;
+        assert_eq!(retry["type"], "form_result_status");
+        assert_eq!(retry["ok"], true);
+        assert_eq!(retry["attempt_id"], attempt_id);
+        assert_eq!(retry["revision"], issued_revision);
+
+        retried["values"]["name"] = "Grace".into();
+        retry_peer.say(retried).await;
+        let conflict = next_reply(&mut retry_peer).await;
+        assert_eq!(conflict["type"], "form_result_status");
+        assert_eq!(conflict["ok"], false);
+        assert_eq!(conflict["reason"], "attempt_id_conflict");
+        retry_peer.close().await;
+
+        let (events, _) = admin_history(WorldService::new(
+            restarted.clone(),
+            Some("admin".to_owned()),
+        ))
+        .await;
+        let form_events = events
+            .iter()
+            .filter_map(|frame| frame["event"]["kind"]["data"]["event"].as_str())
+            .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+            .filter(|event| event["cap"] == "form.result")
+            .collect::<Vec<_>>();
+        // Startup invalidates stale form views. This is a distinct
+        // notification, not a second accepted submission receipt.
+        let (invalidations, receipts): (Vec<_>, Vec<_>) = form_events
+            .into_iter()
+            .partition(|event| event["event"] == "invalidated");
+        assert_eq!(invalidations.len(), 1);
+        assert_eq!(invalidations[0]["reason"], "restarted");
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0]["attempt_id"], attempt_id);
+        assert_eq!(receipts[0]["values"]["name"], "Ada");
+        restarted.shutdown().await.unwrap();
+    }
+
+    async fn read_fixture_frame(path: &std::path::Path) -> serde_json::Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        loop {
+            match std::fs::read(path) {
+                Ok(bytes) => return serde_json::from_slice(&bytes).unwrap(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "browser frame timed out"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("reading test-only browser frame: {error}"),
+            }
+        }
     }
 
     #[cfg(feature = "sandbox-exec")]
@@ -2745,6 +3142,199 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn selected_records_returns_only_requested_values_and_statuses() {
+        // Oracle: explicit IDs receive one request-scoped status; only granted
+        // requested IDs carry values, while missing, denied and over-budget
+        // outcomes disclose neither values nor unrequested records.
+        let svc = service_with_records(None);
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "selected_records",
+            "requestId": 1,
+            "capability": token.expose(),
+            "ids": ["key-0000", "key-0001", "not-present"],
+            "maxObjects": 1,
+            "maxBytes": 4096
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "selected_records");
+        assert_eq!(
+            reply["selection"][0],
+            serde_json::json!({"id":"key-0000","status":"granted"})
+        );
+        assert_eq!(
+            reply["selection"][1],
+            serde_json::json!({"id":"key-0001","status":"over_budget"})
+        );
+        assert_eq!(
+            reply["selection"][2],
+            serde_json::json!({"id":"not-present","status":"missing"})
+        );
+        assert_eq!(
+            reply["records"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["key-0000"]
+        );
+        let serialized = reply.to_string();
+        assert!(!serialized.contains("key-0002"));
+
+        let mut denied = Peer::connect(service_with_records(None), SessionConfig::default());
+        denied
+            .say(serde_json::json!({
+                "type": "selected_records",
+                "requestId": 1,
+                "capability": "not-a-capability",
+                "ids": ["key-0000"],
+                "maxObjects": 1,
+                "maxBytes": 4096
+            }))
+            .await;
+        let reply = denied.next().await.unwrap();
+        assert_eq!(
+            reply,
+            serde_json::json!({
+                "type": "selected_records", "requestId": 1,
+                "selection": [{"id": "key-0000", "status": "denied"}], "records": {}
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn selected_records_bounds_the_whole_serialized_response() {
+        // Oracle: the largest permitted selection, record values and escaped
+        // record keys still fit the whole serialized response cap. Values
+        // retain the world's existing independent 8 KiB per-record limit.
+        fn selected_id(n: usize) -> String {
+            format!("{}{n:06}", "\"".repeat(250))
+        }
+        struct MaximumSelection;
+        impl crate::world::WorldProgram for MaximumSelection {
+            fn records(&mut self) -> anyhow::Result<Option<String>> {
+                let records: crate::world::Records = (0..64)
+                    .map(|n| {
+                        (
+                            selected_id(n),
+                            serde_json::json!("x".repeat(crate::world::MAX_RECORD_VALUE_BYTES - 2)),
+                        )
+                    })
+                    .collect();
+                Ok(Some(serde_json::to_string(&records)?))
+            }
+        }
+        let svc = WorldService::new(
+            WorldHandle::spawn_with_program(
+                WorldCore::new("lobby", WorldLimits::default()).unwrap(),
+                Box::new(MaximumSelection),
+            ),
+            None,
+        );
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let ids: Vec<_> = (0..64).map(selected_id).collect();
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "selected_records", "requestId": 1, "capability": token.expose(),
+            "ids": ids, "maxObjects": 64, "maxBytes": MAX_RECORDS_PAGE_BYTES
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["selection"].as_array().unwrap().len(), 64);
+        assert!(
+            reply["selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["status"] == "granted")
+        );
+        assert_eq!(reply["records"].as_object().unwrap().len(), 64);
+        assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RECORDS_PAGE_BYTES);
+    }
+
+    #[tokio::test]
+    async fn selected_records_rejects_invalid_bounds_and_counts_encoded_value_bytes() {
+        // Oracle: request bounds are strict, byte budgets count JSON VALUES
+        // (not keys), and joining makes the session token authoritative.
+        let svc = service_with_records(None);
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let request = serde_json::json!({
+            "type": "selected_records", "requestId": 8, "capability": token.expose(),
+            "ids": ["key-0000"], "maxObjects": 1, "maxBytes": 1026
+        });
+        for patch in [
+            serde_json::json!({"ids": []}),
+            serde_json::json!({"ids": ["key-0000", "key-0000"]}),
+            serde_json::json!({"ids": [""]}),
+            serde_json::json!({"ids": ["é".repeat(129)]}),
+            serde_json::json!({"ids": (0..65).map(|n| format!("id-{n}")).collect::<Vec<_>>()}),
+            serde_json::json!({"maxObjects": 65}),
+            serde_json::json!({"maxBytes": MAX_RECORDS_PAGE_BYTES + 1}),
+            serde_json::json!({"requestId": 9_007_199_254_740_992_u64}),
+        ] {
+            let mut peer = Peer::connect(svc.clone(), SessionConfig::default());
+            let mut invalid = request.clone();
+            invalid
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            peer.say(invalid).await;
+            assert_eq!(peer.next().await.unwrap()["type"], "error");
+        }
+        let mut peer = Peer::connect(svc.clone(), SessionConfig::default());
+        peer.say(request.clone()).await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["requestId"], 8);
+        let value_bytes = serde_json::to_vec(&reply["records"]["key-0000"])
+            .unwrap()
+            .len();
+        assert_eq!(value_bytes, 1026);
+        assert_eq!(reply["selection"][0]["status"], "granted");
+        for patch in [
+            serde_json::json!({"maxBytes": 1025}),
+            serde_json::json!({"maxObjects": 0}),
+        ] {
+            let mut bounded = request.clone();
+            bounded
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            peer.say(bounded).await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["selection"][0]["status"], "over_budget");
+            assert_eq!(reply["records"], serde_json::json!({}));
+            assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RECORDS_PAGE_BYTES);
+        }
+        let mut joined = Peer::connect(svc, SessionConfig::default());
+        joined
+            .say(serde_json::json!({"type": "join", "capability": token.expose()}))
+            .await;
+        assert_eq!(joined.next().await.unwrap()["type"], "snapshot");
+        let mut request = request;
+        request["capability"] = serde_json::json!("invalid-frame-capability");
+        joined.say(request).await;
+        assert_eq!(
+            joined.next().await.unwrap()["selection"][0]["status"],
+            "granted"
+        );
+    }
+
+    #[tokio::test]
     async fn records_are_paged_prefixed_and_queryable_while_joined() {
         let svc = service_with_records(None);
         let (_, token) = svc
@@ -2824,6 +3414,21 @@ mod tests {
             .await;
         let reply = joined.next().await.unwrap();
         assert_eq!(reply["type"], "event");
+    }
+
+    #[tokio::test]
+    async fn records_failures_have_a_records_specific_code() {
+        let service = service_with_records(None);
+        let mut peer = Peer::connect(service, SessionConfig::default());
+
+        peer.say(serde_json::json!({
+            "type": "records",
+            "capability": "invalid-records-capability",
+        }))
+        .await;
+        let error = peer.next().await.unwrap();
+        assert_eq!(error["type"], "error");
+        assert_eq!(error["code"], "records_fetch_failed");
     }
 
     async fn put_document(store: &iroh_blobs::api::Store, name: &str, bytes: Vec<u8>) {
@@ -3035,6 +3640,83 @@ mod tests {
             WorldHub::new(dyn_opener, Some("admin".to_owned()), "lobby", limits),
             opener,
         )
+    }
+
+    #[tokio::test]
+    async fn partitioned_session_refuses_missing_or_foreign_callers_before_world_lookup() {
+        use crate::world_hub::{OpenFuture, WorldOpener};
+
+        struct PartitionedOpener(Arc<crate::world_hub::testing::MemoryOpener>);
+
+        impl WorldOpener for PartitionedOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+                self.0.open(name, create)
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                self.0.exists(name)
+            }
+
+            fn list(&self) -> Vec<String> {
+                self.0.list()
+            }
+
+            fn partition(&self) -> Option<&str> {
+                Some("us")
+            }
+
+            fn durable(&self) -> bool {
+                self.0.durable()
+            }
+        }
+
+        let opener = Arc::new(PartitionedOpener(
+            crate::world_hub::testing::MemoryOpener::new(false),
+        ));
+        let hub = WorldHub::new(
+            opener,
+            Some("admin".to_owned()),
+            "lobby",
+            crate::world_hub::HubLimits::default(),
+        );
+
+        async fn first_response(
+            hub: &WorldHub,
+            jurisdiction: Option<&str>,
+            world: &str,
+        ) -> serde_json::Value {
+            let mut peer = Peer::connect_hub_with_context(
+                hub.clone(),
+                SessionConfig::default(),
+                None,
+                jurisdiction.map(str::to_owned),
+            );
+            peer.say(serde_json::json!({
+                "type": "join",
+                "world": world,
+                "capability": "invalid",
+            }))
+            .await;
+            let response = peer.next().await.unwrap();
+            peer.close().await;
+            response
+        }
+
+        let anonymous = first_response(&hub, None, "not-present").await;
+        let foreign = first_response(&hub, Some("eu"), "not-present").await;
+        let unknown_world = first_response(&hub, Some("us"), "not-present").await;
+
+        assert_eq!(anonymous["message"], "unknown world");
+        assert_eq!(foreign["message"], anonymous["message"]);
+        assert_eq!(unknown_world["message"], anonymous["message"]);
+        assert_eq!(hub.open_count(), 0, "refused callers never look up a world");
+
+        hub.create("present").await.unwrap();
+        let matching = first_response(&hub, Some("us"), "present").await;
+        assert_eq!(
+            matching["message"], "join denied",
+            "matching jurisdiction reaches normal capability checks"
+        );
     }
 
     /// Invite `name` into `world` (creating it) and return the capability.
@@ -4899,6 +5581,273 @@ mod tests {
             crate::world::journal_version_required_by(entry),
             crate::world::JOURNAL_VERSION_PROGRAM_BUNDLE
         );
+    }
+
+    // #28216 item 3 oracle: default WorldService has no tombstone set;
+    // with_tombstones isolates its clone while set_tombstones updates shared
+    // clones dynamically; operator tombstones match content_hash while author
+    // tombstones match only the full ProgramIdentity.
+    #[tokio::test]
+    async fn world_service_tombstone_set_builder_and_dynamic_updates_match_oracle() {
+        use crate::program_bundle::{ProgramSpec, export};
+        use crate::program_gallery_admission::{
+            ProgramTombstone, ReasonClass, SignedProgramTombstone, TombstoneError, TombstoneRole,
+            TombstoneSet,
+        };
+        use std::collections::BTreeSet;
+
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let author = SigningKey::from_bytes(&[51; 32]);
+        let operator = SigningKey::from_bytes(&[52; 32]);
+        let op_hex = crate::world_session::hex::encode_hex(operator.verifying_key().as_bytes());
+        let author_hex = crate::world_session::hex::encode_hex(author.verifying_key().as_bytes());
+        let trusted_ops = BTreeSet::from([op_hex.clone()]);
+
+        let bundle_a = export(
+            wasm.clone(),
+            ProgramSpec {
+                name: "alpha",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let bundle_b = export(
+            wasm,
+            ProgramSpec {
+                name: "beta",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+
+        let base = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("tomb-cfg", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        );
+        // Default None allows both bundles.
+        assert!(base.check_bundle_tombstone(&bundle_a).is_ok());
+        assert!(base.check_bundle_tombstone(&bundle_b).is_ok());
+
+        // Author tombstone for alpha matches alpha only, not beta (same payload hash).
+        let mut author_set = TombstoneSet::default();
+        let author_tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle_a.identity(),
+                role: TombstoneRole::Author,
+                issuer: author_hex,
+                seq: 1,
+                issued_at: 1_800_000_001,
+                reason: ReasonClass::Policy,
+                note: None,
+            },
+            &author,
+        )
+        .unwrap();
+        author_set.apply(author_tomb, &trusted_ops).unwrap();
+
+        let with_author = base.clone().with_tombstones(author_set);
+        assert_eq!(
+            with_author.check_bundle_tombstone(&bundle_a),
+            Err(TombstoneError::Tombstoned(bundle_a.identity().content_hash))
+        );
+        assert!(with_author.check_bundle_tombstone(&bundle_b).is_ok());
+        // `with_tombstones` does not mutate the prior clone.
+        assert!(base.check_bundle_tombstone(&bundle_a).is_ok());
+
+        // `set_tombstones` mutates the shared slot observed by existing clones.
+        let base_clone = base.clone();
+        let mut op_set = TombstoneSet::default();
+        let op_tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle_a.identity(),
+                role: TombstoneRole::Operator,
+                issuer: op_hex,
+                seq: 1,
+                issued_at: 1_800_000_002,
+                reason: ReasonClass::Malware,
+                note: None,
+            },
+            &operator,
+        )
+        .unwrap();
+        op_set.apply(op_tomb, &trusted_ops).unwrap();
+        base.set_tombstones(Some(op_set));
+        assert_eq!(
+            base_clone.check_bundle_tombstone(&bundle_b),
+            Err(TombstoneError::Tombstoned(bundle_b.identity().content_hash)),
+            "operator tombstone covers every bundle sharing content_hash"
+        );
+        base.set_tombstones(None);
+        assert!(base_clone.check_bundle_tombstone(&bundle_b).is_ok());
+    }
+
+    // #28216 item 3 oracle: install_bundle_with_policy_and_scan refuses a
+    // tombstoned bundle strictly BEFORE try_reserve_module_upload / install,
+    // dynamic set_tombstones blocks subsequent sideloads, and update_bundle
+    // refuses a tombstoned candidate before reserving upload slots or charging
+    // storage quota.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn sideloaded_bundle_and_update_refuse_tombstoned_bundles_before_upload_reservation() {
+        use crate::program_bundle::{BundleInstallError, ProgramSpec, export};
+        use crate::program_gallery_admission::{
+            ProgramTombstone, ReasonClass, SignedProgramTombstone, TombstoneError, TombstoneRole,
+            TombstoneSet,
+        };
+        use crate::program_update::BundleUpdateError;
+        use iroh_blobs::store::mem::MemStore;
+        use std::collections::BTreeSet;
+
+        let wasm_v1 = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let mut wasm_v2 = wasm_v1.clone();
+        wasm_v2.extend_from_slice(&[0x00, 0x05, 0x03, b't', b's', b't', 0x01]);
+        let author = SigningKey::from_bytes(&[61; 32]);
+        let operator = SigningKey::from_bytes(&[62; 32]);
+        let op_hex = crate::world_session::hex::encode_hex(operator.verifying_key().as_bytes());
+        let trusted_ops = BTreeSet::from([op_hex.clone()]);
+
+        let bundle_v1 = export(
+            wasm_v1,
+            ProgramSpec {
+                name: "counter-tomb",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let bundle_v2 = export(
+            wasm_v2,
+            ProgramSpec {
+                name: "counter-tomb",
+                version: 2,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let v1_bytes = bundle_v1.to_bytes();
+        let v2_bytes = bundle_v2.to_bytes();
+
+        let make_op_set = |target: &crate::program_bundle::ProgramBundle| {
+            let mut set = TombstoneSet::default();
+            let tomb = SignedProgramTombstone::sign(
+                &ProgramTombstone {
+                    record: target.identity(),
+                    role: TombstoneRole::Operator,
+                    issuer: op_hex.clone(),
+                    seq: 1,
+                    issued_at: 1_800_000_010,
+                    reason: ReasonClass::Malware,
+                    note: None,
+                },
+                &operator,
+            )
+            .unwrap();
+            set.apply(tomb, &trusted_ops).unwrap();
+            set
+        };
+        let installs = |entries: &[crate::world::JournalEntry]| {
+            entries
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        entry,
+                        crate::world::JournalEntry::Committed { event }
+                            if matches!(event.kind, crate::world::WorldEventKind::ProgramInstalled { .. })
+                    )
+                })
+                .count()
+        };
+
+        let journal = CapturingJournal::default();
+        let world = WorldHandle::spawn_durable(
+            WorldCore::new("sideload-tomb", WorldLimits::default()).unwrap(),
+            Box::new(NoProgram),
+            Some(Box::new(journal.clone())),
+        );
+        let quota = Arc::new(std::sync::Mutex::new(
+            crate::account_charge::AccountStorageQuota::new(10_000_000),
+        ));
+        let service = WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+            .with_storage_quota(Arc::clone(&quota), "acct-1")
+            .with_tombstones(make_op_set(&bundle_v1));
+
+        // Exhaust all upload slots to prove the tombstone check runs BEFORE
+        // `try_reserve_module_upload` (otherwise we would get Install(Unavailable)).
+        let mut permits = Vec::new();
+        while let Ok(permit) = service.try_reserve_module_upload() {
+            permits.push(permit);
+        }
+        assert_eq!(
+            service.install_bundle(Some("admin"), &v1_bytes, 5).await,
+            Err(BundleInstallError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v1.identity().content_hash
+            )))
+        );
+        assert_eq!(installs(&journal.entries()), 0);
+        drop(permits);
+
+        // Clear tombstones: non-delisted bundle_v1 installs cleanly.
+        service.set_tombstones(None);
+        let (installed_hash, _) = service
+            .install_bundle(Some("admin"), &v1_bytes, 5)
+            .await
+            .expect("non-delisted bundle installs cleanly");
+        assert_eq!(installed_hash, bundle_v1.identity().content_hash);
+        assert_eq!(installs(&journal.entries()), 1);
+
+        // Dynamically attach tombstone for bundle_v2 and exhaust upload slots:
+        // both direct install_bundle and update_bundle refuse before reserving
+        // an upload slot or charging storage quota.
+        service.set_tombstones(Some(make_op_set(&bundle_v2)));
+        let mut permits = Vec::new();
+        while let Ok(permit) = service.try_reserve_module_upload() {
+            permits.push(permit);
+        }
+        let used_before = quota.lock().unwrap().charged_by("acct-1");
+        assert_eq!(
+            service.install_bundle(Some("admin"), &v2_bytes, 5).await,
+            Err(BundleInstallError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v2.identity().content_hash
+            )))
+        );
+        assert_eq!(
+            service
+                .update_bundle(Some("admin"), &v2_bytes, 5, true)
+                .await,
+            Err(BundleUpdateError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v2.identity().content_hash
+            )))
+        );
+        assert_eq!(quota.lock().unwrap().charged_by("acct-1"), used_before);
+        assert_eq!(
+            service.active_module_hash().await.as_deref(),
+            Some(bundle_v1.identity().content_hash.as_str())
+        );
+        assert_eq!(installs(&journal.entries()), 1);
     }
 
     /// #8546: a counter release line for the update tests. Version 2's
@@ -7833,6 +8782,134 @@ mod tests {
                 applied,
                 screen_of(&full),
                 "patched client matches a full-frame client"
+            );
+        }
+
+        /// The authoritative world program's accepted input count, rendered
+        /// as a one-cell screen for a compact resume oracle.
+        struct AcceptedInputScreen(Arc<AtomicU64>);
+
+        impl crate::world::WorldProgram for AcceptedInputScreen {
+            fn update(&mut self, event: &crate::world::WorldEvent) -> anyhow::Result<()> {
+                if matches!(
+                    &event.kind,
+                    crate::world::WorldEventKind::Input(input) if input == b"advance"
+                ) {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            }
+
+            fn view(&mut self, _viewer: &Participant) -> anyhow::Result<Option<String>> {
+                let accepted = self.0.load(Ordering::SeqCst);
+                Ok(Some(
+                    serde_json::json!({
+                        "kind": "screen",
+                        "version": 1,
+                        "width": 1,
+                        "height": 1,
+                        "rows": [accepted.to_string()],
+                    })
+                    .to_string(),
+                ))
+            }
+        }
+
+        #[tokio::test]
+        async fn world_session_resume_rejoins_authoritative_world() {
+            // Oracle: exactly one accepted `advance` input is in the world's
+            // event stream, and the resumed screen must equal the current
+            // authoritative program view after that event.
+            let accepted = Arc::new(AtomicU64::new(0));
+            let world = WorldHandle::spawn_with_program(
+                WorldCore::new("lobby", WorldLimits::default()).unwrap(),
+                Box::new(AcceptedInputScreen(Arc::clone(&accepted))),
+            );
+            let service = WorldService::new(world.clone(), None);
+            let (_, player) = world.issue("player", WorldScopes::GUEST).await.unwrap();
+
+            let mut dropped = Peer::connect(service.clone(), SessionConfig::default());
+            dropped
+                .say(serde_json::json!({
+                    "type": "join",
+                    "capability": player.expose(),
+                    "screen_patches": true,
+                }))
+                .await;
+            assert_eq!(dropped.next().await.unwrap()["type"], "snapshot");
+            let baseline_view = next_view(&mut dropped).await;
+            assert!(baseline_view["patch"].is_null());
+            let baseline = screen_of(&baseline_view);
+            assert_eq!(baseline.cells[0].symbol, "0");
+            let resume_token = baseline_view["resume_token"].as_str().unwrap().to_owned();
+
+            // The player submits an input that the world accepts. The event
+            // acknowledgement arrives, but the session drops before the
+            // client consumes a view for that new state.
+            dropped
+                .say(serde_json::json!({
+                    "type": "input",
+                    "data_hex": "616476616e6365",
+                }))
+                .await;
+            let acknowledged = next_of_type(&mut dropped, "event").await;
+            assert_eq!(acknowledged["event"]["kind"]["kind"], "input");
+            assert_eq!(accepted.load(Ordering::SeqCst), 1);
+            dropped.close().await;
+
+            let page = world.events_after(player.clone(), 0).await.unwrap();
+            assert_eq!(
+                page.events
+                    .iter()
+                    .filter(|event| matches!(&event.kind, crate::world::WorldEventKind::Input(_)))
+                    .count(),
+                1,
+                "the authority committed the accepted input exactly once"
+            );
+
+            let mut resumed = Peer::connect(service.clone(), SessionConfig::default());
+            resumed
+                .say(serde_json::json!({
+                    "type": "join",
+                    "capability": player.clone().expose(),
+                    "screen_patches": true,
+                    "resume_token": resume_token,
+                }))
+                .await;
+            let rejoin = resumed.next().await.unwrap();
+            assert_eq!(rejoin["type"], "snapshot");
+            assert_eq!(rejoin["snapshot"]["world_id"], "lobby");
+            let catch_up = next_view(&mut resumed).await;
+            assert!(
+                !catch_up["patch"].is_null(),
+                "a dropped participant catches up from its retained view: {catch_up}"
+            );
+            let patch = serde_json::from_value::<crate::world_presentation::ScreenPatch>(
+                catch_up["patch"].clone(),
+            )
+            .unwrap();
+            let resumed_screen = patch
+                .apply(&baseline)
+                .expect("the resumed view patch uses the retained baseline");
+            let authoritative = world
+                .view(player)
+                .await
+                .unwrap()
+                .expect("the authoritative world still has a view");
+            let authoritative_surface = crate::world_presentation::parse_surface(&authoritative)
+                .unwrap()
+                .unwrap();
+            let crate::world_presentation::WorldSurface::Screen(authoritative_screen) =
+                authoritative_surface
+            else {
+                panic!("the authoritative view is a screen");
+            };
+            assert_eq!(resumed_screen, authoritative_screen);
+            assert_eq!(resumed_screen.cells[0].symbol, "1");
+            assert_eq!(
+                accepted.load(Ordering::SeqCst),
+                1,
+                "rejoining does not replay already accepted activity"
             );
         }
 

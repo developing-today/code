@@ -372,7 +372,18 @@ fn initialize_with_persistence(
     if let Resolution::Session(id) = resolved {
         // Explicit values and recovered marker values apply to this process;
         // environment-sourced identities are also persisted by resolve_marker.
-        unsafe { std::env::set_var("FLEET_SESSION_ID", &id) };
+        // Write the environment only when it changes: `set_var` is unsound
+        // while another thread reads the environment (#25268), and the
+        // common case (the id came from FLEET_SESSION_ID) needs no write.
+        if fleet_env.as_deref() != Some(id.as_str()) {
+            // SAFETY: main calls this from command dispatch, before the
+            // command's own work starts. Later callers (gh.rs,
+            // gh_metadata.rs) reach this write only when the id differs
+            // from the environment, which the first call has settled.
+            // That no thread is live then is not proven for every path;
+            // the #25268 audit records it.
+            unsafe { std::env::set_var("FLEET_SESSION_ID", &id) };
+        }
         Ok(Some(id))
     } else {
         Ok(None)

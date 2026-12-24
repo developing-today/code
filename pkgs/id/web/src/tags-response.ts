@@ -15,6 +15,13 @@
 export interface FileTag {
   key: string;
   value: string | null;
+  /**
+   * Provenance (#26228): the iroh-docs author that wrote the tag and
+   * when, in microseconds since the epoch. Present only when the server
+   * sent it, so older servers and hand-built tags still parse.
+   */
+  author?: string;
+  timestamp?: number;
 }
 
 export function parseTagsResponse(raw: unknown): FileTag[] | null {
@@ -27,12 +34,52 @@ export function parseTagsResponse(raw: unknown): FileTag[] | null {
   const tags: FileTag[] = [];
   for (const entry of list) {
     if (typeof entry !== "object" || entry === null) return null;
-    const { key, value } = entry as { key?: unknown; value?: unknown };
+    const { key, value, author, timestamp } = entry as {
+      key?: unknown;
+      value?: unknown;
+      author?: unknown;
+      timestamp?: unknown;
+    };
     if (typeof key !== "string") return null;
     if (value !== undefined && value !== null && typeof value !== "string") return null;
-    tags.push({ key, value: value ?? null });
+    if (author !== undefined && (typeof author !== "string" || author === "")) return null;
+    if (timestamp !== undefined && !(Number.isSafeInteger(timestamp) && (timestamp as number) >= 0)) return null;
+    const tag: FileTag = { key, value: value ?? null };
+    if (author !== undefined) tag.author = author;
+    if (timestamp !== undefined) tag.timestamp = timestamp as number;
+    tags.push(tag);
   }
   return tags;
+}
+
+/**
+ * The node an uploaded file came from (#26228). Uploads record it as the
+ * system `origin` tag; it describes the file rather than labelling it,
+ * so the header shows it on its own line instead of as a removable pill.
+ */
+export function fileOrigin(tags: readonly FileTag[]): string | null {
+  const origin = tags.find((tag) => tag.key === "origin" && tag.value !== null && tag.value !== "");
+  return origin?.value ?? null;
+}
+
+/** A long author or node id shortened for display; the full id stays in the tooltip. */
+export function shortId(id: string): string {
+  return id.length > 12 ? `${id.slice(0, 8)}…` : id;
+}
+
+/**
+ * One line saying who applied a tag and when (#26228), or null when the
+ * server sent neither. Timestamps are microseconds since the epoch and
+ * are shown as a UTC minute so the text is the same in every time zone.
+ */
+export function tagProvenance(tag: FileTag): string | null {
+  const parts: string[] = [];
+  if (tag.author !== undefined) parts.push(`set by ${shortId(tag.author)}`);
+  if (tag.timestamp !== undefined && tag.timestamp > 0) {
+    const when = new Date(Math.floor(tag.timestamp / 1000));
+    if (!Number.isNaN(when.getTime())) parts.push(`on ${when.toISOString().slice(0, 16).replace("T", " ")} UTC`);
+  }
+  return parts.length > 0 ? parts.join(" ") : null;
 }
 
 /**

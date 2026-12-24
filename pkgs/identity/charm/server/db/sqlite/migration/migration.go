@@ -12,11 +12,11 @@ import (
 var Migrations = []Migration{
 	Migration0001,
 	Migration0002,
-	Migration0003_DT_Passwords_And_Keys, // <- 2 versions, choose one build tag: (libsql|sqlite)
+	Migration0003_DT_Passwords_And_Keys, // <- 2 versions: sqlite (default, no tag) or libsql (-tags libsql)
 	// /\ main difference: libsql version uses RANDOM ROWID for create table statements
 	Migration0004_AlterReduceNull,
 	Migration0005_AlterReduceNull,
-	Migration0006_Files, // <- 2 versions, choose one build tag: (libsql|sqlite)
+	Migration0006_Files, // <- 2 versions: sqlite (default, no tag) or libsql (-tags libsql)
 	// /\ main difference: libsql version uses RANDOM ROWID for create table statements
 	Migration0007_Auth,
 	Migration0008_Persistent_Cookies,

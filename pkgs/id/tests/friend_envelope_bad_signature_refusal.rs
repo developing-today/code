@@ -1,17 +1,22 @@
 //! Corrupted signature refusal oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK,
-    MAX_ANNOTATIONS_PER_HOOK, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MAX_ANNOTATION_BYTES_PER_HOOK, MAX_ANNOTATIONS_PER_HOOK,
+    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger, OutboxEvent,
+    OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -95,7 +100,8 @@ fn gate_with_budget(max_bytes: u64) -> AdmissionGate {
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key(11).verifying_key().to_bytes());
     AdmissionGate::new(
-        GatePolicy::admitting([FRIEND_ENVELOPE_DOMAIN.to_string()]).with_max_payload_bytes(max_bytes),
+        GatePolicy::admitting([FRIEND_ENVELOPE_DOMAIN.to_string()])
+            .with_max_payload_bytes(max_bytes),
         dir,
         ScopeBindingAuthorizer,
     )
@@ -103,8 +109,16 @@ fn gate_with_budget(max_bytes: u64) -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -118,7 +132,11 @@ fn friend_corrupted_signature_refused_at_gate() {
     ));
     let alice = key(11);
     let bob = key(22);
-    let mut env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 106)).unwrap());
+    let mut env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 106)).unwrap(),
+    );
     env.signature[0] ^= 0xff;
 
     let op_id = OperationId::new("fe-bad-sig").unwrap();

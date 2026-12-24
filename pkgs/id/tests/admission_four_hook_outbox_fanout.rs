@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,7 +96,9 @@ impl Reauthorizer for FlexReauth {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -113,10 +115,17 @@ fn four_hook_outbox_fanout_delivers_all_hooks_once() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     for (i, c) in counts.iter().enumerate() {
-        p.register_outbox(Arc::new(CntOut(HookId::new(&format!("h{i}")).unwrap(), c.clone())));
+        p.register_outbox(Arc::new(CntOut(
+            HookId::new(&format!("h{i}")).unwrap(),
+            c.clone(),
+        )));
     }
     let env = signed_env("alice", &key(11), TENANT_A, b"fan4".to_vec());
-    let _ = p.run(op("st-fan4-1"), &env, &ctx("alice", TENANT_A), |_| Ok::<_, String>(())).unwrap();
+    let _ = p
+        .run(op("st-fan4-1"), &env, &ctx("alice", TENANT_A), |_| {
+            Ok::<_, String>(())
+        })
+        .unwrap();
     for c in &counts {
         assert_eq!(c.load(Ordering::SeqCst), 1);
     }

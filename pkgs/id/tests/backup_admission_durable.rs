@@ -89,7 +89,16 @@ fn committed_upload_survives_restart_as_already_committed() {
     let first_receipt = {
         let adm = BackupAdmission::durable(dir.path(), gate(), Arc::new(AlwaysOk));
         match adm
-            .admit_upload(&mut store, op.clone(), &env, &alice_pub, 1, &sig, &ctx(), 1000)
+            .admit_upload(
+                &mut store,
+                op.clone(),
+                &env,
+                &alice_pub,
+                1,
+                &sig,
+                &ctx(),
+                1000,
+            )
             .unwrap()
         {
             BackupAdmissionOutcome::Committed { receipt, .. } => receipt,

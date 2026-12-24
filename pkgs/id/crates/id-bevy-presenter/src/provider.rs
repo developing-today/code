@@ -14,13 +14,12 @@
 //! | -------------------- | ------------------- | ---------------- |
 //! | [`Surface::Render`]  | `Screen`            | `device.screen`  |
 //! | [`Surface::Input`]   | `Key`               | `device.keyboard`|
-//! | [`Surface::AudioOut`]| `speech.synthesize` | `device.speaker` |
+//! | [`Surface::AudioOut`]| `AudioOut`          | `device.speaker` |
 //!
-//! `speech.synthesize` is the catalog's only `device.speaker` provider,
-//! so audio output is granted through it until the catalog carries a
-//! plain audio-out provider. There is no Bevy-specific declaration and no
-//! Bevy-specific grant path: [`SurfaceGrants::from_ledger`] is the only
-//! way a surface is enabled, and it reads nothing but the ledger.
+//! Older policies can continue granting the presenter through
+//! `speech.synthesize`. `AudioOut` is excluded from the default world
+//! ceiling and never grants speech synthesis. [`SurfaceGrants::from_ledger`]
+//! always checks the grant and the corresponding provider ceiling.
 
 use std::collections::BTreeSet;
 
@@ -48,7 +47,7 @@ impl Surface {
         match self {
             Self::Render => "Screen",
             Self::Input => "Key",
-            Self::AudioOut => "speech.synthesize",
+            Self::AudioOut => "AudioOut",
         }
     }
 
@@ -59,6 +58,17 @@ impl Surface {
             Self::Render => "render",
             Self::Input => "input",
             Self::AudioOut => "audio_out",
+        }
+    }
+
+    /// Resolve a surface from its report label (`"render"`, `"input"`, or `"audio_out"`).
+    #[must_use]
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "render" => Some(Self::Render),
+            "input" => Some(Self::Input),
+            "audio_out" => Some(Self::AudioOut),
+            _ => None,
         }
     }
 }
@@ -101,13 +111,18 @@ impl SurfaceGrants {
         Self {
             granted: Surface::ALL
                 .into_iter()
-                .filter(|surface| ledger.is_granted(surface.provider()))
+                .filter(|surface| {
+                    ledger.is_granted(surface.provider())
+                        || (*surface == Surface::AudioOut && ledger.is_granted("speech.synthesize"))
+                })
                 .collect(),
         }
     }
 
-    /// The surfaces a world grants with `granted` provider names under
-    /// the default ceilings and no grant-on-use.
+    /// The surfaces enabled by the presenter's trusted startup config.
+    /// An explicit `AudioOut` selects this surface and authorizes it in
+    /// this local presenter configuration; wildcard or untrusted guest
+    /// requests cannot widen a world ledger's default ceiling.
     ///
     /// # Errors
     ///
@@ -116,7 +131,13 @@ impl SurfaceGrants {
     pub fn from_granted_names(granted: &[String]) -> Result<Self, CapError> {
         validate_grant_names(granted)
             .map_err(|error| CapError::bad_args_with(error.to_string()))?;
-        let ledger = CapLedger::new(granted.iter().cloned().collect(), false);
+        let mut ledger = CapLedger::new(granted.iter().cloned().collect(), false);
+        let audio = Surface::AudioOut.provider();
+        if granted.iter().any(|name| name == audio) {
+            let mut allowed = ledger.allowed().clone();
+            allowed.insert(audio.to_owned());
+            ledger.set_allowed(allowed);
+        }
         Ok(Self::from_ledger(&ledger))
     }
 
@@ -139,6 +160,33 @@ impl SurfaceGrants {
     #[must_use]
     pub fn labels(&self) -> Vec<&'static str> {
         self.granted.iter().map(|surface| surface.label()).collect()
+    }
+
+    /// Number of granted presenter surfaces.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.granted.len()
+    }
+
+    /// Whether no presenter surfaces are granted.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.granted.is_empty()
+    }
+
+    /// Whether every declared presenter surface is granted.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.granted.len() == Surface::ALL.len()
+    }
+
+    /// Surfaces not granted by this set, in declaration order.
+    #[must_use]
+    pub fn missing(&self) -> Vec<Surface> {
+        Surface::ALL
+            .into_iter()
+            .filter(|surface| !self.allows(*surface))
+            .collect()
     }
 }
 
@@ -198,6 +246,26 @@ mod tests {
     }
 
     #[test]
+    fn plain_audio_grant_respects_its_ceiling_without_granting_speech() {
+        let mut ledger = CapLedger::new(["AudioOut".to_owned()].into(), false);
+        assert!(!ledger.allowed().contains("AudioOut"));
+        assert!(!SurfaceGrants::from_ledger(&ledger).allows(Surface::AudioOut));
+        ledger.set_allowed(["AudioOut".to_owned()].into());
+        assert!(SurfaceGrants::from_ledger(&ledger).allows(Surface::AudioOut));
+        assert!(!ledger.is_granted("speech.synthesize"));
+        let local = SurfaceGrants::from_granted_names(&["AudioOut".to_owned()]).unwrap();
+        assert_eq!(local.labels(), vec!["audio_out"]);
+
+        ledger.set_allowed(["speech.synthesize".to_owned()].into());
+        assert!(!SurfaceGrants::from_ledger(&ledger).allows(Surface::AudioOut));
+
+        let mut legacy = CapLedger::new(["speech.synthesize".to_owned()].into(), false);
+        assert!(SurfaceGrants::from_ledger(&legacy).allows(Surface::AudioOut));
+        legacy.set_allowed(["AudioOut".to_owned()].into());
+        assert!(!SurfaceGrants::from_ledger(&legacy).allows(Surface::AudioOut));
+    }
+
+    #[test]
     fn grants_come_from_the_ledger_alone() {
         let all = SurfaceGrants::from_granted_names(&[
             "Screen".to_owned(),
@@ -229,5 +297,33 @@ mod tests {
 
         assert!(SurfaceGrants::from_granted_names(&["Screne".to_owned()]).is_err());
         assert_eq!(SurfaceGrants::default().labels(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn surface_label_round_trip_and_grant_inspection_helpers() {
+        for surface in Surface::ALL {
+            assert_eq!(Surface::from_label(surface.label()), Some(surface));
+        }
+        assert_eq!(Surface::from_label("unknown"), None);
+
+        let empty = SurfaceGrants::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert!(!empty.is_full());
+        assert_eq!(empty.missing(), Surface::ALL.to_vec());
+
+        let full = SurfaceGrants::all();
+        assert!(!full.is_empty());
+        assert_eq!(full.len(), 3);
+        assert!(full.is_full());
+        assert!(full.missing().is_empty());
+
+        let render_only = SurfaceGrants::from_granted_names(&["Screen".to_owned()]).unwrap();
+        assert_eq!(render_only.len(), 1);
+        assert!(!render_only.is_full());
+        assert_eq!(
+            render_only.missing(),
+            vec![Surface::Input, Surface::AudioOut]
+        );
     }
 }

@@ -60,6 +60,7 @@ type ConsumerPolicy struct {
 	ModelDefault        string
 	PromptModel         string
 	RepairModel         string
+	RepairAutonomy      string
 	ModelBudget         int
 	ModelTimeout        time.Duration
 
@@ -147,6 +148,7 @@ func defaultConsumerPolicy() ConsumerPolicy {
 		PromptSampleTimeout: defaults.PromptSampleTimeout,
 		PromptMaxTokens:     defaults.PromptMaxTokens,
 		RunTimeout:          defaults.RunTimeout,
+		RepairAutonomy:      defaults.RepairAutonomy,
 	}
 }
 
@@ -175,6 +177,7 @@ func consumerPolicyFrom(set *settings.Set) ConsumerPolicy {
 	p.ModelDefault = set.String("model.default")
 	p.PromptModel = set.String("prompt.model")
 	p.RepairModel = set.String("repair.model")
+	p.RepairAutonomy = set.String("repair.autonomy")
 	p.ModelBudget = set.Int("model.budget")
 	p.ModelTimeout = set.Duration("model.timeout")
 	p.SamplingAnswerLocally = set.Bool("sampling.answerLocally")
@@ -1353,9 +1356,11 @@ func (p modelRepairProvider) Complete(ctx context.Context, req scripting.Complet
 // brokerSampler is the sampling backend's path into the elicitation
 // broker: a generation request becomes a sampling question for whatever
 // drives mcpx, in the CreateMessage shape answerers already know
-// (elicit.SampleAsk). Nobody answering within the deadline is an
-// unavailable provider, not a hang: the broker's expiry answer lands as
-// an error here and the caller falls back deterministically.
+// (elicit.SampleAsk). Nobody answering within the prompt.sampleTimeout
+// window is an unavailable provider, not a hang: the broker's expiry
+// answer lands as an error here and the caller falls back deterministically.
+// A model.timeout expiry is reported as a deadline even if the broker's
+// expiry answer races the context timer.
 func (s *Server) brokerSampler(session string) model.SampleFunc {
 	return s.brokerSamplerFor(session, "sampling")
 }
@@ -1431,6 +1436,9 @@ func (s *Server) brokerSamplerFor(session string, provider string) model.SampleF
 		}
 		s.reg.publish(events.Event{Kind: events.SampleAnswered, Server: question.Server,
 			Data: mustJSON(elicitAnsweredSummary(question, ans))})
+		if ans.By == "expiry" && pol.ModelTimeout > 0 {
+			return model.Response{}, context.DeadlineExceeded
+		}
 		if ans.Action != elicit.Accept {
 			return model.Response{}, fmt.Errorf("model: %s %s: %w", provider, ans.Action, model.ErrUnavailable)
 		}

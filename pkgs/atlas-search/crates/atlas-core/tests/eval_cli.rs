@@ -1,6 +1,16 @@
 //! Oracles: hand-counted Precision@k ratios and the original report serializer.
 
+use std::path::PathBuf;
 use std::process::Command;
+
+/// Resolves the `atlas-eval` binary under test: a runtime `CARGO_BIN_EXE_atlas-eval`
+/// (set when the test package has been relocated) wins over the
+/// compile-time path Cargo baked in at build time.
+fn atlas_eval_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_atlas-eval")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-eval")))
+}
 
 use atlas_core::eval::{EvalData, Split, evaluate};
 
@@ -22,11 +32,15 @@ fn eval_cli_precision_and_original_output() {
     .to_string();
     let path = std::env::temp_dir().join(format!("atlas-eval-cli-{}.json", std::process::id()));
     std::fs::write(&path, &input).unwrap();
-    let binary = env!("CARGO_BIN_EXE_atlas-eval");
+    let binary = atlas_eval_bin();
 
     // Oracle: the original command emits exactly the original report's
     // pretty JSON, with its trailing newline, and retains its verdict.
-    let original = Command::new(binary).arg(&path).arg("dev").output().unwrap();
+    let original = Command::new(&binary)
+        .arg(&path)
+        .arg("dev")
+        .output()
+        .unwrap();
     assert!(original.status.success());
     let data = EvalData::from_json(&input).unwrap();
     let expected = format!(
@@ -37,7 +51,7 @@ fn eval_cli_precision_and_original_output() {
 
     // Oracle: dev contains one hit and one missing ranking; each has
     // denominator 3. The held-out query cannot affect the 1/6 dev mean.
-    let precision = Command::new(binary)
+    let precision = Command::new(&binary)
         .args(["--precision-at-k", "3"])
         .arg(&path)
         .arg("dev")
@@ -58,7 +72,7 @@ fn eval_cli_precision_and_original_output() {
 
     // Oracle: invalid depths are usage errors, before reading the input.
     for k in ["0", "1001", "-1", "nope"] {
-        let invalid = Command::new(binary)
+        let invalid = Command::new(&binary)
             .args(["--precision-at-k", k, "missing.json", "dev"])
             .output()
             .unwrap();

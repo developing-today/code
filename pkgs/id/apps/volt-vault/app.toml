@@ -1,0 +1,23 @@
+[app]
+id = "volt-vault"
+name = "Volt Vault"
+version = "0.1.0"
+description = "Leap over gaps, outwit patrolling sentries and escape the towers."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/volt-vault"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/volt-vault-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

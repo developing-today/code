@@ -1,8 +1,10 @@
 [app]
 id = "obsidian"
-name = "Obsidian Vault"
+name = "Vault"
 version = "0.1.0"
-description = "Zettelkasten vault and wiki with verbatim YAML frontmatter, wikilinks, backlink index, graph view, and composable id-layout."
+description = "Write Markdown notes, connect them with [[links]] and follow backlinks."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"
@@ -18,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/obsidian-web.wasm"
 purity = "impure"
-permissions = ["notes", "graph.read", "layout.self"]
+permissions = ["notes", "graph", "graph.read", "layout.self"]

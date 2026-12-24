@@ -1,0 +1,83 @@
+name: sanitizers-nightly
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Nightly AddressSanitizer + ThreadSanitizer runs for the Rust crate
+# that carries C FFI: pkgs/idp-provider links OpenSSL and xmlsec
+# through openssl-sys / bindgen-generated bindings, so its unsafe
+# boundary is the one place in the workspace where a memory error or
+# a data race would not be caught by the safe-Rust test suite that
+# idp-provider-tests.yml already runs nightly (#25156).
+#
+# Form follows the rustc sanitizer documentation (the oracle for
+# this workflow):
+#   * ASan: RUSTFLAGS="-Zsanitizer=address" with an explicit
+#     --target; the host target cannot be sanitized in place.
+#   * TSan: additionally requires -Z build-std, because the
+#     prebuilt std is not instrumented; build-std rebuilds std with
+#     the sanitizer enabled (needs the rust-src component).
+# Both therefore run on the nightly toolchain with rust-src, and
+# both pass -Z build-std so the two jobs differ only in the
+# sanitizer name.
+#
+# Nightly + workflow_dispatch only, like idp-provider-tests.yml:
+# a sanitizer rebuild of std plus the crate is far too slow for a
+# PR gate, and the failures it finds are nightly-tier findings,
+# filed as issues, not merge blockers.
+
+on:
+  schedule:
+    - cron: "41 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # No push trigger (nightly schedule + workflow_dispatch only), so
+  # every run shares a per-ref group and a new run supersedes the
+  # stale one.
+  group: sanitizers-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sanitizer:
+    name: "nightly: idp-provider ${{ matrix.sanitizer }} sanitizer tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, thread]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Assert the suite files exist
+        run: |
+          count=$(ls pkgs/idp-provider/tests/*.rs | wc -l)
+          echo "Matched $count pkgs/idp-provider/tests/*.rs suite(s)."
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No test files matched pkgs/idp-provider/tests/*.rs — the suite was not run."
+            exit 1
+          fi
+
+      - name: Install system headers (openssl-sys + libxml + xmlsec + bindgen libclang dependencies)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libxml2-dev libxmlsec1-dev libclang-dev pkg-config
+
+      - name: Install nightly Rust toolchain with rust-src (required for -Z build-std)
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src
+          rustup target add --toolchain nightly x86_64-unknown-linux-gnu
+
+      - name: Test pkgs/idp-provider under the ${{ matrix.sanitizer }} sanitizer
+        env:
+          RUSTFLAGS: "-Zsanitizer=${{ matrix.sanitizer }}"
+          RUSTDOCFLAGS: "-Zsanitizer=${{ matrix.sanitizer }}"
+        run: >
+          cargo +nightly test
+          -Z build-std
+          --target x86_64-unknown-linux-gnu
+          --manifest-path pkgs/idp-provider/Cargo.toml
+          --all-targets --locked

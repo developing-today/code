@@ -32,14 +32,15 @@
 # Before this module the daemon was started ad-hoc only: it ran
 # 2026-10-23..26 and died with the session, and nothing restarted it.
 #
-# Watchdog (#1845): the oneshot unit above still cannot notice when
-# the daemon dies mid-session (crash, OOM, failed auto-update) — it
-# reads active forever. A user timer therefore runs a companion
-# check service every few minutes: it probes the daemon through the
-# CLI liveness surface (`codex app-server daemon version`), logs
-# the verdict to the journal, and runs `remote-control start` when
-# the daemon is down. The check lives in
-# codex-remote-control-watchdog.sh.
+# Watchdog (#1845/#26797): the oneshot unit above still cannot notice
+# when the daemon dies mid-session (crash, OOM, failed auto-update) — it
+# reads active forever. A user timer therefore runs a companion check
+# service every few minutes: it probes the daemon through the CLI
+# liveness surface (`codex app-server daemon version`), logs the verdict
+# to the journal, and restarts the persistent codex-remote-control.service
+# when the daemon is down. Recovery must go through that owning service so
+# the detached daemon does not inherit the watchdog oneshot's cgroup. The
+# check lives in codex-remote-control-watchdog.sh.
 {
   config,
   lib,

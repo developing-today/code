@@ -223,6 +223,35 @@ else
   fi
 fi
 
+# Boundary: directory fixtures, activating units, duplicate flags
+# and --unreachable with fixtures must never report FENCED.
+d="$TMP/boundary"
+make_fixtures "$d"
+mkdir -p "$d/containers-dir"
+if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers-dir" 2>&1)"; then
+  fail "directory containers file reports UNFENCED (got: $out)"
+else
+  pass 'directory containers file reports UNFENCED'
+fi
+printf 'activating' >"$d/units/pm-kaneo.service"
+if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then
+  fail "activating unit reports UNFENCED (got: $out)"
+else
+  pass 'activating unit reports UNFENCED'
+fi
+printf 'bogus-state' >"$d/units/pm-kaneo.service"
+if out="$("$BASH_BIN" "$CHECK" --units-dir "$d/units" --containers-file "$d/containers.txt" 2>&1)"; then
+  fail "unrecognised unit state reports UNFENCED (got: $out)"
+else
+  pass 'unrecognised unit state reports UNFENCED'
+fi
+"$BASH_BIN" "$CHECK" --store pad --store kaneo --unreachable >/dev/null 2>&1
+if [ "$?" -eq 2 ]; then pass 'duplicate --store is a usage error'; else fail 'duplicate --store is a usage error'; fi
+"$BASH_BIN" "$CHECK" --unreachable --containers-file "$d/containers.txt" >/dev/null 2>&1
+if [ "$?" -eq 2 ]; then pass '--unreachable with fixture is a usage error'; else fail '--unreachable with fixture is a usage error'; fi
+"$BASH_BIN" "$CHECK" --help --unreachable >/dev/null 2>&1
+if [ "$?" -eq 2 ]; then pass '--help with other args is a usage error'; else fail '--help with other args is a usage error'; fi
+
 if ((FAILURES)); then
   printf 'fence-check.test.sh: %d check(s) failed\n' "$FAILURES"
   exit 1

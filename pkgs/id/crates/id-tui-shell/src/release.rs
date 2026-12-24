@@ -22,6 +22,7 @@
 //! did not come from a verified signed release is refused here; the
 //! binary's `--module-hash` flag is the explicit way to trust one.
 
+use id::commands::world::TicketRelease;
 use id::release_preflight::{UnverifiedRelease, verify_active_release};
 use id::world::ModuleProvenance;
 use serde_json::Value;
@@ -58,6 +59,25 @@ impl std::fmt::Display for ReleaseError {
 
 impl std::error::Error for ReleaseError {}
 
+/// Verify the connected host before using an invitation to join.
+/// Only a signed release matching all four expectations is admissible.
+/// Return no host payload in the refusal, including any reflected secret.
+#[must_use]
+pub fn verify_ticket(
+    frame: &Value,
+    world: &str,
+    ticket: &TicketRelease,
+) -> Option<VerifiedRelease> {
+    if frame["world_id"].as_str() != Some(world) {
+        return None;
+    }
+    let release = verify_module_info(frame).ok()??;
+    (release.identity.module_hash == ticket.module_hash
+        && release.identity.release_identity.as_deref() == Some(ticket.release_identity.as_str())
+        && release.publisher == ticket.publisher)
+        .then_some(release)
+}
+
 /// Check a host's `module_info` reply and return the release to bind
 /// the join to: `None` when the world has no active module.
 ///
@@ -73,7 +93,7 @@ pub fn verify_module_info(frame: &Value) -> Result<Option<VerifiedRelease>, Rele
         Some("error") => {
             return Err(ReleaseError::Reply(format!(
                 "the host refused the query: {}",
-                frame["message"].as_str().unwrap_or("no message")
+                crate::present::escape_free(frame["message"].as_str().unwrap_or("no message"))
             )));
         }
         _ => {

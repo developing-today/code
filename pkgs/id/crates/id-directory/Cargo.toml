@@ -28,6 +28,7 @@ id-core = { path = "../id-core", default-features = false, features = [
   "world",
 ] }
 id-events = { path = "../id-events", default-features = false }
+id-grants = { path = "../id-grants" }
 id-sync = { path = "../id-sync", default-features = false }
 iroh-tickets = "1"
 libc = "0.2"
@@ -69,10 +70,13 @@ unused_lifetimes = "warn"
 unused_qualifications = "warn"
 
 [lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"

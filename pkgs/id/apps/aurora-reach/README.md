@@ -1,0 +1,66 @@
+# Aurora Reach
+
+## Wake Rush
+
+Launch [the live game](https://id-launchpad.developing-today.workers.dev/try/reach/). Hold the stick left toward Pip. You can also drag over the sea, use WASD or the arrow keys, or steer with a standard gamepad. Time starts on the first steering input or when you press Start. Use Space or the dash button to burst through an incoming charge. Steer back into the lighthouse ring to bank the tow.
+
+- Calm gives you 48 seconds and five hearts. Arcade gives 35 and three. Storm gives 25 and two.
+- Bring home one, two or three passengers in one trip for 100, 300 or 600 points. Each pearl adds 80 points, two seconds and a fresh dash. The first three stuns per bay earn 40 each. Earn ten per whole second left plus 150 for a crossing without damage.
+- Bank all three to advance. Pick an upgrade, then clear the next bay. After three bays, bank your score or start a faster lap. Points carry over, but upgrades reset. The next-bay forecast shows the hunters, reefs, warning time, and hunter speed.
+- The real-time mode runs in a browser. The host resolves steering and contacts at a fixed 60 Hz. Roc updates the rescue counters and cooldowns on contacts and a 10 Hz clock. Each save combines a bounded WR1 rules checkpoint with at most 3,240 steering samples since the last bay launch. On reload, the game replays those samples before displaying a pause screen.
+
+### Retry, inspect the finish, and share scores
+
+- Choose **Retry this bay · Practice** from Pause or the results. It restores the bay’s starting score, clock, and upgrades without erasing earlier results. The rest of that run is practice and won’t count toward competitive boards.
+- On the results screen, choose **View bay** to see the frozen finish without the overlay, then **Show results** to bring it back.
+- Open **Scores & times** to see local history. Recent includes practice and unfinished runs. If the public League is available, signed-in players can explicitly choose to publish a finished standard score. Published results are public and marked self-reported.
+
+## Last Rescue
+
+Launch [the rescue campaign](https://id-launchpad.developing-today.workers.dev/try/reach/#rescue) or enter `rescue 0` in the terminal. Charts 0 through 5 rotate the three passengers and mirror the coastline. Get two to the lighthouse in each of three bays. Save all nine for a perfect rescue.
+
+- Move with `w`, `a`, `s`, `d` or wait with `.`. Every legal move spends one unit of fuel. Krakens aim at your current square. Watch the forecast. Swapping places with one costs a heart too.
+- Capital letters jump two tiles. Skip a reef or sail through a strike unhurt. Only the landing tile counts. Try `a` then `A` on the first chart to rescue Pip. The jump costs one charge and he returns two.
+- Rue adds four fuel and Bo adds a heart. A can holds six fuel. The pearl is worth 300 points. Each passenger adds 150 and all three together earn a further 200 on docking. Reaching port adds 500 plus ten per unused fuel.
+- Docking with two aboard ends that bay immediately. Choose `tank`, `jets` or `armor` for the rest of the voyage. `ocean` starts Free Sail.
+- The browser saves locally. Its logbook can race a completed voyage turn by turn. Each LR1 replay carries a chart number and accepted actions, capped at 256 bytes. The guest reconstructs the score. A replay does not authenticate who sailed.
+
+Run `node apps/aurora-reach/test-rescue.mjs` from `pkgs/id` on Fleet after building the web guest. The pilot plans routes with a separate model, checks the forecast and score after each action, and reopens checkpoints in a second instance.
+
+## Free Sail
+
+Sail from lighthouse to lighthouse and keep a chain of perfect crossings. The world wraps after 4,096 cells on each axis. Every 64-cell square has 16 lights, spaced 16 cells apart. The voyage works offline, including the score, destination, next direction, and the last three ports.
+
+- Use `w`, `a`, `s`, `d` to sail north, west, south or east one cell.
+- Start at (4, 8). Go east four times to deliver your first light. It earns 125 points. Your next light is at (24, 8).
+- Earn 100 points per destination. Match the shortest route to earn an extra 25 points per consecutive perfect trip, up to 100 extra. Every eighth delivery adds another 100. Every fifth destination opens a longer crossing.
+- Use `sail 72 72` to travel to another crew. Coordinates range from 0 to 4095. Travel keeps points and deliveries, starts a new leg and clears the chain. Travel itself never earns points.
+- Use `reset` for a new voyage.
+
+Each browser, Plaza and terminal instance runs the same pure Roc rules. `records` includes your position, heading (north is zero, then clockwise), sector, destination, route statistics, and the lighthouse index in row order (16 when at sea). Your personal course is independent of the cooperative lights visible in the [shared world](https://id-launchpad.developing-today.workers.dev/try/reach/#free).
+
+The `AR1` checkpoint contains only the current leg, counters and three port IDs. It is bounded to 128 bytes and never includes remote identities or network traffic. Personal scores are for play, with no proof of authorship. The counters saturate at one billion deliveries or steps per leg and 300 billion points.
+
+Run `roc test apps/aurora-reach/core/main.roc` from `pkgs/id` on Fleet. After `bash apps/aurora-reach/web/build.sh`, run `node apps/aurora-reach/test-web.mjs` for generated routes, cross-instance restores, malformed inputs and seam crossings.
+
+## Manifest and platforms
+
+`app.toml` declares `id = "aurora-reach"`, `name = "Aurora Reach"`, `version = "0.3.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "adventure"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/aurora-reach` (`mode = "adapter"`).
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web bundle:** `web/aurora-reach-web.wasm`
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:132` returns `wants = |_model| "{}"`)
+
+## Build and test
+
+From `pkgs/id`, inside `nix develop` on Fleet (`21` `expect` checks across `core/App.roc` [13], `core/Rescue.roc` [5], and `core/Surf.roc` [3]):
+
+```sh
+roc test apps/aurora-reach/core/main.roc
+bash apps/aurora-reach/program/build.sh
+bash apps/aurora-reach/web/build.sh
+bash apps/aurora-reach/stdio/build.sh
+node apps/aurora-reach/test-web.mjs
+node apps/aurora-reach/test-rescue.mjs
+```

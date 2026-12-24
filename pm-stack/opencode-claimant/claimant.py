@@ -485,33 +485,11 @@ def _poll_last_phase(stderr):
     )
 
 
-def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
-    """Read a snapshot within one deadline; never log child output on error."""
-    poll_script = PRIMARY_CLONE / "pm-stack" / "opencode-claimant" / "poll.py"
-    if timeout <= 0:
-        raise PollFailure("deadline", "poll_start")
-    if not poll_script.exists():
-        raise PollFailure("entrypoint_missing", "poll_start")
-    try:
-        result = subprocess.run(
-            ["python3", str(poll_script)],
-            cwd=str(PRIMARY_CLONE),
-            env={**os.environ, "OPENCODE_CLAIMANT_POLL_SECONDS": str(timeout)},
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise PollFailure("deadline", _poll_last_phase(e.stderr)) from None
-    except OSError:
-        raise PollFailure("spawn_error", "poll_start") from None
-    phase = _poll_last_phase(result.stderr)
-    if result.returncode != 0:
-        raise PollFailure("child_exit", phase)
-    try:
-        data = json.loads(result.stdout)
-    except (TypeError, ValueError):
-        raise PollFailure("invalid_snapshot", phase) from None
+POLL_INCOMPLETE_RETRIES = 1
+POLL_RETRY_DELAY_SECONDS = 0.1
+
+
+def _validate_poll_snapshot(data, phase):
     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
         raise PollFailure("invalid_snapshot", phase)
     if type(data.get("cap_room")) is not int or data["cap_room"] < 0:
@@ -525,6 +503,55 @@ def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
     if data.get("ledger_readable") is not True:
         raise PollFailure("incomplete_snapshot", "ledger_read")
     return data
+
+
+def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
+    """Read a complete snapshot within one deadline; never log child output."""
+    poll_script = PRIMARY_CLONE / "pm-stack" / "opencode-claimant" / "poll.py"
+    if timeout <= 0:
+        raise PollFailure("deadline", "poll_start")
+    if not poll_script.exists():
+        raise PollFailure("entrypoint_missing", "poll_start")
+    deadline = time.monotonic() + timeout
+    for attempt in range(POLL_INCOMPLETE_RETRIES + 1):
+        remaining = timeout if attempt == 0 else deadline - time.monotonic()
+        if remaining <= 0:
+            raise PollFailure("deadline", "poll_start")
+        try:
+            result = subprocess.run(
+                ["python3", str(poll_script)],
+                cwd=str(PRIMARY_CLONE),
+                env={
+                    **os.environ,
+                    "OPENCODE_CLAIMANT_POLL_SECONDS": str(remaining),
+                },
+                capture_output=True,
+                text=True,
+                timeout=remaining,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise PollFailure("deadline", _poll_last_phase(e.stderr)) from None
+        except OSError:
+            raise PollFailure("spawn_error", "poll_start") from None
+        phase = _poll_last_phase(result.stderr)
+        if result.returncode != 0:
+            raise PollFailure("child_exit", phase)
+        try:
+            data = json.loads(result.stdout)
+        except (TypeError, ValueError):
+            raise PollFailure("invalid_snapshot", phase) from None
+        try:
+            return _validate_poll_snapshot(data, phase)
+        except PollFailure as failure:
+            if (
+                failure.category != "incomplete_snapshot"
+                or attempt >= POLL_INCOMPLETE_RETRIES
+            ):
+                raise
+            time.sleep(
+                min(POLL_RETRY_DELAY_SECONDS, max(0, deadline - time.monotonic()))
+            )
+    raise PollFailure("incomplete_snapshot", "snapshot")
 
 
 _poll_module = None

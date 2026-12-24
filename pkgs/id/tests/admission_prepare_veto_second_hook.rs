@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,8 +96,12 @@ impl Reauthorizer for FlexReauth {
 
 struct OkPrep(HookId);
 impl PrepareHook for OkPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ok" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ok"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Proceed
     }
@@ -105,10 +109,16 @@ impl PrepareHook for OkPrep {
 
 struct VetoPrep(HookId);
 impl PrepareHook for VetoPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "veto" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "veto"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Veto { reason: "vetoed".to_string() }
+        PrepareDecision::Veto {
+            reason: "vetoed".to_string(),
+        }
     }
 }
 
@@ -126,9 +136,12 @@ fn second_prepare_hook_veto_aborts_commit() {
     p.register_prepare(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
 
     let env = signed_env("alice", &key(11), TENANT_A, b"v2".to_vec());
-    assert!(p.run(op("st-v2-1"), &env, &ctx("alice", TENANT_A), |_| {
-        c_clone.store(true, Ordering::SeqCst);
-        Ok(())
-    }).is_err());
+    assert!(
+        p.run(op("st-v2-1"), &env, &ctx("alice", TENANT_A), |_| {
+            c_clone.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .is_err()
+    );
     assert!(!committed.load(Ordering::SeqCst));
 }

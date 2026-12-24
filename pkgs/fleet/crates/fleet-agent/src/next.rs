@@ -609,11 +609,36 @@ pub fn next(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
         .unwrap_or(shortlist::DEFAULT_LOW_WATER);
     let now = world.now();
     // What the caller chose is carried into every follow-up command,
-    // so the next step reads the same list, repo and profile.
+    // so the next step reads the same list, repo and profile — and,
+    // just as much, the caller's pickup restrictions (#22065): the
+    // claim filter, queue and pool selection, the platform and model
+    // stamps, and every rung the caller disabled. A continuation that
+    // dropped those would silently widen the next pickup into an
+    // unfiltered claim or re-enable a rung the caller turned off.
+    // `--remaining-budget-minutes` is the one deliberate exception: it
+    // is a snapshot of the time left when THIS run started, so copying
+    // it into a later run's command would state a budget that run does
+    // not have; the later caller passes its own.
     let mut carried = String::new();
-    for flag in ["--repo", "--shortlist", "--profile"] {
+    for flag in [
+        "--repo",
+        "--shortlist",
+        "--profile",
+        "--filter",
+        "--queue",
+        "--pool",
+        "--platform",
+        "--model-provider",
+        "--model-id",
+        "--model-variant",
+    ] {
         if let Some(value) = a.last(flag) {
             carried.push_str(&format!(" {flag} {}", crate::shell::sh_quote(&value)));
+        }
+    }
+    for flag in ["--no-push", "--no-queue", "--no-shortlist", "--no-priority"] {
+        if a.has(flag) {
+            carried.push_str(&format!(" {flag}"));
         }
     }
     let again = format!("fleet agent next --agent {agent} --lane {lane}{carried}");

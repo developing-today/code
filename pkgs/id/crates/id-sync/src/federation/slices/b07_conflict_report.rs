@@ -563,6 +563,48 @@ impl ConflictStore {
         self.reports.iter()
     }
 
+    /// Whether `object_id` currently has an open divergence report.
+    #[must_use]
+    pub fn is_diverged(&self, object_id: &ObjectId) -> bool {
+        self.open_report(object_id).is_some()
+    }
+
+    /// Number of versions currently held awaiting parent arrival.
+    #[must_use]
+    pub fn held_count(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Number of conflict reports currently in [`ReportStatus::Open`].
+    #[must_use]
+    pub fn open_report_count(&self) -> usize {
+        self.reports
+            .values()
+            .filter(|stored| stored.status == ReportStatus::Open)
+            .count()
+    }
+
+    /// Point-in-time observability summary of versions, objects, reports, and audit log.
+    #[must_use]
+    pub fn summary(&self) -> ConflictStoreSummary {
+        let mut summary = ConflictStoreSummary {
+            versions: self.versions.len(),
+            tracked_objects: self.objects.len(),
+            diverged_objects: self.objects.values().filter(|s| s.open.is_some()).count(),
+            held_versions: self.held.len(),
+            audit_entries: self.audit.len(),
+            ..ConflictStoreSummary::default()
+        };
+        for stored in self.reports.values() {
+            match stored.status {
+                ReportStatus::Open => summary.open_reports += 1,
+                ReportStatus::Resolved { .. } => summary.resolved_reports += 1,
+                ReportStatus::Superseded { .. } => summary.superseded_reports += 1,
+            }
+        }
+        summary
+    }
+
     /// Admit one envelope through the gate and apply it to its object.
     /// `source` labels the peer or producer it came from.
     pub fn ingest(
@@ -633,6 +675,17 @@ impl ConflictStore {
         self.reports.retain(|_, stored| {
             stored.status == ReportStatus::Open || stored.report.expires_at > now
         });
+        before - self.reports.len()
+    }
+
+    /// Drop the named reports outright, whatever their status.
+    /// Returns how many were dropped. The persisted node uses this
+    /// on open to honour the expiry tombstones its index carries:
+    /// replay rebuilds every report the version log implies, and a
+    /// report the node already expired must not come back.
+    pub fn drop_reports(&mut self, ids: &BTreeSet<ReportId>) -> usize {
+        let before = self.reports.len();
+        self.reports.retain(|id, _| !ids.contains(id));
         before - self.reports.len()
     }
 
@@ -832,5 +885,61 @@ impl ConflictStore {
                 });
             }
         }
+    }
+}
+
+/// Point-in-time telemetry snapshot of a [`ConflictStore`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ConflictStoreSummary {
+    /// Total applied versions stored.
+    pub versions: usize,
+    /// Distinct objects tracked in the DAG.
+    pub tracked_objects: usize,
+    /// Objects currently carrying an open divergence report.
+    pub diverged_objects: usize,
+    /// Versions currently held waiting for missing parents.
+    pub held_versions: usize,
+    /// Conflict reports currently in `Open` status.
+    pub open_reports: usize,
+    /// Conflict reports closed in `Resolved` status.
+    pub resolved_reports: usize,
+    /// Conflict reports closed in `Superseded` status.
+    pub superseded_reports: usize,
+    /// Total entries in the append-only audit log.
+    pub audit_entries: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConflictStore, FreshnessWindow, RetentionPolicy, VersionHeader};
+
+    #[test]
+    fn empty_store_summary_and_header_roundtrip() {
+        let store = ConflictStore::new(
+            Vec::new(),
+            FreshnessWindow {
+                max_age: 60,
+                max_future_skew: 5,
+            },
+            RetentionPolicy { retain_for: 300 },
+        );
+        let summary = store.summary();
+        assert_eq!(summary.versions, 0);
+        assert_eq!(summary.tracked_objects, 0);
+        assert_eq!(summary.diverged_objects, 0);
+        assert_eq!(summary.held_versions, 0);
+        assert_eq!(summary.open_reports, 0);
+        assert_eq!(store.open_report_count(), 0);
+        assert_eq!(store.held_count(), 0);
+        assert!(!store.is_diverged(&[1u8; 32]));
+
+        let header = VersionHeader {
+            object_id: [2u8; 32],
+            resolves: None,
+            parents: vec![[3u8; 32]],
+            body: b"payload".to_vec(),
+        };
+        let encoded = header.encode();
+        assert_eq!(VersionHeader::decode(&encoded), Some(header));
     }
 }

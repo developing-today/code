@@ -31,10 +31,52 @@
 # predate this extension share the grandfather list below.
 #
 # Usage: check-production-line-limit.sh [ROOT]   (default: repo root)
+#
+# Argument contract (#3352): the whole command line is the single
+# optional positional argument below; anything else is a usage
+# error (exit 2) before any work happens.
 set -euo pipefail
 
+usage_error() {
+  echo "Usage: check-production-line-limit.sh [ROOT]" >&2
+  exit 2
+}
+
+[[ $# -le 1 ]] || usage_error
+# An explicitly empty or option-like ROOT is unaccounted for, not a
+# request for the default root: silently substituting the repo root
+# would certify a tree the caller never named (#23696).
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
+  usage_error
+fi
+
 LIMIT=2500
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    printf 'check-production-line-limit: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
+
+# A ROOT that is not a directory containing pkgs/ cannot be the
+# tree this guard certifies: every scanned root below is skipped
+# when absent, so a mistyped ROOT would pass having checked zero
+# files (#23696).
+if [[ ! -d $ROOT ]]; then
+  printf '::error::production-line-guard: root not found: %q\n' "$ROOT"
+  exit 1
+fi
+if [[ ! -d $ROOT/pkgs ]]; then
+  printf '::error::production-line-guard: no pkgs/ under root: %q\n' "$ROOT"
+  exit 1
+fi
 
 # path -> removal issue
 declare -A GRANDFATHERED=(
@@ -196,6 +238,42 @@ production_lines() {
 fail=0
 checked=0
 
+# A symlinked/FIFO/other non-regular *.rs or *.ts is not counted by the
+# -type f scans below, so without this check an over-limit file could
+# bypass the guard entirely by being a symlink (#23752). Refuse to
+# certify a tree containing one in scope.
+for base in pkgs apps; do
+  [ -d "$ROOT/$base" ] || continue
+  while IFS= read -r -d "" file; do
+    rel="${file#"$ROOT"/}"
+    case "/$rel" in
+    */tests/*) continue ;;
+    esac
+    case "$(basename "$file")" in
+    tests.rs) continue ;;
+    esac
+    printf '::error::production-line-guard: non-regular production source file (symlink/FIFO/other) not counted: %q\n' "$rel"
+    fail=1
+  done < <(find "$ROOT/$base" -type d -name target -prune -o -name "*.rs" ! -type f ! -type d -print0 | sort -z)
+done
+if [ -d "$ROOT/pm-stack" ]; then
+  while IFS= read -r -d "" file; do
+    rel="${file#"$ROOT"/}"
+    case "/$rel" in
+    */src/*) ;;
+    *) continue ;;
+    esac
+    case "/$rel" in
+    */test/* | */tests/* | */__tests__/*) continue ;;
+    esac
+    case "$(basename "$file")" in
+    *.test.ts | *.d.ts) continue ;;
+    esac
+    printf '::error::production-line-guard: non-regular production source file (symlink/FIFO/other) not counted: %q\n' "$rel"
+    fail=1
+  done < <(find "$ROOT/pm-stack" -type d \( -name node_modules -o -name dist -o -name target \) -prune -o -name "*.ts" ! -type f ! -type d -print0 | sort -z)
+fi
+
 # check_count <rel> <production-lines>: report one file against the
 # limit and the grandfather list.
 check_count() {
@@ -203,9 +281,9 @@ check_count() {
   checked=$((checked + 1))
   if [ "$prod" -gt "$LIMIT" ]; then
     if [ -n "${GRANDFATHERED[$rel]:-}" ]; then
-      echo "::warning::GRANDFATHERED $rel: $prod production lines (limit $LIMIT) - split tracked by ${GRANDFATHERED[$rel]}"
+      printf '::warning::GRANDFATHERED %q: %s production lines (limit %s) - split tracked by %s\n' "$rel" "$prod" "$LIMIT" "${GRANDFATHERED[$rel]}"
     else
-      echo "::error::OVER LIMIT $rel: $prod production lines (limit $LIMIT) - split the module or, if it predates this guard, grandfather it with a linked split issue (#1411)"
+      printf '::error::OVER LIMIT %q: %s production lines (limit %s) - split the module or, if it predates this guard, grandfather it with a linked split issue (#1411)\n' "$rel" "$prod" "$LIMIT"
       fail=1
     fi
   fi
@@ -246,6 +324,10 @@ fi
 ts_checked=$((checked - rs_checked))
 
 echo "production-line-guard: checked $rs_checked production .rs files and $ts_checked production .ts files, limit $LIMIT"
+if [ "$checked" -eq 0 ]; then
+  printf '::error::production-line-guard: checked zero production files under %q - refusing to pass vacuously (#23696)\n' "$ROOT"
+  exit 1
+fi
 if [ "$fail" -ne 0 ]; then
   echo "production-line-guard: FAILED - file(s) over the $LIMIT production-line limit listed above"
   exit 1

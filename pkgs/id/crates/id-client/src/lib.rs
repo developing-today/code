@@ -5,13 +5,13 @@
 //! gets a server-free core boundary it can build against for `arm64-v8a`.
 //!
 //! Dependency direction is one way down, per the #3447 seam map: this
-//! facade re-exports the client-safe leaves (`id-core`, `id-caps`,
+//! facade depends on the client-safe leaves (`id-core`, `id-caps`,
 //! `id-config`, `id-store`, `id-events`, `id-groups`, `id-sync`,
 //! `id-directory`) and never depends on `id-worlds` (which owns
 //! `wasmtime`, `russh`, and the serve/listener surfaces), `id-web`
 //! (which owns `axum`), `id-cli`, or the shell crates. The
 //! `tests/android_dependency_boundary.rs` check enforces that boundary;
-//! keep it green when adding re-exports.
+//! keep it green when changing dependencies.
 //!
 //! Slice 3 adds [`journal`]: the local journal (the existing
 //! `LocalEvents` store, no second schema) and reconnect sync over the
@@ -25,7 +25,10 @@
 pub mod enrollment;
 pub mod journal;
 pub mod session;
+pub mod supervisor;
 
 pub use enrollment::{SecretBuffer, StoragePosture, WrappingKeyLevel};
-pub use journal::{ClientJournal, SyncReport, SyncState};
+pub use journal::{ClientJournal, JournalRoute, RoutedSyncReport, SyncReport, SyncState};
 pub use session::{ClientIdentity, SessionError, TestWorld};
+
+pub use supervisor::{JournalMode, JournalPlan, JournalUpdate};

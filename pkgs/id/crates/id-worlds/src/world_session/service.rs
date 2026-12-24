@@ -287,6 +287,7 @@ impl WorldService {
         Self {
             metrics: world.shared_metrics(),
             world,
+            member_read_replica: None,
             admin_token,
             blobs: None,
             module_pin: Arc::new(Mutex::new(None)),
@@ -308,7 +309,39 @@ impl WorldService {
             resume_baselines: Arc::new(Mutex::new(super::resume::BaselineCache::default())),
             storage_quota: Arc::new(std::sync::Mutex::new(None)),
             storage_account: None,
+            tombstones: Arc::new(std::sync::RwLock::new(None)),
         }
+    }
+
+    /// Configure a read-only service for member joins on this hosted world.
+    /// Keeping it as a separate service keeps its world, module store, and
+    /// read-only actor together at the routing boundary. Hub-level admin and
+    /// creation requests still use the primary service; join sessions strip
+    /// the replica service's admin token.
+    pub fn with_member_read_replica(mut self, replica: WorldService) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            replica.world.is_read_only(),
+            "member read replica must use a read-only world handle"
+        );
+        anyhow::ensure!(
+            replica.member_read_replica.is_none(),
+            "member read replica service cannot configure a nested replica"
+        );
+        self.member_read_replica = Some(Arc::new(replica));
+        Ok(self)
+    }
+
+    /// Return the configured replica service for a member join. The caller
+    /// passes the returned service only for the lifetime of that join; world
+    /// creation and admin frames continue to use the hub's primary service.
+    pub(crate) fn member_join_replica(&self) -> Option<WorldService> {
+        self.member_read_replica.as_deref().map(|replica| {
+            let mut replica = replica.clone();
+            // A member read session never inherits admin authority from the
+            // replica service's construction context.
+            replica.admin_token = None;
+            replica
+        })
     }
 
     /// The world's host metrics registry (F11.7), for metering the
@@ -367,6 +400,39 @@ impl WorldService {
         {
             *slot = Some(quota);
         }
+    }
+
+    /// Replace the optional tombstone set enforced on direct bundle sideloads
+    /// and updates (#28216 item 3). Passing `None` clears the check.
+    pub fn set_tombstones(&self, set: Option<crate::program_gallery_admission::TombstoneSet>) {
+        *self
+            .tombstones
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = set;
+    }
+
+    /// Attach a tombstone set enforced on direct bundle sideloads and updates
+    /// (#28216 item 3).
+    #[must_use]
+    pub fn with_tombstones(mut self, set: crate::program_gallery_admission::TombstoneSet) -> Self {
+        self.tombstones = Arc::new(std::sync::RwLock::new(Some(set)));
+        self
+    }
+
+    /// Refuse a verified bundle covered by the attached [`TombstoneSet`], if
+    /// any (#28216 item 3).
+    pub(crate) fn check_bundle_tombstone(
+        &self,
+        bundle: &crate::program_bundle::ProgramBundle,
+    ) -> Result<(), crate::program_gallery_admission::TombstoneError> {
+        let guard = self
+            .tombstones
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(tombstones) = guard.as_ref() {
+            tombstones.check_install_allowed(bundle)?;
+        }
+        Ok(())
     }
 
     /// A snapshot of the world's retained audit records (F12.6),
@@ -850,8 +916,9 @@ impl WorldService {
     /// # Errors
     ///
     /// [`BundleInstallError::Bundle`] naming the failed check when the file
-    /// does not verify, or [`BundleInstallError::Install`] when the world
-    /// refuses the verified payload.
+    /// does not verify, [`BundleInstallError::Tombstoned`] when an attached
+    /// tombstone set delists the bundle, or [`BundleInstallError::Install`]
+    /// when the world refuses the verified payload.
     #[cfg(feature = "sandbox-exec")]
     pub async fn install_bundle(
         &self,
@@ -888,11 +955,57 @@ impl WorldService {
         seed: u64,
         policy: crate::world::InstallPolicy,
     ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
+        self.install_bundle_with_policy_and_scan(supplied_admin, bundle, seed, policy, None)
+            .await
+    }
+
+    /// Install a verified bundle and persist the locally derived capability
+    /// audit with the same install event. The scan must come from the static
+    /// analyzer run for this bundle; the audit remains evidence, not a grant.
+    ///
+    /// # Errors
+    /// As for [`Self::install_bundle_with_policy`], plus a bundle error when
+    /// the declaration and scan are inconsistent.
+    #[cfg(feature = "sandbox-exec")]
+    pub async fn install_bundle_with_capability_scan(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        used: &id_caps::used_caps::UsedCaps,
+        analyzer: [u8; 32],
+    ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
+        self.install_bundle_with_policy_and_scan(
+            supplied_admin,
+            bundle,
+            seed,
+            crate::world::InstallPolicy::Pinned,
+            Some((used, analyzer)),
+        )
+        .await
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    async fn install_bundle_with_policy_and_scan(
+        &self,
+        supplied_admin: Option<&str>,
+        bundle: &[u8],
+        seed: u64,
+        policy: crate::world::InstallPolicy,
+        scan: Option<(&id_caps::used_caps::UsedCaps, [u8; 32])>,
+    ) -> Result<(String, u64), crate::program_bundle::BundleInstallError> {
         use crate::program_bundle::{BundleInstallError, ProgramBundle};
 
         let bundle = ProgramBundle::decode(bundle).map_err(BundleInstallError::Bundle)?;
+        self.check_bundle_tombstone(&bundle)
+            .map_err(BundleInstallError::Tombstoned)?;
         let signature = bundle.module_signature();
-        let mut record = bundle.provenance();
+        let mut record = match scan {
+            Some((used, analyzer)) => bundle
+                .provenance_with_capability_scan(used, analyzer)
+                .map_err(BundleInstallError::Bundle)?,
+            None => bundle.provenance(),
+        };
         record.policy = policy;
         let provenance = crate::world::ModuleProvenance::Bundle(record);
         let hash = bundle.manifest().content_hash.clone();
@@ -1020,6 +1133,8 @@ impl WorldService {
             })
         })?;
         let bundle = ProgramBundle::decode(bundle).map_err(BundleUpdateError::Bundle)?;
+        self.check_bundle_tombstone(&bundle)
+            .map_err(BundleUpdateError::Tombstoned)?;
         // Serialize provenance reads, `decide_update`, `already_stored`, F12.10
         // quota charging, disk persistence, commit, and rollback under one
         // unbroken `profile_operation` critical section so concurrent updates

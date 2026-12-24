@@ -125,7 +125,10 @@ fn mid_stream_author_revocation_blocks_only_the_revoked_author() {
             100,
         )
         .unwrap(),
-        SyncAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }
+        SyncAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
     ));
 
     // Revoke author 41 mid-stream.
@@ -152,7 +155,12 @@ fn mid_stream_author_revocation_blocks_only_the_revoked_author() {
         )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
-    assert!(shared.read(|s| Ok(s.event_by_id(&a1.id)?)).unwrap().is_none());
+    assert!(
+        shared
+            .read(|s| Ok(s.event_by_id(&a1.id)?))
+            .unwrap()
+            .is_none()
+    );
 
     assert!(matches!(
         adm.admit_shared(
@@ -163,6 +171,9 @@ fn mid_stream_author_revocation_blocks_only_the_revoked_author() {
             250,
         )
         .unwrap(),
-        SyncAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }
+        SyncAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
     ));
 }

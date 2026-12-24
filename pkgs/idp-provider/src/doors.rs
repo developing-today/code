@@ -37,7 +37,7 @@ use crate::upstream::{
 };
 use axum::{
     extract::{Path, Query, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -64,6 +64,10 @@ pub struct PendingDoor {
 pub enum DoorContinuation {
     Oidc(crate::factors::Continuation),
     Saml(crate::saml::sso::PendingRequest),
+    Link {
+        account_id: String,
+        actor_identity_key: String,
+    },
 }
 
 impl DoorContinuation {
@@ -71,6 +75,7 @@ impl DoorContinuation {
         match self {
             Self::Oidc(request) => &request.client_id,
             Self::Saml(request) => request.entity_id(),
+            Self::Link { .. } => "",
         }
     }
 }
@@ -153,6 +158,75 @@ pub async fn door_start(
             rp_state: p.state,
         }),
         p.factor_pending,
+        now_unix() + PENDING_TTL_SECS,
+    )
+}
+
+/// `POST /account/doors/{name}/start` (#13415): an authenticated
+/// account begins linking a federated door. No relying-party
+/// authorize request is validated and no code will be minted —
+/// the continuation carries the account the session acts for, and
+/// the callback revalidates that same account session before linking.
+pub async fn door_link_start(
+    State(st): State<crate::AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let flow = match &st.flow {
+        Some(f) => f,
+        None => {
+            return err_json(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "server_error",
+                "authorization flow is not configured on this provider instance",
+            );
+        }
+    };
+    let session = match crate::account::require_session(flow, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = crate::account::rate_limit(flow, &session) {
+        return resp;
+    }
+    let Some(door) = find_door(flow, &name).filter(|door| door.enabled()) else {
+        return denied(
+            flow,
+            &endpoint(&name),
+            "door_not_configured",
+            "",
+            &session.identity_key,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "this door is not configured or disabled",
+        );
+    };
+    if flow
+        .audit
+        .record(
+            "account/link",
+            "challenge",
+            "upstream_redirect",
+            &session.identity_key,
+            "",
+        )
+        .is_err()
+    {
+        return err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "audit write failed",
+        );
+    }
+    start_upstream(
+        flow,
+        door,
+        &name,
+        DoorContinuation::Link {
+            account_id: session.account_id.clone(),
+            actor_identity_key: session.identity_key.clone(),
+        },
+        None,
         now_unix() + PENDING_TTL_SECS,
     )
 }
@@ -323,6 +397,7 @@ pub async fn door_callback(
     State(st): State<crate::AppState>,
     Path(name): Path<String>,
     Query(cb): Query<CallbackParams>,
+    headers: HeaderMap,
 ) -> Response {
     let flow = match &st.flow {
         Some(f) => f,
@@ -551,6 +626,125 @@ pub async fn door_callback(
         );
     }
 
+    // Account linking from an established session (#13415 remainder):
+    // the verified identity is bound to the account captured at
+    // start. No relying-party code is minted and no fresh account is
+    // enrolled — an identity owned by another account, or one still
+    // awaiting approval, is refused.
+    if let DoorContinuation::Link {
+        account_id,
+        actor_identity_key,
+    } = &pending.continuation
+    {
+        let live_session = match crate::account::require_session(flow, &headers) {
+            Ok(s) => s,
+            Err(resp) => return resp,
+        };
+        let started_account = match flow.identities.resolve_account_id(account_id) {
+            Ok(id) => id,
+            Err(_) => {
+                return err_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "identity store unavailable",
+                );
+            }
+        };
+        if flow
+            .identities
+            .resolve_account_id(&live_session.account_id)
+            .ok()
+            .as_deref()
+            != Some(started_account.as_str())
+        {
+            return denied(
+                flow,
+                "account/link",
+                "session_mismatch",
+                actor_identity_key,
+                &identity_key,
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "the link flow must finish in the account session that started it",
+            );
+        }
+        if !flow.registry.is_allowlisted(&identity_key) {
+            return denied(
+                flow,
+                "account/link",
+                "not_allowlisted",
+                actor_identity_key,
+                &identity_key,
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "identity is not on the allowlist",
+            );
+        }
+        let outcome = match flow.identities.link_from_session(
+            &name,
+            &subject,
+            &started_account,
+            "established-session",
+        ) {
+            Ok(o) => o,
+            Err(_) => {
+                return err_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "server_error",
+                    "identity link failed",
+                );
+            }
+        };
+        use crate::identities::SessionLinkResult;
+        let (reason, result) = match outcome {
+            SessionLinkResult::Linked => ("link", StatusCode::SEE_OTHER),
+            SessionLinkResult::Relinked => ("relink", StatusCode::SEE_OTHER),
+            SessionLinkResult::AlreadyLinked => ("already_linked", StatusCode::SEE_OTHER),
+            SessionLinkResult::PendingApproval => {
+                return denied(
+                    flow,
+                    "account/link",
+                    "identity_pending",
+                    actor_identity_key,
+                    &identity_key,
+                    StatusCode::FORBIDDEN,
+                    "access_denied",
+                    "identity is registered and awaiting approval",
+                );
+            }
+            SessionLinkResult::OwnedByAnotherAccount => {
+                return denied(
+                    flow,
+                    "account/link",
+                    "identity_in_use",
+                    actor_identity_key,
+                    &identity_key,
+                    StatusCode::CONFLICT,
+                    "access_denied",
+                    "identity is already linked to another account",
+                );
+            }
+        };
+        if flow
+            .audit
+            .record(
+                "account/link",
+                "allowed",
+                reason,
+                actor_identity_key,
+                &identity_key,
+            )
+            .is_err()
+        {
+            return err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "audit write failed",
+            );
+        }
+        return (result, [(header::LOCATION, "/account".to_string())]).into_response();
+    }
+
     // Store-first for known identities (#16749): the link state is
     // read once, up front. When the store already has a row for this
     // identity, its status alone decides the outcome in the match
@@ -744,6 +938,9 @@ pub async fn door_callback(
                 &identity_key,
                 &name,
             )
+        }
+        DoorContinuation::Link { .. } => {
+            unreachable!("account links return before sign-in completion")
         }
     }
 }

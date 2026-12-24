@@ -26,6 +26,18 @@ GoText := {}.{
         }
     }
 
+    ## Format a board cell in canonical uppercase Go notation. The skipped
+    ## I column and the inverted ranks are the same as coordinate().
+    format_coordinate : Go9.Position -> Try(Str, Failure)
+    format_coordinate = |position| {
+        if position.x >= 9 or position.y >= 9 {
+            Err(Failure.BadCoordinate)
+        } else {
+            column = List.get(["A", "B", "C", "D", "E", "F", "G", "H", "J"], position.x) ?? ""
+            Ok(Str.concat(column, rank_label(position.y)))
+        }
+    }
+
     ## Exact ASCII "pass"/"PASS" or a board coordinate, no trimming.
     play : Go9.State, Str -> Try(Go9.Accepted, Failure)
     play = |state, command| match state.status {
@@ -36,6 +48,38 @@ GoText := {}.{
                 Err(reason) => Err(reason)
                 Ok(at) => apply(state, Go9.Action.Place({ player, at }))
             } }
+        }
+    }
+
+    ComputerTurn := { command : Str, accepted : Go9.Accepted }.{}
+
+    ## Execute one simple computer turn and return its ordinary record
+    ## token. The text parser still accepts only coordinates and passes,
+    ## so replay plays the recorded move rather than rerunning a policy.
+    computer_turn : Go9.State -> Try(ComputerTurn, Failure)
+    computer_turn = |state| play_suggestion(state, Go9.suggest_action(state))
+
+    ## Try the optional policy that avoids immediately vulnerable groups.
+    ## Both policies use exactly the same coordinate and pass record syntax.
+    computer_turn_safer : Go9.State -> Try(ComputerTurn, Failure)
+    computer_turn_safer = |state| play_suggestion(state, Go9.suggest_safer_action(state))
+
+    play_suggestion : Go9.State, Try(Go9.Action, Go9.Failure) -> Try(ComputerTurn, Failure)
+    play_suggestion = |state, suggestion| match suggestion {
+        Err(Go9.Failure.Finished) => Err(Failure.Finished)
+        Err(reason) => Err(Failure.TurnRefused(reason))
+        Ok(action) => {
+            token = match action {
+                Go9.Action.Pass(_) => Ok("pass")
+                Go9.Action.Place(move) => format_coordinate(move.at)
+            }
+            match token {
+                Err(reason) => Err(reason)
+                Ok(command) => match apply(state, action) {
+                    Err(reason) => Err(reason)
+                    Ok(accepted) => Ok({ command: command, accepted: accepted })
+                }
+            }
         }
     }
 
@@ -212,5 +256,70 @@ expect match text_replay(completed_moves, 0, Go9.start) {
     Ok(state) => match GoText.score(state, ["J1"], 0) {
         Err(_) => Bool.False
         Ok(result) => result == "Black: 81 | White: 0 (komi 0)\nStones B1/W0 | Territory B80/W0 | Neutral 0\nBlack wins."
+    }
+}
+
+
+expect match GoText.computer_turn(Go9.start) {
+    Err(_) => Bool.False
+    Ok(machine_opening) => match GoText.computer_turn(machine_opening.accepted.state) {
+        Err(_) => Bool.False
+        Ok(machine_reply) => match text_replay([machine_opening.command, machine_reply.command], 0, Go9.start) {
+            Err(_) => Bool.False
+            Ok(replayed_machine) => machine_opening.command == "E5" and machine_reply.command == "E6" and
+                machine_reply.accepted.state.board == replayed_machine.board and replayed_machine.ply == 2 and
+                machine_opening.accepted.captured == 0 and machine_reply.accepted.captured == 0
+        }
+    }
+}
+
+expect {
+    saturated_text_board = { ..Go9.start, board: List.repeat(1, 81) }
+    match GoText.computer_turn(saturated_text_board) {
+        Err(_) => Bool.False
+        Ok(machine_pass) => machine_pass.command == "pass" and machine_pass.accepted.state.consecutive_passes == 1
+    }
+}
+
+expect match text_replay(completed_moves, 0, Go9.start) {
+    Err(_) => Bool.False
+    Ok(machine_finished) => match GoText.computer_turn(machine_finished) {
+        Err(GoText.Failure.Finished) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match GoText.play(Go9.start, "computer") {
+    Err(GoText.Failure.BadCoordinate) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    above = List.set(Go9.start.board, 31, 2) ?? crash "valid fixture point"
+    left = List.set(above, 39, 2) ?? crash "valid fixture point"
+    three_white = List.set(left, 41, 2) ?? crash "valid fixture point"
+    state = { ..Go9.start, board: three_white }
+    match (GoText.computer_turn(state), GoText.computer_turn_safer(state)) {
+        (Ok(greedy), Ok(safer)) => match GoText.play(state, safer.command) {
+            Ok(replayed) => greedy.command == "E5" and safer.command == "E4"
+                and safer.accepted.state.board == replayed.state.board
+                and safer.accepted.state.ply == replayed.state.ply
+            Err(_) => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    full = { ..Go9.start, board: List.repeat(1, 81) }
+    match GoText.computer_turn_safer(full) {
+        Err(_) => Bool.False
+        Ok(passed) => match GoText.computer_turn_safer(passed.accepted.state) {
+            Err(_) => Bool.False
+            Ok(last) => match GoText.computer_turn_safer(last.accepted.state) {
+                Err(GoText.Failure.Finished) => passed.command == "pass" and last.command == "pass"
+                _ => Bool.False
+            }
+        }
     }
 }

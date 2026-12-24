@@ -326,18 +326,13 @@ pub(crate) fn search_where<'a>(
     for list in registries.iter().copied() {
         for entry in list.list.entries.iter().filter(|entry| shows(entry, now)) {
             let world_id = entry.announcement.announcement.world_id;
-            match at.get(&world_id) {
-                Some(&row) => {
-                    if entry.announcement.announcement.seq
-                        > shown[row].announcement.announcement.seq
-                    {
-                        shown[row] = entry;
-                    }
+            if let Some(&row) = at.get(&world_id) {
+                if entry.announcement.announcement.seq > shown[row].announcement.announcement.seq {
+                    shown[row] = entry;
                 }
-                None => {
-                    at.insert(world_id, shown.len());
-                    shown.push(entry);
-                }
+            } else {
+                at.insert(world_id, shown.len());
+                shown.push(entry);
             }
         }
     }

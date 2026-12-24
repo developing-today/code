@@ -102,26 +102,59 @@ fn same_event_under_three_ops_records_accepted_then_duplicates_and_persists_rest
     {
         let adm = EventsAdmission::durable(dir.path(), gate(), Arc::new(AlwaysOk));
         assert!(matches!(
-            adm.admit(&mut store, OperationId::new("op-dup-1").unwrap(), &env, &ctx, 100)
-                .unwrap(),
-            EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }
+            adm.admit(
+                &mut store,
+                OperationId::new("op-dup-1").unwrap(),
+                &env,
+                &ctx,
+                100
+            )
+            .unwrap(),
+            EventsAdmissionOutcome::Committed {
+                ingest: Ingest::Accepted { .. },
+                ..
+            }
         ));
         assert!(matches!(
-            adm.admit(&mut store, OperationId::new("op-dup-2").unwrap(), &env, &ctx, 100)
-                .unwrap(),
-            EventsAdmissionOutcome::Committed { ingest: Ingest::Duplicate { .. }, .. }
+            adm.admit(
+                &mut store,
+                OperationId::new("op-dup-2").unwrap(),
+                &env,
+                &ctx,
+                100
+            )
+            .unwrap(),
+            EventsAdmissionOutcome::Committed {
+                ingest: Ingest::Duplicate { .. },
+                ..
+            }
         ));
         assert!(matches!(
-            adm.admit(&mut store, OperationId::new("op-dup-3").unwrap(), &env, &ctx, 100)
-                .unwrap(),
-            EventsAdmissionOutcome::Committed { ingest: Ingest::Duplicate { .. }, .. }
+            adm.admit(
+                &mut store,
+                OperationId::new("op-dup-3").unwrap(),
+                &env,
+                &ctx,
+                100
+            )
+            .unwrap(),
+            EventsAdmissionOutcome::Committed {
+                ingest: Ingest::Duplicate { .. },
+                ..
+            }
         ));
     }
 
     let adm2 = EventsAdmission::durable(dir.path(), gate(), Arc::new(AlwaysOk));
     assert!(matches!(
-        adm2.admit(&mut store, OperationId::new("op-dup-2").unwrap(), &env, &ctx, 200)
-            .unwrap(),
+        adm2.admit(
+            &mut store,
+            OperationId::new("op-dup-2").unwrap(),
+            &env,
+            &ctx,
+            200
+        )
+        .unwrap(),
         EventsAdmissionOutcome::AlreadyCommitted { .. }
     ));
 }

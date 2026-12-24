@@ -58,7 +58,7 @@ use std::collections::BTreeSet;
 
 use crate::compose::{ComposedDocument, ComposedElement, ComposedNode};
 use crate::gui_table;
-use crate::lower_native::A11yNode;
+use crate::lower_native::{A11yNode, semantic_heading_level};
 use crate::vocabulary;
 use crate::{BuildError, Document, Element, Node};
 
@@ -644,6 +644,7 @@ fn a11y_tree(el: &ComposedElement, source_by_path: &BTreeMap<String, &Element>) 
             .map_or("", |spec| spec.role)
             .to_string(),
         name,
+        heading_level: semantic_heading_level(&el.name, source_by_path.get(&el.path).copied()),
         children,
     }
 }

@@ -185,8 +185,25 @@ def judge_lag(source_head, copy_head, lag, now, slo_hours, evidence):
         return result(STALE, f"{base}; {phrase}", **evidence)
     behind_by = lag.get("behind_by")
     moved = lag.get("moved_past_at")
-    if not isinstance(behind_by, int) or behind_by < 1 or moved is None:
+    if not isinstance(behind_by, int) or behind_by < 1:
         return result(STALE, f"{base}; lag unmeasurable", **evidence)
+    evidence = dict(evidence, behind_by=behind_by)
+    if moved is None:
+        # The lag count is known even when its age is not: fetch_lag
+        # cannot walk a first-parent line longer than MAX_LAG_COMMITS,
+        # and "lag unmeasurable" alone hid exactly that case in run
+        # 49411947466 (#25805) — the code plain mirror was 7,149
+        # commits behind and the report said nothing about the size.
+        # Name the count and why the age is unavailable; the verdict
+        # stays stale, since an unproven lag is never read as fresh.
+        return result(
+            STALE,
+            f"{base}; {behind_by} commit(s) behind, but the lag age is "
+            f"unmeasurable (the compare exceeds the {MAX_LAG_COMMITS}-commit "
+            "first-parent measurement cap or the line does not reach the "
+            "copy head)",
+            **evidence,
+        )
     evidence = dict(evidence, behind_by=behind_by, moved_past_at=iso(moved))
     age = now - moved
     if age > timedelta(hours=slo_hours):

@@ -14,6 +14,11 @@
 # labels live thresholds UNVERIFIED. Live measurements require a
 # reachable paired proxy endpoint (see resume condition on #5756).
 set -euo pipefail
+# A leaked caller environment could retarget every git call below at
+# another repository (`-C` does not override GIT_DIR), so the harness
+# would build and stamp a decoy tree (#24248, the #24071 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 usage() {
   cat <<'USAGE'

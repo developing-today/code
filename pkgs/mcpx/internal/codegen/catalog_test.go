@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/codegen"
 )
@@ -38,6 +39,33 @@ func shownCounts(out string) map[string]int {
 		}
 	}
 	return counts
+}
+
+// Oracle: catalog output remains valid UTF-8, preserves each complete rune
+// before the byte limit, and keeps the existing 120-byte description budget.
+func TestCatalogDescriptionTruncationPreservesUTF8(t *testing.T) {
+	for _, glyph := range []string{"é", "—", "𝄞"} {
+		for offset := 0; offset < len(glyph); offset++ {
+			t.Run(fmt.Sprintf("%U-offset-%d", []rune(glyph)[0], offset), func(t *testing.T) {
+				prefix := strings.Repeat("a", 117-offset)
+				description := prefix + glyph + strings.Repeat("z", 20)
+				fixture := ns("unicode", 1, 0)
+				fixture.Description = description
+				fixture.Tools[0].Description = description
+				out := codegen.Catalog([]codegen.Namespace{fixture}, codegen.CatalogOptions{Budget: 2000})
+				if shownCounts(out)["unicode"] != 1 {
+					t.Fatal("positive control: tool signature was not emitted")
+				}
+				if !utf8.ValidString(out) {
+					t.Fatalf("catalog split a UTF-8 rune: %q", out)
+				}
+				want := " // " + prefix + "..."
+				if strings.Count(out, want) != 2 {
+					t.Fatalf("namespace and tool must retain complete runes, want twice %q in %q", want, out)
+				}
+			})
+		}
+	}
 }
 
 func TestEveryNamespaceIsListedEvenAtAnImpossibleBudget(t *testing.T) {

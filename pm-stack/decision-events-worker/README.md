@@ -50,7 +50,7 @@ Turso. Credentials are resolved **by name** only:
 
 ## GitHub Actions release (#9335 Track B)
 
-Production code deploys run from `.github/workflows/decision-events-worker-deploy.yml` on changes to this Worker on `main`, or by manually dispatching that workflow on `main`. The workflow tests and type-checks the Worker, deploys with `VERSION` set to the full `GITHUB_SHA`, and fails unless `/health` reports that exact SHA. Cloudflare Actions secrets are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+Production code deploys run from `.github/workflows/decision-events-worker-deploy.yml` on changes to this Worker on `main`, or by manually dispatching that workflow on `main`. The workflow tests and type-checks the Worker, deploys with `VERSION` set to the full `GITHUB_SHA`, tags the Worker version with the first 12 SHA characters, records the full SHA in its version message, and fails unless `/health` reports that exact SHA. Cloudflare Actions secrets are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
 Alongside the automatic deploy, a manual versioned release path exists:
 `.github/workflows/decision-events-worker-release.yml` from `main`. It
@@ -60,7 +60,7 @@ version to 100% with `cf workers deployments create`. The `promote`
 workflow input defaults to false, so a run can upload a version without
 changing the active deployment.
 
-The release uses `cf@1.0.0-rc.2` and Wrangler `4.163.0`, the compatible
+The release uses `cf@1.1.0` and Wrangler `4.173.1`, the compatible
 Build Output toolchain pinned in this package. The programmatic
 `cloudflare.config.ts` is the deployment declaration; `wrangler.toml`
 continues to support local Wrangler development and tests. Both retain
@@ -112,6 +112,13 @@ fleet secrets get cloudflare.api-token-day-to-day | \
 fleet secrets get cloudflare.decision-events.webhook-secret | \
   python3 ~/tools/cloudflare/wrangler-secret.py  # or: wrangler secret put WEBHOOK_SECRET
 ```
+
+## Schedule / cron & CI posture
+
+- **Worker crons**: `wrangler.toml` and `cloudflare.config.ts` declare no `[triggers]` / `crons`, and `src/index.ts` exports no `scheduled` handler — `decision-events` is strictly webhook/request-driven.
+- **Upstream sync timer**: `pm-decision-events-sync.timer` (`OnUnitActiveUSec=5min,OnBootUSec=2min` on laptop user systemd) runs `pm-stack/aggregator/scripts/sync-decision-events.ts` to drain the outbox to Turso and this Worker (tracked in `doc/fleet-schedule-registry.md`, Surface 2b).
+- **Nightly CI tests**: `.github/workflows/pm-stack-tests.yml` runs daily at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch`, executing `pm-stack/decision-events-worker/test/*.test.ts` (tracked in `doc/fleet-schedule-registry.md`, Surface 4).
+- **Deploy workflows**: Automatic deploys on `main` run via `.github/workflows/decision-events-worker-deploy.yml` (push to `pm-stack/decision-events-worker/**`, `pm-stack/platform/workers.json`, or the workflow file, plus `workflow_dispatch`); manual versioned releases run via `.github/workflows/decision-events-worker-release.yml` (`workflow_dispatch`).
 
 ## Tests
 

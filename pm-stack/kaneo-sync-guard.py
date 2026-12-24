@@ -51,14 +51,43 @@ PSQL = [
 ]
 
 
+# A wedged Postgres container or a stalled Docker daemon must fail the
+# guard, not hang it: the hourly oneshot and deploy.sh both wait on it
+# (#21326). Every query here is tiny, so this is generous.
+PSQL_TIMEOUT_SECONDS = 30
+
+
+class PsqlTimeout(RuntimeError):
+    """psql did not answer within PSQL_TIMEOUT_SECONDS."""
+
+
 def psql(sql):
-    out = subprocess.run(PSQL + ["-c", sql], capture_output=True, text=True)
+    try:
+        out = subprocess.run(
+            PSQL + ["-c", sql],
+            capture_output=True,
+            text=True,
+            timeout=PSQL_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise PsqlTimeout(
+            f"psql timed out after {PSQL_TIMEOUT_SECONDS}s "
+            f"(is {CONTAINER} or the Docker daemon wedged?)"
+        ) from error
     if out.returncode != 0:
         raise RuntimeError(f"psql failed: {out.stderr.strip()[:300]}")
     return out.stdout.strip()
 
 
 def main():
+    try:
+        return check()
+    except PsqlTimeout as error:
+        print(f"GUARD ERROR: {error}")
+        return 2
+
+
+def check():
     rows = psql("SELECT id || E'\\t' || config FROM integration WHERE type='github'")
     if not rows:
         print("GUARD ERROR: no github integrations found")

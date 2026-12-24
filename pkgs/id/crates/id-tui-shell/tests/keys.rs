@@ -32,6 +32,16 @@ fn chat_focus_edits_the_line_and_enter_sends_it() {
 }
 
 #[test]
+fn chat_backspace_erases_a_whole_grapheme_and_never_sends() {
+    let mut keys = Keys::new(CAPABILITY);
+    typed(&mut keys, "Aé e\u{301}🇺🇸👩\u{200D}💻");
+    for expected in ["Aé e\u{301}🇺🇸", "Aé e\u{301}", "Aé ", "Aé", "A", "", ""] {
+        assert_eq!(keys.handle(Key::Backspace).unwrap(), Action::Redraw);
+        assert_eq!(keys.prompt.text, expected);
+    }
+}
+
+#[test]
 fn an_empty_or_blank_line_sends_nothing() {
     let mut keys = Keys::new(CAPABILITY);
     assert_eq!(keys.handle(Key::Enter).unwrap(), Action::Redraw);
@@ -40,11 +50,40 @@ fn an_empty_or_blank_line_sends_nothing() {
 }
 
 #[test]
-fn a_chat_paste_joins_the_line_without_control_characters() {
+fn chat_paste_flattens_unicode_line_boundaries() {
     let mut keys = Keys::new(CAPABILITY);
-    keys.handle(Key::Paste("one\ntwo\u{1b}".to_owned()))
-        .unwrap();
-    assert_eq!(keys.prompt.text, "onetwo");
+    let raw = "one\u{0085}two\u{2028}\u{2029}three\u{000b}four\u{000c}five\u{0000}";
+    assert_eq!(
+        keys.handle(Key::Paste(raw.to_owned())).unwrap(),
+        Action::Redraw
+    );
+    assert_eq!(keys.prompt.text, "one two three four five");
+    assert_eq!(
+        keys.handle(Key::Enter).unwrap(),
+        Action::Send(frames::chat("one two three four five", None).unwrap())
+    );
+    keys.handle(Key::BackTab).unwrap();
+    assert_eq!(keys.prompt.focus, Focus::Document);
+    let document = raw.trim_end_matches('\0');
+    assert_eq!(
+        keys.handle(Key::Paste(document.to_owned())).unwrap(),
+        Action::Send(frames::paste(document, None).unwrap())
+    );
+}
+
+#[test]
+fn a_chat_paste_preserves_words_without_controls() {
+    let mut keys = Keys::new(CAPABILITY);
+    assert_eq!(
+        keys.handle(Key::Paste("\ncan\r\nwe\tmeet\n\nmañana\u{1b}".into()))
+            .unwrap(),
+        Action::Redraw
+    );
+    assert_eq!(keys.prompt.text, "can we meet mañana");
+    assert_eq!(
+        keys.handle(Key::Enter).unwrap(),
+        Action::Send(frames::chat("can we meet mañana", None).unwrap())
+    );
 }
 
 #[test]

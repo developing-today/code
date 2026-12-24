@@ -212,12 +212,7 @@ impl SocialFeedState {
         let mut petnames = Petnames::new();
         for (viewer, targets) in &snap.twitter.petname_entries {
             for (target_did, name) in targets {
-                let _ = petnames.set(
-                    viewer,
-                    target_did,
-                    name,
-                    std::iter::empty::<(&str, &str)>(),
-                );
+                let _ = petnames.set(viewer, target_did, name, std::iter::empty::<(&str, &str)>());
             }
         }
         let twitter = TwitterState {
@@ -976,9 +971,7 @@ async fn api_instagram_feed(
         .feed_posts
         .iter()
         .filter(|p| {
-            nest_filter.is_none_or(|nest| {
-                p.get("album_nest").and_then(Value::as_str) == Some(nest)
-            })
+            nest_filter.is_none_or(|nest| p.get("album_nest").and_then(Value::as_str) == Some(nest))
         })
         .cloned()
         .collect();
@@ -1003,11 +996,7 @@ async fn api_instagram_feed_post(
     let post = {
         let sf = &state.default_home.routes_state().social_feed;
         let mut ig = sf.instagram.write().unwrap_or_else(PoisonError::into_inner);
-        let id = if let Some(explicit) = req
-            .id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        let id = if let Some(explicit) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty())
         {
             explicit.to_owned()
         } else {
@@ -1069,17 +1058,13 @@ async fn api_instagram_feed_reply(
                 json!({ "ok": false, "error": "post_not_found" }),
             );
         };
-        let reply_id = if let Some(explicit) = req
-            .id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            explicit.to_owned()
-        } else {
-            ig.seq += 1;
-            format!("ig-reply-{}", ig.seq)
-        };
+        let reply_id =
+            if let Some(explicit) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                explicit.to_owned()
+            } else {
+                ig.seq += 1;
+                format!("ig-reply-{}", ig.seq)
+            };
         let reply = json!({
             "id": reply_id,
             "verb": "reply",

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "content_type": "application/vnd.id.calendar-date+json",
+  "action": "meeting.create-draft",
+  "selection": {
+    "date": "2026-03-08"
+  },
+  "expires_at": "2030-03-08T18:00:00Z"
+}

@@ -1,0 +1,170 @@
+// A guest's game name is local. A signed-in player can explicitly publish
+// a profile. Never copy an old local alias into the public record on sign-in.
+import {colorCSS,colorPolicy,defaultAlias,drawAvatar,personID,pickedColor,policyKey,shortID,trueColor,validHue,validName} from "./identity.mjs";
+export {validName};
+const hues=[160,32,204,335,266,48];
+const storageKey="id-player/v1/";
+function read(key) {
+  try { return JSON.parse(localStorage.getItem(storageKey+key)); } catch { return null; }
+}
+function write(key,value) {
+  try { localStorage.setItem(storageKey+key,JSON.stringify(value));return true; }
+  catch { return false; }
+}
+export function identity(host,id) {
+  const el=(tag,text)=>{
+    const node=document.createElement(tag);
+    if(text) node.textContent=text;
+    return node;
+  };
+  const card=el("details"),title=el("summary"), badge=el("span"),form=el("form");
+  card.className="player-card";
+  const alias=el("input"),tone=el("select"),save=el("button","Apply");
+  alias.maxLength=20; alias.required=true; alias.setAttribute("aria-label","Player name");
+  tone.setAttribute("aria-label","Badge colour");
+  tone.add(new Option("True color",""));
+  for(const [i,color] of ["Mint","Apricot","Sky","Rose","Iris","Honey"].entries()) tone.add(new Option(color,hues[i]));
+  form.append(alias,tone,save);
+  const who=el("p"),notice=el("p"),latest=el("p");
+  notice.setAttribute("role","status");
+  title.append(badge);
+  card.append(title,who,form,notice,latest);
+  host.append(card);
+  let profileKey="guest",avatar,entry,previous,people,active=true,epoch=0;
+  const hosted=document.body.hasAttribute("data-launchpad");
+  if(hosted){
+    const back=el("a","← Launchpad");
+    back.className="player-launchpad";
+    back.href="/try/store/";
+    back.target="_blank";back.rel="noopener noreferrer";
+    host.append(back);
+  }
+  const remote=()=>hosted && document.body.hasAttribute("data-people");
+  function paint(){
+    const policy=colorPolicy(),account=profileKey!=="guest";
+    const color=account ? pickedColor(profileKey,entry.hue,policy.strict) : entry.hue??entry.code%360;
+    if(account && remote()){
+      const icon=el("i");
+      icon.className="id-swatch";
+      drawAvatar(icon,profileKey,avatar,color,policy.palette);
+      badge.style.color="inherit";
+      badge.replaceChildren(icon," "+entry.name+" · #"+profileKey.slice(-8));
+    }else{
+      badge.style.color=colorCSS(color,policy.palette);
+      badge.textContent="✦ "+entry.name+(account?" · #"+profileKey.slice(-8):" · Local");
+    }
+  }
+  function show(){
+    alias.value=entry.name;
+    while(tone.options.length>7)tone.remove(7);
+    if(validHue(entry.hue)&&!hues.includes(entry.hue))tone.add(new Option("Hue "+entry.hue+"°",entry.hue));
+    tone.value=entry.hue===null?"":String(entry.hue);
+    paint();
+    card.dataset.account=profileKey==="guest"?"guest":"launchpad";
+  }
+  function use(account,row){
+    profileKey=account??"guest";
+    avatar=row?.avatar;
+    const candidate=read(profileKey);
+    const code=account ? trueColor(account)
+      : Number.isInteger(candidate?.code)?candidate.code:Math.floor(Math.random()*0x1000000);
+    entry={name:defaultAlias(code),hue:null,code};
+    if(row){
+      entry.name=row.alias||entry.name;
+      entry.hue=row.hue;
+    }else if(candidate&&validName(candidate.name)){
+      entry.name=candidate.name;
+      entry.hue=validHue(candidate.hue)?candidate.hue:hues[candidate.tone]??null;
+    }
+    if(!account||row)write(profileKey,entry);
+    show();
+    who.textContent=account?"Launchpad ID · "+shortID(account):"Guest on this device";
+    previous=read(profileKey+"/"+id);
+    latest.textContent=typeof previous?.summary==="string"?"Last result here · "+previous.summary:"";
+    save.textContent=account&&remote()?"Save public profile":"Apply";
+    notice.textContent=account&&remote()?"Your public name and color follow this ID.":"Local name and color. Invited players can see your name.";
+    if(hosted){
+      const link=el("a",account?"Profile and colors":"Sign in with Launchpad");
+      link.href=account?"/try/community/?id="+account:"/try/store/?signin=1";
+      link.target="_blank";link.rel="noopener";
+      if(account&&remote())link.onclick=async e=>{
+        e.preventDefault();
+        const {inspectPerson}=await import("../../community/people.mjs");
+        inspectPerson(account,account);
+      };
+      who.append(" · ",link);
+    }
+  }
+  use(null);
+  async function refresh(){
+    const attempt=++epoch;
+    let account=null;
+    try {
+      const res=await fetch("/try/player/profile",{cache:"no-store"});
+      if(!res.ok)throw Error();
+      const data=await res.json();
+      if(attempt!==epoch)return;
+      account=personID(data.id)?data.id:null;
+      if(account && remote()){
+        people ??= await import("../../community/people.mjs");
+        const info=await people.lookupPerson(account);
+        if(attempt!==epoch)return;
+        if(info.viewer!==account){account=null;throw Error();}
+        use(account,info.people[0]);
+      }else use(account);
+    }catch{
+      if(attempt===epoch){
+        use(account);
+        notice.textContent="Profile check unavailable. You can still play locally.";
+      }
+    }finally{if(attempt===epoch)active=true;}
+  }
+  if(hosted){
+    active=false;refresh();
+    window.addEventListener("pageshow",e=>{if(e.persisted)refresh();});
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    const name=alias.value.normalize("NFC").trim(),owner=profileKey;
+    if(!validName(name)){notice.textContent="Use up to 20 letters, numbers, spaces or . _ -";return;}
+    const hue=tone.value===""?null:Number(tone.value);
+    if(owner!=="guest"&&remote()){
+      save.disabled=true;
+      notice.textContent="Saving public profile…";
+      try {
+        // Start the keepalive POST during the submit event. A dynamic import
+        // here can finish after the browser begins loading the next game.
+        if(!people)throw Error("Profile service unavailable.");
+        await people.savePlayer(owner,name,hue);
+        if(owner===profileKey)notice.textContent="Public profile saved.";
+      }catch{notice.textContent="Couldn’t save the profile. Check your sign-in and retry.";}
+      finally{save.disabled=false;}
+      return;
+    }
+    entry={...entry,name,hue};
+    notice.textContent=write(profileKey,entry)?"Saved for every game in this browser.":"Available until you leave this page.";
+    show();
+  };
+  window.addEventListener("id-profile-updated",e=>{
+    if(e.detail.id===profileKey){epoch++;use(profileKey,e.detail);active=true;}
+  });
+  window.addEventListener("id-color-policy",paint);
+  window.addEventListener("storage",e=>{
+    if(e.key===policyKey)paint();
+    if(e.key===storageKey+profileKey && profileKey==="guest" && e.newValue) {
+      const value=read(profileKey);
+      if(value&&validName(value.name)){entry=value;show();}
+    }
+  });
+  return {name:()=>entry.name,
+    finished(result){
+      if(!active || !result || result.app_id!==id || !result.outcome ||
+        /^(in_progress|playing|active|running|ready|crossing|digging|working|gen_\d+|pending|ongoing)$/.test(result.outcome))return;
+      if(typeof result.summary!=="string" || previous?.summary===result.summary)return;
+      previous={summary:result.summary.slice(0,180)};
+      write(profileKey+"/"+id,previous);
+      latest.textContent="Last result here · "+previous.summary;
+    }
+  };
+}

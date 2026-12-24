@@ -7,18 +7,15 @@ use std::sync::Arc;
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, OperationLedger,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
     ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id::chain::{ChainExt, Event, sign};
-use id::event_store::{EventStore, Ingest};
-use id::events_admission::{
-    BatchAdmissionItem, EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome,
-};
+use id::event_store::EventStore;
+use id::events_admission::{EVENTS_DOMAIN, EventsAdmission, EventsAdmissionOutcome};
 use id::waiting::WaitingLimits;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
@@ -55,7 +52,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -105,12 +108,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use id::admission::{HookId, OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct CondOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for CondOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -137,18 +142,51 @@ fn events_admission_three_hook_partial_outbox_retries_only_middle_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), f1, c1.clone())));
-    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), f2.clone(), c2.clone())));
-    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o3").unwrap(), f3, c3.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(
+        HookId::new("o1").unwrap(),
+        f1,
+        c1.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(CondOut(
+        HookId::new("o2").unwrap(),
+        f2.clone(),
+        c2.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(CondOut(
+        HookId::new("o3").unwrap(),
+        f3,
+        c3.clone(),
+    )));
     let admission = EventsAdmission::new(pipeline);
 
     let ev = signed_event(11, 0, None);
     let env = carrier_domain(EVENTS_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
-    let _ = admission.admit(&mut store, op("ev-p3-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
-    assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 0, 1));
+    let outcome = admission
+        .admit(&mut store, op("ev-p3-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap();
+    let EventsAdmissionOutcome::Committed { pending_outbox, .. } = outcome else {
+        panic!("a newly admitted event must be committed");
+    };
+    assert_eq!(pending_outbox, [HookId::new("o2").unwrap()]);
+    assert!(store.event_by_id(&ev.id).unwrap().is_some());
+    assert_eq!(
+        (
+            c1.load(Ordering::SeqCst),
+            c2.load(Ordering::SeqCst),
+            c3.load(Ordering::SeqCst)
+        ),
+        (1, 0, 1)
+    );
 
     f2.store(false, Ordering::SeqCst);
     let remaining = admission.pipeline().retry_outbox().unwrap();
     assert!(remaining.is_empty());
-    assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 1, 1));
+    assert_eq!(
+        (
+            c1.load(Ordering::SeqCst),
+            c2.load(Ordering::SeqCst),
+            c3.load(Ordering::SeqCst)
+        ),
+        (1, 1, 1)
+    );
 }

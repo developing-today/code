@@ -492,7 +492,9 @@ pub struct OcspSignRequest {
 /// The subject public key bytes (the BIT STRING payload) of a
 /// certificate — what CertID's issuerKeyHash and the responderID
 /// byKey hash are taken over (RFC 6960 §3.2: the public key,
-/// excluding tag, length and algorithm).
+/// excluding tag, length and algorithm). `x509_parser`'s BIT STRING
+/// `data` is the value after the unused-bits octet, so this is the
+/// key itself and never the DER of the whole SubjectPublicKeyInfo.
 pub fn public_key_bytes(cert_der: &[u8]) -> Result<Vec<u8>> {
     let (_, cert) = x509_parser::prelude::parse_x509_certificate(cert_der)
         .map_err(|e| CertError::manifest(format!("certificate parse failed: {e}")))?;
@@ -535,8 +537,13 @@ fn signature_algorithm_for(algo: AlgorithmId) -> (&'static [u64], bool) {
     match algo {
         AlgorithmId::Ed25519 => (&[1, 3, 101, 112], false),
         AlgorithmId::P256 => (&[1, 2, 840, 10045, 4, 3, 2], false),
-        AlgorithmId::Rsa2048 | AlgorithmId::Rsa4096 => (&[1, 2, 840, 113549, 1, 1, 11], true),
+        AlgorithmId::P384 => (&[1, 2, 840, 10045, 4, 3, 3], false),
+        AlgorithmId::Rsa2048 | AlgorithmId::Rsa4096 | AlgorithmId::Rsa8192 => {
+            (&[1, 2, 840, 113549, 1, 1, 11], true)
+        }
         AlgorithmId::MlDsa44 => (&[2, 16, 840, 1, 101, 3, 4, 3, 17], false),
+        AlgorithmId::MlDsa65 => (&[2, 16, 840, 1, 101, 3, 4, 3, 18], false),
+        AlgorithmId::MlDsa87 => (&[2, 16, 840, 1, 101, 3, 4, 3, 19], false),
     }
 }
 
@@ -1049,7 +1056,12 @@ pub fn verify_response(
     match single.next_update {
         Some(next) => {
             detail.push_str(&format!(", nextUpdate {next}"));
-            if at > next {
+            if next < single.this_update {
+                // RFC 6960 §4.2.2.1: nextUpdate is when newer status
+                // will be available, so it cannot precede thisUpdate.
+                fresh = false;
+                detail.push_str(" — precedes thisUpdate (malformed window)");
+            } else if at > next {
                 fresh = false;
                 detail.push_str(" — EXPIRED at the verification time");
             }
@@ -1102,6 +1114,8 @@ pub fn synthetic_e2e(dir: &std::path::Path) -> Result<Vec<Check>> {
     let root_dir = dir.join("roots");
     crate::engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "OCSP Synthetic Org".into(),
             country: "US".into(),
             algorithms: vec![AlgorithmId::Ed25519, AlgorithmId::P256],

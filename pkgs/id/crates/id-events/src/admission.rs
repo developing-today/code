@@ -110,12 +110,14 @@
 //! [`SignedEnvelope`]: id_core::signed_envelope::Envelope
 //! [`chain::decode`]: id_store::chain::decode
 
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
 };
+use id_core::id_shape::ContentId;
 use id_core::signed_envelope::{Envelope, EnvelopeError};
 use id_store::admission::{
     AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
@@ -138,6 +140,12 @@ pub const EVENTS_DOMAIN: &str = "id/events";
 /// that ingests the admitted event into the store.
 pub struct EventsAdmission {
     pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for EventsAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EventsAdmission").finish_non_exhaustive()
+    }
 }
 
 impl EventsAdmission {
@@ -247,6 +255,28 @@ impl EventsAdmission {
                 None => store.ingest(payload, now_ms),
             };
             result.map_err(|err| format!("event store ingest failed: {err}"))
+        })
+    }
+
+    /// Admits a talk-post event with its commitment-keyed body material. The
+    /// event and sidecar are committed by one EventStore transaction after
+    /// the same carrier, pipeline and reauthorization gates as
+    /// [`Self::admit_with_body`].
+    pub fn admit_with_talk_body_material(
+        &self,
+        store: &mut EventStore,
+        operation_id: OperationId,
+        envelope: &Envelope,
+        body: &[u8],
+        commitment: &ContentId,
+        material: &[u8],
+        context: &AdmissionContext,
+        now_ms: u64,
+    ) -> Result<EventsAdmissionOutcome, LifecycleRejection> {
+        self.admit_with_commit(operation_id, envelope, context, |payload| {
+            store
+                .ingest_with_talk_body_material(payload, body, commitment, material, now_ms)
+                .map_err(|err| format!("event store ingest failed: {err}"))
         })
     }
 
@@ -420,6 +450,21 @@ impl<'a> BatchAdmissionItem<'a> {
             context,
         }
     }
+
+    /// Whether this batch item carries an explicit body payload.
+    #[must_use]
+    pub const fn has_body(&self) -> bool {
+        self.body.is_some()
+    }
+
+    /// Length in bytes of the optional body payload (`0` when absent).
+    #[must_use]
+    pub const fn body_len(&self) -> usize {
+        match self.body {
+            Some(body) => body.len(),
+            None => 0,
+        }
+    }
 }
 
 /// The outcome of one pipeline-backed event admission.
@@ -450,6 +495,70 @@ pub enum EventsAdmissionOutcome {
         /// The original admission's receipt.
         receipt: AdmissionReceipt,
     },
+}
+
+impl EventsAdmissionOutcome {
+    /// Stable outcome label for structured logs and telemetry.
+    #[must_use]
+    pub const fn kind_label(&self) -> &'static str {
+        match self {
+            Self::Committed { .. } => "committed",
+            Self::AlreadyCommitted { .. } => "already_committed",
+        }
+    }
+
+    /// Whether this admission committed in the current run.
+    #[must_use]
+    pub const fn is_committed(&self) -> bool {
+        matches!(self, Self::Committed { .. })
+    }
+
+    /// Whether this admission resolved as an idempotent replay of an earlier commit.
+    #[must_use]
+    pub const fn is_already_committed(&self) -> bool {
+        matches!(self, Self::AlreadyCommitted { .. })
+    }
+
+    /// The admission gate receipt associated with this outcome.
+    #[must_use]
+    pub const fn receipt(&self) -> &AdmissionReceipt {
+        match self {
+            Self::Committed { receipt, .. } | Self::AlreadyCommitted { receipt } => receipt,
+        }
+    }
+
+    /// The store's ingest decision when this run committed the event.
+    #[must_use]
+    pub const fn ingest(&self) -> Option<&Ingest> {
+        match self {
+            Self::Committed { ingest, .. } => Some(ingest),
+            Self::AlreadyCommitted { .. } => None,
+        }
+    }
+
+    /// The policy epoch evaluated at commit time, when this run committed.
+    #[must_use]
+    pub const fn policy_epoch(&self) -> Option<u64> {
+        match self {
+            Self::Committed { policy_epoch, .. } => Some(*policy_epoch),
+            Self::AlreadyCommitted { .. } => None,
+        }
+    }
+
+    /// Number of outbox hooks left pending for retry (`0` for replays).
+    #[must_use]
+    pub fn pending_outbox_count(&self) -> usize {
+        match self {
+            Self::Committed { pending_outbox, .. } => pending_outbox.len(),
+            Self::AlreadyCommitted { .. } => 0,
+        }
+    }
+
+    /// Whether any outbox hooks remain pending for retry.
+    #[must_use]
+    pub fn has_pending_outbox(&self) -> bool {
+        self.pending_outbox_count() > 0
+    }
 }
 
 /// The carrier check, part of the fixed gate: the envelope must be
@@ -586,11 +695,15 @@ mod tests {
         let plain = BatchAdmissionItem::new(op_plain.clone(), &envelope, &ctx);
         assert_eq!(plain.operation_id, op_plain);
         assert!(plain.body.is_none());
+        assert!(!plain.has_body());
+        assert_eq!(plain.body_len(), 0);
 
         let op_body = OperationId::new("op-body").unwrap();
         let body = b"payload-body";
         let with_body = BatchAdmissionItem::with_body(op_body.clone(), &envelope, body, &ctx);
         assert_eq!(with_body.operation_id, op_body);
         assert_eq!(with_body.body, Some(body.as_slice()));
+        assert!(with_body.has_body());
+        assert_eq!(with_body.body_len(), body.len());
     }
 }

@@ -1,7 +1,13 @@
 //! Advancing policy-epoch tracking oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -126,8 +132,14 @@ use std::sync::atomic::AtomicU64;
 
 struct DynamicEpochReauth(Arc<AtomicU64>);
 impl Reauthorizer for DynamicEpochReauth {
-    fn policy_epoch(&self) -> u64 { self.0.load(Ordering::SeqCst) }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> {
+    fn policy_epoch(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
         Ok(())
     }
 }
@@ -160,7 +172,12 @@ fn hosted_import_advancing_policy_epoch_recorded_per_commit() {
                 |_e, ver| Ok(ver.object_count()),
             )
             .unwrap();
-        let HostedImportAdmissionOutcome::Committed { policy_epoch, result, .. } = outcome else {
+        let HostedImportAdmissionOutcome::Committed {
+            policy_epoch,
+            result,
+            ..
+        } = outcome
+        else {
             panic!("expected Committed for epoch {expected_epoch}");
         };
         assert_eq!(policy_epoch, expected_epoch);

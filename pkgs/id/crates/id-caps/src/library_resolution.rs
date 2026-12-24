@@ -58,12 +58,6 @@ pub struct ImportRequest {
     pub manifest_hash: String,
     /// How the library was named.
     pub source: ImportSource,
-    /// For URL imports: whether the fetched bytes have been verified
-    /// against the pinned hash. Until they are, the library's declared
-    /// requirements participate as *declared-not-checked* (§4) and the
-    /// record says so. Registry and upload imports are records already
-    /// and ignore this flag.
-    pub url_bytes_verified: bool,
 }
 
 /// The surface a resolution was checked against (§3): the platform
@@ -80,6 +74,7 @@ pub struct CheckedSurface {
 /// One registry record as the resolver needs it: the manifest, plus
 /// the manifest hashes of the library's dependencies as the registry
 /// recorded them at upload/registration time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistryEntry<'a> {
     /// The library's parsed, validated manifest.
     pub manifest: &'a LibraryManifest,
@@ -140,6 +135,23 @@ pub enum ResolutionOutcome {
     Refused(ResolutionRefusal),
 }
 
+impl ResolutionOutcome {
+    /// Whether the closure resolved cleanly.
+    #[must_use]
+    pub const fn is_resolved(&self) -> bool {
+        matches!(self, Self::Resolved)
+    }
+
+    /// The structured refusal when resolution was refused, or `None` when resolved.
+    #[must_use]
+    pub const fn refusal(&self) -> Option<&ResolutionRefusal> {
+        match self {
+            Self::Resolved => None,
+            Self::Refused(refusal) => Some(refusal),
+        }
+    }
+}
+
 /// One manifest of the resolved closure.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosureEntry {
@@ -186,6 +198,49 @@ pub struct ResolutionRecord {
     pub outcome: ResolutionOutcome,
 }
 
+impl ResolutionRecord {
+    /// Whether the dependency closure resolved cleanly.
+    #[must_use]
+    pub const fn is_resolved(&self) -> bool {
+        self.outcome.is_resolved()
+    }
+
+    /// The structured refusal when resolution was refused.
+    #[must_use]
+    pub const fn refusal(&self) -> Option<&ResolutionRefusal> {
+        self.outcome.refusal()
+    }
+
+    /// Number of manifests recorded in the visited closure.
+    #[must_use]
+    pub const fn closure_len(&self) -> usize {
+        self.closure.len()
+    }
+
+    /// Whether the import resolved cleanly with zero transitive platform requirements.
+    #[must_use]
+    pub const fn is_pure(&self) -> bool {
+        self.is_resolved() && self.transitive_requirements.is_empty()
+    }
+
+    /// Whether the resolved transitive requirements include `name`.
+    #[must_use]
+    pub fn requires(&self, name: &str) -> bool {
+        self.transitive_requirements
+            .iter()
+            .any(|req| req.name == name)
+    }
+
+    /// The pinned catalog version for `name` if required and pinned.
+    #[must_use]
+    pub fn pinned_version(&self, name: &str) -> Option<u32> {
+        self.transitive_requirements
+            .iter()
+            .find(|req| req.name == name)
+            .and_then(|req| req.version_pin)
+    }
+}
+
 /// Resolve one import against a registry view and produce its
 /// resolution record. Never fails: refusals are outcomes on the
 /// record, so every import attempt leaves the same auditable shape.
@@ -194,6 +249,64 @@ pub fn resolve_import(
     registry: &dyn ManifestRegistry,
     request: &ImportRequest,
     checked_surface: Option<CheckedSurface>,
+) -> ResolutionRecord {
+    resolve_import_inner(
+        registry,
+        request,
+        checked_surface,
+        matches!(request.source, ImportSource::Url { .. }),
+    )
+}
+
+/// A supplied artifact could not establish the pinned URL library identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UrlPinError {
+    NotUrlImport,
+    InvalidPin,
+    DigestMismatch,
+}
+
+/// Resolve the requirements of already acquired bytes only if they match the
+/// exact pinned BLAKE3 digest. This does not fetch, store, execute or certify
+/// the artifact; the caller must use the same verified bytes at the next gate.
+///
+/// # Errors
+/// Returns a typed error for a non-URL import, malformed BLAKE3 pin, or mismatch.
+pub fn resolve_import_with_url_bytes(
+    registry: &dyn ManifestRegistry,
+    request: &ImportRequest,
+    checked_surface: Option<CheckedSurface>,
+    bytes: &[u8],
+) -> Result<ResolutionRecord, UrlPinError> {
+    if !matches!(request.source, ImportSource::Url { .. }) {
+        return Err(UrlPinError::NotUrlImport);
+    }
+    let pin = request
+        .manifest_hash
+        .strip_prefix("blake3:")
+        .filter(|hash| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .ok_or(UrlPinError::InvalidPin)?;
+    if blake3::hash(bytes).to_hex().as_str() != pin {
+        return Err(UrlPinError::DigestMismatch);
+    }
+    Ok(resolve_import_inner(
+        registry,
+        request,
+        checked_surface,
+        false,
+    ))
+}
+
+fn resolve_import_inner(
+    registry: &dyn ManifestRegistry,
+    request: &ImportRequest,
+    checked_surface: Option<CheckedSurface>,
+    declared_only: bool,
 ) -> ResolutionRecord {
     let mut walk = Walk {
         registry,
@@ -211,7 +324,7 @@ pub fn resolve_import(
                     library_version: request.library_version.clone(),
                     manifest_hash: request.manifest_hash.clone(),
                     source: request.source.clone(),
-                    declared_only: declared_only(request),
+                    declared_only,
                     closure: walk.closure,
                     transitive_requirements: requirements,
                     checked_surface,
@@ -228,18 +341,12 @@ pub fn resolve_import(
         library_version: request.library_version.clone(),
         manifest_hash: request.manifest_hash.clone(),
         source: request.source.clone(),
-        declared_only: declared_only(request),
+        declared_only,
         closure: walk.closure,
         transitive_requirements: Vec::new(),
         checked_surface,
         outcome,
     }
-}
-
-/// Whether the request's requirements participate as
-/// declared-not-checked: only an unverified URL import (§4).
-fn declared_only(request: &ImportRequest) -> bool {
-    matches!(request.source, ImportSource::Url { .. }) && !request.url_bytes_verified
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -402,7 +509,6 @@ mod tests {
             library_version: "1.0.0".to_string(),
             manifest_hash: hash.to_string(),
             source: ImportSource::Registry,
-            url_bytes_verified: false,
         }
     }
 
@@ -554,17 +660,34 @@ mod tests {
     /// declared-not-checked and the record displays that state.
     #[test]
     fn unverified_url_import_records_declared_only() {
+        let bytes = b"exported library bytes";
+        let hash = format!("blake3:{}", blake3::hash(bytes).to_hex());
         let mut registry = TestRegistry::default();
-        registry.add(manifest("root", "h-root", &[("RocCap", None)]), &[]);
-        let mut url_request = request("h-root");
+        registry.add(manifest("root", &hash, &[("RocCap", None)]), &[]);
+        let mut url_request = request(&hash);
         url_request.source = ImportSource::Url {
             url: "https://example.invalid/root.kdl".to_string(),
         };
+
         let unverified = resolve_import(&registry, &url_request, None);
         assert!(unverified.declared_only);
-        url_request.url_bytes_verified = true;
-        let verified = resolve_import(&registry, &url_request, None);
+        let verified = resolve_import_with_url_bytes(&registry, &url_request, None, bytes).unwrap();
         assert!(!verified.declared_only);
+        assert_eq!(verified.outcome, ResolutionOutcome::Resolved);
+        assert_eq!(verified.manifest_hash, hash);
+        assert_eq!(
+            resolve_import_with_url_bytes(&registry, &url_request, None, b"different bytes"),
+            Err(UrlPinError::DigestMismatch)
+        );
+        assert_eq!(
+            resolve_import_with_url_bytes(&registry, &request(&hash), None, bytes),
+            Err(UrlPinError::NotUrlImport)
+        );
+        url_request.manifest_hash = "blake3:ab".into();
+        assert_eq!(
+            resolve_import_with_url_bytes(&registry, &url_request, None, bytes),
+            Err(UrlPinError::InvalidPin)
+        );
     }
 
     /// Oracle (§3/§4): the record carries the platform surface
@@ -582,5 +705,40 @@ mod tests {
         assert_eq!(record.checked_surface, Some(surface));
         assert_eq!(record.importing_world, "world:test");
         assert_eq!(record.manifest_hash, "h-root");
+    }
+
+    #[test]
+    fn resolution_record_and_outcome_query_helpers_cover_resolved_pure_and_refused() {
+        let mut registry = TestRegistry::default();
+        registry.add(manifest("pure-root", "h-pure", &[]), &[]);
+        registry.add(
+            manifest("app", "h-app", &[("time.now", Some(2)), ("chat.say", None)]),
+            &["h-pure"],
+        );
+
+        let pure = resolve_import(&registry, &request("h-pure"), None);
+        assert!(pure.is_resolved());
+        assert!(pure.refusal().is_none());
+        assert!(pure.is_pure());
+        assert_eq!(pure.closure_len(), 1);
+        assert!(!pure.requires("time.now"));
+        assert_eq!(pure.pinned_version("time.now"), None);
+
+        let app = resolve_import(&registry, &request("h-app"), None);
+        assert!(app.is_resolved());
+        assert!(!app.is_pure());
+        assert_eq!(app.closure_len(), 2);
+        assert!(app.requires("time.now"));
+        assert!(app.requires("chat.say"));
+        assert_eq!(app.pinned_version("time.now"), Some(2));
+        assert_eq!(app.pinned_version("chat.say"), None);
+
+        let missing = resolve_import(&registry, &request("h-unknown"), None);
+        assert!(!missing.is_resolved());
+        assert!(!missing.is_pure());
+        assert!(matches!(
+            missing.refusal(),
+            Some(ResolutionRefusal::UnknownManifest { hash }) if hash == "h-unknown"
+        ));
     }
 }

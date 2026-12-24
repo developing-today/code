@@ -41,8 +41,11 @@ import { Node } from "prosemirror-model";
 import { Step } from "prosemirror-transform";
 import { markCursorFresh, onInitReceived, removeCursor, setConnectionState, updateCursor } from "./cursors";
 import { type ContentMode, type EditorInstance, getSchema, getSendableSteps, initEditor } from "./editor";
+import { recordRecentlyOpened } from "./home";
 import { closeImageBrowser } from "./image-browser";
 import { MAX_STEPS_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, stepWireSize } from "./collab-step-budget";
+
+export { planStepBatch, type StepBatchPlan } from "./collab-step-budget";
 
 export { MAX_STEPS_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, stepWireSize } from "./collab-step-budget";
 
@@ -106,12 +109,84 @@ export function stepBatch<T>(steps: readonly T[], sizeOf: (step: T) => number = 
   return batch;
 }
 
+/**
+ * Explicit conflict state for unmergeable divergence (#26263).
+ *
+ * Before this, a divergent reconnect silently overwrote the local
+ * document: the Init handler destroyed the editor and re-initialized
+ * it from server state, discarding every unconfirmed local step with
+ * no trace. Now divergence freezes the local copy as a named conflict
+ * draft, keeps both versions, and live sync stays frozen until the
+ * user picks a resolution — only then may sync resume.
+ */
+export type CollabConflictResolution = "mine" | "theirs" | "manual";
+
+export interface CollabConflictState {
+  status: "conflict";
+  docId: string;
+  /** Name the frozen local copy is kept under. */
+  draftName: string;
+  localDoc: unknown;
+  remoteDoc: unknown;
+  localVersion: number;
+  remoteVersion: number;
+}
+
+/** Deterministic conflict-draft name: `<file> (conflict v<remoteVersion>)`. */
+export function conflictDraftName(name: string | undefined, docId: string, remoteVersion: number): string {
+  return `${name ?? docId} (conflict v${remoteVersion})`;
+}
+
+export function createCollabConflict(args: {
+  docId: string;
+  name?: string;
+  localDoc: unknown;
+  remoteDoc: unknown;
+  localVersion: number;
+  remoteVersion: number;
+}): CollabConflictState {
+  return {
+    status: "conflict",
+    docId: args.docId,
+    draftName: conflictDraftName(args.name, args.docId, args.remoteVersion),
+    localDoc: args.localDoc,
+    remoteDoc: args.remoteDoc,
+    localVersion: args.localVersion,
+    remoteVersion: args.remoteVersion,
+  };
+}
+
+/**
+ * Resolve a conflict. Returns the document that becomes the synced
+ * state and `resumeSync: true` — sync may only resume after this.
+ * "manual" requires the merged document the user produced.
+ */
+export function resolveCollabConflict(
+  conflict: CollabConflictState,
+  choice: CollabConflictResolution,
+  manualDoc?: unknown,
+): { status: "resolved"; doc: unknown; version: number; resumeSync: true } {
+  switch (choice) {
+    case "mine":
+      return { status: "resolved", doc: conflict.localDoc, version: conflict.remoteVersion, resumeSync: true };
+    case "theirs":
+      return { status: "resolved", doc: conflict.remoteDoc, version: conflict.remoteVersion, resumeSync: true };
+    case "manual":
+      if (manualDoc === undefined) throw new Error("manual conflict resolution requires the merged document");
+      return { status: "resolved", doc: manualDoc, version: conflict.remoteVersion, resumeSync: true };
+  }
+}
+
 export interface CollabConnection {
   ws: WebSocket;
   docId: string;
   disconnect: () => void;
   editor: EditorInstance | null;
   mode: ContentMode | null;
+  /** Non-null while a divergence is frozen awaiting resolution (#26263). */
+  conflict: CollabConflictState | null;
+  /** Resolve the frozen conflict; returns the synced document, or null when no conflict is open. */
+  resolveConflict: (choice: CollabConflictResolution, manualDoc?: unknown) => unknown;
 }
 
 export type StatusCallback = (status: "connecting" | "connected" | "disconnected" | "error") => void;
@@ -153,6 +228,7 @@ export function initCollab(
   onStatus?: StatusCallback,
   onEditorReady?: (editor: EditorInstance) => void,
   onNewVersion?: (hash: string, name: string) => void,
+  onConflict?: (conflict: CollabConflictState) => void,
 ): CollabConnection {
   // Build query parameters for the WebSocket URL (no token — sent as first message)
   const params = new URLSearchParams();
@@ -209,6 +285,15 @@ export function initCollab(
   // nothing. Cleared on Update, on Init (fresh session), and on the
   // resync error path.
   let stepsInFlight = false;
+
+  // Explicit conflict state (#26263): non-null while a divergent
+  // reconnect is frozen awaiting a pick-mine / pick-theirs /
+  // merge-manually resolution. While set, handleEditorChange sends
+  // nothing (sync is frozen) but the editor stays alive, so no local
+  // keystroke is lost; the Init that diverged is kept here so a
+  // "theirs"/"manual" resolution can adopt it.
+  let conflictState: CollabConflictState | null = null;
+  let conflictMode: ContentMode = "raw";
 
   const updateStatus = (status: "connecting" | "connected" | "disconnected" | "error"): void => {
     if (onStatus) onStatus(status);
@@ -289,6 +374,12 @@ export function initCollab(
   // Listen for editor changes and send steps: [1, version, steps, clientID]
   const handleEditorChange = (): void => {
     if (!editorInstance) return;
+    if (conflictState) {
+      // Sync is frozen until the conflict is resolved (#26263). The
+      // edit stays in the local document (and in the frozen draft).
+      conflictState = { ...conflictState, localDoc: editorInstance.view.state.doc.toJSON() };
+      return;
+    }
     if (stepsInFlight) {
       // The pending steps are already with the server; the Update
       // handler re-invokes this once they confirm (#15146).
@@ -398,6 +489,9 @@ export function initCollab(
           console.log("[collab] Initializing editor with server version:", version, "mode:", mode);
           editorInstance = initEditor(container, docRecord, version, mode, sendCursor, filename);
           myClientID = editorInstance.clientID;
+          // #26264: a validated Init is a real document open; feed the
+          // home recents list (reconnects do not re-record).
+          if (filename) recordRecentlyOpened(filename);
           console.log("[collab] Our clientID:", myClientID);
 
           // Set up event listener for editor changes
@@ -407,6 +501,37 @@ export function initCollab(
           if (onEditorReady) {
             onEditorReady(editorInstance);
           }
+        } else if (
+          (() => {
+            // Divergence check (#26263): unconfirmed local steps plus a
+            // server document that differs from the local one is an
+            // unmergeable divergence — prosemirror-collab cannot rebase
+            // across a fresh Init. Freeze instead of overwriting.
+            const pending = getSendableSteps(editorInstance.view);
+            if (!pending) return false;
+            const localDoc: unknown = editorInstance.view.state.doc.toJSON();
+            if (JSON.stringify(localDoc) === JSON.stringify(docRecord)) return false;
+            conflictState = createCollabConflict({
+              docId,
+              name: filename,
+              localDoc,
+              remoteDoc: docRecord,
+              localVersion: getVersion(editorInstance.view.state),
+              remoteVersion: version,
+            });
+            conflictMode = mode;
+            stepsInFlight = false;
+            console.error(
+              `[collab] Divergent reconnect: local copy frozen as "${conflictState.draftName}"; resolve the conflict to resume sync`,
+            );
+            updateStatus("error");
+            if (onConflict) onConflict(conflictState);
+            return true;
+          })()
+        ) {
+          // Conflict frozen: the local editor (and every unconfirmed
+          // keystroke in it) stays exactly as it was; sync resumes
+          // only via resolveConflict.
         } else {
           // Reconnect — destroy old editor and re-initialize with fresh server state.
           // The server sends a full Init with potentially different version/doc after
@@ -833,17 +958,54 @@ export function initCollab(
     updateStatus("disconnected");
   };
 
+  /**
+   * Resolve a frozen conflict (#26263). "mine" keeps the local editor
+   * exactly as it is and unfreezes sync; "theirs"/"manual" adopt the
+   * chosen document by re-initializing the editor at the remote
+   * version. Returns the document that becomes the synced state, or
+   * null when no conflict is open.
+   */
+  const resolveConflict = (choice: CollabConflictResolution, manualDoc?: unknown): unknown => {
+    if (!conflictState || !editorInstance) return null;
+    const resolved = resolveCollabConflict(conflictState, choice, manualDoc);
+    const remoteVersion = conflictState.remoteVersion;
+    conflictState = null;
+    if (choice !== "mine") {
+      container.removeEventListener("editor:change", handleEditorChange);
+      closeImageBrowser();
+      editorInstance.view.destroy();
+      editorInstance = initEditor(
+        container,
+        resolved.doc as Record<string, unknown>,
+        remoteVersion,
+        conflictMode,
+        sendCursor,
+        filename,
+      );
+      myClientID = editorInstance.clientID;
+      documentMode = conflictMode;
+      container.addEventListener("editor:change", handleEditorChange);
+      if (onEditorReady) onEditorReady(editorInstance);
+    }
+    updateStatus("connected");
+    return resolved.doc;
+  };
+
   return {
     get ws() {
       return currentWs as WebSocket;
     },
     docId,
     disconnect,
+    resolveConflict,
     get editor() {
       return editorInstance;
     },
     get mode() {
       return documentMode;
+    },
+    get conflict() {
+      return conflictState;
     },
   };
 }

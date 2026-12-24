@@ -42,6 +42,15 @@ const loadPolicyFactory = new Function(
   `${source.slice(loadPolicyStart, loadPolicyEnd + 3)}\nreturn loadPolicy;`,
 );
 
+const resolvePolicyPathStart = source.indexOf('function resolvePolicyPath(');
+assert.notEqual(resolvePolicyPathStart, -1, 'resolvePolicyPath not found in sync-models.mjs');
+const resolvePolicyPathEnd = source.indexOf('\n}\n', resolvePolicyPathStart);
+assert.notEqual(resolvePolicyPathEnd, -1, 'resolvePolicyPath body not terminated as expected');
+const resolvePolicyPath = new Function(
+  'path',
+  `${source.slice(resolvePolicyPathStart, resolvePolicyPathEnd + 3)}\nreturn resolvePolicyPath;`,
+)(path);
+
 const compareVersionsStart = source.indexOf('const compareVersions = (a, b) => {');
 assert.notEqual(compareVersionsStart, -1, 'compareVersions not found in sync-models.mjs');
 const allowedModelIdsStart = source.indexOf('function allowedModelIds(');
@@ -228,6 +237,53 @@ test('shipped policy still loads unchanged and known families select the newest 
     ),
     new Set(['gemini-2-flash']),
   );
+});
+
+test('policy path stays repo-local when the script is in the checkout', () => {
+  const selected = resolvePolicyPath({
+    scriptDir: '/home/alice/code/bin',
+    homeDir: '/home/alice',
+    env: {},
+    existsSync: candidate => candidate === '/home/alice/code/bin/sync-models.policy.json',
+  });
+  assert.equal(selected, '/home/alice/code/bin/sync-models.policy.json');
+});
+
+test('store-like script layout falls back to the deployed checkout policy', () => {
+  const selected = resolvePolicyPath({
+    scriptDir: '/nix/store/abc-sync-models/bin',
+    homeDir: '/home/alice',
+    env: {},
+    existsSync: candidate => candidate === '/home/alice/code/bin/sync-models.policy.json',
+  });
+  assert.equal(selected, '/home/alice/code/bin/sync-models.policy.json');
+});
+
+test('explicit policy path wins over inferred locations', () => {
+  const selected = resolvePolicyPath({
+    scriptDir: '/nix/store/abc-sync-models/bin',
+    homeDir: '/home/alice',
+    env: { SYNC_MODELS_POLICY_PATH: '/etc/opencode/sync-models.policy.json' },
+    existsSync: () => false,
+  });
+  assert.equal(selected, '/etc/opencode/sync-models.policy.json');
+});
+
+test('missing policy is an error instead of permissive empty defaults', () => {
+  assert.throws(
+    () => resolvePolicyPath({
+      scriptDir: '/nix/store/abc-sync-models/bin',
+      homeDir: '/home/alice',
+      env: {},
+      existsSync: () => false,
+    }),
+    /sync-models.policy.json not found/,
+  );
+  const loadMissingPolicy = loadPolicyFactory(
+    { existsSync: () => false, readFileSync: () => assert.fail('must not read a missing policy') },
+    '/missing/sync-models.policy.json',
+  );
+  assert.throws(() => loadMissingPolicy(), /sync-models.policy.json not found/);
 });
 
 test('removes a comment-free member and leaves parseable JSONC', () => {

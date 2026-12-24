@@ -5,10 +5,11 @@
 //! (`pkgs/id/contract/shell-contract.v1.json`). It is a client only: it
 //! connects to a world host over the existing session protocol, renders
 //! the host's `view` frames, and emits only the client frames the
-//! contract already names (`input`, `paste`, `resize`, `chat`). It adds
-//! no frame kinds, needs no host change, and — per the design's WIT
-//! decision — no shell frame depends on the guest ABI (F12.8/#1065 is a
-//! separate layer a shell never sees).
+//! contract already names (`join`, `screen_subscribe`, `input`, `paste`,
+//! `resize`, `chat`, `form_result`, `provider_offer`, and
+//! `provider_reply`). It adds no frame kinds, needs no host change, and
+//! — per the design's WIT decision — no shell frame depends on the guest
+//! ABI (F12.8/#1065 is a separate layer a shell never sees).
 //!
 //! Step 1 (merged, PR #5573) landed the isolated app package, the
 //! identity / connection bootstrap, the contract frame builders, and
@@ -41,6 +42,7 @@ pub mod commands;
 pub mod directory;
 pub mod events;
 pub mod form;
+pub mod offline_working_set;
 pub mod providers;
 pub mod render;
 pub mod scene;

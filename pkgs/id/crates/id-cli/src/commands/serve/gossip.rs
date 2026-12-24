@@ -217,6 +217,8 @@ impl GroupWarningWatcher {
     pub(super) fn baseline(&mut self, projection: &Projection) {
         self.authorized.clear();
         self.seen_devices.clear();
+        // Counts from the previous log do not belong to the new baseline.
+        self.readds.clear();
         for (group, view) in projection.groups() {
             let current = projection.group_active_devices(group);
             self.seen_devices.insert(*group, current.clone());
@@ -350,8 +352,8 @@ pub(super) fn presence_heartbeat_period() -> std::time::Duration {
 /// This function runs until the sender/receiver are dropped (on shutdown).
 pub(super) async fn run_gossip_loop(
     node_id: EndpointId,
-    sender: distributed_topic_tracker::GossipSender,
-    mut receiver: distributed_topic_tracker::GossipReceiver,
+    sender: super::discovery_wiring::UnifiedGossipSender,
+    mut receiver: super::discovery_wiring::UnifiedGossipReceiver,
     peer_discovery: PeerDiscovery,
     chat_presence: PresenceTable,
     groups_log: PathBuf,

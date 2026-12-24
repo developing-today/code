@@ -94,7 +94,9 @@ impl PrepareHook for RecordingPrepare {
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.log.lock().unwrap().push(self.label.clone());
-        PrepareDecision::Annotate(vec![Annotation::new("order", &self.label, self.label.as_bytes().to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("order", &self.label, self.label.as_bytes().to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -117,7 +119,9 @@ fn four_prepare_hooks_run_in_strict_registration_order() {
     }
 
     let env = signed_env("alice", &key(31), b"order-test".to_vec());
-    let out = pipeline.run(op("store-order-1"), &env, &ctx("alice"), |_| Ok(())).unwrap();
+    let out = pipeline
+        .run(op("store-order-1"), &env, &ctx("alice"), |_| Ok(()))
+        .unwrap();
     assert_eq!(*log.lock().unwrap(), vec!["p1", "p2", "p3", "p4"]);
     match out {
         PipelineOutcome::Committed { annotations, .. } => {

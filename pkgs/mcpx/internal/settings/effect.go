@@ -97,6 +97,7 @@ var EffectProbes = map[string]string{
 	"spec.lenient":                       "TestTheRevisionPolicyDecidesWhetherAServerInitiatedRequestIsAnswered",
 	"spec.precedence":                    "TestSpecPrecedenceDecidesWhetherProgressKeepsItsMessageFromTheEnvironment",
 	"exec.maxOutputBytes":                "TestExecMaxOutputBytesCapsStdoutFromTheEnvironment",
+	"script.resultBudget":                "TestScriptResultBudgetSpillsALargeEmitFromTheEnvironment",
 	"exec.timeout":                       "TestExecTimeoutStopsALongScriptFromTheEnvironment",
 	"exec.output":                        "TestExecOutputShapesTheResultFromTheEnvironment",
 	"mcp.pageSize":                       "TestMCPPageSizePagesToolsListFromTheEnvironment",

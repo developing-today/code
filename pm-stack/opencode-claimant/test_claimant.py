@@ -2010,6 +2010,46 @@ class TestBoundedPoll(unittest.TestCase):
                 self.assertEqual(raised.exception.category, "incomplete_snapshot")
                 self.assertEqual(raised.exception.phase, phase)
 
+    def test_transient_session_census_and_broker_reads_recover_only_from_complete_snapshot(
+        self,
+    ):
+        for field, bad in (
+            ("cap_room", None),
+            ("queues", {q: {"read_ok": False} for q in claimant.QUEUES}),
+        ):
+            with self.subTest(field=field):
+                incomplete = self.snapshot()
+                incomplete["candidates"] = [dict(CANDIDATE)]
+                incomplete[field] = bad
+                complete = self.snapshot()
+                result = lambda snapshot: subprocess.CompletedProcess(
+                    [], 0, json.dumps(snapshot), "claimant-poll-phase:snapshot\\n"
+                )
+                with (
+                    patch.object(Path, "exists", return_value=True),
+                    patch.object(
+                        claimant.subprocess,
+                        "run",
+                        side_effect=[result(incomplete), result(complete)],
+                    ) as child,
+                ):
+                    self.assertEqual(claimant.run_poll(timeout=12), complete)
+                self.assertEqual(child.call_count, 2)
+                self.assertEqual(
+                    child.call_args_list[0].kwargs["env"][
+                        "OPENCODE_CLAIMANT_POLL_SECONDS"
+                    ],
+                    "12",
+                )
+                self.assertLess(
+                    float(
+                        child.call_args_list[1].kwargs["env"][
+                            "OPENCODE_CLAIMANT_POLL_SECONDS"
+                        ]
+                    ),
+                    12,
+                )
+
     def test_hard_timeout_reports_only_fixed_phase_not_stderr(self):
         exc = subprocess.TimeoutExpired(
             ["fixture"],

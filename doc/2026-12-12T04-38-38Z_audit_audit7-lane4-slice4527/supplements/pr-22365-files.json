@@ -1,0 +1,37 @@
+[
+  {
+    "sha": "f02a188debb647e00373b56e12bb54d631be02d6",
+    "filename": ".github/test-suite-registry.json",
+    "status": "modified",
+    "additions": 14,
+    "deletions": 0,
+    "changes": 14,
+    "blob_url": "https://github.com/developing-today/code/blob/25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d/.github%2Ftest-suite-registry.json",
+    "raw_url": "https://github.com/developing-today/code/raw/25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d/.github%2Ftest-suite-registry.json",
+    "contents_url": "https://api.github.com/repos/developing-today/code/contents/.github%2Ftest-suite-registry.json?ref=25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d",
+    "patch": "@@ -4088,6 +4088,20 @@\n       \"related_issues\": [13048, 18031],\n       \"notes\": \"Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim.\"\n     },\n+    {\n+      \"id\": \"scripts.muse-pinned-binaries\",\n+      \"paths\": [\"scripts/muse/test-pinned-binaries.sh\"],\n+      \"invocation\": \"bash scripts/muse/test-pinned-binaries.sh\",\n+      \"venue\": {\n+        \"workflow\": \".github/workflows/scripts-test.yml\",\n+        \"job_step\": \"update-nixpkgs-inputs-contract / Run Muse pinned-binary reader tests (#18344)\",\n+        \"state\": \"active\",\n+        \"dispatchable\": true\n+      },\n+      \"status\": \"mapped\",\n+      \"related_issues\": [18344],\n+      \"notes\": \"Stubbed pin-table validator/drift oracle. Runs in a pristine checkout, with an explicit executable-bit assertion so packaging regressions cannot hide behind a local chmod. Registration records configuration, not a completed run.\"\n+    },\n     {\n       \"id\": \"scripts.muse-bootstrap-pins\",\n       \"paths\": [\"scripts/tests/test_muse_bootstrap_pins.py\"],"
+  },
+  {
+    "sha": "560902b83e879646181ffd1559950ca9461416d1",
+    "filename": ".github/workflows/scripts-test.yml",
+    "status": "modified",
+    "additions": 4,
+    "deletions": 0,
+    "changes": 4,
+    "blob_url": "https://github.com/developing-today/code/blob/25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d/.github%2Fworkflows%2Fscripts-test.yml",
+    "raw_url": "https://github.com/developing-today/code/raw/25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d/.github%2Fworkflows%2Fscripts-test.yml",
+    "contents_url": "https://api.github.com/repos/developing-today/code/contents/.github%2Fworkflows%2Fscripts-test.yml?ref=25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d",
+    "patch": "@@ -44,6 +44,10 @@ jobs:\n         run: |\n           test -f scripts/tests/test_muse_bootstrap_pins.py\n           python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_pins.py' -v\n+      - name: Run Muse pinned-binary reader tests (#18344)\n+        run: |\n+          test -x scripts/muse/pinned-binaries.sh\n+          bash scripts/muse/test-pinned-binaries.sh\n       - name: Run fleet binary keeper contract tests (#14999)\n         run: |\n           test -f scripts/tests/test_fleet_binary_keeper.py"
+  },
+  {
+    "sha": null,
+    "filename": "scripts/muse/pinned-binaries.sh",
+    "status": "modified",
+    "additions": 0,
+    "deletions": 0,
+    "changes": 0,
+    "blob_url": "https://github.com/developing-today/code/blob/25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d/scripts%2Fmuse%2Fpinned-binaries.sh",
+    "raw_url": "https://github.com/developing-today/code/raw/25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d/scripts%2Fmuse%2Fpinned-binaries.sh",
+    "contents_url": "https://api.github.com/repos/developing-today/code/contents/scripts%2Fmuse%2Fpinned-binaries.sh?ref=25b8bf6bd02b7f3a262f1b895b8e9f4283fb036d"
+  }
+]

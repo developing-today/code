@@ -86,8 +86,18 @@ impl Reauthorizer for AllowReauth {
 fn backup_admission_reusing_operation_id_with_different_signer_refused() {
     let mut store = BackupStore::new();
     let mut dir = StaticSignerDirectory::new();
-    dir.register("alice", SigningKey::from_bytes(&[11u8; 32]).verifying_key().to_bytes());
-    dir.register("bob", SigningKey::from_bytes(&[22u8; 32]).verifying_key().to_bytes());
+    dir.register(
+        "alice",
+        SigningKey::from_bytes(&[11u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
+    dir.register(
+        "bob",
+        SigningKey::from_bytes(&[22u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
     let gate = AdmissionGate::new(
         GatePolicy::admitting([
             BACKUP_UPLOAD_DOMAIN.to_string(),
@@ -114,10 +124,32 @@ fn backup_admission_reusing_operation_id_with_different_signer_refused() {
     let ea = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob.clone());
     let eb = carrier(BACKUP_UPLOAD_DOMAIN, "bob", 22, TENANT_A, blob);
 
-    assert!(admission
-        .admit_upload(&mut store, op("bk-rs-1"), &ea, &alice_pub, 1, &sa, &ctx("alice", TENANT_A), 1000)
-        .is_ok());
-    assert!(admission
-        .admit_upload(&mut store, op("bk-rs-1"), &eb, &bob_pub, 1, &sb, &ctx("bob", TENANT_A), 2000)
-        .is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-rs-1"),
+                &ea,
+                &alice_pub,
+                1,
+                &sa,
+                &ctx("alice", TENANT_A),
+                1000
+            )
+            .is_ok()
+    );
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-rs-1"),
+                &eb,
+                &bob_pub,
+                1,
+                &sb,
+                &ctx("bob", TENANT_A),
+                2000
+            )
+            .is_err()
+    );
 }

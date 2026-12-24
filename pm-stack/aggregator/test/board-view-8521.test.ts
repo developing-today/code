@@ -132,6 +132,11 @@ describe("/frag/board handler wiring (#8521 regression pin)", () => {
     expect(boardBlock).toContain("filterBoardForView");
   });
 
+  test("both board routes pass saved-view params to the Done-link renderer", () => {
+    expect(boardBlock).toContain("viewParams: url.searchParams");
+    expect(fragBlock).toContain("viewParams: url.searchParams");
+  });
+
   test("the fragment handler renders show-all Done under ?done=all (#7937)", () => {
     expect(fragBlock).toContain('showAllDone: url.searchParams.get("done") === "all"');
   });

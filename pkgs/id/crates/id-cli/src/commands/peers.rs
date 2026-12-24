@@ -95,9 +95,23 @@ pub struct PeersOptions {
     pub no_relay: bool,
     /// Disable mDNS local peer discovery.
     pub no_mdns: bool,
+    /// Enable BitTorrent Mainline DHT peer discovery (requires `--features dht`).
+    pub dht: bool,
     /// Show the local serve instance's per-peer abuse counters instead of
     /// listing peers (local serve only).
     pub abuse: bool,
+}
+
+/// Validate `ID_DHT_BOOTSTRAP` syntax locally even for local-only peer commands
+/// (`--abuse`, `--rpc` without a remote node) without enforcing `--dht` when
+/// DHT itself is not invoked by the local query.
+pub(crate) fn validate_local_dht_bootstrap_env(
+    dht_bootstrap: Option<&std::ffi::OsStr>,
+) -> Result<()> {
+    if let Some(raw) = dht_bootstrap {
+        super::serve::discovery_wiring::validate_dht_bootstrap(raw)?;
+    }
+    Ok(())
 }
 
 /// Runs the peers discovery command.
@@ -128,6 +142,8 @@ pub async fn cmd_peers(node: Option<String>, options: PeersOptions) -> Result<()
             options.depth
         );
     }
+    let dht_policy = super::serve::discovery_wiring::build_dht_policy(options.dht)?;
+    validate_local_dht_bootstrap_env(std::env::var_os("ID_DHT_BOOTSTRAP").as_deref())?;
 
     if options.abuse {
         if options.gossip {
@@ -155,7 +171,7 @@ pub async fn cmd_peers(node: Option<String>, options: PeersOptions) -> Result<()
     if use_rpc {
         let rpc_peers = if let Some(ref node_str) = node {
             // Query specific remote node
-            query_remote_peers(node_str, options.no_relay, options.no_mdns).await?
+            query_remote_peers(node_str, options.no_relay, options.no_mdns, &dht_policy).await?
         } else {
             // Try local serve
             match query_local_peers().await {
@@ -187,6 +203,7 @@ pub async fn cmd_peers(node: Option<String>, options: PeersOptions) -> Result<()
                 options.timeout_secs,
                 options.no_relay,
                 options.no_mdns,
+                &dht_policy,
             )
             .await?;
             merge_capped(&mut all_peers, crawled, options.max_peers, "crawl results");
@@ -431,16 +448,24 @@ async fn query_remote_peers(
     node_str: &str,
     no_relay: bool,
     no_mdns: bool,
+    dht_policy: &id_sync::dht::DhtPolicy,
 ) -> Result<Vec<PeerAnnouncement>> {
     if !is_node_id(node_str) {
         bail!("invalid node ID: must be 64 hex characters");
     }
     let node_id: EndpointId = node_str.parse()?;
     let client_key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-    let mut builder = id_core::connectivity::public_builder(
-        id_core::connectivity::RelayPolicy::from_no_relay(no_relay),
-    )
-    .secret_key(client_key);
+    let relay_policy = id_core::connectivity::RelayPolicy::from_no_relay(no_relay);
+    let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
+    let guard = super::serve::discovery_wiring::resolve_relay_and_dht_guard(
+        dht_policy,
+        relays_disabled,
+        std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
+        std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
+    )?;
+    let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(client_key);
+    builder =
+        super::serve::discovery_wiring::apply_relay_and_dht_guard(builder, dht_policy, &guard)?;
     if !no_mdns {
         builder = builder.address_lookup(MdnsAddressLookup::builder());
     }
@@ -477,6 +502,7 @@ async fn crawl_peers(
     timeout_secs: u64,
     no_relay: bool,
     no_mdns: bool,
+    dht_policy: &id_sync::dht::DhtPolicy,
 ) -> Result<Vec<PeerAnnouncement>> {
     if depth < 0 {
         bail!("peer crawl depth must be non-negative, got {depth}");
@@ -529,8 +555,11 @@ async fn crawl_peers(
 
             // Try to query this peer with timeout
             let peer_id_str = peer_id.to_string();
-            match tokio::time::timeout(timeout, query_remote_peers(&peer_id_str, no_relay, no_mdns))
-                .await
+            match tokio::time::timeout(
+                timeout,
+                query_remote_peers(&peer_id_str, no_relay, no_mdns, dht_policy),
+            )
+            .await
             {
                 Ok(Ok(peers)) => {
                     let mut capped = false;
@@ -575,25 +604,39 @@ async fn crawl_peers(
 
 /// Discovers peers via gossip by joining the discovery topic.
 ///
-/// Creates a temporary endpoint, joins the gossip topic via DHT
-/// auto-discovery, and collects announcements for a limited time.
+/// Creates a temporary endpoint, subscribes strictly according to `dht_policy`
+/// (plain `iroh-gossip` + mDNS when DHT is off; `distributed_topic_tracker`
+/// Mainline DHT only when `--dht` is set), and collects announcements.
 /// Uses [`resolve_config`] to merge defaults with CLI flags.
 async fn discover_via_gossip(
     options: &PeersOptions,
     retained_elsewhere: &HashSet<EndpointId>,
 ) -> Result<Vec<PeerAnnouncement>> {
-    use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
     use iroh_gossip::net::Gossip;
 
+    let dht_policy = super::serve::discovery_wiring::build_dht_policy(options.dht)?;
     let client_key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-    let mut builder = id_core::connectivity::public_builder(
-        id_core::connectivity::RelayPolicy::from_no_relay(options.no_relay),
-    )
-    .secret_key(client_key.clone());
-    if !options.no_mdns {
-        builder = builder.address_lookup(MdnsAddressLookup::builder());
-    }
+    let relay_policy = id_core::connectivity::RelayPolicy::from_no_relay(options.no_relay);
+    let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
+    let relay_dht_guard = super::serve::discovery_wiring::resolve_relay_and_dht_guard(
+        &dht_policy,
+        relays_disabled,
+        std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
+        std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
+    )?;
+    let mut builder =
+        id_core::connectivity::public_builder(relay_policy).secret_key(client_key.clone());
+    builder = super::serve::discovery_wiring::apply_relay_and_dht_guard(
+        builder,
+        &dht_policy,
+        &relay_dht_guard,
+    )?;
     let endpoint = builder.bind().await?;
+    let mdns_handle = if !options.no_mdns {
+        Some(super::serve::discovery_wiring::attach_mdns_lookup(&endpoint).await?)
+    } else {
+        None
+    };
 
     let gossip = Gossip::builder().spawn(endpoint.clone());
 
@@ -623,29 +666,25 @@ async fn discover_via_gossip(
         options.no_default_topic,
     )?;
 
-    let dtt_topic_id = TopicId::new(config.topic);
-
     let dalek_signing_key = ed25519_dalek::SigningKey::from_bytes(&client_key.to_bytes());
-
-    let record_publisher = RecordPublisher::new(
-        dtt_topic_id,
-        dalek_signing_key,
-        None,
-        config.topic_secret,
-        distributed_topic_tracker::Config::default(),
-    );
-
-    let gossip_topic = gossip
-        .subscribe_and_join_with_auto_discovery_no_wait(record_publisher)
-        .await?;
-    let (sender, mut receiver) = gossip_topic.split().await?;
-
-    // Join bootstrap peers (defaults + CLI, already merged by resolve_config)
     let bootstrap_ids: Vec<EndpointId> = parse_bootstrap_ids(&config.bootstrap);
-    if !bootstrap_ids.is_empty() {
-        tracing::info!("joining {} bootstrap peer(s)", bootstrap_ids.len());
-        sender.join_peers(bootstrap_ids, None).await?;
-    }
+    let (sender, mut receiver, _backend) =
+        super::serve::discovery_wiring::subscribe_gossip_with_policy(
+            &gossip,
+            &config.topic,
+            &config.topic_secret,
+            dalek_signing_key,
+            bootstrap_ids,
+            &relay_dht_guard.gossip_dht_policy,
+        )
+        .await?;
+    let mdns_bridge = mdns_handle.map(|mdns| {
+        super::serve::discovery_wiring::spawn_mdns_gossip_bridge(
+            mdns,
+            endpoint.id(),
+            sender.clone(),
+        )
+    });
 
     // Collect announcements for a limited time
     let collect_timeout = tokio::time::Duration::from_secs(options.timeout_secs);
@@ -668,6 +707,9 @@ async fn discover_via_gossip(
     .await;
 
     // Cleanup
+    if let Some(bridge) = mdns_bridge {
+        bridge.shutdown();
+    }
     accept_handle.abort();
     endpoint.close().await;
 
@@ -748,9 +790,17 @@ mod tests {
 
     #[tokio::test]
     async fn crawl_peers_refuses_negative_depth_before_networking() {
-        let err = crawl_peers(&[], -1, 1000, 30, false, false)
-            .await
-            .unwrap_err();
+        let err = crawl_peers(
+            &[],
+            -1,
+            1000,
+            30,
+            false,
+            false,
+            &id_sync::dht::DhtPolicy::Off,
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("depth must be non-negative"));
     }
 
@@ -1069,6 +1119,7 @@ mod tests {
             no_default_topic: false,
             no_relay: false,
             no_mdns: false,
+            dht: false,
             abuse: false,
         };
 
@@ -1095,6 +1146,7 @@ mod tests {
             no_default_topic: false,
             no_relay: true,
             no_mdns: false,
+            dht: false,
             abuse: false,
         };
 
@@ -1245,15 +1297,23 @@ mod tests {
         // Depth 0 performs no network queries; the returned set is the
         // seed set, which the cap must bound (#1765).
         let seeds: Vec<PeerAnnouncement> = (1..=5u8).map(|b| announcement(b, None)).collect();
-        let crawled = crawl_peers(&seeds, 0, 3, 1, true, true)
+        let crawled = crawl_peers(&seeds, 0, 3, 1, true, true, &id_sync::dht::DhtPolicy::Off)
             .await
             .expect("crawl succeeds");
         assert_eq!(crawled.len(), 3);
-        let uncapped = crawl_peers(&seeds, 0, 1000, 1, true, true)
-            .await
-            .expect("crawl succeeds");
+        let uncapped = crawl_peers(
+            &seeds,
+            0,
+            1000,
+            1,
+            true,
+            true,
+            &id_sync::dht::DhtPolicy::Off,
+        )
+        .await
+        .expect("crawl succeeds");
         assert_eq!(uncapped.len(), 5);
-        let zero = crawl_peers(&seeds, 0, 0, 1, true, true)
+        let zero = crawl_peers(&seeds, 0, 0, 1, true, true, &id_sync::dht::DhtPolicy::Off)
             .await
             .expect("crawl succeeds");
         assert_eq!(zero, [] as [id_core::discovery::PeerAnnouncement; 0]);
@@ -1341,5 +1401,32 @@ mod tests {
     fn abuse_report_omits_policy_when_absent() {
         let report = format_abuse_report(&[abuse_row(1, 2, 1)], None);
         assert!(!report.contains("policy:"));
+    }
+
+    /// Oracle: local-only peer commands (`--abuse`, `--rpc` without remote node)
+    /// validate `ID_DHT_BOOTSTRAP` syntax cleanly without requiring `--dht`.
+    #[test]
+    fn oracle_local_peers_validates_dht_bootstrap_syntax() {
+        use std::ffi::OsStr;
+
+        assert!(validate_local_dht_bootstrap_env(None).is_ok());
+        assert!(validate_local_dht_bootstrap_env(Some(OsStr::new("127.0.0.1:6881"))).is_ok());
+        assert!(
+            validate_local_dht_bootstrap_env(Some(OsStr::new("127.0.0.1:6881,10.0.0.2:6882")))
+                .is_ok()
+        );
+        for bad in [
+            "",
+            "   ",
+            "bad",
+            "127.0.0.1:0",
+            "0.0.0.0:6881",
+            "127.0.0.1:6881,",
+        ] {
+            assert!(
+                validate_local_dht_bootstrap_env(Some(OsStr::new(bad))).is_err(),
+                "expected local peers check to reject {bad:?}"
+            );
+        }
     }
 }

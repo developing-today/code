@@ -120,6 +120,8 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                         "args = parser.parse_args()\n"
                         "if args.mesh_class != 'b':\n"
                         "    raise SystemExit(3)\n"
+                        "if args.db == os.environ.get('FAIL_EXPORT_DB'):\n"
+                        "    raise SystemExit(7)\n"
                         "with open(os.environ['EXPORT_LOG'], 'a', encoding='utf-8') as log:\n"
                         "    log.write(args.db + '\\n')\n"
                         "Path(args.dump).write_text('fixture dump for ' + args.db + '\\n', encoding='utf-8')\n"
@@ -140,6 +142,12 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                 "RESTIC_LOG": str(self.restic_log),
                 "TURSO_MESH_RESTIC_COMPRESS_CMD": "cat",
                 "TURSO_MESH_RESTIC_WORK_DIR": str(self.root / "runner-work"),
+                "TURSO_MESH_RESTIC_RUN_RECORD": str(
+                    self.root / "class-b-last-run.json"
+                ),
+                "TURSO_MESH_RESTIC_LAST_SUCCESS_RECORD": str(
+                    self.root / "class-b-last-success.json"
+                ),
                 "TURSO_MESH_RESTIC_REPOSITORY": "r2:test-only-repository",
                 "TURSO_MESH_RESTIC_PASSWORD_ENV": "TEST_RESTIC_PASSWORD",
                 "TEST_RESTIC_PASSWORD": "test-only-secret-value",
@@ -161,6 +169,10 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         result = self.run_script("--date", DAY)
         self.assertEqual(result.returncode, 0, result.stderr)
         record = json.loads(result.stdout)
+        persisted = json.loads(
+            Path(self.env["TURSO_MESH_RESTIC_RUN_RECORD"]).read_text(encoding="utf-8")
+        )
+        self.assertEqual(persisted, record)
         self.assertEqual(record["date"], DAY)
         self.assertEqual(record["cohort"], self.cohort)
         self.assertEqual(record["class"], "B")
@@ -189,11 +201,98 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
             )
         )
 
+    def test_removed_due_database_is_persisted_for_watchdog(self):
+        # The name is in Turso's initial inventory but the fake exporter
+        # returns 7, simulating removal before its due-cohort export.
+        # Oracle: the atomic receipt equals stdout and keeps the failed
+        # database identity/reason instead of preserving the old success.
+        failed_db = self.due[0]
+        record_path = self.root / "watchdog" / "class-b-last-run.json"
+        self.env["FAIL_EXPORT_DB"] = failed_db
+        self.env["TURSO_MESH_RESTIC_RUN_RECORD"] = str(record_path)
+        record_path.parent.mkdir(parents=True)
+        record_path.write_text('{"class":"B","ok":true}', encoding="utf-8")
+
+        result = self.run_script("--date", DAY)
+
+        self.assertEqual(result.returncode, 1, result.stderr)
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(result.stdout), record)
+        self.assertFalse(record["ok"])
+        self.assertIn(failed_db, record["outcomes"])
+        self.assertIn("failed:", record["outcomes"][failed_db])
+        self.assertTrue(all(record["outcomes"][db] == "ok" for db in self.due[1:]))
+
+    def test_success_history_accumulates_across_daily_cohorts(self):
+        # Oracle: successful due-cohort outcomes advance only those database
+        # timestamps; other in-scope databases retain their prior timestamp,
+        # and unseen databases remain explicitly unsnapshotted.
+        next_day = (
+            date.fromisoformat(DAY)
+            .fromordinal(date.fromisoformat(DAY).toordinal() + 1)
+            .isoformat()
+        )
+        next_cohort, next_due, _ = cohort_names(next_day)
+        inventory = sorted(set(self.inventory + next_due))
+        self.env["TURSO_DB_NAMES"] = "\n".join(inventory)
+        class_b_inventory = set(inventory) - {"atlas", "fleet-platform", "fleet-queue"}
+
+        first = self.run_script("--date", DAY)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        first_record = json.loads(first.stdout)
+        path = Path(self.env["TURSO_MESH_RESTIC_LAST_SUCCESS_RECORD"])
+        state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(state["class"], "B")
+        self.assertEqual(set(state["databases"]), class_b_inventory)
+        for db in self.due:
+            self.assertEqual(
+                state["databases"][db]["last_success_at"],
+                first_record["generated_at"],
+            )
+        for db in class_b_inventory - set(self.due):
+            self.assertIsNone(state["databases"][db]["last_success_at"])
+        self.assertNotIn("atlas", state["databases"])
+
+        failed_db = self.due[0]
+        self.env["FAIL_EXPORT_DB"] = failed_db
+        failed = self.run_script("--date", DAY)
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        failed_record = json.loads(failed.stdout)
+        failure_state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            failure_state["databases"][failed_db]["last_success_at"],
+            first_record["generated_at"],
+        )
+        for db in set(self.due) - {failed_db}:
+            self.assertEqual(
+                failure_state["databases"][db]["last_success_at"],
+                failed_record["generated_at"],
+            )
+        del self.env["FAIL_EXPORT_DB"]
+
+        self.assertNotEqual(next_cohort, self.cohort)
+        second = self.run_script("--date", next_day)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        second_record = json.loads(second.stdout)
+        state = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(set(state["databases"]), class_b_inventory)
+        for db in class_b_inventory - set(second_record["databases"]):
+            self.assertEqual(
+                state["databases"][db]["last_success_at"],
+                failure_state["databases"][db]["last_success_at"],
+            )
+        for db in second_record["databases"]:
+            self.assertEqual(
+                state["databases"][db]["last_success_at"],
+                second_record["generated_at"],
+            )
+
     def test_unknown_argument_is_rejected_before_runtime_inventory(self):
         result = self.run_script("--date", DAY, "--unrecognized")
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("unexpected argument", result.stderr)
         self.assertFalse(self.turso_log.exists(), "invalid CLI must not call Turso")
+        self.assertFalse(Path(self.env["TURSO_MESH_RESTIC_RUN_RECORD"]).exists())
 
     def test_invalid_calendar_date_is_rejected_before_runtime_inventory(self):
         result = self.run_script("--date", "2026-99-99")

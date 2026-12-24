@@ -107,6 +107,7 @@ def fake_prefetch(repo, hash_value=FAKE_HASH):
         repo,
         "fake-prefetch",
         'echo "$@" >> "${FAKE_ARGS_FILE:-/dev/null}"\n'
+        'echo "NPM_FETCHER_VERSION=${NPM_FETCHER_VERSION:-unset}" >> "${FAKE_ARGS_FILE:-/dev/null}"\n'
         'echo "prefetching $1" >&2\n'
         "printf '%%s\\n' '%s'\n" % hash_value,
     )
@@ -255,7 +256,10 @@ class TestRefreshNixDepPins(unittest.TestCase):
 
     def test_fetcher_version_passed(self):
         """A companion pinning npmDepsFetcherVersion gets the matching
-        --fetcher-version flag (the pkgs/cf case)."""
+        NPM_FETCHER_VERSION env var (the pkgs/cf case). Current
+        prefetch-npm-deps reads the version only from the env var;
+        a --fetcher-version flag is parsed as a lockfile path and
+        fails with ENOENT (#23248)."""
         tmp, repo = make_repo(BASE_FILES)
         try:
             shim = fake_prefetch(repo)
@@ -277,10 +281,42 @@ class TestRefreshNixDepPins(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             recorded = args_file.read_text()
-            self.assertIn("--fetcher-version", recorded)
-            self.assertIn("2", recorded)
+            self.assertIn("NPM_FETCHER_VERSION=2", recorded)
+            self.assertNotIn("--fetcher-version", recorded)
             self.assertIn("package-lock.json", recorded)
         finally:
+            tmp.cleanup()
+
+    def test_poisoned_git_env_does_not_redirect(self):
+        """#24142: inherited GIT_* redirection must not steer git -C
+        away from --repo (decoy repo would fail/refresh wrong tree)."""
+        tmp, repo = make_repo(BASE_FILES)
+        decoy_tmp = tempfile.TemporaryDirectory(prefix="nix-dep-decoy-")
+        try:
+            decoy = Path(decoy_tmp.name)
+            subprocess.run(["git", "init", "-q", "-b", "main", str(decoy)], check=True)
+            shim = fake_prefetch(repo)
+            (repo / "pkgs/wrangler/package-lock.json").write_text(
+                '{"lockfileVersion":3,"bump":true}\n'
+            )
+            commit_all(repo, "bump npm dep")
+            env = dict(
+                os.environ,
+                GIT_DIR=str(decoy / ".git"),
+                GIT_WORK_TREE=str(decoy),
+                GIT_INDEX_FILE=str(decoy / ".git/index"),
+                GIT_OBJECT_DIRECTORY=str(decoy / ".git/objects"),
+                GIT_ALTERNATE_OBJECT_DIRECTORIES=str(decoy / ".git/objects"),
+                GIT_COMMON_DIR=str(decoy / ".git"),
+            )
+            result = run_refresh(
+                ["--repo", str(repo), "--base", "base", "--prefetch-cmd", str(shim)],
+                env=env,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(FAKE_HASH, (repo / "pkgs/wrangler/default.nix").read_text())
+        finally:
+            decoy_tmp.cleanup()
             tmp.cleanup()
 
     def test_unknown_option_fails_closed(self):

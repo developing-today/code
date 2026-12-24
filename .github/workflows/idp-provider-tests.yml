@@ -34,6 +34,9 @@ concurrency:
   group: idp-provider-tests-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   idp-provider-tests:
     name: "basic: idp-provider Rust tests"

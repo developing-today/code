@@ -53,7 +53,9 @@ pub use namespaces::{
     ResolvedNamespaces,
 };
 pub use peers::{OperationOverride, PeerClass, PeerEntry, PeerOperation};
-pub use planes::{Denial, LinkKind, Plane, PlaneDecision, authorize, carrier, class_allows};
+pub use planes::{
+    Denial, LinkKind, Plane, PlaneDecision, authorize, authorize_nanos, carrier, class_allows,
+};
 pub use remotes::FanoutRemote;
 pub use resolve::{LayerOverride, ResolutionInput, ResolveError, ResolvedLayers, resolve};
 pub use rollout::{

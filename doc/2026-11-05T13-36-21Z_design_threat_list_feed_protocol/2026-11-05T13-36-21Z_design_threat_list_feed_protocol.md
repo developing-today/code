@@ -454,3 +454,43 @@ is never a subscription (§4). This spec defines no directory protocol.
 - Whether `csam-hash` entries need a separate handling profile
   (restricted evidence refs) is a policy call for Drew/the pack model
   in #5973; the protocol carries the reason code either way.
+
+## 2026-12-17T01-30-00Z Implementation: slices 1 to 3 in `id-core` (#22850)
+
+Slices 1 to 3 are built in `pkgs/id/crates/id-core`:
+
+- `src/threat_feed.rs`: the objects (genesis parameters, head, delta,
+  snapshot, rotation, revocation), subject canonicalization (§2.1),
+  the closed reason vocabulary with unknown codes enforced as `Flag`,
+  entry rules, canonical CBOR codec and Ed25519 signatures with one
+  signing domain per kind.
+- `src/threat_feed_state.rs`: the subscriber's validity gate (§8.2),
+  suspect counting with forced advisory after three refusals, fork
+  freeze with rollback to the last common head and a pack decision to
+  unfreeze, key rotation, revocation, staleness (§7.1), the §6 decision
+  engine, and a small publisher.
+- `tests/threat_feed.rs`: the decision table, the gate, forks, rotation,
+  revocation and staleness, with Oracle 1 (set-hash convergence through
+  snapshot jumps) and invariant (i) (local lists win) as property tests.
+
+Choices this implementation makes where the spec leaves room:
+
+- The feed id is the hash of the genesis parameters, a separate signed
+  object, and heads start at sequence 1 after it. A head cannot hold its
+  own id, so the genesis is not itself head 1.
+- Deltas and snapshots are not signed separately: the signed head names
+  their content hash, which authenticates them.
+- A clear names its target as the single evidence reference
+  `clear:<entry id in hex>`, so it is never mistaken for a listing.
+  Clears count only from fresh feeds.
+- Freshness is compared before rank, so a stale feed never wins against
+  a fresh one (§7.1), whatever its rank.
+- An object of another feed is refused without counting against the
+  subscribed feed, so a mirror cannot force a feed to advisory by
+  sending it foreign objects.
+- Fork rollback uses an undo log of the last 1024 deltas (the snapshot
+  cadence of §8.1). A fork older than that empties the state, which then
+  resumes only from a snapshot.
+
+Slices 4 (publisher tooling beyond the small publisher) and 5
+(moderator surfaces) are not built.

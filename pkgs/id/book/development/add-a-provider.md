@@ -14,12 +14,12 @@ world or device.
 
 ## Current Rust seams
 
-| Surface | Current interface | Status |
-| --- | --- | --- |
-| Manifest and registry | `id_caps::world_caps::{ProviderManifest, ProviderRegistry, PROVIDER_REGISTRY}` | Public Rust crate surface in this workspace. The production registry is assembled from static catalog entries. |
-| Shell executor | `id_native_shell::{ClientProviderExecutor, ProviderAdapter, LocalBounds}` | Public Rust crate surface in this workspace. `ClientProviderExecutor` is the shell's local execution seam. |
-| Host broker | `id-worlds/src/world/provider_broker.rs` | Crate-internal implementation. It is not an SDK entry point. |
-| Cross-language SDK or external plugin loader | None | Not shipped. The static manifest registry does not dynamically load third-party providers. |
+| Surface                                      | Current interface                                                                                                                                                                                    | Status                                                                                                                                                                                                                        |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manifest and registry                        | `id_caps::world_caps::{ProviderManifest, ProviderRegistry, PROVIDER_REGISTRY, CLIENT_CATALOG_ENTRIES}`                                                                                               | Public Rust crate surface in this workspace. The production registry is assembled from static host (`PRODUCTION_CATALOG_ENTRIES`) and client (`CLIENT_CATALOG_ENTRIES`: `client.file.read`, `client.notify`) catalog entries. |
+| Shell executor                               | `id_native_shell::{ClientProviderExecutor, ProviderAdapter, LocalBounds, FileReadExecutor, NotifyExecutor, LocalAuditEntry, CLIENT_FILE_READ_PROVIDER, CLIENT_NOTIFY_PROVIDER, notify_needs_resync}` | Public Rust crate surface in this workspace. `ClientProviderExecutor` is the shell's local execution seam.                                                                                                                    |
+| Host broker                                  | `id-worlds/src/world/provider_broker.rs`                                                                                                                                                             | Crate-internal implementation. It is not an SDK entry point.                                                                                                                                                                  |
+| Cross-language SDK or external plugin loader | None                                                                                                                                                                                                 | Not shipped. The static manifest registry does not dynamically load third-party providers.                                                                                                                                    |
 
 These are Rust source interfaces, not a promise of a separately versioned or
 cross-language SDK. A shell may register an in-process executor with
@@ -38,7 +38,7 @@ available to a world.
 
 The machine-readable contract is
 [`contract/shell-contract.v1.json`](../../contract/shell-contract.v1.json),
-currently version 1, revision 22. Provider frames are ephemeral session
+with its [current revision documented in the shell overview](../concepts/shells.md). Provider frames are ephemeral session
 messages, not journaled events:
 
 1. After joining, the shell may send `provider_offer` with
@@ -75,12 +75,20 @@ validation each fail closed with stable refusal codes. Revocation takes effect
 for the next request.
 
 The host broker is deliberately not an extension API. Do not call or expose
-its internal types from an application. For example, the native shell's
-`client.file.read` helper
-`ProviderAdapter::grant_file_read` makes the local grant explicit, binds it to
-a user-selected root, applies `LocalBounds`, and requires acknowledgment that
-returned file bytes become durable world data. Do not bypass that disclosure
-with a raw executor registration for real file access.
+its internal types from an application. Two client providers are shipped in
+`id_caps::world_caps::client` and `id_native_shell::providers`:
+
+- **`client.file.read`** (`CLIENT_FILE_READ_MANIFEST`, 32 KiB response cap
+  `MAX_CLIENT_FILE_READ_BYTES`): `ProviderAdapter::grant_file_read` makes the
+  local grant explicit, binds it to a user-selected root via
+  `FileReadExecutor`, applies `LocalBounds`, and requires acknowledgment that
+  returned file bytes become durable world data. Do not bypass that disclosure
+  with a raw executor registration for real file access.
+- **`client.notify`** (`CLIENT_NOTIFY_MANIFEST`, optional `head`
+  `UnsignedInteger` argument, 1,024-byte response cap
+  `MAX_CLIENT_NOTIFY_RESPONSE_BYTES`): `ProviderAdapter::grant_notify` registers
+  `NotifyExecutor` for re-sync hints carrying no world text or content; shells
+  use `notify_needs_resync(local_head, hint_head)` to decide whether to re-sync.
 
 ## Walk through the local fixture
 
@@ -103,13 +111,13 @@ ceiling and local revocation fail closed. The surrounding cases also exercise
 the shipped file-read executor against a temporary root. The assertions
 establish these outcomes:
 
-| Case | Expected result |
-| --- | --- |
-| Local opt-in, world ceiling, and world grant all allow the provider | The request succeeds and returns the bytes from the fixture file. |
+| Case                                                                                    | Expected result                                                           |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Local opt-in, world ceiling, and world grant all allow the provider                     | The request succeeds and returns the bytes from the fixture file.         |
 | World ceiling excludes the provider, even when the local shell and world grant allow it | The host returns `outside_ceiling`; the local adapter records no request. |
-| No shell opt-in, or a different session's offer | The request fails as unavailable; offers do not cross sessions. |
-| Shell revokes its grant after a successful request | The next request fails with `provider_revoked`. |
-| World revokes its grant | The next request is refused at the host before reaching the shell. |
+| No shell opt-in, or a different session's offer                                         | The request fails as unavailable; offers do not cross sessions.           |
+| Shell revokes its grant after a successful request                                      | The next request fails with `provider_revoked`.                           |
+| World revokes its grant                                                                 | The next request is refused at the host before reaching the shell.        |
 
 The command runs all cases in one bounded local fixture, including traversal,
 oversized-result, and disclosure refusals. A passing transcript proves only

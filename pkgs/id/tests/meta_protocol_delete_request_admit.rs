@@ -1,10 +1,16 @@
 //! MetaRequest::Delete admission oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -65,8 +71,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -78,19 +92,26 @@ fn meta_delete_request_commits_and_decodes_filename() {
         Arc::new(MemoryOutboxJournal::new()),
     ));
     let alice = key(11);
-    let req = MetaRequest::Delete { filename: "notes/stale.md".to_string() };
+    let req = MetaRequest::Delete {
+        filename: "notes/stale.md".to_string(),
+    };
     let env = carrier("alice", &alice, postcard::to_allocvec(&req).unwrap());
 
     let observed = Arc::new(Mutex::new(None));
     let obs_clone = observed.clone();
     assert!(matches!(
         admission
-            .admit_request(OperationId::new("mp-del-1").unwrap(), &env, &ctx(), |decoded| {
-                if let MetaRequest::Delete { filename } = decoded {
-                    *obs_clone.lock().unwrap() = Some(filename.clone());
+            .admit_request(
+                OperationId::new("mp-del-1").unwrap(),
+                &env,
+                &ctx(),
+                |decoded| {
+                    if let MetaRequest::Delete { filename } = decoded {
+                        *obs_clone.lock().unwrap() = Some(filename.clone());
+                    }
+                    Ok(())
                 }
-                Ok(())
-            })
+            )
             .unwrap(),
         MetaProtocolAdmissionOutcome::Committed { .. }
     ));

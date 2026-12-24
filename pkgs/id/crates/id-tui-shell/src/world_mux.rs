@@ -64,6 +64,31 @@ const TEXT_MODE_MAX_LINES_PER_PANE: usize = 10;
 const MAX_WORLD_SLUG_BYTES: usize = 36;
 const DEFAULT_WASM_SEED: u64 = 7;
 
+/// Share Explorer/workspace geometry between terminal painting and guest sizing.
+/// At narrow widths, keep one catalogue row above the workspace if both can be
+/// legible. Very short panes retain the full workspace.
+fn explorer_regions(inner: Rect, open: bool) -> (Option<Rect>, Rect) {
+    // A catalogue needs one row between its borders, and a selection/purity
+    // prefix plus one name cell between its side borders.
+    if !open || inner.width < 9 || inner.height < 3 {
+        return (None, inner);
+    }
+    if inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
+        let [catalogue, workspace] = Layout::horizontal([
+            Constraint::Length(EXPLORER_SIDEBAR_COLS),
+            Constraint::Fill(1),
+        ])
+        .areas(inner);
+        (Some(catalogue), workspace)
+    } else if inner.height >= 7 {
+        let [catalogue, workspace] =
+            Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]).areas(inner);
+        (Some(catalogue), workspace)
+    } else {
+        (None, inner)
+    }
+}
+
 /// Sanitize an arbitrary `app_id` into a lowercase ASCII slug valid inside
 /// `pane-<slug>-<seq>` for `WorldHub::validate_world_name`.
 #[must_use]
@@ -959,16 +984,7 @@ impl WorldPaneMux {
             explore_graph.width.saturating_sub(2),
             explore_graph.height.saturating_sub(2),
         );
-        if self.explorer_sidebar_open && inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
-            let [_, workspace] = Layout::horizontal([
-                Constraint::Length(EXPLORER_SIDEBAR_COLS),
-                Constraint::Fill(1),
-            ])
-            .areas(inner);
-            workspace
-        } else {
-            inner
-        }
+        explorer_regions(inner, self.explorer_sidebar_open).1
     }
 
     /// Solve the recursive workspace tree inside `workspace_rect`.
@@ -2212,6 +2228,109 @@ mod tests {
 
     const COUNTER_WASM: &[u8] =
         include_bytes!("../../../examples/roc-text-counter/text-counter.wasm");
+
+    #[tokio::test]
+    async fn narrow_open_explorer_keeps_a_visible_row_and_a_real_workspace() {
+        let area = Rect::new(4, 5, 30, 10);
+        let (catalogue, work) = explorer_regions(area, true);
+        assert_eq!(catalogue, Some(Rect::new(4, 5, 30, 3)));
+        assert_eq!(work, Rect::new(4, 8, 30, 7));
+        assert_eq!(explorer_regions(area, false), (None, area));
+
+        let mut mux = WorldPaneMux::new(AppCatalog::empty());
+        mux.set_explorer_open(true);
+        assert_eq!(mux.workspace_rect_for_area(Rect::new(3, 4, 32, 12)), work);
+    }
+
+    #[test]
+    fn wide_and_tiny_explorer_geometry_preserve_existing_fallback() {
+        let wide = Rect::new(4, 5, 36, 10);
+        assert_eq!(
+            explorer_regions(wide, true),
+            (Some(Rect::new(4, 5, 24, 10)), Rect::new(28, 5, 12, 10),)
+        );
+        let short = Rect::new(4, 5, 35, 6);
+        assert_eq!(explorer_regions(short, true), (None, short));
+        let sliver = Rect::new(4, 5, 8, 8);
+        assert_eq!(explorer_regions(sliver, true), (None, sliver));
+        let first_legible = Rect::new(4, 5, 9, 7);
+        assert_eq!(
+            explorer_regions(first_legible, true),
+            (Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),)
+        );
+    }
+
+    #[tokio::test]
+    async fn wide_short_explorer_keeps_workspace_until_catalogue_has_a_row() {
+        let mut mux = WorldPaneMux::new(AppCatalog::empty());
+        mux.set_explorer_open(true);
+        for height in [0, 1, 2] {
+            let inner = Rect::new(4, 5, 36, height);
+            assert_eq!(explorer_regions(inner, true), (None, inner));
+            assert_eq!(
+                mux.workspace_rect_for_area(Rect::new(3, 4, 38, height + 2)),
+                inner
+            );
+        }
+        assert!(mux.is_explorer_open());
+        let inner = Rect::new(4, 5, 36, 3);
+        let work = Rect::new(28, 5, 12, 3);
+        assert_eq!(
+            explorer_regions(inner, true),
+            (Some(Rect::new(4, 5, 24, 3)), work)
+        );
+        assert_eq!(mux.workspace_rect_for_area(Rect::new(3, 4, 38, 5)), work);
+    }
+
+    #[tokio::test]
+    async fn explorer_resize_draws_the_retained_selection_above_the_workspace() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut catalog = AppCatalog::empty();
+        for index in 0..20 {
+            catalog.register_bytes(
+                format!("app-{index:02}"),
+                format!("App {index}"),
+                COUNTER_WASM,
+                true,
+            );
+        }
+        let mut mux = WorldPaneMux::new(catalog);
+        mux.set_explorer_open(true);
+        assert!(mux.select_catalog_app("app-17"));
+        let mut state = DefaultViewState::new();
+        state.explorer_lines = vec!["Workspace intact".to_owned()];
+        let draw = |cols, rows| {
+            let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let area = frame.area();
+                    draw_explore_mux_region(frame, area, &state, &mux);
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..rows)
+                .map(|row| {
+                    (0..cols)
+                        .map(|col| buf[(col, row)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let too_short = draw(32, 8);
+        assert!(too_short.iter().any(|row| row.contains("Workspace intact")));
+        assert!(!too_short.iter().any(|row| row.contains("app-17")));
+        let narrow = draw(32, 9);
+        assert!(narrow[2].contains("> [P] app-17"));
+        assert!(!narrow.iter().any(|row| row.contains("app-16")));
+        assert!(narrow[4].contains("Workspace intact"));
+        let wide = draw(52, 10);
+        assert!(wide.iter().any(|row| row.contains("> [P] app-17")));
+        assert!(wide.iter().any(|row| row.contains("Workspace intact")));
+        assert_eq!(mux.explorer_selected(), 17);
+        mux.shutdown_all().await;
+    }
 
     #[tokio::test]
     async fn opener_known_set_cleans_up_on_close_rollback_and_shutdown() {

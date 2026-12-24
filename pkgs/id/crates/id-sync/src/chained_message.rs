@@ -31,7 +31,7 @@
 //! default cap ([`DEFAULT_MAX_HOPS`]) enforced by [`check_hop_chain`]
 //! and [`RelayedMessage::append_hop`].
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use anyhow::{Context, Result, bail};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
@@ -119,7 +119,7 @@ pub struct ChainedEnvelope {
 }
 
 /// The canonical envelope body the origin signature covers.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ChainedSignedBody<'a> {
     origin: &'a str,
     group: &'a str,
@@ -280,7 +280,7 @@ pub struct HopRecord {
 }
 
 /// The canonical hop body the relay signature covers.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct HopSignedBody<'a> {
     message_id: &'a str,
     relay: &'a str,
@@ -529,43 +529,101 @@ pub fn check_hop_chain(message_id: &str, hops: &[HopRecord], max_hops: usize) ->
     Ok(())
 }
 
+/// Default maximum number of message IDs retained by [`DedupeSet`] before
+/// oldest-first FIFO eviction bounds memory for long-lived relays.
+pub const DEFAULT_MAX_ENTRIES: usize = 65_536;
+
 /// Message IDs a node has already seen, for duplicate suppression: a
-/// node forwards a message at most once, however many paths it
-/// arrives by. Keyed by message ID, so different signed envelopes —
-/// forks — never collapse into one another.
-#[derive(Clone, Debug, Default)]
+/// node forwards a message at most once while its ID remains within the
+/// bounded retention window, however many paths it arrives by. Keyed by
+/// message ID, so different signed envelopes — forks — never collapse
+/// into one another.
+///
+/// When observing a new message ID at capacity, the oldest retained ID is
+/// evicted in FIFO order and [`Self::evicted`] is incremented. Duplicate
+/// hits never evict or increment [`Self::evicted`].
+#[derive(Clone, Debug)]
 pub struct DedupeSet {
     seen: HashSet<MessageId>,
+    order: VecDeque<MessageId>,
+    max_capacity: usize,
+    evicted: u64,
+}
+
+impl Default for DedupeSet {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DedupeSet {
-    /// An empty set.
+    /// An empty set bounded to [`DEFAULT_MAX_ENTRIES`].
     pub fn new() -> Self {
-        Self::default()
+        Self::with_capacity(DEFAULT_MAX_ENTRIES)
     }
 
-    /// Record `envelope`'s message ID. Returns `true` the first time
-    /// an ID is observed (the caller should process/forward it) and
-    /// `false` for every later observation (a duplicate to suppress).
+    /// An empty set retaining at most `max_capacity` distinct message IDs.
+    ///
+    /// Passing `0` disables retention without panicking: every observation
+    /// reports `true` (not suppressed) and [`Self::len`] remains `0`.
+    pub fn with_capacity(max_capacity: usize) -> Self {
+        Self {
+            seen: HashSet::new(),
+            order: VecDeque::new(),
+            max_capacity,
+            evicted: 0,
+        }
+    }
+
+    /// Record `envelope`'s message ID. Returns `true` when the ID is not
+    /// currently retained (the caller should process/forward it) and
+    /// `false` for duplicates still inside the retention window.
     ///
     /// # Errors
     ///
     /// Fails only if the envelope does not encode.
     pub fn observe(&mut self, envelope: &ChainedEnvelope) -> Result<bool> {
-        Ok(self.seen.insert(envelope.message_id()?))
+        let id = envelope.message_id()?;
+        if self.seen.contains(&id) {
+            return Ok(false);
+        }
+        if self.max_capacity == 0 {
+            return Ok(true);
+        }
+        while self.seen.len() >= self.max_capacity {
+            if let Some(oldest) = self.order.pop_front() {
+                self.seen.remove(&oldest);
+                self.evicted = self.evicted.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(id.clone());
+        self.seen.insert(id);
+        Ok(true)
     }
 
-    /// Whether `message_id` has been observed.
+    /// Whether `message_id` is currently retained.
     pub fn contains(&self, message_id: &str) -> bool {
         self.seen.contains(message_id)
     }
 
-    /// How many distinct message IDs have been observed.
+    /// Configured maximum number of retained message IDs.
+    pub const fn capacity(&self) -> usize {
+        self.max_capacity
+    }
+
+    /// Total number of message IDs evicted under the capacity cap.
+    pub const fn evicted(&self) -> u64 {
+        self.evicted
+    }
+
+    /// How many distinct message IDs are currently retained.
     pub fn len(&self) -> usize {
         self.seen.len()
     }
 
-    /// Whether nothing has been observed yet.
+    /// Whether nothing is currently retained.
     pub fn is_empty(&self) -> bool {
         self.seen.is_empty()
     }
@@ -773,5 +831,101 @@ mod tests {
             1_000,
         );
         assert!(oversized.is_err());
+    }
+
+    #[test]
+    fn dedupe_set_enforces_fifo_eviction_and_duplicate_non_eviction() {
+        let mut dedupe = DedupeSet::with_capacity(3);
+        assert_eq!(dedupe.capacity(), 3);
+        assert_eq!(dedupe.evicted(), 0);
+        assert!(dedupe.is_empty());
+
+        let m0 = envelope(1, 0);
+        let m1 = envelope(1, 1);
+        let m2 = envelope(1, 2);
+        let m3 = envelope(1, 3);
+        let id0 = m0.message_id().unwrap();
+        let id1 = m1.message_id().unwrap();
+        let id2 = m2.message_id().unwrap();
+        let id3 = m3.message_id().unwrap();
+
+        assert!(dedupe.observe(&m0).unwrap());
+        assert!(dedupe.observe(&m1).unwrap());
+        assert!(dedupe.observe(&m2).unwrap());
+        assert_eq!(dedupe.len(), 3);
+        assert_eq!(dedupe.evicted(), 0);
+
+        // Duplicate hit must suppress without evicting or changing FIFO order.
+        assert!(!dedupe.observe(&m0).unwrap());
+        assert_eq!(dedupe.len(), 3);
+        assert_eq!(dedupe.evicted(), 0);
+        assert!(dedupe.contains(&id0));
+
+        // New insert at capacity evicts the oldest entry (m0).
+        assert!(dedupe.observe(&m3).unwrap());
+        assert_eq!(dedupe.len(), 3);
+        assert_eq!(dedupe.evicted(), 1);
+        assert!(!dedupe.contains(&id0));
+        assert!(dedupe.contains(&id1));
+        assert!(dedupe.contains(&id2));
+        assert!(dedupe.contains(&id3));
+
+        // Replaying the evicted entry is treated as fresh and evicts m1 next.
+        assert!(dedupe.observe(&m0).unwrap());
+        assert_eq!(dedupe.len(), 3);
+        assert_eq!(dedupe.evicted(), 2);
+        assert!(!dedupe.contains(&id1));
+        assert!(dedupe.contains(&id2));
+        assert!(dedupe.contains(&id3));
+        assert!(dedupe.contains(&id0));
+    }
+
+    #[test]
+    fn dedupe_set_zero_capacity_never_retains_or_panics() {
+        let mut dedupe = DedupeSet::with_capacity(0);
+        let m0 = envelope(1, 0);
+        let id0 = m0.message_id().unwrap();
+
+        assert_eq!(dedupe.capacity(), 0);
+        assert!(dedupe.observe(&m0).unwrap());
+        assert!(dedupe.observe(&m0).unwrap());
+        assert!(dedupe.is_empty());
+        assert_eq!(dedupe.len(), 0);
+        assert_eq!(dedupe.evicted(), 0);
+        assert!(!dedupe.contains(&id0));
+    }
+
+    #[test]
+    fn dedupe_set_ten_thousand_burst_stays_bounded() {
+        const TOTAL: u64 = 10_000;
+        const CAP: usize = 256;
+
+        let mut dedupe = DedupeSet::with_capacity(CAP);
+        let mut first_id = String::new();
+        let mut boundary_evicted_id = String::new();
+        let mut first_retained_id = String::new();
+        let mut last_id = String::new();
+
+        for seq in 0..TOTAL {
+            let env = envelope(1, seq);
+            if seq == 0 {
+                first_id = env.message_id().unwrap();
+            } else if seq == TOTAL - (CAP as u64) - 1 {
+                boundary_evicted_id = env.message_id().unwrap();
+            } else if seq == TOTAL - (CAP as u64) {
+                first_retained_id = env.message_id().unwrap();
+            } else if seq == TOTAL - 1 {
+                last_id = env.message_id().unwrap();
+            }
+            assert!(dedupe.observe(&env).unwrap());
+            assert!(dedupe.len() <= CAP);
+        }
+
+        assert_eq!(dedupe.len(), CAP);
+        assert_eq!(dedupe.evicted(), TOTAL - (CAP as u64));
+        assert!(!dedupe.contains(&first_id));
+        assert!(!dedupe.contains(&boundary_evicted_id));
+        assert!(dedupe.contains(&first_retained_id));
+        assert!(dedupe.contains(&last_id));
     }
 }

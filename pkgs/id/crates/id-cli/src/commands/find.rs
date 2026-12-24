@@ -6,7 +6,7 @@
 //!
 //! # Commands
 //!
-//! - **find**: Search and retrieve matching files (outputs content by default)
+//! - **find**: Retrieve the best match by name, or write to stdout with `--stdout`
 //! - **search**: Search and list matches (metadata only, optionally retrieve)
 //! - **show/view**: Find and output content to stdout (cat over find)
 //! - **peek**: Preview files with head/tail display
@@ -44,7 +44,7 @@
 //!                               │
 //!                               ▼
 //! ┌────────────────────────────────────────────────────────────────┐
-//! │                     cmd_find_matches                           │
+//! │                     batch::search                              │
 //! │     (core search logic, works locally or via remote node)      │
 //! └────────────────────────────────────────────────────────────────┘
 //!                    │                        │
@@ -64,7 +64,7 @@
 //!
 //! Search for multiple patterns, output all to a directory:
 //! ```bash
-//! id search "*.json" "*.toml" --all --dir ./configs
+//! id search .json .toml --all --dir ./configs
 //! ```
 //!
 //! Search on a remote node:
@@ -72,15 +72,15 @@
 //! id find config --node <NODE_ID>
 //! ```
 
-use anyhow::{Context, Result, bail};
-use futures_lite::{Stream, StreamExt};
-use iroh_base::EndpointId;
-use iroh_blobs::api::tags::TagInfo;
+mod batch;
 
+use anyhow::{Result, bail};
+use iroh_base::EndpointId;
+
+use self::batch::Output;
 use crate::{
-    CLIENT_KEY_FILE, FindMatch, META_ALPN, MetaRequest, MetaResponse, TaggedMatch, cmd_get_one,
-    cmd_get_one_remote, helpers::download_output_path, load_or_create_keypair, match_kind,
-    open_store, print_match_cli, print_matches_cli,
+    FindMatch, TaggedMatch, cmd_get_one, cmd_get_one_remote, helpers::download_output_path,
+    print_match_cli, print_matches_cli,
 };
 
 /// Options for filtering and limiting search results.
@@ -187,8 +187,8 @@ fn plan_download_paths<'a>(
 /// Find files matching queries and output their content.
 ///
 /// This is the main handler for the `id find` command. It searches for blobs
-/// matching the given queries and outputs their content. By default, it outputs
-/// to stdout; with `--file` or `--dir`, it saves to files.
+/// matching the given queries. By default it saves the first match by name.
+/// Use `--stdout` to print it, or `--all --dir` to save all matches.
 ///
 /// # Behavior
 ///
@@ -210,7 +210,7 @@ fn plan_download_paths<'a>(
 ///
 /// # Errors
 ///
-/// Returns an error if no matches are found for any query.
+/// No matches is an error unless `--count` was requested.
 ///
 
 /// # Example
@@ -218,7 +218,7 @@ fn plan_download_paths<'a>(
 /// ```bash
 /// id find config              # Find and output first match
 /// id find config --all        # Output all matches to stdout
-/// id find "*.json" --dir ./   # Save all JSON files to current directory
+/// id find .json --all --dir ./ # Save matches containing .json
 /// id find --first 3 config    # First 3 matches
 /// id find --count config      # Count matches
 /// ```
@@ -233,32 +233,27 @@ pub async fn cmd_find(
     node: Option<String>,
     no_relay: bool,
 ) -> Result<()> {
-    // Collect matches for all queries
-    let mut all_matches: Vec<TaggedMatch> = Vec::new();
-    for query in &queries {
-        let matches = cmd_find_matches(query, prefer_name, node.clone(), no_relay).await?;
-        for m in matches {
-            all_matches.push(TaggedMatch {
-                query: query.clone(),
-                hash: m.hash,
-                name: m.name,
-                kind: m.kind,
-                is_hash_match: m.is_hash_match,
-            });
-        }
+    let output_mode = if options.count {
+        Output::Count
+    } else {
+        Output::Rows
+    };
+    let (count, all_matches) = batch::search(
+        &queries,
+        prefer_name,
+        node.clone(),
+        no_relay,
+        &options,
+        output_mode,
+    )
+    .await?;
+    if options.count {
+        println!("{count}");
+        return Ok(());
     }
-
-    // Apply filtering and limiting
-    let all_matches = options.apply(all_matches);
 
     if all_matches.is_empty() {
         bail!("no matches found for: {}", queries.join(", "));
-    }
-
-    // --count mode: just print the count
-    if options.count {
-        println!("{}", all_matches.len());
-        return Ok(());
     }
 
     // --all mode: output all matches
@@ -336,8 +331,7 @@ pub async fn cmd_find(
 /// # Behavior
 ///
 /// - **Default**: Lists all matches with hash, name, match type, and query
-/// - **`--all` mode**: Lists matches and also outputs file content
-/// - **`--file`**: After listing, save the first match to a file
+/// - **`--all` mode**: Output content to stdout or save files with `--dir`
 ///
 /// # Arguments
 ///
@@ -354,8 +348,8 @@ pub async fn cmd_find(
 ///
 /// ```bash
 /// id search config            # List all matches
-/// id search config --all      # List and output all matches
-/// id search "*.json" --dir ./ # List and save all JSON files
+/// id search config --all      # Output content of all matches
+/// id search .json --all --dir ./ # Save matches containing .json
 /// id search --count config    # Count matches
 /// ```
 pub async fn cmd_search(
@@ -368,32 +362,27 @@ pub async fn cmd_search(
     node: Option<String>,
     no_relay: bool,
 ) -> Result<()> {
-    // Collect matches for all queries
-    let mut all_matches: Vec<TaggedMatch> = Vec::new();
-    for query in &queries {
-        let matches = cmd_find_matches(query, prefer_name, node.clone(), no_relay).await?;
-        for m in matches {
-            all_matches.push(TaggedMatch {
-                query: query.clone(),
-                hash: m.hash,
-                name: m.name,
-                kind: m.kind,
-                is_hash_match: m.is_hash_match,
-            });
-        }
-    }
-
-    // Apply filtering and limiting
-    let all_matches = options.apply(all_matches);
-
-    if all_matches.is_empty() {
-        println!("no matches found for: {}", queries.join(", "));
+    let output_mode = if options.count {
+        Output::Count
+    } else {
+        Output::Rows
+    };
+    let (count, all_matches) = batch::search(
+        &queries,
+        prefer_name,
+        node.clone(),
+        no_relay,
+        &options,
+        output_mode,
+    )
+    .await?;
+    if options.count {
+        println!("{count}");
         return Ok(());
     }
 
-    // --count mode: just print the count
-    if options.count {
-        println!("{}", all_matches.len());
+    if all_matches.is_empty() {
+        println!("no matches found for: {}", queries.join(", "));
         return Ok(());
     }
 
@@ -465,23 +454,16 @@ pub async fn cmd_show(
     node: Option<String>,
     no_relay: bool,
 ) -> Result<()> {
-    // Collect matches for all queries
-    let mut all_matches: Vec<TaggedMatch> = Vec::new();
-    for query in &queries {
-        let matches = cmd_find_matches(query, prefer_name, node.clone(), no_relay).await?;
-        for m in matches {
-            all_matches.push(TaggedMatch {
-                query: query.clone(),
-                hash: m.hash,
-                name: m.name,
-                kind: m.kind,
-                is_hash_match: m.is_hash_match,
-            });
-        }
-    }
-
-    // Apply filtering and limiting
-    let all_matches = options.apply(all_matches);
+    let output_mode = if all { Output::Rows } else { Output::Preview };
+    let (_, all_matches) = batch::search(
+        &queries,
+        prefer_name,
+        node.clone(),
+        no_relay,
+        &options,
+        output_mode,
+    )
+    .await?;
 
     if all_matches.is_empty() {
         bail!("no matches found for: {}", queries.join(", "));
@@ -580,23 +562,16 @@ pub async fn cmd_peek(
     node: Option<String>,
     no_relay: bool,
 ) -> Result<()> {
-    // Collect matches for all queries
-    let mut all_matches: Vec<TaggedMatch> = Vec::new();
-    for query in &queries {
-        let matches = cmd_find_matches(query, prefer_name, node.clone(), no_relay).await?;
-        for m in matches {
-            all_matches.push(TaggedMatch {
-                query: query.clone(),
-                hash: m.hash,
-                name: m.name,
-                kind: m.kind,
-                is_hash_match: m.is_hash_match,
-            });
-        }
-    }
-
-    // Apply filtering and limiting
-    let all_matches = search_opts.apply(all_matches);
+    let output_mode = if all { Output::Rows } else { Output::Preview };
+    let (_, all_matches) = batch::search(
+        &queries,
+        prefer_name,
+        node.clone(),
+        no_relay,
+        &search_opts,
+        output_mode,
+    )
+    .await?;
 
     if all_matches.is_empty() {
         bail!("no matches found for: {}", queries.join(", "));
@@ -878,7 +853,7 @@ fn print_peek_words(
 
 /// Get matching entries for a query, either locally or from a remote node.
 ///
-/// This is the core search function used by both `cmd_find` and `cmd_search`.
+/// This compatibility API requests every row. CLI commands use the batch path.
 /// It performs case-insensitive matching against both tag names and blob hashes.
 ///
 /// # Search Algorithm
@@ -918,110 +893,17 @@ pub async fn cmd_find_matches(
     node: Option<String>,
     no_relay: bool,
 ) -> Result<Vec<FindMatch>> {
-    if let Some(node_str) = node {
-        let node_id: EndpointId = node_str.parse()?;
-        let client_key = load_or_create_keypair(CLIENT_KEY_FILE).await?;
-        let endpoint = id_core::connectivity::public_builder(
-            id_core::connectivity::RelayPolicy::from_no_relay(no_relay),
-        )
-        .secret_key(client_key)
-        .bind()
-        .await?;
-
-        let meta_conn = id_core::connectivity::connect(&endpoint, node_id, META_ALPN).await?;
-        let (mut send, mut recv) = meta_conn.open_bi().await?;
-        let req = postcard::to_allocvec(&MetaRequest::Find {
-            query: query.to_owned(),
-            prefer_name,
-        })?;
-        send.write_all(&req).await?;
-        send.finish()?;
-        let resp_buf = crate::meta_client::read_capped_response(&mut recv).await?;
-        let resp: MetaResponse = crate::protocol::decode_meta_exact(&resp_buf)?;
-        meta_conn.close(0u32.into(), b"done");
-
-        let result = match resp {
-            MetaResponse::Find { matches } => Ok(matches),
-            _ => Err(anyhow::anyhow!("unexpected response")),
-        };
-        endpoint.close().await;
-        result
-    } else {
-        // Local search
-        let store = open_store(false).await?;
-        let matches = collect_local_find_matches(
-            store
-                .as_store()
-                .tags()
-                .list()
-                .await
-                .map_err(anyhow::Error::from),
-            query,
-            prefer_name,
-        )
-        .await;
-        // The list is dropped by the collector before shutting down the store.
-        let shutdown = store.shutdown().await;
-        let matches = matches?;
-        shutdown?;
-        Ok(matches)
-    }
-}
-
-async fn collect_local_find_matches<E: Into<anyhow::Error>>(
-    list: Result<impl Stream<Item = Result<TagInfo, E>> + Unpin>,
-    query: &str,
-    prefer_name: bool,
-) -> Result<Vec<FindMatch>> {
-    let mut matches = Vec::new();
-    let query_lower = query.to_lowercase();
-
-    let mut list = list.context("failed to list local tags")?;
-    while let Some(item) = list.next().await {
-        let item = item
-            .map_err(Into::into)
-            .context("failed to read local tag")?;
-        let name = String::from_utf8_lossy(item.name.as_ref()).to_string();
-        let hash_str = item.hash.to_string();
-        let name_lower = name.to_lowercase();
-
-        if let Some(kind) = match_kind(&name_lower, &query_lower) {
-            matches.push(FindMatch {
-                hash: item.hash,
-                name: name.clone(),
-                kind,
-                is_hash_match: false,
-            });
-        } else if let Some(kind) = match_kind(&hash_str, &query_lower) {
-            matches.push(FindMatch {
-                hash: item.hash,
-                name,
-                kind,
-                is_hash_match: true,
-            });
-        }
-    }
-
-    matches.sort_by(|a, b| match a.kind.cmp(&b.kind) {
-        std::cmp::Ordering::Equal => {
-            if prefer_name {
-                a.is_hash_match.cmp(&b.is_hash_match)
-            } else {
-                b.is_hash_match.cmp(&a.is_hash_match)
-            }
-        }
-        other => other,
-    });
-
-    Ok(matches)
+    batch::unbounded(query, prefer_name, node, no_relay).await
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use super::batch::{collect_local_find_matches, find_response};
     use super::*;
-    use crate::MatchKind;
-    use iroh_blobs::Hash;
+    use crate::protocol::MetaResponse;
+    use crate::{MatchKind, match_kind};
+    use iroh_blobs::{Hash, api::tags::TagInfo};
 
     fn search_tag(name: &str) -> TagInfo {
         TagInfo {
@@ -1031,12 +913,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_find_response_preserves_peer_error_and_distinguishes_empty_results() {
+        // Oracle: only a successful Find frame can mean zero matches.
+        let message = "failed to list file tags for Find";
+        let error = find_response(MetaResponse::Error {
+            message: message.to_owned(),
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), message);
+        assert!(find_response(MetaResponse::List { items: vec![] }).is_err());
+        let empty = find_response(MetaResponse::Find { matches: vec![] }).unwrap();
+        assert!(empty.is_empty());
+    }
+
     #[tokio::test]
     async fn local_find_reports_list_initialization_error() {
         let list = Err::<futures_lite::stream::Empty<Result<TagInfo>>, _>(anyhow::anyhow!(
             "list initialization failed"
         ));
-        let error = collect_local_find_matches(list, "report", true)
+        let error = collect_local_find_matches(list, "report", true, None, &[])
             .await
             .expect_err("failed initialization must not mean an empty search");
         assert_eq!(error.root_cause().to_string(), "list initialization failed");
@@ -1048,7 +944,7 @@ mod tests {
             Ok(search_tag("report")),
             Err(anyhow::anyhow!("stream item failed")),
         ]);
-        let error = collect_local_find_matches(Ok(list), "report", true)
+        let error = collect_local_find_matches(Ok(list), "report", true, None, &[])
             .await
             .expect_err("a stream failure after a match must not return partial success");
         assert_eq!(error.root_cause().to_string(), "stream item failed");
@@ -1060,7 +956,7 @@ mod tests {
             ["weekly report", "unrelated", "REPORT", "report today"]
                 .map(|name| Ok::<_, anyhow::Error>(search_tag(name))),
         );
-        let matches = collect_local_find_matches(Ok(list), "report", true)
+        let (_, matches) = collect_local_find_matches(Ok(list), "report", true, None, &[])
             .await
             .unwrap();
         let names: Vec<_> = matches.iter().map(|m| m.name.as_str()).collect();
@@ -1068,9 +964,10 @@ mod tests {
 
         let list = futures_lite::stream::iter([Ok::<_, anyhow::Error>(search_tag("unrelated"))]);
         assert!(
-            collect_local_find_matches(Ok(list), "report", true)
+            collect_local_find_matches(Ok(list), "report", true, None, &[])
                 .await
                 .unwrap()
+                .1
                 .is_empty()
         );
     }
