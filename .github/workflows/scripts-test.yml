@@ -32,6 +32,14 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v
           python3 scripts/rust_safety_audit.py .
+      - name: Run RPIT/TLS/metadata/namespace audit tests (#26583 #26563 #27480 #27465 lane-BR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_rpit_capture_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9525_tls_identity.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_metadata_pairing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_namespace_spec.py' -v
+          python3 scripts/rust_rpit_capture_audit.py pkgs
+          python3 scripts/rfc9525_tls_identity.py pkgs
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
