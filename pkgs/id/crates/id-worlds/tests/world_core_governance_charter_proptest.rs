@@ -16,7 +16,7 @@ proptest! {
     #[test]
     fn world_core_first_charter_adopt_and_duplicate_refusal(
         t0 in DAY_MS..(1_000_000 * DAY_MS),
-        appeal_levels in 0u8..=3,
+        appeal_levels in 1u8..=5,
         by in prop::option::of("[0-9a-f]{16}"),
     ) {
         let mut core = WorldCore::new("w-charter", WorldLimits::default()).unwrap();
@@ -53,7 +53,7 @@ proptest! {
     fn world_core_charter_amendment_delay_and_empty_amendment_refusal(
         t0 in (10 * DAY_MS)..(500_000 * DAY_MS),
         extra_notice_ms in 0u64..DAY_MS,
-        new_appeal_levels in 0u8..=3,
+        new_appeal_levels in 1u8..=5,
     ) {
         let mut core = WorldCore::new("w-amend", WorldLimits::default()).unwrap();
         let first = Charter {

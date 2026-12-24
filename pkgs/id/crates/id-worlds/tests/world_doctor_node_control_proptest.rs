@@ -122,7 +122,7 @@ fn doctor_validate_journal_file_handles_valid_truncated_and_invalid_headers() ->
     // Valid Created header + trailing unterminated append (ignored like FileJournal::open).
     let valid_path = dir.path().join("valid.jsonl");
     let created_line = format!(
-        "{{\"type\":\"created\",\"world_id\":\"doc-w1\",\"version\":{JOURNAL_VERSION}}}\n"
+        "{{\"entry\":\"created\",\"world_id\":\"doc-w1\",\"version\":{JOURNAL_VERSION}}}\n"
     );
     std::fs::write(&valid_path, format!("{created_line}{{\"truncated\":"))?;
     let (count, version) = validate_journal_file(&valid_path)?;
@@ -141,7 +141,7 @@ fn doctor_validate_journal_file_handles_valid_truncated_and_invalid_headers() ->
     let bad_ver_path = dir.path().join("bad_ver.jsonl");
     std::fs::write(
         &bad_ver_path,
-        "{\"type\":\"created\",\"world_id\":\"doc-w2\",\"version\":9999}\n",
+        "{\"entry\":\"created\",\"world_id\":\"doc-w2\",\"version\":9999}\n",
     )?;
     assert!(validate_journal_file(&bad_ver_path).is_err());
 

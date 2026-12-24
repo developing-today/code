@@ -150,9 +150,12 @@ proptest! {
 
         struct NoopOpener;
         impl WorldOpener for NoopOpener {
-            fn open(&self, _name: &str) -> OpenFuture<'_> {
+            fn open(&self, _name: &str, _create: bool) -> OpenFuture<'_> {
                 Box::pin(async { Err(anyhow::anyhow!("noop")) })
             }
+            fn exists(&self, _name: &str) -> bool { false }
+            fn list(&self) -> Vec<String> { Vec::new() }
+            fn durable(&self) -> bool { false }
         }
 
         let Ok(rt) = tokio::runtime::Builder::new_current_thread()

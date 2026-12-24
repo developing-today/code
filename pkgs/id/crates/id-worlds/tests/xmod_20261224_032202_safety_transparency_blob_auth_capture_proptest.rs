@@ -199,7 +199,7 @@ proptest! {
         };
         let g = genesis_state(&jid);
 
-        let mut ring = CaptureRing::create(&ring_path, 0, g, config)
+        let mut ring = CaptureRing::create(&ring_path, [7u8; 32], config, 0, g)
             .map_err(|e| TestCaseError::fail(format!("create failed: {e}")))?;
         let mut expected_state = g;
         for (i, frame) in frames.iter().enumerate() {
@@ -225,7 +225,7 @@ proptest! {
         prop_assert_eq!(ring.state(), expected_state);
 
         drop(ring);
-        let (recovered, recovery) = CaptureRing::recover(&ring_path, 0, g, config)
+        let (recovered, recovery) = CaptureRing::recover(&ring_path, [7u8; 32], config, 0)
             .map_err(|e| TestCaseError::fail(format!("recover failed: {e}")))?;
         prop_assert_eq!(recovery.frames_recovered, frames.len() as u32);
         prop_assert_eq!(recovery.torn_bytes_dropped, 0);

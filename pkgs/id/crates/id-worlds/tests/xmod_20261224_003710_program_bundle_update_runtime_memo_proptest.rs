@@ -137,7 +137,7 @@ proptest! {
         };
 
         let mut prov_track = b0.provenance();
-        prov_track.policy = InstallPolicy::Track;
+        prov_track.policy = InstallPolicy::Tracking;
         let empty = BTreeSet::new();
         let caps = RequiredCapabilities { installed: &empty, candidate: &empty };
 
@@ -148,7 +148,7 @@ proptest! {
         prop_assert_eq!(dec_track.summary().changelog.as_str(), NO_CHANGELOG);
 
         let mut prov_pin = b0.provenance();
-        prov_pin.policy = InstallPolicy::Pin;
+        prov_pin.policy = InstallPolicy::Pinned;
         let Ok(dec_pin) = decide_update(&prov_pin, b2.manifest(), caps, &MigrationProbe::Passed) else {
             return Err(TestCaseError::fail("pin decide_update failed"));
         };

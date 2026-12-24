@@ -10,6 +10,7 @@
 //!
 //! Refs #20785
 
+#![cfg(feature = "ssh")]
 use std::str::FromStr;
 use std::time::Instant;
 

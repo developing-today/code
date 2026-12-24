@@ -5,7 +5,7 @@ use id_worlds::release_manifest::{
     JournalFormatWindow, check_journal_version, current_release_manifest,
 };
 use id_worlds::release_preflight::{VerifiedRelease, verify_active_release};
-use id_worlds::world::release_change::{
+use id_worlds::world::{
     ActivationRecord, DowngradePlan, DowngradeRefusal, ReleaseChange, ReleaseId,
     classify_release_change, plan_downgrade,
 };

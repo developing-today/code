@@ -7,9 +7,9 @@ use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_worlds::multi_node_session::{
     CrossHostTrustError, CrossHostTrustPolicy, CrossHostTrustStore, CrossWorldFrame,
-    DEFAULT_MAX_ATTESTATION_TTL_MS, HostAttestation, MultiNodeSessionError,
-    MultiNodeSessionRouter,
+    HostAttestation, MultiNodeSessionError, MultiNodeSessionRouter,
 };
+use id_worlds::multi_node_session::trust::DEFAULT_MAX_ATTESTATION_TTL_MS;
 use id_worlds::multi_transport::{
     AsymmetricRoutePolicy, CarrierKind, JoinAccess, StoreAndForwardEnvelope, TransportError,
     WorldJoinPolicy, verify_store_and_forward_receipt,

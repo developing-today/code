@@ -114,10 +114,10 @@ proptest! {
             })
             .collect();
 
-        let encoded = encode(&header, &events)
-            .map_err(|e| TestCaseError::fail(format!("encode failed: {e}")))?;
-        let (dec_header, dec_events) = decode(&encoded)
+        let encoded = encode(&header, &events);
+        let fixture = decode(&encoded)
             .map_err(|e| TestCaseError::fail(format!("decode failed: {e}")))?;
+        let (dec_header, dec_events) = (fixture.header, fixture.events);
         prop_assert_eq!(&dec_header, &header);
         prop_assert_eq!(&dec_events, &events);
 

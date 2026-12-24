@@ -213,7 +213,7 @@ fn fastpath_sync_placeholder_and_frame_rect_invariants() {
         height: 10,
     };
     assert!(matches!(
-        encode_frame(nz(10), PixelFormat::Rgba, 100, 100, bad_rect, b""),
+        encode_frame(nz(10), PixelFormat::Rgba, 100, 100, bad_rect, ""),
         Err(FastpathError::InvalidRect(_))
     ));
 

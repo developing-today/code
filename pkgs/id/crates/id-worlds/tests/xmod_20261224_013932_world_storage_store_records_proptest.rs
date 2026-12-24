@@ -140,13 +140,13 @@ proptest! {
     ) {
         prop_assume!(!other_key.starts_with(RECORD_KEY_PREFIX));
         let mut records = Records::new();
-        records.insert(other_key, other_val);
+        records.insert(other_key, serde_json::Value::String(other_val));
         let Ok(facts) = program_publish_facts(&records) else {
             return Err(TestCaseError::fail("non-publish records should succeed"));
         };
         prop_assert!(facts.is_empty());
 
-        records.insert(format!("{RECORD_KEY_PREFIX}{bad_suffix}"), "{bad: json}".to_owned());
+        records.insert(format!("{RECORD_KEY_PREFIX}{bad_suffix}"), serde_json::Value::String("{bad: json}".to_owned()));
         prop_assert!(program_publish_facts(&records).is_err());
     }
 }

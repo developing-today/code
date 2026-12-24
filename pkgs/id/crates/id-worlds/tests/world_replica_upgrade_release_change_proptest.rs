@@ -129,7 +129,7 @@ proptest! {
             Err(err) => return Err(TestCaseError::fail(format!("decode after carry failed: {err}"))),
         };
         prop_assert_eq!(decoded.format_version, SNAPSHOT_FORMAT_CURRENT);
-        prop_assert_eq!(decoded.state, initial_state);
+        prop_assert_eq!(decoded.state, initial_state.clone());
 
         // 2. Succeeding migrate export: migrates iff version changes.
         let mut migrated = RunningProgram {
@@ -238,14 +238,14 @@ proptest! {
 
         match &record.prior {
             None => {
-                prop_assert_eq!(result, Err(DowngradeRefusal::NoPrior));
+                prop_assert_eq!(result.clone(), Err(DowngradeRefusal::NoPrior));
             }
             Some(expected_prior) => {
                 if classify_release_change(expected_prior, &target) != ReleaseChange::SameArtifact {
-                    prop_assert_eq!(result, Err(DowngradeRefusal::NotPriorRelease));
+                    prop_assert_eq!(result.clone(), Err(DowngradeRefusal::NotPriorRelease));
                 } else if current_seq < activated_at_seq {
                     prop_assert_eq!(
-                        result,
+                        result.clone(),
                         Err(DowngradeRefusal::JournalBehindActivation {
                             current: current_seq,
                             activated: activated_at_seq,
@@ -255,21 +255,21 @@ proptest! {
                     let since = current_seq - activated_at_seq;
                     if since == 0 && prior_checkpoint_retained {
                         prop_assert_eq!(
-                            result,
+                            result.clone(),
                             Ok(DowngradePlan::RestoreCheckpoint {
                                 checkpoint_seq: activated_at_seq,
                             })
                         );
                     } else if reverse_migration {
                         prop_assert_eq!(
-                            result,
+                            result.clone(),
                             Ok(DowngradePlan::ReverseMigrate {
                                 carried_entries: since,
                             })
                         );
                     } else if prior_checkpoint_retained {
                         prop_assert_eq!(
-                            result,
+                            result.clone(),
                             Ok(DowngradePlan::RestoreCheckpointAndBranch {
                                 checkpoint_seq: activated_at_seq,
                                 branch_first_seq: activated_at_seq.saturating_add(1),
@@ -278,7 +278,7 @@ proptest! {
                         );
                     } else {
                         prop_assert_eq!(
-                            result,
+                            result.clone(),
                             Err(DowngradeRefusal::NoSafePath { stranded: since })
                         );
                     }

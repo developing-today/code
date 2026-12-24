@@ -173,9 +173,9 @@ proptest! {
         prop_assert_eq!(tick2.tick_id, open_tick + 1);
         let eff2 = &tick2.effective[0];
         if hold_on_missing {
-            prop_assert_eq!(eff2.action, None);
+            prop_assert_eq!(&eff2.action, &None);
         } else {
-            prop_assert_eq!(eff2.action, eff.action);
+            prop_assert_eq!(&eff2.action, &eff.action);
         }
     }
 

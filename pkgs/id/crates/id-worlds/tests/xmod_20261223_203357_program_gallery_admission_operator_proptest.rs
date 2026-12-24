@@ -132,7 +132,7 @@ proptest! {
         prop_assert!(!open.lists(&id.content_hash));
         prop_assert!(open.list().hides(&id.content_hash));
 
-        let Ok(reinstated) = open.reinstate(id.clone(), at_secs + 1, note, None) else {
+        let Ok(reinstated) = open.reinstate(&id.content_hash, at_secs + 1, note, None) else {
             return Err(TestCaseError::fail("open.reinstate failed on removed item"));
         };
         prop_assert_eq!(reinstated.sequence, 2);

@@ -48,7 +48,7 @@ proptest! {
             id_core::json_unique::from_slice_without_duplicate_keys(&bytes)
                 .map_err(|e| TestCaseError::fail(format!("unique-key decode failed: {e:#}")))?;
 
-        prop_assert_eq!(decoded.world, world);
+        prop_assert_eq!(decoded.world.clone(), world);
         prop_assert_eq!(&decoded.admin_token, &admin_token);
         prop_assert_eq!(decoded.session_nonce, session_nonce);
 

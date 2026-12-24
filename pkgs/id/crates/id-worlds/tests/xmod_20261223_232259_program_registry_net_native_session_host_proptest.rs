@@ -48,7 +48,7 @@ proptest! {
 
     #[test]
     fn registry_response_serde_roundtrips_and_error_display(
-        count in 0_usize..100_000_usize,
+        count in 0_u64..100_000_u64,
         length in 0_u64..10_000_000_u64,
         code in "[a-z_]{2,20}",
         message in "[A-Za-z0-9 ._-]{1,40}",

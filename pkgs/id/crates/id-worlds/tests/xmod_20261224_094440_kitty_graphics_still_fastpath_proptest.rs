@@ -2,7 +2,7 @@
 //! and `kitty_fastpath` (`id-worlds` audit batch `20261224-094440`).
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use base64::Engine as _;
@@ -23,7 +23,7 @@ use proptest::prelude::*;
 
 #[derive(Debug, Default)]
 struct MapStillSource {
-    blobs: BTreeMap<blake3::Hash, Vec<u8>>,
+    blobs: HashMap<blake3::Hash, Vec<u8>>,
 }
 
 impl StillSource for MapStillSource {

@@ -153,7 +153,7 @@ proptest! {
         let removed = registry
             .unpublish(&hash, &sig)
             .map_err(|err| TestCaseError::fail(format!("unpublish failed: {err}")))?;
-        prop_assert_eq!(removed.content_hash, hash);
+        prop_assert_eq!(removed.manifest.content_hash, hash);
         prop_assert!(registry.get(&identity.content_hash).is_none());
         prop_assert!(registry.fetch(&identity.content_hash).is_none());
         prop_assert!(registry.is_empty());

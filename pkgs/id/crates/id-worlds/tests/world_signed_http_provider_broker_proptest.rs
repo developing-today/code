@@ -27,8 +27,8 @@ proptest! {
         let author = *key.verifying_key().as_bytes();
 
         // Blank world ID and empty input must always be rejected at sign time.
-        prop_assert!(sign_move(&key, "   ", 0, None, b"x").is_err());
-        prop_assert!(sign_move(&key, &world_id, 0, None, b"").is_err());
+        prop_assert!(sign_move(&p2panda_core::SigningKey::from_bytes(&key_bytes), "   ", 0, None, b"x").is_err());
+        prop_assert!(sign_move(&p2panda_core::SigningKey::from_bytes(&key_bytes), &world_id, 0, None, b"").is_err());
 
         let mut chain = MoveChain::new();
         prop_assert_eq!(chain.next_seq(), 0);
@@ -39,7 +39,7 @@ proptest! {
 
         for (idx, input) in moves.iter().enumerate() {
             let seq = u32::try_from(idx).unwrap_or(u32::MAX);
-            let Ok(event) = sign_move(&key, &world_id, seq, chain.frontier(), input) else {
+            let Ok(event) = sign_move(&p2panda_core::SigningKey::from_bytes(&key_bytes), &world_id, seq, chain.frontier(), input) else {
                 prop_assert!(false, "valid sequential move must sign");
                 return Ok(());
             };
@@ -78,7 +78,7 @@ proptest! {
     ) {
         let key = SigningKey::from_bytes(&key_bytes);
         let author = *key.verifying_key().as_bytes();
-        let Ok(event) = sign_move(&key, "roundtrip-world", 0, None, &input) else {
+        let Ok(event) = sign_move(&p2panda_core::SigningKey::from_bytes(&key_bytes), "roundtrip-world", 0, None, &input) else {
             prop_assert!(false, "sign_move must succeed for non-empty world and input");
             return Ok(());
         };

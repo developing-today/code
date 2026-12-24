@@ -114,7 +114,7 @@ proptest! {
             })
             .map_err(|err| TestCaseError::fail(format!("search after failed: {err}")))?;
         prop_assert_eq!(after_search.len(), 1);
-        prop_assert_eq!(after_search[0].content_hash.as_str(), hash.as_str());
+        prop_assert_eq!(after_search[0].manifest.content_hash.as_str(), hash.as_str());
     }
 
     #[test]
@@ -208,7 +208,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("author_page failed: {err}")))?;
         prop_assert_eq!(page.records.len(), 1);
         prop_assert_eq!(
-            page.tags.get(&identity.content_hash),
+            page.operator_tags.get(&identity.content_hash),
             Some(&vec![overlay_tag])
         );
     }
@@ -233,7 +233,7 @@ proptest! {
         prop_assert!(gallery.unlisted_by(&hash).is_none());
 
         let removed = gallery
-            .remove(&hash, reason, "policy hold", at_secs)
+            .remove(&hash, reason, at_secs, Some("policy hold".to_owned()))
             .map_err(|err| TestCaseError::fail(format!("remove failed: {err}")))?;
         prop_assert!(removed.hides());
         prop_assert!(!gallery.lists(&hash));
@@ -241,7 +241,7 @@ proptest! {
         prop_assert!(gallery.list(&ListQuery::default()).is_empty());
 
         let reinstated = gallery
-            .reinstate(&hash, reason, "cleared", at_secs + 10)
+            .reinstate(&hash, at_secs + 10, Some("cleared".to_owned()))
             .map_err(|err| TestCaseError::fail(format!("reinstate failed: {err}")))?;
         prop_assert!(!reinstated.hides());
         prop_assert!(gallery.lists(&hash));

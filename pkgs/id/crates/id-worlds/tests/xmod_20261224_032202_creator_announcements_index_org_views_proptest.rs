@@ -120,7 +120,7 @@ proptest! {
             scheduled_at_ms,
             None,
         );
-        prop_assert!(matches!(res, Err(AnnouncementError::MessageTooLong { .. })), "expected Err");
+        prop_assert!(matches!(res, Err(AnnouncementError::Malformed(_))), "expected Err");
     }
 
     #[test]
@@ -186,7 +186,7 @@ proptest! {
         let Some(final_entry) = log.get(&id) else {
             return Err(TestCaseError::fail("missing entry after delivery"));
         };
-        prop_assert!(matches!(final_entry.state, AnnouncementState::Delivered { .. }), "expected Delivered");
+        prop_assert!(matches!(final_entry.state, AnnouncementState::Fired { .. }), "expected Delivered");
     }
 
     #[test]
@@ -258,8 +258,8 @@ proptest! {
             prop_assert_eq!(view.totals.drafts, 1);
             prop_assert_eq!(view.totals.published, 1);
             prop_assert_eq!(
-                view.announcements,
-                Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+                &view.announcements,
+                &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
             );
             if grouping == Grouping::Tag {
                 prop_assert!(view.groups.iter().any(|g| g.key == UNTAGGED_GROUP));

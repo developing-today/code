@@ -16,9 +16,12 @@ use std::sync::Arc;
 struct DummyOpener;
 
 impl WorldOpener for DummyOpener {
-    fn open(&self, _name: &str) -> OpenFuture {
+    fn open(&self, _name: &str, _create: bool) -> OpenFuture {
         Box::pin(async { Err(anyhow::anyhow!("dummy opener")) })
     }
+    fn exists(&self, _name: &str) -> bool { false }
+    fn list(&self) -> Vec<String> { Vec::new() }
+    fn durable(&self) -> bool { false }
 }
 
 proptest! {

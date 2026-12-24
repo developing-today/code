@@ -7,10 +7,11 @@ use std::time::Duration;
 
 use id_worlds::world::{
     FiredSignal, HostCapacitySnapshot, HotnessBand, HotnessReport, HotnessSignal,
-    MemoryBudgetSnapshot, MetricsSnapshot, OVERLOAD_POLICY_VERSION,
-    OVERLOAD_RECOVERY_WINDOW_SAMPLES, OutboundSnapshot, OverloadController, OverloadLevel,
-    OverloadSignal, Records, SessionQueueMetrics, WorldMetrics, hex_encode, publish_records,
+    MemoryBudgetSnapshot, MetricsSnapshot, OVERLOAD_POLICY_VERSION, OutboundSnapshot,
+    OverloadController, OverloadLevel, OverloadSignal, Records, SessionQueueMetrics,
+    WorldMetrics, hex_encode, publish_records,
 };
+use id_worlds::world::overload::OVERLOAD_RECOVERY_WINDOW_SAMPLES;
 use proptest::prelude::*;
 use tokio::sync::watch;
 
@@ -404,7 +405,7 @@ proptest! {
             }
             let observed = rx.borrow_and_update().clone();
             prop_assert_eq!(observed.0, last_seq);
-            prop_assert_eq!(*observed.1, last_records);
+            prop_assert_eq!(observed.1.as_ref(), &last_records);
         }
     }
 }

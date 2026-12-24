@@ -107,7 +107,7 @@ proptest! {
         let dup_fact = reports
             .file(signed_report, &scope, now_ms, None)
             .map_err(|err| TestCaseError::fail(format!("re-file report failed: {err}")))?;
-        prop_assert_eq!(dup_fact.id, report_fact.id);
+        prop_assert_eq!(dup_fact.id, report_fact.id.clone());
         prop_assert_eq!(reports.len(), 1);
 
         let mut closures = ClosureLog::new();

@@ -94,7 +94,7 @@ proptest! {
                     expires_tick: start_tick,
                 },
             )
-            .map_err(|e| TestCaseError::fail(format!("submit function doc failed: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("submit function doc failed: {e:?}")))?;
 
         resolver
             .submit_doc(

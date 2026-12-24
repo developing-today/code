@@ -40,7 +40,7 @@ proptest! {
             "session_nonce": nonce.to_vec(),
         });
         let req: ReplicationRequest = serde_json::from_value(payload).unwrap();
-        prop_assert_eq!(req.world, world);
+        prop_assert_eq!(req.world.clone(), world);
         prop_assert_eq!(req.admin_token.as_str(), admin_token.as_str());
         prop_assert_eq!(req.session_nonce, nonce);
 

@@ -344,7 +344,7 @@ proptest! {
         let m_lookup = memo
             .lookup(&m_input, &caller, &ineligible)
             .map_err(|err| TestCaseError::fail(format!("memo lookup: {err}")))?;
-        prop_assert!(matches!(m_lookup, MemoLookup::Ineligible));
+        prop_assert!(matches!(m_lookup, MemoLookup::Miss));
         prop_assert!(matches!(
             cache
                 .lookup(&c_input, &caller)

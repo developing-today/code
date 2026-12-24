@@ -46,7 +46,7 @@ proptest! {
     }
 
     /// Without a pending candidate, `resolve` and `pending` are `None` and
-    /// `tick_boundary` returns `BoundaryOutcome::Idle` without adding
+    /// `tick_boundary` returns `BoundaryOutcome::NothingPending` without adding
     /// rejections.
     #[test]
     fn function_registry_tick_boundary_idle_without_pending(

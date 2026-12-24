@@ -116,7 +116,7 @@ proptest! {
         let every_secs = MIN_SNAPSHOT_INTERVAL_SECS.saturating_add(extra_interval);
         let policy = SnapshotPolicy {
             every_secs,
-            keep,
+            keep: keep.try_into().unwrap(),
             max_age_secs: Some(every_secs.saturating_mul(10)),
         };
         prop_assert!(policy.is_on());

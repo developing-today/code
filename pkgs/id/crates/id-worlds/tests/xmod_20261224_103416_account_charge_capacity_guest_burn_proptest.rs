@@ -58,7 +58,7 @@ proptest! {
                 Some(c) => prop_assert_eq!(resolved.ok(), Some(c)),
                 None => prop_assert!(matches!(
                     resolved,
-                    Err(ChargeResolutionError::CreatorNotRecorded { ref world: w }) if w == &world
+                    Err(ChargeResolutionError::CreatorNotRecorded { world: ref w }) if w == &world
                 ), "expected Err"),
             }
         } else {
@@ -190,7 +190,7 @@ proptest! {
     ) {
         let budget = Arc::new(GuestBurnBudget::new_with_account_bound(
             max_concurrent,
-            Some(max_concurrent),
+            max_concurrent,
         ));
         prop_assert_eq!(budget.max_concurrent(), max_concurrent);
         prop_assert_eq!(budget.account_bound(), Some(max_concurrent));

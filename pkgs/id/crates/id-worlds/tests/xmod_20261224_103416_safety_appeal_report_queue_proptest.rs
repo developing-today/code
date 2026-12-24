@@ -138,9 +138,11 @@ proptest! {
         let other_vk = other_key.verifying_key();
 
         let moderators = Moderators::new([mod_vk]);
-        prop_assert!(moderators.is_moderator(&mod_vk));
+        let mod_hex: String = mod_vk.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        prop_assert!(moderators.is_moderator(&mod_hex));
         if other_vk != mod_vk {
-            prop_assert!(!moderators.is_moderator(&other_vk));
+            let other_hex: String = other_vk.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+            prop_assert!(!moderators.is_moderator(&other_hex));
         }
 
         let signed = SignedClosure::sign(&report_id, decision, &note, decided_at_ms, &mod_key)

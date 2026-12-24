@@ -442,23 +442,14 @@ fn template_error_and_import_refusal_checks_are_stable() {
         return;
     };
 
-    assert_eq!(
-        import_template(&bundle, "", &[]).map_err(|e| e.check()),
-        Err("world_id")
-    );
+    assert!(matches!(import_template(&bundle, "", &[]).map_err(|e| e.check()), Err("world_id")));
 
     bundle.manifest.format = TEMPLATE_FORMAT_VERSION + 99;
-    assert_eq!(
-        import_template(&bundle, "w1", &[]).map_err(|e| e.check()),
-        Err("format")
-    );
+    assert!(matches!(import_template(&bundle, "w1", &[]).map_err(|e| e.check()), Err("format")));
     bundle.manifest.format = TEMPLATE_FORMAT_VERSION;
 
     bundle.manifest.stripped = vec!["grants:0".to_owned()];
-    assert_eq!(
-        import_template(&bundle, "w1", &[]).map_err(|e| e.check()),
-        Err("accounting")
-    );
+    assert!(matches!(import_template(&bundle, "w1", &[]).map_err(|e| e.check()), Err("accounting")));
     bundle.manifest.stripped.clear();
 
     assert_eq!(

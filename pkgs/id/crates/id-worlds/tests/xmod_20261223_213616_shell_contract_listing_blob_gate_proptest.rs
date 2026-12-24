@@ -112,7 +112,7 @@ proptest! {
         prop_assert_eq!(key.len(), 64);
         prop_assert!(key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
 
-        let initial = FoldedWorlds::new(Default::default(), HashMap::new());
+        let initial = FoldedWorlds::new(id_worlds::groups::worlds::Worlds::empty(), HashMap::new());
         let gate = RefreshingWorlds::new(initial);
         let before = gate.snapshot();
         prop_assert!(before.is_some());
@@ -123,7 +123,7 @@ proptest! {
 
         let blob_hash = Hash::from_bytes(blob_bytes);
         let refs = HashMap::from([(blob_hash, BTreeSet::from([key]))]);
-        let next = FoldedWorlds::new(Default::default(), refs);
+        let next = FoldedWorlds::new(id_worlds::groups::worlds::Worlds::empty(), refs);
         let ok_res: Result<(), &str> = gate.try_refresh(Ok(next));
         prop_assert!(ok_res.is_ok());
         prop_assert!(gate.snapshot().is_some());

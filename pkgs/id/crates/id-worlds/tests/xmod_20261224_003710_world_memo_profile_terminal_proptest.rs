@@ -144,7 +144,7 @@ proptest! {
         prop_assert_eq!(MAX_CACHED_ASSETS, 256);
         prop_assert_eq!(MAX_RETAINED_DELTAS, 128);
 
-        let cadence = InterpolationCadence::default();
+        let cadence = InterpolationCadence { target_hz: 30, tick_rate_hz: 30, max_extrapolation_ms: 100, jitter_buffer_frames: 2 };
         let Ok(tracker) = RichReplicaTracker::new(room.clone(), cadence) else {
             return Err(TestCaseError::fail("valid room_id should initialize RichReplicaTracker"));
         };
@@ -171,7 +171,7 @@ proptest! {
         prop_assert_eq!(delta.apply(&prev), next);
 
         let noop = TextDelta::between(&prev, &prev);
-        prop_assert_eq!(noop.apply(&prev), prev);
+        prop_assert_eq!(noop.apply(&prev), prev.clone());
         if !prev.is_empty() {
             prop_assert!(noop.is_empty());
         }
@@ -212,6 +212,7 @@ proptest! {
             mouse_sgr: false,
             mouse_any_event: false,
             mouse_pixels: false,
+            cell_pixels: None,
         };
         let tier = profile.tier();
         if (kitty || sixel) && sync_out {

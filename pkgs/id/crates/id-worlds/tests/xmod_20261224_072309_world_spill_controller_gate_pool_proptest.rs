@@ -49,7 +49,7 @@ proptest! {
             &proof,
         ) {
             Ok(cursor) => cursor,
-            Err(err) => return Err(TestCaseError::fail(format!("valid proof rejected: {err}"))),
+            Err(err) => return Err(TestCaseError::fail(format!("valid proof rejected: {err:?}"))),
         };
         prop_assert_eq!(verified.holder(), holder.as_str());
         prop_assert_eq!(verified.epoch(), epoch);
@@ -193,7 +193,7 @@ proptest! {
         journal_tip in 100_u64..10_000,
         max_lag in 0_u64..50,
     ) {
-        let mut pool = SpillPool::new();
+        let mut pool = SpillPool::default();
         pool.configure("node-1");
 
         for cycle in 1..=u64::from(cycles) {

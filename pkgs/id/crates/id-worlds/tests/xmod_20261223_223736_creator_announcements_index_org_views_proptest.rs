@@ -62,7 +62,7 @@ proptest! {
         let id1 = a1.id().map_err(|e| TestCaseError::fail(format!("id1 failed: {e}")))?;
         let id1_repeat = a1.id().map_err(|e| TestCaseError::fail(format!("id1 repeat failed: {e}")))?;
         let id2 = a2.id().map_err(|e| TestCaseError::fail(format!("id2 failed: {e}")))?;
-        prop_assert_eq!(id1, id1_repeat);
+        prop_assert_eq!(id1.clone(), id1_repeat);
         prop_assert_ne!(id1, id2);
     }
 
@@ -106,7 +106,7 @@ proptest! {
         let cancelled = log
             .get(&id)
             .ok_or_else(|| TestCaseError::fail("cancelled entry missing"))?;
-        prop_assert_eq!(cancelled.state, AnnouncementState::Cancelled { at_ms: cancel_at });
+        prop_assert!(cancelled.state == AnnouncementState::Cancelled { at_ms: cancel_at });
     }
 
     #[test]
@@ -181,7 +181,7 @@ proptest! {
             .to_json()
             .map_err(|e| TestCaseError::fail(format!("to_json failed: {e}")))?;
         let parsed = AuthorIndex::from_json(&json)
-            .map_err(|e| TestCaseError::fail(format!("from_json failed: {e}")))?;
+            .ok_or_else(|| TestCaseError::fail("from_json failed".to_owned()))?;
         prop_assert_eq!(&parsed, &index);
 
         let (loaded, status) =
@@ -227,8 +227,8 @@ proptest! {
         prop_assert_eq!(view.schema_version, ORG_VIEW_SCHEMA_VERSION);
         prop_assert_eq!(view.totals.worlds, 1);
         prop_assert_eq!(
-            view.announcements,
-            Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
+            &view.announcements,
+            &Section::Unavailable(ViewUnavailable::ScheduleNotLoaded)
         );
         prop_assert!(view.announcements.value().is_none());
         prop_assert!(view.to_text().contains(&world_id));

@@ -44,7 +44,7 @@ proptest! {
         let parsed = hashseq_children(&bytes);
         prop_assert_eq!(parsed.len(), chunks.len());
 
-        let initial = FoldedWorlds::new(Default::default(), HashMap::new());
+        let initial = FoldedWorlds::new(id_worlds::groups::worlds::Worlds::empty(), HashMap::new());
         let rw = RefreshingWorlds::new(initial);
         let before = rw.snapshot();
         prop_assert!(before.is_some());
