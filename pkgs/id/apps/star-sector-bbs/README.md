@@ -21,7 +21,7 @@ Wraps three zero-dependency packages:
 | `refuel [qty]`                     | `fuel`                  | 1     | Refill fuel tank (defaults to full tank)                                                 |
 | `repair [hp]`                      | `rep`                   | 1     | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere)                              |
 | `upgrade <part>`                   | `up`                    | 1     | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
-| `bank [deposit \| withdraw <amt>]` | —                       | 0     | Galactic Bank savings with 2%/day interest (conserved from `treasury`)                   |
+| `bank [deposit \| withdraw <amt>]` | —                       | 0     | Galactic Bank savings with 0.25%/day interest (conserved from `treasury`); contract goal due by day 14 or the charter is revoked                   |
 | `callsign <name>`                  | `nick`                  | 0     | Change pilot handle (validated by `Identity.validate_handle`)                            |
 | `say <msg>`                        | `chat`                  | 0     | Post to Global subspace comms (`Chat.post`)                                              |
 | `nextday`                          | `day`                   | 0     | Advance day, refresh 24 turns, pay savings interest, drift markets                       |
