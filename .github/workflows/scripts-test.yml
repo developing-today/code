@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-vacuum-progress/rustc-remap-path/offline-merge-determinism/tls-padding21 tests (#25647 #25649 #25650 #25651 lane-IK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_vacuum_progress_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_remap_path_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_offline_merge_determinism.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_padding21.py' -v
+          python3 scripts/pg_vacuum_progress_guard.py
+          python3 scripts/rustc_remap_path_audit.py
+          python3 scripts/offline_merge_determinism.py
+          python3 scripts/tls_padding21.py
       - name: Run comment-ceiling/credits-refusal/keyring-unlock/model-list-gap tests (#26732 #16913 #10724 #1241 lane-IU)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_comment_ceiling_guard.py' -v
