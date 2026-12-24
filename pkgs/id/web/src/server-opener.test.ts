@@ -4,7 +4,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { bindServerOpener, serverOrigin } from "./server-opener";
 
-afterEach(() => { document.body.replaceChildren(); });
+afterEach(() => {
+  document.body.replaceChildren();
+});
 
 it("normalizes a server origin and allows only explicit loopback over HTTP", () => {
   expect(serverOrigin("  https://Example.test:8443/ ")).toBe("https://example.test:8443");
@@ -12,15 +14,28 @@ it("normalizes a server origin and allows only explicit loopback over HTTP", () 
   expect(serverOrigin("http://127.0.0.1")).toBe("http://127.0.0.1");
   expect(serverOrigin("http://[::1]:4173")).toBe("http://[::1]:4173");
   for (const value of [
-    "http://192.168.0.1", "http://127.1", "http://localhost.evil.test", "//b.test",
-    "https://one.test/path", "https://one.test/..", "https://one.test?draft=x",
-    "https://one.test#", "https://user@one.test", "https://one.test\\private",
-    "javascript:alert(1)", "https://one.\ntest", "https://one.test:99999",
-  ]) expect(serverOrigin(value), value).toBeNull();
+    "http://192.168.0.1",
+    "http://127.1",
+    "http://localhost.evil.test",
+    "//b.test",
+    "https://one.test/path",
+    "https://one.test/..",
+    "https://one.test?draft=x",
+    "https://one.test#",
+    "https://user@one.test",
+    "https://one.test\\private",
+    "javascript:alert(1)",
+    "https://one.\ntest",
+    "https://one.test:99999",
+  ])
+    expect(serverOrigin(value), value).toBeNull();
 });
 
 it("previews without navigation and keeps a new-tab action only for that destination", () => {
-  const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../crates/id-web/src/templates.rs"), "utf8");
+  const source = readFileSync(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../../crates/id-web/src/templates.rs"),
+    "utf8",
+  );
   const markup = source.match(/<form data-server-opener[\s\S]*?<\/form>/)?.[0];
   expect(markup).toBeDefined();
   bindServerOpener();

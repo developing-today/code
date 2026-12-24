@@ -241,5 +241,33 @@ class VerifyOfflineTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing Worker file"):
                 vo.verify(apk, player)
 
+    def test_rejects_duplicate_zip_entries_for_offline_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            roster = [{"id": "asteroids", "title": "Asteroids"}]
+            apk, player = make_bundle(
+                Path(tmp),
+                roster=roster,
+                worker_modules={"asteroids": VALID_WASM + b"1"},
+                apk_modules={"asteroids": VALID_WASM + b"1"},
+            )
+            with zipfile.ZipFile(apk, "a") as zf:
+                zf.writestr("assets/try/player/apps/asteroids-web.wasm", VALID_WASM + b"1")
+            with self.assertRaisesRegex(ValueError, "Duplicate APK entry"):
+                vo.verify(apk, player)
+
+    def test_reports_malformed_json_as_value_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            apk, player = make_bundle(Path(tmp))
+            (player / "catalog.json").write_text("{not-json", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid JSON in Worker catalog.json"):
+                vo.verify(apk, player)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            apk, player = make_bundle(Path(tmp))
+            with zipfile.ZipFile(apk, "w") as zf:
+                zf.writestr("assets/packaged.json", "{broken")
+            with self.assertRaisesRegex(ValueError, "Invalid JSON in APK assets/packaged.json"):
+                vo.verify(apk, player)
+
 if __name__ == "__main__":
     unittest.main()

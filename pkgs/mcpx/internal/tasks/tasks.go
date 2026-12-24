@@ -64,6 +64,9 @@ type Task struct {
 	// requestor is the key the task counts against for the store's
 	// per-requestor limits (protoTasks.maxPerRequestor). Never on the wire.
 	requestor Requestor
+	// mcpConnectionOwner is the legacy MCP connection that owns this task.
+	// It is separate from requestor identity and never appears on the wire.
+	mcpConnectionOwner string
 
 	// retentionFloor is the minimum terminal retention for a deadline
 	// (internal backing) task: two poll intervals, set by
@@ -364,21 +367,25 @@ CREATE TABLE IF NOT EXISTS tasks (
     expires_ms      INTEGER NOT NULL DEFAULT 0,
     poll_interval  INTEGER NOT NULL,
     result_json    TEXT,
-    fault_json     TEXT
+    fault_json     TEXT,
+    mcp_connection_owner TEXT NOT NULL DEFAULT ''
 );`
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("initializing tasks schema: %w", err)
 	}
-	if err := ensureTaskColumn(s.db, "last_touched_ms"); err != nil {
+	if err := ensureTaskColumn(s.db, "last_touched_ms", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
-	if err := ensureTaskColumn(s.db, "expires_ms"); err != nil {
+	if err := ensureTaskColumn(s.db, "expires_ms", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := ensureTaskColumn(s.db, "mcp_connection_owner", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
 	return s.loadTasksFromDB()
 }
 
-func ensureTaskColumn(db *sql.DB, name string) error {
+func ensureTaskColumn(db *sql.DB, name, definition string) error {
 	rows, err := db.Query("PRAGMA table_info(tasks)")
 	if err != nil {
 		return fmt.Errorf("reading tasks schema: %w", err)
@@ -401,7 +408,7 @@ func ensureTaskColumn(db *sql.DB, name string) error {
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("closing tasks schema rows: %w", err)
 	}
-	if _, err := db.Exec("ALTER TABLE tasks ADD COLUMN " + name + " INTEGER NOT NULL DEFAULT 0"); err != nil {
+	if _, err := db.Exec("ALTER TABLE tasks ADD COLUMN " + name + " " + definition); err != nil {
 		return fmt.Errorf("adding tasks.%s: %w", name, err)
 	}
 	return nil
@@ -409,7 +416,7 @@ func ensureTaskColumn(db *sql.DB, name string) error {
 
 func (s *Store) loadTasksFromDB() error {
 	rows, err := s.db.Query(`
-SELECT task_id, status, status_message, created_at_ms, updated_at_ms, ttl_ms, last_touched_ms, expires_ms, poll_interval, result_json, fault_json
+SELECT task_id, status, status_message, created_at_ms, updated_at_ms, ttl_ms, last_touched_ms, expires_ms, poll_interval, result_json, fault_json, mcp_connection_owner
 FROM tasks`)
 	if err != nil {
 		return fmt.Errorf("querying stored tasks: %w", err)
@@ -426,8 +433,9 @@ FROM tasks`)
 		var id, status, statusMsg string
 		var createdMs, updatedMs, ttlMs, lastTouchedMs, expiresMs, pollInterval int64
 		var resultJSON, faultJSON sql.NullString
+		var mcpConnectionOwner string
 
-		if err := rows.Scan(&id, &status, &statusMsg, &createdMs, &updatedMs, &ttlMs, &lastTouchedMs, &expiresMs, &pollInterval, &resultJSON, &faultJSON); err != nil {
+		if err := rows.Scan(&id, &status, &statusMsg, &createdMs, &updatedMs, &ttlMs, &lastTouchedMs, &expiresMs, &pollInterval, &resultJSON, &faultJSON, &mcpConnectionOwner); err != nil {
 			continue
 		}
 
@@ -435,14 +443,15 @@ FROM tasks`)
 		updatedAt := time.UnixMilli(updatedMs)
 
 		t := &Task{
-			TaskID:        id,
-			Status:        status,
-			StatusMessage: statusMsg,
-			CreatedAt:     createdAt,
-			LastUpdatedAt: updatedAt,
-			TTL:           ttlMs,
-			PollInterval:  pollInterval,
-			done:          make(chan struct{}),
+			TaskID:             id,
+			Status:             status,
+			StatusMessage:      statusMsg,
+			CreatedAt:          createdAt,
+			LastUpdatedAt:      updatedAt,
+			TTL:                ttlMs,
+			PollInterval:       pollInterval,
+			mcpConnectionOwner: mcpConnectionOwner,
+			done:               make(chan struct{}),
 		}
 		lastTouched := time.UnixMilli(lastTouchedMs)
 		if lastTouchedMs <= 0 {
@@ -532,8 +541,8 @@ func (s *Store) saveTaskLocked(t *Task) {
 	}
 
 	query := `
-INSERT INTO tasks (task_id, status, status_message, created_at_ms, updated_at_ms, ttl_ms, last_touched_ms, expires_ms, poll_interval, result_json, fault_json)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO tasks (task_id, status, status_message, created_at_ms, updated_at_ms, ttl_ms, last_touched_ms, expires_ms, poll_interval, result_json, fault_json, mcp_connection_owner)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(task_id) DO UPDATE SET
   status = excluded.status,
   status_message = excluded.status_message,
@@ -541,7 +550,8 @@ ON CONFLICT(task_id) DO UPDATE SET
   last_touched_ms = excluded.last_touched_ms,
   expires_ms = excluded.expires_ms,
   result_json = excluded.result_json,
-  fault_json = excluded.fault_json;`
+  fault_json = excluded.fault_json,
+  mcp_connection_owner = excluded.mcp_connection_owner;`
 
 	_, _ = s.db.Exec(query,
 		t.TaskID,
@@ -555,6 +565,7 @@ ON CONFLICT(task_id) DO UPDATE SET
 		t.PollInterval,
 		resJSON,
 		faultJSON,
+		t.mcpConnectionOwner,
 	)
 }
 
@@ -869,6 +880,17 @@ func (s *Store) Start(requestor Requestor, ttl int64, fn func(ctx context.Contex
 // flooring the TTL alone left armRetentionLocked free to recompute
 // a shorter expiry through deadline().
 func (s *Store) StartWithDeadline(requestor Requestor, ttl int64, deadline time.Duration, fn func(ctx context.Context) (any, *Fault)) (Task, error) {
+	return s.startWithMCPConnectionOwner(requestor, ttl, deadline, "", fn)
+}
+
+// StartWithMCPConnectionOwner starts a task and persists its legacy MCP
+// connection owner in the same task-row write. An empty owner preserves
+// ownerless ID-based access.
+func (s *Store) StartWithMCPConnectionOwner(requestor Requestor, owner string, ttl int64, fn func(ctx context.Context) (any, *Fault)) (Task, error) {
+	return s.startWithMCPConnectionOwner(requestor, ttl, 0, owner, fn)
+}
+
+func (s *Store) startWithMCPConnectionOwner(requestor Requestor, ttl int64, deadline time.Duration, owner string, fn func(ctx context.Context) (any, *Fault)) (Task, error) {
 	if ttl <= 0 {
 		s.mu.Lock()
 		configuredTTL := s.ttl
@@ -930,8 +952,9 @@ func (s *Store) StartWithDeadline(requestor Requestor, ttl int64, deadline time.
 		CreatedAt: now, LastUpdatedAt: now,
 		LastTouched: &now,
 		TTL:         ttl, PollInterval: poll.Milliseconds(),
-		requestor: requestor,
-		cancel:    cancel, done: make(chan struct{}),
+		requestor:          requestor,
+		mcpConnectionOwner: owner,
+		cancel:             cancel, done: make(chan struct{}),
 	}
 	if deadline > 0 {
 		t.retentionFloor = 2 * poll
@@ -1034,6 +1057,18 @@ func (s *Store) Get(id string) (Task, bool) {
 		return Task{}, false
 	}
 	return snapshot(t, time.Now()), true
+}
+
+// MCPConnectionOwner returns a task's persisted legacy MCP owner when one
+// exists. Ownerless /v1 tasks and modern MCP tasks return ok=false.
+func (s *Store) MCPConnectionOwner(id string) (owner string, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tasks[id]
+	if !ok || t.mcpConnectionOwner == "" {
+		return "", false
+	}
+	return t.mcpConnectionOwner, true
 }
 
 // Read returns a public task item snapshot and renews only terminal-result

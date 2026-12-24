@@ -3,6 +3,8 @@ id = "ohms-led-divider"
 name = "Ohm, LED and Divider"
 version = "0.1.0"
 description = "Ohm's law, LED series resistors and voltage dividers with exact decimal arithmetic, metric prefixes, a resistor power rating and a saved list of results."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

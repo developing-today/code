@@ -14,3 +14,5 @@ mv spades-web.wasm.opt spades-web.wasm
 $WASM_TOOLS strip spades-web.wasm -o spades-web.wasm.stripped
 mv spades-web.wasm.stripped spades-web.wasm
 $WASM_TOOLS validate spades-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget spades spades-web.wasm

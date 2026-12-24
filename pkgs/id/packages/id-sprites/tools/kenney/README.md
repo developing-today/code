@@ -70,14 +70,14 @@ A modern browser with Web Crypto and raw deflate support can import local
 packs without uploading files. Pass a file selected by the user.
 
 ```js
-import { openPack } from './import-zip.mjs'
+import { openPack } from "./import-zip.mjs";
 
-const pack = await openPack(file, 'tiny-town')
-const tile = pack.assets.find(a => a.name === 'kenney/tiny-town/tiles/tile_0000.png')
+const pack = await openPack(file, "tiny-town");
+const tile = pack.assets.find((a) => a.name === "kenney/tiny-town/tiles/tile_0000.png");
 if (tile) {
-  const image = await createImageBitmap(new Blob([await pack.read(tile.path)]))
-  ctx.drawImage(image, 0, 0)
-  image.close()
+  const image = await createImageBitmap(new Blob([await pack.read(tile.path)]));
+  ctx.drawImage(image, 0, 0);
+  image.close();
 }
 ```
 

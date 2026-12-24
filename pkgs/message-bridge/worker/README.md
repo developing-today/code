@@ -64,6 +64,10 @@ instead: see "Adding it to Claude".
 | `POST /notes/ack`                      | Identity Bearer token: JSON `{"id"}`, `{"ids": [...]}` or `{"up_to_id": N}` acknowledges its own notes                                                                                                                                                                                             |
 | `POST /notes/work`                     | Identity Bearer token: JSON `{"id", "state", "task_id"?}` records the work-item lifecycle of one of its own notes: `acted` \| `queued` (needs `task_id`) \| `done`, forward only from `received`                                                                                                   |
 | `GET /<class>/<name>`                  | Public wake signal: one bare UUID, the same shape for registered and unregistered paths, rotating on a per-path jittered schedule                                                                                                                                                                  |
+| `POST /api/<token>/backup-export`      | Owner on-demand state backup: dumps the full `MessageStore` Durable Object to the `BRIDGE_BACKUP` R2 bucket (`exports/<stamp>.json` + `exports/latest.json`, `src/backup.js`, `#14951`)                                                                                                            |
+| `GET /api/<token>/backup-latest`       | Owner read of the latest R2 backup export's metadata (`exports/latest.json`)                                                                                                                                                                                                                       |
+| `POST /api/<token>/backup-import`      | Owner restore of an R2 backup export into the bound `MessageStore` namespace (used for scratch-namespace restore drills, `#14951`)                                                                                                                                                                 |
+| `GET /version`                         | Unauthenticated `{ok, service, version}` deployed commit stamp (`#15793`, verified by `message-bridge-deploy.yml` and `pm-console-edge` worker checks)                                                                                                                                             |
 | `GET /healthz`                         | `ok`, `configured`, `chatgpt_configured`, `version`, `token_fingerprint`; no data                                                                                                                                                                                                                  |
 | `POST /`, `POST /mcp`                  | The MCP server with an OAuth bearer token (channel from the approval); 401 with `resource_metadata` without one                                                                                                                                                                                    |
 | `/.well-known/oauth-*`                 | Protected-resource and authorization-server metadata (also under `/mcp` and as `openid-configuration`)                                                                                                                                                                                             |
@@ -270,6 +274,21 @@ link, or the owner cookie that opening the owner link sets
 (`__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax`, a year); approval
 posts must come from the bridge's own origin. The ChatGPT token approves
 ChatGPT's channel only.
+
+## Scheduled state backup
+
+A Cloudflare Worker Cron Trigger (`17 8 * * *`, daily at 08:17 UTC) is
+declared in both `cloudflare.config.ts` (deployment source of truth) and
+`wrangler.jsonc` (local `wrangler dev` mirror) and tracked in
+`doc/fleet-schedule-registry.md` Surface 7 (`#14951`). On each tick,
+`src/index.js` (`scheduled`) calls `runBackup` in `src/backup.js`,
+exporting every SQLite table and `sqlite_sequence` high-water mark from
+`MessageStore` to the `BRIDGE_BACKUP` R2 bucket (`message-bridge-backup`)
+as `exports/<stamp>.json` alongside `exports/latest.json`. Any failure
+throws into the Worker invocation log so missed backups fail loudly.
+`POST /api/<token>/backup-export`, `GET /api/<token>/backup-latest`, and
+`POST /api/<token>/backup-import` expose the same backup/restore path on
+demand.
 
 ## Deploying
 

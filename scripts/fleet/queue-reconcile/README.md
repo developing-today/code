@@ -24,10 +24,10 @@ is a task in the `*-shadow` queue.
 
 Two halves, deliberately split:
 
-| Half       | Where                                         | Why                                                                                                                      |
-| ---------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| The diff   | `POST /coverage` on the queue broker          | The broker owns the Turso connection; the diff is one query over live tasks, matched on the issue dedupe key. Read-only. |
-| The import | `check_coverage.py` via `fleet queue enqueue` | Packets go through the sanctioned, validating, dedupe-keyed path like every other task.                                  |
+| Half       | Where                                         | Why                                                                                                   |
+| ---------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| The diff   | `POST /coverage` on the queue broker          | The broker reads live tasks from the fleet-queue D1 gateway and matches issue dedupe keys. Read-only. |
+| The import | `check_coverage.py` via `fleet queue enqueue` | Packets go through the sanctioned, validating, dedupe-keyed path like every other task.               |
 
 The dedupe key `repo-health:v1:triage:<repo>:issue:<n>` makes a re-run
 idempotent by construction: an issue that already holds a live task is
@@ -107,8 +107,10 @@ report names the failed repo in an ERRORS section.
 
 ## Schedule
 
-`systemd/queue-coverage-reconcile.{service,timer}`: hourly at :41,
-persistent. The service runs **observe-only** until `import` is written
+`systemd/queue-coverage-reconcile.{service,timer}`: hourly at `:41`
+(`OnCalendar=*-*-* *:41:00`, `Persistent=true`, `RandomizedDelaySec=5m`;
+tracked in `../../../doc/fleet-schedule-registry.md`). The service runs
+**observe-only** until `import` is written
 to `~/.config/queue-reconcile/mode` — the same two-step rollout the
 sweeper's revalidator uses, so the first cycles can be reviewed before
 anything is enqueued automatically.
@@ -117,6 +119,13 @@ On the AMD NixOS host, the hourly service and timer are declared by
 `nixos/home/queue-coverage-reconcile.nix` and enabled from
 `nixos/hosts/default.nix`. The mode file remains the switch from
 observe-only to import; the default first-run behavior enqueues nothing.
+
+The AMD timer uses the Home Manager GitHub CLI package and disables
+interactive prompts. For an enumeration timeout, check the generated
+runner's PATH for gh-fleet and compare the four repository reads under
+the systemd user account. Run the helper in an isolated directory with
+`--observe` for a read-only check. Treat missing or partial pages as a
+failed check. Keep the existing mode and schedule during diagnosis.
 
 On a non-NixOS user system, the repo-shipped units can be installed
 manually after review:
@@ -133,6 +142,9 @@ systemctl --user enable --now queue-coverage-reconcile.timer
 ```bash
 python3 -I scripts/fleet/queue-reconcile/test_check_coverage.py
 ```
+
+Also run daily in CI inside `.github/workflows/scripts-test.yml`
+(`17 7 * * *` UTC + `workflow_dispatch`, #8028).
 
 Offline: `--fixture` replaces both the GitHub enumeration and the broker
 call, and a stub `fleet` binary records enqueues, so no live access and

@@ -65,6 +65,7 @@ describe("Cost Explorer browser computations", () => {
     expect(fastestPercentileThreshold([], 100)).toBeNull();
     // Oracle: at 100%, only rows tied for the minimum time meet the target.
     const threshold = fastestPercentileThreshold(times, 100);
+    if (threshold === null) throw new Error("Expected a threshold for nonempty times");
     expect(times.filter((time) => time != null && time <= threshold)).toEqual([10]);
   });
 

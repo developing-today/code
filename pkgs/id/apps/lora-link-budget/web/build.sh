@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv lora-link-budget-web.wasm.opt lora-link-budget-web.wasm
 $WASM_TOOLS strip lora-link-budget-web.wasm -o lora-link-budget-web.wasm.stripped
 mv lora-link-budget-web.wasm.stripped lora-link-budget-web.wasm
 $WASM_TOOLS validate lora-link-budget-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget lora-link-budget lora-link-budget-web.wasm

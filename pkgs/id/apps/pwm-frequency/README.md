@@ -9,3 +9,22 @@ Work out pulse-width modulation numbers without a spreadsheet. Three commands sh
 Frequencies take a plain number in hertz or `k`, `kHz`, `M` or `MHz`, up to 1 GHz. Times need a unit, `s`, `ms`, `us` or `ns`, from 1 ns to 1000 s. Duty is a percentage above 0 and up to 100 with up to two decimals, and the supply up to 1000 V. Numbers take up to nine digits, six of them after the point. The `example`, `help` and `reset` commands work across hosts.
 
 All arithmetic is in integers: frequencies in millihertz, times in picoseconds, duty in hundredths of a percent and voltages in millivolts, each division rounded half up. The average voltage assumes an ideal switch into a resistive load. The timer figures assume fast PWM, where the counter runs from 0 to TOP and the output is high while it is below the compare value. It makes no network requests.
+
+## Platforms and Build
+
+Declared in `app.toml`:
+
+- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web Interface:** `route = "/pwm-frequency"`, `wasm_bundle = "web/pwm-frequency-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`)
+
+Build and check from `pkgs/id/apps/pwm-frequency/`:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```
