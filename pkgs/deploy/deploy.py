@@ -2238,6 +2238,7 @@ WATCHED_WORKFLOWS = [
     "identity build",
     "map build",
     "id bench",
+    "pm-console nightly",
 ]
 NON_PUSH_WORKFLOWS = {
     "nix ci",
@@ -2249,6 +2250,7 @@ NON_PUSH_WORKFLOWS = {
     "identity build",
     "map build",
     "id bench",
+    "pm-console nightly",
 }
 PATH_FILTERED_WORKFLOWS = set()
 
@@ -2406,6 +2408,35 @@ def _runs_by_recency(runs):
     return sorted(runs, key=lambda r: r.get("created_at") or "", reverse=True)
 
 
+def _list_workflows(slug):
+    """Read every page of the Actions workflow registry.
+
+    The API can contain more than 100 workflows. A first-page-only lookup
+    makes watched workflows later in the registry look renamed and refuses
+    every release even when their gate runs are green.
+    """
+    workflows = []
+    page = 1
+    while page <= 100:
+        response = _gh_api(slug, f"actions/workflows?per_page=100&page={page}")
+        batch = response.get("workflows")
+        total = response.get("total_count")
+        if not isinstance(batch, list):
+            raise ReleaseError(f"workflow page {page}: response has no workflows list")
+        workflows.extend(batch)
+        if isinstance(total, int):
+            if len(workflows) >= total:
+                return workflows
+            if not batch:
+                raise ReleaseError(
+                    f"workflow page {page}: stopped before total_count {total}"
+                )
+        elif len(batch) < 100:
+            return workflows
+        page += 1
+    raise ReleaseError("workflow listing exceeded 100 API pages")
+
+
 def _judge_runs(runs, workflow, commit, repo):
     """Pick the run that judges `commit` for a non-push workflow and
     return its attestation record. Design §3 part 1 (the gate
@@ -2466,7 +2497,7 @@ def judge_gate(slug, repo, commit, evidence_workflow):
     the judged run records in watched order. Raises ReleaseError
     listing every failure — fail closed: a workflow that cannot be
     judged is a workflow that is not green."""
-    workflows = _gh_api(slug, "actions/workflows?per_page=100").get("workflows", [])
+    workflows = _list_workflows(slug)
     ids = {wf.get("name"): wf.get("id") for wf in workflows}
     judged = []
     failures = []
