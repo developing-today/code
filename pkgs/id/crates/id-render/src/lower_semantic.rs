@@ -566,6 +566,11 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                         escape_html(&src),
                         escape_html(alt)
                     );
+                } else if alt.trim().is_empty() {
+                    // No usable src and no alt text: an empty
+                    // aria-label names nothing (WCAG 4.1.2, #22028);
+                    // hide the empty figure like a decorative image.
+                    out.push_str("<figure aria-hidden=\"true\"></figure>");
                 } else {
                     let _ = write!(
                         out,
@@ -1742,6 +1747,8 @@ mod tests {
                         "src".into(),
                         "https://example.com/c.png".into(),
                     )])),
+                    image(BTreeMap::from([("alt".into(), "  ".into())])),
+                    image(BTreeMap::from([("alt".into(), "A dog".into())])),
                 ],
             },
             actions: vec![],
@@ -1760,6 +1767,17 @@ mod tests {
             "{html}"
         );
         assert!(!html.contains("alt=\"image\""), "{html}");
+        // No src + no usable alt: hidden empty figure, never an
+        // empty aria-label; a real alt still names the figure.
+        assert!(
+            html.contains("<figure aria-hidden=\"true\"></figure>"),
+            "{html}"
+        );
+        assert!(!html.contains("aria-label=\"\""), "{html}");
+        assert!(
+            html.contains("<figure aria-label=\"A dog\">A dog</figure>"),
+            "{html}"
+        );
     }
 
     #[test]

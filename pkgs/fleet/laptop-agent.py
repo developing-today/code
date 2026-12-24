@@ -45,6 +45,20 @@ def _parser(name):
     )
 
 
+def _job_id_ok(job):
+    # A job id is interpolated into a request path (/jobs/<id>/kill)
+    # and, for poll, into a local offset-file path (<id>.json). A
+    # slash, "?", "#" or ".." would escape both; a leading "-" or
+    # "." reads as an option or a dotfile. Real ids (daemon-issued,
+    # sshfb-<hex>) are plain tokens.
+    return (
+        bool(job)
+        and job[0].isalnum()
+        and ".." not in job
+        and all(ch.isalnum() or ch in "._-" for ch in job)
+    )
+
+
 def validate(argv):
     """Strict full CLI declaration; return legacy-compatible spelling."""
     root = _parser("")
@@ -94,10 +108,8 @@ def validate(argv):
         opts = ap.parse_args(rest)
         if not 0 <= opts.wait <= 86400:
             ap.error("--wait must be 0..86400")
-        if not opts.job.strip() or any(
-            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in opts.job
-        ):
-            ap.error("job must be a single token without whitespace or controls")
+        if not _job_id_ok(opts.job):
+            ap.error("job must be a plain job id (letters, digits, ._- )")
         return [sub, opts.job, "--wait", str(opts.wait)]
     else:
         if sub == "kill":
@@ -113,10 +125,8 @@ def validate(argv):
             ord(ch) < 32 or ord(ch) == 127 for ch in opts.file
         ):
             ap.error("exec-batch file must not contain controls")
-        if sub == "kill" and any(
-            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in opts.job
-        ):
-            ap.error("job must be a single token without whitespace or controls")
+        if sub == "kill" and not _job_id_ok(opts.job):
+            ap.error("job must be a plain job id (letters, digits, ._- )")
     return list(argv)
 
 
