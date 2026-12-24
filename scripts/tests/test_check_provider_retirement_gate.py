@@ -842,9 +842,14 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
             "[Service]\n; Environment=META_RENEWAL_DISABLED=1\n",
             # Unquoted invalid C-escapes must preserve the backslash (matching
             # quoted branch and systemd 255 rejecting invalid syntax).
-            "[Service]\nEnvironment=META_RENEWAL_DISABLED=\\1\n",
+            # Note: numeric/unicode C-escapes such as \1 fail closed (exit 2)
+            # in test_systemd_unit_numeric_unicode_escapes_fail_closed.
             "[Service]\nEnvironment=\\META_RENEWAL_DISABLED=1\n",
             "[Service]\nEnvironment=META_RENEWAL_DISABLED\\=1\n",
+            # KEY_RE must reject trailing \n (Python `$` matches before `\n`).
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED\\n=1\n",
+            '[Service]\nEnvironment="META_RENEWAL_DISABLED\\n=1"\n',
+            "[Service]\nEnvironment='META_RENEWAL_DISABLED\\n=1'\n",
             # Non-CRLF/LF/CR separators must not split directive lines.
             "[Service]\nEnvironment=FOO=a\u2028Environment=META_RENEWAL_DISABLED=1\n",
             "[Service]\nEnvironment=FOO=a\x0bEnvironment=META_RENEWAL_DISABLED=1\n",
@@ -1074,6 +1079,55 @@ class TestCheckProviderConfigDrift(unittest.TestCase):
             self.assertNotIn("Traceback", res.stdout)
             self.assertNotIn("Traceback", res.stderr)
             self.assertIn("error reading systemd unit", res.stderr)
+
+    def test_systemd_unit_numeric_unicode_escapes_fail_closed(self):
+        # Oracle: unsupported systemd numeric/unicode C-escapes (\x, \u, \U,
+        # octal \[0-7]) in either Environment= or UnsetEnvironment= (unquoted
+        # or quoted) must fail closed (exit 2) with a concise error message
+        # and no Python traceback.
+        escape_units = [
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=\\1\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=\\x4dETA_RENEWAL_DISABLED\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=\\115ETA_RENEWAL_DISABLED\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=\\u004dETA_RENEWAL_DISABLED\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=\\U0000004dETA_RENEWAL_DISABLED\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED=\\x31\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment=META_RENEWAL_DISABLED=\\061\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=\\x4dETA_RENEWAL_DISABLED=0\n",
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nEnvironment=\\115ETA_RENEWAL_DISABLED=0\n",
+            '[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment="\\x4dETA_RENEWAL_DISABLED"\n',
+            "[Service]\nEnvironment=META_RENEWAL_DISABLED=1\nUnsetEnvironment='\\x4dETA_RENEWAL_DISABLED'\n",
+        ]
+        for idx, unit_text in enumerate(escape_units):
+            with tempfile.TemporaryDirectory(prefix="retirement-drift-cesc-") as tmp:
+                cfg, gatherer, unit = self._write_fixture(
+                    tmp,
+                    cfg_text='{"disabled_providers": ["meta"]}\n',
+                    gatherer_text=(
+                        'const EXPLICIT_ASK_DISABLE_GATES = { meta: "META_RENEWAL_DISABLED" };\n'
+                        'const EXPLICIT_ASK_PROVIDERS = ["meta"];\n'
+                    ),
+                    unit_text=unit_text,
+                )
+                res = run_gate(
+                    [
+                        "--check-config-drift",
+                        "--config",
+                        str(cfg),
+                        "--gatherer",
+                        str(gatherer),
+                        "--systemd-unit",
+                        str(unit),
+                    ]
+                )
+                self.assertEqual(
+                    res.returncode,
+                    2,
+                    f"escape unit {idx} rc={res.returncode}: {unit_text!r} {res.stdout} {res.stderr}",
+                )
+                self.assertNotIn("Traceback", res.stdout)
+                self.assertNotIn("Traceback", res.stderr)
+                self.assertIn("unsupported systemd C-escape", res.stderr)
 
 
 if __name__ == "__main__":

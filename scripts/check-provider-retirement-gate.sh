@@ -663,8 +663,8 @@ extract_explicit_ask_overrides() {
 # `[Service]` section(s) of a systemd unit file, following systemd.syntax(7)
 # and systemd.exec(5) semantics (line continuations, comment skipping, quoted
 # single-assignment parsing, Environment= reset, last-write-wins, and
-# UnsetEnvironment= removal). Fails closed (non-zero) on unterminated quotes
-# or dangling continuations.
+# UnsetEnvironment= removal). Fails closed (non-zero) on unterminated quotes,
+# dangling continuations, or unsupported numeric/unicode C-escapes.
 extract_systemd_env_ones() {
   python3 - "$1" <<'PY'
 import re
@@ -702,7 +702,7 @@ if buf:
 
 SECTION_RE = re.compile(r"^[ \t]*\[([^][]*)\][ \t]*$")
 DIRECTIVE_RE = re.compile(r"^[ \t]*(Environment|UnsetEnvironment)[ \t]*=(.*)$")
-KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+KEY_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 C_ESCAPES = {
     "n": "\n",
     "r": "\r",
@@ -719,7 +719,8 @@ def tokenize_systemd_words(rhs):
 
     Supports whitespace-separated words with double-quoted, single-quoted, and
     backslash-escaped segments. Each token represents at most one assignment.
-    Raises ValueError on unterminated quotes or dangling trailing backslash.
+    Raises ValueError on unterminated quotes, dangling trailing backslash, or
+    unsupported numeric/unicode C-escapes (\\x, \\u, \\U, octal \\[0-7]).
     """
     words = []
     n = len(rhs)
@@ -738,6 +739,8 @@ def tokenize_systemd_words(rhs):
                     if i + 1 >= n:
                         raise ValueError("dangling backslash inside quote")
                     nxt = rhs[i + 1]
+                    if nxt in ("x", "u", "U") or "0" <= nxt <= "7":
+                        raise ValueError(f"unsupported systemd C-escape \\{nxt}")
                     out.append(C_ESCAPES.get(nxt, "\\" + nxt))
                     i += 2
                     continue
@@ -758,6 +761,8 @@ def tokenize_systemd_words(rhs):
                 if i + 1 >= n:
                     raise ValueError("dangling trailing backslash")
                 nxt = rhs[i + 1]
+                if nxt in ("x", "u", "U") or "0" <= nxt <= "7":
+                    raise ValueError(f"unsupported systemd C-escape \\{nxt}")
                 out.append(C_ESCAPES.get(nxt, "\\" + nxt))
                 i += 2
                 continue
