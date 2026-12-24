@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run comment-ceiling/credits-refusal/keyring-unlock/model-list-gap tests (#26732 #16913 #10724 #1241 lane-IU)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_comment_ceiling_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_credits_refusal_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keyring_unlock_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_model_list_gap_guard.py' -v
+          python3 scripts/comment_ceiling_guard.py
+          python3 scripts/credits_refusal_guard.py
+          python3 scripts/keyring_unlock_guard.py
+          python3 scripts/model_list_gap_guard.py
       - name: Run pg-restore/pg-basebackup/pg-archive-cleanup/otel-round-robin tests (#27278 #27216 #27134 #27133 lane-IT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_restore_guard.py' -v
