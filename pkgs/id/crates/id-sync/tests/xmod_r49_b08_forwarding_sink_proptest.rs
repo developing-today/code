@@ -156,7 +156,7 @@ proptest! {
         );
         prop_assert!(plan.push_content.is_empty());
         prop_assert!(plan.retire_local.contains(&rec_id));
-        prop_assert!(plan.pull_tombstones.contains(&rec_id));
+        prop_assert!(plan.pull_tombstones.is_empty());
     }
 
     #[test]

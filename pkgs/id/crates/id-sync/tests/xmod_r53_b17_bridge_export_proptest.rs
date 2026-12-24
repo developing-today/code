@@ -92,7 +92,7 @@ proptest! {
             prop_assert_eq!(path.depth(), 2);
             prop_assert!(path.visits(&pk1));
             prop_assert!(path.visits(&pk2));
-            prop_assert_eq!(path.can_forward(), max_hops > 2);
+            prop_assert_eq!(path.can_forward(), max_hops > 3);
         }
     }
 

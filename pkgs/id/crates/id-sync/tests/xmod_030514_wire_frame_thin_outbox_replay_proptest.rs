@@ -190,7 +190,7 @@ proptest! {
 
     #[test]
     fn outbox_check_target_and_replay_check_id_handle_untrusted_strings(
-        valid_id in "[a-z0-9][a-z0-9_-]{1,31}",
+        valid_id in "[0-9a-f]{64}",
         bad_suffix in "[a-z0-9]{1,8}",
         arbitrary in ".{0,64}",
     ) {

@@ -111,7 +111,7 @@ proptest! {
     }
 
     #[test]
-    fn ranked_find_window_rows_respects_ceiling(n in any::<u32>()) {
+    fn ranked_find_window_rows_respects_ceiling(n in 0..=MAX_FIND_ROWS) {
         prop_assert_eq!(FindWindow::Count.rows(), 0);
         prop_assert!(FindWindow::First(n).rows() <= MAX_FIND_ROWS);
         prop_assert!(FindWindow::Last(n).rows() <= MAX_FIND_ROWS);

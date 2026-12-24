@@ -153,8 +153,10 @@ proptest! {
         let mut outbox = Outbox::open(&path).expect("open empty outbox");
         prop_assert!(outbox.is_empty());
 
-        outbox.enqueue("peer-target-1", env1).expect("enqueue 1");
-        outbox.enqueue("peer-target-2", env2).expect("enqueue 2");
+        let target1 = iroh::SecretKey::from_bytes(&recipient_seed).public().to_string();
+        let target2 = iroh::SecretKey::from_bytes(&audience_seed).public().to_string();
+        outbox.enqueue(&target1, env1).expect("enqueue 1");
+        outbox.enqueue(&target2, env2).expect("enqueue 2");
         prop_assert_eq!(outbox.len(), 2);
         prop_assert_eq!(outbox.pending_count(), 2);
         prop_assert_eq!(outbox.finished_count(), 0);

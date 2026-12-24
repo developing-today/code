@@ -86,6 +86,7 @@ proptest! {
         prop_assert_eq!(alloc.remaining_hops(), hops);
 
         let mut child_vec = Vector::new();
+        child_vec.insert(Dimension::Hops, hops - 1);
         child_vec.insert(Dimension::Work, child_work);
         let child_grant = alloc.allocate("peer-a", child_vec, now).unwrap();
         prop_assert_eq!(child_grant.vector.get(&Dimension::Hops).copied(), Some(hops - 1));

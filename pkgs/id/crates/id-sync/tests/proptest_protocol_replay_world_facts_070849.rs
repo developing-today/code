@@ -93,7 +93,17 @@ proptest! {
         writer_seeds in proptest::collection::vec(any::<[u8; 32]>(), 0..4),
     ) {
         let dir = tempfile::tempdir().unwrap();
-        let pins: Vec<String> = (0..pin_count).map(|i| format!("pin-{i}")).collect();
+        let pins: Vec<String> = (0..pin_count)
+            .map(|i| {
+                let pin_key = SigningKey::from_bytes(&[i as u8 + 1; 32]);
+                pin_key
+                    .verifying_key()
+                    .to_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            })
+            .collect();
         let writers: Vec<iroh::EndpointId> = writer_seeds
             .iter()
             .map(|s| iroh::SecretKey::from_bytes(s).public())

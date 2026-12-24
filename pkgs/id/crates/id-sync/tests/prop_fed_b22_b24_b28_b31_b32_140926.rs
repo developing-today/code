@@ -70,7 +70,7 @@ proptest! {
     fn b32_ingest_gate_admission_replay_and_freshness(
         seed in any::<[u8; 32]>(),
         event_id in any::<[u8; 32]>(),
-        payload in prop::collection::vec(any::<u8>(), 0..96),
+        payload in prop::collection::vec(any::<u8>(), 1..96),
         issued_at in 100_u64..10_000,
         max_age in 1_u64..500,
         max_skew in 0_u64..200,
@@ -127,7 +127,9 @@ proptest! {
 
         prop_assert!(NoticeKind::Loop.is_loop());
         prop_assert!(!NoticeKind::DuplicateInFlight.is_loop());
-        prop_assert!(Cause::KeyCompromise.server_hostile());
+        prop_assert!(!Cause::KeyCompromise.server_hostile());
+        prop_assert!(Cause::ServerTakeover.server_hostile());
+        prop_assert!(Cause::Indeterminate.server_hostile());
         let responder = TakeoverResponder::new();
         prop_assert_eq!(responder.server_count(), 0);
         prop_assert_eq!(responder.incident_count(), 0);

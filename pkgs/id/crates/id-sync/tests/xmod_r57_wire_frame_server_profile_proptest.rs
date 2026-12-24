@@ -113,7 +113,8 @@ proptest! {
             extensions: vec![],
             payload: vec![],
         };
-        let err = bad_major_frame.encode().unwrap_err();
+        let encoded = bad_major_frame.encode().expect("encode is structural only");
+        let err = FrameV1::decode(&encoded).unwrap_err();
         prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
 
         let reserved_ext = FrameV1 {
@@ -224,8 +225,9 @@ proptest! {
             grant_bytes: grant_amt,
             pause: false,
         };
+        let available_before = fc.available_credit();
         let apply_res = fc.apply_credit(&credit);
-        if fc.available_credit().saturating_add(grant_amt) <= max_window {
+        if available_before.saturating_add(grant_amt) <= max_window {
             prop_assert!(apply_res.is_ok());
             prop_assert!(!fc.is_paused());
         } else {

@@ -50,7 +50,7 @@ fn build_b04_envelope(
         ),
         (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
         (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
-        (Value::Text("suite".to_owned()), Value::Unsigned(suite)),
+        (Value::Text("suite".to_owned()), Value::UInt(suite)),
     ];
     let body_bytes = encode_canonical(&Value::Map(entries.clone())).unwrap();
     let sig = override_sig.unwrap_or_else(|| {
@@ -250,10 +250,10 @@ proptest! {
         let matched = overlap(&[(i1.clone(), cap_hash_a)], &[ann_same, ann_other_epoch], epoch);
         prop_assert_eq!(matched, vec![bind_hash(&i1, &cap_hash_a)]);
 
-        let rec = reconcile(&set_a, &set_b);
+        let rec = reconcile(&set_a, &set_b, 4);
         let expected_local_only: BTreeSet<[u8; 32]> = set_a.difference(&set_b).copied().collect();
         let expected_remote_only: BTreeSet<[u8; 32]> = set_b.difference(&set_a).copied().collect();
-        prop_assert_eq!(rec.local_only, expected_local_only);
-        prop_assert_eq!(rec.remote_only, expected_remote_only);
+        prop_assert_eq!(rec.only_local, expected_local_only);
+        prop_assert_eq!(rec.only_remote, expected_remote_only);
     }
 }

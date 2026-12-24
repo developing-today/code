@@ -102,7 +102,7 @@ proptest! {
         ts in any::<u64>(),
         bad_suffix in "[a-z]{1,8}",
     ) {
-        let valid = format!("{{stem}}.archive.{{ts}}");
+        let valid = format!("{stem}.archive.{ts}");
         prop_assert_eq!(archive_tag_timestamp(&valid), Some(ts));
 
         prop_assert_eq!(archive_tag_timestamp(&format!(".archive.{ts}")), None);

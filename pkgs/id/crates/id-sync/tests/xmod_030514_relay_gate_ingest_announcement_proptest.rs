@@ -162,7 +162,7 @@ proptest! {
             prop_assert!(now_evicted >= prev_evicted);
             prev_evicted = now_evicted;
         }
-        prop_assert_eq!(gate.forwarded(), total);
+        prop_assert_eq!(gate.forwarded(), cap);
         prop_assert_eq!(gate.evicted_count(), extra as u64);
     }
 

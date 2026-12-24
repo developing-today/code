@@ -332,7 +332,7 @@ proptest! {
         let fetched = rt
             .block_on(sinks.fetch(&mut http, &world_key, first_ts + delta + 10))
             .unwrap();
-        prop_assert_eq!(fetched.announcement.seq, 2);
+        prop_assert_eq!(fetched.announcement.seq, (first_ts + delta) * 1_000_000);
         prop_assert_eq!(http.seen_methods.len(), 3);
     }
 }

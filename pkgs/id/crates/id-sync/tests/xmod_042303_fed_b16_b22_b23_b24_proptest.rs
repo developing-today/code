@@ -104,6 +104,7 @@ proptest! {
         let mut grant_vec = BTreeMap::new();
         grant_vec.insert(Dimension::Hops, parent_hops);
         grant_vec.insert(Dimension::Work, total_work);
+        grant_vec.insert(Dimension::PeerSlots, 2);
         let grant = Grant {
             request_id: RequestId(req_bytes),
             vector: grant_vec,

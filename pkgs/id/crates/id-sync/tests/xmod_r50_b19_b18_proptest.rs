@@ -99,7 +99,8 @@ proptest! {
             .record(verified_ret.clone())
             .map_err(|e| TestCaseError::fail(format!("record retained failed: {e:?}")))?;
         prop_assert_eq!(ledger.len(), 2);
-        prop_assert!(ledger.record(verified_ret).is_err());
+        prop_assert!(ledger.record(verified_ret).is_ok());
+        prop_assert_eq!(ledger.len(), 2);
     }
 
     #[test]

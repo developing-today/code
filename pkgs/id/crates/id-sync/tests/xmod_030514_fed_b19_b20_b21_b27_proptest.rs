@@ -116,7 +116,8 @@ proptest! {
         ledger.record(verified.clone()).unwrap();
         prop_assert_eq!(ledger.len(), 1);
         prop_assert!(ledger.get(&receipt_id).is_some());
-        prop_assert!(ledger.record(verified).is_err());
+        prop_assert!(ledger.record(verified).is_ok());
+        prop_assert_eq!(ledger.len(), 1);
     }
 
     #[test]

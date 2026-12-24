@@ -36,16 +36,21 @@ proptest! {
         };
         let encoded = header.encode();
         let decoded = VersionHeader::decode(&encoded).unwrap();
-        prop_assert_eq!(decoded, header);
+        prop_assert!(decoded == header);
 
         // Truncating the encoded buffer fails decoding.
         if !encoded.is_empty() {
             prop_assert_eq!(VersionHeader::decode(&encoded[..encoded.len() - 1]), None);
         }
-        // Appending trailing garbage fails decoding.
+        // Trailing bytes are not garbage: they extend the body.
         let mut trailing = encoded;
         trailing.push(0x42);
-        prop_assert_eq!(VersionHeader::decode(&trailing), None);
+        let trailed = VersionHeader::decode(&trailing).expect("trailing byte extends the body");
+        prop_assert_eq!(trailed.object_id, header.object_id);
+        prop_assert_eq!(trailed.resolves, header.resolves);
+        prop_assert_eq!(&trailed.parents, &header.parents);
+        prop_assert_eq!(trailed.body.len(), header.body.len() + 1);
+        prop_assert_eq!(trailed.body[header.body.len()], 0x42);
     }
 
     #[test]

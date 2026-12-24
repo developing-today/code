@@ -169,9 +169,10 @@ proptest! {
 
         let dir = tempfile::tempdir().expect("tempdir creates");
         let mut outbox = Outbox::open(dir.path().join("outbox.jsonl")).expect("outbox opens");
-        let key = Payload::Envelope(env.clone()).key("peer-target");
-        outbox.enqueue("peer-target", env.clone()).expect("first enqueue");
-        outbox.enqueue("peer-target", env).expect("idempotent re-enqueue");
+        let target = iroh::SecretKey::from_bytes(&other_seed).public().to_string();
+        let key = Payload::Envelope(env.clone()).key(&target);
+        outbox.enqueue(&target, env.clone()).expect("first enqueue");
+        outbox.enqueue(&target, env).expect("idempotent re-enqueue");
         prop_assert!(outbox.due(at).contains(&key));
 
         outbox

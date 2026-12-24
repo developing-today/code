@@ -67,7 +67,9 @@ proptest! {
             name: trimmed.to_owned(),
             description: "pkarr proptest world".to_owned(),
             subject: Subject::Endpoint {
-                node_id: world_id,
+                node_id: SigningKey::from_bytes(&[world_seed.wrapping_add(111); 32])
+                    .verifying_key()
+                    .to_bytes(),
                 relay: None,
             },
             occupancy: occ,

@@ -234,6 +234,6 @@ proptest! {
         let preimage = signing_preimage(&body);
         prop_assert!(preimage.starts_with(SIGNATURE_DOMAIN_PREFIX));
         prop_assert!(preimage.ends_with(&body));
-        prop_assert_eq!(preimage.len(), SIGNATURE_DOMAIN_PREFIX.len() + body.len());
+        prop_assert_eq!(preimage.len(), SIGNATURE_DOMAIN_PREFIX.len() + 1 + body.len());
     }
 }

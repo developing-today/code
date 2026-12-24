@@ -123,10 +123,8 @@ proptest! {
         let child_grant = alloc.allocate("child-1", child_vec, now).unwrap();
         prop_assert_eq!(child_grant.vector.get(&Dimension::Hops), Some(&(hops - 1)));
         // 1 slot for child + 1 slot for forwarding itself = 2 PeerSlots committed.
-        prop_assert_eq!(
-            alloc.remaining().get(&Dimension::PeerSlots),
-            Some(&(peer_slots - 2))
-        );
+        let remaining = alloc.remaining();
+        prop_assert_eq!(remaining.get(&Dimension::PeerSlots), Some(&(peer_slots - 2)));
     }
 
     #[test]
