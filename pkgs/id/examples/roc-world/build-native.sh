@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Argument contract (#3352): takes no arguments; reject unexpected args (exit 2).
+# ABI reference: builds native `x64musl` `targets/x64musl/libhost.a` from
+# `./host/src/native_worker.zig` (via `./host/build.zig`) for `./platform.roc`,
+# pairing with `./ABI.md` (Plaza ABI v1, `plaza_abi_version() -> 1`).
 set -euo pipefail
 if [ "$#" -gt 0 ]; then
   echo "usage: build-native.sh (takes no arguments)" >&2

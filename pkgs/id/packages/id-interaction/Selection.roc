@@ -165,6 +165,41 @@ Selection := {}.{
     ## Collapse a normalized selection down to its anchor row.
     collapse_to_anchor : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
     collapse_to_anchor = |total, current| Selection.collapse(total, current, ToAnchor)
+
+    ## Move the selection cursor by one row (`Up` or `Down`), clamping at list edges.
+    ## From `Empty`, `Down` enters at row `0` and `Up` enters at `total - 1`.
+    step : U64, [Empty, Selected(Range)], [Up, Down], Bool -> [Empty, Selected(Range)]
+    step = |total, current, dir, extend| {
+        if total == 0 {
+            Empty
+        } else {
+            match Selection.resize(total, current) {
+                Empty => {
+                    row = match dir {
+                        Down => 0
+                        Up => total - 1
+                    }
+                    Selected({ anchor: row, cursor: row })
+                }
+                Selected(span) => {
+                    next_cursor = match dir {
+                        Up => if span.cursor == 0 { 0 } else { span.cursor - 1 }
+                        Down => if span.cursor + 1 >= total { total - 1 } else { span.cursor + 1 }
+                    }
+                    anchor = if extend { span.anchor } else { next_cursor }
+                    Selected({ anchor, cursor: next_cursor })
+                }
+            }
+        }
+    }
+
+    ## True when the normalized selection covers exactly one row.
+    is_single : U64, [Empty, Selected(Range)] -> Bool
+    is_single = |total, current| Selection.count(total, current) == 1
+
+    ## True when `total > 0` and the normalized selection covers every row.
+    is_all : U64, [Empty, Selected(Range)] -> Bool
+    is_all = |total, current| total > 0 and Selection.count(total, current) == total
 }
 
 remove_endpoint : U64, U64, U64, U64 -> U64
@@ -208,4 +243,20 @@ expect {
 expect {
     collapsed = Selection.collapse_to_anchor(5, Selected({ anchor: 1, cursor: 4 }))
     Selection.count(5, collapsed) == 1 and Selection.contains(5, collapsed, 1) == Bool.True
+}
+expect Selection.step(0, Empty, Down, Bool.False) == Empty
+expect spans(Selection.step(5, Empty, Down, Bool.False), 0, 0)
+expect spans(Selection.step(5, Empty, Up, Bool.False), 4, 4)
+expect spans(Selection.step(5, Selected({ anchor: 1, cursor: 2 }), Down, Bool.True), 1, 3)
+expect spans(Selection.step(5, Selected({ anchor: 1, cursor: 0 }), Up, Bool.False), 0, 0)
+expect Selection.is_single(5, Selected({ anchor: 2, cursor: 2 })) == Bool.True
+expect Selection.is_single(5, Selected({ anchor: 2, cursor: 3 })) == Bool.False
+expect Selection.is_all(5, Selection.select_all(5)) == Bool.True
+expect Selection.is_all(0, Empty) == Bool.False
+
+## Test helper: whether a selection is exactly the span from `anchor` to
+## `cursor`, since a nominal `Range` has no `==`.
+spans = |state, anchor, cursor| match state {
+    Selected(span) => span.anchor == anchor and span.cursor == cursor
+    Empty => Bool.False
 }

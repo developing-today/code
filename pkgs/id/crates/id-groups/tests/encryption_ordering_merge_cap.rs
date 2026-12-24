@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_groups::encryption::ordering::{MAX_PARENTS, Orderer, OrdererError};
 use id_groups::encryption::SCHEME_V1;
+use id_groups::encryption::ordering::{MAX_PARENTS, Orderer, OrdererError};
 use p2panda_core::SigningKey;
 use p2panda_encryption::data_scheme::ControlMessage;
 use p2panda_encryption::traits::Ordering;

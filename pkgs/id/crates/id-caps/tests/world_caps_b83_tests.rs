@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::world_caps::{
-    ArgumentType, DefaultCeiling, MAX_ARGS_BYTES, MAX_EVENT_BYTES, MAX_NAME_BYTES,
-    MAX_WANTS_BYTES, MAX_WANTS_ENTRIES, PROVIDER_REGISTRY, ProviderKind, ProviderSide,
-    RequiredScope, WANTS_VERSION, default_ceiling_names,
+    ArgumentType, DefaultCeiling, MAX_ARGS_BYTES, MAX_EVENT_BYTES, MAX_NAME_BYTES, MAX_WANTS_BYTES,
+    MAX_WANTS_ENTRIES, PROVIDER_REGISTRY, ProviderKind, ProviderSide, RequiredScope, WANTS_VERSION,
+    default_ceiling_names,
 };
 
 #[test]

@@ -30,7 +30,7 @@ function makeDirectory() {
           return this;
         },
         async first<T extends Record<string, unknown>>() {
-          return ((db.prepare(query).get(...values) as T | undefined) ?? null);
+          return (db.prepare(query).get(...values) as T | undefined) ?? null;
         },
         async all<T extends Record<string, unknown>>() {
           return db.prepare(query).all(...values) as T[];

@@ -7,15 +7,27 @@ fn error_codes_and_refusal_conversions_have_stable_names() {
     assert_eq!(ErrorCode::QueryShapeRefused.name(), "query_shape_refused");
     assert_eq!(ErrorCode::LimitExceeded.name(), "limit_exceeded");
     assert_eq!(ErrorCode::NotAvailable.name(), "not_available");
-    assert_eq!(ErrorCode::CredentialUnavailable.name(), "credential_unavailable");
+    assert_eq!(
+        ErrorCode::CredentialUnavailable.name(),
+        "credential_unavailable"
+    );
     assert_eq!(ErrorCode::RateLimited.name(), "rate_limited");
     assert_eq!(ErrorCode::Timeout.name(), "timeout");
     assert_eq!(ErrorCode::AdapterUnavailable.name(), "adapter_unavailable");
     assert_eq!(ErrorCode::TypeMappingFailed.name(), "type_mapping_failed");
 
-    assert_eq!(ErrorCode::from(RefusalCode::QueryShapeRefused), ErrorCode::QueryShapeRefused);
-    assert_eq!(ErrorCode::from(RefusalCode::LimitExceeded), ErrorCode::LimitExceeded);
-    assert_eq!(ErrorCode::from(RefusalCode::NotAvailable), ErrorCode::NotAvailable);
+    assert_eq!(
+        ErrorCode::from(RefusalCode::QueryShapeRefused),
+        ErrorCode::QueryShapeRefused
+    );
+    assert_eq!(
+        ErrorCode::from(RefusalCode::LimitExceeded),
+        ErrorCode::LimitExceeded
+    );
+    assert_eq!(
+        ErrorCode::from(RefusalCode::NotAvailable),
+        ErrorCode::NotAvailable
+    );
 }
 
 #[test]
@@ -36,5 +48,8 @@ fn classify_response_and_audience_mapping_cover_success_and_failures() {
         column: "amount".to_owned(),
         declared_type: "numeric".to_owned(),
     };
-    assert_eq!(mapping_failure.to_error(Audience::Owner).code, ErrorCode::TypeMappingFailed);
+    assert_eq!(
+        mapping_failure.to_error(Audience::Owner).code,
+        ErrorCode::TypeMappingFailed
+    );
 }

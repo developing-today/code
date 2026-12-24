@@ -85,5 +85,8 @@ async fn ask_member_reports_refused_and_timeout_errors() {
         Duration::from_millis(10),
     )
     .await;
-    assert_eq!(timed_out, Err(HistoryError::Timeout(Duration::from_millis(10))));
+    assert_eq!(
+        timed_out,
+        Err(HistoryError::Timeout(Duration::from_millis(10)))
+    );
 }

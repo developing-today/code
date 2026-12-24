@@ -24,11 +24,11 @@ RFC 8869 defines cellular scenarios using 3GPP Urban Macro / Pedestrian / Vehicu
 
 Wi-Fi scenarios model an Access Point (AP) serving multiple stations (STAs) under DCF / EDCA:
 
-| Scenario | Stress Mechanism | Target CC Behavior |
-| --- | --- | --- |
-| **Multiple STAs / Competing Media** | Contention-window backoff and airtime sharing across stations | Converge fairly without driving AP TX queue into oscillation |
-| **Media + Greedy TCP Uploads/Downloads** | AP buffer filling + TCP ACK contention on shared medium | Keep 95th-percentile queueing delay bounded despite TCP bursts |
-| **Hidden Terminals / Varying PHY Rate** | Sudden MCS (Modulation and Coding Scheme) rate-adaptation drops | React swiftly to reduced airtime capacity without prolonged packet loss |
+| Scenario                                 | Stress Mechanism                                                | Target CC Behavior                                                      |
+| ---------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| **Multiple STAs / Competing Media**      | Contention-window backoff and airtime sharing across stations   | Converge fairly without driving AP TX queue into oscillation            |
+| **Media + Greedy TCP Uploads/Downloads** | AP buffer filling + TCP ACK contention on shared medium         | Keep 95th-percentile queueing delay bounded despite TCP bursts          |
+| **Hidden Terminals / Varying PHY Rate**  | Sudden MCS (Modulation and Coding Scheme) rate-adaptation drops | React swiftly to reduced airtime capacity without prolonged packet loss |
 
 ## 4. Relevance to `developing-today/code`
 

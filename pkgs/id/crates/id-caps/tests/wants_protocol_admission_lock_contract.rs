@@ -33,7 +33,10 @@ fn lock_error_codes_and_display_strings_are_stable() {
     let cases = [
         (LockError::Parse("bad".to_owned()), "lock.parse"),
         (LockError::TooLarge, "lock.too_large"),
-        (LockError::UnknownVerb("fly".to_owned()), "lock.unknown_verb"),
+        (
+            LockError::UnknownVerb("fly".to_owned()),
+            "lock.unknown_verb",
+        ),
         (LockError::TooDeep, "lock.too_deep"),
         (LockError::TooManyNodes, "lock.too_many_nodes"),
         (LockError::BadName, "lock.bad_name"),
@@ -42,8 +45,14 @@ fn lock_error_codes_and_display_strings_are_stable() {
             LockError::UnknownScope("root".to_owned()),
             "lock.unknown_scope",
         ),
-        (LockError::NegatedPresentedFact, "lock.negated_presented_fact"),
-        (LockError::Cycle(lock_ref("world", Verb::Enter)), "lock.cycle"),
+        (
+            LockError::NegatedPresentedFact,
+            "lock.negated_presented_fact",
+        ),
+        (
+            LockError::Cycle(lock_ref("world", Verb::Enter)),
+            "lock.cycle",
+        ),
         (LockError::TooManyHops, "lock.too_many_hops"),
     ];
 
@@ -124,16 +133,45 @@ fn validate_references_enforces_exact_max_indirect_hops_and_cycle_detection() {
 }
 
 #[test]
-fn check_name_accepts_whitespace_and_controls_and_hex_accepts_uppercase_drift_pin() {
-    // Drift pin (documented in EXPOSITION.md & PROPOSED_ISSUES.md):
-    // `check_name` only checks byte length in 1..=MAX_NAME_BYTES, so whitespace
-    // and control characters currently pass `validate_lock`.
+fn check_name_rejects_whitespace_and_controls_and_hex_accepts_uppercase() {
+    // Oracle: `check_name` rejects empty, overlong, whitespace-padded/only,
+    // and ASCII/Unicode control-character names with `LockError::BadName`.
     assert_eq!(MAX_NAME_BYTES, 64);
-    assert!(validate_lock(&LockExpr::Role("   ".to_owned())).is_ok());
-    assert!(validate_lock(&LockExpr::Tag("line1\nline2".to_owned())).is_ok());
-    assert!(validate_lock(&LockExpr::Lock(lock_ref("room\0id", Verb::Speak))).is_ok());
+    assert_eq!(
+        validate_lock(&LockExpr::Role("   ".to_owned())),
+        Err(LockError::BadName)
+    );
+    assert_eq!(
+        validate_lock(&LockExpr::Tag("line1\nline2".to_owned())),
+        Err(LockError::BadName)
+    );
+    assert_eq!(
+        validate_lock(&LockExpr::Lock(lock_ref("room\0id", Verb::Speak))),
+        Err(LockError::BadName)
+    );
+    assert_eq!(
+        validate_lock(&LockExpr::Role(" mod".to_owned())),
+        Err(LockError::BadName)
+    );
+    assert_eq!(
+        validate_lock(&LockExpr::Role("mod ".to_owned())),
+        Err(LockError::BadName)
+    );
+    assert_eq!(
+        validate_lock(&LockExpr::Tag("a\tb".to_owned())),
+        Err(LockError::BadName)
+    );
+    assert_eq!(
+        validate_lock(&LockExpr::Tag("a\rb".to_owned())),
+        Err(LockError::BadName)
+    );
+    assert_eq!(
+        validate_lock(&LockExpr::Tag("\u{0085}".to_owned())),
+        Err(LockError::BadName)
+    );
 
-    // `decode_key_hex` accepts uppercase hex and matches lowercase agent bytes.
+    // `decode_key_hex` intentionally remains case-insensitive (0-9a-fA-F) for
+    // backward compatibility and matches decoded `[u8; 32]` agent bytes.
     assert_eq!(decode_key_hex(UPPER_HEX_A), Some(KEY_A));
     assert_eq!(decode_key_hex(LOWER_HEX_A), Some(KEY_A));
     let facts = AdmissionFacts {
@@ -144,9 +182,9 @@ fn check_name_accepts_whitespace_and_controls_and_hex_accepts_uppercase_drift_pi
 }
 
 #[test]
-fn decision_deciding_atom_behavior_on_any_of_and_not_empty_all_of_drift_pin() {
-    // Drift pin (documented in EXPOSITION.md & PROPOSED_ISSUES.md):
-    // `AnyOf` returns the LAST failing child on refusal, and `Not(AllOf([]))`
+fn decision_deciding_atom_behavior_on_any_of_and_not_empty_all_of() {
+    // Oracle: matches the reconciled `Decision::deciding` contract:
+    // `AnyOf` refusal returns the LAST failing alternative, and `Not(AllOf([]))`
     // refuses with `deciding: None`.
     let facts = AdmissionFacts::default();
     let any_fail = LockExpr::AnyOf(vec![

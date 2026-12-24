@@ -34,7 +34,10 @@ fn error_variants_format_informative_messages() {
             },
             "fetch failed for https://pds.example/xrpc: timeout",
         ),
-        (Error::Live("bad frame".to_owned()), "live follow error: bad frame"),
+        (
+            Error::Live("bad frame".to_owned()),
+            "live follow error: bad frame",
+        ),
     ];
 
     for (err, expected) in cases {

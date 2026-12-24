@@ -16,6 +16,12 @@
 # proof that every street has a legal solution.
 #
 # Stall values are the ware times two plus the facing: 0 for < and 1 for >.
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocText
+import lib.RocList
+
 Model : {
     seed : U64, difficulty : U64, north : List(U64), south : List(U64), goal : List(U64),
     par : U64, cursor : U64, pick : U64, stack : List(U64), phase : Str, path : Str,
@@ -43,26 +49,11 @@ max_path = 600
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 Draw : { rng : U64, index : U64 }
 
-## Park-Miller draws, rejecting the top sliver so every index is equally likely.
+## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- reflections ---------------------------------------------------------------
 
@@ -85,7 +76,7 @@ target_of = |north| {
 near : List(U64), List(U64) -> Bool
 near = |row, goal| {
     n = List.len(row)
-    List.any(indices(n), |i| List.any(indices(n), |j| j >= i and mirror_span(row, i, j) == goal))
+    List.any(RocList.indices(n), |i| List.any(RocList.indices(n), |j| j >= i and mirror_span(row, i, j) == goal))
 }
 
 ## ---- dealing --------------------------------------------------------------------
@@ -147,7 +138,7 @@ deal = |seed, difficulty|
     } else {
         n = if difficulty == 2 { 5 } else { 6 }
         k = if difficulty == 2 { 3 } else { 5 }
-        wares = shuffle(indices(n), seed * 3 + difficulty + 1, [])
+        wares = shuffle(RocList.indices(n), seed * 3 + difficulty + 1, [])
         faced = face(wares.row, 0, wares.rng, [])
         goal = target_of(faced.row)
         mixed = scramble(goal, goal, faced.rng, k, n, n)
@@ -182,7 +173,7 @@ picking : Model -> Bool
 picking = |m| m.pick < stalls(m)
 
 matching : Model -> U64
-matching = |m| List.count_if(indices(stalls(m)), |i| List.get(m.south, i) == List.get(m.goal, i))
+matching = |m| List.count_if(RocList.indices(stalls(m)), |i| List.get(m.south, i) == List.get(m.goal, i))
 
 ## ---- play -------------------------------------------------------------------------
 
@@ -226,7 +217,7 @@ undo = |m|
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -253,7 +244,7 @@ points = |m| {
 sign : U64 -> Str
 sign = |v| {
     arrow = if v % 2 == 1 { ">" } else { "<" }
-    "  ${arrow}${as_text([(v / 2).to_u8_wrap() + 65])}"
+    "  ${arrow}${RocText.text_of([(v / 2).to_u8_wrap() + 65])}"
 }
 
 row_text : Str, List(U64) -> Str
@@ -264,7 +255,7 @@ in_span = |m, i| picking(m) and ((i >= m.pick and i <= m.cursor) or (i >= m.curs
 
 marker_text : Model -> Str
 marker_text = |m| {
-    cells = List.map(indices(stalls(m)), |i|
+    cells = List.map(RocList.indices(stalls(m)), |i|
         if i == m.cursor { "  ^^" }
         else if picking(m) and i == m.pick { "  **" }
         else if in_span(m, i) { "  --" }
@@ -274,7 +265,7 @@ marker_text = |m| {
 
 match_text : Model -> Str
 match_text = |m| {
-    cells = List.map(indices(stalls(m)), |i| if List.get(m.south, i) == List.get(m.goal, i) { "  ok" } else { "  .." })
+    cells = List.map(RocList.indices(stalls(m)), |i| if List.get(m.south, i) == List.get(m.goal, i) { "  ok" } else { "  .." })
     "Match   ${Str.join_with(cells, "")}"
 }
 
@@ -308,38 +299,23 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"mirror-market\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Mirror Market ${m.phase} on ${level_name(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"trades\":${trades(m).to_str()},\"par\":${m.par.to_str()},\"stalls\":${stalls(m).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "mirror-market", title: "Mirror Market", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "trades", value: trades(m) }, { name: "par", value: m.par }, { name: "stalls", value: stalls(m) }],
+})
 
 ## ---- snapshot ---------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore deals the same street and replays every trade.
 snapshot : Model -> Str
-snapshot = |m| "MM1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("MM1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("MM1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "MM1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests ------------------------------------------------------------------------
 
@@ -372,17 +348,17 @@ expect {
 }
 expect start(1, 3).north == [1, 6, 5, 3, 8, 11] and start(1, 3).south == [10, 0, 8, 4, 2, 6]
 # Every dealt street is unsolved and at least two trades away.
-expect List.all(indices(seed_count), |s| {
+expect List.all(RocList.indices(seed_count), |s| {
     d = deal(s, 2)
     goal = target_of(d.north)
     d.south != goal and !near(d.south, goal) and d.par >= 3
 })
-expect List.all(indices(seed_count), |s| {
+expect List.all(RocList.indices(seed_count), |s| {
     d = deal(s, 3)
     goal = target_of(d.north)
     d.south != goal and !near(d.south, goal) and d.par == 5
 })
-expect List.count_if(indices(seed_count), |s| deal(s, 2).par == 4) == 5
+expect List.count_if(RocList.indices(seed_count), |s| deal(s, 2).par == 4) == 5
 expect {
     out = play(init(0), route_zero)
     out.phase == "won" and trades(out) == 3 and points(out) == 575 and restore(snapshot(out)) == out

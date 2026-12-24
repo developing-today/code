@@ -1,14 +1,7 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::presentation_asset::{AssetId, AssetRef};
-use id_core::presentation_fallback::{
-    FallbackCandidate, FallbackError, FallbackPlan, RenderedArt,
-};
+use id_core::presentation_fallback::{FallbackCandidate, FallbackError, FallbackPlan, RenderedArt};
 use id_core::presentation_policy::Rung;
 use std::collections::BTreeSet;
 

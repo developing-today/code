@@ -27,7 +27,11 @@ fn signed_at_seq(key: &SigningKey, seq: u64) -> SignedAnnouncement {
 fn layer_display_and_arbitrate_picks_highest_seq() {
     assert_eq!(Layer::Invite.to_string(), "invite link");
     assert_eq!(Layer::Pkarr.to_string(), "pkarr");
-    assert!(Layer::Registry([0xab; 32]).to_string().starts_with("registry abababab"));
+    assert!(
+        Layer::Registry([0xab; 32])
+            .to_string()
+            .starts_with("registry abababab")
+    );
 
     let key = SigningKey::from_bytes(&[21u8; 32]);
     let world_id = key.verifying_key().to_bytes();
@@ -45,6 +49,9 @@ fn layer_display_and_arbitrate_picks_highest_seq() {
     .unwrap();
     assert_eq!(res.layer, Layer::Pkarr);
     assert_eq!(res.announcement, newer);
-    assert!(res.considered.contains(&(Layer::Invite, Outcome::Superseded { seq: 1 })));
+    assert!(
+        res.considered
+            .contains(&(Layer::Invite, Outcome::Superseded { seq: 1 }))
+    );
     assert!(res.considered.contains(&(Layer::Pkarr, Outcome::Chosen)));
 }

@@ -92,12 +92,7 @@ export function parseIdentityMeResponse(payload: unknown): IdentityMeResponse {
  * server saying the name is unset.
  */
 export function meResponseCarriesName(payload: unknown): boolean {
-  return (
-    typeof payload === "object" &&
-    payload !== null &&
-    !Array.isArray(payload) &&
-    Object.prototype.hasOwnProperty.call(payload, "name")
-  );
+  return typeof payload === "object" && payload !== null && !Array.isArray(payload) && Object.hasOwn(payload, "name");
 }
 
 /**

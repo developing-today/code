@@ -45,6 +45,14 @@ pub enum HostedCommand {
         /// The hosted store.
         #[command(flatten)]
         target: HostedTarget,
+        /// Resume from this consumer group's log offset (#29679). Defaults
+        /// to `peer:` and the first 16 hex characters of the ID key, so
+        /// each node keeps its own place in the log.
+        #[arg(long, value_name = "NAME", conflicts_with = "per_author")]
+        log_group: Option<String>,
+        /// Skip the log and pull by per-author positions only.
+        #[arg(long)]
+        per_author: bool,
     },
     /// Synchronize local-first graph events and offline outbox with the
     /// central hosted store, advancing verbatim custody states.
@@ -72,7 +80,7 @@ impl HostedCommand {
         match self {
             Self::Heads { target }
             | Self::Push { target }
-            | Self::Pull { target }
+            | Self::Pull { target, .. }
             | Self::Sync { target, .. }
             | Self::Custody { target } => target,
         }

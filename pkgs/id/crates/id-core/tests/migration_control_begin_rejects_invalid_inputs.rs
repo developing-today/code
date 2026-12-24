@@ -10,27 +10,75 @@ fn j(s: &str) -> Jurisdiction {
 #[test]
 fn begin_validates_inputs_and_initializes_pending_record() {
     assert_eq!(
-        MigrationRecord::begin(MigrationId(String::new()), "a", j("eu"), j("us"), "op", 10, 50),
+        MigrationRecord::begin(
+            MigrationId(String::new()),
+            "a",
+            j("eu"),
+            j("us"),
+            "op",
+            10,
+            50
+        ),
         Err(MigrationError::EmptyMigrationId)
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId(String::from("m1")), "", j("eu"), j("us"), "op", 10, 50),
+        MigrationRecord::begin(
+            MigrationId(String::from("m1")),
+            "",
+            j("eu"),
+            j("us"),
+            "op",
+            10,
+            50
+        ),
         Err(MigrationError::EmptyAccount)
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId(String::from("m1")), "a", j(""), j("us"), "op", 10, 50),
+        MigrationRecord::begin(
+            MigrationId(String::from("m1")),
+            "a",
+            j(""),
+            j("us"),
+            "op",
+            10,
+            50
+        ),
         Err(MigrationError::EmptyJurisdiction)
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId(String::from("m1")), "a", j("eu"), j(""), "op", 10, 50),
+        MigrationRecord::begin(
+            MigrationId(String::from("m1")),
+            "a",
+            j("eu"),
+            j(""),
+            "op",
+            10,
+            50
+        ),
         Err(MigrationError::EmptyJurisdiction)
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId(String::from("m1")), "a", j("eu"), j("eu"), "op", 10, 50),
+        MigrationRecord::begin(
+            MigrationId(String::from("m1")),
+            "a",
+            j("eu"),
+            j("eu"),
+            "op",
+            10,
+            50
+        ),
         Err(MigrationError::SameJurisdiction(String::from("eu")))
     );
     assert_eq!(
-        MigrationRecord::begin(MigrationId(String::from("m1")), "a", j("eu"), j("us"), "op", 10, 0),
+        MigrationRecord::begin(
+            MigrationId(String::from("m1")),
+            "a",
+            j("eu"),
+            j("us"),
+            "op",
+            10,
+            0
+        ),
         Err(MigrationError::ZeroLeaseTtl)
     );
 

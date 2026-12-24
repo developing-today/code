@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   AdmissionGate,
+  AdmissionRejection,
   ScopeBindingAuthorizer,
   StaticSignerDirectory,
   admissionContext,
@@ -82,12 +83,9 @@ test("AdmissionGate tracks key cache hits, misses, coalescing, evictions, and cl
   directory.register("signer-2", env2.pubKey);
   const authorizer = new ScopeBindingAuthorizer();
 
-  const gate = new AdmissionGate(
-    { admittedDomains: new Set([DOMAIN]), maxPayloadBytes: 4096 },
-    directory,
-    authorizer,
-    { maxKeyCacheSize: 1 },
-  );
+  const gate = new AdmissionGate({ admittedDomains: new Set([DOMAIN]), maxPayloadBytes: 4096 }, directory, authorizer, {
+    maxKeyCacheSize: 1,
+  });
 
   assert.deepEqual(gate.keyCacheStats(), {
     size: 0,
@@ -100,10 +98,7 @@ test("AdmissionGate tracks key cache hits, misses, coalescing, evictions, and cl
 
   // Concurrent cold calls for signer-1 coalesce the key import.
   const ctx1 = admissionContext("signer-1", "tenant-1", "admission:write");
-  await Promise.all([
-    gate.admitCanonical(env1.envelope, ctx1),
-    gate.admitCanonical(env1.envelope, ctx1),
-  ]);
+  await Promise.all([gate.admitCanonical(env1.envelope, ctx1), gate.admitCanonical(env1.envelope, ctx1)]);
   const afterConcurrent = gate.keyCacheStats();
   assert.equal(afterConcurrent.size, 1);
   assert.ok(afterConcurrent.misses >= 1 && afterConcurrent.misses <= 2);
@@ -129,4 +124,82 @@ test("AdmissionGate tracks key cache hits, misses, coalescing, evictions, and cl
   assert.equal(afterClear.size, 0);
   assert.equal(afterClear.hits, hitsBeforeWarm + 1);
   assert.equal(afterClear.evictions, 1);
+});
+
+test("AdmissionGate single-pass parseEnvelope rejects unknown fields and enforces UTF-8 label byte bounds", async () => {
+  const kp = (await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"])) as CryptoKeyPair;
+  const pubKey = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+  const payload = encoder.encode("check");
+  const payloadDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", payload));
+  const directory = new StaticSignerDirectory();
+  directory.register("signer-1", pubKey);
+  const gate = new AdmissionGate({}, directory, new ScopeBindingAuthorizer());
+  const ctx = admissionContext("signer-1", "tenant-1", "admission:write");
+
+  const validBody = map([
+    [text("v"), uint(1n)],
+    [text("domain"), text(DOMAIN)],
+    [text("context"), text("tenant-1")],
+    [text("signer_id"), text("signer-1")],
+    [text("key"), bytes(pubKey)],
+    [text("suite"), text("ed25519")],
+    [
+      text("payload_id"),
+      map([
+        [text("digest"), bytes(payloadDigest)],
+        [text("profile"), text(PROFILE)],
+      ]),
+    ],
+    [text("payload_length"), uint(BigInt(payload.length))],
+  ]);
+
+  // Unknown top-level envelope field
+  const badEnvelope = encodeCanonical(
+    map([
+      [text("body"), validBody],
+      [text("extra"), uint(1n)],
+      [text("payload"), bytes(payload)],
+      [text("signature"), bytes(new Uint8Array(64))],
+    ]),
+  );
+  await assert.rejects(
+    () => gate.admitCanonical(badEnvelope, ctx),
+    (err: unknown) =>
+      err instanceof AdmissionRejection &&
+      err.rejectionClass === "malformed" &&
+      /envelope: unknown field extra/.test(err.message),
+  );
+
+  // Non-ASCII UTF-8 label exceeding 256 bytes (129 * 2 = 258 UTF-8 bytes, but UTF-16 length is 129)
+  const overlongUtf8Domain = "é".repeat(129);
+  const longDomainBody = map([
+    [text("v"), uint(1n)],
+    [text("domain"), text(overlongUtf8Domain)],
+    [text("context"), text("tenant-1")],
+    [text("signer_id"), text("signer-1")],
+    [text("key"), bytes(pubKey)],
+    [text("suite"), text("ed25519")],
+    [
+      text("payload_id"),
+      map([
+        [text("digest"), bytes(payloadDigest)],
+        [text("profile"), text(PROFILE)],
+      ]),
+    ],
+    [text("payload_length"), uint(BigInt(payload.length))],
+  ]);
+  const longDomainEnv = encodeCanonical(
+    map([
+      [text("body"), longDomainBody],
+      [text("payload"), bytes(payload)],
+      [text("signature"), bytes(new Uint8Array(64))],
+    ]),
+  );
+  await assert.rejects(
+    () => gate.admitCanonical(longDomainEnv, ctx),
+    (err: unknown) =>
+      err instanceof AdmissionRejection &&
+      err.rejectionClass === "malformed" &&
+      /field domain: is too long/.test(err.message),
+  );
 });
