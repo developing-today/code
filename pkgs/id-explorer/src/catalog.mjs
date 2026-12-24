@@ -32,21 +32,46 @@ function personal(id) {
 // Lifetime users per title and the visit_order size, kept by triggers so a
 // first visit and a projection no longer count every lifetime row (#29589).
 // A store that cannot create triggers keeps counting the tables.
-// Lifetime users only ever grow: recycling a closed visit at capacity keeps
-// the count, and a recycled account that returns is counted again.
-const COUNT_TRIGGERS = ["visits_users_insert", "visits_count_insert", "visits_count_delete",
+// Lifetime users only ever grow. A visit record that leaves the table (it
+// is recycled at capacity) keeps its account-title key in visit_retired, so
+// the account is not counted a second time when it returns. Only the newest
+// RETIRED_KEYS keys are kept: an account retired before those is counted again.
+const RETIRED_KEYS = 1_000_000;
+const COUNT_TRIGGERS = ["visits_users_first", "visits_retire_delete", "visits_count_insert", "visits_count_delete",
   "visit_order_count_insert", "visit_order_count_delete"];
-const RETIRED_TRIGGERS = ["visits_users_delete"];
+// The counters written before retired keys existed; such a store keeps them.
+const COUNTED_BEFORE_RETIRED = ["visits_users_insert", "visits_count_insert", "visits_count_delete",
+  "visit_order_count_insert", "visit_order_count_delete"];
+const RETIRED_TRIGGERS = ["visits_users_delete", "visits_users_insert"];
+function retireTriggers(rows) {
+  rows(`CREATE TABLE IF NOT EXISTS visit_retired (
+    seq INTEGER PRIMARY KEY, id TEXT NOT NULL, actor TEXT NOT NULL, UNIQUE(id, actor))`);
+  rows(`CREATE TRIGGER visits_users_first AFTER INSERT ON visits BEGIN
+    INSERT INTO visit_users(id, n) SELECT NEW.id, 1
+      WHERE NOT EXISTS (SELECT 1 FROM visit_retired WHERE id = NEW.id AND actor = NEW.actor)
+      ON CONFLICT(id) DO UPDATE SET n = n + 1;
+    DELETE FROM visit_retired WHERE id = NEW.id AND actor = NEW.actor;
+  END`);
+  rows(`CREATE TRIGGER visits_retire_delete AFTER DELETE ON visits BEGIN
+    INSERT OR IGNORE INTO visit_retired(id, actor) VALUES (OLD.id, OLD.actor);
+  END`);
+}
 function countedTables(rows) {
   try {
     rows("CREATE TABLE IF NOT EXISTS visit_users (id TEXT PRIMARY KEY, n INTEGER NOT NULL)");
     rows("CREATE TABLE IF NOT EXISTS table_counts (name TEXT PRIMARY KEY, n INTEGER NOT NULL)");
     const present = new Set(rows("SELECT name FROM sqlite_master WHERE type = 'trigger'").map(r => r.name));
     if (COUNT_TRIGGERS.every(name => present.has(name))) return true;
+    if (COUNTED_BEFORE_RETIRED.every(name => present.has(name))) {
+      // Its counters already include records recycled earlier, so keep them.
+      // Accounts recycled before this upgrade count again if they return.
+      rows("DROP TRIGGER IF EXISTS visits_users_insert");
+      retireTriggers(rows);
+      return true;
+    }
     for (const name of [...COUNT_TRIGGERS, ...RETIRED_TRIGGERS]) rows(`DROP TRIGGER IF EXISTS ${name}`);
-    rows(`CREATE TRIGGER visits_users_insert AFTER INSERT ON visits BEGIN
-      INSERT INTO visit_users(id, n) VALUES (NEW.id, 1) ON CONFLICT(id) DO UPDATE SET n = n + 1;
-    END`);
+    rows("DROP TABLE IF EXISTS visit_retired");
+    retireTriggers(rows);
     rows(`CREATE TRIGGER visits_count_insert AFTER INSERT ON visits BEGIN
       INSERT INTO table_counts(name, n) VALUES ('visits', 1) ON CONFLICT(name) DO UPDATE SET n = n + 1;
     END`);
@@ -80,9 +105,11 @@ function checkActor(actor) {
 export class Catalog {
   #sql;
   #counted = false;
+  #retiredKeys;
 
-  constructor(sql, seeds) {
+  constructor(sql, seeds, { retiredKeys = RETIRED_KEYS } = {}) {
     this.#sql = sql;
+    this.#retiredKeys = retiredKeys;
     this.rows = (query, ...params) => sql.exec(query, ...params).toArray();
     this.one = (...args) => this.rows(...args)[0];
     this.seeds = new Map(seeds.map(seed => [seed.id, seed]));
@@ -489,9 +516,16 @@ export class Catalog {
         (started === current.started && session <= current.session))) return false;
     if (current.session === null && this.#visitOrderSize() >= MAX_VISITS) {
       // At capacity, recycle closed rows that can no longer admit a replay.
-      const evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
+      let evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
         SELECT rowid FROM visit_order WHERE revision IS NULL AND started < ? LIMIT 32
       ) RETURNING id`, now - START_WINDOW);
+      // A tab that closes without its leave keeps an open row. Once its lease
+      // has expired and its start is past the admission window, no ping or
+      // leave from that session can apply again, so recycle it too (#29589).
+      if (!evicted.length) evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
+        SELECT o.rowid FROM visit_order o WHERE o.started < ? AND NOT EXISTS (
+          SELECT 1 FROM visits v WHERE v.id = o.id AND v.actor = o.actor AND v.seen > ?) LIMIT 32
+      ) RETURNING id`, now - START_WINDOW, now - TTL);
       requireValue(evicted.length, "Visitor capacity reached.", 409);
     }
     this.rows(`INSERT INTO visit_order(id, actor, session, started, revision) VALUES (?, ?, ?, ?, ?)
@@ -507,13 +541,17 @@ export class Catalog {
 
   // At capacity, recycle the oldest visit records with no live lease so a
   // new account is still recorded (#29589). Their lifetime users stay
-  // counted. Only a directory full of live leases refuses a new visitor.
+  // counted, and their keys move to visit_retired so a returning account is
+  // not counted twice. Only a directory full of live leases refuses a new visitor.
   #admitVisitor(now) {
     if (this.#visitsSize() < MAX_VISITS) return;
     const recycled = this.#counted ? this.rows(`DELETE FROM visits WHERE rowid IN (
       SELECT rowid FROM visits WHERE seen IS NULL OR seen <= ? LIMIT 32
     ) RETURNING id`, now - TTL) : [];
     requireValue(recycled.length, "Visitor capacity reached.", 409);
+    // Keys only ever get higher sequence numbers, so this keeps at most the
+    // newest retiredKeys keys with one indexed delete.
+    this.rows(`DELETE FROM visit_retired WHERE seq <= (SELECT max(seq) FROM visit_retired) - ?`, this.#retiredKeys);
   }
 
   #visitOrderSize() {

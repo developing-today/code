@@ -17,3 +17,10 @@ The calculations assume complete mixing. They are calculation aids only, not vet
 - `undo` / `redo` — step backward or forward across active snapshots.
 - `export csv|md|json|graph` — export workspace state.
 - `example`, `reset`, `help` — standard actions.
+
+## Manifest, Build, and Test
+
+- **App ID & Route:** `aquarium-stocking` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/aquarium-stocking`, `wasm_bundle = "web/aquarium-stocking-web.wasm"`).
+- **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Tests & Build:** `roc test core/main.roc` (19 inline `expect` tests in `core/App.roc`) and `bash web/build.sh` (from `pkgs/id/apps/aquarium-stocking/`).

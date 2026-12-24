@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Killer Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds
 ## the digits 1 to 9 once each, and the digits inside each dashed cage add
@@ -73,13 +74,6 @@ no_cell = 81
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
@@ -90,7 +84,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             { items: swap(acc.items, i, j), state: s }
         }
@@ -134,7 +128,7 @@ deal : U64, U64 -> Model
 deal = |seed, level| {
     solution = solved_grid(seed)
     cages = make_cages(seed, solution)
-    order = shuffle(RocList.range(0, 81), rng_next(U64.bitwise_xor(seed, 6364136223846793005)))
+    order = shuffle(RocList.range(0, 81), Rng.step(U64.bitwise_xor(seed, 6364136223846793005)))
     fresh(seed, level, solution, cages, carve(solution, cages, order.items, clue_target(level)))
 }
 
@@ -166,12 +160,12 @@ cages_of = |model| { cage_of: model.cage_of, sums: model.sums }
 ## transpose. Each of these keeps every row, column and box a permutation.
 solved_grid : U64 -> List(U64)
 solved_grid = |seed| {
-    digits = shuffle(RocList.range(0, 9), rng_next(U64.bitwise_xor(seed, 11400714819323198485)))
+    digits = shuffle(RocList.range(0, 9), Rng.step(U64.bitwise_xor(seed, 11400714819323198485)))
     bands = shuffle(RocList.range(0, 3), digits.state)
     stacks = shuffle(RocList.range(0, 3), bands.state)
     rows = three_perms(stacks.state)
     cols = three_perms(rows.state)
-    flip = rng_next(cols.state) % 2 == 1
+    flip = Rng.step(cols.state) % 2 == 1
     pick = |perm, i| List.get(perm, i) ?? 0
     within = |perms, band, i| List.get(List.get(perms, band) ?? [], i) ?? 0
     List.map(RocList.range(0, 81), |i| {
@@ -204,14 +198,14 @@ neighbours = |i| {
 ## holds. A cage that runs out of room stays smaller, down to one cell.
 make_cages : U64, List(U64) -> Cages
 make_cages = |seed, solution| {
-    order = shuffle(RocList.range(0, 81), rng_next(U64.bitwise_xor(seed, 7046029254386353131)))
+    order = shuffle(RocList.range(0, 81), Rng.step(U64.bitwise_xor(seed, 7046029254386353131)))
     digit = |i| List.get(solution, i) ?? 0
     done = List.fold(order.items, { cage_of: List.repeat(no_cell, 81), sums: [], state: order.state }, |acc, i| {
         if (List.get(acc.cage_of, i) ?? 0) != no_cell {
             acc
         } else {
             k = List.len(acc.sums)
-            s0 = rng_next(acc.state)
+            s0 = Rng.step(acc.state)
             size = 2 + s0 % 3
             grown = List.fold(RocList.range(0, 3), { members: [i], cage_of: RocList.replace_at(acc.cage_of, i, k), state: s0 }, |g, _step| {
                 if List.len(g.members) >= size {
@@ -222,7 +216,7 @@ make_cages = |seed, solution| {
                     if List.is_empty(options) {
                         g
                     } else {
-                        s = rng_next(g.state)
+                        s = Rng.step(g.state)
                         j = List.get(options, s % List.len(options)) ?? 0
                         { members: List.append(g.members, j), cage_of: RocList.replace_at(g.cage_of, j, k), state: s }
                     }

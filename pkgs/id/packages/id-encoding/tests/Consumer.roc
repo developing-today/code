@@ -13,6 +13,11 @@ expect Base16.encode(bytes) == "0000ff1080"
 expect Base16.encode_upper(bytes) == "0000FF1080"
 expect Base16.decode(Base16.encode_upper(bytes)) == Ok(bytes)
 expect Base16.decode("0000FF1080") == Ok(bytes)
+expect Base16.normalize("0000FF1080") == Ok("0000ff1080")
+expect Base16.is_lowercase("0000ff1080") == Bool.True
+expect Base16.is_lowercase("0000FF1080") == Bool.False
+expect Base16.decode_str(Base16.encode_str_upper("hello")) == Ok("hello")
+expect Base16.decode_str("ff") == Err(BadUtf8)
 expect Base32.encode(bytes) == "AAAP6EEA"
 expect Base32.decode("aaap6eea") == Ok(bytes)
 expect Base58.encode(bytes) == "112Ug4F"

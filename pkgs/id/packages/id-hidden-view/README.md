@@ -28,3 +28,11 @@ Inspection helpers operate directly on projected outputs without touching the
 unredacted model: `HiddenView.hand_len`, `HiddenView.is_visible`, and
 `HiddenView.visible_cards` inspect `Hand(a)` rows; `HiddenView.visible_slots`
 and `HiddenView.count_face_up` inspect `List(Slot(a))` rows.
+
+For callers toggling between own-hand and others-only visibility dynamically,
+`HiddenView.project(viewer, hands, reveal_own)` is the underlying helper behind
+`own_only` (`reveal_own = Bool.True`) and `others_only`
+(`reveal_own = Bool.False`), redacting all hands when `viewer` is out of range.
+The module exposes two polymorphic row/slot types:
+`Hand(a) : [Visible(List(a)), Redacted(U64)]` and
+`Slot(a) : [FaceUp(a), FaceDown]`.

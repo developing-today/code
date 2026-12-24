@@ -18,10 +18,10 @@ A deterministic single-runway air-traffic sequencing puzzle written in Roc. Plan
 Seeds are normalized modulo `100` (`0..99`). Each run spawns three aircraft:
 
 | Plane | Arrival Tick | Initial Fuel Deadline |
-| --- | --- | --- |
-| `a` | `1` | `6 + (seed % 3)` |
-| `b` | `0` | `2 + (seed % 3)` |
-| `c` | `2` | `8 + (seed % 3)` |
+| ----- | ------------ | --------------------- |
+| `a`   | `1`          | `6 + (seed % 3)`      |
+| `b`   | `0`          | `2 + (seed % 3)`      |
+| `c`   | `2`          | `8 + (seed % 3)`      |
 
 Landing an arrived plane when `ticks >= runway_free` and `ticks < plane.fuel` awards `plane.fuel - ticks` points and locks the runway until `ticks + 2`. If any unlanded plane reaches `ticks >= plane.fuel` on a tick, the run ends with `outcome = "lost"`.
 
@@ -32,7 +32,7 @@ Commands are lowercase and case-sensitive (`update` in `game/Game.roc`):
 - `a`, `b`, `c`: assign the matching plane to land (requires `player > 0`, plane arrived, runway clear, and fuel remaining).
 - `tick` or host JSON `{"cap":"time.tick"}`: advance the simulation clock by one tick (accepted for any player ID, including host `0`).
 - `reset`: restart the same normalized seed (`player > 0`).
-- `records` *(stdio)*: toggle JSON `records` export view (`stdio/main.roc`).
+- `records` _(stdio)_: toggle JSON `records` export view (`stdio/main.roc`).
 
 ## Export & Snapshot Formats
 

@@ -535,10 +535,10 @@ clue_char = |k| if k == no_clue { " " } else { k.to_str() }
 view : Model -> Str
 view = |model| {
     n = model.size
-    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "${pad_left((c + 1).to_str(), 3)} "), "")}"
+    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "${RocText.pad_left((c + 1).to_str(), 3)} "), "")}"
     point_line = |r| {
         spans = Str.join_with(List.map(RocList.range(0, n), |c| "+${h_text(state_of(model.edges, h_edge(n, r, c)))}"), "")
-        "${pad_left((r + 1).to_str(), 2)} ${spans}+"
+        "${RocText.pad_left((r + 1).to_str(), 2)} ${spans}+"
     }
     cell_line = |r| {
         spans = Str.join_with(
@@ -645,12 +645,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
 
 set_at : List(U8), U64, U8 -> List(U8)
 set_at = |list, i, v| match List.set(list, i, v) {
