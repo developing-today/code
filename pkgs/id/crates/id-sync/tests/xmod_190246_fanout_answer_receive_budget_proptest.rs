@@ -53,7 +53,7 @@ proptest! {
         let local_only = FanoutCollector::new("local".to_owned(), local_items.clone(), 10, deadline);
         let ans_local = local_only.finish();
         prop_assert!(ans_local.is_local_only());
-        prop_assert!(ans_local.is_complete());
+        prop_assert_eq!(ans_local.completeness, None);
         prop_assert!(!ans_local.is_partial());
         prop_assert_eq!(ans_local.unanswered_count(), 0);
 

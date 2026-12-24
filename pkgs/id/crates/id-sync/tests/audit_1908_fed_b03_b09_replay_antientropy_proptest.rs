@@ -77,6 +77,7 @@ proptest! {
 
         // Exact replay fails with Replay.
         let replay_err = guard.admit(ev, now).unwrap_err();
+        prop_assert_eq!(replay_err.as_str(), "replay");
         prop_assert_eq!(
             replay_err,
             ReplayError::Replay {
@@ -84,7 +85,6 @@ proptest! {
                 first_seen_at: now,
             }
         );
-        prop_assert_eq!(replay_err.as_str(), "replay");
 
         // Reusing event_id with a different payload digest fails with BindingConflict.
         let conflict = PresentedEvent {
@@ -93,6 +93,7 @@ proptest! {
             issued_at: now,
         };
         let conflict_err = guard.admit(conflict, now).unwrap_err();
+        prop_assert_eq!(conflict_err.as_str(), "binding_conflict");
         prop_assert_eq!(
             conflict_err,
             ReplayError::BindingConflict {
@@ -100,12 +101,12 @@ proptest! {
                 first_seen_at: now,
             }
         );
-        prop_assert_eq!(conflict_err.as_str(), "binding_conflict");
 
         // Regressing logical time fails closed with ClockRegressed.
         let past_now = now.saturating_sub(delta_back);
         if past_now < now {
             let clock_err = guard.admit(ev, past_now).unwrap_err();
+            prop_assert!(clock_err.is_capacity_or_clock_fault());
             prop_assert_eq!(
                 clock_err,
                 ReplayError::ClockRegressed {
@@ -113,7 +114,6 @@ proptest! {
                     now: past_now,
                 }
             );
-            prop_assert!(clock_err.is_capacity_or_clock_fault());
         }
     }
 
@@ -159,8 +159,8 @@ proptest! {
                 now,
             )
             .unwrap_err();
-        prop_assert_eq!(sat_err, ReplayError::LedgerSaturated { capacity: 2 });
         prop_assert!(sat_err.is_capacity_or_clock_fault());
+        prop_assert_eq!(sat_err, ReplayError::LedgerSaturated { capacity: 2 });
 
         // Once the first two expire, advancing now prunes them and allows admission.
         let later = now.saturating_add(max_age).saturating_add(1);
