@@ -22,10 +22,10 @@ fn arb_wire_profile() -> impl Strategy<Value = WireProfile> {
 
 fn arb_qos_tier() -> impl Strategy<Value = QosTier> {
     prop_oneof![
-        Just(QosTier::Control),
-        Just(QosTier::Interactive),
+        Just(QosTier::ControlCritical),
+        Just(QosTier::StateReliable),
         Just(QosTier::Standard),
-        Just(QosTier::Bulk),
+        Just(QosTier::BulkBackfill),
     ]
 }
 
@@ -124,7 +124,7 @@ proptest! {
             prop_assert!(matches!(
                 fc.try_consume(consume_a),
                 Err(ServerProfileError::WindowExhausted { .. })
-            ));
+            ), "expected WindowExhausted");
         }
 
         // Pausing blocks any subsequent consumption even when credit remains.
@@ -138,7 +138,7 @@ proptest! {
         prop_assert!(matches!(
             fc.try_consume(0),
             Err(ServerProfileError::Paused { .. })
-        ));
+        ), "expected Paused");
 
         // ChunkHeader canonical round-trip.
         let hdr = ChunkHeader {

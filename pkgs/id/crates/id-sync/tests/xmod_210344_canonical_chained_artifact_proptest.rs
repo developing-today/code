@@ -114,7 +114,7 @@ proptest! {
         // Loop detection refuses a relay already in the hop chain.
         prop_assert_eq!(
             relay_refusal(&relayed.hops, &h1.relay, 4),
-            Some(RelayRefusal::Loop)
+            Some(RelayRefusal::AlreadyInChain)
         );
         // Max-hops cap refuses forwarding when hops.len() >= max_hops.
         prop_assert_eq!(
@@ -145,8 +145,8 @@ proptest! {
         });
         let a1 = log.sign(&sk, &doc).expect("artifact 1 signs");
         prop_assert!(a1.verify().is_ok());
-        prop_assert_eq!(log.insert(a1.clone()).expect("insert 1"), Stored::Added);
-        prop_assert_eq!(log.insert(a1.clone()).expect("dup insert"), Stored::AlreadyPresent);
+        prop_assert_eq!(log.insert(a1.clone()).expect("insert 1"), Stored::New);
+        prop_assert_eq!(log.insert(a1.clone()).expect("dup insert"), Stored::Duplicate);
         prop_assert_eq!(log.head_seq(&a1.author), 1);
 
         let page = log.page(&a1.author, 0);

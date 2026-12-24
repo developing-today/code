@@ -193,9 +193,9 @@ proptest! {
         // FlowController enforces credit window and pause
         let mut fc = FlowController::new(7, 100, 1_000).unwrap();
         prop_assert!(fc.try_consume(60).is_ok());
-        prop_assert!(matches!(fc.try_consume(50), Err(ServerProfileError::WindowExhausted { .. })));
+        prop_assert!(matches!(fc.try_consume(50), Err(ServerProfileError::WindowExhausted { .. })), "expected WindowExhausted");
         fc.apply_credit(&BackpressureCredit { stream_id: 7, grant_bytes: 0, pause: true }).unwrap();
-        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })));
+        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })), "expected Paused");
 
         // BulkSyncSession refuses delta before snapshot and enforces contiguous sequences
         let mut bulk = BulkSyncSession::new(64);

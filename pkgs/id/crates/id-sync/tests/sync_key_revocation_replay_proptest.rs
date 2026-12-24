@@ -87,7 +87,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&vk1, &payload, &sig1, after_overlap),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected KeyNotValidAtTime");
 
         // Revoking gen-1 blocks gen-1 immediately while gen-2 stays allowed and replay-admitted.
         let mut rev = RevocationRegistry::new();
@@ -203,7 +203,7 @@ proptest! {
                 cause: AffectCause::AdmittedBeforeRevocation,
                 ..
             }
-        ));
+        ), "expected AdmittedBeforeRevocation");
 
         let r_late = rev.find_record("rec-late").unwrap();
         prop_assert_eq!(r_late.signed_bytes, bytes_late);
@@ -216,7 +216,7 @@ proptest! {
                 cause: AffectCause::AdmittedUnderRevocation,
                 ..
             }
-        ));
+        ), "expected AdmittedUnderRevocation");
 
         // Re-attestation under the unrevoked rotated key clears quarantine without modifying bytes.
         let reattest_sig = sk2.sign(&bytes_late).to_bytes();
@@ -279,7 +279,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev_a, issued_at),
             Err(ReplayError::Replay { event_id, .. }) if event_id == id_a
-        ));
+        ), "expected Replay");
         let conflict = PresentedEvent {
             event_id: id_a,
             payload_digest: alt_payload,
@@ -288,14 +288,14 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(conflict, issued_at),
             Err(ReplayError::BindingConflict { event_id, .. }) if event_id == id_a
-        ));
+        ), "expected BindingConflict");
 
         // Regressing the clock fails closed without mutating ledger_len.
         let len_before = guard.ledger_len();
         prop_assert!(matches!(
             guard.admit(ev_b, issued_at - 1),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected ClockRegressed");
         prop_assert_eq!(guard.ledger_len(), len_before);
 
         // Advancing past fresh_until rejects ev_a as Expired rather than re-admitting.
@@ -303,7 +303,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev_a, expired_now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
     }
 
     /// Boundary arithmetic (`u64::MAX` overlap/freshness), null event IDs, and
@@ -342,7 +342,7 @@ proptest! {
                 from,
             ),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected MalformedEnvelope");
 
         let until = from.saturating_sub(until_offset);
         let mut rev = RevocationRegistry::new();
@@ -358,6 +358,6 @@ proptest! {
         prop_assert!(matches!(
             rev.apply_revocation(bad),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected InvertedInterval");
     }
 }

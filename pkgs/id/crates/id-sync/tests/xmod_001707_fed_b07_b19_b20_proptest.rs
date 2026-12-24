@@ -260,7 +260,7 @@ proptest! {
         prop_assert!(matches!(
             issuer.retain_until(payload_digest(&encoded), "fed/docs", over_cap, ctx),
             Err(ReceiptError::UnboundedRetention { .. })
-        ));
+        ), "expected UnboundedRetention");
         prop_assert!(matches!(
             issuer.retain_until(payload_digest(&encoded), "fed/docs", issued_at, ctx),
             Err(ReceiptError::InvalidInterval)

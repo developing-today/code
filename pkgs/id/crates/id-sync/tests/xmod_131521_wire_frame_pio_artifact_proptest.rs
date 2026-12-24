@@ -163,12 +163,12 @@ proptest! {
             author = art.author.clone();
 
             let json_bytes = serde_json::to_vec(&art).unwrap();
-            prop_assert_eq!(record_profile(&json_bytes).unwrap(), RecordProfile::LegacyJson);
+            prop_assert_eq!(record_profile(&json_bytes).unwrap(), RecordProfile::LegacyArtifactJson);
 
             let first = log.insert(art.clone()).unwrap();
-            prop_assert_eq!(first, Stored::Added);
+            prop_assert_eq!(first, Stored::New);
             let dup = log.insert(art).unwrap();
-            prop_assert_eq!(dup, Stored::AlreadyHave);
+            prop_assert_eq!(dup, Stored::Duplicate);
             prop_assert_eq!(log.head_seq(&author), (idx as u64) + 1);
         }
 

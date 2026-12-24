@@ -99,19 +99,19 @@ proptest! {
 
         // Binding the same verifying key to another identity must fail closed.
         let conflict = reg.bind("bob", vk);
-        prop_assert!(matches!(conflict, Err(BindingError::IdentityMismatch { .. })));
+        prop_assert!(matches!(conflict, Err(BindingError::IdentityMismatch { .. })), "expected IdentityMismatch");
 
         // Bound verification succeeds for alice and refuses bob even with a valid Ed25519 sig.
         let verified = verify_bound_signature(&reg, "alice", &vk, &payload, &sig);
         prop_assert!(verified.is_ok());
         let mismatched = verify_bound_signature(&reg, "bob", &vk, &payload, &sig);
-        prop_assert!(matches!(mismatched, Err(BindingError::IdentityMismatch { .. })));
+        prop_assert!(matches!(mismatched, Err(BindingError::IdentityMismatch { .. })), "expected IdentityMismatch");
 
         // Retiring alice removes the binding and causes UnboundKey on subsequent verification.
         prop_assert_eq!(reg.retire_identity("alice"), 1);
         prop_assert!(!reg.is_bound("alice", &vk));
         let after_retire = verify_bound_signature(&reg, "alice", &vk, &payload, &sig);
-        prop_assert!(matches!(after_retire, Err(BindingError::UnboundKey { .. })));
+        prop_assert!(matches!(after_retire, Err(BindingError::UnboundKey { .. })), "expected UnboundKey");
     }
 
     #[test]
@@ -171,7 +171,7 @@ proptest! {
                     e
                 }
             };
-            let res = gate.admit(&env, IngressPath::Sync, now);
+            let res = gate.admit(&env, IngressPath::Remote, now);
             if *kind == 0 {
                 prop_assert!(res.is_ok());
             } else {

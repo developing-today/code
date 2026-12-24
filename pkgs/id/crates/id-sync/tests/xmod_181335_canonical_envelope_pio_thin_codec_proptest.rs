@@ -100,7 +100,7 @@ proptest! {
         ));
         prop_assert_eq!(
             admission.admit(&decoded, 2_000, |_| false).unwrap(),
-            Admitted::New
+            Admitted::Fresh
         );
         prop_assert_eq!(
             admission.admit(&decoded, 2_001, |_| false).unwrap(),

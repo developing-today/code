@@ -88,8 +88,8 @@ proptest! {
         }
         prop_assert!(matches!(
             gate.begin_owner_fetch("owner-a"),
-            Err(ServingRefusal::OwnerConcurrencyLimit { .. })
-        ));
+            Err(ServingRefusal::OwnerConcurrencyExceeded { .. })
+        ), "expected OwnerConcurrencyLimit");
         gate.end_owner_fetch("owner-a");
         prop_assert!(gate.begin_owner_fetch("owner-a").is_ok());
 

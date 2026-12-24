@@ -120,7 +120,7 @@ proptest! {
         prop_assert_eq!(resolution.announcement, newer);
         prop_assert_eq!(resolution.layer, Layer::Registry(list_b.list.registry_key));
         prop_assert!(resolution.considered.iter().any(|(_, o)| matches!(o, Outcome::Chosen)));
-        prop_assert!(resolution.considered.iter().any(|(_, o)| matches!(o, Outcome::Superseded { seq } if *seq == seq_low)));
+        prop_assert!(resolution.considered.iter().any(|(_, o)| matches!(o, Outcome::Superseded { seq } if *seq == seq_low)), "expected Superseded");
 
         // SignalLists must see both curators for the world.
         let lists = [list_a, list_b];
@@ -165,7 +165,7 @@ proptest! {
         let signals = SignalLists::verified(&lists).unwrap();
         let history = signals.history(&world_id);
         prop_assert_eq!(history.len(), 1);
-        prop_assert!(matches!(history[0].current(), Some(HistoryState::Delisted { .. })));
+        prop_assert!(matches!(history[0].current(), Some(HistoryState::Delisted { .. })), "expected Delisted");
     }
 
     #[test]

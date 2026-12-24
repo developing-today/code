@@ -161,7 +161,7 @@ proptest! {
         prop_assert!(matches!(
             cached.clone().reauthorized(|peer| *peer == p1 || *peer == p2),
             ShortCircuit::Cached { .. }
-        ));
+        ), "expected Cached");
         prop_assert_eq!(
             cached.reauthorized(|peer| *peer == p1),
             ShortCircuit::ReauthorizationDenied

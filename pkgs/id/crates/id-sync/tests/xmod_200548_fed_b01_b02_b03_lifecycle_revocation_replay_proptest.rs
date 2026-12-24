@@ -60,7 +60,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&pk1, msg1, &sig1, t_rot + overlap + 1),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected KeyNotValidAtTime");
 
         let msg2 = b"event-under-gen2";
         let sig2 = sk2.sign(msg2).to_bytes();
@@ -91,7 +91,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev, t_rot + 2),
             Err(ReplayError::Replay { .. })
-        ));
+        ), "expected Replay");
 
         let conflicting = PresentedEvent {
             event_id,
@@ -101,7 +101,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(conflicting, t_rot + 2),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected BindingConflict");
     }
 
     /// `RevocationRegistry::apply_revocation` flags pre-effective records, quarantines
@@ -166,14 +166,14 @@ proptest! {
                 cause: AffectCause::AdmittedBeforeRevocation,
                 ..
             }
-        ));
+        ), "expected AdmittedBeforeRevocation");
         prop_assert!(matches!(
             rec_after.status,
             RecordStatus::Quarantined {
                 cause: AffectCause::AdmittedUnderRevocation,
                 ..
             }
-        ));
+        ), "expected AdmittedUnderRevocation");
         prop_assert!(!rec_after.status.is_releasable());
         prop_assert!(reg.is_key_blocked_at(&pk, t_after + 10));
 
@@ -197,7 +197,7 @@ proptest! {
             },
             t_after + 20,
         );
-        prop_assert!(matches!(bad_wit, Err(RevocationError::InsufficientWitness { .. })));
+        prop_assert!(matches!(bad_wit, Err(RevocationError::InsufficientWitness { .. })), "expected InsufficientWitness");
 
         let ok_wit = reg
             .revalidate(
@@ -241,7 +241,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(zero_ev, issued_at),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected MalformedEnvelope");
 
         // Future-skewed event is NotYetValid.
         let future_ev = PresentedEvent {
@@ -252,7 +252,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(future_ev, issued_at),
             Err(ReplayError::NotYetValid { .. })
-        ));
+        ), "expected NotYetValid");
 
         // Stale event is Expired.
         let stale_ev = PresentedEvent {
@@ -263,7 +263,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(stale_ev, issued_at + max_age + 1),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
         prop_assert_eq!(guard.ledger_len(), 0);
 
         // Valid admit advances highest_now; a regressed `now` fails closed.

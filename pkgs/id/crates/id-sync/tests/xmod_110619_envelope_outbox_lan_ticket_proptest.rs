@@ -9,7 +9,7 @@ use ed25519_dalek::SigningKey;
 use id_core::connectivity::ConnectionPathKind;
 use id_sync::envelope::{Envelope, EnvelopeKind};
 use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox, Payload};
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::lan_ticket::{
     LanGameDirectory, LanTicketError, SHAPE2_TICKET_URI_PREFIX, Shape2Ticket, Shape2TicketPayload,
     endpoint_ticket_for_addr,
@@ -95,7 +95,7 @@ proptest! {
         prop_assert!(matches!(
             ticket.verify(Some(expires)),
             Err(LanTicketError::Expired { .. })
-        ));
+        ), "expected Expired");
 
         let uri = ticket.to_uri()?;
         prop_assert!(uri.starts_with(SHAPE2_TICKET_URI_PREFIX));
@@ -153,7 +153,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(spoof, "Spoof", 1, 4, issued_at_ms + 1),
             Err(LanTicketError::SignerMismatch { .. })
-        ));
+        ), "expected SignerMismatch");
 
         // Strictly older issued_at_ms from same signer must fail closed with StaleTicket.
         let stale = make_ticket(
@@ -169,7 +169,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(stale, "Stale", 1, 4, issued_at_ms + 1),
             Err(LanTicketError::StaleTicket { .. })
-        ));
+        ), "expected StaleTicket");
 
         // Capacity bound holds under additional distinct instances.
         for idx in 1..=(cap.max(1) + 2) {

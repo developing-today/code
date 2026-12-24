@@ -51,7 +51,7 @@ proptest! {
         max_objects in 1_u64..=5,
         now_ms in 1_000_u64..100_000_u64,
     ) {
-        let mut ceilings = ShareServingLimits::default();
+        let mut ceilings = ShareServingLimits::v1_defaults();
         ceilings.max_objects_per_fetch = max_objects;
         ceilings.max_bytes_per_fetch = 64 * 1024;
         ceilings.max_fetches_per_window = 100;
@@ -102,7 +102,7 @@ proptest! {
     ) {
         let mut owner_limits = OwnerAggregateLimits::default();
         owner_limits.max_concurrent_fetches = max_concurrent;
-        let mut serving = SnapshotServing::new(owner_limits, ShareServingLimits::default());
+        let mut serving = SnapshotServing::new(owner_limits, ShareServingLimits::v1_defaults());
 
         for _ in 0..max_concurrent {
             prop_assert!(serving.begin_owner_fetch("owner-x").is_ok());
@@ -110,7 +110,7 @@ proptest! {
         prop_assert!(matches!(
             serving.begin_owner_fetch("owner-x"),
             Err(ServingRefusal::OwnerConcurrencyExceeded { .. })
-        ));
+        ), "expected OwnerConcurrencyExceeded");
         for _ in 0..max_concurrent {
             serving.end_owner_fetch("owner-x");
         }

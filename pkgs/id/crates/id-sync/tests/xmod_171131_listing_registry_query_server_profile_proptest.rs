@@ -246,7 +246,7 @@ proptest! {
         prop_assert_eq!(rows[0].shown.announcement.announcement.seq, seq_a.max(seq_b));
         prop_assert_eq!(rows[0].listed_by().len(), 2);
         prop_assert_eq!(rows[0].freshness(BASE_NOW).age, 60);
-        prop_assert!(rows[0].attribution.iter().all(|(_, s)| matches!(s, Standing::Listed { .. })));
+        prop_assert!(rows[0].attribution.iter().all(|(_, s)| matches!(s, Standing::Listed { .. })), "expected Listed");
 
         // Staleness bound equals the longest announcement lifetime in the list.
         let bound = staleness_bound(&list_a.list);
@@ -318,7 +318,7 @@ proptest! {
         })
         .unwrap();
         prop_assert!(fc.is_paused());
-        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })));
+        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })), "expected Paused");
         fc.apply_credit(&BackpressureCredit {
             stream_id,
             grant_bytes: 0,

@@ -90,22 +90,24 @@ proptest! {
 
         let before = PartialTopology {
             links: BTreeSet::new(),
-            unreachable: BTreeSet::new(),
+            down: BTreeSet::new(),
+            current_observers: BTreeSet::new(),
             stale_observers: BTreeSet::new(),
-            unobserved_peers: BTreeSet::from([peer_b.clone()]),
+            unobserved: BTreeSet::from([peer_b.clone()]),
         };
         prop_assert!(changes(&before, &before).is_empty());
 
         let after = PartialTopology {
             links: BTreeSet::from([(obs_a.clone(), peer_b.clone())]),
-            unreachable: BTreeSet::new(),
+            down: BTreeSet::new(),
+            current_observers: BTreeSet::new(),
             stale_observers: BTreeSet::new(),
-            unobserved_peers: BTreeSet::new(),
+            unobserved: BTreeSet::new(),
         };
         let delta = changes(&before, &after);
         prop_assert!(!delta.is_empty());
-        prop_assert!(delta.links_gained.contains(&(obs_a.clone(), peer_b.clone())));
-        prop_assert!(delta.peers_appeared.contains(&peer_b));
+        prop_assert!(delta.links_added.contains(&(obs_a.clone(), peer_b.clone())));
+        prop_assert!(delta.appeared.contains(&peer_b));
         prop_assert!(delta.links_lost.is_empty());
 
         let rev = changes(&after, &before);

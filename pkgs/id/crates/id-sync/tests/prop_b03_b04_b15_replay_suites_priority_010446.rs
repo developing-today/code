@@ -72,7 +72,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(future_evt, now),
             Err(ReplayError::NotYetValid { .. })
-        ));
+        ), "expected NotYetValid");
 
         // Fresh admission succeeds and populates ledger.
         let evt1 = PresentedEvent {
@@ -131,7 +131,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(evt1, later),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
         prop_assert_eq!(guard.ledger_len(), 0);
         let evt2_later = PresentedEvent {
             event_id: id2,

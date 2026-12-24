@@ -186,7 +186,7 @@ proptest! {
         let found = detail(&[published.clone()], &row.world_id, now + 10).unwrap();
         prop_assert_eq!(found.world_id, row.world_id);
         let missing = detail(&[published], "0000000000000000", now + 10);
-        prop_assert!(matches!(missing, Err(DetailError::NotFound { .. })));
+        prop_assert!(matches!(missing, Err(DetailError::NotFound { .. })), "expected NotFound");
 
         // normalized_name is idempotent.
         let norm = normalized_name(&name);

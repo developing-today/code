@@ -77,7 +77,7 @@ proptest! {
         prop_assert!(matches!(
             serving.begin_owner_fetch("owner-x"),
             Err(ServingRefusal::OwnerConcurrencyExceeded { .. })
-        ));
+        ), "expected OwnerConcurrencyExceeded");
         serving.end_owner_fetch("owner-x");
         prop_assert!(serving.begin_owner_fetch("owner-x").is_ok());
     }
@@ -103,17 +103,17 @@ proptest! {
 
         // Clean names and nested relative paths are accepted.
         prop_assert!(FileOps::validate_name(&base).is_ok());
-        prop_assert!(FileOps::validate_name(&format!("{subdir}/{base}.txt")).is_ok());
+        prop_assert!(FileOps::validate_name(&format!("{subdir}/{base}.txt")).is_ok(), "condition must hold");
 
         // Empty/whitespace, leading slash/backslash, traversal, and drive prefixes are rejected.
         prop_assert_eq!(FileOps::validate_name(""), Err(FileOpError::EmptyName));
         prop_assert_eq!(FileOps::validate_name("   "), Err(FileOpError::EmptyName));
-        prop_assert!(matches!(FileOps::validate_name(&format!(" {base}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("/{base}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("\\{base}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("C:{base}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("{subdir}/../{base}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("{subdir}/./{base}")), Err(FileOpError::InvalidName(_))));
+        prop_assert!(matches!(FileOps::validate_name(&format!(" {base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");
+        prop_assert!(matches!(FileOps::validate_name(&format!("/{base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");
+        prop_assert!(matches!(FileOps::validate_name(&format!("\\{base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");
+        prop_assert!(matches!(FileOps::validate_name(&format!("C:{base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");
+        prop_assert!(matches!(FileOps::validate_name(&format!("{subdir}/../{base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");
+        prop_assert!(matches!(FileOps::validate_name(&format!("{subdir}/./{base}")), Err(FileOpError::InvalidName(_))), "expected InvalidName");
     }
 
     #[test]
@@ -140,6 +140,6 @@ proptest! {
             replaced,
         };
         prop_assert_eq!(receipt.clone(), receipt);
-        prop_assert!(!format!("{receipt:?}").is_empty());
+        prop_assert!(!format!("{receipt:?}").is_empty(), "condition must hold");
     }
 }

@@ -170,7 +170,7 @@ proptest! {
         prop_assert!(matches!(
             PrivacyPolicy::new(bad_scopes),
             Err(PolicyError::RelayNeedsOrigin { .. })
-        ));
+        ), "expected RelayNeedsOrigin");
 
         // Valid mitigated policy (withholds Origin, Deadline, Limit; relay=false)
         bad_fields.insert(Field::Limit);
@@ -276,7 +276,7 @@ proptest! {
         prop_assert!(matches!(
             issuer.retain_until(payload_digest(&content), "world-sync", issued_at + 601, ctx2.clone()),
             Err(ReceiptError::UnboundedRetention { .. })
-        ));
+        ), "expected UnboundedRetention");
         let ret_receipt = issuer.retain_until(payload_digest(&content), "world-sync", issued_at + 300, ctx2).unwrap();
         let ret_verified = verify(&registry, &ret_receipt, issued_at + 10).unwrap();
         prop_assert_eq!(ret_verified.assertion(), Assertion::RetainedUntil);

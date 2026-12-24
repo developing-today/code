@@ -88,7 +88,7 @@ proptest! {
         prop_assert!(matches!(
             decode_envelope(&with_trailing),
             Err(RecordStoreError::TrailingBytes { .. } | RecordStoreError::Malformed(_))
-        ));
+        ), "expected Malformed");
         prop_assert!(decode_envelope(&wire[..wire.len() - 1]).is_err());
 
         // `IngestGate` admits once and refuses replay across any ingress path.

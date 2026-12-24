@@ -148,7 +148,7 @@ proptest! {
         prop_assert!(validate_room_id(&room).is_ok());
         prop_assert!(validate_room_id("").is_err());
         prop_assert!(validate_room_id(&"a".repeat(MAX_ROOM_ID_LEN + 1)).is_err());
-        prop_assert!(validate_room_id(&format!("{room} space")).is_err());
+        prop_assert!(validate_room_id(&format!("{room} space")).is_err(), "condition must hold");
 
         let single = InterestScope::SingleRoom(room);
         let encoded = single.encode_canonical().unwrap();
@@ -309,7 +309,7 @@ proptest! {
         }
         let stream = completed.expect("reassembler must complete once all chunks arrive");
         prop_assert_eq!(stream.stream_id, stream_id);
-        prop_assert_eq!(stream.payload, payload);
+        prop_assert_eq!(stream.data, payload);
         prop_assert_eq!(reassembler.active_streams(), 0);
         prop_assert_eq!(reassembler.buffered_bytes(), 0);
     }
@@ -359,7 +359,7 @@ proptest! {
             } else {
                 let res = fc.try_consume(amount);
                 if fc.is_paused() {
-                    prop_assert!(matches!(res, Err(ServerProfileError::Paused { .. })));
+                    prop_assert!(matches!(res, Err(ServerProfileError::Paused { .. })), "expected Paused");
                 }
             }
             prop_assert!(fc.available_credit() <= max_window);

@@ -39,6 +39,7 @@ proptest! {
             total_chunks,
             total_bytes,
             full_blake3,
+            chunk_blake3: full_blake3,
         };
         let encoded = header.encode_canonical().expect("valid ChunkHeader encodes");
         let decoded = ChunkHeader::decode_canonical(&encoded).expect("canonical bytes decode");
@@ -79,7 +80,7 @@ proptest! {
             prop_assert!(res.is_ok());
             prop_assert_eq!(fc.available_credit(), before - consume_a);
         } else {
-            prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })));
+            prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })), "expected WindowExhausted");
             prop_assert_eq!(fc.available_credit(), before);
         }
         prop_assert_eq!(fc.total_granted() - fc.total_consumed(), fc.available_credit());
@@ -106,7 +107,7 @@ proptest! {
             prop_assert!(fc.is_paused());
             prop_assert_eq!(fc.available_credit(), avail_now + grant_b);
             // Consuming while paused fails with Paused.
-            prop_assert!(matches!(fc.try_consume(0), Err(ServerProfileError::Paused { .. })));
+            prop_assert!(matches!(fc.try_consume(0), Err(ServerProfileError::Paused { .. })), "expected Paused");
         } else {
             prop_assert!(apply_res.is_err());
             prop_assert_eq!(fc.available_credit(), avail_now);

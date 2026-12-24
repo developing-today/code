@@ -227,9 +227,7 @@ proptest! {
         if !chain_contains_relay(&relayed.hops, &fresh_relay) {
             prop_assert_eq!(
                 relay_refusal(&relayed.hops, &fresh_relay, relayed.hops.len()),
-                Some(RelayRefusal::MaxHopsReached {
-                    limit: relayed.hops.len(),
-                })
+                Some(RelayRefusal::CapReached)
             );
         }
     }

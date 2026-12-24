@@ -254,7 +254,7 @@ proptest! {
             LifecycleError::BadSignature,
         ];
         for err in errors {
-            prop_assert!(!format!("{err}").is_empty());
+            prop_assert!(!format!("{err}").is_empty(), "condition must hold");
         }
     }
 }

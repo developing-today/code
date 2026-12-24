@@ -213,6 +213,6 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &oversized_wire),
             Err(ClaimError::StatementTooLarge { .. })
-        ));
+        ), "expected StatementTooLarge");
     }
 }

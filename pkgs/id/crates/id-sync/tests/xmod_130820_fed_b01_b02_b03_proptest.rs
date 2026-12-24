@@ -155,7 +155,7 @@ proptest! {
         prop_assert!(matches!(
             reg.apply_revocation(bad_rev),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected InvertedInterval");
 
         // Unbounded revocation sweeps both records in admission order.
         let rev = RevocationRecord {
@@ -218,7 +218,7 @@ proptest! {
                 recorded_at + 1,
             ),
             Err(RevocationError::InsufficientWitness { .. })
-        ));
+        ), "expected InsufficientWitness");
         prop_assert_eq!(
             reg.revalidate(
                 "rec-before",
@@ -302,7 +302,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(future_ev, now),
             Err(ReplayError::NotYetValid { .. })
-        ));
+        ), "expected NotYetValid");
 
         // Too old is Expired.
         let old_ev = PresentedEvent {
@@ -313,7 +313,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(old_ev, now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
 
         // Fresh admission succeeds and fills capacity=1 ledger.
         let ev1 = PresentedEvent {
@@ -371,6 +371,6 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev1, later),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
     }
 }

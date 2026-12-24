@@ -280,13 +280,13 @@ proptest! {
         prop_assert!(err.to_string().contains(&msg));
 
         let ok_put = expect_ok(MetaResponse::Put { success: flag }).unwrap();
-        prop_assert!(matches!(ok_put, MetaResponse::Put { success } if success == flag));
+        prop_assert!(matches!(ok_put, MetaResponse::Put { success } if success == flag), "expected Put");
 
         let ok_del = expect_ok(MetaResponse::Delete { success: flag }).unwrap();
-        prop_assert!(matches!(ok_del, MetaResponse::Delete { success } if success == flag));
+        prop_assert!(matches!(ok_del, MetaResponse::Delete { success } if success == flag), "expected Delete");
 
         let ok_list = expect_ok(MetaResponse::List { items: Vec::new() }).unwrap();
-        prop_assert!(matches!(ok_list, MetaResponse::List { items } if items.is_empty()));
+        prop_assert!(matches!(ok_list, MetaResponse::List { items } if items.is_empty()), "expected List");
 
         let too_long = capped_response_error(ReadToEndError::TooLong);
         let rendered = too_long.to_string();

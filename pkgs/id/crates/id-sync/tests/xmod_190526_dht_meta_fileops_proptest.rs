@@ -40,11 +40,11 @@ proptest! {
 
         // Missing colon, empty name, uppercase characters, and >64-byte names fail.
         prop_assert!(validate_selector(&name).is_err());
-        prop_assert!(validate_selector(&format!("{kind}:")).is_err());
-        prop_assert!(validate_selector(&format!("{kind}:{bad_upper}")).is_err());
+        prop_assert!(validate_selector(&format!("{kind}:")).is_err(), "condition must hold");
+        prop_assert!(validate_selector(&format!("{kind}:{bad_upper}")).is_err(), "condition must hold");
         let overlong = format!("{kind}:{}", "a".repeat(65));
         prop_assert!(validate_selector(&overlong).is_err());
-        prop_assert!(validate_selector(&format!("unknown:{name}")).is_err());
+        prop_assert!(validate_selector(&format!("unknown:{name}")).is_err(), "condition must hold");
 
         // Directory::new enforces 1..=32 explicit selectors.
         prop_assert!(Directory::new(Vec::new()).is_err());
@@ -87,19 +87,19 @@ proptest! {
         prop_assert!(matches!(
             expect_ok(MetaResponse::Put { success: flag }),
             Ok(MetaResponse::Put { success }) if success == flag
-        ));
+        ), "expected Put");
         prop_assert!(matches!(
             expect_ok(MetaResponse::Delete { success: flag }),
             Ok(MetaResponse::Delete { success }) if success == flag
-        ));
+        ), "expected Delete");
         prop_assert!(matches!(
             expect_ok(MetaResponse::DelTag { success: flag, deleted }),
             Ok(MetaResponse::DelTag { success, deleted: d }) if success == flag && d == deleted
-        ));
+        ), "expected DelTag");
         prop_assert!(matches!(
             expect_ok(MetaResponse::MigrateTags { migrated }),
             Ok(MetaResponse::MigrateTags { migrated: m }) if m == migrated
-        ));
+        ), "expected MigrateTags");
     }
 
     #[test]
@@ -129,23 +129,23 @@ proptest! {
         prop_assert!(matches!(
             FileOps::validate_name(&format!("/{rel}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected InvalidName");
         prop_assert!(matches!(
             FileOps::validate_name(&format!("\\{rel}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected InvalidName");
         prop_assert!(matches!(
             FileOps::validate_name(&format!(" {rel}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected InvalidName");
         prop_assert!(matches!(
             FileOps::validate_name(&format!("C:{rel}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected InvalidName");
         prop_assert!(matches!(
             FileOps::validate_name(&format!("{rel}/../x")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected InvalidName");
         prop_assert!(matches!(
             FileOps::validate_name("   \t  "),
             Err(FileOpError::EmptyName)

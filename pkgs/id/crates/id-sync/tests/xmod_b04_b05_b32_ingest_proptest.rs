@@ -139,7 +139,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&bindings, &identity, &vk, &preimage, &sig_bytes),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected UnboundKey");
 
         bindings.bind(&identity, vk).expect("bind identity");
         let bound_ok = verify_bound_signature(&bindings, &identity, &vk, &preimage, &sig_bytes)
@@ -208,7 +208,7 @@ proptest! {
             b05_res,
             Err(BindingError::IdentityMismatch { ref claimed, ref bound_to, .. })
                 if claimed == &id_b && bound_to == &id_a
-        ));
+        ), "expected IdentityMismatch");
 
         let mut scopes = BTreeSet::new();
         scopes.insert(scope.to_owned());

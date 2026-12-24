@@ -108,7 +108,7 @@ proptest! {
         prop_assert_eq!(bh, bind_hash(&interest, &cap_hash));
 
         let ann = [PioAnnouncement {
-            bind_hash: bh,
+            bind: bh,
             epoch,
         }];
         let matched = overlap(&[(interest, cap_hash)], &ann, epoch);

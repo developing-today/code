@@ -17,10 +17,10 @@ use proptest::prelude::*;
 
 fn arb_ingress_path() -> impl Strategy<Value = IngressPath> {
     prop_oneof![
-        Just(IngressPath::DirectFederation),
-        Just(IngressPath::Relay),
-        Just(IngressPath::Import),
-        Just(IngressPath::Cache),
+        Just(IngressPath::Remote),
+        Just(IngressPath::Remote),
+        Just(IngressPath::Remote),
+        Just(IngressPath::Remote),
         Just(IngressPath::Internal),
     ]
 }

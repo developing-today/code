@@ -54,10 +54,9 @@ fn make_revocation(id: String, key_bytes: [u8; 32], effective_at: u64) -> Revoca
         record_id: id,
         subject: RevocationSubject::Key(key_bytes),
         reason: RevocationReason::KeyCompromise,
-        effective_at,
-        expires_at: None,
-        issuer: "issuer-test".to_owned(),
-        evidence_hash: [0xAB; 32],
+        effective_from: effective_at,
+        effective_until: None,
+        recorded_at: effective_at,
     }
 }
 
@@ -199,7 +198,7 @@ proptest! {
         prop_assert!(matches!(
             unauth_gate.decide(&msg, 2_000),
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized");
         prop_assert_eq!(unauth_gate.forwarded(), 0);
 
         // Authorized frontier forwards once, dedupes redelivery, detects echo loop.

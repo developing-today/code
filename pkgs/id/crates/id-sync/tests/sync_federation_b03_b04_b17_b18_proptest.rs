@@ -72,7 +72,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(&zero_ev, now),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected MalformedEnvelope");
 
         // Fresh non-zero event is admitted once.
         let mut event_id = [0u8; 32];
@@ -91,7 +91,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(&ev, now),
             Err(ReplayError::Replay { .. })
-        ));
+        ), "expected Replay");
 
         // Same event_id with different payload fails with BindingConflict.
         let conflict = PresentedEvent {
@@ -102,13 +102,13 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(&conflict, now),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected BindingConflict");
 
         // Regressing logical clock fails closed with ClockRegressed.
         prop_assert!(matches!(
             guard.admit(&ev, now - 1),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected ClockRegressed");
 
         // Event older than max_age fails with Expired.
         let mut old_id = [1u8; 32];
@@ -121,7 +121,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(&expired, now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
     }
 
     #[test]
@@ -171,7 +171,7 @@ proptest! {
         prop_assert!(matches!(
             query.verify(now + ttl),
             Err(QueryError::Expired { .. })
-        ));
+        ), "expected Expired");
 
         // Tampering any signature byte fails closed.
         let mut tampered = query.clone();

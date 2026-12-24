@@ -50,7 +50,7 @@ proptest! {
             prop_assert!(matches!(
                 lineage.verify_at(&vk1, &msg, &sig1, after_overlap),
                 Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-            ));
+            ), "expected KeyNotValidAtTime");
         }
 
         // Cross-slice invariant: even while Key 1 is valid in KeyLineage at
@@ -91,8 +91,8 @@ proptest! {
 
         let before_rec = registry.find_record("rec-before").unwrap();
         let at_rec = registry.find_record("rec-at").unwrap();
-        prop_assert!(matches!(before_rec.status, RecordStatus::Flagged { .. }));
-        prop_assert!(matches!(at_rec.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(before_rec.status, RecordStatus::Flagged { .. }), "expected Flagged");
+        prop_assert!(matches!(at_rec.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
         prop_assert_eq!(
             at_rec.status.historical_validity(),
             HistoricalValidity::Quarantined
@@ -119,7 +119,7 @@ proptest! {
             prop_assert!(matches!(
                 registry.apply_revocation(inverted),
                 Err(RevocationError::InvertedInterval { .. })
-            ));
+            ), "expected InvertedInterval");
         }
 
         let valid = RevocationRecord {
@@ -170,23 +170,23 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev_a, issued_at),
             Err(ReplayError::Replay { .. })
-        ));
+        ), "expected Replay");
         // Same ID with different payload fails with BindingConflict.
         prop_assert!(matches!(
             guard.admit(ev_conflict, issued_at),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected BindingConflict");
         // Backwards clock fails closed with ClockRegressed.
         prop_assert!(matches!(
             guard.admit(ev_a, issued_at - 1),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected ClockRegressed");
         // Presentation strictly after `fresh_until` fails with Expired.
         let expired_now = window.fresh_until(issued_at).saturating_add(1);
         prop_assert!(matches!(
             guard.admit(ev_a, expired_now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
     }
 
     #[test]
@@ -208,6 +208,6 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(bad, 100),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected MalformedEnvelope");
     }
 }

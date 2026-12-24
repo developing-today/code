@@ -63,8 +63,8 @@ fn arb_sync_state() -> impl Strategy<Value = SyncState> {
 fn arb_thin_qos() -> impl Strategy<Value = QosTier> {
     prop_oneof![
         Just(QosTier::ControlCritical),
-        Just(QosTier::InteractiveLowLatency),
-        Just(QosTier::RealtimeMedia),
+        Just(QosTier::StateReliable),
+        Just(QosTier::PresenceBestEffort),
     ]
 }
 
@@ -144,7 +144,7 @@ proptest! {
             1,
             42,
             1_700_000_000_000,
-            QosTier::InteractiveLowLatency,
+            QosTier::StateReliable,
             sync_state,
             Some(InterestScope::SingleRoom(room_id)),
             &msg,
@@ -165,7 +165,7 @@ proptest! {
             1,
             42,
             1_700_000_000_000,
-            QosTier::InteractiveLowLatency,
+            QosTier::StateReliable,
             sync_state,
             None,
             &decoded,
@@ -296,7 +296,7 @@ proptest! {
             2,
             1,
             1_700_000_000_000,
-            QosTier::InteractiveLowLatency,
+            QosTier::StateReliable,
             SyncState::Live,
             None,
             &msg,

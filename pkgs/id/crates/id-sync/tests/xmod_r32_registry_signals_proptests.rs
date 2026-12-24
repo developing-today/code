@@ -168,7 +168,7 @@ proptest! {
             .find(|h| h.registry_key == reg_a.registry_key())
             .expect("registry A history present");
         prop_assert!(hist_a.relisted());
-        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })), "expected Listed");
 
         prop_assert_eq!(sig.continuity.links.len(), 2);
         prop_assert!(sig.continuity.regressions.is_empty());

@@ -19,7 +19,7 @@ use id_sync::canonical_envelope::{
     AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION, EnvelopeError,
     EnvelopeFieldsV1, PayloadV1, check_carrier_floor,
 };
-use id_sync::hex::hex_encode;
+use id_core::hex::hex_encode;
 use id_sync::hosted_graph_sync::{HostedGraphSyncCoordinator, TrackedItemKind};
 use id_sync::wire_frame::{
     FLAG_ENCRYPTED, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR, carrier,
@@ -277,7 +277,7 @@ proptest! {
         if effective >= min_tier {
             prop_assert_eq!(email_res, Ok(effective));
         } else {
-            prop_assert!(matches!(email_res, Err(EnvelopeError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(email_res, Err(EnvelopeError::CarrierDowngrade { .. })), "expected CarrierDowngrade");
         }
     }
 

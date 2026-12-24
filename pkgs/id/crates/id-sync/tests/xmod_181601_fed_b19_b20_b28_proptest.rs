@@ -72,7 +72,7 @@ proptest! {
             now + 601,
             ctx,
         );
-        prop_assert!(matches!(over_cap, Err(ReceiptError::UnboundedRetention { .. })));
+        prop_assert!(matches!(over_cap, Err(ReceiptError::UnboundedRetention { .. })), "expected UnboundedRetention");
     }
 
     #[test]

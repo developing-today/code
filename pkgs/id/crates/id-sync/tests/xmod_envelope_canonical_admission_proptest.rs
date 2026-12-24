@@ -262,7 +262,7 @@ proptest! {
                 required: 3,
                 ..
             })
-        ));
+        ), "expected CarrierDowngrade");
         prop_assert_eq!(check_carrier_floor("wss", 3, true), Ok(3));
 
         let key = SigningKey::from_bytes(&[key_seed; 32]);

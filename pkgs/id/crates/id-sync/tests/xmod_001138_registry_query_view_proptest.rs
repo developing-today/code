@@ -246,8 +246,8 @@ proptest! {
         };
         prop_assert_eq!(row.shown.announcement.seq, seq_high);
         prop_assert_eq!(row.attribution.len(), 2);
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_low));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_high));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_low), "expected Listed");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_high), "expected Listed");
 
         // View query surfaces lookalikes for both worlds.
         let filter = RegistryFilter {

@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             early.status,
             RecordStatus::Flagged { cause: AffectCause::AdmittedBeforeRevocation, .. }
-        ));
+        ), "expected AdmittedBeforeRevocation");
         prop_assert!(early.status.is_releasable());
         prop_assert_eq!(early.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert_eq!(&early.signed_bytes, &payload);
@@ -200,7 +200,7 @@ proptest! {
         prop_assert!(matches!(
             late.status,
             RecordStatus::Quarantined { cause: AffectCause::AdmittedUnderRevocation, .. }
-        ));
+        ), "expected AdmittedUnderRevocation");
         prop_assert!(!late.status.is_releasable());
         prop_assert_eq!(late.status.historical_validity(), HistoricalValidity::Indeterminate);
 

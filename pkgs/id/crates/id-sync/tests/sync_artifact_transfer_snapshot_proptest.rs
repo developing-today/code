@@ -172,7 +172,7 @@ proptest! {
         prop_assert!(matches!(
             serving.begin_owner_fetch("owner-x"),
             Err(ServingRefusal::OwnerConcurrencyExceeded { .. })
-        ));
+        ), "expected OwnerConcurrencyExceeded");
         // Unrelated owner is unaffected.
         serving.begin_owner_fetch("owner-y").unwrap();
         serving.end_owner_fetch("owner-y");

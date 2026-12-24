@@ -110,8 +110,8 @@ proptest! {
         prop_assert_eq!(rows[0].shown.announcement.announcement.seq, seq_high);
         prop_assert_eq!(rows[0].listed_by().len(), 2);
         prop_assert_eq!(&rows[1].shown.announcement.announcement.name, "Beta");
-        prop_assert!(matches!(rows[1].attribution[0].1, Standing::Listed { .. }));
-        prop_assert!(matches!(rows[1].attribution[1].1, Standing::Delisted { .. }));
+        prop_assert!(matches!(rows[1].attribution[0].1, Standing::Listed { .. }), "expected Listed");
+        prop_assert!(matches!(rows[1].attribution[1].1, Standing::Delisted { .. }), "expected Delisted");
 
         // fresh_search partitions served + refused without dropping any registry.
         let fs = fresh_search(&registries, "", None, probe_now);
@@ -158,7 +158,7 @@ proptest! {
         let reg_a_key = SigningKey::from_bytes(&[reg_a_seed; 32]).verifying_key().to_bytes();
         let hist_a = sig_fwd.history.iter().find(|h| h.registry_key == reg_a_key).unwrap();
         prop_assert!(hist_a.relisted());
-        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { .. })), "expected Listed");
 
         prop_assert_eq!(sig_fwd.continuity.links.len(), 2);
         prop_assert_eq!(sig_fwd.continuity.span_seconds(), t_step);

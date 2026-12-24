@@ -217,7 +217,7 @@ proptest! {
         let hist = sl.history(&world_id);
         prop_assert_eq!(hist.len(), 1);
         prop_assert!(!hist[0].relisted());
-        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Included { .. })));
+        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Included { .. })), "expected Included");
 
         let cont = sl.continuity(&world_id);
         prop_assert_eq!(cont.span_seconds(), 0);

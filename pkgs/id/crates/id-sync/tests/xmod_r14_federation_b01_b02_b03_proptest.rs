@@ -46,7 +46,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.rotate(vk2, t_enroll, overlap),
             Err(LifecycleError::NonMonotonicRotation { .. })
-        ));
+        ), "expected NonMonotonicRotation");
         let t_rot = t_enroll + delta_rot;
         prop_assert_eq!(
             lineage.rotate(vk1, t_rot, overlap),
@@ -66,13 +66,13 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&vk1, &msg, &sig1, t_rot + overlap + 1),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected KeyNotValidAtTime");
 
         // Key 2 fails before rotation and succeeds at/after rotation attributing to generation 2.
         prop_assert!(matches!(
             lineage.verify_at(&vk2, &msg, &sig2, t_rot - 1),
             Err(LifecycleError::KeyNotValidAtTime { generation: 2, .. })
-        ));
+        ), "expected KeyNotValidAtTime");
         let attr2 = lineage.verify_at(&vk2, &msg, &sig2, t_rot + overlap + 1).unwrap();
         prop_assert_eq!(attr2.generation, 2);
 
@@ -120,13 +120,13 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(&evt, issued_at + max_age + 1),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Expired");
 
         // Too far in future -> NotYetValid.
         prop_assert!(matches!(
             guard.admit(&evt, issued_at.saturating_sub(max_future_skew + 1)),
             Err(ReplayError::NotYetValid { .. })
-        ));
+        ), "expected NotYetValid");
         prop_assert_eq!(guard.ledger_len(), 0);
 
         // Fresh admission succeeds once; identical replay is refused.
@@ -136,6 +136,6 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(&evt, now),
             Err(ReplayError::Replay { .. })
-        ));
+        ), "expected Replay");
     }
 }

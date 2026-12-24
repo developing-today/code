@@ -106,7 +106,7 @@ proptest! {
             Ok(s) => s,
             Err(err) => return Err(TestCaseError::fail(format!("insert art1 failed: {err}"))),
         };
-        prop_assert_eq!(stored1, Stored::Inserted);
+        prop_assert_eq!(stored1, Stored::New);
         prop_assert_eq!(log.head_seq(&art1.author), 1);
 
         // Re-inserting the identical signed artifact is an idempotent duplicate.
@@ -134,7 +134,7 @@ proptest! {
             Ok(s) => s,
             Err(err) => return Err(TestCaseError::fail(format!("insert art2 failed: {err}"))),
         };
-        prop_assert_eq!(stored2, Stored::Inserted);
+        prop_assert_eq!(stored2, Stored::New);
         prop_assert_eq!(log.head_seq(&art1.author), 2);
         prop_assert_eq!(log.page(&art1.author, 0).len(), 2);
         prop_assert_eq!(log.page(&art1.author, 1).len(), 1);

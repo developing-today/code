@@ -28,9 +28,9 @@ fn valid_label() -> impl Strategy<Value = String> {
 
 fn valid_thin_qos() -> impl Strategy<Value = QosTier> {
     prop_oneof![
-        Just(QosTier::Control),
-        Just(QosTier::Interactive),
-        Just(QosTier::BestEffort),
+        Just(QosTier::ControlCritical),
+        Just(QosTier::StateReliable),
+        Just(QosTier::PresenceBestEffort),
     ]
 }
 

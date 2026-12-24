@@ -39,7 +39,7 @@ fn build_b04_envelope(sk: &SigningKey, suite_id: u64, body_bytes: Vec<u8>) -> Ve
         (Value::Text("signature".to_owned()), Value::Bytes(sig)),
         (
             Value::Text("suite".to_owned()),
-            Value::Integer(suite_id.into()),
+            Value::UInt(suite_id.into()),
         ),
     ]);
     encode_canonical(&map).unwrap()
