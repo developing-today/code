@@ -294,6 +294,14 @@ for node in nodes[:60]:
     if label or shown:
         print(" ", cls, repr(label), repr(shown), node.get("bounds"))
 ' "$out/ui-dump.raw" || true
+  # When the app is gone, say whether its process died and why: the crash
+  # buffer holds Java exceptions and native tombstones (the 16 KB-page
+  # leg of #29451 lost the app seconds after launch).
+  echo "--- app process: $(adb shell pidof "$pkg" 2>/dev/null | tr -d '\r' || true)"
+  echo "--- crash log"
+  adb logcat -d -b crash 2>/dev/null | tail -80 || true
+  echo "--- app and runtime log"
+  adb logcat -d 2>/dev/null | grep -aE "IdRemote|AndroidRuntime|DEBUG  |libc  |linker|$pkg" | grep -av uiautomator | tail -60 || true
 }
 
 # dismiss_system_dialogs: on a slow first boot the emulator's own apps,
