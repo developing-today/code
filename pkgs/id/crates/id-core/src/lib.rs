@@ -79,6 +79,7 @@ pub mod localization_bundle;
 pub mod location_ref;
 pub mod login_binding;
 pub mod membership;
+pub mod memo_trust;
 pub mod migration_control;
 pub mod namespace_definition;
 pub mod numeric_order;
