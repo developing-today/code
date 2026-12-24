@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds the
 ## digits 1 to 9 once each.
@@ -64,13 +65,6 @@ no_cell = 81
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
@@ -81,7 +75,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             { items: swap(acc.items, i, j), state: s }
         }
@@ -124,7 +118,7 @@ level_for_seed = |seed| 1 + seed % 3
 deal : U64, U64 -> Model
 deal = |seed, level| {
     solution = solved_grid(seed)
-    order = shuffle(RocList.range(0, 81), rng_next(U64.bitwise_xor(seed, 6364136223846793005)))
+    order = shuffle(RocList.range(0, 81), Rng.step(U64.bitwise_xor(seed, 6364136223846793005)))
     fresh(seed, level, solution, carve(solution, order.items, clue_target(level)))
 }
 
@@ -151,12 +145,12 @@ fresh = |seed, level, solution, givens| {
 ## transpose. Each of these keeps every row, column and box a permutation.
 solved_grid : U64 -> List(U64)
 solved_grid = |seed| {
-    digits = shuffle(RocList.range(0, 9), rng_next(U64.bitwise_xor(seed, 11400714819323198485)))
+    digits = shuffle(RocList.range(0, 9), Rng.step(U64.bitwise_xor(seed, 11400714819323198485)))
     bands = shuffle(RocList.range(0, 3), digits.state)
     stacks = shuffle(RocList.range(0, 3), bands.state)
     rows = three_perms(stacks.state)
     cols = three_perms(rows.state)
-    flip = rng_next(cols.state) % 2 == 1
+    flip = Rng.step(cols.state) % 2 == 1
     pick = |perm, i| List.get(perm, i) ?? 0
     within = |perms, band, i| List.get(List.get(perms, band) ?? [], i) ?? 0
     List.map(RocList.range(0, 81), |i| {
@@ -503,9 +497,9 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
-        { key: "givens", value: json_strings(grid_rows(model.givens)) },
-        { key: "cells", value: json_strings(grid_rows(model.cells)) },
-        { key: "notes", value: json_strings(List.map(model.notes, note_digits)) },
+        { key: "givens", value: RocJson.from_strings(grid_rows(model.givens)) },
+        { key: "cells", value: RocJson.from_strings(grid_rows(model.cells)) },
+        { key: "notes", value: RocJson.from_strings(List.map(model.notes, note_digits)) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "conflicts", value: RocJson.Array(List.map(conflicts(model.cells), |i| RocJson.Number(i.to_str()))) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
@@ -537,9 +531,9 @@ snapshot_with = |model, givens_rows| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
-        { key: "givens", value: json_strings(givens_rows) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "cells", value: json_strings(grid_rows(model.cells)) },
+        { key: "givens", value: RocJson.from_strings(givens_rows) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "cells", value: RocJson.from_strings(grid_rows(model.cells)) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
@@ -587,9 +581,6 @@ parse_grid = |rows| {
     ok = List.len(rows) == 9 and List.len(bytes) == 81 and List.all(bytes, |b| b == 46 or (b >= 49 and b <= 57))
     if ok { List.map(bytes, |b| if b == 46 { 0 } else { (b - 48).to_u64() }) } else { [] }
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

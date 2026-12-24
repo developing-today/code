@@ -23,39 +23,39 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78-column) line-mode design support
 
 ## Tile Palette
 
-| ID | Glyph | Prism |
-| --- | :---: | --- |
-| `1` | `R` | Ruby |
-| `2` | `A` | Amber |
-| `3` | `E` | Emerald |
-| `4` | `C` | Cyan |
-| `5` | `V` | Violet |
-| `6` | `P` | Pearl |
-| `0` | `.` | Empty |
+| ID  | Glyph | Prism   |
+| --- | :---: | ------- |
+| `1` |  `R`  | Ruby    |
+| `2` |  `A`  | Amber   |
+| `3` |  `E`  | Emerald |
+| `4` |  `C`  | Cyan    |
+| `5` |  `V`  | Violet  |
+| `6` |  `P`  | Pearl   |
+| `0` |  `.`  | Empty   |
 
 Board cell markers: `[X]` cursor, `(X)` selected, `{X}` cursor+selected, `<X>` hint.
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `swap r1 c1 r2 c2` / `sw` | Swap adjacent tiles (0-based coords `0..5`) via `Round.play` |
-| `w` / `a` / `s` / `d` | Move cursor up/left/down/right (`up`/`left`/`down`/`right`) |
-| `pick` / `p` / `select` | Select tile at cursor; pick adjacent tile to swap |
-| `clear` / `unselect` | Clear tile selection and close overlay views |
-| `hint` / `h` | Highlight first legal swap (`Hint.first`) and show legal count |
-| `hints` / `moves` | Toggle full list of legal swaps (`Hint.all`) |
-| `shuffle` | Recover a deadlocked board via `Shuffle.recover` |
-| `resolve` | Resume pending waves via `Round.resolve` |
-| `cascade r1 c1 r2 c2` | Run a no-refill cascade (`Cascade.swap`) then `Refill.fill` |
-| `settle` | Clear pending runs (`Cascade.settle`) then `Refill.fill` |
-| `undo` / `u` | Undo the most recent move (up to 32 steps) |
-| `reset` / `restart` | Reset the current seed cleanly |
-| `seed <n>` | Start a fresh deterministic run for seed `n % 1000000` |
-| `checkpoint` / `cp` | Toggle board `Checkpoint` and `PM1:` replay snapshot view |
-| `load <token>` | Load a `id-prism-match` `Checkpoint` token (`PM1:start:seed:cleared:flag:36`) |
-| `legend` / `help` | Toggle tile legend & stage table or command help |
-| `records` | Toggle raw JSON export (`stdio_program` and `view`) |
+| Command                   | Effect                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| `swap r1 c1 r2 c2` / `sw` | Swap adjacent tiles (0-based coords `0..5`) via `Round.play`                  |
+| `w` / `a` / `s` / `d`     | Move cursor up/left/down/right (`up`/`left`/`down`/`right`)                   |
+| `pick` / `p` / `select`   | Select tile at cursor; pick adjacent tile to swap                             |
+| `clear` / `unselect`      | Clear tile selection and close overlay views                                  |
+| `hint` / `h`              | Highlight first legal swap (`Hint.first`) and show legal count                |
+| `hints` / `moves`         | Toggle full list of legal swaps (`Hint.all`)                                  |
+| `shuffle`                 | Recover a deadlocked board via `Shuffle.recover`                              |
+| `resolve`                 | Resume pending waves via `Round.resolve`                                      |
+| `cascade r1 c1 r2 c2`     | Run a no-refill cascade (`Cascade.swap`) then `Refill.fill`                   |
+| `settle`                  | Clear pending runs (`Cascade.settle`) then `Refill.fill`                      |
+| `undo` / `u`              | Undo the most recent move (up to 32 steps)                                    |
+| `reset` / `restart`       | Reset the current seed cleanly                                                |
+| `seed <n>`                | Start a fresh deterministic run for seed `n % 1000000`                        |
+| `checkpoint` / `cp`       | Toggle board `Checkpoint` and `PM1:` replay snapshot view                     |
+| `load <token>`            | Load a `id-prism-match` `Checkpoint` token (`PM1:start:seed:cleared:flag:36`) |
+| `legend` / `help`         | Toggle tile legend & stage table or command help                              |
+| `records`                 | Toggle raw JSON export (`stdio_program` and `view`)                           |
 
 ## Scoring & Stages
 
@@ -65,14 +65,14 @@ Each cleared wave `w` (1-indexed) awards:
 
 where `length_bonus = (cleared - 3) * 15` for waves of 4 or more tiles.
 
-| Stage | Target Score | Move Budget |
-| :---: | :---: | :---: |
-| 1 | 150 | 12 |
-| 2 | 260 | 11 |
-| 3 | 400 | 10 |
-| 4 | 560 | 9 |
-| 5 | 750 | 8 |
-| 6+ | `750 + (stage - 5) * 220` | `max(6, 8 - (stage - 5) / 2)` |
+| Stage |       Target Score        |          Move Budget          |
+| :---: | :-----------------------: | :---------------------------: |
+|   1   |            150            |              12               |
+|   2   |            260            |              11               |
+|   3   |            400            |              10               |
+|   4   |            560            |               9               |
+|   5   |            750            |               8               |
+|  6+   | `750 + (stage - 5) * 220` | `max(6, 8 - (stage - 5) / 2)` |
 
 Reaching `stage_score >= stage_target` awards a remaining-move bonus (`moves_left * 25`) and advances to the next stage. Running out of moves below the target sets `phase = "out_of_moves"` (recoverable via `undo`, `reset`, or `seed <n>`).
 

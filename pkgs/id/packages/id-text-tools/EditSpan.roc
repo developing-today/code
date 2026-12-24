@@ -181,6 +181,49 @@ EditSpan := {}.{
         }
     }
 
+    ## Byte length removed from the old string by `span`.
+    old_len : Span -> U64
+    old_len = |span| if span.old_end >= span.start { span.old_end - span.start } else { 0 }
+
+    ## Byte length inserted from the new string by `span`.
+    new_len : Span -> U64
+    new_len = |span| if span.new_end >= span.start { span.new_end - span.start } else { 0 }
+
+    ## Translate a byte offset in `old` into the post-edit coordinate space of `new`.
+    ## Offsets inside the replaced interior snap to `span.new_end`.
+    map_offset : Span, U64 -> U64
+    map_offset = |span, offset| {
+        if offset <= span.start {
+            offset
+        } else if offset < span.old_end {
+            span.new_end
+        } else {
+            span.new_end + (offset - span.old_end)
+        }
+    }
+
+    ## Apply a `Span` produced by `between(old, new)` to reconstruct `new` from `old`.
+    apply_span : Str, Span, Str -> Try(Str, ReplaceFailure)
+    apply_span = |old, span, new| match slice_exact(new, span.start, span.new_end) {
+        Err(reason) => Err(reason)
+        Ok(replacement) => replace_range(old, span.start, span.old_end, replacement)
+    }
+
+    ## Smallest whole-scalar half-open byte range enclosing `[lo, hi)`.
+    ## Rounds `lo` down and `hi` up to scalar boundaries without exceeding string length.
+    snap_window : Str, U64, U64 -> Try(ByteRange, WindowFailure)
+    snap_window = |text, lo, hi| {
+        bytes = Str.to_utf8(text)
+        length = List.len(bytes)
+        if length > 4096 { Err(WindowFailure.TooManyBytes) }
+        else if lo > hi or hi > length { Err(WindowFailure.InvalidRange) }
+        else {
+            start = front_boundary(bytes, bytes, lo)
+            stop = advance_boundary(bytes, hi)
+            Ok({ start, stop })
+        }
+    }
+
 }
 
 seek_utf16 : List(U8), U64, U64 -> Try(U64, EditSpan.ReplaceFailure)
@@ -284,4 +327,30 @@ expect match (
     (Ok(0), Ok(5), Ok(emoji), Ok(tail), Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.InvalidRange)) =>
         emoji.start == 2 and emoji.stop == 4 and tail.start == 1 and tail.stop == 5
     _ => Bool.False
+}
+
+expect {
+    old = "aé🙂z"
+    new = "aé🚀!z"
+    round_trip = match EditSpan.between(old, new) {
+        Err(_) => Bool.False
+        Ok(span) => {
+            applied_ok = match EditSpan.apply_span(old, span, new) {
+                Ok(out) => out == new
+                Err(_) => Bool.False
+            }
+            applied_ok
+                and EditSpan.old_len(span) == 4
+                and EditSpan.new_len(span) == 5
+                and EditSpan.map_offset(span, 1) == 1
+                and EditSpan.map_offset(span, 4) == 8
+                and EditSpan.map_offset(span, 7) == 8
+                and EditSpan.map_offset(span, 8) == 9
+        }
+    }
+    snap_ok = match (EditSpan.snap_window("aé🙂z", 2, 5), EditSpan.snap_window("aé🙂z", 5, 2)) {
+        (Ok(w), Err(EditSpan.WindowFailure.InvalidRange)) => w.start == 1 and w.stop == 7
+        _ => Bool.False
+    }
+    round_trip and snap_ok
 }

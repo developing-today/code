@@ -223,15 +223,7 @@ export async function rehomeEventLog(
   verifyDurationMs += Math.max(0, Date.now() - snapVerifyStart);
 
   const snapIngestStart = Date.now();
-  batches += await replay(
-    target,
-    snapshot,
-    nowMs,
-    batchSize,
-    "snapshot_ingest",
-    options.signal,
-    options.onProgress,
-  );
+  batches += await replay(target, snapshot, nowMs, batchSize, "snapshot_ingest", options.signal, options.onProgress);
   ingestDurationMs += Math.max(0, Date.now() - snapIngestStart);
 
   throwIfAborted(options.signal);
@@ -250,15 +242,7 @@ export async function rehomeEventLog(
   verifyDurationMs += Math.max(0, Date.now() - deltaVerifyStart);
 
   const deltaIngestStart = Date.now();
-  batches += await replay(
-    target,
-    delta,
-    nowMs,
-    batchSize,
-    "delta_ingest",
-    options.signal,
-    options.onProgress,
-  );
+  batches += await replay(target, delta, nowMs, batchSize, "delta_ingest", options.signal, options.onProgress);
   ingestDurationMs += Math.max(0, Date.now() - deltaIngestStart);
 
   throwIfAborted(options.signal);

@@ -64,7 +64,27 @@ export interface UsageMeter {
   bridgeBytes: number;
 }
 
-/** The meter's three rows, or null if any is missing. */
+function isNonNegativeSafeInt(value: number): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Whether every count and byte total in a meter snapshot is a non-negative safe integer. */
+export function isValidUsageMeter(meter: UsageMeter): boolean {
+  return (
+    isNonNegativeSafeInt(meter.kvCount) &&
+    isNonNegativeSafeInt(meter.kvBytes) &&
+    isNonNegativeSafeInt(meter.blobCount) &&
+    isNonNegativeSafeInt(meter.blobBytes) &&
+    isNonNegativeSafeInt(meter.bridgeBytes)
+  );
+}
+
+/** Combined tracked storage bytes across KV, blob, and bridge planes. */
+export function totalMeterBytes(meter: UsageMeter): number {
+  return meter.kvBytes + meter.blobBytes + meter.bridgeBytes;
+}
+
+/** The meter's three rows, or null if any plane is missing or contains invalid counts/bytes. */
 export function readUsageMeter(sql: {
   exec(query: string): { toArray(): Record<string, unknown>[] };
 }): UsageMeter | null {
@@ -74,5 +94,12 @@ export function readUsageMeter(sql: {
   const blobs = by.get("blobs");
   const bridge = by.get("bridge");
   if (!kv || !blobs || !bridge) return null;
-  return { kvCount: kv.n, kvBytes: kv.bytes, blobCount: blobs.n, blobBytes: blobs.bytes, bridgeBytes: bridge.bytes };
+  const meter: UsageMeter = {
+    kvCount: kv.n,
+    kvBytes: kv.bytes,
+    blobCount: blobs.n,
+    blobBytes: blobs.bytes,
+    bridgeBytes: bridge.bytes,
+  };
+  return isValidUsageMeter(meter) ? meter : null;
 }

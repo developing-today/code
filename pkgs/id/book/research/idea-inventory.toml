@@ -2407,13 +2407,13 @@ issues = [22236]
 [[idea]]
 id = "IDEA-0169"
 title = "Hosted blob garbage collection"
-statement = "Hosted blob deletion drops only the user's reference; garbage collection of the underlying R2 bytes does not exist yet (#9935 family)."
+statement = "Hosted blob deletion drops only the user's reference. A client-encrypted blob's bytes are now reclaimed with its last reference (#29524). Shared plaintext bytes are tracked by per-shard holder ledgers and swept after a grace period (#29536), but the sweep stays in dry-run until an operator reads its dry reports and sets BLOB_HOLDER_GC."
 area = "store-and-data"
 kind = "todo"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/book/concepts/hosted.md"]
+status = "partially-landed"
+sources = ["pkgs/id/book/concepts/hosted.md", "doc/2026-12-23T19-55-00Z_design_hosted_plaintext_blob_gc/2026-12-23T19-55-00Z_design_hosted_plaintext_blob_gc.md", "pkgs/id/hosted-worker/src/blob-holder.ts", "pkgs/id/hosted-worker/src/blob-holder-backfill.ts"]
 depends_on = "content-addressed media plane (#9084)"
 unblocks = "hosted storage cost control, federated delete; IDEA-0560"
 issues = [22238]

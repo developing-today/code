@@ -356,7 +356,7 @@ view = |model| {
     }
     numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "  ${(c + 1).to_str()} "), "")}"
     border = |r| "   ${Str.join_with(List.map(RocList.range(0, n), |c| "+${edge_h(r, c)}"), "")}+"
-    row_line = |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| "${edge_v(r, c)}${face(r * n + c)}"), "")}${edge_v(r, n)}"
+    row_line = |r| "${RocText.pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| "${edge_v(r, c)}${face(r * n + c)}"), "")}${edge_v(r, n)}"
     lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [border(r), row_line(r)]))
     filled = List.len(List.keep_if(grid, |v| v > 0))
     title = "FILLOMINO ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}"
@@ -382,8 +382,8 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("fillomino") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "clues", value: json_strings(grid_text(model.clues, model.size)) },
-        { key: "cells", value: json_strings(grid_text(model.cells, model.size)) },
+        { key: "clues", value: RocJson.from_strings(grid_text(model.clues, model.size)) },
+        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
         { key: "settled", value: RocJson.Number(settled(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
@@ -410,8 +410,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "cells", value: json_strings(grid_text(model.cells, model.size)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
 )
@@ -440,15 +440,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
@@ -576,7 +567,7 @@ expect update(deal(2, 5), 0, "new 7 7") == deal(7, 7)
 expect {
     g = deal(8, 6)
     steps = List.fold(List.drop_last(set_moves(g), 1), [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
-    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), encode(json_strings(grid_text(s.cells, 6)))) and Str.contains(records(s), "\"won\":false"))
+    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), encode(RocJson.from_strings(grid_text(s.cells, 6)))) and Str.contains(records(s), "\"won\":false"))
 }
 expect Str.contains(records(play(deal(8, 6), solving_moves(deal(8, 6)))), "\"outcome\":\"won\"")
 expect Str.contains(view(play(deal(8, 6), solving_moves(deal(8, 6)))), "SOLVED: every region")

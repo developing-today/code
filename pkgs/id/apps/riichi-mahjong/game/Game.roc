@@ -2,6 +2,7 @@ import hash.Sha256
 import rng.Rng
 import json.JsonText
 import lib.RocText
+import midway.CommandLog
 
 ## Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment
 ## (via id-hash) and a solvable-by-construction Shanghai Solitaire mode.
@@ -1772,7 +1773,7 @@ view_verify = |m| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 format_shanghai_row : List(ShanghaiTile), U64, U64 -> Str
 format_shanghai_row = |tiles, z, y| {
@@ -1931,38 +1932,10 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "RM1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("RM1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["RM1", seed_str, count_str, tape] => {
-            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "RM1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Test Helpers

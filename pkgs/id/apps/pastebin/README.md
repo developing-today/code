@@ -19,15 +19,15 @@ Roc and checked against the FIPS 180-2 vectors.
 
 ## Commands
 
-| Line | Effect |
-| --- | --- |
-| `paste [title]` | Start a paste. Every following line is text until a line holding only `.`, which saves it; `.cancel` throws the draft away. A line starting with `..` loses one dot, so `..` stores a lone `.`. Leading spaces are kept. |
-| `show <id>` | The paste with its full `sha256:` name, size and author. |
-| `raw <id>` | The text alone. |
-| `list`, `find <text>` | Every paste, or those whose title or text contains the words (case-insensitive). |
-| `verify <id>` | Hash the stored text again and compare it with its name. |
-| `title <id> <text>` | Retitle your own paste; empty text removes the title. |
-| `delete <id>` | Delete your own paste. |
+| Line                  | Effect                                                                                                                                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `paste [title]`       | Start a paste. Every following line is text until a line holding only `.`, which saves it; `.cancel` throws the draft away. A line starting with `..` loses one dot, so `..` stores a lone `.`. Leading spaces are kept. |
+| `show <id>`           | The paste with its full `sha256:` name, size and author.                                                                                                                                                                 |
+| `raw <id>`            | The text alone.                                                                                                                                                                                                          |
+| `list`, `find <text>` | Every paste, or those whose title or text contains the words (case-insensitive).                                                                                                                                         |
+| `verify <id>`         | Hash the stored text again and compare it with its name.                                                                                                                                                                 |
+| `title <id> <text>`   | Retitle your own paste; empty text removes the title.                                                                                                                                                                    |
+| `delete <id>`         | Delete your own paste.                                                                                                                                                                                                   |
 
 An id is at least 4 leading hex digits of the hash, with or without
 `sha256:` in front, as long as it picks out one paste. Lists show the

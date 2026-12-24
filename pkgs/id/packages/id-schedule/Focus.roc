@@ -1,8 +1,21 @@
 ## Evaluate a finite focus plan against explicit elapsed seconds.
 Focus := {}.{
-    Plan := { work_seconds : U64, break_seconds : U64, blocks : U64 }.{}
+    Plan := { work_seconds : U64, break_seconds : U64, blocks : U64 }.{
+        is_eq : Plan, Plan -> Bool
+        is_eq = |a, b| a.work_seconds == b.work_seconds and a.break_seconds == b.break_seconds and a.blocks == b.blocks
+    }
     Phase := [Working({ block : U64, remaining : U64 }), Resting({ block : U64, remaining : U64 }), Finished].{}
-    Failure := [InvalidWork, InvalidBreak, InvalidBlockCount].{}
+    Failure := [InvalidWork, InvalidBreak, InvalidBlockCount].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidWork => 0
+            InvalidBreak => 1
+            InvalidBlockCount => 2
+        }
+    }
 
     ## Total duration of a valid focus plan in seconds, excluding any break
     ## after the final block.
@@ -155,15 +168,15 @@ validate_total = |plan|
         Ok(cycle * (plan.blocks - 1) + plan.work_seconds)
     }
 
-expect Focus.break_total_seconds({ work_seconds: 1500, break_seconds: 300, blocks: 4 }) == Ok(900)
-expect Focus.break_total_seconds({ work_seconds: 1500, break_seconds: 300, blocks: 1 }) == Ok(0)
-expect Focus.break_total_seconds({ work_seconds: 0, break_seconds: 300, blocks: 2 }) == Err(Focus.Failure.InvalidWork)
-expect Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 0) == Ok(Bool.True)
-expect Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 0) == Ok(Bool.False)
-expect Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 1500) == Ok(Bool.False)
-expect Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 1500) == Ok(Bool.True)
-expect Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3299) == Ok(Bool.False)
-expect Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) == Ok(Bool.True)
-expect Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) == Ok(Bool.False)
-expect Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) == Ok(Bool.False)
-expect Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 0 }, 0) == Err(Focus.Failure.InvalidBlockCount)
+expect (match Focus.break_total_seconds({ work_seconds: 1500, break_seconds: 300, blocks: 4 }) { Ok(got__) => got__ == 900, _ => Bool.False })
+expect (match Focus.break_total_seconds({ work_seconds: 1500, break_seconds: 300, blocks: 1 }) { Ok(got__) => got__ == 0, _ => Bool.False })
+expect (match Focus.break_total_seconds({ work_seconds: 0, break_seconds: 300, blocks: 2 }) { Err(Focus.Failure.InvalidWork) => Bool.True, _ => Bool.False })
+expect (match Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 0) { Ok(Bool.True) => Bool.True, _ => Bool.False })
+expect (match Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 0) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 1500) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 1500) { Ok(Bool.True) => Bool.True, _ => Bool.False })
+expect (match Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3299) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) { Ok(Bool.True) => Bool.True, _ => Bool.False })
+expect (match Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 0 }, 0) { Err(Focus.Failure.InvalidBlockCount) => Bool.True, _ => Bool.False })

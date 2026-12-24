@@ -2,7 +2,7 @@
 id = "wireworld-lab"
 name = "Wireworld Lab"
 version = "0.1.0"
-description = "A deterministic Wireworld circuit lab: draw wires, clocks and diodes, step electrons tick by tick and probe cells, across web, stdio, and roc-world."
+description = "A deterministic Wireworld circuit lab: draw wires, clocks and diodes, step electrons tick by tick and probe cells, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
 primary_genre = "indie"
 genres = ["indie", "strategy"]
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import test from "node:test";
-import {routeSaves, saveInternal, savePath, serveSaves, sweepSaves} from "../src/save-objects.mjs";
+import {TOMBSTONE_SWEEP_STEP, routeSaves, saveInternal, savePath, serveSaves, sweepSaves} from "../src/save-objects.mjs";
 import {catalogDb} from "./catalog-db.mjs";
 import {worker, origin, signIn} from "./launchpad-fixture.mjs";
 
@@ -239,4 +239,28 @@ test("out-of-order large writes cannot replace the winner and only unreferenced 
   await sweepSaves(state,bucket);
   assert.equal(objects.size,0);
   assert.equal(await state.storage.getAlarm(),null);
+});
+
+test("each sweep reclaims a bounded batch of aged tombstones and re-arms until none remain", async t => {
+  // Oracle: a count of seeded tombstones. Every alarm stays within its step
+  // and the alarm is cleared once the last batch is gone.
+  const {send,state,sql} = fixture(t,{delete:async ()=>{}});
+  assert.equal((await send({op:"write",name:"keep",base:null},bytes("keep"))).status,200);
+  await state.storage.put("private-save-tenant",true);
+  const total = TOMBSTONE_SWEEP_STEP*2 + 5, aged = Date.now() - 400*24*3600*1000;
+  const rows = Array.from({length:total},(_,i)=>`('app','gone/${i}','00000000-0000-4000-9000-${String(i).padStart(12,"0")}',NULL,'${digest(new Uint8Array())}',0,${aged},1)`);
+  for (let i = 0; i < rows.length; i += 1000)
+    sql.exec(`INSERT INTO save_heads(kind,name,rev,prior,hash,size,updated,deleted) VALUES ${rows.slice(i,i+1000).join(",")}`);
+  sql.exec("UPDATE save_usage SET names = names + ?", total);
+  const left = () => sql.exec("SELECT count(*) AS n FROM save_heads WHERE deleted=1").toArray()[0].n;
+  const counts = [];
+  for (let sweep = 0; sweep < 4 && left() > 0; sweep++) {
+    const now = Date.now();
+    assert.equal(await sweepSaves(state,{delete:async ()=>{}},now),true);
+    counts.push(left());
+    if (left() > 0) assert.equal(await state.storage.getAlarm(), now + 60000);
+  }
+  assert.deepEqual(counts,[total - TOMBSTONE_SWEEP_STEP, 5, 0]);
+  assert.equal(await state.storage.getAlarm(),null);
+  assert.equal((await send({op:"quota"})).quota.tombstones,0);
 });

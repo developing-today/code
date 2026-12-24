@@ -535,10 +535,10 @@ clue_char = |k| if k == no_clue { " " } else { k.to_str() }
 view : Model -> Str
 view = |model| {
     n = model.size
-    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "${pad_left((c + 1).to_str(), 3)} "), "")}"
+    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "${RocText.pad_left((c + 1).to_str(), 3)} "), "")}"
     point_line = |r| {
         spans = Str.join_with(List.map(RocList.range(0, n), |c| "+${h_text(state_of(model.edges, h_edge(n, r, c)))}"), "")
-        "${pad_left((r + 1).to_str(), 2)} ${spans}+"
+        "${RocText.pad_left((r + 1).to_str(), 2)} ${spans}+"
     }
     cell_line = |r| {
         spans = Str.join_with(
@@ -572,9 +572,9 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("slitherlink") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "clues", value: json_strings(clue_rows(model.clues, model.size)) },
-        { key: "h_edges", value: json_strings(h_rows(model.edges, model.size)) },
-        { key: "v_edges", value: json_strings(v_rows(model.edges, model.size)) },
+        { key: "clues", value: RocJson.from_strings(clue_rows(model.clues, model.size)) },
+        { key: "h_edges", value: RocJson.from_strings(h_rows(model.edges, model.size)) },
+        { key: "v_edges", value: RocJson.from_strings(v_rows(model.edges, model.size)) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         {
@@ -614,9 +614,9 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "h_edges", value: json_strings(h_rows(model.edges, model.size)) },
-        { key: "v_edges", value: json_strings(v_rows(model.edges, model.size)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "h_edges", value: RocJson.from_strings(h_rows(model.edges, model.size)) },
+        { key: "v_edges", value: RocJson.from_strings(v_rows(model.edges, model.size)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
 )
@@ -646,20 +646,11 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
 set_at : List(U8), U64, U8 -> List(U8)
 set_at = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
@@ -796,7 +787,7 @@ expect update(deal(2, 5), 0, "new 7 10") == deal(7, 10)
 expect {
     g = deal(8, 7)
     steps = List.fold(List.drop_last(solving_moves(g), 1), [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
-    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), encode(json_strings(h_rows(s.edges, 7)))) and Str.contains(records(s), "\"won\":false"))
+    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), encode(RocJson.from_strings(h_rows(s.edges, 7)))) and Str.contains(records(s), "\"won\":false"))
 }
 expect Str.contains(records(play(deal(8, 7), solving_moves(deal(8, 7)))), "\"outcome\":\"won\"")
 expect Str.contains(view(play(deal(8, 7), solving_moves(deal(8, 7)))), "SOLVED: one loop")

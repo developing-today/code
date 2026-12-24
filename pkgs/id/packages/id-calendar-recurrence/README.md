@@ -2,26 +2,26 @@
 
 Pure civil-date calculation and local event data. No timezone conversion, alarms, persistence, or network access are provided by the package.
 
-| Module | Contract |
-| --- | --- |
-| `Recurrence` | Validate civil dates and preview weekly or monthly occurrences. |
-| `Daily` | Preview bounded daily intervals, COUNT/UNTIL, and exclusions. See [Daily](DAILY.md) for inclusive window semantics. |
-| `Weekly` | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md). |
-| `Monthly` | Preview intervals anchored to the start day, with explicit short-month handling. See [Weekly and monthly intervals](INTERVALS.md). |
-| `Yearly` | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md). |
-| `DateSet` | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied. |
-| `CivilDay` | Convert civil-day indexes, shift days or months, and build week/month display grids across Gregorian years 1–9999. |
-| `Journal` | Replay typed edits into event state. |
-| `Agenda` | Derive dated entries from journal state over a caller-specified window. |
-| `AgendaText` | Format agenda results as text. |
-| `EditText` | Parse text commands into typed journal edits. |
-| `Anniversary` | Calculate civil anniversaries. |
-| `Icalendar` | Export and parse the supported all-day iCalendar profile; export VTODO tasks. Exports use caller-supplied timestamps and IDs. |
-| `Merge` | Reconcile three snapshots of a single event. |
-| `BatchMerge` | Reconcile three bounded event snapshots by ID. |
-| `Portable` | Export and restore supported single-day, nonrecurring iCalendar events, not their edit history. |
-| `ImportPreview` | Inspect proposed imports without applying them. |
-| `ImportAccept` | Return updated state with explicitly selected portable additions; perform no write. |
+| Module          | Contract                                                                                                                           |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `Recurrence`    | Validate civil dates and preview weekly or monthly occurrences.                                                                    |
+| `Daily`         | Preview bounded daily intervals, COUNT/UNTIL, and exclusions. See [Daily](DAILY.md) for inclusive window semantics.                |
+| `Weekly`        | Preview selected weekdays in Monday-based interval weeks. See [Weekly and monthly intervals](INTERVALS.md).                        |
+| `Monthly`       | Preview intervals anchored to the start day, with explicit short-month handling. See [Weekly and monthly intervals](INTERVALS.md). |
+| `Yearly`        | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md).                                           |
+| `DateSet`       | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied.  |
+| `CivilDay`      | Convert civil-day indexes, shift days or months, and build week/month display grids across Gregorian years 1–9999.                 |
+| `Journal`       | Replay typed edits into event state.                                                                                               |
+| `Agenda`        | Derive dated entries from journal state over a caller-specified window.                                                            |
+| `AgendaText`    | Format agenda results as text.                                                                                                     |
+| `EditText`      | Parse text commands into typed journal edits.                                                                                      |
+| `Anniversary`   | Calculate civil anniversaries.                                                                                                     |
+| `Icalendar`     | Export and parse the supported all-day iCalendar profile; export VTODO tasks. Exports use caller-supplied timestamps and IDs.      |
+| `Merge`         | Reconcile three snapshots of a single event.                                                                                       |
+| `BatchMerge`    | Reconcile three bounded event snapshots by ID.                                                                                     |
+| `Portable`      | Export and restore supported single-day, nonrecurring iCalendar events, not their edit history.                                    |
+| `ImportPreview` | Inspect proposed imports without applying them.                                                                                    |
+| `ImportAccept`  | Return updated state with explicitly selected portable additions; perform no write.                                                |
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 
@@ -92,3 +92,19 @@ grids return errors.
 one zero-based grid cell without allocating the full list. Its returned
 `in_month` flag distinguishes days visible from adjacent months.
 Out-of-grid coordinates return `InvalidPosition`.
+
+`CivilDay.next_day(date)` and `CivilDay.prev_day(date)` step forward or backward
+by one civil day, returning `Err(InvalidDate)` for invalid inputs and
+`Err(Outside)` at the `9999-12-31` and `0001-01-01` calendar boundaries.
+
+`CivilDay.is_before(first, second)` returns `Ok(Bool.True)` when `first`
+strictly precedes `second` in civil calendar order (rejecting invalid dates with
+`Err(InvalidDate)`). `CivilDay.is_same_week(first, second, first_weekday)`
+returns whether both dates fall in the same inclusive seven-day week anchored on
+`first_weekday`, rejecting invalid dates or boundary-crossing weeks with
+`Err(InvalidDate)` or `Err(Outside)`.
+
+`CivilDay` also exports the nominal types `MissingDay` (`[Reject, LastDay]`),
+`WeekRange` (`{ first : Recurrence.Date, last : Recurrence.Date }`),
+`MonthGrid` (`{ first : Recurrence.Date, last : Recurrence.Date, weeks : U64 }`),
+`MonthCell` (`{ date : Recurrence.Date, in_month : Bool }`), and `MonthPosition`.

@@ -82,7 +82,7 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
   layout introspection redaction. Every live child pane keeps its `WorldLease`
   and `JoinCapability` across layout/page switches and resizes
   (`restart_count == 0`). `tests/world_mux.rs` (gated on `required-features =
-  ["world-mux"]`) exercises the multiplexer.
+["world-mux"]`) exercises the multiplexer.
 - **Full integration test suite — landed**: `tests/app.rs`,
   `tests/behavioral.rs`, `tests/blob_path.rs`,
   `tests/capability_statement.rs`, `tests/default_view_contract.rs`,

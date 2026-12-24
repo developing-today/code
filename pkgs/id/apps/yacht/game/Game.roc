@@ -264,8 +264,8 @@ snapshot : Model -> Str
 snapshot = |model| {
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
     held = List.fold(model.held, "", |acc, h| if h "${acc}1" else "${acc}0")
-    scores = List.fold(model.scores, "", |acc, s| "${acc}${pad(s, 3)}")
-    "${model.rolls.to_str()}${dice}${held}${scores}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    scores = List.fold(model.scores, "", |acc, s| "${acc}${RocText.zero_pad(s, 3)}")
+    "${model.rolls.to_str()}${dice}${held}${scores}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: dice showing
@@ -313,32 +313,7 @@ field = |value, key|
         Err(_) => RocJson.Null
     }
 
-string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, key|
-    match RocJson.as_number(field(value, key)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 die_at : List(U64), U64 -> U64
 die_at = |dice, i|
@@ -470,10 +445,10 @@ action_of = |ev|
 click_action : Str -> U64
 click_action = |ev| match RocJson.decode(ev) {
     Ok(doc) => {
-        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-        x = u64_field(doc, "x")
-        y = u64_field(doc, "y")
+        is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+        is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+        x = RocJson.get_number_u64_or(doc, "x", 255)
+        y = RocJson.get_number_u64_or(doc, "y", 255)
         if !is_click {
             0
         } else if y == 0 and x <= 19 {
@@ -513,13 +488,6 @@ twenty_zeros : List(U8)
 twenty_zeros = Str.to_utf8("00000000000000000000")
 
 ## `n` in decimal, padded with zeros to `width` digits.
-pad : U64, U64 -> Str
-pad = |n, width| {
-    text = n.to_str()
-    short = width - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

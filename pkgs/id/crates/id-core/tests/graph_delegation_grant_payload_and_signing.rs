@@ -165,6 +165,9 @@ fn v2_child_must_attenuate_namespace_area_time_permissions_and_scope() {
     );
     child.grant.permissions = Permissions::of(&[Permission::Read]);
     child.grant.predecessor = Some(parent_id);
+    // A sub-grant stays in the parent's space; sample_grant derives the
+    // space from its own grantor, so copy the parent's here.
+    child.grant.space = parent.grant.space.clone();
     assert_eq!(child.validate_child(&parent, parent_id), Ok(()));
 
     child.area.path_prefix = vec!["secrets".to_owned()];
@@ -227,12 +230,13 @@ proptest::proptest! {
         );
         child.grant.permissions = Permissions::of(&[Permission::Read]);
         child.grant.predecessor = Some(parent_id);
+        child.grant.space = parent.grant.space.clone();
 
         // Oracle: component-wise Meadowcap containment plus a subset of
         // signed permissions, scope, and grant lifetime.
-        prop_assert!(parent.area.contains(&child.area));
-        prop_assert!(parent.grant.permissions.covers(child.grant.permissions));
-        prop_assert_eq!(child.validate_child(&parent, parent_id), Ok(()));
+        proptest::prop_assert!(parent.area.contains(&child.area));
+        proptest::prop_assert!(parent.grant.permissions.covers(child.grant.permissions));
+        proptest::prop_assert_eq!(child.validate_child(&parent, parent_id), Ok(()));
     }
 }
 

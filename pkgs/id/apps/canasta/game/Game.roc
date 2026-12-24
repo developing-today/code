@@ -1,6 +1,7 @@
 import lib.RocJson
 import rng.Rng
 import lib.RocList
+import midway.HistorySave
 
 # Canasta for four players in two partnerships (p1 and p3 against p2 and p4),
 # dealt from a seeded double deck with four jokers. Players draw or take the
@@ -722,9 +723,6 @@ hash = |model| {
     List.fold(words, Rng.step(U64.bitwise_xor(model.game, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
-
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |item| RocJson.Number(item.to_str())))
 
@@ -748,7 +746,7 @@ records = |model| {
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "scores", value: RocJson.Array(List.map(model.scores, |s| RocJson.Number(s.to_str()))) },
         { key: "red_threes", value: json_numbers(model.red3) },
-        { key: "melds", value: RocJson.Array(List.map(model.melds, |ms| json_strings(List.map(ms, meld_text)))) },
+        { key: "melds", value: RocJson.Array(List.map(model.melds, |ms| RocJson.from_strings(List.map(ms, meld_text)))) },
         { key: "hand_sizes", value: json_numbers(List.map(model.hands, List.len)) },
         { key: "stock", value: RocJson.Number((108 - model.next).to_str()) },
         { key: "pile_size", value: RocJson.Number(List.len(model.pile).to_str()) },
@@ -762,7 +760,7 @@ records = |model| {
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("canasta") },
             { key: "result_kind", value: RocJson.String("score") },
-            { key: "players", value: json_strings(seats) },
+            { key: "players", value: RocJson.from_strings(seats) },
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String(summary(model)) },
         ]) },
@@ -772,29 +770,10 @@ records = |model| {
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
+restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
 
@@ -802,20 +781,6 @@ bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text E
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(got) => got Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(got) => got Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(got) => got Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
-
 
 # --- tests -------------------------------------------------------------------------
 
@@ -828,7 +793,6 @@ line_at = |model, i| List.get(Str.split_on(view(model), "\n"), i) ?? ""
 ## The first thirty moves of seed 0 as the reference player made them.
 opening : List(Str)
 opening = List.take_first(hand_one, 30)
-
 
 ## List.set reports an index out of range; every index here is in range.
 

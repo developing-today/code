@@ -192,7 +192,9 @@ export async function privatePage(id, command, body, send=fetch) {
 // Each database contains one owner's records. Page keys are assigned in
 // transaction order even if two tabs or two clocks produce the same timestamp.
 export function memoryPages(limit=maxPages,retentionDays=30) {
-  let rows = [], next = 0, cap = limit, maxAgeMs = retentionDays * 86400000
+  const clampCap = v => Number.isFinite(v) ? Math.max(1, Math.min(2048, Math.round(v))) : maxPages
+  const clampAgeMs = d => (Number.isFinite(d) ? Math.max(0, Math.min(365, Math.round(d))) : 30) * 86400000
+  let rows = [], next = 0, cap = clampCap(limit), maxAgeMs = clampAgeMs(retentionDays)
   function prune(now=Date.now()) {
     let evicted = 0
     if (maxAgeMs > 0) {
@@ -219,8 +221,10 @@ export function memoryPages(limit=maxPages,retentionDays=30) {
       return prune()
     },
     add(row) {
-      rows.push({...row,at:row.at??Date.now(),key:++next})
-      return prune(row.at??Date.now()) || undefined
+      if (!row || typeof row !== 'object') return undefined
+      const ts = Number.isFinite(row.at) ? row.at : Date.now()
+      rows.push({...row,at:ts,key:++next})
+      return prune(ts) || undefined
     },
     read(before=Infinity) { return rows.filter(r=>r.key<before).at(-1) },
     pending() { return rows.find(r=>r.pending) },
@@ -691,6 +695,8 @@ function frameOf(entry,actors){
   return {at:entry.at,actors,offline:entry.offline,...(entry.controls?{controls:entry.controls}:{})}
 }
 export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
+  const winMs = Number.isFinite(windowMs) && windowMs >= 0 ? windowMs : 60000
+  const every = Number.isInteger(checkpointEvery) && checkpointEvery >= 1 ? checkpointEvery : 25
   const ring=[]
   let last=-Infinity,prev=[],sinceCheckpoint=0
   // ring[0] is always a checkpoint, so the window can be decoded from its front.
@@ -701,7 +707,7 @@ export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
     return out
   }
   function expire(at) {
-    while(ring.length && at-ring[0].at>windowMs){
+    while(ring.length && at-ring[0].at>winMs){
       if(ring.length>1 && !ring[1].actors){
         const next=ring[1]
         ring[1]={at:next.at,offline:next.offline,...(next.controls?{controls:next.controls}:{}),actors:decodeNext(ring[0].actors,next)}
@@ -711,7 +717,8 @@ export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
     if(!ring.length){prev=[];sinceCheckpoint=0}
   }
   function capture(at,me,others,online,preferences) {
-    if(at<last+CAPTURE_INTERVAL_MS)return
+    if(!Number.isFinite(at))return
+    if(Number.isFinite(last)&&at>=last&&at<last+CAPTURE_INTERVAL_MS)return
     last=at
     expire(at)
     const actors=[]
@@ -726,7 +733,7 @@ export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
         playing:!!p.game})
     }
     const head={at,offline:!online,...(preferences?{controls:controls(preferences)}:{})}
-    if(!ring.length || sinceCheckpoint+1>=checkpointEvery){
+    if(!ring.length || sinceCheckpoint+1>=every){
       ring.push({...head,actors})
       sinceCheckpoint=0
     }else{
@@ -741,7 +748,7 @@ export function recentScene({windowMs=60000,checkpointEvery=25}={}) {
     prev=actors
   }
   function read(at){
-    expire(at)
+    if(Number.isFinite(at))expire(at)
     const frames=[]
     let actors=[]
     for(const entry of ring){

@@ -659,7 +659,7 @@ records = |model| {
             { key: "turn", value: RocJson.String(if pos.turn == 1 { "sente" } else { "gote" }) },
             { key: "check", value: RocJson.Bool(in_check(pos, pos.turn)) },
             { key: "legal_moves", value: RocJson.Number(List.len(legal_moves(pos)).to_str()) },
-            { key: "moves", value: json_strings(model.history) },
+            { key: "moves", value: RocJson.from_strings(model.history) },
             { key: "status", value: RocJson.String(model.status) },
             { key: "selected", value: RocJson.String(if model.selected == no_selection { "" } else if model.selected >= 100 { "${letter(model.selected - 100)}*" } else { square_name(model.selected) }) },
             {
@@ -685,7 +685,7 @@ snapshot = |model| encode(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "moves", value: json_strings(model.history) },
+        { key: "moves", value: RocJson.from_strings(model.history) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "sfen", value: RocJson.String(sfen(model.pos, List.len(model.history))) },
     ]),
@@ -714,9 +714,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

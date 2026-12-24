@@ -400,7 +400,7 @@ records = |m| encode(
         { key: "average_wait_tenths", value: RocJson.Number(average_wait_tenths(m).to_str()) },
         { key: "score", value: RocJson.Number(score(m).to_str()) },
         { key: "hash", value: RocJson.Number(state_hash(m).to_str()) },
-        { key: "rows", value: json_strings(rows_text(m)) },
+        { key: "rows", value: RocJson.from_strings(rows_text(m)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -488,9 +488,6 @@ set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

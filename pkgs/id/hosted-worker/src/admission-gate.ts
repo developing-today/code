@@ -187,11 +187,7 @@ const BODY_FIELDS = new Set([
 
 type MapEntries = [CborValue, CborValue][];
 
-function indexMapFields(
-  entries: MapEntries,
-  allowed: ReadonlySet<string>,
-  what: string,
-): Map<string, CborValue> {
+function indexMapFields(entries: MapEntries, allowed: ReadonlySet<string>, what: string): Map<string, CborValue> {
   const fields = new Map<string, CborValue>();
   for (const [key, value] of entries) {
     if (key.kind !== "text") {

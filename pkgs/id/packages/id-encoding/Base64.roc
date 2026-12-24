@@ -105,6 +105,34 @@ Base64 := {}.{
             Err(_) => Bool.False
         }
     }
+
+    ## Validate and canonicalize standard Base64 (padded or unpadded) to padded standard Base64.
+    normalize : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    normalize = |text| match decode(text) {
+        Ok(bytes) => Ok(encode(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## Validate and canonicalize URL-safe Base64 (padded or unpadded) to unpadded URL-safe Base64.
+    normalize_url : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    normalize_url = |text| match decode_url(text) {
+        Ok(bytes) => Ok(encode_url(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## Convert standard Base64 (padded or unpadded) into unpadded URL-safe Base64.
+    to_url : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    to_url = |text| match decode(text) {
+        Ok(bytes) => Ok(encode_url(bytes))
+        Err(reason) => Err(reason)
+    }
+
+    ## Convert URL-safe Base64 (padded or unpadded) into padded standard Base64.
+    from_url : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
+    from_url = |text| match decode_url(text) {
+        Ok(bytes) => Ok(encode(bytes))
+        Err(reason) => Err(reason)
+    }
 }
 
 standard : List(U8)
@@ -170,3 +198,15 @@ expect Base64.decode_url_str("aGVsbG8_") == Ok("hello?")
 expect Base64.decode_url_str("+/9mbw==") == Err(InvalidChar(0))
 expect Base64.decode_url_str("_w") == Err(BadUtf8)
 expect List.map([0, 2, 3, 4, 6, 7, 8], Base64.decoded_max_len) == [0, 1, 2, 3, 4, 5, 6]
+expect Base64.normalize("aGVsbG8") == Ok("aGVsbG8=")
+expect Base64.normalize("aGVsbG8=") == Ok("aGVsbG8=")
+expect Base64.normalize("-_9mbw==") == Err(InvalidChar(0))
+expect Base64.normalize_url("-_9mbw==") == Ok("-_9mbw")
+expect Base64.normalize_url("-_9mbw") == Ok("-_9mbw")
+expect Base64.normalize_url("+/9mbw==") == Err(InvalidChar(0))
+expect Base64.to_url("+/9mbw==") == Ok("-_9mbw")
+expect Base64.to_url("aGVsbG8=") == Ok("aGVsbG8")
+expect Base64.to_url("Zm9vY") == Err(BadLength)
+expect Base64.from_url("-_9mbw") == Ok("+/9mbw==")
+expect Base64.from_url("aGVsbG8") == Ok("aGVsbG8=")
+expect Base64.from_url("+/9mbw==") == Err(InvalidChar(0))

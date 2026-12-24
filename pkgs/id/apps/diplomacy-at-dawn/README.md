@@ -30,20 +30,20 @@ Victory: control **>= 7 provinces** after any dawn, or lead House Power after Tu
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `move <from> <to>` (`m`) | March armies to an adjacent province (reinforce friendly, attack hostile) |
-| `support <from> <target>` (`sup`, `s`) | Support hold or attack on an adjacent province (cut if attacked from elsewhere) |
-| `fortify <prov>` (`fort`) | +2 DEF this turn (`15 CRW` -> `treasury`, refunded if replaced) |
-| `recruit <prov>` (`rec`) | +1 army at dawn if uncaptured (`30 CRW` -> `mercenaries`, refunded if replaced) |
-| `hold <prov>` | Clear/hold order on province (refunds paid fortify/recruit cost) |
-| `treaty <house>` (`ally`) | Sign non-aggression pact (adds House to `id-social` coalition + DM dispatch) |
-| `break <house>` | Formally dissolve an active treaty (-25 trust, no betrayal penalty) |
-| `spy <house>` | Pay `25 CRW` to `spy_guild` to reveal enemy orders & sabotage risk |
-| `msg <house> <text>` (`send`) | Send private diplomatic DM via `id-social` `Chat.post` (+2 trust) |
-| `resolve` / `dawn` / `end` | Simultaneously resolve all 5 Houses' orders, detect betrayals, pay taxes |
-| `orders` / `audit` / `social` / `graph` / `map` | Toggle inspection overlays |
-| `seed <n>` / `reset` / `help` / `records` | Reseed, reset, help, or toggle raw JSON export |
+| Command                                         | Effect                                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------------------------- |
+| `move <from> <to>` (`m`)                        | March armies to an adjacent province (reinforce friendly, attack hostile)       |
+| `support <from> <target>` (`sup`, `s`)          | Support hold or attack on an adjacent province (cut if attacked from elsewhere) |
+| `fortify <prov>` (`fort`)                       | +2 DEF this turn (`15 CRW` -> `treasury`, refunded if replaced)                 |
+| `recruit <prov>` (`rec`)                        | +1 army at dawn if uncaptured (`30 CRW` -> `mercenaries`, refunded if replaced) |
+| `hold <prov>`                                   | Clear/hold order on province (refunds paid fortify/recruit cost)                |
+| `treaty <house>` (`ally`)                       | Sign non-aggression pact (adds House to `id-social` coalition + DM dispatch)    |
+| `break <house>`                                 | Formally dissolve an active treaty (-25 trust, no betrayal penalty)             |
+| `spy <house>`                                   | Pay `25 CRW` to `spy_guild` to reveal enemy orders & sabotage risk              |
+| `msg <house> <text>` (`send`)                   | Send private diplomatic DM via `id-social` `Chat.post` (+2 trust)               |
+| `resolve` / `dawn` / `end`                      | Simultaneously resolve all 5 Houses' orders, detect betrayals, pay taxes        |
+| `orders` / `audit` / `social` / `graph` / `map` | Toggle inspection overlays                                                      |
+| `seed <n>` / `reset` / `help` / `records`       | Reseed, reset, help, or toggle raw JSON export                                  |
 
 ## Export & Save Schemas
 

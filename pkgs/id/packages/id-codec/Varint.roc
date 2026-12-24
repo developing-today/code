@@ -106,6 +106,38 @@ Varint := {}.{
         }
     }
 
+    ## Total canonical byte length of an encoded unsigned list without allocating.
+    encoded_list_len : List(U64) -> U64
+    encoded_list_len = |values| List.fold(values, 0.U64, |total, value| total + encoded_len(value))
+
+    ## Total canonical byte length of an encoded ZigZag signed list without allocating.
+    encoded_signed_list_len : List(I64) -> U64
+    encoded_signed_list_len = |values| List.fold(values, 0.U64, |total, value| total + encoded_signed_len(value))
+
+    ## Prefix a byte payload with its canonical varint byte length.
+    encode_bytes_framed : List(U8) -> List(U8)
+    encode_bytes_framed = |payload| List.concat(encode(List.len(payload)), payload)
+
+    ## Decode one length-delimited byte frame starting at `offset` without slicing the prefix.
+    decode_bytes_framed_at : List(U8), U64 -> Try({ bytes : List(U8), consumed : U64 }, Failure)
+    decode_bytes_framed_at = |buffer, offset| match decode_prefix_at(buffer, offset) {
+        Err(reason) => Err(reason)
+        Ok(header) => {
+            payload_start = offset + header.consumed
+            remaining = List.len(buffer) - payload_start
+            if header.value > remaining {
+                Err(Failure.Truncated)
+            } else {
+                payload = List.take_first(List.drop_first(buffer, payload_start), header.value)
+                Ok({ bytes: payload, consumed: header.consumed + header.value })
+            }
+        }
+    }
+
+    ## Decode one length-delimited byte frame from the start of `buffer`.
+    decode_bytes_framed : List(U8) -> Try({ bytes : List(U8), consumed : U64 }, Failure)
+    decode_bytes_framed = |buffer| decode_bytes_framed_at(buffer, 0)
+
 }
 
 encoded_len_next : U64, U64 -> U64
@@ -174,5 +206,26 @@ expect match Varint.decode_signed_prefix_at(Varint.encode_signed_list([0, -1, 42
     Ok(item) => item.value == -1 and item.consumed == 1
     Err(_) => Bool.False
 }
-expect Varint.decode_prefix_at([1], 1) == Err(Varint.Failure.Truncated)
-expect Varint.decode_signed_prefix_at([], 0) == Err(Varint.Failure.Truncated)
+expect (match Varint.decode_prefix_at([1], 1) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_signed_prefix_at([], 0) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
+
+expect Varint.encoded_list_len([0, 300, 16384]) == List.len(Varint.encode_list([0, 300, 16384]))
+expect Varint.encoded_signed_list_len([0, -1, 42, -1000]) == List.len(Varint.encode_signed_list([0, -1, 42, -1000]))
+expect {
+    f1 = Varint.encode_bytes_framed([10, 20, 30])
+    f2 = Varint.encode_bytes_framed([])
+    combined = List.concat(f1, f2)
+    first_ok = match Varint.decode_bytes_framed(combined) {
+        Ok(item) => item.bytes == [10, 20, 30] and item.consumed == 4
+        Err(_) => Bool.False
+    }
+    second_ok = match Varint.decode_bytes_framed_at(combined, 4) {
+        Ok(item) => item.bytes == [] and item.consumed == 1
+        Err(_) => Bool.False
+    }
+    short_err = match Varint.decode_bytes_framed([4, 10, 20]) {
+        Err(Varint.Failure.Truncated) => Bool.True
+        _ => Bool.False
+    }
+    first_ok and second_ok and short_err
+}

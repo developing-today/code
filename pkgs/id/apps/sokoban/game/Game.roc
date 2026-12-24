@@ -528,7 +528,7 @@ records = |model| {
             { key: "episode", value: RocJson.Number((model.episode + 1).to_str()) },
             { key: "episodes", value: RocJson.Number(episode_count.to_str()) },
             { key: "name", value: RocJson.String(episode_name(model.episode)) },
-            { key: "rows", value: json_strings(grid_rows(model)) },
+            { key: "rows", value: RocJson.from_strings(grid_rows(model)) },
             { key: "width", value: RocJson.Number(model.width.to_str()) },
             { key: "height", value: RocJson.Number(model.height.to_str()) },
             { key: "moves", value: RocJson.Number(model.moves.to_str()) },
@@ -564,9 +564,9 @@ snapshot = |model| encode(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "episode", value: RocJson.Number((model.episode + 1).to_str()) },
-        { key: "rows", value: json_strings(grid_rows(model)) },
+        { key: "rows", value: RocJson.from_strings(grid_rows(model)) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
@@ -599,9 +599,6 @@ set_u64 = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

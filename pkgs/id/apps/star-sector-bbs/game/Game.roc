@@ -4,6 +4,7 @@ import econ.Currency
 import social.Identity
 import social.Chat
 import json.JsonText
+import lib.RocText
 
 # Star Sector BBS: Trade Wars 2002-inspired sector-trading door game.
 # Pure deterministic Roc wrapping id-star-sector, id-economy, and id-social.
@@ -1120,12 +1121,6 @@ update = |m, _player, raw_input| {
 
 # --- ASCII Views (BBS / ANSI / Telnet / SSH / Gopher / Gemini / HTML) --------
 
-pad_right : Str, U64 -> Str
-pad_right = |s, width| {
-    len = Str.count_utf8_bytes(s)
-    if len >= width { s } else { "${s}${repeat_str(" ", width - len)}" }
-}
-
 pad_left : Str, U64 -> Str
 pad_left = |s, width| {
     len = Str.count_utf8_bytes(s)
@@ -1142,9 +1137,9 @@ header_block = |m| {
     rank = rank_for(worth)
     conserved_tag = if Currency.conserved(m.bank) { "OK " } else { "ERR" }
     top = "+--------------------------------------------------------------------------+"
-    l1 = pad_right("| STAR SECTOR BBS | Day ${pad_left(m.day.to_str(), 2)} | Turns ${pad_left(m.turns_left.to_str(), 2)}/${turns_per_day.to_str()} | @${pad_right(m.callsign, 13)} | Ledger:${conserved_tag}", 75)
-    l2 = pad_right("| S${pad_left(m.sector.to_str(), 2)} ${pad_right(def.name, 16)} [${sector_glyph(def.kind)}] | Rank: ${pad_right(rank, 17)} | NW: ${pad_left(worth.to_str(), 7)} CR", 75)
-    l3 = pad_right("| CR:${pad_left(pilot_credits(m).to_str(), 6)} Bank:${pad_left(savings_balance(m).to_str(), 6)} Fuel:${pad_left(m.fuel.to_str(), 2)}/${pad_left(max_fuel(m.upgrades).to_str(), 2)} Hull:${pad_left(m.hull.to_str(), 3)}/${pad_left(max_hull(m.upgrades).to_str(), 3)} Hold:${pad_left(cargo_used(m.cargo).to_str(), 2)}/${pad_left(cargo_cap(m.upgrades).to_str(), 2)}", 75)
+    l1 = RocText.pad_right("| STAR SECTOR BBS | Day ${pad_left(m.day.to_str(), 2)} | Turns ${pad_left(m.turns_left.to_str(), 2)}/${turns_per_day.to_str()} | @${RocText.pad_right(m.callsign, 13)} | Ledger:${conserved_tag}", 75)
+    l2 = RocText.pad_right("| S${pad_left(m.sector.to_str(), 2)} ${RocText.pad_right(def.name, 16)} [${sector_glyph(def.kind)}] | Rank: ${RocText.pad_right(rank, 17)} | NW: ${pad_left(worth.to_str(), 7)} CR", 75)
+    l3 = RocText.pad_right("| CR:${pad_left(pilot_credits(m).to_str(), 6)} Bank:${pad_left(savings_balance(m).to_str(), 6)} Fuel:${pad_left(m.fuel.to_str(), 2)}/${pad_left(max_fuel(m.upgrades).to_str(), 2)} Hull:${pad_left(m.hull.to_str(), 3)}/${pad_left(max_hull(m.upgrades).to_str(), 3)} Hold:${pad_left(cargo_used(m.cargo).to_str(), 2)}/${pad_left(cargo_cap(m.upgrades).to_str(), 2)}", 75)
     Str.join_with([top, "${l1}|", "${l2}|", "${l3}|", top], "\n")
 }
 
@@ -1253,7 +1248,7 @@ scan_view = |m| {
         d = sector_def(m.seed, id)
         q = sector_quotes(m.seed, m.day, id)
         flag = if has_u64(m.visited, id) { "visited" } else { "NEW" }
-        "  S${pad_left(id.to_str(), 2)} [${sector_glyph(d.kind)}] ${pad_right(d.name, 16)} Ore ${pad_left(q.ore_buy.to_str(), 2)}/${pad_left(q.ore_sell.to_str(), 2)} Org ${pad_left(q.org_buy.to_str(), 2)}/${pad_left(q.org_sell.to_str(), 2)} Eq ${pad_left(q.eq_buy.to_str(), 2)}/${pad_left(q.eq_sell.to_str(), 2)} ${flag}"
+        "  S${pad_left(id.to_str(), 2)} [${sector_glyph(d.kind)}] ${RocText.pad_right(d.name, 16)} Ore ${pad_left(q.ore_buy.to_str(), 2)}/${pad_left(q.ore_sell.to_str(), 2)} Org ${pad_left(q.org_buy.to_str(), 2)}/${pad_left(q.org_sell.to_str(), 2)} Eq ${pad_left(q.eq_buy.to_str(), 2)}/${pad_left(q.eq_sell.to_str(), 2)} ${flag}"
     })
     head = ["LONG-RANGE SCAN from S${m.sector.to_str()} (buy/sell CR):", "  Sec    Name              Ore    Org    Eq     State"]
     all_lines = List.concat(head, List.concat(rows, core_opps_lines(m)))
@@ -1271,11 +1266,11 @@ market_view = |m| {
             if sp > acc.sell { { id: n, sell: sp } } else { acc }
         })
         if best.id == 0 {
-            "  ${pad_right(good, 10)}: no neighbors"
+            "  ${RocText.pad_right(good, 10)}: no neighbors"
         } else if best.sell > buy_p {
-            "  ${pad_right(good, 10)}: buy @${buy_p.to_str()} -> sell S${best.id.to_str()} @${best.sell.to_str()} (+${(best.sell - buy_p).to_str()} CR/u)"
+            "  ${RocText.pad_right(good, 10)}: buy @${buy_p.to_str()} -> sell S${best.id.to_str()} @${best.sell.to_str()} (+${(best.sell - buy_p).to_str()} CR/u)"
         } else {
-            "  ${pad_right(good, 10)}: best nearby sell S${best.id.to_str()} @${best.sell.to_str()} (spread ${(best.sell).to_str()}-${buy_p.to_str()})"
+            "  ${RocText.pad_right(good, 10)}: best nearby sell S${best.id.to_str()} @${best.sell.to_str()} (spread ${(best.sell).to_str()}-${buy_p.to_str()})"
         }
     }
     arb = Str.join_with([

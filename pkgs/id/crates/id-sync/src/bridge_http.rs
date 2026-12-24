@@ -2,7 +2,9 @@
 //! bridge (#3818): `GET /v1/bridge/challenge`,
 //! `GET /v1/bridge/heads`, `POST /v1/bridge/push`,
 //! `POST /v1/bridge/pull`, and — the B02 revocation publisher
-//! (#19800) — `POST /v1/bridge/b02-snapshot`.
+//! (#19800) — `POST /v1/bridge/b02-snapshot`; and, beside them, the
+//! log routes (`/v1/log`, #29679) that resume a pull from a consumer
+//! group's commit offset.
 //!
 //! The WebSocket session ([`crate::bridge`]) is the bridge's sync
 //! protocol; these are its one-shot counterparts, the routes the
@@ -258,6 +260,20 @@ fn ensure_success(response: &HttpResponse) -> Result<()> {
         message,
     }
     .into())
+}
+
+/// The request header asking a signed leg to hand on the next
+/// leg's nonce, and the answer header carrying it (#29731).
+const WANT_NONCE_HEADER: &str = "x-id-want-nonce";
+const NEXT_NONCE_HEADER: &str = "x-id-next-nonce";
+
+/// Whether an answer is the server refusing a leg's proof (a stale
+/// or replayed nonce, or a bad signature), which it does before the
+/// leg acts.
+fn is_proof_refusal(response: &HttpResponse) -> bool {
+    response.status == 403
+        && serde_json::from_slice::<HttpErrorBody>(&response.body)
+            .is_ok_and(|body| body.error == "bridge_proof_invalid")
 }
 
 /// A minted challenge nonce and its expiry (the server's ISO
@@ -567,6 +583,11 @@ pub struct BridgeHttpClient {
     base: String,
     limits: BridgeLimits,
     admission: Option<Arc<BridgeBatchAdmission>>,
+    log_poll_max: Option<usize>,
+    // The nonce the last signed leg's answer handed on (#29731),
+    // shared by clones: the server keeps one live nonce per
+    // binding, so this is one slot too.
+    handed_nonce: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl std::fmt::Debug for BridgeHttpClient {
@@ -595,6 +616,8 @@ impl BridgeHttpClient {
             base: base.trim_end_matches('/').to_owned(),
             limits: BridgeLimits::default(),
             admission: None,
+            log_poll_max: None,
+            handed_nonce: Arc::default(),
         }
     }
 
@@ -621,8 +644,9 @@ impl BridgeHttpClient {
     /// The challenge leg: mints the single-use nonce the next
     /// leg's proof signs over. Minting replaces the binding's
     /// previous live nonce, and a nonce is consumed by the first
-    /// leg that presents it — the legs below each fetch their own,
-    /// immediately before signing.
+    /// leg that presents it. The legs below sign with the nonce
+    /// the previous leg's answer handed on, and fetch their own
+    /// only when there is none (#29731).
     pub async fn challenge<H: BridgeHttp>(&self, http: &mut H) -> Result<Challenge> {
         let response = http
             .request(HttpRequest {
@@ -636,40 +660,91 @@ impl BridgeHttpClient {
         serde_json::from_slice(&response.body).context("the bridge challenge is not its JSON")
     }
 
-    /// The proof headers for one leg over `body`: a fresh nonce,
-    /// and the ID key's signature over the bridge-auth transcript
+    /// The proof headers for one leg over `body` with `nonce`:
+    /// the ID key's signature over the bridge-auth transcript
     /// naming this leg.
-    async fn proof_headers<H: BridgeHttp>(
+    fn proof_headers(&self, nonce: String, context: &str, body: &[u8]) -> Vec<(String, String)> {
+        let transcript = auth_transcript(&self.binding_id, &nonce, context, &body_hash_hex(body));
+        let signature = self.key.sign(&transcript);
+        vec![
+            ("x-id-nonce".to_owned(), nonce),
+            ("x-id-proof".to_owned(), hex_encode(&signature.to_bytes())),
+            (WANT_NONCE_HEADER.to_owned(), "1".to_owned()),
+        ]
+    }
+
+    fn take_handed_nonce(&self) -> Option<String> {
+        self.handed_nonce
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    /// Keeps the nonce a successful answer handed on, if it
+    /// carries a well-formed one. Anything else leaves the slot
+    /// empty, so the next leg asks for a challenge.
+    fn keep_handed_nonce(&self, response: &HttpResponse) {
+        let handed = (response.status == 200)
+            .then(|| response.header(NEXT_NONCE_HEADER))
+            .flatten()
+            .filter(|nonce| nonce.len() == 64 && nonce.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_owned);
+        *self
+            .handed_nonce
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = handed;
+    }
+
+    /// One signed leg. It signs with the nonce the previous leg's
+    /// answer handed on when there is one, and otherwise fetches a
+    /// challenge first, so a run of legs costs one round trip each
+    /// rather than two (#29731). A handed nonce can go stale (it
+    /// expired, or another client of the binding took a challenge
+    /// since), and the server then refuses the proof before acting,
+    /// so that one refusal is retried once with a fresh challenge. A
+    /// server that hands on no nonce simply costs the challenge.
+    async fn signed_leg<H: BridgeHttp>(
         &self,
         http: &mut H,
+        method: &str,
+        path: &str,
         context: &str,
-        body: &[u8],
-    ) -> Result<Vec<(String, String)>> {
-        let challenge = self.challenge(http).await?;
-        let transcript = auth_transcript(
-            &self.binding_id,
-            &challenge.nonce,
-            context,
-            &body_hash_hex(body),
-        );
-        let signature = self.key.sign(&transcript);
-        Ok(vec![
-            ("x-id-nonce".to_owned(), challenge.nonce),
-            ("x-id-proof".to_owned(), hex_encode(&signature.to_bytes())),
-        ])
+        body: Vec<u8>,
+    ) -> Result<HttpResponse> {
+        let handed = self.take_handed_nonce();
+        let reused = handed.is_some();
+        let nonce = match handed {
+            Some(nonce) => nonce,
+            None => self.challenge(http).await?.nonce,
+        };
+        let mut response = http
+            .request(HttpRequest {
+                method: method.to_owned(),
+                url: self.url(path),
+                headers: self.proof_headers(nonce, context, &body),
+                body: body.clone(),
+            })
+            .await?;
+        if reused && is_proof_refusal(&response) {
+            let nonce = self.challenge(http).await?.nonce;
+            response = http
+                .request(HttpRequest {
+                    method: method.to_owned(),
+                    url: self.url(path),
+                    headers: self.proof_headers(nonce, context, &body),
+                    body,
+                })
+                .await?;
+        }
+        self.keep_handed_nonce(&response);
+        Ok(response)
     }
 
     /// The heads leg: the hosted store's chain heads, proven over
     /// an empty body.
     pub async fn heads<H: BridgeHttp>(&self, http: &mut H) -> Result<Vec<Head>> {
-        let headers = self.proof_headers(http, "heads", &[]).await?;
-        let response = http
-            .request(HttpRequest {
-                method: "GET".to_owned(),
-                url: self.url("/v1/bridge/heads"),
-                headers,
-                body: Vec::new(),
-            })
+        let response = self
+            .signed_leg(http, "GET", "/v1/bridge/heads", "heads", Vec::new())
             .await?;
         ensure_success(&response)?;
         let body: HeadsBody = serde_json::from_slice(&response.body)
@@ -707,14 +782,8 @@ impl BridgeHttpClient {
             body.len(),
             self.limits.max_batch_bytes
         );
-        let headers = self.proof_headers(http, "push", &body).await?;
-        let response = http
-            .request(HttpRequest {
-                method: "POST".to_owned(),
-                url: self.url("/v1/bridge/push"),
-                headers,
-                body,
-            })
+        let response = self
+            .signed_leg(http, "POST", "/v1/bridge/push", "push", body)
             .await?;
         ensure_success(&response)?;
         let body: PushBody = serde_json::from_slice(&response.body)
@@ -741,14 +810,8 @@ impl BridgeHttpClient {
             max_events,
         })
         .context("the bridge pull body does not serialize")?;
-        let headers = self.proof_headers(http, "pull", &body).await?;
-        let response = http
-            .request(HttpRequest {
-                method: "POST".to_owned(),
-                url: self.url("/v1/bridge/pull"),
-                headers,
-                body,
-            })
+        let response = self
+            .signed_leg(http, "POST", "/v1/bridge/pull", "pull", body)
             .await?;
         ensure_success(&response)?;
         let heads: Vec<Head> = match response.header("x-bridge-heads") {
@@ -793,14 +856,14 @@ impl BridgeHttpClient {
             issued_at_ms,
             expires_at_ms,
         )?;
-        let headers = self.proof_headers(http, "b02-snapshot", &body).await?;
-        let response = http
-            .request(HttpRequest {
-                method: "POST".to_owned(),
-                url: self.url("/v1/bridge/b02-snapshot"),
-                headers,
+        let response = self
+            .signed_leg(
+                http,
+                "POST",
+                "/v1/bridge/b02-snapshot",
+                "b02-snapshot",
                 body,
-            })
+            )
             .await?;
         ensure_success(&response)?;
         serde_json::from_slice(&response.body)
@@ -836,6 +899,18 @@ pub struct TransferReport {
 }
 
 impl TransferReport {
+    /// Folds `other` into this report; its heads are the newer ones.
+    fn add(&mut self, other: &TransferReport) {
+        self.events += other.events;
+        self.calls += other.calls;
+        self.accepted += other.accepted;
+        self.duplicate += other.duplicate;
+        self.waiting += other.waiting;
+        self.forks += other.forks;
+        self.refused.extend(other.refused.iter().cloned());
+        self.heads.clone_from(&other.heads);
+    }
+
     fn tally_push(&mut self, outcome: &PushOutcome) {
         match outcome {
             PushOutcome::Accepted { .. } => self.accepted += 1,
@@ -1057,6 +1132,642 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
     }
 }
 
+// ----- resume from the bridge log's offset (#29679, #22870 slice 5) ---
+//
+// The hosted worker numbers every tenant's bridge log in commit order
+// and keeps consumer groups over it (`log-routes.ts`,
+// `log-consumers.ts`). A peer that has followed the log resumes with
+// "everything after offset N" instead of sending one position per
+// author. The log routes ride the front door's bearer credential
+// alone: every entry still carries its own signature and passes the
+// same admission pipeline as a pull, so they carry no bridge proof.
+
+/// The hosted log's head offset and whether its commit order has
+/// been numbered yet (`GET /v1/log`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct LogHead {
+    /// The highest offset the log has assigned (0 when empty).
+    pub head: u64,
+    /// The commit order is numbered; polls are served.
+    pub ready: bool,
+}
+
+/// One consumer group as the hosted log reports it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct LogGroup {
+    /// The group's name.
+    pub group: String,
+    /// The last offset the group committed.
+    pub committed: u64,
+    /// The log's head offset when the state was read.
+    pub head: u64,
+    /// Offsets between the commit and the head.
+    pub lag: u64,
+    /// The member holding the live lease, if any.
+    pub lease_holder: Option<String>,
+    /// When that lease expires, in ms since the epoch.
+    pub lease_until: Option<u64>,
+}
+
+/// One leased log entry: a stored event with its signed bytes, or a
+/// fork, which carries none (its conflict report has the proof).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogEntry {
+    /// The entry's offset in commit order.
+    pub offset: u64,
+    /// `event` or `fork`.
+    pub kind: String,
+    /// The author's key, hex.
+    pub author: String,
+    /// The author's sequence number.
+    pub seq: u64,
+    /// The event's signed bytes; `None` for a fork.
+    pub bytes: Option<Vec<u8>>,
+}
+
+/// What one poll of a consumer group answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogPoll {
+    /// A range of offsets is leased to this member until `until`.
+    Leased {
+        /// The lease's id, which the commit must name.
+        lease_id: String,
+        /// The first leased offset.
+        from: u64,
+        /// The last leased offset.
+        to: u64,
+        /// When the lease expires, in ms since the epoch.
+        until: u64,
+        /// The leased entries, in offset order.
+        entries: Vec<LogEntry>,
+    },
+    /// Nothing lies after the group's commit.
+    CaughtUp {
+        /// The group's commit.
+        committed: u64,
+        /// The log's head.
+        head: u64,
+    },
+    /// Another member holds the live lease.
+    Busy {
+        /// The member holding it.
+        holder: String,
+        /// When its lease expires, in ms since the epoch.
+        until: u64,
+    },
+    /// The commit order is still being numbered; retry later.
+    NotReady,
+    /// No group of that name exists.
+    UnknownGroup,
+}
+
+/// What one commit of a leased range answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogCommit {
+    /// The group's commit moved to `committed`.
+    Committed {
+        /// The new commit.
+        committed: u64,
+    },
+    /// The lease expired or another member took the range; the
+    /// entries are delivered again on the next poll.
+    LeaseLost,
+    /// `to` lay outside the leased range.
+    OutOfRange {
+        /// The leased range's first offset.
+        from: u64,
+        /// The leased range's last offset.
+        to: u64,
+    },
+    /// No group of that name exists.
+    UnknownGroup,
+}
+
+/// The default lease a poll asks for: the hosted default.
+pub const DEFAULT_LOG_LEASE_MS: u64 = 30_000;
+
+/// The most entries one poll may ask for when it carries bytes
+/// (`MAX_POLL_WITH_BYTES` in `log-routes.ts`).
+pub const MAX_LOG_POLL: usize = 64;
+
+/// How many entries a poll asks for by default: as many
+/// largest-size events as fit one [`DEFAULT_MAX_RESPONSE_BYTES`]
+/// answer once base64 and the JSON around each entry are counted.
+/// A poll must fit on the first try, because a member that polls
+/// again while it holds the lease gets the same range back.
+#[must_use]
+pub fn log_poll_max(limits: &BridgeLimits, max_response_bytes: usize) -> usize {
+    let per_entry = limits.max_event_bytes.div_ceil(3) * 4 + 512;
+    (max_response_bytes.saturating_sub(4096) / per_entry).clamp(1, MAX_LOG_POLL)
+}
+
+/// The hosted `GROUP_ID` rule: lowercase, 1 to 64 characters.
+fn check_log_group(group: &str) -> Result<()> {
+    let ok = !group.is_empty()
+        && group.len() <= 64
+        && group
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && group
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b":._-".contains(&b));
+    ensure!(ok, "log group {group:?} is not a valid group name");
+    Ok(())
+}
+
+/// The hosted `MEMBER_ID` rule: 1 to 128 characters.
+fn check_log_member(member: &str) -> Result<()> {
+    let ok = !member.is_empty()
+        && member.len() <= 128
+        && member
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric())
+        && member
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":._-".contains(&b));
+    ensure!(ok, "log member {member:?} is not a valid member id");
+    Ok(())
+}
+
+/// The named refusal code of a failed response, if it carries one.
+fn refusal_code(response: &HttpResponse) -> Option<String> {
+    serde_json::from_slice::<HttpErrorBody>(&response.body)
+        .ok()
+        .map(|body| body.error)
+}
+
+#[derive(Deserialize)]
+struct GroupBody {
+    group: Option<LogGroup>,
+}
+
+#[derive(Deserialize)]
+struct PollEntryBody {
+    offset: u64,
+    kind: String,
+    author: String,
+    seq: u64,
+    #[serde(default)]
+    bytes: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum PollBody {
+    Leased {
+        lease_id: String,
+        from: u64,
+        to: u64,
+        until: u64,
+        entries: Vec<PollEntryBody>,
+    },
+    CaughtUp {
+        committed: u64,
+        head: u64,
+    },
+    Busy {
+        holder: String,
+        until: u64,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum CommitBody {
+    Committed { committed: u64 },
+    LeaseLost,
+    OutOfRange { from: u64, to: u64 },
+}
+
+impl BridgeHttpClient {
+    /// Sets how many entries [`pull_from_offset`] asks for per poll
+    /// (clamped to 1..=[`MAX_LOG_POLL`]). The default,
+    /// [`log_poll_max`] over the receipt bounds, always fits the
+    /// default transport's response cap.
+    #[must_use]
+    pub fn with_log_poll_max(mut self, max: usize) -> Self {
+        self.log_poll_max = Some(max.clamp(1, MAX_LOG_POLL));
+        self
+    }
+
+    fn log_poll_limit(&self) -> usize {
+        self.log_poll_max
+            .unwrap_or_else(|| log_poll_max(&self.limits, DEFAULT_MAX_RESPONSE_BYTES))
+    }
+
+    /// The log head leg: the head offset and whether polls are served.
+    pub async fn log_head<H: BridgeHttp>(&self, http: &mut H) -> Result<LogHead> {
+        let response = http
+            .request(HttpRequest {
+                method: "GET".to_owned(),
+                url: self.url("/v1/log"),
+                headers: Vec::new(),
+                body: Vec::new(),
+            })
+            .await?;
+        ensure_success(&response)?;
+        serde_json::from_slice(&response.body).context("the log head is not its JSON")
+    }
+
+    /// Creates `group` reading after offset `from`; an existing group
+    /// is left as it is. Returns whether it was created, and the
+    /// group's state.
+    pub async fn create_log_group<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        group: &str,
+        from: u64,
+    ) -> Result<(bool, Option<LogGroup>)> {
+        check_log_group(group)?;
+        let response = http
+            .request(HttpRequest {
+                method: "PUT".to_owned(),
+                url: self.url(&format!("/v1/log/groups/{group}")),
+                headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                body: serde_json::to_vec(&serde_json::json!({ "from": from }))?,
+            })
+            .await?;
+        ensure_success(&response)?;
+        let body: GroupBody = serde_json::from_slice(&response.body)
+            .context("the log group answer is not its JSON")?;
+        Ok((response.status == 201, body.group))
+    }
+
+    /// Leases the next range of `group` to `member` for `lease_ms`.
+    pub async fn poll_log<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        group: &str,
+        member: &str,
+        max: usize,
+        lease_ms: u64,
+    ) -> Result<LogPoll> {
+        check_log_group(group)?;
+        check_log_member(member)?;
+        let response = http
+            .request(HttpRequest {
+                method: "POST".to_owned(),
+                url: self.url(&format!("/v1/log/groups/{group}/poll")),
+                headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                body: serde_json::to_vec(&serde_json::json!({
+                    "member": member,
+                    "max": max.clamp(1, MAX_LOG_POLL),
+                    "lease_ms": lease_ms,
+                }))?,
+            })
+            .await?;
+        match (response.status, refusal_code(&response).as_deref()) {
+            (404, Some("unknown_group")) => return Ok(LogPoll::UnknownGroup),
+            (503, Some("log_not_ready")) => return Ok(LogPoll::NotReady),
+            (200 | 409, _) => {}
+            _ => ensure_success(&response)?,
+        }
+        let body: PollBody = serde_json::from_slice(&response.body)
+            .context("the log poll answer is not its JSON")?;
+        Ok(match body {
+            PollBody::Leased {
+                lease_id,
+                from,
+                to,
+                until,
+                entries,
+            } => {
+                use base64::Engine as _;
+                let mut out = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    let bytes = match entry.bytes {
+                        Some(text) => Some(
+                            base64::engine::general_purpose::STANDARD
+                                .decode(text)
+                                .with_context(|| {
+                                    format!("log entry {} bytes are not base64", entry.offset)
+                                })?,
+                        ),
+                        None => None,
+                    };
+                    out.push(LogEntry {
+                        offset: entry.offset,
+                        kind: entry.kind,
+                        author: entry.author,
+                        seq: entry.seq,
+                        bytes,
+                    });
+                }
+                LogPoll::Leased {
+                    lease_id,
+                    from,
+                    to,
+                    until,
+                    entries: out,
+                }
+            }
+            PollBody::CaughtUp { committed, head } => LogPoll::CaughtUp { committed, head },
+            PollBody::Busy { holder, until } => LogPoll::Busy { holder, until },
+        })
+    }
+
+    /// Commits `group` through offset `to` under the lease `lease_id`.
+    pub async fn commit_log<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        group: &str,
+        member: &str,
+        lease_id: &str,
+        to: u64,
+    ) -> Result<LogCommit> {
+        check_log_group(group)?;
+        check_log_member(member)?;
+        let response = http
+            .request(HttpRequest {
+                method: "POST".to_owned(),
+                url: self.url(&format!("/v1/log/groups/{group}/commit")),
+                headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+                body: serde_json::to_vec(&serde_json::json!({
+                    "member": member,
+                    "lease_id": lease_id,
+                    "to": to,
+                }))?,
+            })
+            .await?;
+        match (response.status, refusal_code(&response).as_deref()) {
+            (404, Some("unknown_group")) => return Ok(LogCommit::UnknownGroup),
+            (200 | 409, _) => {}
+            _ => ensure_success(&response)?,
+        }
+        let body: CommitBody = serde_json::from_slice(&response.body)
+            .context("the log commit answer is not its JSON")?;
+        Ok(match body {
+            CommitBody::Committed { committed } => LogCommit::Committed { committed },
+            CommitBody::LeaseLost => LogCommit::LeaseLost,
+            CommitBody::OutOfRange { from, to } => LogCommit::OutOfRange { from, to },
+        })
+    }
+}
+
+/// Why [`pull_from_offset`] could not use the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogFallback {
+    /// The group does not exist yet.
+    UnknownGroup,
+    /// The commit order is still being numbered.
+    NotReady,
+    /// Another member holds the group's lease.
+    Busy {
+        /// The member holding it.
+        holder: String,
+    },
+    /// The hosted store serves no log routes.
+    NoLogRoutes,
+}
+
+/// How [`pull_from_offset`] ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OffsetPull {
+    /// The group is caught up at `committed`.
+    CaughtUp {
+        /// What the polls received, tallied.
+        report: TransferReport,
+        /// The group's commit after the last batch.
+        committed: u64,
+        /// Leases that expired before their commit; their entries
+        /// were delivered again, which admission treats as
+        /// duplicates.
+        redelivered: usize,
+    },
+    /// The log could not be used; nothing was polled after the
+    /// reason arose, and `report` holds what came before it.
+    Fallback {
+        /// Why.
+        reason: LogFallback,
+        /// What the polls received before the reason arose.
+        report: TransferReport,
+    },
+}
+
+/// Pulls `group`'s entries after its commit into `store` through
+/// the admission pipeline, committing each leased range only after
+/// the store holds it.
+///
+/// Delivery is at least once: a crash or an expired lease between
+/// ingest and commit delivers the range again, and admission answers
+/// the repeats as duplicates. The cursor lives on the hosted side,
+/// so a peer that restarts resumes from its group's commit with no
+/// local state beyond the group's name.
+pub async fn pull_from_offset<S: BridgeStore, H: BridgeHttp>(
+    client: &BridgeHttpClient,
+    http: &mut H,
+    store: &mut S,
+    group: &str,
+    member: &str,
+    now_ms: u64,
+) -> Result<OffsetPull> {
+    let admission = client
+        .admission
+        .as_deref()
+        .context("native Bridge log pull requires a configured admission pipeline")?;
+    let peer_id = client
+        .base
+        .strip_prefix("https://")
+        .filter(|peer| !peer.is_empty())
+        .context("Bridge log pull requires a TLS-authenticated HTTPS peer")?
+        .to_owned();
+    let max = client.log_poll_limit();
+    let mut report = TransferReport::default();
+    let mut redelivered = 0usize;
+    loop {
+        ensure!(
+            report.calls < MAX_PULLS,
+            "the hosted log still has entries after {MAX_PULLS} polls"
+        );
+        let polled = match client
+            .poll_log(http, group, member, max, DEFAULT_LOG_LEASE_MS)
+            .await
+        {
+            Ok(polled) => polled,
+            Err(err) => {
+                let missing = err.downcast_ref::<BridgeHttpError>().is_some_and(|e| {
+                    matches!(e, BridgeHttpError::Refused { status: 404, code, .. } if code == "not_found")
+                });
+                if missing && report.calls == 0 {
+                    return Ok(OffsetPull::Fallback {
+                        reason: LogFallback::NoLogRoutes,
+                        report,
+                    });
+                }
+                return Err(err.context("poll the hosted log"));
+            }
+        };
+        report.calls += 1;
+        let (lease_id, to, entries) = match polled {
+            LogPoll::Leased {
+                lease_id,
+                to,
+                entries,
+                ..
+            } => (lease_id, to, entries),
+            LogPoll::CaughtUp { committed, .. } => {
+                return Ok(OffsetPull::CaughtUp {
+                    report,
+                    committed,
+                    redelivered,
+                });
+            }
+            LogPoll::Busy { holder, .. } => {
+                return Ok(OffsetPull::Fallback {
+                    reason: LogFallback::Busy { holder },
+                    report,
+                });
+            }
+            LogPoll::NotReady => {
+                return Ok(OffsetPull::Fallback {
+                    reason: LogFallback::NotReady,
+                    report,
+                });
+            }
+            LogPoll::UnknownGroup => {
+                return Ok(OffsetPull::Fallback {
+                    reason: LogFallback::UnknownGroup,
+                    report,
+                });
+            }
+        };
+        let mut events = Vec::with_capacity(entries.len());
+        for entry in entries {
+            match (entry.kind.as_str(), entry.bytes) {
+                ("event", Some(bytes)) => events.push(bytes),
+                ("event", None) => bail!(
+                    "log entry {} names an event the hosted store did not return",
+                    entry.offset
+                ),
+                // A fork carries no bytes; its conflict report has
+                // the proof.
+                _ => {}
+            }
+        }
+        report.events += events.len();
+        if !events.is_empty() {
+            let wire_batch = encode_batch(&events);
+            let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                &client.binding_id,
+                &peer_id,
+                "http/log",
+                &wire_batch,
+            );
+            let outcome = admission.admit(
+                store,
+                &receipt,
+                &client.binding_id,
+                "http/log",
+                &wire_batch,
+                now_ms,
+            )?;
+            for outcome in outcome.ingest {
+                report.tally_ingest(&outcome);
+            }
+        }
+        match client
+            .commit_log(http, group, member, &lease_id, to)
+            .await?
+        {
+            LogCommit::Committed { .. } => {}
+            LogCommit::LeaseLost => redelivered += 1,
+            LogCommit::OutOfRange { from, to } => {
+                bail!("the hosted log refused a commit outside its lease {from}..={to}")
+            }
+            LogCommit::UnknownGroup => {
+                return Ok(OffsetPull::Fallback {
+                    reason: LogFallback::UnknownGroup,
+                    report,
+                });
+            }
+        }
+    }
+}
+
+/// Which path a [`pull_hosted`] took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostedPullPath {
+    /// The group's log offset; the group now stands at `committed`.
+    Log {
+        /// The group's commit.
+        committed: u64,
+    },
+    /// Per-author positions, because the log could not be used.
+    PerAuthor {
+        /// Why the log was not used.
+        reason: LogFallback,
+        /// Whether the group was created at the log head read just
+        /// before the per-author pull, so the next pull resumes from
+        /// the log.
+        group_created: bool,
+    },
+}
+
+/// What a [`pull_hosted`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostedPull {
+    /// What was received, over both paths.
+    pub report: TransferReport,
+    /// The path that finished the pull.
+    pub path: HostedPullPath,
+}
+
+/// Pulls the hosted store into `store`, from `group`'s log offset
+/// when it can and by per-author positions ([`pull_all`]) otherwise.
+///
+/// When the group does not exist yet, the log head is read first,
+/// then the per-author pull runs, then the group is created at that
+/// head. Every entry at or below the head was committed before the
+/// read, so the per-author pull already holds it; entries after it
+/// are read again from the log, where admission answers any repeat
+/// as a duplicate. A busy group or an unnumbered log leaves the group
+/// alone and falls back for this pull only.
+pub async fn pull_hosted<S: BridgeStore, H: BridgeHttp>(
+    client: &BridgeHttpClient,
+    http: &mut H,
+    store: &mut S,
+    group: &str,
+    member: &str,
+    now_ms: u64,
+) -> Result<HostedPull> {
+    let (reason, mut report) =
+        match pull_from_offset(client, http, store, group, member, now_ms).await? {
+            OffsetPull::CaughtUp {
+                report, committed, ..
+            } => {
+                return Ok(HostedPull {
+                    report,
+                    path: HostedPullPath::Log { committed },
+                });
+            }
+            OffsetPull::Fallback { reason, report } => (reason, report),
+        };
+    let head = if reason == LogFallback::UnknownGroup {
+        let head = client
+            .log_head(http)
+            .await
+            .context("read the hosted log head")?;
+        head.ready.then_some(head.head)
+    } else {
+        None
+    };
+    let pulled = pull_all(client, http, store, now_ms).await?;
+    report.add(&pulled);
+    let group_created = match head {
+        Some(head) => client.create_log_group(http, group, head).await?.0,
+        None => false,
+    };
+    Ok(HostedPull {
+        report,
+        path: HostedPullPath::PerAuthor {
+            reason,
+            group_created,
+        },
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -1156,7 +1867,25 @@ mod tests {
         nonce_counter: u64,
         seen: Vec<String>,
         b02_bodies: Vec<Vec<u8>>,
+        // The bridge log (#29679): (author, seq) in commit order,
+        // offset = index + 1, and its consumer groups.
+        log: Vec<(String, u64)>,
+        log_ready: bool,
+        log_routes: bool,
+        groups: BTreeMap<String, MirrorGroup>,
+        lease_counter: u64,
+        lose_next_commit: bool,
+        // Hand on the next leg's nonce when asked (#29731); off, the
+        // mirror is a server from before nonce chaining.
+        hands_nonces: bool,
         _dir: tempfile::TempDir,
+    }
+
+    #[derive(Default)]
+    struct MirrorGroup {
+        committed: u64,
+        // (lease id, member, from, to)
+        lease: Option<(String, String, u64, u64)>,
     }
 
     impl MirrorDo {
@@ -1171,7 +1900,198 @@ mod tests {
                 nonce_counter: 0,
                 seen: Vec::new(),
                 b02_bodies: Vec::new(),
+                log: Vec::new(),
+                log_ready: true,
+                log_routes: true,
+                groups: BTreeMap::new(),
+                lease_counter: 0,
+                lose_next_commit: false,
+                hands_nonces: false,
                 _dir: dir,
+            }
+        }
+
+        /// Stores `events` as the hosted ingest would and numbers
+        /// each accepted one in the log.
+        fn seed(&mut self, events: &[Vec<u8>]) {
+            let wire = encode_batch(events);
+            let receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
+                BINDING,
+                "seed",
+                "http/push",
+                &wire,
+            );
+            let outcomes = self
+                .store
+                .bridge_ingest_verified(events, &receipt, BINDING, "http/push", &wire, NOW_MS)
+                .unwrap();
+            for (bytes, outcome) in events.iter().zip(&outcomes) {
+                if matches!(outcome, Ingest::Accepted { .. }) {
+                    let event = id_store::chain::decode(bytes).unwrap();
+                    self.log.push((
+                        hex_encode(event.header.verifying_key.as_bytes()),
+                        u64::from(event.header.seq_num),
+                    ));
+                }
+            }
+        }
+
+        fn bytes_at(&self, author: &str, seq: u64) -> Option<Vec<u8>> {
+            for (key, id) in self.store.bridge_sync_entries().unwrap() {
+                if hex_encode(&key[0..32]) == author
+                    && u64::from_be_bytes(key[32..40].try_into().unwrap()) == seq
+                {
+                    return self.store.bridge_event_bytes(&id).unwrap();
+                }
+            }
+            None
+        }
+
+        fn group_json(&self, name: &str) -> serde_json::Value {
+            let g = &self.groups[name];
+            let head = self.log.len() as u64;
+            serde_json::json!({
+                "group": name,
+                "committed": g.committed,
+                "head": head,
+                "lag": head.saturating_sub(g.committed),
+                "lease_holder": g.lease.as_ref().map(|l| l.1.clone()),
+                "lease_until": g.lease.as_ref().map(|_| NOW_MS + DEFAULT_LOG_LEASE_MS),
+            })
+        }
+
+        /// The `log-routes.ts` routes, transcribed over the mirror's
+        /// log; leases never expire on their own here.
+        fn log_route(&mut self, method: &str, path: &str, body: &[u8]) -> HttpResponse {
+            if path == "/v1/log" && method == "GET" {
+                return Self::json(
+                    200,
+                    serde_json::json!({ "head": self.log.len(), "ready": self.log_ready }),
+                );
+            }
+            let rest = path.strip_prefix("/v1/log/groups/").unwrap_or_default();
+            let (name, action) = match rest.split_once('/') {
+                Some((name, action)) => (name.to_owned(), Some(action.to_owned())),
+                None => (rest.to_owned(), None),
+            };
+            let input: serde_json::Value = if body.is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_slice(body).unwrap()
+            };
+            match (method, action.as_deref()) {
+                ("PUT", None) => {
+                    let created = !self.groups.contains_key(&name);
+                    if created {
+                        let from = input["from"].as_u64().unwrap_or(0);
+                        self.groups.insert(
+                            name.clone(),
+                            MirrorGroup {
+                                committed: from,
+                                lease: None,
+                            },
+                        );
+                    }
+                    Self::json(
+                        if created { 201 } else { 200 },
+                        serde_json::json!({ "created": created, "group": self.group_json(&name) }),
+                    )
+                }
+                ("POST", Some("poll")) => {
+                    if !self.log_ready {
+                        return Self::refusal(503, "log_not_ready", "retry");
+                    }
+                    let member = input["member"].as_str().unwrap().to_owned();
+                    let max = input["max"].as_u64().unwrap();
+                    let len = self.log.len() as u64;
+                    let Some(group) = self.groups.get_mut(&name) else {
+                        return Self::refusal(404, "unknown_group", "no such consumer group");
+                    };
+                    let (lease_id, from, to) = match &group.lease {
+                        Some((_, holder, _, _)) if *holder != member => {
+                            return Self::json(
+                                409,
+                                serde_json::json!({
+                                    "status": "busy",
+                                    "holder": holder,
+                                    "until": NOW_MS + DEFAULT_LOG_LEASE_MS,
+                                }),
+                            );
+                        }
+                        Some((id, _, from, to)) => (id.clone(), *from, *to),
+                        None => {
+                            if group.committed >= len {
+                                let committed = group.committed;
+                                return Self::json(
+                                    200,
+                                    serde_json::json!({ "status": "caught_up", "committed": committed, "head": len }),
+                                );
+                            }
+                            self.lease_counter += 1;
+                            let id = format!("lease-{}", self.lease_counter);
+                            let from = group.committed + 1;
+                            let to = (group.committed + max).min(len);
+                            group.lease = Some((id.clone(), member, from, to));
+                            (id, from, to)
+                        }
+                    };
+                    let mut entries = Vec::new();
+                    for offset in from..=to {
+                        let (author, seq) = self.log[(offset - 1) as usize].clone();
+                        let bytes = self.bytes_at(&author, seq).unwrap();
+                        use base64::Engine as _;
+                        entries.push(serde_json::json!({
+                            "offset": offset,
+                            "kind": "event",
+                            "author": author,
+                            "seq": seq,
+                            "id": "x",
+                            "bytes": base64::engine::general_purpose::STANDARD.encode(bytes),
+                        }));
+                    }
+                    Self::json(
+                        200,
+                        serde_json::json!({
+                            "status": "leased",
+                            "lease_id": lease_id,
+                            "from": from,
+                            "to": to,
+                            "until": NOW_MS + DEFAULT_LOG_LEASE_MS,
+                            "entries": entries,
+                        }),
+                    )
+                }
+                ("POST", Some("commit")) => {
+                    let lose = std::mem::take(&mut self.lose_next_commit);
+                    let Some(group) = self.groups.get_mut(&name) else {
+                        return Self::refusal(404, "unknown_group", "no such consumer group");
+                    };
+                    let to = input["to"].as_u64().unwrap();
+                    let lease_id = input["lease_id"].as_str().unwrap();
+                    if lose {
+                        // The lease ran out before the commit landed.
+                        group.lease = None;
+                        return Self::json(409, serde_json::json!({ "status": "lease_lost" }));
+                    }
+                    match &group.lease {
+                        Some((id, _, from, last)) if id == lease_id => {
+                            if to < *from || to > *last {
+                                return Self::json(
+                                    409,
+                                    serde_json::json!({ "status": "out_of_range", "from": from, "to": last }),
+                                );
+                            }
+                        }
+                        _ => return Self::json(409, serde_json::json!({ "status": "lease_lost" })),
+                    }
+                    group.committed = to;
+                    group.lease = None;
+                    Self::json(
+                        200,
+                        serde_json::json!({ "status": "committed", "committed": to }),
+                    )
+                }
+                _ => Self::refusal(404, "not_found", "no such log route"),
             }
         }
 
@@ -1285,6 +2205,27 @@ mod tests {
 
     impl BridgeHttp for MirrorDo {
         async fn request(&mut self, request: HttpRequest) -> Result<HttpResponse> {
+            let wants = request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "x-id-want-nonce" && value == "1");
+            let leg = request.url.ends_with("/v1/bridge/heads")
+                || request.url.ends_with("/v1/bridge/push")
+                || request.url.ends_with("/v1/bridge/pull")
+                || request.url.ends_with("/v1/bridge/b02-snapshot");
+            let mut response = self.serve(request).await?;
+            if self.hands_nonces && wants && leg && response.status == 200 {
+                self.nonce_counter += 1;
+                let nonce = format!("{:064x}", self.nonce_counter);
+                self.nonce = Some((nonce.clone(), NOW_MS + NONCE_TTL_MS));
+                response.headers.push(("x-id-next-nonce".to_owned(), nonce));
+            }
+            Ok(response)
+        }
+    }
+
+    impl MirrorDo {
+        async fn serve(&mut self, request: HttpRequest) -> Result<HttpResponse> {
             let path = request
                 .url
                 .strip_prefix(BASE)
@@ -1438,6 +2379,11 @@ mod tests {
                         body: encode_batch(&batch),
                     })
                 }
+                (method, path)
+                    if self.log_routes && (path == "/v1/log" || path.starts_with("/v1/log/")) =>
+                {
+                    Ok(self.log_route(method, path, &request.body))
+                }
                 ("POST", "/v1/bridge/b02-snapshot") => {
                     if let Err(refusal) = self.verify(&request, "b02-snapshot", &request.body) {
                         return Ok(refusal);
@@ -1457,6 +2403,250 @@ mod tests {
                 _ => Ok(Self::refusal(404, "not_found", "no such bridge route")),
             }
         }
+    }
+
+    // ----- resume from the log offset (#29679) ---------------------
+
+    const GROUP: &str = "peer:laptop";
+    const MEMBER: &str = "laptop-1";
+
+    fn empty_store() -> (EventStore, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EventStore::open(dir.path(), WaitingLimits::default(), NOW_MS).unwrap();
+        (store, dir)
+    }
+
+    fn bridge_pulls(mirror: &MirrorDo) -> usize {
+        mirror
+            .seen
+            .iter()
+            .filter(|s| *s == "POST /v1/bridge/pull")
+            .count()
+    }
+
+    #[test]
+    fn the_default_poll_fits_the_default_response_cap() {
+        let limits = BridgeLimits::default();
+        let max = log_poll_max(&limits, DEFAULT_MAX_RESPONSE_BYTES);
+        assert_eq!(max, 12);
+        let per_entry = limits.max_event_bytes.div_ceil(3) * 4 + 512;
+        assert!(max * per_entry + 4096 <= DEFAULT_MAX_RESPONSE_BYTES);
+        let small = BridgeLimits {
+            max_event_bytes: 1024,
+            ..BridgeLimits::default()
+        };
+        assert_eq!(
+            log_poll_max(&small, DEFAULT_MAX_RESPONSE_BYTES),
+            MAX_LOG_POLL
+        );
+        assert_eq!(log_poll_max(&limits, 0), 1);
+    }
+
+    #[tokio::test]
+    async fn a_log_pull_resumes_from_the_group_commit() {
+        let mut mirror = MirrorDo::new(1);
+        let events = make_events(7, 8);
+        mirror.seed(&events[..5]);
+        let client = client(1).with_log_poll_max(2);
+        client
+            .create_log_group(&mut mirror, GROUP, 0)
+            .await
+            .unwrap();
+        let (mut store, _dir) = empty_store();
+
+        let first = pull_from_offset(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
+            .await
+            .unwrap();
+        let OffsetPull::CaughtUp {
+            report,
+            committed,
+            redelivered,
+        } = first
+        else {
+            panic!("expected a caught-up log pull, got {first:?}");
+        };
+        assert_eq!((committed, redelivered), (5, 0));
+        assert_eq!((report.events, report.accepted, report.calls), (5, 5, 4));
+
+        // Three more land; the next pull reads only those, and never
+        // sends a per-author position.
+        mirror.seed(&events[5..]);
+        let second = pull_from_offset(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
+            .await
+            .unwrap();
+        let OffsetPull::CaughtUp {
+            report, committed, ..
+        } = second
+        else {
+            panic!("expected a caught-up log pull, got {second:?}");
+        };
+        assert_eq!((committed, report.events, report.accepted), (8, 3, 3));
+        assert_eq!(bridge_pulls(&mirror), 0);
+        assert_eq!(
+            store.bridge_heads().unwrap(),
+            mirror.store.bridge_heads().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn pull_hosted_falls_back_once_then_follows_the_log() {
+        let mut mirror = MirrorDo::new(1);
+        let events = make_events(7, 7);
+        mirror.seed(&events[..5]);
+        let client = client(1);
+        let (mut store, _dir) = empty_store();
+
+        let first = pull_hosted(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(
+            first.path,
+            HostedPullPath::PerAuthor {
+                reason: LogFallback::UnknownGroup,
+                group_created: true,
+            }
+        );
+        assert_eq!(first.report.accepted, 5);
+        assert_eq!(mirror.groups[GROUP].committed, 5);
+        let pulls_before = bridge_pulls(&mirror);
+        assert!(pulls_before >= 1);
+
+        mirror.seed(&events[5..]);
+        let second = pull_hosted(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(second.path, HostedPullPath::Log { committed: 7 });
+        assert_eq!((second.report.events, second.report.accepted), (2, 2));
+        assert_eq!(bridge_pulls(&mirror), pulls_before);
+        assert_eq!(
+            store.bridge_heads().unwrap(),
+            mirror.store.bridge_heads().unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lost_lease_delivers_the_range_again_as_duplicates() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.seed(&make_events(7, 5));
+        let client = client(1).with_log_poll_max(2);
+        client
+            .create_log_group(&mut mirror, GROUP, 0)
+            .await
+            .unwrap();
+        mirror.lose_next_commit = true;
+        let (mut store, _dir) = empty_store();
+
+        let pulled = pull_from_offset(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
+            .await
+            .unwrap();
+        let OffsetPull::CaughtUp {
+            report,
+            committed,
+            redelivered,
+        } = pulled
+        else {
+            panic!("expected a caught-up log pull, got {pulled:?}");
+        };
+        assert_eq!((committed, redelivered), (5, 1));
+        assert_eq!(
+            (report.accepted, report.duplicate, report.events),
+            (5, 2, 7)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unnumbered_log_falls_back_and_leaves_the_group_alone() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.seed(&make_events(7, 3));
+        mirror.log_ready = false;
+        let (mut store, _dir) = empty_store();
+
+        let pulled = pull_hosted(&client(1), &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(
+            pulled.path,
+            HostedPullPath::PerAuthor {
+                reason: LogFallback::NotReady,
+                group_created: false,
+            }
+        );
+        assert_eq!(pulled.report.accepted, 3);
+        assert!(mirror.groups.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_busy_group_falls_back_for_this_pull_only() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.seed(&make_events(7, 3));
+        let client = client(1);
+        client
+            .create_log_group(&mut mirror, GROUP, 0)
+            .await
+            .unwrap();
+        let held = client
+            .poll_log(&mut mirror, GROUP, "desktop-1", 1, 1_000)
+            .await
+            .unwrap();
+        assert!(matches!(held, LogPoll::Leased { from: 1, to: 1, .. }));
+        let (mut store, _dir) = empty_store();
+
+        let pulled = pull_hosted(&client, &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(
+            pulled.path,
+            HostedPullPath::PerAuthor {
+                reason: LogFallback::Busy {
+                    holder: "desktop-1".to_owned(),
+                },
+                group_created: false,
+            }
+        );
+        assert_eq!(pulled.report.accepted, 3);
+        assert_eq!(mirror.groups[GROUP].committed, 0);
+    }
+
+    #[tokio::test]
+    async fn a_store_without_log_routes_falls_back() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.seed(&make_events(7, 2));
+        mirror.log_routes = false;
+        let (mut store, _dir) = empty_store();
+
+        let pulled = pull_hosted(&client(1), &mut mirror, &mut store, GROUP, MEMBER, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(
+            pulled.path,
+            HostedPullPath::PerAuthor {
+                reason: LogFallback::NoLogRoutes,
+                group_created: false,
+            }
+        );
+        assert_eq!(pulled.report.accepted, 2);
+    }
+
+    #[tokio::test]
+    async fn a_bad_group_name_is_refused_before_any_call() {
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        for bad in ["", "Peer", "-peer", &"a".repeat(65)] {
+            assert!(
+                client
+                    .poll_log(&mut mirror, bad, MEMBER, 1, 1_000)
+                    .await
+                    .is_err()
+            );
+            assert!(client.create_log_group(&mut mirror, bad, 0).await.is_err());
+        }
+        assert!(
+            client
+                .poll_log(&mut mirror, GROUP, "", 1, 1_000)
+                .await
+                .is_err()
+        );
+        assert!(mirror.seen.is_empty());
     }
 
     // ----- the legs -------------------------------------------------
@@ -1672,6 +2862,89 @@ mod tests {
         // failure — the identical proof cannot be replayed.
         let replay = mirror.request(request).await.unwrap();
         assert_eq!(replay.status, 403);
+    }
+
+    #[tokio::test]
+    async fn chained_legs_take_one_challenge_for_a_whole_transfer() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.hands_nonces = true;
+        mirror.limits.max_batch_events = 2;
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        let events = make_events(7, 5);
+        let (local, _dir) = local_store(&events);
+        let pushed = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((pushed.events, pushed.accepted), (5, 5));
+        let (mut fresh, _fresh_dir) = local_store(&[]);
+        let pulled = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(pulled.events, 5);
+        assert_eq!(fresh.bridge_heads().unwrap(), local.bridge_heads().unwrap());
+        let challenges = mirror
+            .seen
+            .iter()
+            .filter(|call| call.as_str() == "GET /v1/bridge/challenge")
+            .count();
+        assert_eq!(
+            challenges, 1,
+            "only the first leg fetched a challenge: {:?}",
+            mirror.seen
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_handed_nonce_is_retried_once_with_a_challenge() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.hands_nonces = true;
+        let client = client(1);
+        client.heads(&mut mirror).await.unwrap();
+        // Another client of the binding took a challenge since, so
+        // the handed nonce is no longer the live one.
+        let other = client.clone();
+        *other.handed_nonce.lock().unwrap() = None;
+        other.challenge(&mut mirror).await.unwrap();
+        *client.handed_nonce.lock().unwrap() = Some(format!("{:064x}", 999));
+        mirror.seen.clear();
+        let heads = client.heads(&mut mirror).await.unwrap();
+        assert_eq!(heads, Vec::new());
+        assert_eq!(
+            mirror.seen,
+            [
+                "GET /v1/bridge/heads",
+                "GET /v1/bridge/challenge",
+                "GET /v1/bridge/heads"
+            ]
+        );
+        // A wrong key is refused after its one retry, by name.
+        let mut wrong = MirrorDo::new(2);
+        wrong.hands_nonces = true;
+        *client.handed_nonce.lock().unwrap() = Some(format!("{:064x}", 1));
+        let err = client.heads(&mut wrong).await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("bridge_proof_invalid"),
+            "{err:#}"
+        );
+        assert_eq!(wrong.seen.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_hands_on_no_nonce_costs_a_challenge_per_leg() {
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        client.heads(&mut mirror).await.unwrap();
+        client.heads(&mut mirror).await.unwrap();
+        assert_eq!(
+            mirror.seen,
+            [
+                "GET /v1/bridge/challenge",
+                "GET /v1/bridge/heads",
+                "GET /v1/bridge/challenge",
+                "GET /v1/bridge/heads"
+            ]
+        );
     }
 
     #[tokio::test]

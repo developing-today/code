@@ -131,7 +131,7 @@ update = |m, _pid, ev| {
         { ..m, choice: code + 6 }
     } else {
         match RocJson.decode(key) {
-            Ok(doc) => if string_field(doc, "cap") == "time.tick" { drive(m, code) } else { m }
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { drive(m, code) } else { m }
             Err(_) => m
         }
     }
@@ -222,13 +222,6 @@ field = |value, name|
     match RocJson.get(value, name) {
         Ok(found) => found
         Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
     }
 
 run : List(Str) -> Model

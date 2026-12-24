@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Lights Out: a 5x5 grid of lights. Pressing a light toggles it and its
 ## orthogonal neighbours; turn every light off to win.
@@ -58,13 +59,6 @@ Game := {}.{
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> List(U64)
@@ -75,7 +69,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             a = List.get(acc.items, i) ?? 0
             b = List.get(acc.items, j) ?? 0
@@ -128,7 +122,7 @@ init = |seed| deal(seed, 3 + seed % 8)
 
 deal : U64, U64 -> Model
 deal = |seed, count| {
-    pressed = List.take_first(shuffle(RocList.range(0, 25), rng_next(U64.bitwise_xor(seed, 11400714819323198485))), count)
+    pressed = List.take_first(shuffle(RocList.range(0, 25), Rng.step(U64.bitwise_xor(seed, 11400714819323198485))), count)
     start = press_all(List.repeat(Bool.False, 25), pressed)
     base = List.keep_if(RocList.range(0, 25), |i| List.contains(pressed, i))
     solution = List.fold(quiet, base, |best, q| {
@@ -268,7 +262,7 @@ records = |model| encode(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("lights-out") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "lights", value: json_strings(light_rows(model.lights)) },
+        { key: "lights", value: RocJson.from_strings(light_rows(model.lights)) },
         { key: "lit", value: RocJson.Number(lit_count(model.lights).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "par", value: RocJson.Number(model.par.to_str()) },
@@ -297,8 +291,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "count", value: RocJson.Number(model.count.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "lights", value: json_strings(light_rows(model.lights)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "lights", value: RocJson.from_strings(light_rows(model.lights)) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
@@ -328,9 +322,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

@@ -11,22 +11,22 @@ A turn-based tactical river-foraging puzzle-action game across three escalating 
 
 ## Legend
 
-| Glyph | Meaning |
-| --- | --- |
-| `O` / `@` / `D` / `C` / `X` | Otter: on bank / swimming / diving / hidden in kelp / defeated |
-| `#` | Boulder wall (impassable) |
-| `.` | Mossy bank (refills breath to 7/7, auto-surfaces, safe from predators) |
-| `~` | Calm water (1 breath/stroke on surface, 2 diving) |
-| `>` `<` `^` `v` | Flowing river current (pushes 1 extra tile on entry unless braced) |
-| `K` | Kelp bed (hides otter from **both** Heron `G` and Pike `P`) |
-| `=` | Fallen log jam (blocks surface swimming; dive `Z` to slip underneath) |
-| `%` | Whirlpool (unbraced surface spins 1 tile clockwise +2 breath; braced resists +1 breath; diving avoids spin +1 breath) |
-| `G` | Great Blue Heron patrol (dodged by diving `Z`, kelp `K`, or dry bank `.`) |
-| `P` | River Pike patrol (strikes swimming **and** diving otters; dodged only by kelp `K` or dry bank `.`) |
-| `*` | Glimmer pearl (200 base pts; collect all 3 to open den `H`) |
-| `s` | River shell (100 base pts; builds combo chain) |
-| `b` | Wild berry (75 base pts, restores +2 breath up to 7/7) |
-| `H` | River den / stage exit |
+| Glyph                       | Meaning                                                                                                               |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `O` / `@` / `D` / `C` / `X` | Otter: on bank / swimming / diving / hidden in kelp / defeated                                                        |
+| `#`                         | Boulder wall (impassable)                                                                                             |
+| `.`                         | Mossy bank (refills breath to 7/7, auto-surfaces, safe from predators)                                                |
+| `~`                         | Calm water (1 breath/stroke on surface, 2 diving)                                                                     |
+| `>` `<` `^` `v`             | Flowing river current (pushes 1 extra tile on entry unless braced)                                                    |
+| `K`                         | Kelp bed (hides otter from **both** Heron `G` and Pike `P`)                                                           |
+| `=`                         | Fallen log jam (blocks surface swimming; dive `Z` to slip underneath)                                                 |
+| `%`                         | Whirlpool (unbraced surface spins 1 tile clockwise +2 breath; braced resists +1 breath; diving avoids spin +1 breath) |
+| `G`                         | Great Blue Heron patrol (dodged by diving `Z`, kelp `K`, or dry bank `.`)                                             |
+| `P`                         | River Pike patrol (strikes swimming **and** diving otters; dodged only by kelp `K` or dry bank `.`)                   |
+| `*`                         | Glimmer pearl (200 base pts; collect all 3 to open den `H`)                                                           |
+| `s`                         | River shell (100 base pts; builds combo chain)                                                                        |
+| `b`                         | Wild berry (75 base pts, restores +2 breath up to 7/7)                                                                |
+| `H`                         | River den / stage exit                                                                                                |
 
 ## Scoring, Combos & Stages
 

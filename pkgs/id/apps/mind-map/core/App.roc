@@ -292,14 +292,14 @@ restore = |text| match RocJson.decode(text) {
     Err(_) => initial
     Ok(doc) => {
         root_id = str_field(doc, "root")
-        nodes = List.map(arr_field(doc, "nodes"), decode_node)
+        nodes = List.map(RocJson.get_array_or(doc, "nodes", []), decode_node)
         if !valid_parent_tree(root_id, nodes) {
             initial
         } else {
             {
                 root: root_id,
                 nodes: nodes,
-                links: List.map(arr_field(doc, "cross_links"), decode_link),
+                links: List.map(RocJson.get_array_or(doc, "cross_links", []), decode_link),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY mind-map",
             }
@@ -380,7 +380,7 @@ decode_node = |item|
 # retain the existing named lookup, including its first-value semantics.
 decode_node_named : RocJson -> Node
 decode_node_named = |item|
-    decode_node_fields(field(item, "id"), field(item, "name"), field(item, "parent"), field(item, "position"))
+    decode_node_fields(RocJson.get_or_null(item, "id"), RocJson.get_or_null(item, "name"), RocJson.get_or_null(item, "parent"), RocJson.get_or_null(item, "position"))
 
 decode_node_fields : RocJson, RocJson, RocJson, RocJson -> Node
 decode_node_fields = |id, name, parent, position| {
@@ -408,17 +408,8 @@ decode_link = |item| { from: str_field(item, "from"), to: str_field(item, "to") 
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_u64 : RocJson -> U64
 as_u64 = |val| match RocJson.as_number(val) {
@@ -430,13 +421,7 @@ as_u64 = |val| match RocJson.as_number(val) {
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| as_u64(field(val, key))
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
-}
+u64_field = |val, key| as_u64(RocJson.get_or_null(val, key))
 
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {
