@@ -86,7 +86,7 @@ proptest! {
 
         // Missing Scope::Node is rejected.
         prop_assert_eq!(
-            ledger.reserve(res_id, vec_ok.clone(), vec![Scope::Query(req_id)], now + 100, now),
+            ledger.reserve(res_id, vec_ok.clone(), vec![Scope::Query(RequestId(req_id))], now + 100, now),
             Err(BudgetError::MissingNodeScope)
         );
 

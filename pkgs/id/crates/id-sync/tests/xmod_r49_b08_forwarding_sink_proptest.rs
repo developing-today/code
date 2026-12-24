@@ -185,13 +185,15 @@ proptest! {
             "durable",
             ChainedContent::Inline { bytes: payload },
             ts,
-        );
+        )
+        .expect("signed envelope");
         let msg = RelayedMessage {
             envelope: env,
             hops: vec![HopRecord {
-                relay_id: "relay-r49".to_owned(),
+                relay: "relay-r49".to_owned(),
                 received_at: ts,
-                prev_hop: None,
+                previous_hop: None,
+                signature: String::new(),
             }],
         };
         let drop_sink = DropLocal;

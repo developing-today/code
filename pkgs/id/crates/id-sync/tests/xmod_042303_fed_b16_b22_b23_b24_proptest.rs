@@ -199,8 +199,10 @@ proptest! {
         // Identical topologies yield an empty TopologyChange.
         let empty_topo = PartialTopology {
             links: BTreeSet::new(),
+            down: BTreeSet::new(),
             current_observers: BTreeSet::new(),
             stale_observers: BTreeSet::new(),
+            unobserved: BTreeSet::new(),
         };
         prop_assert!(changes(&empty_topo, &empty_topo).is_empty());
     }

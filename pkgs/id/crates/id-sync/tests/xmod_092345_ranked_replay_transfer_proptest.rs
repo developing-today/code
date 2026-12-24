@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 
+use id_sync::protocol::FindMatch;
 use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};
 use id_sync::replay::{ALPN as REPLAY_ALPN, MAX_BYTES, PAGE, Progress, check_id};
 use id_sync::transfer::TransferReceipt;
@@ -116,7 +117,7 @@ proptest! {
         let (filt_total, filt_rows) = filtered.finish();
 
         prop_assert_eq!(base_total, upper_total);
-        prop_assert_eq!(base_rows, upper_rows);
+        prop_assert_eq!(base_rows.iter().map(|m| (m.hash, m.name.clone(), m.kind, m.is_hash_match)).collect::<Vec<_>>(), upper_rows.iter().map(|m| (m.hash, m.name.clone(), m.kind, m.is_hash_match)).collect::<Vec<_>>());
         prop_assert!(filt_total <= base_total);
         for row in &filt_rows {
             prop_assert!(!row.name.to_lowercase().contains("skip"));

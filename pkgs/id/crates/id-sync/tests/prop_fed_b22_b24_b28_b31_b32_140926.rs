@@ -125,9 +125,9 @@ proptest! {
         prop_assert!(!ev.is_fresh(expires_at));
         prop_assert_eq!(ev.remaining_ttl(expires_at), 0);
 
-        prop_assert!(NoticeKind::LoopDetected.is_loop());
-        prop_assert!(!NoticeKind::DuplicateSuppressed.is_loop());
-        prop_assert!(Cause::Compromise.server_hostile());
+        prop_assert!(NoticeKind::Loop.is_loop());
+        prop_assert!(!NoticeKind::DuplicateInFlight.is_loop());
+        prop_assert!(Cause::KeyCompromise.server_hostile());
         let responder = TakeoverResponder::new();
         prop_assert_eq!(responder.server_count(), 0);
         prop_assert_eq!(responder.incident_count(), 0);

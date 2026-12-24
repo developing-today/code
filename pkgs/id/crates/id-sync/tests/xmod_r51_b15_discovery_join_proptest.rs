@@ -233,7 +233,7 @@ proptest! {
             }
             (true, Some(r)) => {
                 let route = res.expect("relay-required succeeds when relay present");
-                prop_assert_eq!(route, JoinRoute::RelayOnly { relay: r });
+                prop_assert_eq!(route.clone(), JoinRoute::RelayOnly { relay: r });
                 prop_assert!(!route.opens_direct());
                 prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
             }

@@ -175,7 +175,8 @@ proptest! {
         prop_assert_eq!(sig.curators.len(), 1);
         prop_assert_eq!(sig.history.len(), 1);
         prop_assert!(sig.history[0].relisted());
-        prop_assert!(matches!(sig.history[0].current(), Some(HistoryState::Listed { .. })));
+        let hist_current = sig.history[0].current();
+        prop_assert!(matches!(hist_current, Some(HistoryState::Listed { .. })));
     }
 }
 

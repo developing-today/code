@@ -140,10 +140,8 @@ proptest! {
         let mut gate = IngestGate::new(vec![auth], freshness);
 
         let bad_env = sign_envelope(&key, &signer_name, &denied_scope, &payload, event_id, now);
-        prop_assert!(matches!(
-            gate.admit(IngressPath::Remote, &bad_env, now),
-            Err(RejectReason::NotAuthorized { .. })
-        ));
+        let admit_res = gate.admit(IngressPath::Remote, &bad_env, now);
+        prop_assert!(matches!(admit_res, Err(RejectReason::NotAuthorized { .. })));
         prop_assert_eq!(gate.admitted_count(), 0);
 
         let good_env = sign_envelope(&key, &signer_name, &allowed_scope, &payload, event_id, now);

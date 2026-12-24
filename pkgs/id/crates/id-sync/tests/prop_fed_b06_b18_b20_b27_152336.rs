@@ -84,7 +84,7 @@ proptest! {
             ledger.observe(&identity, issued_at),
             Classification::DuplicateInFlight
         );
-        ledger.complete(&identity.id, outcome).expect("complete succeeds");
+        ledger.complete(&identity, outcome).expect("complete succeeds");
         prop_assert_eq!(
             ledger.observe(&identity, issued_at),
             Classification::DuplicateCompleted

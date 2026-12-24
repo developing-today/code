@@ -78,7 +78,7 @@ proptest! {
 
         let global = InterestScope::Global;
         let enc_global = global.encode_canonical().unwrap();
-        prop_assert_eq!(InterestScope::decode_canonical(&enc_global).unwrap(), global);
+        prop_assert_eq!(InterestScope::decode_canonical(&enc_global).unwrap(), global.clone());
         prop_assert!(global.validate_for_profile(WireProfile::Thin).is_err());
         prop_assert!(global.validate_for_profile(WireProfile::Rich).is_ok());
 

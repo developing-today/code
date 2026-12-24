@@ -124,6 +124,7 @@ proptest! {
         .expect("env2 signs");
         let msg2 = RelayedMessage::new(env2);
         let refused = gate.decide(&msg2, at + 4);
-        prop_assert!(matches!(refused, GateDecision::Refuse(GateRefusal::NotAuthorized { .. })));
+        let refused_is_notauth = matches!(refused, GateDecision::Refuse(GateRefusal::NotAuthorized { .. }));
+        prop_assert!(refused_is_notauth);
     }
 }

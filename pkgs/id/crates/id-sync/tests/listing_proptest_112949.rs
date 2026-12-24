@@ -209,7 +209,7 @@ proptest! {
             now_valid,
         )
         .unwrap_err();
-        prop_assert_eq!(err_mismatch, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(err_mismatch.clone(), ListingRefusal::FactsMismatch);
         prop_assert_eq!(err_mismatch.code(), "listing.facts_mismatch");
 
         // 6. Matching digest with forged signature -> FactsSignature.
@@ -223,7 +223,7 @@ proptest! {
             now_valid,
         )
         .unwrap_err();
-        prop_assert_eq!(err_sig, ListingRefusal::FactsSignature);
+        prop_assert_eq!(err_sig.clone(), ListingRefusal::FactsSignature);
         prop_assert_eq!(err_sig.code(), "listing.facts_signature");
     }
 
@@ -254,7 +254,7 @@ proptest! {
         );
         let listing = verify_listing(&app_ann, None, ListingSource::Registry, now).unwrap();
         prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert!(listing.facts == ListingFacts::Unbound);
         prop_assert!(listing.operator().is_none());
 
         let err = verify_listing(&app_ann, Some(&facts), ListingSource::Registry, now).unwrap_err();

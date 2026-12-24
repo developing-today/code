@@ -180,7 +180,7 @@ proptest! {
             occupancy: Some(Occupancy::HasRoom),
         };
         let matched = query(&lists, &tag_filter, NOW);
-        prop_assert_eq!(matched.lists[0].rows.len(), 1);
+        prop_assert_eq!(matched.rows.len(), 1);
 
         let miss_filter = RegistryFilter {
             q: String::new(),
@@ -188,6 +188,6 @@ proptest! {
             occupancy: Some(Occupancy::Full),
         };
         let empty = query(&lists, &miss_filter, NOW);
-        prop_assert!(empty.lists[0].rows.is_empty());
+        prop_assert!(empty.rows.is_empty());
     }
 }

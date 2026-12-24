@@ -216,11 +216,8 @@ proptest! {
         let live_2 = ScopedRecord::live("id-a", "scope-a", "domain-a", "d2", admitted_at);
         let live_3 = ScopedRecord::live("id-c", "scope-a", "domain-a", "d3", admitted_at + 1);
         let tomb = ScopedRecord::tombstone("id-t", "scope-a", "domain-a", admitted_at);
-        let (kept, held) = within_capacity(
-            &[live_3.clone(), tomb.clone(), live_1.clone(), live_2.clone()],
-            &cfg,
-            now_fresh,
-        );
+        let batch = [live_3.clone(), tomb.clone(), live_1.clone(), live_2.clone()];
+        let (kept, held) = within_capacity(&batch, &cfg, now_fresh);
         prop_assert_eq!(kept.len(), 2);
         prop_assert_eq!(kept[0].record_id.as_str(), "id-a");
         prop_assert_eq!(kept[1].record_id.as_str(), "id-b");

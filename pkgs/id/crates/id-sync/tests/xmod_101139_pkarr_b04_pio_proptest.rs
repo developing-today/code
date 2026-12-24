@@ -48,7 +48,7 @@ fn build_b04_envelope(
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::Unsigned(payload_len)),
+        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
         (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
         (Value::Text("suite".to_owned()), Value::Unsigned(suite)),
     ];
@@ -247,8 +247,8 @@ proptest! {
 
         let ann_same = PioAnnouncement::new(&i1, &cap_hash_a, epoch);
         let ann_other_epoch = PioAnnouncement::new(&i1, &cap_hash_a, epoch.saturating_add(1));
-        let matched = overlap(&[i1.clone()], &cap_hash_a, epoch, &[ann_same, ann_other_epoch]);
-        prop_assert_eq!(matched, vec![i1]);
+        let matched = overlap(&[(i1.clone(), cap_hash_a)], &[ann_same, ann_other_epoch], epoch);
+        prop_assert_eq!(matched, vec![bind_hash(&i1, &cap_hash_a)]);
 
         let rec = reconcile(&set_a, &set_b);
         let expected_local_only: BTreeSet<[u8; 32]> = set_a.difference(&set_b).copied().collect();

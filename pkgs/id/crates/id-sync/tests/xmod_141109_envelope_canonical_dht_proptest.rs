@@ -103,7 +103,7 @@ proptest! {
             correlation: Some(vec![1, 2, 3]),
         };
         let route_bytes = route.encode().unwrap();
-        prop_assert_eq!(ReplyRouteV1::decode(&route_bytes).unwrap(), route);
+        prop_assert_eq!(ReplyRouteV1::decode(&route_bytes).unwrap(), route.clone());
         prop_assert!(check_reply_route_floor(&route).is_ok());
 
         // Carrier floor checks: quic (tier 3) satisfies tier 2; email (tier 1) does not.

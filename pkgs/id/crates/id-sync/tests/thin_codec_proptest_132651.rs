@@ -66,8 +66,8 @@ proptest! {
             ThinMessage::ConfirmAct {
                 room_id: room_id.clone(),
                 correlation_seq: sequence,
-                form_id,
-                action_id,
+                form_id: form_id.to_string(),
+                action_id: action_id.to_string(),
             },
         ];
 

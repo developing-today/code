@@ -228,7 +228,7 @@ proptest! {
         // Witness covering early admission clears it.
         reg.revalidate(
             "rec-early",
-            RevalidationEvidence::WitnessedGoodThrough {
+            &RevalidationEvidence::WitnessedGoodThrough {
                 through: eff_from - 10,
             },
             eff_from + 3,

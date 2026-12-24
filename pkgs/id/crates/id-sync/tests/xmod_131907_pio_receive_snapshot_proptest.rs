@@ -44,8 +44,8 @@ proptest! {
         let rec = reconcile(&local_set, &remote_set, 4);
         let expected_local: BTreeSet<[u8; 32]> = local_set.difference(&remote_set).copied().collect();
         let expected_remote: BTreeSet<[u8; 32]> = remote_set.difference(&local_set).copied().collect();
-        prop_assert_eq!(rec.only_local, expected_local);
-        prop_assert_eq!(rec.only_remote, expected_remote);
+        prop_assert_eq!(rec.only_local.clone(), expected_local);
+        prop_assert_eq!(rec.only_remote.clone(), expected_remote);
 
         let rev = reconcile(&remote_set, &local_set, 4);
         prop_assert_eq!(rev.only_local, rec.only_remote);

@@ -299,7 +299,8 @@ proptest! {
         prop_assert!(!err.to_string().is_empty());
 
         // fresh_search serves list_empty (bound = MAX_LIFETIME_SECONDS) and refuses list_populated.
-        let res = fresh_search(&[list_populated, list_empty], "", None, past_bound);
+        let lists = [list_populated, list_empty];
+        let res = fresh_search(&lists, "", None, past_bound);
         prop_assert_eq!(res.lists.len(), 1);
         prop_assert_eq!(res.refused.len(), 1);
         prop_assert!(res.rows.is_empty());

@@ -179,7 +179,7 @@ proptest! {
         let stale_ts = now - max_age - 1;
         let stale = sign_envelope(&signing_key, "peer-alpha", "world.sync", &payload, event_id, stale_ts);
         let stale_res = gate.admit(path, &stale, now);
-        prop_assert_eq!(stale_res, Err(RejectReason::Stale));
+        prop_assert_eq!(stale_res.clone(), Err(RejectReason::Stale));
         prop_assert!(stale_res.unwrap_err().is_freshness_error());
 
         // Valid signed envelope is admitted once, then rejected as Replay.
@@ -189,7 +189,7 @@ proptest! {
         prop_assert_eq!(gate.admitted_digest(&event_id), Some(&payload_digest(&payload)));
 
         let replay = gate.admit(path, &valid, now);
-        prop_assert_eq!(replay, Err(RejectReason::Replay));
+        prop_assert_eq!(replay.clone(), Err(RejectReason::Replay));
         prop_assert!(replay.unwrap_err().is_replay());
     }
 
