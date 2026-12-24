@@ -137,7 +137,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
         await slot.write(data);
         if (!stopped) {
           committed(source);
-          status("Saved on this device");
+          status("Cached locally");
         }
       } catch (error) {
         status(error.name==="Error"?error.message:offline().message,true);
@@ -159,7 +159,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
   function flush() { if (dirty) save(); }
   function reset() {
     if (!active() || stopped || clearing) return false;
-    if (!confirm("Start over on this device? This removes the automatic save and local app drafts. Separate checkpoints, account backups and public posts stay available.")) return false;
+    if (!confirm("Start over in this browser? This clears the local cache and drafts. Cloud backups and public posts stay available.")) return false;
     try {
       if (slot.available()) slot.remove();
       if (!forgetDrafts()) throw offline();
@@ -205,7 +205,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       try { slot.current(); } catch { status(conflict().message,true); }
     }
   });
-  status("Autosave on this device");
+  status("Caching locally · syncs when signed in");
   try {
     const data=await slot.read();
     if (data!==null) {
@@ -213,7 +213,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       await install(data,()=>slot.current(),true);
       damaged=null;
       el.dataset.recovered="";
-      status("Restored on this device");
+      status("Restored from local cache");
     }
   } catch {
     slot.protect();
