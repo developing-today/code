@@ -1840,6 +1840,7 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   };
   const owner = "u-" + "d".repeat(64);
   let failD1Writes = false;
+  let issuerEnabled = true;
   let throwGraphBlobs = false;
   let graphBlobThrowCount = 0;
   const verifyRateCounts = new Map();
@@ -1858,7 +1859,7 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   };
   const env = {
     RUN_VALIDATORS: { bricks: release },
-    RUN_ISSUER: origin,
+    get RUN_ISSUER() { return issuerEnabled ? origin : undefined; },
     get GRAPH_BLOBS() {
       if (throwGraphBlobs) {
         graphBlobThrowCount++;
@@ -1883,7 +1884,8 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
             if (failD1Writes && /INSERT\s+INTO\s+runs_public/i.test(query)) {
               throw new Error("Simulated D1 outage");
             }
-            return d1.prepare(query).run(...args);
+            const res = d1.prepare(query).run(...args);
+            return { ...res, meta: { changes: res.changes } };
           },
           async all() { return { results: d1.prepare(query).all(...args) }; },
           async first() { return d1.prepare(query).get(...args); },
@@ -1908,6 +1910,8 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
       { id: owner, guest: false },
       admit,
     );
+  const getAnon = (p) =>
+    routeRuns(new Request(origin + "/try/runs/" + p, { method: "GET" }), env, null, admit);
   const makeRallyRun = (runId, { tamper = false, forgedScore = false } = {}) => {
     const s = new RunSession({
       runId,
@@ -1982,11 +1986,16 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   assert.equal(ftRes.verified, false);
   assert.equal(ftRes.verificationStatus, "diverged");
   assert.equal(ftRes.score, null);
+  assert.equal(ftRes.run.score, null);
+  assert.equal(ftRes.run.metric, null);
   const ftRow = d1.prepare("SELECT score, metric, status, replayed FROM runs_public WHERE run_id = ?").get("iter3-forged-tamper-01");
   assert.equal(ftRow.score, null);
   assert.equal(ftRow.metric, null);
   assert.equal(ftRow.status, "ended");
   assert.equal(ftRow.replayed, 0);
+  const ftAnon = await (await ok(getAnon("iter3-forged-tamper-01"))).json();
+  assert.equal(ftAnon.summary.score, null);
+  assert.equal(ftAnon.summary.metric, null);
 
   // 1b. Forged app_result on rate-limited rally -> null in D1 runs_public & response, unranked
   verifyRateCounts.set("runs-verify:" + owner, 30);
@@ -1997,6 +2006,8 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   assert.equal(frlRes.verified, false);
   assert.equal(frlRes.verificationStatus, "rate_limited");
   assert.equal(frlRes.score, null);
+  assert.equal(frlRes.run.score, null);
+  assert.equal(frlRes.run.metric, null);
   assert.equal(frlRes.syncState, "synced");
   const frlRow = d1.prepare("SELECT score, metric, status, replayed FROM runs_public WHERE run_id = ?").get("iter3-forged-rl-01");
   assert.equal(frlRow.score, null);
@@ -2088,6 +2099,87 @@ test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on
   // Manual /verify intentionally keeps bestEffortSync: false so D1 outages surface loudly.
   await assert.rejects(() => post("iter3-d1-outage-rally-01/verify", {}), /Simulated D1 outage/);
   failD1Writes = false;
+
+  // 4. Iteration 4: Duplicate final /frames on verified bricks keeps syncState:'synced' and run.score === 30
+  const verBricks = await makeBricksRun("iter4-dup-verified-bricks-01");
+  await ok(post("start", verBricks.header));
+  const vbNonFinal = verBricks.frames.slice(0, -1);
+  const vbFinal = verBricks.frames.slice(-1);
+  await ok(post("iter4-dup-verified-bricks-01/frames", { frames: vbNonFinal }));
+  const vbEnd = await (await ok(post("iter4-dup-verified-bricks-01/frames", { frames: vbFinal }))).json();
+  assert.equal(vbEnd.ok, true);
+  assert.equal(vbEnd.verified, true);
+  assert.equal(vbEnd.score, 30);
+  assert.equal(vbEnd.run.score, 30);
+  assert.equal(vbEnd.syncState, "synced");
+  const vbDup = await (await ok(post("iter4-dup-verified-bricks-01/frames", { frames: vbFinal }))).json();
+  assert.equal(vbDup.ok, true);
+  assert.equal(vbDup.duplicate, true);
+  assert.equal(vbDup.syncState, "synced");
+  assert.equal(vbDup.run.score, 30);
+
+  // 5. Iteration 4: Unproved scoreGame (issuer_unavailable AND tampered divergent) returns syncState:'pending'
+  issuerEnabled = false;
+  const niBricks = await makeBricksRun("iter4-no-issuer-bricks-01");
+  await ok(post("start", niBricks.header));
+  const niEnd = await (await ok(post("iter4-no-issuer-bricks-01/frames", { frames: niBricks.frames }))).json();
+  assert.equal(niEnd.ok, true);
+  assert.equal(niEnd.verified, false);
+  assert.equal(niEnd.verificationStatus, "issuer_unavailable");
+  assert.equal(niEnd.syncState, "pending");
+  issuerEnabled = true;
+
+  const divBricks = await makeBricksRun("iter4-divergent-bricks-01");
+  divBricks.frames.at(-1).stateHash = "c".repeat(64);
+  await ok(post("start", divBricks.header));
+  const divEnd = await (await ok(post("iter4-divergent-bricks-01/frames", { frames: divBricks.frames }))).json();
+  assert.equal(divEnd.ok, true);
+  assert.equal(divEnd.verified, false);
+  assert.equal(divEnd.verificationStatus, "divergent");
+  assert.equal(divEnd.syncState, "pending");
+
+  // 6. Iteration 4: Cross-owner D1 conflict on /frames and /verify reports syncState:'pending', never 'synced'
+  const otherOwner = "u-" + "f".repeat(64);
+  const seedOtherOwnerRow = (runId, appId, settingsHash, startedAt) => {
+    d1.prepare(`
+      INSERT INTO runs_public(
+        run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+        seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+        offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+        final_state_hash, graph_action_id, header_json, updated_at
+      ) VALUES(?,?,?,?,?,?,NULL,NULL,NULL,?,?,?,NULL,'active',0,0,0,1,0,0,0,0,'self_reported',0,NULL,NULL,NULL,NULL,'{}',?)
+    `).run(runId, otherOwner, appId, "1", appId === "rally" ? "rally-1" : buildSha256, "player", "1", settingsHash, startedAt, startedAt);
+  };
+
+  // 6a. Cross-owner conflict on rally /frames (non-final, auto-verify final) and /verify
+  const conflictRally = makeRallyRun("iter4-conflict-rally-01");
+  // /start inserts the rally row into runs_public; reassign its owner to simulate a cross-owner D1 conflict on subsequent syncs.
+  await ok(post("start", conflictRally.header));
+  d1.prepare("UPDATE runs_public SET owner = ? WHERE run_id = ?").run(otherOwner, "iter4-conflict-rally-01");
+  const crMid = await (await ok(post("iter4-conflict-rally-01/frames", { frames: conflictRally.frames.slice(0, -1) }))).json();
+  assert.equal(crMid.ok, true);
+  assert.equal(crMid.syncState, "pending");
+  const crEnd = await (await ok(post("iter4-conflict-rally-01/frames", { frames: conflictRally.frames.slice(-1) }))).json();
+  assert.equal(crEnd.ok, true);
+  assert.equal(crEnd.verified, true);
+  assert.equal(crEnd.syncState, "pending");
+  const crVer = await (await ok(post("iter4-conflict-rally-01/verify", {}))).json();
+  assert.equal(crVer.ok, true);
+  assert.equal(crVer.verified, true);
+  assert.equal(crVer.syncState, "pending");
+
+  // 6b. Cross-owner conflict on bricks /verify (both initial proof persistence and idempotent proof_json fast path)
+  const conflictBricks = await makeBricksRun("iter4-conflict-bricks-01");
+  await ok(post("start", conflictBricks.header));
+  seedOtherOwnerRow("iter4-conflict-bricks-01", "bricks", conflictBricks.header.settingsHash, conflictBricks.header.startedAt);
+  const cbEnd = await (await ok(post("iter4-conflict-bricks-01/frames", { frames: conflictBricks.frames }))).json();
+  assert.equal(cbEnd.ok, true);
+  assert.equal(cbEnd.verified, true);
+  assert.equal(cbEnd.syncState, "pending");
+  const cbVer = await (await ok(post("iter4-conflict-bricks-01/verify", {}))).json();
+  assert.equal(cbVer.ok, true);
+  assert.equal(cbVer.verified, true);
+  assert.equal(cbVer.syncState, "pending");
 });
 
 

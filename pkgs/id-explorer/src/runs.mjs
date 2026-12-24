@@ -594,6 +594,7 @@ function scoreProof(row) {
 function summarizeRow(row) {
   const appId = row.app_id;
   const guard = poolGuard(appId);
+  const exposeScore = canExposePublicScore(row);
   return {
     format: RUN_FORMAT,
     runId: row.run_id,
@@ -620,8 +621,8 @@ function summarizeRow(row) {
     restarted: Boolean(row.restarted),
     trust: row.trust,
     replayed: Boolean(row.replayed),
-    score: isPoolApp(appId) ? null : row.score ?? null,
-    metric: isPoolApp(appId) ? null : row.metric ?? null,
+    score: exposeScore ? (row.score ?? null) : null,
+    metric: exposeScore ? (row.metric ?? null) : null,
     finalStateHash: row.final_state_hash ?? null,
     graphActionId: row.graph_action_id ?? null,
     ...scoreProof(row),
@@ -1127,7 +1128,9 @@ export async function serveRuns(state, env, request) {
     let txResult;
     try {
       txResult = storage.transactionSync(() => {
-        const existing = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", header.runId).toArray()[0];
+        const existing = sql
+          .exec("SELECT h.*, a.proof_json FROM run_heads h LEFT JOIN run_attestations a ON a.run_id = h.run_id WHERE h.run_id = ?", header.runId)
+          .toArray()[0];
         if (existing) {
           if (existing.header_json === headerJson && Boolean(existing.pinned) === Boolean(pinned)) {
             return { ok: true, duplicate: true, run: summarizeRow(existing), evictedRunIds: [], retiredR2: false };
@@ -1219,7 +1222,9 @@ export async function serveRuns(state, env, request) {
     try { batch = normalizeBatchFrames(payload.body); } catch (e) { return fail(e.status || 400, e.message); }
     if (!admitDoRate(sql, batch.bytes.length)) return fail(429, "Rate limit exceeded.");
 
-    const existingHead = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
+    const existingHead = sql
+      .exec("SELECT h.*, a.proof_json FROM run_heads h LEFT JOIN run_attestations a ON a.run_id = h.run_id WHERE h.run_id = ?", runId)
+      .toArray()[0];
     if (!existingHead) return fail(404, "Run not found.");
     const startSeq = batch.frames[0].seq;
     const endSeq = batch.frames.at(-1).seq;
@@ -1269,7 +1274,9 @@ export async function serveRuns(state, env, request) {
     let txOut;
     try {
       txOut = storage.transactionSync(() => {
-        const head = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
+        const head = sql
+          .exec("SELECT h.*, a.proof_json FROM run_heads h LEFT JOIN run_attestations a ON a.run_id = h.run_id WHERE h.run_id = ?", runId)
+          .toArray()[0];
         if (!head) return { failStatus: 404, failMsg: "Run not found." };
         if (startSeq < head.next_seq) {
           const prior = sql
@@ -1345,7 +1352,9 @@ export async function serveRuns(state, env, request) {
           payload.body.witnessToken, batch.frames, now, head.started_at) : null;
         if (observed?.witness_json) sql.exec("UPDATE run_attestations SET witness_json=? WHERE run_id=?",
           witness ? JSON.stringify(witness) : null, runId);
-        const updated = sql.exec("SELECT * FROM run_heads WHERE run_id = ?", runId).toArray()[0];
+        const updated = sql
+          .exec("SELECT h.*, a.proof_json FROM run_heads h LEFT JOIN run_attestations a ON a.run_id = h.run_id WHERE h.run_id = ?", runId)
+          .toArray()[0];
         return {
           ok: true,
           ...(witness && updated.status !== "ended" ? { witnessToken: witness.token } : {}),
@@ -1658,12 +1667,14 @@ async function verifyAndPersistRun(
     if (stored.row.public_graph) {
       if (bestEffortSync) {
         try {
-          await syncPublicD1(env, viewer, stored.row);
+          const synced = await syncPublicD1(env, viewer, stored.row);
+          if (synced?.conflict) syncState = "pending";
         } catch {
           syncState = "pending";
         }
       } else {
-        await syncPublicD1(env, viewer, stored.row);
+        const synced = await syncPublicD1(env, viewer, stored.row);
+        if (synced?.conflict) syncState = "pending";
       }
     }
     const { rank, totalPlayers } = syncState === "synced" && includeRank
@@ -1744,16 +1755,18 @@ async function verifyAndPersistRun(
     if (!updRes.ok || !updData?.row) {
       return { statusCode: updRes.ok ? 503 : updRes.status, result: { error: "Could not save verification." } };
     }
-    let syncState = "synced";
+    let syncState = stored.row.public_graph && scoreGame(stored.row.app_id) && !updData.row.proof_json ? "pending" : "synced";
     if (stored.row.public_graph) {
       if (bestEffortSync) {
         try {
-          await syncPublicD1(env, viewer, updData.row, actionId);
+          const synced = await syncPublicD1(env, viewer, updData.row, actionId);
+          if (synced?.conflict) syncState = "pending";
         } catch {
           syncState = "pending";
         }
       } else {
-        await syncPublicD1(env, viewer, updData.row, actionId);
+        const synced = await syncPublicD1(env, viewer, updData.row, actionId);
+        if (synced?.conflict) syncState = "pending";
       }
     }
     const { rank, totalPlayers } = syncState === "synced" && includeRank
@@ -1855,7 +1868,8 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
           let syncState = isScored ? "pending" : "synced";
           if (data.row?.public_graph && !isScored) {
             try {
-              await syncPublicD1(env, viewer, { ...data.row, score: null, metric: null }, actionId);
+              const synced = await syncPublicD1(env, viewer, { ...data.row, score: null, metric: null }, actionId);
+              if (synced?.conflict) syncState = "pending";
             } catch {
               syncState = "pending";
             }
@@ -1910,7 +1924,8 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
                   body: JSON.stringify({ op: "set_graph_action", runId, graphActionId: actionId }),
                 });
                 try {
-                  await syncPublicD1(env, viewer, { ...updatedRow, graph_action_id: actionId }, actionId);
+                  const synced = await syncPublicD1(env, viewer, { ...updatedRow, graph_action_id: actionId }, actionId);
+                  if (synced?.conflict) syncState = "pending";
                 } catch {
                   syncState = "pending";
                 }
@@ -1936,10 +1951,11 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
             ...(vr.receipt ? { receipt: vr.receipt } : {}),
           });
         }
-        let syncState = "synced";
+        let syncState = data.row?.public_graph && scoreGame(data.row.app_id) && !data.row?.proof_json ? "pending" : "synced";
         if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
           try {
-            await syncPublicD1(env, viewer, { ...data.row, score: null, metric: null }, actionId);
+            const synced = await syncPublicD1(env, viewer, { ...data.row, score: null, metric: null }, actionId);
+            if (synced?.conflict) syncState = "pending";
           } catch {
             syncState = "pending";
           }
@@ -1962,7 +1978,8 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       let syncState = data.row?.public_graph && scoreGame(data.row.app_id) && !data.row?.proof_json ? "pending" : "synced";
       if (data.row?.public_graph && !scoreGame(data.row.app_id) && !isPool) {
         try {
-          await syncPublicD1(env, viewer, { ...data.row, score: null, metric: null }, actionId);
+          const synced = await syncPublicD1(env, viewer, { ...data.row, score: null, metric: null }, actionId);
+          if (synced?.conflict) syncState = "pending";
         } catch {
           syncState = "pending";
         }
