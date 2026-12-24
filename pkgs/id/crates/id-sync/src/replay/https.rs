@@ -346,10 +346,10 @@ mod tests {
 
                 // Non-HTTPS, extra path, query, fragment, or userinfo must fail.
                 prop_assert!(base(&origin.replacen("https://", "http://", 1), include_untrusted).is_err());
-                prop_assert!(base(&format!("{origin}/extra"), include_untrusted).is_err());
-                prop_assert!(base(&format!("{origin}/?a=1"), include_untrusted).is_err());
-                prop_assert!(base(&format!("{origin}/#frag"), include_untrusted).is_err());
-                prop_assert!(base(&format!("https://user@{label}.example"), include_untrusted).is_err());
+                prop_assert!(base(&format!("{}/extra", origin), include_untrusted).is_err());
+                prop_assert!(base(&format!("{}/?a=1", origin), include_untrusted).is_err());
+                prop_assert!(base(&format!("{}/#frag", origin), include_untrusted).is_err());
+                prop_assert!(base(&format!("https://user@{}.example", label), include_untrusted).is_err());
             }
 
             /// `mirror_with` rejects any page whose `cursor` repeats the input

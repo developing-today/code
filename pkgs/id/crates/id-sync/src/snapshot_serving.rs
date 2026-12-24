@@ -230,12 +230,6 @@ impl SnapshotServing {
         self.gate.prune(now_ms);
     }
 
-    /// The deployment's platform per-share ceilings.
-    #[must_use]
-    pub const fn platform_ceilings(&self) -> &ShareServingLimits {
-        &self.platform_ceilings
-    }
-
     /// Effective per-share limits for `context`, clamping any owner tuning
     /// to [`Self::platform_ceilings`].
     #[must_use]

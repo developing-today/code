@@ -352,7 +352,8 @@ mod proptests {
             let err = classify_conflict(Some(existing), target, &dest_name, false)
                 .expect_err("conflicting hash without replace must be refused");
             let msg = err.to_string();
-            prop_assert!(msg.contains(&format!("{dest_name:?}")));
+            let dest_debug = format!("{dest_name:?}");
+            prop_assert!(msg.contains(&dest_debug));
             prop_assert!(msg.contains("refusing to replace it"));
         }
 

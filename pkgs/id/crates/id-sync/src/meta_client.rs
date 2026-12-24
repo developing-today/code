@@ -349,43 +349,43 @@ mod tests {
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::Put { success: flag }).unwrap(),
                     MetaResponse::Put { success } if success == flag
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::Get { hash }).unwrap(),
                     MetaResponse::Get { hash: got } if got == hash
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::Delete { success: flag }).unwrap(),
                     MetaResponse::Delete { success } if success == flag
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::Rename { success: flag }).unwrap(),
                     MetaResponse::Rename { success } if success == flag
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::Copy { success: flag }).unwrap(),
                     MetaResponse::Copy { success } if success == flag
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::SetTag { success: flag }).unwrap(),
                     MetaResponse::SetTag { success } if success == flag
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::DelTag { success: flag, deleted }).unwrap(),
                     MetaResponse::DelTag { success, deleted: d } if success == flag && d == deleted
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::MigrateTags { migrated }).unwrap(),
                     MetaResponse::MigrateTags { migrated: m } if m == migrated
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::Published { warning: warning.clone() }).unwrap(),
                     MetaResponse::Published { warning: w } if w == warning
-                ));
+                ), "expected the matching MetaResponse variant");;
                 prop_assert!(matches!(
                     expect_ok(MetaResponse::Unpublished { success: flag }).unwrap(),
                     MetaResponse::Unpublished { success } if success == flag
-                ));
+                ), "expected the matching MetaResponse variant");;
             }
 
             #[test]
@@ -394,7 +394,7 @@ mod tests {
                 hash_opt in prop::option::of(any::<[u8; 32]>()),
                 flag in any::<bool>(),
             ) {
-                prop_assert!(interpret_put_outcome(MetaResponse::Put { success: true }).is_ok());
+                prop_assert!(interpret_put_outcome(MetaResponse::Put { success: true }).is_ok(), "put success must be ok");
 
                 let rejected = interpret_put_outcome(MetaResponse::Put { success: false })
                     .expect_err("Put { success: false } must error");
