@@ -285,11 +285,12 @@ history, saved presets and two pinned slots to compare.
 an app writes only its own calculation. Pick the command module that matches
 how the app answers:
 
-| How the app answers     | Module              | Entry point                                              |
-| ----------------------- | ------------------- | -------------------------------------------------------- |
-| Rows in `extra_lines`   | `WorkspaceCommands` | `export`, `history`, `preset`, `presets`, `undo`, `redo` |
-| One line in `message`   | `WorkspaceLine`     | `apply(model, words, app_id, hooks)`                     |
-| Switching a view `mode` | `WorkspaceModes`    | `apply(model, words, hooks)`                             |
+| How the app answers      | Module              | Entry point                                                                |
+| ------------------------ | ------------------- | -------------------------------------------------------------------------- |
+| Rows in `extra_lines`    | `WorkspaceCommands` | `export`, `history`, `preset`, `presets`, `pin`, `compare`, `undo`, `redo` |
+| One line in `message`    | `WorkspaceLine`     | `apply(model, words, app_id, hooks)`                                       |
+| Switching a view `mode`  | `WorkspaceModes`    | `apply(model, words, hooks)`                                               |
+| A `workspace_view` field | `WorkspaceView`     | `apply(model, words, hooks)`                                               |
 
 Each takes the app's own model and needs only the fields it touches, such as
 `workspace`, `ok` and `message`. The app passes its own steps as functions,
