@@ -199,6 +199,17 @@ pub enum ObjectKind {
     Tombstone,
 }
 
+impl ObjectKind {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Content => "content",
+            Self::Tombstone => "tombstone",
+        }
+    }
+}
+
 /// Why a record is outside the authorized convergence bounds. These
 /// exclusions are legitimate divergence: they are reported and never
 /// transferred across the boundary they violate (S1.29, S1.30, S1.31).
@@ -225,6 +236,18 @@ impl Exclusion {
             Self::NotAuthorized => DivergenceKind::NotAuthorized,
             Self::DeletedByPolicy => DivergenceKind::DeletedByPolicy,
             Self::ExpiredRetention => DivergenceKind::ExpiredRetention,
+        }
+    }
+
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OutsideScope => "outside_scope",
+            Self::TenantBoundary => "tenant_boundary",
+            Self::NotAuthorized => "not_authorized",
+            Self::DeletedByPolicy => "deleted_by_policy",
+            Self::ExpiredRetention => "expired_retention",
         }
     }
 }
@@ -260,6 +283,23 @@ pub enum Crossing {
     Cross,
     /// The object must not cross.
     Withhold(Withhold),
+}
+
+impl Crossing {
+    /// Whether this verdict permits the object to cross the link.
+    #[must_use]
+    pub const fn is_cross(self) -> bool {
+        matches!(self, Self::Cross)
+    }
+
+    /// The withhold reason if crossing was refused, or `None` if allowed.
+    #[must_use]
+    pub const fn withhold_reason(self) -> Option<Withhold> {
+        match self {
+            Self::Cross => None,
+            Self::Withhold(reason) => Some(reason),
+        }
+    }
 }
 
 /// The authorized-bounds check for one record and object kind at `now`.
@@ -411,6 +451,23 @@ impl DivergenceKind {
                 | Self::LinkDenied
         )
     }
+
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MissingRemote => "missing_remote",
+            Self::MissingLocal => "missing_local",
+            Self::ContentMismatch => "content_mismatch",
+            Self::DeletedByPolicy => "deleted_by_policy",
+            Self::OutsideScope => "outside_scope",
+            Self::TenantBoundary => "tenant_boundary",
+            Self::NotAuthorized => "not_authorized",
+            Self::ExpiredRetention => "expired_retention",
+            Self::HeldAtCapacity => "held_at_capacity",
+            Self::LinkDenied => "link_denied",
+        }
+    }
 }
 
 impl fmt::Display for DivergenceKind {
@@ -471,6 +528,34 @@ impl ExchangePlan {
     /// by the link's peer policy).
     pub fn converged(&self) -> bool {
         !self.has_pending_transfer() && !self.divergence.iter().any(|d| !d.kind.is_tolerated())
+    }
+
+    /// Total number of scheduled transfers and local retirements.
+    #[must_use]
+    pub fn pending_transfer_count(&self) -> usize {
+        self.push_content.len()
+            + self.push_tombstones.len()
+            + self.pull_content.len()
+            + self.pull_tombstones.len()
+            + self.retire_local.len()
+    }
+
+    /// Number of divergence entries that are tolerated ("within reason").
+    #[must_use]
+    pub fn tolerated_divergence_count(&self) -> usize {
+        self.divergence
+            .iter()
+            .filter(|d| d.kind.is_tolerated())
+            .count()
+    }
+
+    /// Number of divergence entries that are not tolerated (pending or conflict).
+    #[must_use]
+    pub fn actionable_divergence_count(&self) -> usize {
+        self.divergence
+            .iter()
+            .filter(|d| !d.kind.is_tolerated())
+            .count()
     }
 }
 
@@ -751,4 +836,84 @@ fn unique_by_id(records: &[ScopedRecord]) -> Vec<&ScopedRecord> {
         }
     }
     unique
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn object_kind_and_exclusion_labels_are_stable() {
+        assert_eq!(ObjectKind::Content.as_str(), "content");
+        assert_eq!(ObjectKind::Tombstone.as_str(), "tombstone");
+
+        assert_eq!(Exclusion::OutsideScope.as_str(), "outside_scope");
+        assert_eq!(Exclusion::TenantBoundary.as_str(), "tenant_boundary");
+        assert_eq!(Exclusion::NotAuthorized.as_str(), "not_authorized");
+        assert_eq!(Exclusion::DeletedByPolicy.as_str(), "deleted_by_policy");
+        assert_eq!(Exclusion::ExpiredRetention.as_str(), "expired_retention");
+    }
+
+    #[test]
+    fn divergence_kind_labels_cover_all_variants() {
+        assert_eq!(DivergenceKind::MissingRemote.as_str(), "missing_remote");
+        assert_eq!(DivergenceKind::MissingLocal.as_str(), "missing_local");
+        assert_eq!(DivergenceKind::ContentMismatch.as_str(), "content_mismatch");
+        assert_eq!(
+            DivergenceKind::DeletedByPolicy.as_str(),
+            "deleted_by_policy"
+        );
+        assert_eq!(DivergenceKind::OutsideScope.as_str(), "outside_scope");
+        assert_eq!(DivergenceKind::TenantBoundary.as_str(), "tenant_boundary");
+        assert_eq!(DivergenceKind::NotAuthorized.as_str(), "not_authorized");
+        assert_eq!(
+            DivergenceKind::ExpiredRetention.as_str(),
+            "expired_retention"
+        );
+        assert_eq!(DivergenceKind::HeldAtCapacity.as_str(), "held_at_capacity");
+        assert_eq!(DivergenceKind::LinkDenied.as_str(), "link_denied");
+    }
+
+    #[test]
+    fn crossing_accessors_reflect_verdict() {
+        assert!(Crossing::Cross.is_cross());
+        assert_eq!(Crossing::Cross.withhold_reason(), None);
+
+        let withheld = Crossing::Withhold(Withhold::Excluded(Exclusion::TenantBoundary));
+        assert!(!withheld.is_cross());
+        assert_eq!(
+            withheld.withhold_reason(),
+            Some(Withhold::Excluded(Exclusion::TenantBoundary))
+        );
+    }
+
+    #[test]
+    fn exchange_plan_counts_transfers_and_divergences() {
+        let mut plan = ExchangePlan::default();
+        assert_eq!(plan.pending_transfer_count(), 0);
+        assert_eq!(plan.tolerated_divergence_count(), 0);
+        assert_eq!(plan.actionable_divergence_count(), 0);
+        assert!(plan.converged());
+
+        plan.push_content.push("r1".to_string());
+        plan.pull_tombstones.push("r2".to_string());
+        plan.retire_local.push("r3".to_string());
+        plan.divergence.push(Divergence {
+            record_id: "r1".to_string(),
+            kind: DivergenceKind::MissingRemote,
+        });
+        plan.divergence.push(Divergence {
+            record_id: "r4".to_string(),
+            kind: DivergenceKind::HeldAtCapacity,
+        });
+        plan.divergence.push(Divergence {
+            record_id: "r5".to_string(),
+            kind: DivergenceKind::OutsideScope,
+        });
+
+        assert_eq!(plan.pending_transfer_count(), 3);
+        assert_eq!(plan.tolerated_divergence_count(), 2);
+        assert_eq!(plan.actionable_divergence_count(), 1);
+        assert!(!plan.converged());
+    }
 }

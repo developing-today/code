@@ -46,6 +46,13 @@ pub(crate) use self::support::*;
 pub(crate) use self::transport::*;
 pub(crate) use self::verify_disposition::*;
 
+#[cfg(test)]
+fn read_placement_load(
+    call: impl FnOnce(&str, &Value, Duration) -> Result<Value, String>,
+) -> Result<Value, String> {
+    call("/placement-load", &json!({}), Duration::from_secs(5))
+}
+
 pub fn run(args: &[String]) -> i32 {
     // Bare `repo-queue --help` prints the top-level usage (#10838).
     // `<verb> --help` is NOT handled here: it dispatches to the verb,
@@ -3313,5 +3320,26 @@ esac
         assert_eq!(extra_positional(&[], 1), None);
         assert_eq!(extra_positional(&["a".into()], 1), None);
         assert_eq!(extra_positional(&["a".into(), "b".into()], 1), Some("b"));
+    }
+
+    #[test]
+    fn placement_load_reads_broker_view_through_read_only_verb() {
+        let response = read_placement_load(|path, body, budget| {
+            assert_eq!(path, "/placement-load");
+            assert_eq!(body, &json!({}));
+            assert_eq!(budget, Duration::from_secs(5));
+            Ok(json!({"ok": true, "owners": [{"owner": "developing-today", "cap": 20, "gh_running": 3, "claims_active": 1}]}))
+        }).unwrap();
+        assert_eq!(response["owners"][0]["gh_running"], 3);
+    }
+
+    #[test]
+    fn placement_load_propagates_broker_unavailable() {
+        let error = read_placement_load(|path, _, _| {
+            assert_eq!(path, "/placement-load");
+            Err("broker unavailable".to_string())
+        })
+        .unwrap_err();
+        assert_eq!(error, "broker unavailable");
     }
 }

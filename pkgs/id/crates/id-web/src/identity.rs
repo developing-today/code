@@ -206,7 +206,8 @@ impl IdentityStore {
     /// Derives a signing key and an encryption key from the given secret key
     /// bytes using HKDF-SHA256. Record values are encrypted with AES-256-GCM.
     /// All existing identities are authenticated and loaded into memory on
-    /// startup. A record that fails authentication fails the open.
+    /// startup. Records encrypted with the previous info label are re-encrypted
+    /// in one transaction; a record that fails authentication fails the open.
     ///
     /// # Arguments
     ///
@@ -226,12 +227,14 @@ impl IdentityStore {
         db_path: PathBuf,
         max_identities: Option<usize>,
     ) -> anyhow::Result<Self> {
-        let (signing_key, enc_bytes) = derive_keys(&secret_key)?;
+        let (signing_key, enc_bytes, legacy_enc_bytes) = derive_keys(&secret_key)?;
         let verifying_key = signing_key.verifying_key();
 
         // Open the file and load every record. redb is synchronous, so this runs
         // on the blocking pool.
-        let (db, identities) = run_blocking(move || IdentityDb::open(&db_path, &enc_bytes)).await?;
+        let (db, identities) =
+            run_blocking(move || IdentityDb::open(&db_path, &enc_bytes, Some(&legacy_enc_bytes)))
+                .await?;
 
         let count = identities.len();
         let mut clients = HashMap::with_capacity(count);
@@ -720,6 +723,7 @@ where
 struct IdentityDb {
     db: Database,
     cipher: Aes256Gcm,
+    legacy_cipher: Option<Aes256Gcm>,
 }
 
 impl IdentityDb {
@@ -730,10 +734,14 @@ impl IdentityDb {
     /// and the directory is synced before the store is returned, so no acknowledged write can
     /// depend on a rename that has not reached the disk. A crash during creation leaves at most a
     /// stale temporary file, which the next creation overwrites.
-    fn open(path: &Path, key: &[u8; 32]) -> anyhow::Result<(Self, Vec<ClientIdentity>)> {
+    fn open(
+        path: &Path,
+        key: &[u8; 32],
+        legacy_key: Option<&[u8; 32]>,
+    ) -> anyhow::Result<(Self, Vec<ClientIdentity>)> {
         if path.exists() {
             let db = Database::create(path).map_err(|e| store_error(path, e))?;
-            return Self::load(db, key);
+            return Self::load(db, key, legacy_key);
         }
         let temp = creating_path(path);
         let file = std::fs::OpenOptions::new()
@@ -746,7 +754,7 @@ impl IdentityDb {
         let db = Database::builder()
             .create_with_backend(redb::backends::FileBackend::new(file))
             .map_err(|e| store_error(&temp, e))?;
-        let created = Self::load(db, key)?;
+        let created = Self::load(db, key, legacy_key)?;
         std::fs::rename(&temp, path).with_context(|| {
             format!(
                 "failed to move identity store {} into place",
@@ -760,19 +768,60 @@ impl IdentityDb {
 
     /// Create the table if the file is new, then authenticate every record.
     ///
-    /// A record that fails authentication stops the load: a wrong key or an
-    /// altered file must not start a store that silently drops identities. On an
-    /// empty file a wrong key cannot be seen until the first record exists.
-    fn load(db: Database, key: &[u8; 32]) -> anyhow::Result<(Self, Vec<ClientIdentity>)> {
+    /// A record that fails authentication with both current and legacy keys stops the load: a wrong
+    /// key or altered file must not start a store that silently drops identities. Legacy rows that
+    /// authenticate are rewritten before the store is returned. On an empty file a wrong key
+    /// cannot be seen until the first record exists.
+    fn load(
+        db: Database,
+        key: &[u8; 32],
+        legacy_key: Option<&[u8; 32]>,
+    ) -> anyhow::Result<(Self, Vec<ClientIdentity>)> {
         let store = Self {
             db,
             cipher: Aes256Gcm::new(&(*key).into()),
+            legacy_cipher: legacy_key.map(|key| Aes256Gcm::new(&(*key).into())),
         };
         let txn = store.db.begin_write()?;
         txn.open_table(IDENTITIES)?;
         txn.commit()?;
         let records = store.read_all()?;
+        store.migrate_legacy_records()?;
         Ok((store, records))
+    }
+
+    /// Re-encrypt records opened with the previous HKDF info label in one redb transaction.
+    /// If opening is interrupted before commit, the next open can retry the same migration.
+    fn migrate_legacy_records(&self) -> anyhow::Result<()> {
+        let Some(legacy_cipher) = &self.legacy_cipher else {
+            return Ok(());
+        };
+        let pending = {
+            let txn = self.db.begin_read()?;
+            let table = txn.open_table(IDENTITIES)?;
+            let mut pending = Vec::new();
+            for entry in table.iter()? {
+                let (client_id, value) = entry?;
+                if Self::unseal_with(&self.cipher, client_id.value(), value.value()).is_ok() {
+                    continue;
+                }
+                let identity = Self::unseal_with(legacy_cipher, client_id.value(), value.value())?;
+                pending.push((identity.client_id.clone(), self.seal(&identity)?));
+            }
+            pending
+        };
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let txn = self.db.begin_write()?;
+        {
+            let mut table = txn.open_table(IDENTITIES)?;
+            for (client_id, value) in pending {
+                table.insert(client_id.as_str(), value.as_slice())?;
+            }
+        }
+        txn.commit()?;
+        Ok(())
     }
 
     /// Decrypt every record, in no particular order.
@@ -857,12 +906,28 @@ impl IdentityDb {
 
     /// Split and decrypt one stored value. `client_id` is its table key.
     fn unseal(&self, client_id: &str, value: &[u8]) -> anyhow::Result<ClientIdentity> {
+        if let Ok(identity) = Self::unseal_with(&self.cipher, client_id, value) {
+            return Ok(identity);
+        }
+        if let Some(legacy_cipher) = &self.legacy_cipher {
+            return Self::unseal_with(legacy_cipher, client_id, value);
+        }
+        anyhow::bail!(
+            "identity {} failed authentication: the key is wrong or the file was altered",
+            short_id(client_id)
+        );
+    }
+
+    fn unseal_with(
+        cipher: &Aes256Gcm,
+        client_id: &str,
+        value: &[u8],
+    ) -> anyhow::Result<ClientIdentity> {
         let Some((nonce, ciphertext)) = value.split_at_checked(NONCE_LEN) else {
             anyhow::bail!("identity {} is truncated", short_id(client_id));
         };
         let nonce: [u8; NONCE_LEN] = nonce.try_into()?;
-        let plaintext = self
-            .cipher
+        let plaintext = cipher
             .decrypt(
                 &nonce.into(),
                 Payload {
@@ -880,20 +945,48 @@ impl IdentityDb {
     }
 }
 
-/// The signing key for tokens, and the AES-256-GCM key for records, both derived from the secret
-/// key with HKDF-SHA256.
-fn derive_keys(secret_key: &[u8; 32]) -> anyhow::Result<(SigningKey, [u8; 32])> {
+/// The signing key for tokens and AES-256-GCM key for records, derived with HKDF-SHA256.
+fn derive_keys(secret_key: &[u8; 32]) -> anyhow::Result<(SigningKey, [u8; 32], [u8; 32])> {
     // hkdf-audit: legacy=constructor paired with the two purpose-specific structured info labels below
     let hk = Hkdf::<Sha256>::new(None, secret_key);
     let mut signing_bytes = [0u8; 32];
-    // hkdf-audit: info=id-identity-signing
+    // hkdf-audit: info=id-identity-signing (existing token signature key; unchanged)
     hk.expand(b"id-identity-signing", &mut signing_bytes)
         .map_err(|_e| anyhow::anyhow!("HKDF expand failed for signing key"))?;
     let mut enc_bytes = [0u8; 32];
-    // hkdf-audit: info=id-identity-encryption
-    hk.expand(b"id-identity-encryption", &mut enc_bytes)
-        .map_err(|_e| anyhow::anyhow!("HKDF expand failed for encryption key"))?;
-    Ok((SigningKey::from_bytes(&signing_bytes), enc_bytes))
+    // hkdf-audit: info=versioned identity encryption purpose label from identity_key_info
+    hk.expand(
+        &identity_key_info(IdentityKeyPurpose::Encryption),
+        &mut enc_bytes,
+    )
+    .map_err(|_e| anyhow::anyhow!("HKDF expand failed for encryption key"))?;
+    let mut legacy_enc_bytes = [0u8; 32];
+    // hkdf-audit: info=id-identity-encryption (legacy compatibility key used only during migration)
+    hk.expand(b"id-identity-encryption", &mut legacy_enc_bytes)
+        .map_err(|_e| anyhow::anyhow!("HKDF expand failed for legacy encryption key"))?;
+    Ok((
+        SigningKey::from_bytes(&signing_bytes),
+        enc_bytes,
+        legacy_enc_bytes,
+    ))
+}
+
+/// Structured identity key purpose, encoded as a tagged, length-framed HKDF info field.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+enum IdentityKeyPurpose {
+    Encryption = 2,
+}
+
+/// Stable identity key namespace. The encoding is format version, tagged and length-framed domain
+/// bytes, then a tagged and length-framed purpose code; no caller-provided strings are concatenated.
+fn identity_key_info(purpose: IdentityKeyPurpose) -> Vec<u8> {
+    const DOMAIN: &[u8] = b"developing-today/id/identity";
+    let mut info = Vec::with_capacity(3 + DOMAIN.len() + 3);
+    info.extend_from_slice(&[1, 1, DOMAIN.len() as u8]);
+    info.extend_from_slice(DOMAIN);
+    info.extend_from_slice(&[2, 1, purpose as u8]);
+    info
 }
 
 /// The name a new store file is built under: the store's file name with `.creating` appended.
@@ -976,16 +1069,16 @@ pub mod crash_gate {
     /// Loads a store from `db`, which the caller opened. A new file gets its table in the first
     /// commit, which this makes.
     pub fn open_database(db: Database, secret_key: &[u8; 32]) -> anyhow::Result<Store> {
-        let (_, enc_key) = derive_keys(secret_key)?;
-        let (store, _) = IdentityDb::load(db, &enc_key)?;
+        let (_, enc_key, legacy_enc_key) = derive_keys(secret_key)?;
+        let (store, _) = IdentityDb::load(db, &enc_key, Some(&legacy_enc_key))?;
         Ok(Store(store))
     }
 
     /// Opens the store file at `path`, or creates it, as
     /// [`IdentityStore::new`](super::IdentityStore::new) does.
     pub fn open_path(path: &Path, secret_key: &[u8; 32]) -> anyhow::Result<Store> {
-        let (_, enc_key) = derive_keys(secret_key)?;
-        let (store, _) = IdentityDb::open(path, &enc_key)?;
+        let (_, enc_key, legacy_enc_key) = derive_keys(secret_key)?;
+        let (store, _) = IdentityDb::open(path, &enc_key, Some(&legacy_enc_key))?;
         Ok(Store(store))
     }
 
@@ -1650,6 +1743,54 @@ mod tests {
     /// Secret key for the store tests, which open real files.
     const STORE_SECRET: [u8; 32] = [7u8; 32];
 
+    #[test]
+    fn identity_encryption_key_uses_the_structured_info_label() {
+        let (_, encryption_key, _) = derive_keys(&STORE_SECRET).unwrap();
+        // Oracle: an independent HKDF-SHA256 calculation over the versioned, tagged label bytes.
+        assert_eq!(
+            identity_key_info(IdentityKeyPurpose::Encryption),
+            vec![
+                1, 1, 28, b'd', b'e', b'v', b'e', b'l', b'o', b'p', b'i', b'n', b'g', b'-', b't',
+                b'o', b'd', b'a', b'y', b'/', b'i', b'd', b'/', b'i', b'd', b'e', b'n', b't', b'i',
+                b't', b'y', 2, 1, 2
+            ]
+        );
+        assert_eq!(
+            hex_encode(&encryption_key),
+            "00a5b5d00c3ca959794f78a27f2c3d376bbd73c71ec9b6a7b238ec0a589c3b93"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_legacy_encryption_label_migrates_records_on_open() {
+        // Oracle: the old key cannot authenticate migrated rows; the new key reads the same record.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.redb");
+        let (_, _, legacy_key) = derive_keys(&STORE_SECRET).unwrap();
+        let expected = identity_record("legacy-client", Some("Alice"));
+        {
+            let (legacy_store, _) = IdentityDb::open(&path, &legacy_key, None).unwrap();
+            legacy_store.create(&expected).unwrap();
+        }
+
+        {
+            let store = IdentityStore::new(STORE_SECRET, path.clone())
+                .await
+                .unwrap();
+            assert_eq!(store.len().await, 1);
+        }
+
+        let (_, new_key, _) = derive_keys(&STORE_SECRET).unwrap();
+        assert!(
+            IdentityDb::open(&path, &legacy_key, None).is_err(),
+            "migration should rewrite records under the structured key"
+        );
+        let (_, records) = IdentityDb::open(&path, &new_key, None).unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].client_id, expected.client_id);
+        assert_eq!(records[0].name, expected.name);
+    }
+
     /// Set only in the child process of `test_second_process_cannot_open_store`.
     const PROBE_PATH_ENV: &str = "ID_IDENTITY_PROBE_PATH";
 
@@ -1670,7 +1811,9 @@ mod tests {
     }
 
     fn in_memory_store() -> IdentityDb {
-        IdentityDb::load(in_memory_file(), &TABLE_KEY).unwrap().0
+        IdentityDb::load(in_memory_file(), &TABLE_KEY, None)
+            .unwrap()
+            .0
     }
 
     /// The value stored under `client_id`, exactly as the file holds it.
@@ -1687,7 +1830,7 @@ mod tests {
 
     #[test]
     fn test_record_round_trips_through_the_table() {
-        let (_, empty) = IdentityDb::load(in_memory_file(), &TABLE_KEY).unwrap();
+        let (_, empty) = IdentityDb::load(in_memory_file(), &TABLE_KEY, None).unwrap();
         assert!(empty.is_empty());
 
         let store = in_memory_store();
@@ -1751,7 +1894,7 @@ mod tests {
             .create(&identity_record("aa11", Some("Alice")))
             .unwrap();
         let IdentityDb { db, .. } = store;
-        let err = IdentityDb::load(db, &[4u8; 32]).err().unwrap();
+        let err = IdentityDb::load(db, &[4u8; 32], None).err().unwrap();
         assert!(err.to_string().contains("failed authentication"), "{err}");
     }
 

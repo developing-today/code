@@ -32,6 +32,13 @@ export function identity(host,id) {
   host.append(card);
   let profileKey="guest",avatar,entry,previous,people,active=true,epoch=0;
   const hosted=document.body.hasAttribute("data-launchpad");
+  if(hosted){
+    const back=el("a","← Launchpad");
+    back.className="player-launchpad";
+    back.href="/try/store/";
+    back.target="_blank";back.rel="noopener noreferrer";
+    host.append(back);
+  }
   const remote=()=>hosted && document.body.hasAttribute("data-people");
   function paint(){
     const policy=colorPolicy(),account=profileKey!=="guest";

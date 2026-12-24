@@ -15,8 +15,9 @@
 //! own signer verifies) proves the refusals are properties of the
 //! attack shapes, not of the harness.
 
-use idp_provider::registry::now_unix;
+use idp_provider::registry::{UpstreamDoor, now_unix};
 use idp_provider::signing::TokenSigner;
+use idp_provider::upstream::{DoorRuntime, UpstreamJwk, verify_rs256, verify_upstream_id_token};
 use idp_provider::verify::TokenVerifier;
 use idp_provider::{Jwk, Jwks, b64url};
 use rand_core::OsRng;
@@ -175,4 +176,115 @@ fn nested_jwe_is_rejected() {
         f.verifier.verify_access_token(&jwe_shaped).is_err(),
         "JWE-headed token must not verify"
     );
+}
+
+fn rfc8725_attack_tokens(f: &Fixture) -> Vec<(&'static str, String)> {
+    let claims = segment(&valid_claims());
+    let none_header = segment(&serde_json::json!({"alg": "none", "typ": "JWT", "kid": KID}));
+    let unsigned = format!("{none_header}.{claims}.");
+    let none_with_junk_signature = format!("{none_header}.{claims}.{}", b64url(b"not-a-signature"));
+
+    let hs256_header = segment(&serde_json::json!({"alg": "HS256", "typ": "JWT", "kid": KID}));
+    let signing_input = format!("{hs256_header}.{claims}");
+    let public_modulus = f.pubkey.n().to_bytes_be();
+    let confused = format!(
+        "{signing_input}.{}",
+        b64url(&hmac_sha256(&public_modulus, signing_input.as_bytes()))
+    );
+
+    let jwe_header = segment(&serde_json::json!({
+        "alg": "RSA-OAEP",
+        "enc": "A256GCM",
+        "kid": KID,
+        "cty": "JWT"
+    }));
+    let nested_jwe = format!(
+        "{jwe_header}.{}.{}.{}.{}",
+        b64url(b"encrypted-key"),
+        b64url(b"iv"),
+        claims,
+        b64url(b"tag")
+    );
+    let jwe_shaped_jws = format!("{jwe_header}.{claims}.{}", b64url(b"junk"));
+
+    vec![
+        ("alg=none with an empty signature", unsigned),
+        ("alg=none with a junk signature", none_with_junk_signature),
+        ("HS256 signed with the public RSA modulus", confused),
+        ("five-segment nested JWE", nested_jwe),
+        ("three-segment token with a JWE header", jwe_shaped_jws),
+    ]
+}
+
+fn upstream_door() -> DoorRuntime {
+    DoorRuntime {
+        config: UpstreamDoor {
+            name: "example".to_owned(),
+            kind: "oidc".to_owned(),
+            display_name: "Example upstream".to_owned(),
+            client_id: "test-rp".to_owned(),
+            client_secret_env: "UNUSED_IN_TESTS".to_owned(),
+            authorize_url: "https://issuer.example/authorize".to_owned(),
+            token_url: "https://issuer.example/token".to_owned(),
+            jwks_uri: Some("https://issuer.example/jwks".to_owned()),
+            userinfo_url: None,
+            issuer: Some(ISSUER.to_owned()),
+            subject_claim: None,
+            scopes: vec!["openid".to_owned()],
+        },
+        client_secret: None,
+    }
+}
+
+#[test]
+fn provider_token_signer_rejects_rfc8725_algorithm_confusion_and_nested_jwe() {
+    let f = fixture();
+    let claims = valid_claims();
+    let genuine = f
+        .signer
+        .sign_jwt_with_typ(&claims, "JWT")
+        .expect("mint RS256 token");
+    assert_eq!(f.signer.verify_jwt(&genuine).unwrap(), claims);
+
+    for (attack, token) in rfc8725_attack_tokens(&f) {
+        assert!(
+            f.signer.verify_jwt(&token).is_err(),
+            "TokenSigner::verify_jwt must reject {attack}"
+        );
+    }
+}
+
+#[test]
+fn upstream_rs256_and_id_token_verifiers_reject_rfc8725_attack_shapes() {
+    let f = fixture();
+    let claims = valid_claims();
+    let genuine = f
+        .signer
+        .sign_jwt_with_typ(&claims, "JWT")
+        .expect("mint RS256 token");
+    let (_, verified_by_signature) =
+        verify_rs256(&genuine, &f.pubkey).expect("RS256 positive control");
+    assert_eq!(verified_by_signature, claims);
+
+    let jwks = [UpstreamJwk {
+        kid: Some(KID.to_owned()),
+        pubkey: f.pubkey.clone(),
+    }];
+    let door = upstream_door();
+    assert_eq!(
+        verify_upstream_id_token(&genuine, &jwks, &door, None, now_unix()).unwrap(),
+        claims,
+        "valid issuer, audience, expiry and RSA signature form the upstream positive control"
+    );
+
+    for (attack, token) in rfc8725_attack_tokens(&f) {
+        assert!(
+            verify_rs256(&token, &f.pubkey).is_err(),
+            "verify_rs256 must reject {attack}"
+        );
+        assert!(
+            verify_upstream_id_token(&token, &jwks, &door, None, now_unix()).is_err(),
+            "verify_upstream_id_token must reject {attack}"
+        );
+    }
 }

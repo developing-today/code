@@ -67,7 +67,12 @@
     { "binding": "DESKTOP_COMMANDER", "service": "desktop-commander" },
     { "binding": "FLEET_HOSTED", "service": "fleet-hosted" },
     { "binding": "FLEET_CONDUCTOR_HOSTED", "service": "fleet-conductor-hosted" },
+    { "binding": "AGENT_INBOX", "service": "agent-inbox" },
+    { "binding": "WEBHOOK_GATEWAY", "service": "webhook-gateway" },
+    { "binding": "WEBHOOK_GATEWAY_SINK", "service": "webhook-gateway-sink" },
     { "binding": "DRIVE_DOOR", "service": "drive-door" },
+    { "binding": "ID_HOSTED_WORKER", "service": "id-hosted-worker" },
+    { "binding": "ID_MAIL", "service": "mail" },
     { "binding": "ID_EXPLORER", "service": "id-explorer" },
     { "binding": "ID_LAUNCHPAD", "service": "id-launchpad" },
     { "binding": "ATLAS_SEARCH", "service": "atlas-search" },
@@ -77,7 +82,8 @@
     { "binding": "FLEET_GIT_REHOST", "service": "fleet-git-rehost" },
     { "binding": "PKARR", "service": "pkarr" },
     { "binding": "LAB_OPS_HUB", "service": "lab-ops-hub" },
-    { "binding": "CF_CONTAINER_HELLO", "service": "cf-container-hello" }
+    { "binding": "CF_CONTAINER_HELLO", "service": "cf-container-hello" },
+    { "binding": "BEDSIDE_AND_AWAY_BACKEND", "service": "bedside-and-away-backend" }
   ],
   // The Worker checks above run on this trigger (#15793); registered
   // in doc/fleet-schedule-registry.md (Surface 7).

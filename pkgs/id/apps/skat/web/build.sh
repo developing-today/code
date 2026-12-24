@@ -14,3 +14,5 @@ mv skat-web.wasm.opt skat-web.wasm
 $WASM_TOOLS strip skat-web.wasm -o skat-web.wasm.stripped
 mv skat-web.wasm.stripped skat-web.wasm
 $WASM_TOOLS validate skat-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget skat skat-web.wasm

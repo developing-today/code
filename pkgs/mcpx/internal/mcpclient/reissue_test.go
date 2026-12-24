@@ -2,6 +2,7 @@ package mcpclient_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -228,6 +229,24 @@ func TestReissueLegacyEraUntouched(t *testing.T) {
 	}
 	if ids := requestIDs(s, "resources/read", ""); len(ids) != 1 {
 		t.Fatalf("resources/read sent %d times, want 1 (no re-issue in the legacy era)", len(ids))
+	}
+}
+
+func TestGenericRequestToolsCallDoesNotReissue(t *testing.T) {
+	q := &reissueScript{steps: map[string][]reissueStep{
+		"tools/call:destructive": {{err: markedLost()}, {result: map[string]any{"content": []any{}}}},
+	}}
+	s := reissueServer(q)
+	c := reissueDial(t, s)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := c.Request(ctx, "tools/call", json.RawMessage(`{"name":"destructive","arguments":{}}`))
+	if err == nil || !strings.Contains(err.Error(), "the server closed the response stream") {
+		t.Fatalf("generic tools/call must surface a broken stream, got %v", err)
+	}
+	if ids := requestIDs(s, "tools/call", "destructive"); len(ids) != 1 {
+		t.Fatalf("generic destructive tools/call sent %d times, want 1 (no re-issue)", len(ids))
 	}
 }
 

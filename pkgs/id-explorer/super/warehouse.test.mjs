@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {warehouse,address,directory,replayTrip,WAREHOUSE_W,WAREHOUSE_H,dot} from './tube.mjs'
+import {warehouse,address,directory,replayTrip,WAREHOUSE_W,WAREHOUSE_H,dot,layoutForStation,walkInDirectory,pickRandomCabinetStation} from './tube.mjs'
+import {CABINET_REGISTRY} from './cabinet-registry.mjs'
 import {destination} from './world.mjs'
 import {gap} from './play.mjs'
 
@@ -454,4 +455,50 @@ test('ORA-WH-ZERO-OVERLAP • #28269 zero pairwise bounding-box overlap among pr
       assert.ok(Math.hypot(cabs[i].x-cabs[j].x,cabs[i].y-cabs[j].y)>=115,'cabinets well spaced in varied clusters')
     }
   }
+})
+
+test('WAVE5 immutable registry • pinned cabinet entries are unique, frozen, and cover the 24-slot front bank',()=>{
+  assert.ok(Object.isFrozen(CABINET_REGISTRY))
+  assert.ok(CABINET_REGISTRY.length>=280)
+  assert.equal(new Set(CABINET_REGISTRY).size,CABINET_REGISTRY.length)
+  assert.equal(CABINET_REGISTRY[0],'rally')
+})
+
+test('WAVE5 progressive spreading • inner r=0 stays pinned while outer rings spread wider with zero overlaps',t=>{
+  const inner=layoutForStation({x:0,y:1})
+  const outer1=layoutForStation({x:4,y:5})
+  const outer6=layoutForStation({x:24,y:25})
+  assert.deepEqual(layoutForStation({x:0,y:0}),layoutForStation({x:3,y:0}))
+  const meanRadius=pts=>pts.reduce((s,[x,y])=>s+Math.hypot(x,y),0)/pts.length
+  assert.ok(meanRadius(outer1)>meanRadius(inner),'r=1 spreads beyond r=0')
+  assert.ok(meanRadius(outer6)>meanRadius(outer1),'r=6 spreads beyond r=1')
+  const m=station(t)
+  const overlaps=(a,b)=>Math.abs(a.x-b.x)<(a.w+b.w)/2 && Math.abs(a.y-b.y)<(a.h+b.h)/2
+  for(const p of [{x:4,y:5},{x:24,y:25}]){
+    const props=m.floor.objects(p.x*W,-p.y*H).filter(o=>o.station.x===p.x&&o.station.y===p.y)
+    for(let i=0;i<props.length;i++){
+      for(let j=i+1;j<props.length;j++){
+        assert.equal(overlaps(props[i],props[j]),false,`outer tile ${dot(p)} overlap ${props[i].kind} vs ${props[j].kind}`)
+      }
+    }
+  }
+})
+
+test('WAVE5 per-walk-in single-copy map & random cabinet selector',()=>{
+  const cat=Array.from({length:60},(_,i)=>({id:'app-'+i,title:'App '+i}))
+  const originMap=walkInDirectory({x:0,y:0},cat)
+  const eastMap=walkInDirectory({x:8,y:0},cat)
+  assert.equal(originMap.size,60)
+  assert.equal(eastMap.size,60)
+  assert.deepEqual(originMap.get('app-5'),directory(5))
+  let differed=0
+  for(const g of cat){
+    const a=originMap.get(g.id),b=eastMap.get(g.id)
+    assert.ok(address(b.x,b.y),'east copy must be valid reachable iris')
+    if(a.x!==b.x||a.y!==b.y)differed++
+  }
+  assert.ok(differed>0,'non-origin walk-ins point select titles to unlisted local copies')
+  const pick=pickRandomCabinetStation(cat,()=>0.5)
+  assert.equal(pick.game.id,'app-30')
+  assert.deepEqual(pick.station,directory(30))
 })

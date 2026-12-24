@@ -32,3 +32,13 @@ Select the matching case before loading its checkpoint.
 In the Bell case, use timeline to read the current hypotheses in watch
 order from dawn to midnight. Empty watches stay visible and the view
 does not change or validate your notebook.
+
+Use `save all` to copy one ACA1 token for all three notebooks, including
+which case is open. Paste `load all <token>` in a fresh session to restore
+them together. A damaged or mismatched case leaves every current notebook
+unchanged. Individual AC1 saves still work. A bundle contains your
+deductions and can spoil the mysteries if shared.
+
+Use `progress` for a spoiler-free overview of all three cases. It shows
+the active notebook, how many rows are filled, and which cases are closed.
+A full grid marked `review` is ready to submit, not necessarily correct.

@@ -73,3 +73,36 @@ expect match Roster.start([shield]) {
     }
     _ => Bool.False
 }
+
+expect match Roster.start([dash, shield]) {
+    Ok(state) => match Roster.spend_batch(state, ["dash", "shield", "dash"]) {
+        Ok(next) => match (Roster.status(next, "dash"), Roster.status(next, "shield")) {
+            (Ok(a), Ok(b)) => a.ready == 0 and a.remaining == 3 and b.ready == 0 and b.remaining == 5
+                and List.map(next.slots, |slot| slot.id) == ["dash", "shield"]
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Roster.start([dash, shield]) {
+    Ok(state) => match (Roster.spend_batch(state, ["dash", "shield", "shield", "unknown"]),
+        Roster.status(state, "dash"), Roster.spend_batch(state, ["dash", "unknown"])) {
+        (Err(Roster.Failure.NoCharge), Ok(a), Err(Roster.Failure.UnknownAbility)) =>
+            a.ready == 2 and a.remaining == 0
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Roster.start([dash]) {
+    Ok(state) => match (Roster.spend_batch(state, []), Roster.spend_batch(state, List.repeat("dash", 17))) {
+        (Ok(same), Err(Roster.Failure.TooMany)) => match Roster.status(same, "dash") {
+            Ok(a) => a.ready == 2 and a.remaining == 0
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}

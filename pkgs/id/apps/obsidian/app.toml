@@ -3,6 +3,8 @@ id = "obsidian"
 name = "Vault"
 version = "0.1.0"
 description = "Write Markdown notes, connect them with [[links]] and follow backlinks."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"
@@ -18,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/obsidian-web.wasm"
 purity = "impure"
-permissions = ["notes", "graph.read", "layout.self"]
+permissions = ["notes", "graph", "graph.read", "layout.self"]

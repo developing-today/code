@@ -25,6 +25,11 @@ import android.widget.Toast;
 /** Shared online and installed viewer controls. The page gets no native JS interface. */
 final class ViewerControls {
     static final int DARK_SURFACE = 0xff101922;
+    static final int MIN_TEXT_SCALE = 85;
+    static final int MAX_TEXT_SCALE = 150;
+    static final int DEFAULT_TEXT_SCALE = 100;
+    static final int TEXT_SCALE_STEP = 5;
+    static final int TEXT_SCALE_MAX_PROGRESS = (MAX_TEXT_SCALE - MIN_TEXT_SCALE) / TEXT_SCALE_STEP;
     private static final int LIGHT_BAR_CONTROLLER_MASK =
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -34,6 +39,7 @@ final class ViewerControls {
     private final SharedPreferences prefs;
     private final WebView web;
     private final int originalZoom;
+    private boolean beforeCustom;
     private final int baseLeft, baseTop, baseRight, baseBottom;
     private boolean full;
     private int originalBehavior = -1, originalUi;
@@ -51,6 +57,7 @@ final class ViewerControls {
         baseRight = root.getPaddingRight();
         baseBottom = root.getPaddingBottom();
         prefs = host.getSharedPreferences("viewer.v1", Activity.MODE_PRIVATE);
+        // No WebView touch listener. A game tap must never resize its surface.
         configureEdgeToEdge();
     }
 
@@ -86,6 +93,28 @@ final class ViewerControls {
      * with no saved state the preference decides. Pure, so tests can pin it. */
     static boolean initialFull(Boolean saved, boolean startFull) {
         return saved != null ? saved : startFull;
+    }
+
+    /** Clamps persisted textScale values to the supported [85%, 150%] SeekBar range. */
+    static int clampTextScale(int scale) {
+        return Math.max(MIN_TEXT_SCALE, Math.min(MAX_TEXT_SCALE, scale));
+    }
+
+    /** Converts a persisted textScale percentage into a clamped SeekBar progress step. */
+    static int textScaleProgress(int scale) {
+        return (clampTextScale(scale) - MIN_TEXT_SCALE) / TEXT_SCALE_STEP;
+    }
+
+    /** Converts a SeekBar progress step into a clamped textScale percentage. */
+    static int progressToTextScale(int progress) {
+        int clamped = Math.max(0, Math.min(TEXT_SCALE_MAX_PROGRESS, progress));
+        return MIN_TEXT_SCALE + clamped * TEXT_SCALE_STEP;
+    }
+
+    /** Computes a positive WebView textZoom from the baseline zoom and a clamped percentage scale. */
+    static int textZoom(int originalZoom, int scale) {
+        int base = Math.max(1, originalZoom);
+        return Math.max(1, Math.round(base * clampTextScale(scale) / 100f));
     }
 
     /** Computes safe-area root padding from base padding and active insets.
@@ -146,6 +175,8 @@ final class ViewerControls {
     private void configureSystemBars() {
         Window window = host.getWindow();
         if (window == null) return;
+        // Insets are handled explicitly by the root, including IME in immersive mode.
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
         WindowManager.LayoutParams params = window.getAttributes();
         if (params != null) {
             if (Build.VERSION.SDK_INT >= 35) {
@@ -183,6 +214,7 @@ final class ViewerControls {
 
     /** Registers a predictive-back callback on API 33+; returns an opaque token to unregister. */
     static Object registerBackCallback(Activity host, Runnable action) {
+        if (host == null || action == null) return null;
         if (Build.VERSION.SDK_INT >= 33) {
             return BackCompat.register(host, action);
         }
@@ -191,7 +223,8 @@ final class ViewerControls {
 
     /** Unregisters a previously registered predictive-back callback on API 33+. */
     static void unregisterBackCallback(Activity host, Object token) {
-        if (Build.VERSION.SDK_INT >= 33 && token != null) {
+        if (host == null || token == null) return;
+        if (Build.VERSION.SDK_INT >= 33) {
             BackCompat.unregister(host, token);
         }
     }
@@ -215,15 +248,21 @@ final class ViewerControls {
     }
 
     boolean isFull() { return full; }
-
-    void openPlayer() {
-        restoreInitial(null);
-    }
+    boolean hasCustomView() { return custom != null; }
 
     /** Apply the initial immersive state without the expand() toast:
      * recreation must be silent, and a saved windowed state must not expand. */
     void restoreInitial(Boolean saved) {
-        if (initialFull(saved, prefs.getBoolean("startFull", false))) setFull(true);
+        setFull(initialFull(saved, prefs.getBoolean("startFull", ViewerControlsVisibility.START_FULL)));
+    }
+
+    void navigated(String previous, String next) {
+        if (custom == null && ViewerControlsVisibility.newPage(previous, next)) restoreInitial(null);
+    }
+
+    void focusChanged(boolean focused) {
+        // The keyboard, file picker and account sheet can all restore the system bars.
+        if (focused && full && root.isAttachedToWindow()) bars();
     }
 
     void expand() {
@@ -232,10 +271,11 @@ final class ViewerControls {
     }
 
     void showCustom(View view, WebChromeClient.CustomViewCallback done) {
-        if (custom != null || view.getParent() != null) {
-            done.onCustomViewHidden();
+        if (view == null || custom != null || view.getParent() != null) {
+            if (done != null) done.onCustomViewHidden();
             return;
         }
+        beforeCustom = full;
         custom = view;
         callback = done;
         web.setVisibility(View.GONE);
@@ -249,7 +289,7 @@ final class ViewerControls {
         custom = null;
         callback = null;
         web.setVisibility(View.VISIBLE);
-        setFull(false);
+        setFull(beforeCustom);
     }
 
     boolean exit() {
@@ -257,7 +297,7 @@ final class ViewerControls {
         if (custom != null) {
             WebChromeClient.CustomViewCallback done = callback;
             hideCustom();
-            done.onCustomViewHidden();
+            if (done != null) done.onCustomViewHidden();
         } else setFull(false);
         return true;
     }
@@ -265,8 +305,12 @@ final class ViewerControls {
     @SuppressWarnings("deprecation")
     private void setFull(boolean enabled) {
         if (enabled == full) return;
-        if (enabled && Build.VERSION.SDK_INT < 30)
-            originalUi = host.getWindow().getDecorView().getSystemUiVisibility();
+        if (enabled && Build.VERSION.SDK_INT < 30) {
+            Window window = host.getWindow();
+            if (window != null) {
+                originalUi = window.getDecorView().getSystemUiVisibility();
+            }
+        }
         full = enabled;
         toolbar.setVisibility(enabled ? View.GONE : View.VISIBLE);
         root.setKeepScreenOn(full && prefs.getBoolean("keepAwake", false));
@@ -283,6 +327,7 @@ final class ViewerControls {
     @SuppressWarnings("deprecation")
     private void bars() {
         Window window = host.getWindow();
+        if (window == null) return;
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController control = window.getInsetsController();
             if (control == null) return;
@@ -297,15 +342,16 @@ final class ViewerControls {
             }
         } else {
             window.getDecorView().setSystemUiVisibility(full
-                    ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    ? View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                       | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : originalUi);
         }
         root.requestApplyInsets();
     }
 
     private void apply() {
-        int scale = prefs.getInt("textScale", 100);
-        int zoom = Math.round(originalZoom * scale / 100f);
+        int zoom = textZoom(originalZoom, prefs.getInt("textScale", 100));
         if (zoom != web.getSettings().getTextZoom()) web.getSettings().setTextZoom(zoom);
         root.setKeepScreenOn(full && prefs.getBoolean("keepAwake", false));
     }
@@ -323,20 +369,20 @@ final class ViewerControls {
         content.addView(label);
         SeekBar size = new SeekBar(host);
         size.setContentDescription("Text size");
-        size.setMax(13);
-        size.setProgress((prefs.getInt("textScale", 100) - 85) / 5);
-        label.setText("Text size · " + (85 + size.getProgress() * 5) + "%");
+        size.setMax(TEXT_SCALE_MAX_PROGRESS);
+        size.setProgress(textScaleProgress(prefs.getInt("textScale", DEFAULT_TEXT_SCALE)));
+        label.setText("Text size · " + progressToTextScale(size.getProgress()) + "%");
         size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar slider, int value, boolean byUser) {
-                label.setText("Text size · " + (85 + value * 5) + "%");
+                label.setText("Text size · " + progressToTextScale(value) + "%");
             }
             @Override public void onStartTrackingTouch(SeekBar slider) {}
             @Override public void onStopTrackingTouch(SeekBar slider) {}
         });
         content.addView(size, new LinearLayout.LayoutParams(-1, dp(root, 48)));
         CheckBox start = new CheckBox(host);
-        start.setText("Open players in full screen");
-        start.setChecked(prefs.getBoolean("startFull", false));
+        start.setText("Open apps in full screen");
+        start.setChecked(prefs.getBoolean("startFull", ViewerControlsVisibility.START_FULL));
         content.addView(start);
         CheckBox awake = new CheckBox(host);
         awake.setText("Keep screen awake in full screen");
@@ -346,25 +392,39 @@ final class ViewerControls {
         hint.setPadding(0, dp(root, 10), 0, 0);
         hint.setText("Applies to Live and Offline views on this device. Use Android Back to exit full screen.");
         content.addView(hint);
-        new AlertDialog.Builder(host).setTitle("View settings").setView(scroll)
+        AlertDialog settingsDialog = new AlertDialog.Builder(host).setTitle("View settings").setView(scroll)
                 .setNeutralButton("Reset", (dialog, which) -> {
                     prefs.edit().remove("textScale").remove("startFull").remove("keepAwake").apply();
                     apply();
+                    restoreInitial(null);
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", (dialog, which) -> {
-                    prefs.edit().putInt("textScale", 85 + size.getProgress() * 5)
+                    prefs.edit().putInt("textScale", progressToTextScale(size.getProgress()))
                             .putBoolean("startFull", start.isChecked())
                             .putBoolean("keepAwake", awake.isChecked()).apply();
                     apply();
-                }).show();
+                    restoreInitial(null);
+                }).create();
+        settingsDialog.show();
     }
 
     void audioSettings(AudioBridge bridge, LaunchpadAudio audio) {
-        showAudioDialog(host, root, bridge, audio, null);
+        AlertDialog dialog = createAudioDialog(host, root, bridge, audio, null);
+        dialog.show();
     }
 
     static void showAudioDialog(
+            Activity host,
+            View anchor,
+            AudioBridge bridge,
+            LaunchpadAudio audio,
+            Runnable onChange
+    ) {
+        createAudioDialog(host, anchor, bridge, audio, onChange).show();
+    }
+
+    static AlertDialog createAudioDialog(
             Activity host,
             View anchor,
             AudioBridge bridge,
@@ -433,7 +493,7 @@ final class ViewerControls {
         reducedMotion.setChecked(startPrefs.reducedMotion);
         content.addView(reducedMotion);
 
-        new AlertDialog.Builder(host).setTitle("Sound & music").setView(scroll)
+        return new AlertDialog.Builder(host).setTitle("Sound & music").setView(scroll)
                 .setNeutralButton("Test chime", (dialog, which) -> {
                     AudioPreferences probe = AudioPreferences.normalize(
                             false, sfxBar.getProgress() > 0, musicBar.getProgress() > 0,
@@ -457,6 +517,6 @@ final class ViewerControls {
                     else AudioPreferences.save(host, next);
                     if (bridge != null) bridge.sendPrefs(next);
                     if (onChange != null) onChange.run();
-                }).show();
+                }).create();
     }
 }

@@ -27,7 +27,8 @@ raw IndexedDB:
 ## Running the evaluation
 
 ```sh
-npm test        # or: pnpm test / bun test — the script is plain node
+npm test          # runs: node --experimental-transform-types --test test/indexeddb_conformance.test.ts
+npm run typecheck # runs: tsc --noEmit
 ```
 
 The test needs a Chromium binary on `PATH` (or `CHROMIUM_BIN`
@@ -37,7 +38,8 @@ TypeScript sources, and runs the shared fixture vectors twice
 (determinism), checking every observation three ways: adapter,
 fixture expectation, and an independent reference model. It also
 runs the engine probes for transaction lifetime, upgrade, reopen,
-and quota/eviction, and prints the verdict (engine, proposed
+quota/eviction, and the production `pkgs/id/web` `DraftStore` wiring
+(`draftStore`, #14774), and prints the verdict (engine, proposed
 capability report, probe results) as JSON.
 
 ## Supported scope
@@ -63,7 +65,7 @@ Firefox, WebKit and a user-facing store selection require their own evidence.
 Install the locked dependencies from id/e2e and its Playwright Firefox and
 WebKit builds. Then, from pkgs/id/browser, run:
 
-    ID_INDEXEDDB_ENGINE=cross-engine node --test test/indexeddb_conformance.test.ts
+    ID_INDEXEDDB_ENGINE=cross-engine node --experimental-transform-types --test test/indexeddb_conformance.test.ts
 
 Use firefox or webkit instead of cross-engine for one engine. These checks
 run the same IndexedDB vectors twice and compare both traces, the final scans
@@ -71,3 +73,12 @@ and the capability report with the shared fixture and reference model. They
 print the browser versions and vector counts. This is not a Safari product
 certification or evidence for Chromium's additional lifecycle, quota and
 production draft probes.
+
+## Scheduled CI verification
+
+- **Nightly Chromium conformance**: `.github/workflows/id-browser-tests.yml`
+  (job `full (main tier): id browser indexeddb conformance`) runs the
+  IndexedDB conformance suite against preinstalled headless Chromium on
+  `ubuntu-latest` daily at `07:23 UTC` (`cron: "23 7 * * *"`) and via
+  `workflow_dispatch`, with no `push` or `pull_request` triggers (main tier
+  only per `.github/ci-policy.md`; `#17818`, `#9082`).

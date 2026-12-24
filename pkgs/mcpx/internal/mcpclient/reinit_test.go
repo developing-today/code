@@ -1,6 +1,7 @@
 package mcpclient_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,12 +28,23 @@ type reinitUpstream struct {
 	unrelatedRPC404 bool // use an unrelated application error in that body
 	rejectStatus    int  // reject one tools/call with this status before accepting it
 	rejected        bool
+	logging         bool
 	inits           int
+	blockRecovery   bool
+	recoveryStart   chan struct{}
+	recoveryGo      chan struct{}
+	recoveryOnce    sync.Once
+	blockFirst404   bool
+	heldFirst404    bool
+	call404Start    chan struct{}
+	call404Go       chan struct{}
 	initSids        []string // session header each initialize carried
 	callSids        []string // session header each tools/call carried
 	initVersions    []string // MCP-Protocol-Version header each initialize carried
 	callVersions    []string // MCP-Protocol-Version header each tools/call carried
 	rejectVersion   string   // reject an initialize carrying this version header
+	logLevels       []string // session and level from logging/setLevel
+	events          []string // ordered requests that matter to recovery tests
 }
 
 func (u *reinitUpstream) dropSessions() {
@@ -88,6 +100,7 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch s.method {
 	case "initialize":
 		u.inits++
+		block := u.blockRecovery && u.inits > 1
 		u.initSids = append(u.initSids, sid)
 		u.initVersions = append(u.initVersions, versionHeader)
 		if u.rejectVersion != "" && versionHeader == u.rejectVersion {
@@ -104,23 +117,49 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			u.live[newSid] = true
 			w.Header().Set("Mcp-Session-Id", newSid)
 		}
+		u.events = append(u.events, "initialize:"+sid)
+		caps := map[string]any{"tools": map[string]any{}}
+		if u.logging {
+			caps["logging"] = map[string]any{}
+		}
 		u.mu.Unlock()
-		writeJSON(w, result(s.id, initResult(u.version, map[string]any{"tools": map[string]any{}})))
+		if block {
+			u.recoveryOnce.Do(func() { close(u.recoveryStart) })
+			<-u.recoveryGo
+		}
+		writeJSON(w, result(s.id, initResult(u.version, caps)))
+	case "logging/setLevel":
+		params, _ := s.body["params"].(map[string]any)
+		level, _ := params["level"].(string)
+		u.logLevels = append(u.logLevels, sid+":"+level)
+		u.events = append(u.events, "logging/setLevel:"+sid+":"+level)
+		u.mu.Unlock()
+		writeJSON(w, result(s.id, map[string]any{}))
 	case "tools/call":
 		u.callSids = append(u.callSids, sid)
+		u.events = append(u.events, "tools/call:"+sid)
 		u.callVersions = append(u.callVersions, versionHeader)
+		hold404 := false
 		rejectStatus := 0
 		if u.rejectStatus != 0 && !u.rejected {
 			u.rejected = true
 			rejectStatus = u.rejectStatus
 		}
 		dead := u.call404 || (!u.stateless && !u.live[sid])
+		if dead && u.blockFirst404 && !u.heldFirst404 {
+			u.heldFirst404 = true
+			hold404 = true
+		}
 		u.mu.Unlock()
 		if rejectStatus != 0 {
 			w.WriteHeader(rejectStatus)
 			return
 		}
 		if dead {
+			if hold404 {
+				close(u.call404Start)
+				<-u.call404Go
+			}
 			if u.rpc404 {
 				code := -32600
 				message := "no such session; send initialize without Mcp-Session-Id to start one"
@@ -147,6 +186,12 @@ func (u *reinitUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		u.mu.Unlock()
 		writeJSON(w, result(s.id, map[string]any{"tools": []any{}}))
 	}
+}
+
+func (u *reinitUpstream) loggingState() (levels, events []string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return append([]string(nil), u.logLevels...), append([]string(nil), u.events...)
 }
 
 func resumedClient(t *testing.T, srvURL string) *mcpclient.Client {
@@ -327,6 +372,93 @@ func TestLegacySession404Recovery(t *testing.T) {
 		}
 	})
 
+	t.Run("late-404-retries-only-after-its-session-was-replaced", func(t *testing.T) {
+		u := &reinitUpstream{
+			version:       "2025-11-25",
+			blockFirst404: true,
+			call404Start:  make(chan struct{}),
+			call404Go:     make(chan struct{}),
+		}
+		srv := httptest.NewServer(u)
+		t.Cleanup(srv.Close)
+		c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+		u.dropSessions()
+
+		late := make(chan error, 1)
+		go func() { _, err := c.CallTool(ctx5(), "x", nil); late <- err }()
+		<-u.call404Start // this attempt used sess-1; its 404 response is delayed
+		if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+			t.Fatalf("recovery call: %v", err)
+		}
+		close(u.call404Go)
+		if err := <-late; err != nil {
+			t.Fatalf("late request should retry against sess-2: %v", err)
+		}
+		if inits, _, calls := u.counts(); inits != 2 || len(calls) != 4 || calls[0] != "sess-1" || calls[1] != "sess-1" || calls[2] != "sess-2" || calls[3] != "sess-2" {
+			t.Fatalf("initializes/call sessions = %d/%v, want 2/[sess-1 sess-1 sess-2 sess-2]", inits, calls)
+		}
+	})
+
+	t.Run("ordinary-request-waits-for-recovery-and-cancellation-is-local", func(t *testing.T) {
+		u := &reinitUpstream{
+			version:       "2025-11-25",
+			blockRecovery: true,
+			recoveryStart: make(chan struct{}),
+			recoveryGo:    make(chan struct{}),
+		}
+		srv := httptest.NewServer(u)
+		t.Cleanup(srv.Close)
+		c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+		u.dropSessions()
+		first := make(chan error, 1)
+		go func() { _, err := c.CallTool(ctx5(), "x", nil); first <- err }()
+		<-u.recoveryStart
+
+		ctx, cancel := context.WithCancel(context.Background())
+		waitStarted := make(chan struct{})
+		waitResult := make(chan error, 1)
+		go func() {
+			close(waitStarted)
+			_, err := c.CallTool(ctx, "x", nil)
+			waitResult <- err
+		}()
+		<-waitStarted
+		cancel()
+		err := <-waitResult
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("waiting call err = %v, want context.Canceled", err)
+		}
+		if _, _, calls := u.counts(); len(calls) != 1 {
+			t.Fatalf("tools/call session ids while recovery pending = %v, want only the failed old-session request", calls)
+		}
+
+		close(u.recoveryGo)
+		if err := <-first; err != nil {
+			t.Fatalf("recovery caller: %v", err)
+		}
+		if inits, _, calls := u.counts(); inits != 2 || len(calls) != 2 || calls[1] != "sess-2" {
+			t.Fatalf("initializes/call sessions = %d/%v, want 2/[sess-1 sess-2]", inits, calls)
+		}
+	})
+
+	t.Run("a-later-restart-gets-its-own-recovery", func(t *testing.T) {
+		u := &reinitUpstream{version: "2025-11-25"}
+		srv := httptest.NewServer(u)
+		t.Cleanup(srv.Close)
+		c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+		u.dropSessions()
+		if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+			t.Fatalf("call after first restart: %v", err)
+		}
+		u.dropSessions()
+		if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+			t.Fatalf("call after later restart: %v", err)
+		}
+		if inits, _, calls := u.counts(); inits != 3 || len(calls) != 4 || calls[1] != "sess-2" || calls[2] != "sess-2" || calls[3] != "sess-3" {
+			t.Fatalf("initializes/call sessions = %d/%v, want 3/[sess-1 sess-2 sess-2 sess-3]", inits, calls)
+		}
+	})
+
 	t.Run("stateless-404-is-an-ordinary-error", func(t *testing.T) {
 		u := &reinitUpstream{version: "2025-11-25", stateless: true, call404: true, rpc404: true}
 		srv := httptest.NewServer(u)
@@ -375,6 +507,61 @@ func TestLegacySession404Recovery(t *testing.T) {
 			t.Fatalf("initialize posts = %d, want 0", got)
 		}
 	})
+}
+
+func TestLegacySession404RecoveryReplaysAcceptedLogLevel(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25", logging: true}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	if err := c.SetLogLevel(ctx5(), "warning"); err != nil {
+		t.Fatalf("set initial log level: %v", err)
+	}
+	u.dropSessions()
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("call after session drop: %v", err)
+	}
+
+	levels, events := u.loggingState()
+	if want := []string{"sess-1:warning", "sess-2:warning"}; fmt.Sprint(levels) != fmt.Sprint(want) {
+		t.Fatalf("logging/setLevel requests = %v, want %v", levels, want)
+	}
+	if wantBefore, wantAfter := "logging/setLevel:sess-2:warning", "tools/call:sess-2"; eventIndex(events, wantBefore) < 0 || eventIndex(events, wantAfter) < 0 || eventIndex(events, wantBefore) > eventIndex(events, wantAfter) {
+		t.Fatalf("replacement session events %v, want %q before %q", events, wantBefore, wantAfter)
+	}
+}
+
+func TestLegacySession404RecoveryDoesNotReplayLogLevelWithoutCapability(t *testing.T) {
+	u := &reinitUpstream{version: "2025-11-25"}
+	srv := httptest.NewServer(u)
+	t.Cleanup(srv.Close)
+	c := dialURL(t, srv.URL, mcpclient.ForceLegacy, mcpclient.Options{})
+	if err := c.SetLogLevel(ctx5(), "warning"); err != nil {
+		t.Fatalf("set log level without capability: %v", err)
+	}
+	u.dropSessions()
+	if _, err := c.CallTool(ctx5(), "x", nil); err != nil {
+		t.Fatalf("call after session drop: %v", err)
+	}
+
+	levels, events := u.loggingState()
+	if len(levels) != 0 {
+		t.Fatalf("logging/setLevel requests = %v, want none", levels)
+	}
+	for _, event := range events {
+		if strings.HasPrefix(event, "logging/setLevel:") {
+			t.Fatalf("sent logging/setLevel without capability: %v", events)
+		}
+	}
+}
+
+func eventIndex(events []string, event string) int {
+	for i, got := range events {
+		if got == event {
+			return i
+		}
+	}
+	return -1
 }
 
 // #26622: the negotiated version belongs to the session that settled it.

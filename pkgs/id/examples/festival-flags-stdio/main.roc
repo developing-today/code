@@ -5,8 +5,14 @@ app [program] {
 
 import engine.Mastermind
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Ignores the host `U64` seed/mode code in `init`, bounds `FF1` checkpoints to
+## 96 UTF-8 bytes, and returns escape-free newline-delimited text from `view`.
+
 Round : [Harbor, Orchard, Summit]
-Model : { round : Round, game : Try(Mastermind.State, Mastermind.Failure), reply : Str }
+Records : { harbor : U64, orchard : U64, summit : U64 }
+Model : { round : Round, game : Try(Mastermind.State, Mastermind.Failure), records : Records, practice : Bool, reply : Str }
 
 program = { init, update, view }
 
@@ -15,7 +21,8 @@ init = |_| start(Harbor)
 
 start : Round -> Model
 start = |round| {
-    { round, game: Mastermind.start(solution(round)), reply: "Arrange four flags, using digits 1 through 6." }
+    { round, game: Mastermind.start(solution(round)), practice: Bool.False,
+        records: { harbor: 0, orchard: 0, summit: 0 }, reply: "Arrange four flags, using digits 1 through 6 or names from palette." }
 }
 
 solution : Round -> List(U64)
@@ -34,12 +41,14 @@ label = |round| match round {
 
 update : Model, Str -> Model
 update = |model, raw| match Str.trim(raw) {
-    "harbor" => start(Harbor)
-    "orchard" => start(Orchard)
-    "summit" => start(Summit)
-    "restart" => start(model.round)
-    "help" => { ..model, reply: "Exact means right flag and position; misplaced means right flag, wrong position. Use hint, checkpoint, or load|FF1|round|guesses. Rounds: harbor, orchard, summit." }
+    "harbor" => reset(model, Harbor)
+    "orchard" => reset(model, Orchard)
+    "summit" => reset(model, Summit)
+    "restart" => reset(model, model.round)
+    "help" => { ..model, reply: "Exact means right flag and position; misplaced means right flag, wrong position. Use palette for named flags. Use hint, records, checkpoint, or load|FF1|round|guesses. Rounds: harbor, orchard, summit." }
+    "palette" => { ..model, reply: "PALETTE 1 red, 2 gold, 3 green, 4 blue, 5 violet, 6 white." }
     "hint" => hint(model)
+    "records" => { ..model, reply: records_line(model) }
     "checkpoint" => { ..model, reply: checkpoint(model) }
     "quit" => { ..model, reply: "BYE festival-flags" }
     "" | "look" => model
@@ -47,12 +56,75 @@ update = |model, raw| match Str.trim(raw) {
         restore(model, input)
     } else { match model.game {
         Err(_) => { ..model, reply: "Round unavailable." }
-        Ok(game) => match Mastermind.guess_text(game, input) {
-            Ok(next) => { ..model, game: Ok(next), reply: "Flags placed." }
-            Err(Mastermind.Failure.BadGuess) => { ..model, reply: "Use exactly four digits from 1 through 6." }
+        Ok(game) => match Mastermind.guess_text(game, normalized_guess(input)) {
+            Ok(next) => accept_guess(model, next)
+            Err(Mastermind.Failure.BadGuess) => { ..model, reply: "Use four digits from 1 through 6, or four names from palette." }
             Err(_) => { ..model, reply: "Round finished. Choose another or restart." }
         }
     } }
+}
+
+normalized_guess : Str -> Str
+normalized_guess = |input| {
+    if Str.count_utf8_bytes(input) > 96 { input }
+    else {
+        names = List.keep_if(Str.split_on(input, " "), |name| name != "")
+        if List.len(names) != 4 { input }
+        else {
+            digits = List.map(names, flag_digit)
+            if List.any(digits, |digit| digit == "") { input }
+            else { Str.join_with(digits, "") }
+        }
+    }
+}
+
+flag_digit : Str -> Str
+flag_digit = |name| match name {
+    "red" => "1"
+    "gold" => "2"
+    "green" => "3"
+    "blue" => "4"
+    "violet" => "5"
+    "white" => "6"
+    _ => ""
+}
+
+reset : Model, Round -> Model
+reset = |model, round| {
+    fresh = start(round)
+    { ..fresh, records: model.records }
+}
+
+accept_guess : Model, Mastermind.State -> Model
+accept_guess = |model, next| {
+    accepted = { ..model, game: Ok(next), reply: "Flags placed." }
+    observed = Mastermind.observe(next)
+    match observed.status {
+        Mastermind.Status.Won => if model.practice { accepted } else {
+            count = List.len(observed.history)
+            best = model.records
+            records = match model.round {
+                Harbor => { ..best, harbor: lower(best.harbor, count) }
+                Orchard => { ..best, orchard: lower(best.orchard, count) }
+                Summit => { ..best, summit: lower(best.summit, count) }
+            }
+            { ..accepted, records }
+        }
+        _ => accepted
+    }
+}
+
+lower : U64, U64 -> U64
+lower = |old, count| if old == 0 or count < old { count } else { old }
+
+count_text : U64 -> Str
+count_text = |count| if count == 0 { "-" } else { U64.to_str(count) }
+
+records_line : Model -> Str
+records_line = |model| {
+    best = model.records
+    Str.join_with(["RECORDS harbor=", count_text(best.harbor), " orchard=", count_text(best.orchard),
+        " summit=", count_text(best.summit), if model.practice { " practice" } else { " unassisted" }], "")
 }
 
 checkpoint : Model -> Str
@@ -84,7 +156,7 @@ restore = |model, input| {
                     guesses = if encoded == "-" { [] } else { Str.split_on(encoded, ",") }
                     if List.len(guesses) > 10 { rejected }
                     else { match Mastermind.replay(solution(round), guesses) {
-                        Ok(game) => { round, game: Ok(game), reply: "CHECKPOINT restored" }
+                        Ok(game) => { ..model, round, game: Ok(game), practice: Bool.True, reply: "CHECKPOINT restored" }
                         Err(_) => rejected
                     } }
                 }
@@ -102,7 +174,7 @@ hint = |model| match model.game {
         Err(_) => { ..model, reply: "No hint is available." }
         Ok(flags) => {
             digits = Str.join_with(List.map(flags, |flag| U64.to_str(flag)), "")
-            { ..model, reply: Str.join_with(["Try ", digits, ": consistent with the clues so far."], "") }
+            { ..model, practice: Bool.True, reply: Str.join_with(["Try ", digits, ": consistent with the clues so far."], "") }
         }
     }
 }

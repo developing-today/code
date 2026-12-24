@@ -149,6 +149,28 @@ describe("offline working-set storage (#21852)", () => {
     expect([plan.readyObjects, plan.readyBytes]).toEqual([1, 6]);
   });
 
+  it("matches native readiness through eviction and two reconnect snapshots", () => {
+    // These snapshots exercise only the shared planner, not the host transport.
+    const fixture = JSON.parse(
+      readFileSync(resolve(here, "../../fixtures/offline-working-set-reconnect.json"), "utf8"),
+    ) as {
+      request: Parameters<typeof planOfflineWorkingSet>[0];
+      snapshots: {
+        label: string;
+        offline: boolean;
+        inventory: Parameters<typeof planOfflineWorkingSet>[1];
+        expected: ReturnType<typeof planOfflineWorkingSet>;
+      }[];
+    };
+    for (const snapshot of fixture.snapshots) {
+      expect(
+        planOfflineWorkingSet(fixture.request, snapshot.inventory, snapshot.offline ? "offline" : "live"),
+        snapshot.label,
+      ).toEqual(snapshot.expected);
+    }
+    console.log("ID_OFFLINE_WORKING_SET_WEB_RECONNECT_OK");
+  });
+
   it("matches the shared web and native-shell readiness fixture", () => {
     // Oracle: the shared fixture is the cross-presenter status/count contract;
     // presenters expose requested IDs and statuses only, never denied values.
@@ -521,7 +543,10 @@ describe("world page offline read model (#10927)", () => {
     const maxObjects = q<HTMLInputElement>("[data-world-working-set-max-objects]");
     const maxBytes = q<HTMLInputElement>("[data-world-working-set-max-bytes]");
     const planButton = q<HTMLButtonElement>("[data-world-working-set-plan]");
-    for (const [objects, bytes] of [["", "6"], ["1", ""]] as const) {
+    for (const [objects, bytes] of [
+      ["", "6"],
+      ["1", ""],
+    ] as const) {
       maxObjects.value = objects;
       maxBytes.value = bytes;
       planButton.click();

@@ -292,3 +292,36 @@ class InputValidationTests(unittest.TestCase):
                 )
             with self.assertRaisesRegex(ValueError, "Only stable releases"):
                 pub.missing_assets(dict(draft=True, prerelease=False, assets=[]), files)
+
+    def test_api_success_rejects_malformed_json_with_diagnostic(self):
+        result = subprocess.CompletedProcess([], 0, b"{not-json", b"")
+        with patch.object(pub.subprocess, "run", return_value=result):
+            with self.assertRaisesRegex(ValueError, "returned invalid JSON"):
+                pub.api("releases/tags/tag")
+
+    def test_trusted_returns_false_for_deleted_fork_or_malformed_records(self):
+        repo = {"full_name": pub.REPO}
+        base_run = dict(path=pub.WORKFLOW, status="completed", conclusion="success",
+                        repository=repo, head_repository=repo, id=123, head_sha=SHA,
+                        event="push", head_branch="main")
+        base_item = dict(name=pub.ARTIFACT, expired=False, size_in_bytes=100,
+                         workflow_run=dict(id=123, head_sha=SHA))
+        self.assertFalse(pub.trusted(dict(base_run, head_repository=None), base_item))
+        self.assertFalse(pub.trusted(dict(base_run, repository=None), base_item))
+        self.assertFalse(pub.trusted(dict(base_run, head_sha=None), base_item))
+        self.assertFalse(pub.trusted(base_run, dict(base_item, workflow_run=None)))
+        self.assertFalse(pub.trusted(base_run, dict(base_item, size_in_bytes=True)))
+        self.assertFalse(pub.trusted(None, base_item))
+
+    def test_unpack_rejects_non_string_digest_and_oversize_member(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            z = work / "bundle"
+            with zipfile.ZipFile(z, "w") as f:
+                f.writestr("REVISION", SHA + "\n" + "x")
+                f.writestr("release-unsigned.apk", "apk")
+                f.writestr("id-launchpad-web.tar.gz", "web")
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                pub.unpack(z, work, None, SHA)
+            with self.assertRaisesRegex(ValueError, "Bad input size"):
+                pub.unpack(z, work, "sha256:" + pub.digest(z), SHA)

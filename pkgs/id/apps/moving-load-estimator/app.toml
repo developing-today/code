@@ -1,0 +1,23 @@
+[app]
+id = "moving-load-estimator"
+name = "Moving Load Estimator"
+version = "0.1.0"
+description = "List boxes and furniture room by room and get the volume in m³ or ft³, the van or truck size that carries it with room to spare, and a packing checklist."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/moving-load-estimator"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/moving-load-estimator-web.wasm"
+purity = "pure"
+permissions = []

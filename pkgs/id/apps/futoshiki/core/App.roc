@@ -1,6 +1,9 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocList
+import lib.RocText
+import kit.Panel
 
 ## futoshiki: 5x5 Futoshiki with seeded deals that each have one solution.
 ##
@@ -264,7 +267,7 @@ help_text = "COMMANDS: set <row> <col> <digit> | clear <row> <col> | pencil <row
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = if List.is_empty(args) { model.seed % max_seed + 1 } else { parse_u64_or(arg(args, 0), 0) }
+    seed = if List.is_empty(args) { model.seed % max_seed + 1 } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
     if seed == 0 or seed > max_seed {
         { ..model, last_msg: "ERROR: invalid_seed 1 to 1000000" }
     } else {
@@ -281,8 +284,8 @@ restarted = |model| {
 ## The cell named by 1-based row and column arguments, or 99.
 cell_arg : List(Str) -> U64
 cell_arg = |args| {
-    r = parse_u64_or(arg(args, 0), 0)
-    c = parse_u64_or(arg(args, 1), 0)
+    r = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    c = RocText.digits_u64_or(arg(args, 1), 12, 0)
     if r >= 1 and r <= size and c >= 1 and c <= size { (r - 1) * size + c - 1 } else { 99 }
 }
 
@@ -305,7 +308,7 @@ change_refusal = |model, args, i| {
 handle_set : Model, List(Str) -> Model
 handle_set = |model, args| {
     i = cell_arg(args)
-    d = parse_u64_or(arg(args, 2), 0)
+    d = RocText.digits_u64_or(arg(args, 2), 12, 0)
     refusal = change_refusal(model, args, i)
     if refusal != "" {
         { ..model, last_msg: "ERROR: ${refusal}" }
@@ -314,7 +317,7 @@ handle_set = |model, args| {
     } else if at(model.cells, i) == d {
         { ..model, last_msg: "ERROR: already ${U64.to_str(d)} at ${cell_name(i)}" }
     } else {
-        placed = { ..model, cells: put_at(model.cells, i, d), moves: model.moves + 1 }
+        placed = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1 }
         logged = log(placed, "${U64.to_str(placed.moves)}. ${cell_name(i)} = ${U64.to_str(d)}")
         finished(logged, "SET ${cell_name(i)} = ${U64.to_str(d)}")
     }
@@ -329,7 +332,7 @@ handle_clear = |model, args| {
     } else if at(model.cells, i) == 0 {
         { ..model, last_msg: "ERROR: already_empty ${cell_name(i)}" }
     } else {
-        cleared = { ..model, cells: put_at(model.cells, i, 0), moves: model.moves + 1 }
+        cleared = { ..model, cells: RocList.replace_at(model.cells, i, 0), moves: model.moves + 1 }
         logged = log(cleared, "${U64.to_str(cleared.moves)}. ${cell_name(i)} cleared")
         { ..logged, last_msg: "CLEARED ${cell_name(i)}" }
     }
@@ -339,7 +342,7 @@ handle_clear = |model, args| {
 handle_pencil : Model, List(Str) -> Model
 handle_pencil = |model, args| {
     i = cell_arg(args)
-    d = parse_u64_or(arg(args, 2), 0)
+    d = RocText.digits_u64_or(arg(args, 2), 12, 0)
     refusal = change_refusal(model, args, i)
     if refusal != "" {
         { ..model, last_msg: "ERROR: ${refusal}" }
@@ -349,7 +352,7 @@ handle_pencil = |model, args| {
         bit = pow2(d)
         marks = at(model.pencils, i)
         toggled = if U64.bitwise_and(marks, bit) == 0 { marks + bit } else { marks - bit }
-        marked = { ..model, pencils: put_at(model.pencils, i, toggled) }
+        marked = { ..model, pencils: RocList.replace_at(model.pencils, i, toggled) }
         { ..marked, last_msg: "PENCIL ${cell_name(i)}: ${marks_text(toggled)}" }
     }
 }
@@ -362,7 +365,7 @@ handle_hint = |model| {
     } else {
         i = List.fold(seq(cell_count), 99, |found, j| if found == 99 and at(model.cells, j) != at(model.solution, j) { j } else { found })
         d = at(model.solution, i)
-        hinted = { ..model, cells: put_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1 }
+        hinted = { ..model, cells: RocList.replace_at(model.cells, i, d), moves: model.moves + 1, hints: model.hints + 1 }
         logged = log(hinted, "${U64.to_str(hinted.moves)}. hint ${cell_name(i)} = ${U64.to_str(d)}")
         finished(logged, "HINT ${cell_name(i)} = ${U64.to_str(d)}")
     }
@@ -421,7 +424,7 @@ broken = |cells, p, i| {
 ## Digit `d` can go in cell `i` given the filled cells so far.
 fits : List(U64), List(Pair), U64, U64 -> Bool
 fits = |cells, greater, i, d| {
-    trial = put_at(cells, i, d)
+    trial = RocList.replace_at(cells, i, d)
     !List.any(peers(i), |j| at(cells, j) == d) and !List.any(greater, |p| broken(trial, p, i))
 }
 
@@ -442,7 +445,7 @@ search = |givens, greater, cells, i, found| {
             if acc >= 2 or !fits(cells, greater, i, k + 1) {
                 acc
             } else {
-                search(givens, greater, put_at(cells, i, k + 1), i + 1, acc)
+                search(givens, greater, RocList.replace_at(cells, i, k + 1), i + 1, acc)
             }
         })
     }
@@ -529,16 +532,13 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore -------------------------------------------------
 
 ## Records show the grid, the marks and the conflicts, never the solution.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("futoshiki") },
     { key: "puzzle", value: num(model.puzzle + 1) },
     { key: "view", value: num(model.transform + 1) },
@@ -563,7 +563,7 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "summary", value: RocJson.String("${U64.to_str(cell_count - empty_count(model))} of 25 cells filled in ${U64.to_str(model.moves)} moves with ${U64.to_str(model.hints)} hints") },
         ]),
     },
-]))
+]), "{}")
 
 cells_text : List(U64) -> Str
 cells_text = |cells| Str.join_with(List.map(cells, |d| if d == 0 { "." } else { U64.to_str(d) }), "")
@@ -572,7 +572,7 @@ num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("FUTOSHIKI1") },
     { key: "seed", value: num(model.seed) },
     { key: "puzzle", value: num(model.puzzle) },
@@ -584,7 +584,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## A restore rebuilds the puzzle from the bank and refuses cells that are
 ## not digits 1 to 5 or "." or that change a given, and pencil marks
@@ -593,15 +593,15 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "FUTOSHIKI1" {
+        if RocJson.get_string_or(obj, "v", "") != "FUTOSHIKI1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            puzzle = json_u64_or(obj, "puzzle", 999)
-            transform = json_u64_or(obj, "transform", 999)
-            cell_bytes = Str.to_utf8(json_str_or(obj, "cells", ""))
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            puzzle = RocJson.get_u64_or(obj, "puzzle", 999)
+            transform = RocJson.get_u64_or(obj, "transform", 999)
+            cell_bytes = Str.to_utf8(RocJson.get_string_or(obj, "cells", ""))
             cells = List.map(cell_bytes, digit_value)
-            pencils = List.map(json_array(obj, "pencils"), json_num)
+            pencils = List.map(RocJson.get_array_or(obj, "pencils", []), json_num)
             header_ok = seed >= 1 and seed <= max_seed and puzzle < List.len(bank) and transform < 16
             if !header_ok {
                 init(0)
@@ -617,11 +617,11 @@ restore = |raw| match RocJson.decode(raw) {
                         ..base,
                         cells: cells,
                         pencils: pencils,
-                        moves: json_u64_or(obj, "moves", 0),
-                        hints: json_u64_or(obj, "hints", 0),
-                        journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
-                        steps: json_u64_or(obj, "steps", 0),
-                        last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY futoshiki")),
+                        moves: RocJson.get_u64_or(obj, "moves", 0),
+                        hints: RocJson.get_u64_or(obj, "hints", 0),
+                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                        steps: RocJson.get_u64_or(obj, "steps", 0),
+                        last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY futoshiki")),
                     }
                 }
             }
@@ -631,8 +631,6 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Small helpers -------------------------------------------------------------
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -642,86 +640,18 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
-    Err(_) => fallback
-}
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 99)
+    Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 
@@ -794,7 +724,7 @@ expect {
 expect {
     m0 = init(3)
     sol = at(m0.solution, 0)
-    m = { ..m0, givens: put_at(m0.givens, 0, sol), cells: put_at(m0.cells, 0, sol) }
+    m = { ..m0, givens: RocList.replace_at(m0.givens, 0, sol), cells: RocList.replace_at(m0.cells, 0, sol) }
     quiet = |r| { ..r, last_msg: "", steps: 0 }
     same = |r, msg| r.last_msg == "ERROR: ${msg}" and quiet(r) == quiet(m)
     same(run(m, ["set 1 1 2"]), "given_cell r1c1")
@@ -859,7 +789,7 @@ expect {
     and run(restore(snapshot(run(start, List.take_first(script, 4)))), List.drop_first(script, 4)) == finish
     and solved(finish)
     and restore(Str.join_with(Str.split_on(snap, "\"cells\":\"3"), "\"cells\":\"x")) == init(0)
-    and restore(snapshot({ ..start, pencils: put_at(start.pencils, 0, 1) })) == init(0)
+    and restore(snapshot({ ..start, pencils: RocList.replace_at(start.pencils, 0, 1) })) == init(0)
     and restore(snapshot({ ..start, puzzle: 99 })) == init(0)
     and restore("junk") == init(0)
 }

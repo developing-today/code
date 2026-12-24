@@ -81,6 +81,8 @@ fn a_different_history_never_satisfies_a_position() {
     assert!(satisfies((0, 8), 2, &only_newer));
     assert!(!satisfies((0, 7), 5, &only_newer));
     assert!(
-        !floors.iter().all(|(&stream, &floor)| satisfies(stream, floor, &only_newer))
+        !floors
+            .iter()
+            .all(|(&stream, &floor)| satisfies(stream, floor, &only_newer))
     );
 }

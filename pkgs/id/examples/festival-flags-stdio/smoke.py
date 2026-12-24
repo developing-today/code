@@ -69,3 +69,27 @@ assert saved[11][:2] == ["FESTIVAL summit", "Playing | Remaining 10"], saved
 won = replay_transcript(("load|" + saved[10][-1], "quit"))
 assert won[1][:-1] == saved[9][:-1], won
 print("ID_FESTIVAL_FLAGS_CHECKPOINT_OK")
+
+record_frames = replay_transcript(("records", "1213", "1122", "records", "restart", "1122",
+                                   "records", "orchard", "hint", "4356", "records", "restart",
+                                   "4356", "records", "load|FF1|summit|-", "5251", "records",
+                                   "restart", "5251", "records", "quit"))
+records = [f[-1] for f in record_frames if f[-1].startswith("RECORDS ")]
+assert records == ["RECORDS harbor=- orchard=- summit=- unassisted",
+                   "RECORDS harbor=2 orchard=- summit=- unassisted",
+                   "RECORDS harbor=1 orchard=- summit=- unassisted",
+                   "RECORDS harbor=1 orchard=- summit=- practice",
+                   "RECORDS harbor=1 orchard=1 summit=- unassisted",
+                   "RECORDS harbor=1 orchard=1 summit=- practice",
+                   "RECORDS harbor=1 orchard=1 summit=1 unassisted"], records
+print("ID_FESTIVAL_FLAGS_RECORDS_OK")
+
+names = replay_transcript(("palette", "red  gold red green", "red orange red green",
+                           "checkpoint", "red red gold gold", "records", "quit"))
+assert names[1][:-1] == names[0][:-1] and names[1][-1].startswith("PALETTE 1 red"), names
+assert names[2][1:3] == live[1][1:3], (names, live)
+assert names[3][:-1] == names[2][:-1] and "four names" in names[3][-1], names
+assert names[4][-1] == "FF1|harbor|1213", names
+assert names[5][1] == "Won | Remaining 8", names
+assert names[6][-1] == "RECORDS harbor=2 orchard=- summit=- unassisted", names
+print("ID_FESTIVAL_FLAGS_PALETTE_OK")

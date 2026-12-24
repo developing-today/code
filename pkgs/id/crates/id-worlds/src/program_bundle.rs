@@ -4,7 +4,7 @@
 //!
 //! A bundle holds the payload (the program), a manifest stating the D1
 //! identity (author key, name, version, content hash), the F12.7 ABI
-//! descriptor, fork lineage, and two Ed25519 signatures by the author:
+//! descriptor, fork lineage, and Ed25519 signatures by the author (two required, one optional):
 //!
 //! - the **bundle signature** over the exact manifest bytes and the payload,
 //!   so neither can change without breaking provenance (D2, D3: lineage is
@@ -37,7 +37,7 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use sha2::{Digest, Sha256};
 
 use crate::world_session::{
@@ -61,8 +61,8 @@ const RELEASE_PROOF_SIGNING_DOMAIN: &[u8] = b"developing-today/id-program-releas
 /// Largest manifest segment accepted, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
-/// Largest seal segment accepted, in bytes. Two hex signatures and their
-/// field names fit in far less.
+/// Largest seal segment accepted, in bytes. Two required hex signatures,
+/// an optional release proof signature, and their field names fit in far less.
 const MAX_SEAL_BYTES: usize = 1024;
 
 /// Most ancestors a lineage may name. A fork of a fork carries the whole
@@ -107,6 +107,132 @@ pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
 /// #22064): `plaza_snapshot` bytes are UTF-8 text, per
 /// `examples/roc-world/ABI.md`.
 pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
+
+/// Pre-v2 tagged JSON viewer identity reserved for future viewer-scoped
+/// Plaza projection entrypoints (`examples/roc-world/ABI.md`). Plaza ABI v1
+/// has no viewer-scoped projection exports; defining this wire value does
+/// not enable or negotiate ABI v2.
+///
+/// This is a projection selector, not an authentication witness: callers must
+/// derive it from the authenticated world session before calling a guest.
+/// The explicit tagged JSON shape keeps the wire contract independent of Roc's
+/// internal tag representation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Viewer {
+    /// A participant seat identified by its world participant id.
+    Seat { pid: u64 },
+    /// A participant acting under an app-defined role.
+    Role { pid: u64, role: String },
+    /// A live spectator projection.
+    Spectator,
+    /// A public archive projection, which may have different disclosure rules
+    /// from a live spectator.
+    PublicArchive,
+}
+
+// Custom Deserialize avoids serde's silent ignoring of unknown fields on unit
+// variants of internally tagged enums (serde-rs/serde#1703).
+impl<'de> Deserialize<'de> for Viewer {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            Kind,
+            Pid,
+            Role,
+        }
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Kind {
+            Seat,
+            Role,
+            Spectator,
+            PublicArchive,
+        }
+
+        struct ViewerVisitor;
+
+        impl<'de> de::Visitor<'de> for ViewerVisitor {
+            type Value = Viewer;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a tagged Viewer object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut kind: Option<Kind> = None;
+                let mut pid: Option<u64> = None;
+                let mut role: Option<String> = None;
+
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::Kind => {
+                            if kind.is_some() {
+                                return Err(de::Error::duplicate_field("kind"));
+                            }
+                            kind = Some(map.next_value::<Kind>()?);
+                        }
+                        Field::Pid => {
+                            if pid.is_some() {
+                                return Err(de::Error::duplicate_field("pid"));
+                            }
+                            pid = Some(map.next_value::<u64>()?);
+                        }
+                        Field::Role => {
+                            if role.is_some() {
+                                return Err(de::Error::duplicate_field("role"));
+                            }
+                            role = Some(map.next_value::<String>()?);
+                        }
+                    }
+                }
+
+                match kind.ok_or_else(|| de::Error::missing_field("kind"))? {
+                    Kind::Seat => {
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind", "pid"]));
+                        }
+                        Ok(Viewer::Seat {
+                            pid: pid.ok_or_else(|| de::Error::missing_field("pid"))?,
+                        })
+                    }
+                    Kind::Role => Ok(Viewer::Role {
+                        pid: pid.ok_or_else(|| de::Error::missing_field("pid"))?,
+                        role: role.ok_or_else(|| de::Error::missing_field("role"))?,
+                    }),
+                    Kind::Spectator => {
+                        if pid.is_some() {
+                            return Err(de::Error::unknown_field("pid", &["kind"]));
+                        }
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind"]));
+                        }
+                        Ok(Viewer::Spectator)
+                    }
+                    Kind::PublicArchive => {
+                        if pid.is_some() {
+                            return Err(de::Error::unknown_field("pid", &["kind"]));
+                        }
+                        if role.is_some() {
+                            return Err(de::Error::unknown_field("role", &["kind"]));
+                        }
+                        Ok(Viewer::PublicArchive)
+                    }
+                }
+            }
+        }
+
+        deserializer.deserialize_map(ViewerVisitor)
+    }
+}
 
 /// Guest ABI value returned by `plaza_state_codec_version` for
 /// [`PLAZA_STATE_CODEC`].
@@ -504,6 +630,9 @@ pub enum BundleInstallError {
     /// The bundle itself failed verification; the error names the check.
     #[error(transparent)]
     Bundle(BundleError),
+    /// The bundle matches an active tombstone and cannot be installed.
+    #[error(transparent)]
+    Tombstoned(crate::program_gallery_admission::TombstoneError),
     /// The bundle verified, but the world refused the install exactly as it
     /// would refuse the same signed upload.
     #[error("the verified bundle was not installed: {0:?}")]
@@ -1273,6 +1402,59 @@ mod tests {
 
     fn original() -> ProgramBundle {
         export(PAYLOAD.to_vec(), spec("chess", 3), &alice()).unwrap()
+    }
+
+    #[test]
+    fn projection_viewer_wire_shape_is_tagged_and_round_trips() {
+        // Oracle: the negotiated contract's four literal JSON fixtures. The
+        // fixture strings, not serde's own output, define the public wire form.
+        let fixtures = [
+            (
+                r#"{"kind":"seat","pid":18446744073709551615}"#,
+                Viewer::Seat { pid: u64::MAX },
+            ),
+            (
+                r#"{"kind":"role","pid":7,"role":"観客"}"#,
+                Viewer::Role {
+                    pid: 7,
+                    role: "観客".to_owned(),
+                },
+            ),
+            (r#"{"kind":"spectator"}"#, Viewer::Spectator),
+            (r#"{"kind":"public_archive"}"#, Viewer::PublicArchive),
+        ];
+
+        for (wire, viewer) in fixtures {
+            assert_eq!(serde_json::from_str::<Viewer>(wire).unwrap(), viewer);
+            assert_eq!(serde_json::to_string(&viewer).unwrap(), wire);
+        }
+    }
+
+    #[test]
+    fn projection_viewer_wire_rejects_unknown_or_ambiguous_fields() {
+        for wire in [
+            r#"{"kind":"seat","pid":1,"role":"dealer"}"#,
+            r#"{"kind":"spectator","pid":1}"#,
+            r#"{"kind":"administrator"}"#,
+            r#"{"kind":"public_archive","pid":1}"#,
+            r#"{"kind":"public_archive","role":"dealer"}"#,
+            r#"{"kind":"spectator","role":"dealer"}"#,
+            r#"{"kind":"spectator","extra":true}"#,
+            r#"{"pid":1,"kind":"spectator"}"#,
+            r#"{"kind":"spectator","kind":"spectator"}"#,
+            r#"{"kind":"seat","pid":1,"pid":2}"#,
+            r#"{"kind":"role","pid":7,"role":"a","role":"b"}"#,
+            r#"{"kind":"seat","pid":"1"}"#,
+            r#"{"kind":"role","pid":7,"role":42}"#,
+            r#"{"kind":"seat"}"#,
+            r#"{"kind":"role","pid":7}"#,
+            r#"{"pid":1}"#,
+            r#"{}"#,
+            r#"[]"#,
+            r#""spectator""#,
+        ] {
+            assert!(serde_json::from_str::<Viewer>(wire).is_err(), "{wire}");
+        }
     }
 
     #[test]

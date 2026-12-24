@@ -84,6 +84,8 @@ export const REFERENCE_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
   PRIMARY KEY (content_id, locator),
   CHECK (state IN ('fresh','deleted'))
 )`,
+  `CREATE INDEX IF NOT EXISTS reference_index_location_by_state
+  ON reference_index_location (state, content_id)`,
   `CREATE TABLE IF NOT EXISTS reference_index_reconciliation (
   run_id          INTEGER PRIMARY KEY AUTOINCREMENT,
   reconciled_at   TEXT NOT NULL,
@@ -170,6 +172,14 @@ export interface DriftReport {
   repaired: boolean;
 }
 
+export interface DriftSummary {
+  runs: number;
+  maxDriftRatio: number;
+  avgDriftRatio: number;
+  totalRepairedRuns: number;
+  latestDriftRatio: number | null;
+}
+
 export interface DriftHistoryRow {
   runId: number;
   reconciledAt: string;
@@ -181,6 +191,31 @@ export interface DriftHistoryRow {
   mismatched: number;
   driftRatio: number;
   repaired: boolean;
+}
+
+export const DEFAULT_UNREFERENCED_PAGE_LIMIT = 500;
+const SQL_IN_CHUNK_SIZE = 100;
+
+export interface UnreferencedPageOptions {
+  /** Exclusive lower bound content ID. Omit for the first page. */
+  afterContentId?: string;
+  /** Maximum candidates to return (default `DEFAULT_UNREFERENCED_PAGE_LIMIT`). */
+  limit?: number;
+}
+
+export interface UnreferencedPage {
+  contentIds: string[];
+  hasMore: boolean;
+  nextAfterContentId: string | null;
+}
+
+export interface ReferenceIndexStats {
+  totalEntries: number;
+  liveEntries: number;
+  freshLocations: number;
+  deletedLocations: number;
+  trackedDbs: number;
+  latestDriftRatio: number | null;
 }
 
 const LOCATOR_TAGS = ["r2", "laptop", "drive"] as const;
@@ -247,8 +282,31 @@ export class ReferenceIndex {
     );
   }
 
+  /** Prefetch existing `source_seq` values for a batch of reference IDs so
+   *  `applyEvent` avoids issuing a separate `SELECT` per outbox event. */
+  private prefetchSourceSeqs(dbId: string, referenceIds: readonly string[]): Map<string, number> {
+    const map = new Map<string, number>();
+    const unique = [...new Set(referenceIds)];
+    for (let i = 0; i < unique.length; i += SQL_IN_CHUNK_SIZE) {
+      const chunk = unique.slice(i, i + SQL_IN_CHUNK_SIZE);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = this.sql
+        .exec(
+          `SELECT reference_id, source_seq FROM reference_index_entry
+           WHERE db_id = ? AND reference_id IN (${placeholders})`,
+          dbId,
+          ...chunk,
+        )
+        .toArray();
+      for (const row of rows) {
+        map.set(String(row.reference_id), Number(row.source_seq));
+      }
+    }
+    return map;
+  }
+
   /** Fold one outbox event. Returns true when the index changed. */
-  private applyEvent(dbId: string, ev: ReferenceEvent, now: string): boolean {
+  private applyEvent(dbId: string, ev: ReferenceEvent, now: string, seqCache?: Map<string, number>): boolean {
     if (ev.jurisdiction !== this.partition.jurisdiction || ev.sensitivity_tier !== this.partition.tier) {
       // A store is bound to its partition, so this means a corrupt or
       // misrouted outbox. Refuse rather than index it somewhere else.
@@ -258,10 +316,19 @@ export class ReferenceIndex {
         `event ${ev.event_id} from ${dbId} is not in this index's partition`,
       );
     }
-    const existing = this.sql
-      .exec("SELECT source_seq FROM reference_index_entry WHERE db_id = ? AND reference_id = ?", dbId, ev.reference_id)
-      .toArray()[0];
-    if (existing && Number(existing.source_seq) >= ev.seq) return false;
+    const existingSeq = seqCache
+      ? seqCache.get(ev.reference_id)
+      : (() => {
+          const row = this.sql
+            .exec(
+              "SELECT source_seq FROM reference_index_entry WHERE db_id = ? AND reference_id = ?",
+              dbId,
+              ev.reference_id,
+            )
+            .toArray()[0];
+          return row ? Number(row.source_seq) : undefined;
+        })();
+    if (existingSeq !== undefined && existingSeq >= ev.seq) return false;
     const live = ev.event_type === "reference.created" ? 1 : 0;
     this.sql.exec(
       `INSERT INTO reference_index_entry (db_id, reference_id, content_id, class, live, source_seq, updated_at)
@@ -277,6 +344,7 @@ export class ReferenceIndex {
       ev.seq,
       now,
     );
+    seqCache?.set(ev.reference_id, ev.seq);
     return true;
   }
 
@@ -296,11 +364,22 @@ export class ReferenceIndex {
     let replayed = 0;
     for (;;) {
       const events = store.outboxAfter(cursor, batch);
+      const seqCache =
+        events.length > 0
+          ? this.prefetchSourceSeqs(
+              store.dbId,
+              events.map((e) => e.reference_id),
+            )
+          : undefined;
+      let batchCursor = cursor;
       for (const ev of events) {
         read++;
-        if (this.applyEvent(store.dbId, ev, now)) applied++;
+        if (this.applyEvent(store.dbId, ev, now, seqCache)) applied++;
         else replayed++;
-        cursor = ev.seq;
+        batchCursor = ev.seq;
+      }
+      if (batchCursor !== cursor) {
+        cursor = batchCursor;
         this.setCursor(store.dbId, cursor, now);
       }
       if (events.length < batch) break;
@@ -384,8 +463,77 @@ export class ReferenceIndex {
         provenance: String(r.provenance),
         updatedAt: String(r.updated_at),
       }));
-    const referencingDbs = [...new Set(references.map((r) => r.dbId))].sort();
+    // `references` is already ordered by (db_id, reference_id), so unique
+    // dbIds can be extracted in a single linear pass without re-sorting.
+    const referencingDbs: string[] = [];
+    for (const r of references) {
+      if (referencingDbs.length === 0 || referencingDbs[referencingDbs.length - 1] !== r.dbId) {
+        referencingDbs.push(r.dbId);
+      }
+    }
     return { contentId: id, partition: this.partition, referencingDbs, references, locations };
+  }
+
+  /** Batched lookup across multiple content IDs using chunked `IN (...)`
+   *  queries to avoid 2N sequential round-trips during sweep planning. */
+  lookupBatch(contentIds: readonly string[]): Map<string, IndexLookup> {
+    const parsed = [...new Set(contentIds.map((id) => parseContentId(id)))];
+    const out = new Map<string, IndexLookup>();
+    if (parsed.length === 0) return out;
+
+    const refsByContent = new Map<string, IndexedReference[]>();
+    const locsByContent = new Map<string, IndexedLocation[]>();
+    for (const id of parsed) {
+      refsByContent.set(id, []);
+      locsByContent.set(id, []);
+    }
+
+    for (let i = 0; i < parsed.length; i += SQL_IN_CHUNK_SIZE) {
+      const chunk = parsed.slice(i, i + SQL_IN_CHUNK_SIZE);
+      const placeholders = chunk.map(() => "?").join(", ");
+      for (const r of this.sql
+        .exec(
+          `SELECT content_id, db_id, reference_id, class FROM reference_index_entry
+           WHERE content_id IN (${placeholders}) AND live = 1
+           ORDER BY content_id, db_id, reference_id`,
+          ...chunk,
+        )
+        .toArray()) {
+        refsByContent.get(String(r.content_id))?.push({
+          dbId: String(r.db_id),
+          referenceId: String(r.reference_id),
+          class: String(r.class) as ReferenceClass,
+        });
+      }
+      for (const r of this.sql
+        .exec(
+          `SELECT content_id, locator, state, provenance, updated_at FROM reference_index_location
+           WHERE content_id IN (${placeholders})
+           ORDER BY content_id, locator`,
+          ...chunk,
+        )
+        .toArray()) {
+        locsByContent.get(String(r.content_id))?.push({
+          locator: String(r.locator),
+          state: String(r.state) as LocationState,
+          provenance: String(r.provenance),
+          updatedAt: String(r.updated_at),
+        });
+      }
+    }
+
+    for (const id of parsed) {
+      const references = refsByContent.get(id) ?? [];
+      const locations = locsByContent.get(id) ?? [];
+      const referencingDbs: string[] = [];
+      for (const r of references) {
+        if (referencingDbs.length === 0 || referencingDbs[referencingDbs.length - 1] !== r.dbId) {
+          referencingDbs.push(r.dbId);
+        }
+      }
+      out.set(id, { contentId: id, partition: this.partition, referencingDbs, references, locations });
+    }
+    return out;
   }
 
   /** Sweep candidates as the index sees them: content with a fresh
@@ -404,6 +552,76 @@ export class ReferenceIndex {
       )
       .toArray()
       .map((r) => String(r.content_id));
+  }
+
+  /** Keyset-paginated sweep candidate discovery for bounded GC batches. */
+  unreferencedContentPage(opts: UnreferencedPageOptions = {}): UnreferencedPage {
+    const limit = opts.limit ?? DEFAULT_UNREFERENCED_PAGE_LIMIT;
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw new FailClosed(400, "invalid_batch", "page limit must be a positive integer");
+    }
+    const afterId = opts.afterContentId !== undefined ? parseContentId(opts.afterContentId) : null;
+    const rows =
+      afterId === null
+        ? this.sql
+            .exec(
+              `SELECT content_id FROM (
+                 SELECT content_id FROM reference_index_entry
+                 UNION SELECT content_id FROM reference_index_location WHERE state = 'fresh'
+               )
+               WHERE content_id NOT IN (SELECT content_id FROM reference_index_entry WHERE live = 1)
+               ORDER BY content_id
+               LIMIT ?`,
+              limit + 1,
+            )
+            .toArray()
+        : this.sql
+            .exec(
+              `SELECT content_id FROM (
+                 SELECT content_id FROM reference_index_entry
+                 UNION SELECT content_id FROM reference_index_location WHERE state = 'fresh'
+               )
+               WHERE content_id > ?
+                 AND content_id NOT IN (SELECT content_id FROM reference_index_entry WHERE live = 1)
+               ORDER BY content_id
+               LIMIT ?`,
+              afterId,
+              limit + 1,
+            )
+            .toArray();
+    const hasMore = rows.length > limit;
+    const contentIds = (hasMore ? rows.slice(0, limit) : rows).map((r) => String(r.content_id));
+    const nextAfterContentId = hasMore && contentIds.length > 0 ? contentIds[contentIds.length - 1] : null;
+    return { contentIds, hasMore, nextAfterContentId };
+  }
+
+  /** Partition-level index telemetry for observability and GC sizing. */
+  stats(): ReferenceIndexStats {
+    const entryRow = this.sql
+      .exec(
+        "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN live = 1 THEN 1 ELSE 0 END), 0) AS live FROM reference_index_entry",
+      )
+      .toArray()[0];
+    const locRow = this.sql
+      .exec(
+        `SELECT
+           COALESCE(SUM(CASE WHEN state = 'fresh' THEN 1 ELSE 0 END), 0) AS fresh,
+           COALESCE(SUM(CASE WHEN state = 'deleted' THEN 1 ELSE 0 END), 0) AS deleted
+         FROM reference_index_location`,
+      )
+      .toArray()[0];
+    const dbRow = this.sql.exec("SELECT COUNT(*) AS n FROM reference_index_cursor").toArray()[0];
+    const driftRow = this.sql
+      .exec("SELECT drift_ratio FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT 1")
+      .toArray()[0];
+    return {
+      totalEntries: Number(entryRow?.total ?? 0),
+      liveEntries: Number(entryRow?.live ?? 0),
+      freshLocations: Number(locRow?.fresh ?? 0),
+      deletedLocations: Number(locRow?.deleted ?? 0),
+      trackedDbs: Number(dbRow?.n ?? 0),
+      latestDriftRatio: driftRow ? Number(driftRow.drift_ratio) : null,
+    };
   }
 
   /** The reconciliation job: compare the index with the authoritative
@@ -457,7 +675,9 @@ export class ReferenceIndex {
     stale.sort(byKey);
     mismatched.sort(byKey);
 
-    const union = new Set([...auth.keys(), ...indexed.keys()]).size;
+    // Every stale entry is in `indexed` and absent from `auth`, so the
+    // union cardinality is auth.size + stale.length in O(1) without allocating.
+    const union = auth.size + stale.length;
     const drifted = missing.length + stale.length + mismatched.length;
     const driftRatio = union === 0 ? 0 : drifted / union;
     const affected = new Set<string>();
@@ -468,6 +688,16 @@ export class ReferenceIndex {
 
     const repair = opts.repair === true;
     if (repair) {
+      // Cache each source's cursor once per dbId instead of issuing a SELECT
+      // per drifted entry during repair.
+      const cursorByDb = new Map<string, number>();
+      const cursorFor = (dbId: string): number => {
+        const cached = cursorByDb.get(dbId);
+        if (cached !== undefined) return cached;
+        const seq = this.cursor(dbId);
+        cursorByDb.set(dbId, seq);
+        return seq;
+      };
       // Repaired entries take the source's current cursor as their
       // sequence, so any outbox event not yet consumed (sequence above
       // the cursor) still applies on top of the repair.
@@ -482,14 +712,14 @@ export class ReferenceIndex {
           e.referenceId,
           e.contentId,
           e.class,
-          this.cursor(e.dbId),
+          cursorFor(e.dbId),
           now,
         );
       }
       for (const e of stale) {
         this.sql.exec(
           "UPDATE reference_index_entry SET live = 0, source_seq = ?, updated_at = ? WHERE db_id = ? AND reference_id = ?",
-          this.cursor(e.dbId),
+          cursorFor(e.dbId),
           now,
           e.dbId,
           e.referenceId,
@@ -528,23 +758,92 @@ export class ReferenceIndex {
     };
   }
 
+  private static rowToDriftHistory(r: Record<string, unknown>): DriftHistoryRow {
+    return {
+      runId: Number(r.run_id),
+      reconciledAt: String(r.reconciled_at),
+      dbsScanned: Number(r.dbs_scanned),
+      authoritative: Number(r.authoritative),
+      indexed: Number(r.indexed),
+      missing: Number(r.missing),
+      stale: Number(r.stale),
+      mismatched: Number(r.mismatched),
+      driftRatio: Number(r.drift_ratio),
+      repaired: Number(r.repaired) === 1,
+    };
+  }
+
   /** Recorded reconciliation runs, oldest first: the drift
-   *  measurement the design asks for before grace defaults tighten. */
-  driftHistory(): DriftHistoryRow[] {
+   *  measurement the design asks for before grace defaults tighten.
+   *  Pass `limit` to bound the query to the most recent N runs while
+   *  preserving chronological oldest-first order. */
+  driftHistory(opts: { limit?: number } = {}): DriftHistoryRow[] {
+    if (opts.limit !== undefined) {
+      if (!Number.isSafeInteger(opts.limit) || opts.limit < 1) {
+        throw new FailClosed(400, "invalid_drift_limit", "drift history limit must be a positive safe integer");
+      }
+      return this.sql
+        .exec(
+          `SELECT * FROM (
+             SELECT * FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT ?
+           ) ORDER BY run_id ASC`,
+          opts.limit,
+        )
+        .toArray()
+        .map((r) => ReferenceIndex.rowToDriftHistory(r));
+    }
     return this.sql
       .exec("SELECT * FROM reference_index_reconciliation ORDER BY run_id")
       .toArray()
-      .map((r) => ({
-        runId: Number(r.run_id),
-        reconciledAt: String(r.reconciled_at),
-        dbsScanned: Number(r.dbs_scanned),
-        authoritative: Number(r.authoritative),
-        indexed: Number(r.indexed),
-        missing: Number(r.missing),
-        stale: Number(r.stale),
-        mismatched: Number(r.mismatched),
-        driftRatio: Number(r.drift_ratio),
-        repaired: Number(r.repaired) === 1,
-      }));
+      .map((r) => ReferenceIndex.rowToDriftHistory(r));
+  }
+
+  /** O(1) lookup of the most recent reconciliation run for SLO/health probes. */
+  latestDrift(): DriftHistoryRow | null {
+    const row = this.sql.exec("SELECT * FROM reference_index_reconciliation ORDER BY run_id DESC LIMIT 1").toArray()[0];
+    return row ? ReferenceIndex.rowToDriftHistory(row) : null;
+  }
+
+  /** Single-pass aggregate drift summary across all runs or the latest `window` runs. */
+  driftSummary(opts: { window?: number } = {}): DriftSummary {
+    if (opts.window !== undefined && (!Number.isSafeInteger(opts.window) || opts.window < 1)) {
+      throw new FailClosed(400, "invalid_drift_window", "drift summary window must be a positive safe integer");
+    }
+    const agg =
+      opts.window !== undefined
+        ? this.sql
+            .exec(
+              `SELECT
+                 COUNT(*) AS runs,
+                 COALESCE(MAX(drift_ratio), 0) AS max_drift,
+                 COALESCE(AVG(drift_ratio), 0) AS avg_drift,
+                 COALESCE(SUM(repaired), 0) AS repaired_runs
+               FROM (
+                 SELECT drift_ratio, repaired
+                 FROM reference_index_reconciliation
+                 ORDER BY run_id DESC
+                 LIMIT ?
+               )`,
+              opts.window,
+            )
+            .toArray()[0]
+        : this.sql
+            .exec(
+              `SELECT
+                 COUNT(*) AS runs,
+                 COALESCE(MAX(drift_ratio), 0) AS max_drift,
+                 COALESCE(AVG(drift_ratio), 0) AS avg_drift,
+                 COALESCE(SUM(repaired), 0) AS repaired_runs
+               FROM reference_index_reconciliation`,
+            )
+            .toArray()[0];
+    const latest = this.latestDrift();
+    return {
+      runs: Number(agg?.runs ?? 0),
+      maxDriftRatio: Number(agg?.max_drift ?? 0),
+      avgDriftRatio: Number(agg?.avg_drift ?? 0),
+      totalRepairedRuns: Number(agg?.repaired_runs ?? 0),
+      latestDriftRatio: latest ? latest.driftRatio : null,
+    };
   }
 }

@@ -59,6 +59,7 @@ use ed25519_dalek::SigningKey;
 use super::space_binding::SpaceAddress;
 use super::term::{ObjectRef, Term};
 use crate::canonical_cbor::{Value, decode_canonical, encode_canonical};
+use crate::cap_area::Area;
 use crate::hash_profile::ProfileDispatch;
 use crate::id_shape::HashProfile;
 use crate::signed_envelope::{Body, Envelope, EnvelopeError, EnvelopeId, PayloadId, SUITE_ED25519};
@@ -293,6 +294,45 @@ pub struct Grant {
     pub nonce: Vec<u8>,
     /// The grant that gave the grantor authority; `None` for a root.
     pub predecessor: Option<EnvelopeId>,
+}
+
+/// Whether an IdCapChain v2 capability names a communal or owned namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NamespaceKind {
+    /// A shared namespace whose authority is communal.
+    Communal,
+    /// A namespace controlled by its owner.
+    Owned,
+}
+
+impl NamespaceKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Communal => "communal",
+            Self::Owned => "owned",
+        }
+    }
+
+    fn from_value(value: &Value) -> Result<Self, DelegationError> {
+        match value {
+            Value::Text(kind) if kind == "communal" => Ok(Self::Communal),
+            Value::Text(kind) if kind == "owned" => Ok(Self::Owned),
+            _ => Err(DelegationError::Malformed("unknown namespace kind")),
+        }
+    }
+}
+
+/// Version two of a signed grant, adding a Meadowcap namespace kind and
+/// the canonical 3D Willow area while preserving the existing delegation
+/// fields and envelope signing domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantV2 {
+    /// The common signed delegation fields.
+    pub grant: Grant,
+    /// Communal or owned namespace semantics.
+    pub namespace_kind: NamespaceKind,
+    /// Namespace, typed path and time area carried by `id-willow/v1`.
+    pub area: Area,
 }
 
 /// A per-permission upper bound on offline use of one signed grant.
@@ -590,6 +630,148 @@ impl Grant {
         }
         if self.expires.saturating_add(skew) < utc {
             return Err(DelegationError::Expired);
+        }
+        Ok(())
+    }
+}
+
+impl GrantV2 {
+    fn to_value(&self) -> Result<Value, DelegationError> {
+        if self.area.time.intersect(&self.area.time).is_none() {
+            return Err(DelegationError::Malformed("empty area time range"));
+        }
+        let Value::Array(mut fields) = self.grant.to_value()? else {
+            return Err(DelegationError::Malformed("grant encoding"));
+        };
+        // Retain the v1 grant field order after replacing its version, then
+        // append the new IdCapChain v2 fields.
+        let mut fields = fields.drain(1..).collect::<Vec<_>>();
+        let area = decode_canonical(
+            &self
+                .area
+                .to_canonical_bytes()
+                .map_err(|_error| DelegationError::Malformed("area encoding"))?,
+        )
+        .map_err(|_error| DelegationError::Malformed("area encoding"))?;
+        let mut value = Vec::with_capacity(12);
+        value.push(Value::UInt(2));
+        value.append(&mut fields);
+        value.push(Value::Text(self.namespace_kind.as_str().to_owned()));
+        value.push(area);
+        Ok(Value::Array(value))
+    }
+
+    /// The canonical v2 grant payload.
+    ///
+    /// # Errors
+    ///
+    /// [`DelegationError::Malformed`] when a field cannot be encoded.
+    pub fn payload_bytes(&self) -> Result<Vec<u8>, DelegationError> {
+        encode_canonical(&self.to_value()?)
+            .map_err(|_error| DelegationError::Malformed("v2 grant encoding"))
+    }
+
+    /// Decodes the canonical v2 grant payload.
+    ///
+    /// # Errors
+    ///
+    /// [`DelegationError::Malformed`] for another version, malformed area,
+    /// field shape, or non-canonical payload.
+    pub fn from_payload(payload: &[u8]) -> Result<Self, DelegationError> {
+        let items = payload_items(payload, 12)?;
+        if uint(&items[0], "grant version")? != 2 {
+            return Err(DelegationError::Malformed("unsupported grant version"));
+        }
+        let mut legacy_fields = Vec::with_capacity(10);
+        legacy_fields.push(Value::UInt(1));
+        legacy_fields.extend(items[1..10].iter().cloned());
+        let legacy_payload = encode_canonical(&Value::Array(legacy_fields))
+            .map_err(|_error| DelegationError::Malformed("grant encoding"))?;
+        let grant = Grant::from_payload(&legacy_payload)?;
+        let namespace_kind = NamespaceKind::from_value(&items[10])?;
+        let area_bytes = encode_canonical(&items[11])
+            .map_err(|_error| DelegationError::Malformed("area encoding"))?;
+        let area = Area::from_canonical_bytes(&area_bytes)
+            .map_err(|_error| DelegationError::Malformed("area encoding"))?;
+        let grant = Self {
+            grant,
+            namespace_kind,
+            area,
+        };
+        require_canonical(payload, &grant.to_value()?)?;
+        Ok(grant)
+    }
+
+    /// Signs the v2 payload with the grantor's key.
+    ///
+    /// # Errors
+    ///
+    /// [`DelegationError::WrongSigner`] when `key` is not the grantor's.
+    pub fn sign(&self, signer_id: &str, key: &SigningKey) -> Result<Envelope, DelegationError> {
+        if key.verifying_key().to_bytes() != self.grant.grantor_key {
+            return Err(DelegationError::WrongSigner);
+        }
+        sign_record(GRANT_DOMAIN, self.payload_bytes()?, signer_id, key)
+    }
+
+    /// Verifies and opens a signed v2 grant envelope.
+    ///
+    /// # Errors
+    ///
+    /// [`DelegationError::WrongDomain`], [`DelegationError::Envelope`],
+    /// [`DelegationError::WrongSigner`], or [`DelegationError::Malformed`]
+    /// when the signed record or its v2 payload is invalid.
+    pub fn open(envelope: &Envelope, dispatch: &ProfileDispatch) -> Result<Self, DelegationError> {
+        check_record(envelope, GRANT_DOMAIN, dispatch)?;
+        let grant = Self::from_payload(&envelope.payload)?;
+        if envelope.body.key != grant.grant.grantor_key {
+            return Err(DelegationError::WrongSigner);
+        }
+        Ok(grant)
+    }
+
+    /// Checks that this grant is a valid attenuation of `parent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same chain errors as the v1 authorization path when the
+    /// parent link, namespace, permission set, scope, time window, or 3D
+    /// area widens authority.
+    pub fn validate_child(
+        &self,
+        parent: &Self,
+        parent_id: EnvelopeId,
+    ) -> Result<(), DelegationError> {
+        if self.grant.expires < self.grant.not_before
+            || parent.grant.expires < parent.grant.not_before
+        {
+            return Err(DelegationError::Malformed("grant expires before it starts"));
+        }
+        if self.area.time.intersect(&self.area.time).is_none()
+            || parent.area.time.intersect(&parent.area.time).is_none()
+        {
+            return Err(DelegationError::Malformed("empty area time range"));
+        }
+        if self.grant.predecessor != Some(parent_id)
+            || parent.grant.grantee_key != self.grant.grantor_key
+        {
+            return Err(DelegationError::BrokenChain);
+        }
+        if self.grant.space != parent.grant.space || self.namespace_kind != parent.namespace_kind {
+            return Err(DelegationError::WrongSpace);
+        }
+        if !parent.grant.permissions.has(Permission::Delegate) {
+            return Err(DelegationError::NotDelegable);
+        }
+        if !parent.grant.permissions.covers(self.grant.permissions) {
+            return Err(DelegationError::PermissionExceeded);
+        }
+        if !parent.grant.scope.contains(&self.grant.scope)
+            || !parent.area.contains(&self.area)
+            || self.grant.not_before < parent.grant.not_before
+            || self.grant.expires > parent.grant.expires
+        {
+            return Err(DelegationError::ScopeExceeded);
         }
         Ok(())
     }

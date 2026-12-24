@@ -1,15 +1,101 @@
 import lib.RocCap
+import lib.RocJson
 
-# A folded paper swallow crosses three passes at dusk.
+# Paper Comet: a tactical trajectory and drift arcade game.
+# Cross dusk mountain passes (3 classic stages on seed 0, 4 seeded stages on
+# seed >= 1) by balancing wing folds, fuel regeneration from drifting,
+# powered boosts that pierce headwinds/downdrafts, and thermal updrafts.
+
+cols : U64
+cols = 13
+
+rows : U64
+rows = 9
+
+start_y : U64
+start_y = 3
+
+max_fuel : U64
+max_fuel = 100
+
+start_fuel : U64
+start_fuel = 60
+
+glide_regen : U64
+glide_regen = 12
+
+dive_regen : U64
+dive_regen = 22
+
+tailwind_bonus : U64
+tailwind_bonus = 15
+
+boost_cost : U64
+boost_cost = 25
+
+flare_cost : U64
+flare_cost = 35
+
+headwind_drag : U64
+headwind_drag = 10
+
+snap_ver : Str
+snap_ver = "PC2"
+
+max_tape_len : U64
+max_tape_len = 56
+
+max_snap_len : U64
+max_snap_len = 220
+
+Coord : {
+    p : U64,
+    x : U64,
+    y : U64,
+    k : Str,
+}
+
+StepOutcome : {
+    y : U64,
+    fuel : U64,
+    fuel_spent : U64,
+    folds : U64,
+    entry_glyph : Str,
+    landing_glyph : Str,
+    pierced : Bool,
+    tailwind : Bool,
+    turbulence : Bool,
+    thermal : Bool,
+    perch : Bool,
+    star : Bool,
+    goal : Bool,
+    crashed : Bool,
+}
+
 Model : {
+    seed : U64,
     pass_no : U64,
     x : U64,
     y : U64,
     folds : U64,
+    fuel : U64,
+    fuel_spent : U64,
     stars : U64,
     perches : U64,
+    moves : U64,
+    boosts : U64,
+    drifts : U64,
+    pierced : U64,
+    tailwinds : U64,
+    turbulence : U64,
     crashed : Bool,
+    best_score : U64,
+    best_medal : Str,
+    attempt : U64,
     tape : Str,
+    last_tape : Str,
+    trace : List(Coord),
+    last_trace : List(Coord),
 }
 
 Game := {}.{
@@ -28,110 +114,595 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-init : U64 -> Model
-init = |_seed| {
-    pass_no: 1, x: 0, y: 3, folds: 2, stars: 0,
-    perches: 0, crashed: Bool.False, tape: "",
+# --- Pure math and deterministic course helpers ---
+
+sub_sat : U64, U64 -> U64
+sub_sat = |a, b| if a >= b { a - b } else { 0 }
+
+min_u64 : U64, U64 -> U64
+min_u64 = |a, b| if a < b { a } else { b }
+
+max_u64 : U64, U64 -> U64
+max_u64 = |a, b| if a > b { a } else { b }
+
+clamp_u64 : U64, U64, U64 -> U64
+clamp_u64 = |v, lo, hi| min_u64(max_u64(v, lo), hi)
+
+abs_diff : U64, U64 -> U64
+abs_diff = |a, b| if a >= b { a - b } else { b - a }
+
+# Overflow-safe deterministic hash modulo 2147483647.
+hash4 : U64, U64, U64, U64 -> U64
+hash4 = |seed, p, x, y| {
+    s = seed % 2147483647
+    h1 = (s * 48271 + p * 7919 + x * 104729 + y * 65537 + 131) % 2147483647
+    (h1 * 16807 + p * 31337 + x * 97 + y * 31) % 2147483647
 }
 
-won : Model -> Bool
-won = |m| !m.crashed and m.pass_no == 3 and m.x == 12
+total_stages : U64 -> U64
+total_stages = |seed| if seed == 0 { 3 } else { 4 }
 
-over : Model -> Bool
-over = |m| m.crashed or won(m)
+par_moves : U64 -> U64
+par_moves = |seed| total_stages(seed) * 12
 
-passes : Model -> U64
-passes = |m| if won(m) { 3 } else { m.pass_no - 1 }
+par_fuel : U64 -> U64
+par_fuel = |seed| total_stages(seed) * 20
 
-score : Model -> U64
-score = |m| passes(m) * 100 + m.stars * 10 + m.folds
+stage_goal_y : U64, U64 -> U64
+stage_goal_y = |seed, p|
+    if seed == 0 {
+        if p == 1 { 5 } else { 6 }
+    } else {
+        2 + (hash4(seed, p, 11, 5) % 5)
+    }
 
-# Each pass has a different set of shafts, slopes and hanging cliffs.
-tile : U64, U64, U64 -> Str
-tile = |p, x, y| {
-    goal = if p == 1 { 5 } else { 6 }
-    if y == 0 or y >= 8 { "#" }
-    else if x == 12 { if y == goal { ">" } else { "#" } }
-    else if x == 1 and y == 2 { "*" }
-    else if p == 1 {
+wind_label : U64, U64 -> Str
+wind_label = |seed, p|
+    if seed == 0 {
+        match p {
+            1 => "W-GUST"
+            2 => "SHEAR"
+            _ => "CROSS"
+        }
+    } else {
+        match hash4(seed, p, 23, 7) % 4 {
+            0 => "HEADWIND"
+            1 => "THERMAL"
+            2 => "CROSS"
+            _ => "TAILBAND"
+        }
+    }
+
+# Smooth navigable corridor center (2..6) connecting (0, 3) to (12, goal_y).
+corridor_y : U64, U64, U64 -> U64
+corridor_y = |seed, p, x| {
+    goal = stage_goal_y(seed, p)
+    base =
+        if goal >= start_y {
+            start_y + ((goal - start_y) * x + 6) // 12
+        } else {
+            sub_sat(start_y, ((start_y - goal) * x + 6) // 12)
+        }
+    bend =
+        if x >= 3 and x <= 9 {
+            hash4(seed, p, 17, 3) % 3
+        } else {
+            1
+        }
+    shifted =
+        if bend == 0 {
+            sub_sat(base, 1)
+        } else if bend == 2 {
+            base + 1
+        } else {
+            base
+        }
+    clamp_u64(shifted, 2, 6)
+}
+
+# Classic dusk 3-pass layout for seed 0 (preserves the classic line while
+# adding wind currents, downdrafts, and tailwinds on alternate lanes).
+classic_tile : U64, U64, U64 -> Str
+classic_tile = |p, x, y|
+    if p == 1 {
         if (x == 2 and y == 5) or ((x == 5 or x == 9) and y == 6) { "^" }
         else if x == 4 and y == 5 { "=" }
-        else if x == 7 and y == 4 { "*" }
+        else if (x == 1 and y == 2) or (x == 7 and y == 4) { "*" }
         else if (x == 3 and y >= 6) or (x == 6 and y <= 2) or (x == 8 and y >= 6) or (x == 10 and y <= 3) { "#" }
+        else if (x == 5 and y == 3) or (x == 9 and y == 3) or (x == 7 and y == 6) { "<" }
+        else if (x == 2 and y == 2) or (x == 10 and y == 4) { "v" }
+        else if (x == 3 and y == 3) or (x == 8 and y == 4) { "~" }
         else { "." }
     } else if p == 2 {
         if ((x == 2 or x == 8) and y == 6) or (x == 5 and y == 7) { "^" }
         else if x == 4 and y == 6 { "=" }
-        else if x == 3 and y == 5 { "*" }
+        else if (x == 1 and y == 2) or (x == 3 and y == 5) { "*" }
         else if (x == 2 and y <= 3) or (x == 4 and y <= 4) or (x == 6 and y >= 6) or (x == 9 and y <= 3) or (x == 11 and y >= 7) { "#" }
+        else if (x == 3 and y == 3) or (x == 7 and y == 4) or (x == 10 and y == 4) { "<" }
+        else if (x == 6 and y == 3) or (x == 11 and y == 3) { "v" }
+        else if (x == 5 and y == 4) or (x == 9 and y == 6) { "~" }
         else { "." }
     } else {
         if ((x == 2 or x == 6) and y == 5) or (x == 10 and y == 6) { "^" }
         else if (x == 3 and y == 4) or (x == 8 and y == 6) { "=" }
-        else if x == 7 and y == 5 { "*" }
+        else if (x == 1 and y == 2) or (x == 7 and y == 5) { "*" }
         else if (x == 3 and y >= 6) or (x == 4 and y >= 5) or (x == 7 and y <= 4) or (x == 9 and y >= 6) or (x == 11 and y <= 4) { "#" }
+        else if (x == 2 and y == 2) or (x == 5 and y == 2) or (x == 10 and y == 2) { "<" }
+        else if (x == 4 and y == 2) or (x == 8 and y == 4) { "v" }
+        else if (x == 1 and y == 5) or (x == 6 and y == 4) { "~" }
         else { "." }
+    }
+
+# Procedurally seeded 4-stage wind/gate terrain for seed >= 1.
+# Keeps corridor_y +/- 1 free of cliffs so every stage is navigable.
+seeded_tile : U64, U64, U64, U64 -> Str
+seeded_tile = |seed, p, x, y| {
+    lane = corridor_y(seed, p, x)
+    dist = abs_diff(y, lane)
+    h = hash4(seed, p, x, y)
+    if (x == 4 or x == 9) and y == lane {
+        "="
+    } else if x == 7 and y == lane {
+        "*"
+    } else if x == 3 and y == (if lane >= 3 { lane - 1 } else { lane }) {
+        "*"
+    } else if (x == 2 or x == 6 or x == 10) and y == min_u64(lane + 1, 6) {
+        "^"
+    } else if x == 5 and y == lane {
+        "<"
+    } else if x == 8 and y == max_u64(sub_sat(lane, 1), 1) {
+        "<"
+    } else if (x == 1 and y == min_u64(lane + 1, 6)) or (x == 11 and y == max_u64(sub_sat(lane, 1), 1)) {
+        "~"
+    } else if (x == 4 or x == 9) and y == max_u64(sub_sat(lane, 1), 2) and lane >= 3 {
+        "v"
+    } else if dist >= 2 {
+        if h % 5 < 3 { "#" }
+        else if h % 11 == 0 { "<" }
+        else if h % 13 == 0 and y <= 5 { "v" }
+        else if h % 9 == 0 { "~" }
+        else { "." }
+    } else if x > 1 and h % 17 == 0 and y != lane {
+        "~"
+    } else {
+        "."
     }
 }
 
-# Resolve the entry tile first, then lift exactly two cells in a shaft.
-# Perches are a one-fold pickup, even when the swallow arrives empty.
+tile : U64, U64, U64, U64 -> Str
+tile = |seed, p, x, y| {
+    goal = stage_goal_y(seed, p)
+    if y == 0 or y >= rows - 1 {
+        "#"
+    } else if x == cols - 1 {
+        if y == goal { ">" } else { "#" }
+    } else if x == 0 {
+        "."
+    } else if seed == 0 {
+        classic_tile(p, x, y)
+    } else {
+        seeded_tile(seed, p, x, y)
+    }
+}
+
+# --- Initialization, scoring, and medal ratings ---
+
+init : U64 -> Model
+init = |seed| {
+    seed: seed,
+    pass_no: 1,
+    x: 0,
+    y: start_y,
+    folds: 2,
+    fuel: start_fuel,
+    fuel_spent: 0,
+    stars: 0,
+    perches: 0,
+    moves: 0,
+    boosts: 0,
+    drifts: 0,
+    pierced: 0,
+    tailwinds: 0,
+    turbulence: 0,
+    crashed: Bool.False,
+    best_score: 0,
+    best_medal: "N",
+    attempt: 1,
+    tape: "",
+    last_tape: "",
+    trace: [{ p: 1, x: 0, y: start_y, k: "" }],
+    last_trace: [],
+}
+
+won : Model -> Bool
+won = |m| !m.crashed and m.pass_no == total_stages(m.seed) and m.x == cols - 1
+
+over : Model -> Bool
+over = |m| m.crashed or won(m)
+
+passes_cleared : Model -> U64
+passes_cleared = |m| if won(m) { total_stages(m.seed) } else { sub_sat(m.pass_no, 1) }
+
+medal_rank : Str -> U64
+medal_rank = |code|
+    match code {
+        "G" => 3
+        "S" => 2
+        "B" => 1
+        _ => 0
+    }
+
+medal_code : Model -> Str
+medal_code = |m|
+    if !won(m) {
+        "N"
+    } else if m.moves <= par_moves(m.seed) and m.fuel_spent <= par_fuel(m.seed) and m.turbulence == 0 and m.stars >= total_stages(m.seed) {
+        "G"
+    } else if m.moves <= par_moves(m.seed) and m.fuel_spent <= par_fuel(m.seed) + 25 and m.turbulence <= 1 {
+        "S"
+    } else {
+        "B"
+    }
+
+medal_name : Str -> Str
+medal_name = |code|
+    match code {
+        "G" => "gold"
+        "S" => "silver"
+        "B" => "bronze"
+        _ => "none"
+    }
+
+medal_bonus : Str -> U64
+medal_bonus = |code|
+    match code {
+        "G" => 60
+        "S" => 25
+        _ => 0
+    }
+
+fuel_bonus : Model -> U64
+fuel_bonus = |m| if won(m) { m.fuel // 5 } else { 0 }
+
+score : Model -> U64
+score = |m|
+    passes_cleared(m) * 100
+        + m.stars * 10
+        + m.folds
+        + m.pierced * 15
+        + m.tailwinds * 5
+        + fuel_bonus(m)
+        + medal_bonus(medal_code(m))
+
+update_best : Model -> Model
+update_best = |m| {
+    cur_score = score(m)
+    cur_medal = medal_code(m)
+    next_best = max_u64(m.best_score, cur_score)
+    next_medal =
+        if medal_rank(cur_medal) > medal_rank(m.best_medal) { cur_medal } else { m.best_medal }
+    { ..m, best_score: next_best, best_medal: next_medal }
+}
+
+# --- Trajectory and wind physics kernel ---
+
+can_move : Model, Str -> Bool
+can_move = |m, key|
+    if key == "d" or key == "s" {
+        Bool.True
+    } else if key == "w" {
+        m.folds > 0
+    } else if key == "b" {
+        m.fuel >= boost_cost
+    } else if key == "e" {
+        m.fuel >= flare_cost
+    } else {
+        Bool.False
+    }
+
+# Shared physics kernel for simulation and trajectory preview.
+resolve_step : U64, U64, U64, U64, U64, U64, U64, Str -> StepOutcome
+resolve_step = |seed, p, x, y, folds, fuel, fuel_spent, key| {
+    nx = min_u64(x + 1, cols - 1)
+    piercing = key == "b" or key == "e"
+    entry_raw =
+        if key == "w" or key == "e" { sub_sat(y, 1) }
+        else if key == "s" { y + 2 }
+        else if key == "b" { y }
+        else { y + 1 }
+    folds_after_action = if key == "w" { sub_sat(folds, 1) } else { folds }
+    fuel_after_action =
+        if key == "d" { min_u64(fuel + glide_regen, max_fuel) }
+        else if key == "s" { min_u64(fuel + dive_regen, max_fuel) }
+        else if key == "b" { sub_sat(fuel, boost_cost) }
+        else if key == "e" { sub_sat(fuel, flare_cost) }
+        else { fuel }
+    spent_after_action =
+        if key == "b" { fuel_spent + boost_cost }
+        else if key == "e" { fuel_spent + flare_cost }
+        else { fuel_spent }
+    entry_y = min_u64(entry_raw, rows - 1)
+    entry_glyph = tile(seed, p, nx, entry_y)
+    thermal = entry_glyph == "^"
+    hit_headwind = entry_glyph == "<"
+    hit_downdraft = entry_glyph == "v"
+    pierced = piercing and (hit_headwind or hit_downdraft)
+    turbulence = !piercing and (hit_headwind or hit_downdraft)
+    height =
+        if thermal {
+            sub_sat(entry_y, 2)
+        } else if turbulence {
+            entry_y + 1
+        } else {
+            entry_y
+        }
+    ny = min_u64(height, rows - 1)
+    landing_glyph = tile(seed, p, nx, ny)
+    tailwind = entry_glyph == "~" or landing_glyph == "~"
+    fuel_after_wind =
+        if !piercing and hit_headwind {
+            sub_sat(fuel_after_action, headwind_drag)
+        } else {
+            fuel_after_action
+        }
+    spent_after_wind =
+        if !piercing and hit_headwind {
+            spent_after_action + headwind_drag
+        } else {
+            spent_after_action
+        }
+    fuel_final =
+        if tailwind { min_u64(fuel_after_wind + tailwind_bonus, max_fuel) } else { fuel_after_wind }
+    perch = landing_glyph == "="
+    star = landing_glyph == "*"
+    goal = landing_glyph == ">"
+    crashed = landing_glyph == "#"
+    folds_final = if perch { folds_after_action + 1 } else { folds_after_action }
+    {
+        y: ny,
+        fuel: fuel_final,
+        fuel_spent: spent_after_wind,
+        folds: folds_final,
+        entry_glyph: entry_glyph,
+        landing_glyph: landing_glyph,
+        pierced: pierced,
+        tailwind: tailwind,
+        turbulence: turbulence,
+        thermal: thermal,
+        perch: perch,
+        star: star,
+        goal: goal,
+        crashed: crashed,
+    }
+}
+
 fly : Model, Str -> Model
 fly = |m, key| {
-    x = m.x + 1
-    entry = if key == "w" { m.y - 1 } else if key == "s" { m.y + 2 } else { m.y + 1 }
-    target = tile(m.pass_no, x, entry)
-    height = if target == "^" { entry - 2 } else { entry }
-    y = if height > 8 { 8 } else { height }
-    landing = tile(m.pass_no, x, y)
-    remaining = if key == "w" { m.folds - 1 } else { m.folds }
-    next = {
-        ..m, x: x, y: y, tape: "${m.tape}${key}",
-        crashed: landing == "#",
-        folds: if landing == "=" { remaining + 1 } else { remaining },
-        perches: if landing == "=" { m.perches + 1 } else { m.perches },
-        stars: if landing == "*" { m.stars + 1 } else { m.stars },
+    nx = m.x + 1
+    step = resolve_step(m.seed, m.pass_no, m.x, m.y, m.folds, m.fuel, m.fuel_spent, key)
+    is_boost = key == "b" or key == "e"
+    is_drift = key == "d" or key == "s"
+    next_trace = List.append(m.trace, { p: m.pass_no, x: nx, y: step.y, k: key })
+    moved = {
+        ..m,
+        x: nx,
+        y: step.y,
+        folds: step.folds,
+        fuel: step.fuel,
+        fuel_spent: step.fuel_spent,
+        stars: if step.star { m.stars + 1 } else { m.stars },
+        perches: if step.perch { m.perches + 1 } else { m.perches },
+        moves: m.moves + 1,
+        boosts: if is_boost { m.boosts + 1 } else { m.boosts },
+        drifts: if is_drift { m.drifts + 1 } else { m.drifts },
+        pierced: if step.pierced { m.pierced + 1 } else { m.pierced },
+        tailwinds: if step.tailwind { m.tailwinds + 1 } else { m.tailwinds },
+        turbulence: if step.turbulence { m.turbulence + 1 } else { m.turbulence },
+        crashed: step.crashed,
+        tape: "${m.tape}${key}",
+        trace: next_trace,
     }
-    if landing == ">" and m.pass_no < 3 {
-        { ..next, pass_no: m.pass_no + 1, x: 0, y: 3 }
-    } else { next }
+    advanced =
+        if step.goal and m.pass_no < total_stages(m.seed) {
+            {
+                ..moved,
+                pass_no: m.pass_no + 1,
+                x: 0,
+                y: start_y,
+                trace: List.append(moved.trace, { p: m.pass_no + 1, x: 0, y: start_y, k: "" }),
+            }
+        } else {
+            moved
+        }
+    update_best(advanced)
 }
+
+reset_run : Model -> Model
+reset_run = |m|
+    if m.tape == "" {
+        m
+    } else {
+        fresh = init(m.seed)
+        {
+            ..fresh,
+            best_score: max_u64(m.best_score, score(m)),
+            best_medal: if medal_rank(medal_code(m)) > medal_rank(m.best_medal) { medal_code(m) } else { m.best_medal },
+            attempt: m.attempt + 1,
+            last_tape: m.tape,
+            last_trace: m.trace,
+        }
+    }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(0) }
-    else if over(m) { m }
-    else if m.x > 0 and RocCap.is_beat(key) { fly(m, "d") }
-    else if key == "s" or key == "d" or (key == "w" and m.folds > 0) { fly(m, key) }
-    else { m }
+    if key == "reset" {
+        reset_run(m)
+    } else if over(m) {
+        m
+    } else if m.x > 0 and RocCap.is_beat(key) {
+        fly(m, "d")
+    } else if can_move(m, key) {
+        fly(m, key)
+    } else {
+        m
+    }
+
+# --- Trajectory preview and ASCII rendering ---
+
+project_glide : Model, U64 -> List({ x : U64, y : U64 })
+project_glide = |m, steps|
+    if over(m) or steps == 0 or m.x >= cols - 1 {
+        []
+    } else {
+        step = resolve_step(m.seed, m.pass_no, m.x, m.y, m.folds, m.fuel, m.fuel_spent, "d")
+        pt = { x: m.x + 1, y: step.y }
+        if step.crashed or step.goal {
+            [pt]
+        } else {
+            rest = project_glide(
+                { ..m, x: pt.x, y: pt.y, folds: step.folds, fuel: step.fuel, fuel_spent: step.fuel_spent },
+                sub_sat(steps, 1),
+            )
+            List.concat([pt], rest)
+        }
+    }
+
+has_coord : List({ x : U64, y : U64 }), U64, U64 -> Bool
+has_coord = |pts, x, y| List.any(pts, |pt| pt.x == x and pt.y == y)
+
+has_ghost : List(Coord), U64, U64, U64 -> Bool
+has_ghost = |pts, p, x, y| List.any(pts, |pt| pt.p == p and pt.x == x and pt.y == y)
+
+fuel_bar : U64 -> Str
+fuel_bar = |fuel| {
+    filled = min_u64(fuel // 10, 10)
+    slots = List.map_with_index(List.repeat("", 10), |_s, i| if i < filled { "#" } else { "-" })
+    "[${Str.join_with(slots, "")}]"
+}
+
+action_preview : Model, Str -> Str
+action_preview = |m, key| {
+    tag =
+        match key {
+            "w" => "W"
+            "d" => "D"
+            "s" => "S"
+            "b" => "B"
+            _ => "E"
+        }
+    if over(m) {
+        "${tag}:--"
+    } else if !can_move(m, key) {
+        if key == "w" { "${tag}:noFld" } else { "${tag}:lowFl" }
+    } else {
+        s = resolve_step(m.seed, m.pass_no, m.x, m.y, m.folds, m.fuel, m.fuel_spent, key)
+        suffix =
+            if s.crashed { "X" }
+            else if s.goal { ">" }
+            else if s.pierced { "!" }
+            else if s.thermal { "^" }
+            else if s.tailwind { "~" }
+            else if s.turbulence { "v" }
+            else if s.perch { "=" }
+            else if s.star { "*" }
+            else { "" }
+        "${tag}:y${s.y.to_str()}${suffix}"
+    }
+}
+
+stage_ribbon : Model -> Str
+stage_ribbon = |m| {
+    n = total_stages(m.seed)
+    items = List.map_with_index(List.repeat("", n), |_s, idx| {
+        p = idx + 1
+        mark =
+            if won(m) or p < m.pass_no { "+" }
+            else if p == m.pass_no { "*" }
+            else { "." }
+        "[${p.to_str()}${mark}]"
+    })
+    Str.join_with(items, "--")
+}
+
+view_hint : Model -> Str
+view_hint = |m| {
+    here = tile(m.seed, m.pass_no, m.x, m.y)
+    if won(m) {
+        "Home by dusk! Medal: ${medal_name(medal_code(m))}  (reset to fly again)"
+    } else if m.crashed {
+        "Torn wing! Ghost saved as +  (reset to retry)"
+    } else if here == "=" {
+        "Perch! One fold restored"
+    } else if here == "~" {
+        "Tailwind ribbon! +${tailwind_bonus.to_str()} fuel"
+    } else if m.folds == 0 and m.fuel < flare_cost {
+        "No folds & low fuel! Drift (D/S) or seek perch ="
+    } else if m.folds == 0 {
+        "No folds left - Flare (E) climbs on fuel or seek ="
+    } else {
+        "Drift D/S builds fuel  |  Boost B/E pierces < and v"
+    }
+}
 
 view : Model -> Str
 view = |m| {
-    grid = List.map_with_index(List.repeat("", 9), |_row, y| {
-        cells = List.map_with_index(List.repeat("", 13), |_col, x|
-            if m.x == x and m.y == y { if m.crashed { "X" } else { "@" } }
-            else if x <= m.x and tile(m.pass_no, x, y) == "*" { "." }
-            else { tile(m.pass_no, x, y) })
+    stages = total_stages(m.seed)
+    proj = project_glide(m, 3)
+    grid = List.map_with_index(List.repeat("", rows), |_row, y| {
+        cells = List.map_with_index(List.repeat("", cols), |_col, x| {
+            base = tile(m.seed, m.pass_no, x, y)
+            if m.x == x and m.y == y {
+                if m.crashed { "X" } else { "@" }
+            } else if x <= m.x and base == "*" {
+                "."
+            } else if base == "." and has_coord(proj, x, y) {
+                ":"
+            } else if base == "." and has_ghost(m.last_trace, m.pass_no, x, y) {
+                "+"
+            } else {
+                base
+            }
+        })
         Str.join_with(cells, " ")
     })
     board = Str.join_with(grid, "\n")
-    hint = if won(m) { "Home by dusk!  reset to fly again" }
-        else if m.crashed { "Torn wing!  reset to try again" }
-        else if tile(m.pass_no, m.x, m.y) == "=" { "Perch! One fold restored" }
-        else if m.folds == 0 { "No folds left. Seek a perch =" }
-        else { "Fly to >   ^ lifts 2   = +1 fold" }
-    "PAPER COMET   Pass ${m.pass_no.to_str()}/3   ${score(m).to_str()} pts\nFolds ${m.folds.to_str()}   Stars ${m.stars.to_str()}   Perches ${m.perches.to_str()}\n${board}\n${hint}\nW fold up 1  D down 1  S down 2"
+    lookahead = Str.join_with(
+        List.map(["w", "d", "s", "b", "e"], |k| action_preview(m, k)),
+        "  ",
+    )
+    "PAPER COMET  S${m.seed.to_str()}  Pass ${m.pass_no.to_str()}/${stages.to_str()}  WIND:${wind_label(m.seed, m.pass_no)}  ${score(m).to_str()} pts  Best ${m.best_score.to_str()} (${medal_name(m.best_medal)})\nFolds ${m.folds.to_str()}  Fuel ${fuel_bar(m.fuel)} ${m.fuel.to_str()}/${max_fuel.to_str()}  Moves ${m.moves.to_str()}/${par_moves(m.seed).to_str()}  Burn ${m.fuel_spent.to_str()}/${par_fuel(m.seed).to_str()}  Stars ${m.stars.to_str()}  Perches ${m.perches.to_str()}\n${board}\nNEXT  ${lookahead}\n${view_hint(m)}\nW fold  D glide(+12f)  S dive(+22f)  B boost(-25f)  E flare(-35f)  ^ up2 v dn1 < head ~ tail : proj + ghost"
 }
+
+layout : Model, U64, U64 -> Str
+layout = |m, w, _h|
+    if w >= 68 {
+        stages = total_stages(m.seed)
+        prev_len = List.len(m.last_trace)
+        ghost_note =
+            if prev_len > 0 { "Last run trace: ${prev_len.to_str()} pts (overlay +)" }
+            else { "No prior trace yet (reset records ghost +)" }
+        "${view(m)}\n---\nCOURSE ${stage_ribbon(m)}  Attempt #${m.attempt.to_str()}  Pierced ${m.pierced.to_str()}  Tail ${m.tailwinds.to_str()}  Turb ${m.turbulence.to_str()}\nMEDALS  Bronze: clear  Silver: <=${par_moves(m.seed).to_str()}m/<=${(par_fuel(m.seed) + 25).to_str()}f/<=1t  Gold: <=${par_moves(m.seed).to_str()}m/<=${par_fuel(m.seed).to_str()}f/0t/${stages.to_str()}*\nTRACE   ${ghost_note}"
+    } else {
+        view(m)
+    }
+
+# --- Records, capabilities, and snapshot/restore ---
+
+coord_json : Coord -> Str
+coord_json = |c| "{\"p\":${c.p.to_str()},\"x\":${c.x.to_str()},\"y\":${c.y.to_str()},\"k\":\"${c.k}\"}"
+
+trace_json : List(Coord) -> Str
+trace_json = |pts| "[${Str.join_with(List.map(pts, coord_json), ",")}]"
 
 records : Model -> Str
 records = |m| {
     outcome = if won(m) { "won" } else if m.crashed { "lost" } else { "in_progress" }
-    count = passes(m).to_str()
-    "{\"passes\":${count},\"folds\":${m.folds.to_str()},\"stars\":${m.stars.to_str()},\"perches\":${m.perches.to_str()},\"app_result\":{\"app_id\":\"paper-comet\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${outcome}\",\"score\":${score(m).to_str()},\"summary\":\"${count} of 3 passes crossed\"}}"
+    stages = total_stages(m.seed)
+    count = passes_cleared(m).to_str()
+    cur_medal = medal_name(medal_code(m))
+    best_med = medal_name(m.best_medal)
+    "{\"passes\":${count},\"folds\":${m.folds.to_str()},\"stars\":${m.stars.to_str()},\"perches\":${m.perches.to_str()},\"seed\":${m.seed.to_str()},\"stages\":${stages.to_str()},\"moves\":${m.moves.to_str()},\"par_moves\":${par_moves(m.seed).to_str()},\"fuel\":${m.fuel.to_str()},\"fuel_spent\":${m.fuel_spent.to_str()},\"par_fuel\":${par_fuel(m.seed).to_str()},\"boosts\":${m.boosts.to_str()},\"drifts\":${m.drifts.to_str()},\"pierced\":${m.pierced.to_str()},\"tailwinds\":${m.tailwinds.to_str()},\"turbulence\":${m.turbulence.to_str()},\"medal\":\"${cur_medal}\",\"best_score\":${m.best_score.to_str()},\"best_medal\":\"${best_med}\",\"attempt\":${m.attempt.to_str()},\"tape\":\"${m.tape}\",\"last_tape\":\"${m.last_tape}\",\"trace\":${trace_json(m.trace)},\"last_trace\":${trace_json(m.last_trace)},\"app_result\":{\"app_id\":\"paper-comet\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${outcome}\",\"score\":${score(m).to_str()},\"summary\":\"${count} of ${stages.to_str()} passes crossed [${cur_medal}]\"}}"
 }
-
-layout : Model, U64, U64 -> Str
-layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.x > 0 and !over(m), 650)
@@ -145,22 +716,69 @@ letter = |b| match Str.from_utf8([b]) {
 play : Model, Str -> Model
 play = |m, keys| List.fold(Str.to_utf8(keys), m, |prior, b| update(prior, 1, letter(b)))
 
-snapshot : Model -> Str
-snapshot = |m| "PC1${m.tape}"
+valid_medal_code : Str -> Bool
+valid_medal_code = |code| code == "N" or code == "B" or code == "S" or code == "G"
 
-# Only canonical tapes are valid. This catches a blocked move, unknown
-# byte, unsupported version or any input beyond a terminal position.
+valid_tape : Str -> Bool
+valid_tape = |tape| {
+    bytes = Str.to_utf8(tape)
+    List.len(bytes) <= max_tape_len
+        and List.all(bytes, |b| b == 'w' or b == 'd' or b == 's' or b == 'b' or b == 'e')
+}
+
+snapshot : Model -> Str
+snapshot = |m|
+    "${snap_ver}|${m.seed.to_str()}|${m.best_score.to_str()}|${m.best_medal}|${m.attempt.to_str()}|${m.last_tape}|${m.tape}"
+
+# Canonical format: PC2|<seed>|<best_score>|<best_medal>|<attempt>|<last_tape>|<tape>
+# Rejects unknown versions, bad fields, non-canonical moves, and forged stats.
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
-    n = List.len(bytes)
-    if n < 3 or n > 39 {
+    if List.len(Str.to_utf8(text)) > max_snap_len {
         init(0)
     } else {
-        replayed = List.fold(List.drop_first(bytes, 3), init(0), |prior, b| update(prior, 1, letter(b)))
-        if snapshot(replayed) == text { replayed } else { init(0) }
+        parts = Str.split_on(text, "|")
+        match parts {
+            [ver, seed_s, best_s, best_m, att_s, last_t, cur_t] =>
+                if ver != snap_ver or !valid_medal_code(best_m) or !valid_tape(last_t) or !valid_tape(cur_t) {
+                    init(0)
+                } else {
+                    match (U64.from_str(seed_s), U64.from_str(best_s), U64.from_str(att_s)) {
+                        (Ok(seed), Ok(best_sc), Ok(att)) =>
+                            if att == 0 or (att == 1 and last_t != "") or (att > 1 and last_t == "") {
+                                init(0)
+                            } else {
+                                base = init(seed)
+                                last_model =
+                                    if last_t == "" {
+                                        base
+                                    } else {
+                                        play(base, last_t)
+                                    }
+                                if last_t != "" and last_model.tape != last_t {
+                                    init(0)
+                                } else {
+                                    carry = {
+                                        ..base,
+                                        best_score: if att == 1 { 0 } else { best_sc },
+                                        best_medal: if att == 1 { "N" } else { best_m },
+                                        attempt: att,
+                                        last_tape: last_t,
+                                        last_trace: if last_t == "" { [] } else { last_model.trace },
+                                    }
+                                    replayed = play(carry, cur_t)
+                                    if snapshot(replayed) == text { replayed } else { init(0) }
+                                }
+                            }
+                        _ => init(0)
+                    }
+                }
+            _ => init(0)
+        }
     }
 }
+
+# --- Inline expect tests ---
 
 first_perch : Model
 first_perch = play(init(0), "dddd")
@@ -171,13 +789,108 @@ last_pass = play(init(0), "dddddwddddwddsdddwddddwd")
 home : Model
 home = play(last_pass, "dddwddsdwddd")
 
+# Classic seed-0 compatibility and core pass progression
 expect play(init(0), "dd").y == 3
-expect first_perch.folds == 3 and first_perch.perches == 1
+expect first_perch.folds == 3 and first_perch.perches == 1 and first_perch.fuel == 100
 expect last_pass.folds == 0 and last_pass.pass_no == 3
 expect play(last_pass, "w") == last_pass and play(last_pass, "ddd").folds == 1
-expect won(home) and score(home) == 330 and home.perches == 4
+expect won(home) and home.perches == 4 and home.stars == 3 and home.folds == 0
+expect medal_code(home) == "G" and score(home) == 410 and home.best_score == 410
 expect play(init(0), "sss").crashed and play(home, "s") == home
+
+# Fuel / drift regeneration and boost / flare mechanics
+expect play(init(0), "e").y == 2 and play(init(0), "e").stars == 1 and play(init(0), "e").fuel == 25
+expect play(init(0), "b").y == 3 and play(init(0), "b").fuel == 35 and play(init(0), "b").boosts == 1
+expect play(play(init(0), "bb"), "b") == play(init(0), "bb")
+expect play(play(init(0), "bb"), "e") == play(init(0), "bb")
+expect play(play(init(0), "b"), "e").fuel == 0 and play(play(init(0), "b"), "e").y == 2
+expect play(play(init(0), "b"), "d").fuel == 47
+expect play(play(init(0), "b"), "s").fuel == 57
+expect play(play(init(0), "e"), "d").fuel == 37
+
+# Headwind deflection vs boost-piercing (seed 0, pass 1, (5,3) is '<')
+to_headwind : Model
+to_headwind = play(init(0), "dddb")
+expect to_headwind.x == 4 and to_headwind.y == 4 and tile(0, 1, 5, 3) == "<"
+expect play(to_headwind, "w").y == 4 and play(to_headwind, "w").turbulence == 1
+expect resolve_step(0, 1, 4, 4, 2, 60, 0, "e").pierced
+expect resolve_step(0, 1, 4, 4, 2, 60, 0, "e").y == 3
+
+# Boost pierces headwind at (5, corridor_y) cleanly on seed 1 corridor
+s1_head : Model
+s1_head = play(init(1), "bb")
+expect total_stages(1) == 4 and par_moves(1) == 48 and par_fuel(1) == 80
+expect tile(1, 1, 5, corridor_y(1, 1, 5)) == "<"
+expect resolve_step(1, 1, 4, corridor_y(1, 1, 5), 2, 60, 0, "b").pierced
+expect resolve_step(1, 1, 4, corridor_y(1, 1, 5), 2, 60, 0, "b").y == corridor_y(1, 1, 5)
+expect resolve_step(1, 1, 4, sub_sat(corridor_y(1, 1, 5), 1), 2, 60, 0, "d").turbulence
+
+# Downdraft shear vs boost pierce (seed 0, pass 1, (2,2) is 'v')
+expect resolve_step(0, 1, 1, 2, 2, 60, 0, "b").pierced
+expect resolve_step(0, 1, 1, 2, 2, 60, 0, "b").y == 2
+expect resolve_step(0, 1, 1, 2, 2, 60, 0, "d").turbulence == Bool.False
+expect resolve_step(0, 1, 1, 1, 2, 60, 0, "d").turbulence and resolve_step(0, 1, 1, 1, 2, 60, 0, "d").y == 3
+
+# Tailwind bonus (seed 0, pass 1, (3,3) is '~')
+expect resolve_step(0, 1, 2, 2, 2, 50, 0, "d").tailwind
+expect resolve_step(0, 1, 2, 2, 2, 50, 0, "d").fuel == 77
+
+# Seeded course variation and corridor cliff-free invariant across seeds 1..6
+expect stage_goal_y(1, 1) >= 2 and stage_goal_y(1, 1) <= 6
+expect List.all([1, 2, 3, 4, 5, 6], |sd|
+    List.all([1, 2, 3, 4], |p|
+        List.all([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], |x| {
+            ly = corridor_y(sd, p, x)
+            t = tile(sd, p, x, ly)
+            t != "#" and tile(sd, p, x, ly + 1) != "#"
+        })
+    )
+)
+expect s1_head.pass_no == 1 and s1_head.x == 2 and s1_head.boosts == 2
+
+# Par medal distinctions (Gold vs Silver vs Bronze on seed 0)
+expect medal_code({ ..home, turbulence: 1 }) == "S"
+expect medal_code({ ..home, fuel_spent: 80 }) == "S"
+expect medal_code({ ..home, turbulence: 2 }) == "B"
+expect medal_code({ ..home, moves: 37 }) == "B"
+expect medal_code({ ..home, stars: 2 }) == "S"
+
+# Attempt trace recording, best score retention, and ghost overlay
+after_reset : Model
+after_reset = update(home, 1, "reset")
+expect after_reset.attempt == 2 and after_reset.best_score == 410 and after_reset.best_medal == "G"
+expect after_reset.last_tape == home.tape and List.len(after_reset.last_trace) == List.len(home.trace)
+expect List.len(after_reset.trace) == 1 and after_reset.x == 0 and after_reset.moves == 0
+
+# Trajectory preview and layout rendering
+expect List.len(project_glide(init(0), 3)) == 3
+expect List.len(Str.split_on(view(init(0)), "NEXT")) == 2
+expect List.len(Str.split_on(layout(after_reset, 80, 24), "COURSE")) == 2
+expect List.len(Str.split_on(view(after_reset), "+")) >= 2
+
+# Records JSON validity
+expect match RocJson.decode(records(home)) { Ok(_) => Bool.True, Err(_) => Bool.False }
+expect match RocJson.decode(records(after_reset)) { Ok(_) => Bool.True, Err(_) => Bool.False }
+
+# Snapshot / restore round-trip and tamper rejection
+expect restore(snapshot(init(0))) == init(0)
+expect restore(snapshot(init(7))) == init(7)
 expect restore(snapshot(first_perch)) == first_perch
 expect play(restore(snapshot(last_pass)), "dddwddsdwddd") == home
-expect restore(snapshot(home)) == home and update(home, 1, "reset") == init(0)
+expect restore(snapshot(home)) == home
+expect restore(snapshot(after_reset)) == after_reset
+expect restore(snapshot(play(after_reset, "dd"))) == play(after_reset, "dd")
 expect restore("PC2d") == init(0) and restore("PC1dx") == init(0)
+expect restore("PC2|0|0|Z|1||") == init(0)
+expect restore("PC2|0|0|N|1||dx") == init(0)
+expect restore("PC2|0|999|N|1||") == init(0)
+expect restore("PC2|0|0|N|1|d|") == init(0)
+
+# Full 4-stage seeded course completion (seed 1) and round-trip snapshot
+seed1_home : Model
+seed1_home = play(init(1), "dswwbeddbbdbdbdddwddedwedbdddwddebswdbdewsdddedb")
+expect won(seed1_home) and seed1_home.pass_no == 4 and seed1_home.moves == 48
+expect seed1_home.boosts > 0 and seed1_home.drifts > 0
+expect restore(snapshot(seed1_home)) == seed1_home
+expect match RocJson.decode(records(seed1_home)) { Ok(_) => Bool.True, Err(_) => Bool.False }
+

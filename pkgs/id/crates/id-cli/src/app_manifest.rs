@@ -27,6 +27,8 @@
 //! | `app.name` | Gated (parse): non-blank only. Deliberately ungated beyond that: a display string no consumer keys on; padding is stored verbatim. |
 //! | `app.version` | Gated (parse): non-blank only. Deliberately ungated beyond that: no semver rule; no consumer parses it. |
 //! | `app.description` | Deliberately ungated: optional free display text; absent is legal. |
+//! | `app.primary_genre` | Gated (parse): optional lowercase kebab-case slug (`is_valid_genre_slug`, 1..=32 ASCII bytes, matching `^[a-z0-9]+(?:-[a-z0-9]+)*$`); when `app.genres` is also non-empty, must equal `app.genres[0]`. |
+//! | `app.genres` | Gated (parse): optional ordered list of at most 8 unique slugs (`is_valid_genre_slug`); omitted on serialization when empty; when `app.primary_genre` is set and `app.genres` is non-empty, `app.genres[0]` must equal `app.primary_genre`. |
 //! | `program.kind` | Gated (parse): non-blank only. Vocabulary deliberately ungated: a free string with one checked-in value (`roc-world`); no enumeration until a second kind exists (required disposition 5). |
 //! | `program.source` | Gated (parse): exactly one of `source`/`module_hash`; non-empty relative path, every component a plain name. Gated (discovery): the named path must exist in the folder. |
 //! | `program.module_hash` | Gated (parse): exactly one of `source`/`module_hash`; 1 to 64 plain hex digits (the world-apply shape). |
@@ -104,6 +106,7 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -369,6 +372,57 @@ pub enum ObservedAssetRefusal {
     AlphaCoverage,
 }
 
+/// Refusal to create a slot-bound asset handle from host-measured media.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetAdmissionRefusal {
+    /// At least one host-measured property violates the slot declaration.
+    Observed(ObservedAssetRefusal),
+}
+
+/// Read-only bytes admitted against one declared asset slot.
+///
+/// The fields stay private so callers cannot construct this handle without
+/// passing the slot's measured-media checks.
+pub struct AdmittedAsset<'a> {
+    slot_id: &'a str,
+    bytes: &'a [u8],
+    mime: &'a str,
+    decoded_bytes: u64,
+}
+
+impl fmt::Debug for AdmittedAsset<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdmittedAsset")
+            .field("slot_id", &self.slot_id)
+            .field("encoded_bytes", &self.bytes.len())
+            .field("mime", &self.mime)
+            .field("decoded_bytes", &self.decoded_bytes)
+            .finish()
+    }
+}
+
+impl AdmittedAsset<'_> {
+    /// The declared slot that admitted these bytes.
+    pub fn slot_id(&self) -> &str {
+        self.slot_id
+    }
+
+    /// The immutable encoded media bytes.
+    pub fn bytes(&self) -> &[u8] {
+        self.bytes
+    }
+
+    /// The MIME type measured by the host.
+    pub fn mime(&self) -> &str {
+        self.mime
+    }
+
+    /// The decoded size measured by the host.
+    pub fn decoded_bytes(&self) -> u64 {
+        self.decoded_bytes
+    }
+}
+
 /// Observed outer borders and inter-cell spacing in source image pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObservedImageGridSpacing {
@@ -391,6 +445,35 @@ pub enum TightImageGridRefusal {
 }
 
 impl AssetSlot {
+    /// Admit bytes for this slot after the trusted host has measured the
+    /// media. The encoded size is derived from `bytes`, so a stale or forged
+    /// size in `observed` cannot bypass the declared encoded-byte ceiling.
+    /// The host must enforce decoder allocation limits before measuring and
+    /// calling this method.
+    pub fn admit_host_measured_media<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        observed: ObservedAssetMedia<'a>,
+    ) -> Result<AdmittedAsset<'a>, AssetAdmissionRefusal> {
+        let encoded_bytes = u64::try_from(bytes.len()).map_err(|_| {
+            AssetAdmissionRefusal::Observed(ObservedAssetRefusal::Media(
+                AssetMediaRefusal::EncodedBytes,
+            ))
+        })?;
+        let measured = ObservedAssetMedia {
+            encoded_bytes,
+            ..observed
+        };
+        self.check_observed_media(measured)
+            .map_err(AssetAdmissionRefusal::Observed)?;
+        Ok(AdmittedAsset {
+            slot_id: &self.id,
+            bytes,
+            mime: observed.mime,
+            decoded_bytes: observed.decoded_bytes,
+        })
+    }
+
     /// Compare all measured slot facts in one call: type and byte limits,
     /// then geometry and alpha coverage. Measure only after enforcing decode/allocation limits
     /// at the host; this comparison is not an admission or visibility check.
@@ -801,6 +884,12 @@ pub struct AppInfo {
     /// Optional default composition mode (`embed` or `integrate`).
     #[serde(default)]
     pub default_composition_mode: Option<String>,
+    /// Optional primary genre slug (1..=32 ASCII bytes, lowercase kebab-case).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_genre: Option<String>,
+    /// Optional ordered list of unique genre slugs (max 8; first matches `primary_genre` when both are set).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1199,6 +1288,7 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
             "app.default_composition_mode must be embed or integrate"
         );
     }
+    validate_app_genres(&manifest.app)?;
 
     let parsed_expr_doc = if let Some(expr_toml) = manifest
         .capabilities
@@ -1864,6 +1954,49 @@ fn is_kebab_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+const MAX_GENRE_SLUG_LEN: usize = 32;
+const MAX_APP_GENRES: usize = 8;
+
+/// Genre slug rule: 1..=32 ASCII bytes matching `^[a-z0-9]+(?:-[a-z0-9]+)*$`.
+fn is_valid_genre_slug(s: &str) -> bool {
+    (1..=MAX_GENRE_SLUG_LEN).contains(&s.len()) && is_kebab_id(s)
+}
+
+fn validate_app_genres(app: &AppInfo) -> Result<()> {
+    if let Some(ref pg) = app.primary_genre {
+        ensure!(
+            is_valid_genre_slug(pg),
+            "app.primary_genre {pg:?} must be 1..=32 lowercase alphanumeric/hyphen ASCII bytes with no leading, trailing, or doubled hyphens"
+        );
+    }
+    ensure!(
+        app.genres.len() <= MAX_APP_GENRES,
+        "app.genres must contain at most {MAX_APP_GENRES} entries (got {})",
+        app.genres.len()
+    );
+    let mut seen = std::collections::HashSet::with_capacity(app.genres.len());
+    for genre in &app.genres {
+        ensure!(
+            is_valid_genre_slug(genre),
+            "app.genres entry {genre:?} must be 1..=32 lowercase alphanumeric/hyphen ASCII bytes with no leading, trailing, or doubled hyphens"
+        );
+        ensure!(
+            seen.insert(genre.as_str()),
+            "app.genres must not contain duplicate entry {genre:?}"
+        );
+    }
+    if let Some(ref pg) = app.primary_genre
+        && !app.genres.is_empty()
+    {
+        ensure!(
+            app.genres[0] == *pg,
+            "app.genres[0] ({:?}) must match app.primary_genre ({pg:?})",
+            app.genres[0]
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -2296,6 +2429,36 @@ route = "/tic-tac-toe"
     }
 
     #[test]
+    fn admitted_asset_is_slot_bound_and_uses_the_actual_encoded_length() {
+        let manifest = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+        let assets = manifest.assets.unwrap();
+        let slot = &assets.slots[0];
+        let bytes = [0x89, b'P', b'N', b'G'];
+        let admitted = slot
+            .admit_host_measured_media(
+                &bytes,
+                ObservedAssetMedia {
+                    mime: "image/png",
+                    encoded_bytes: 0,
+                    decoded_bytes: 4096,
+                    geometry: ObservedAssetGeometry {
+                        tile_width: Some(16),
+                        tile_height: Some(32),
+                        grid_cols: Some(6),
+                        grid_rows: Some(2),
+                        ..ObservedAssetGeometry::default()
+                    },
+                    alpha_coverage: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(admitted.slot_id(), "board_tileset");
+        assert_eq!(admitted.bytes(), &bytes);
+        assert_eq!(admitted.mime(), "image/png");
+        assert_eq!(admitted.decoded_bytes(), 4096);
+    }
+
+    #[test]
     fn tight_grid_matches_every_pixel_and_never_wraps_dimensions() {
         let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
             .unwrap()
@@ -2548,6 +2711,33 @@ route = "/tic-tac-toe"
             let (_, slot) = source.split_once("[[assets.slots]]").unwrap();
             let duplicated = format!("{source}\n[[assets.slots]]{slot}");
             prop_assert!(parse_app_manifest(&duplicated, "tic-tac-toe").is_err());
+        }
+
+        #[test]
+        fn admitted_media_obeys_actual_byte_length_oracle(encoded_len in 0usize..=160, ceiling in 1u64..=128) {
+            // Oracle: admission respects the actual byte slice length even when the
+            // host's encoded_bytes measurement is stale or forged.
+            let manifest = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+            let mut slot = manifest.assets.unwrap().slots.remove(0);
+            slot.max_encoded_bytes = ceiling;
+            let bytes = vec![0; encoded_len];
+            let observed = ObservedAssetMedia {
+                mime: "image/png",
+                encoded_bytes: 0,
+                decoded_bytes: 4096,
+                geometry: ObservedAssetGeometry {
+                    tile_width: Some(16),
+                    tile_height: Some(32),
+                    grid_cols: Some(6),
+                    grid_rows: Some(2),
+                    ..ObservedAssetGeometry::default()
+                },
+                alpha_coverage: None,
+            };
+            prop_assert_eq!(
+                slot.admit_host_measured_media(&bytes, observed).is_ok(),
+                encoded_len as u64 <= ceiling,
+            );
         }
     }
 
@@ -3571,13 +3761,19 @@ supported = ["roc-world"]
         let manifest = parse_app_manifest(source, "plain-world").expect("world-only app");
         assert_eq!(manifest.interfaces, Interfaces::default());
         for malformed in [
-            source.replace("supported = [\"roc-world\"]", "supported = [\"roc-world\", \"roc-web-wasm\"]"),
+            source.replace(
+                "supported = [\"roc-world\"]",
+                "supported = [\"roc-world\", \"roc-web-wasm\"]",
+            ),
             source.replace("supported = [\"roc-world\"]", "supported = []"),
             source.replace("kind = \"roc-world\"", "kind = \"some-other-program\""),
             format!("{source}wasm_bundle = \"web/app.wasm\"\n"),
         ] {
             let error = parse_app_manifest(&malformed, "plain-world").unwrap_err();
-            assert!(error.to_string().contains("section is required"), "{error:#}");
+            assert!(
+                error.to_string().contains("section is required"),
+                "{error:#}"
+            );
         }
     }
 
@@ -3871,5 +4067,167 @@ request = ["http.fetch"]
             .to_preflight_manifest("release:legacy-fetch@0.1.0", None, None)
             .unwrap();
         assert_eq!(preflight.purity_level, PurityLevel::L5FetchImpure);
+    }
+
+    #[test]
+    fn app_genres_absent_fields_accepted_and_omitted_on_serialize() {
+        // oracle: backward compatibility requires omitting primary_genre/genres to parse
+        // cleanly as None/empty and serialize without emitting those keys.
+        let parsed = parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap();
+        assert_eq!(parsed.app.primary_genre, None);
+        assert!(parsed.app.genres.is_empty());
+        let serialized = toml::to_string(&parsed).unwrap();
+        assert!(!serialized.contains("primary_genre"));
+        assert!(!serialized.contains("genres"));
+    }
+
+    #[test]
+    fn app_genres_valid_combinations_accepted() {
+        // oracle: primary_genre alone, genres alone, matching primary_genre == genres[0],
+        // 32-byte slug boundary, and 8 unique genres boundary must all parse successfully.
+        let pg_only = r#"
+[app]
+id = "genre-app"
+name = "Genre App"
+version = "0.1.0"
+primary_genre = "arcade"
+[interfaces.cli]
+commands = ["play"]
+"#;
+        let parsed = parse_app_manifest(pg_only, "genre-app").unwrap();
+        assert_eq!(parsed.app.primary_genre.as_deref(), Some("arcade"));
+        assert!(parsed.app.genres.is_empty());
+
+        let genres_only = r#"
+[app]
+id = "genre-app"
+name = "Genre App"
+version = "0.1.0"
+genres = ["arcade", "puzzle-2d"]
+[interfaces.cli]
+commands = ["play"]
+"#;
+        let parsed = parse_app_manifest(genres_only, "genre-app").unwrap();
+        assert_eq!(parsed.app.primary_genre, None);
+        assert_eq!(parsed.app.genres, vec!["arcade", "puzzle-2d"]);
+
+        let slug_32 = "a".repeat(32);
+        let matching_and_max = format!(
+            r#"
+[app]
+id = "genre-app"
+name = "Genre App"
+version = "0.1.0"
+primary_genre = "{slug_32}"
+genres = ["{slug_32}", "g2", "g3", "g4", "g5", "g6", "g7", "g8"]
+[interfaces.cli]
+commands = ["play"]
+"#
+        );
+        let parsed = parse_app_manifest(&matching_and_max, "genre-app").unwrap();
+        assert_eq!(parsed.app.primary_genre.as_deref(), Some(slug_32.as_str()));
+        assert_eq!(parsed.app.genres.len(), 8);
+        assert_eq!(parsed.app.genres[0], slug_32);
+    }
+
+    #[test]
+    fn app_genres_invalid_values_rejected() {
+        // oracle: slugs outside ^[a-z0-9]+(?:-[a-z0-9]+)*$ or >32 bytes, duplicate entries,
+        // >8 entries, and primary_genre != genres[0] must all be rejected by parse_app_manifest.
+        let slug_33 = "a".repeat(33);
+        let invalid_slugs = [
+            "",
+            "Arcade",
+            "card game",
+            "card_game",
+            "-arcade",
+            "arcade-",
+            "arcade--retro",
+            "café",
+            slug_33.as_str(),
+        ];
+        for bad in invalid_slugs {
+            let pg_src = format!(
+                r#"
+[app]
+id = "genre-app"
+name = "Genre App"
+version = "0.1.0"
+primary_genre = "{bad}"
+[interfaces.cli]
+commands = ["play"]
+"#
+            );
+            assert!(
+                parse_app_manifest(&pg_src, "genre-app").is_err(),
+                "expected invalid primary_genre {bad:?} to be rejected"
+            );
+
+            let list_src = format!(
+                r#"
+[app]
+id = "genre-app"
+name = "Genre App"
+version = "0.1.0"
+genres = ["{bad}"]
+[interfaces.cli]
+commands = ["play"]
+"#
+            );
+            assert!(
+                parse_app_manifest(&list_src, "genre-app").is_err(),
+                "expected invalid genres entry {bad:?} to be rejected"
+            );
+        }
+
+        let dup_src = r#"
+[app]
+id = "genre-app"
+name = "Genre App"
+version = "0.1.0"
+genres = ["arcade", "puzzle", "arcade"]
+[interfaces.cli]
+commands = ["play"]
+"#;
+        assert!(parse_app_manifest(dup_src, "genre-app").is_err());
+
+        let too_many_src = r#"
+[app]
+id = "genre-app"
+name = "Genre App"
+version = "0.1.0"
+genres = ["g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9"]
+[interfaces.cli]
+commands = ["play"]
+"#;
+        assert!(parse_app_manifest(too_many_src, "genre-app").is_err());
+
+        let mismatch_src = r#"
+[app]
+id = "genre-app"
+name = "Genre App"
+version = "0.1.0"
+primary_genre = "arcade"
+genres = ["puzzle", "arcade"]
+[interfaces.cli]
+commands = ["play"]
+"#;
+        assert!(parse_app_manifest(mismatch_src, "genre-app").is_err());
+    }
+
+    proptest! {
+        #[test]
+        fn prop_genre_slug_matches_segment_oracle(s in "[a-zA-Z0-9 _-]{0,40}") {
+            // oracle: s is valid iff 1 <= s.len() <= 32 and splitting on '-' yields non-empty
+            // segments containing only ASCII lowercase letters or digits.
+            let expected = (1..=32).contains(&s.len())
+                && s.split('-').all(|seg| {
+                    !seg.is_empty()
+                        && seg
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                });
+            prop_assert_eq!(is_valid_genre_slug(&s), expected);
+        }
     }
 }

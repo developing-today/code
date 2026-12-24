@@ -35,7 +35,7 @@ Where each domain lives, in one rule: a domain's client surface, parser, and usa
 
 - `default.nix` — the Nix builder for all fleet packages. See [Building fleet](building.md).
 - `fleet-surfaces.json` — the placement registry: the execution surfaces placement may choose between, the owners they draw capacity from, and the laptop saturation flag. It is compiled into the binary (`include_str!`) and rendered by `fleet queue surfaces`. Add a surface by adding a registry entry and a compatible workflow.
-- `migrations/` — the fleet database migrations, numbered SQL files from `0001_agent.sql` through `0028_lane_rls.sql`, including their test, check, and rollback companions.
+- `migrations/` — the fleet database migrations, numbered SQL files from `0001_agent.sql` through `0029_force_rls.sql`, including their test, check, and rollback companions.
 - `repo-task-v1.schema.json` — the task packet schema that `fleet queue validate` checks a task packet against.
 - `smoke.sh` — the hermetic, per-variant, post-build smoke suite. See [Testing](testing.md).
 - `fleet-build-lock` — the bash helper that serialises heavy builds fleet-wide to a small number of slots. See [Building fleet](building.md).

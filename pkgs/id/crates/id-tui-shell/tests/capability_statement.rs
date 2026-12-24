@@ -277,14 +277,8 @@ fn statement_sends_match_the_frame_builders_exactly() {
     record(frames::input(b"a", None).expect("input builds"));
     record(frames::paste("pasted", None).expect("paste builds"));
     record(
-        frames::form_result(
-            "form",
-            "abcd1234",
-            "submit",
-            &serde_json::Map::new(),
-            None,
-        )
-        .expect("form_result builds"),
+        frames::form_result("form", "abcd1234", "submit", &serde_json::Map::new(), None)
+            .expect("form_result builds"),
     );
     record(frames::resize(80, 24).expect("resize builds"));
 

@@ -2260,40 +2260,62 @@ mod placement_coord_tests {
     }
 
     #[test]
-    fn coordinator_sweep_confirmed_github_live_list_membership_wins_over_stale_terminal_detail() {
+    fn coordinator_sweep_confirmed_github_run_lifecycle_releases_once_and_grants_fifo() {
         let t = fake_backend();
         let run_id = 7300;
         seed_confirmed_github_with_waiter(&t, run_id);
         let registry = coord_registry().unwrap();
         let repo = coord_surface_repo(&registry, "fleet-org");
         let mut gh = FakeGh {
-            // The complete live snapshot carries one running job; it replaces
-            // the confirmed reservation in occupancy rather than freeing it.
-            loads: HashMap::from([(repo.clone(), (1, 0))]),
+            // A complete live snapshot plus (running=0, queued=1) models the
+            // queued observation after the client has stopped polling.
+            loads: HashMap::from([(repo.clone(), (0, 1))]),
             live: HashMap::from([(repo.clone(), vec![run_id])]),
             live_errors: HashMap::new(),
-            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_states: HashMap::from([((repo.clone(), run_id), CoordRunState::Live)]),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
             run_calls: Mutex::new(Vec::new()),
         };
 
-        let summary = coordinator_sweep(&t, &gh, &now_iso());
-        assert_eq!(summary["github_released"], 0, "{summary}");
+        let queued = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(queued["github_released"], 0, "{queued}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+
+        // The next complete snapshot observes the same run executing. The
+        // coordinator still trusts live-list membership and does not poll a
+        // client or ask for terminal detail.
+        gh.loads.insert(repo.clone(), (1, 0));
+        let running = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(running["github_released"], 0, "{running}");
         assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
         assert!(gh.run_calls.lock().unwrap().is_empty());
 
-        // Oracle: the same client never polls; the next complete snapshot
-        // moves live -> successful terminal and admits only the oldest waiter.
-        gh.loads.clear();
+        // After the run leaves the complete live snapshot, successful
+        // terminal detail releases exactly once and advances the oldest
+        // waiter, leaving the younger waiter queued.
+        gh.loads.insert(repo.clone(), (0, 0));
         gh.live.clear();
+        gh.run_states
+            .insert((repo.clone(), run_id), CoordRunState::Succeeded);
         let terminal = coordinator_sweep(&t, &gh, &now_iso());
         assert_eq!(terminal["github_released"], 1, "{terminal}");
         assert_eq!(terminal["granted"], 1, "{terminal}");
         assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
         assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+
+        let repeated = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(repeated["github_released"], 0, "{repeated}");
+        assert_eq!(repeated["granted"], 0, "{repeated}");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
     }
 
     /// The fixed-clock oracle pins every inclusive lower bucket edge,

@@ -7,9 +7,9 @@
 //! by PR #25984), together with the §5 BLAKE3 Merkle commitments:
 //!
 //! - archive framing (§2.2): magic, canonical-JSON manifest and phase
-//!   records, concatenated opaque B19 receipt frames per phase (§6.4 —
-//!   receipt issuance/verification is §11 slice 2 and is deliberately NOT
-//!   implemented here; frames are carried as bytes), and a blob section
+//!   records, concatenated receipt frames per phase (§6.4 — the frames
+//!   are carried as bytes by this library; their issuance/verification
+//!   binding to B19 is §11 slice 2, in [`receipts`]), and a blob section
 //!   sorted ascending by digest with exactly the referenced blob set;
 //! - manifest (§2.3) with `run_id` and genesis-anchor derivation;
 //! - PhaseRecord (§4) as canonical JSON: sorted keys, no insignificant
@@ -27,9 +27,10 @@
 //! Reader validation is structural (§9 steps 1, 2 and the blob half of
 //! step 5): canonical parse, limit enforcement before allocation, chain
 //! continuity, blob digest recomputation, and input-bundle commitment
-//! recomputation. Receipt verification (§9 step 3), purity admission
-//! (step 4), scoped decryption (step 5) and re-execution (steps 6–7)
-//! belong to the verifier slice (§11 slice 3) and are out of scope here.
+//! recomputation. Receipt verification (§9 step 3) is the [`receipts`]
+//! binding's job (§11 slice 2); scoped decryption (step 5) and
+//! re-execution (steps 6–7) belong to the verifier slice (§11 slice 3)
+//! and are out of scope here.
 //!
 //! The blob set an archive must carry is, for this library, exactly the
 //! CIDs a reader can identify as blob references from the manifest and
@@ -42,6 +43,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+/// B19 receipt issuance/verification binding (spec §6, §11 slice 2),
+/// behind the default-on `receipts` feature.
+#[cfg(feature = "receipts")]
+pub mod receipts;
 
 /// First bytes of every `*.idpcap` archive (spec §2.2).
 pub const PCAP_MAGIC: &[u8] = b"developing-today/id-phase-capture/v1\n";

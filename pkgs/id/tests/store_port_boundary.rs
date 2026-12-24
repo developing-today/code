@@ -95,6 +95,15 @@ impl StorePort for id_transport_nats::NatsStream {
     };
 }
 
+// Request/response transport: the authenticated Iroh meta protocol handler.
+impl StorePort for id_sync::protocol::MetaProtocol {
+    const ENTRY: PortEntry = PortEntry {
+        kind: "transport",
+        owner_crate: "id-sync",
+        authority: "authenticated request/response dispatch and scoped failures; no storage ownership",
+    };
+}
+
 /// The classification the architecture document must agree with.
 fn classification() -> Vec<PortEntry> {
     vec![
@@ -104,6 +113,7 @@ fn classification() -> Vec<PortEntry> {
         id_sync::envelope_outbox::Outbox::ENTRY,
         id_store::port_adapter::StoreProfile::ENTRY,
         id_transport_nats::NatsStream::ENTRY,
+        id_sync::protocol::MetaProtocol::ENTRY,
     ]
 }
 
@@ -133,7 +143,15 @@ fn validate_classification(entries: &[PortEntry]) -> Result<(), FlatteningError>
             return Err(FlatteningError::DuplicateAuthority(entry.authority));
         }
     }
-    for required in ["blob", "event", "world", "sync", "record", "message-stream"] {
+    for required in [
+        "blob",
+        "event",
+        "world",
+        "sync",
+        "record",
+        "message-stream",
+        "transport",
+    ] {
         if !kinds.contains(required) {
             return Err(FlatteningError::MissingKind(required));
         }
@@ -174,9 +192,11 @@ fn each_port_is_a_distinct_type_with_a_distinct_owner() {
     assert_distinct_types::<id_transport_nats::NatsStream, id_store::store::StoreType>();
     assert_distinct_types::<id_transport_nats::NatsStream, id_sync::envelope_outbox::Outbox>();
     assert_distinct_types::<id_transport_nats::NatsStream, id_store::port_adapter::StoreProfile>();
+    assert_distinct_types::<id_sync::protocol::MetaProtocol, id_store::store::StoreType>();
+    assert_distinct_types::<id_sync::protocol::MetaProtocol, id_transport_nats::NatsStream>();
 
     let entries = classification();
-    assert_eq!(entries.len(), 6);
+    assert_eq!(entries.len(), 7);
     validate_classification(&entries).expect("the real classification is not flattened");
 }
 
@@ -380,6 +400,10 @@ fn fixture_rejects_flattening_all_stores_into_one() {
             kind: "store",
             ..id_transport_nats::NatsStream::ENTRY
         },
+        PortEntry {
+            kind: "store",
+            ..id_sync::protocol::MetaProtocol::ENTRY
+        },
     ];
     assert_eq!(
         validate_classification(&flattened),
@@ -494,6 +518,7 @@ fn architecture_doc_names_each_store_separately() {
         "EventStore",
         "FileJournal",
         "Outbox",
+        "MetaProtocol",
         "consumer-owned",
         "compatibility adapter",
     ] {
@@ -520,6 +545,7 @@ fn research_evidence_sources_exist() {
         "crates/id-worlds/src/world_store.rs",
         "crates/id-sync/src/envelope_outbox.rs",
         "crates/id-transport-nats/src/lib.rs",
+        "crates/id-sync/src/protocol.rs",
     ] {
         assert!(
             manifest_dir.join(rel).exists(),
@@ -556,6 +582,33 @@ fn research_inventory_tracks_the_boundary_contract_and_its_test() {
         entry.contains("pkgs/id/tests/store_port_boundary.rs"),
         "IDEA-0014 must point to the executable test that guards the contract"
     );
+}
+
+#[test]
+fn research_inventory_tracks_the_browser_record_io_and_its_conformance_test() {
+    // Oracle: the IDEA-0014 source inventory names the concrete record
+    // operations adapter and the test that exercises those operations.
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let inventory = std::fs::read_to_string(manifest_dir.join("book/research/idea-inventory.toml"))
+        .expect("the ID research idea inventory must exist");
+    let entry_start = inventory
+        .find("id = \"IDEA-0014\"")
+        .expect("IDEA-0014 must remain in the research inventory");
+    let entry_end = inventory[entry_start..]
+        .find("\n[[idea]]")
+        .map(|offset| entry_start + offset)
+        .unwrap_or(inventory.len());
+    let entry = &inventory[entry_start..entry_end];
+
+    for source in [
+        "pkgs/id/browser/src/indexeddb_store.ts",
+        "pkgs/id/browser/test/indexeddb_conformance.test.ts",
+    ] {
+        assert!(
+            entry.contains(source),
+            "IDEA-0014 must cite concrete record IO evidence: {source}"
+        );
+    }
 }
 
 #[test]
