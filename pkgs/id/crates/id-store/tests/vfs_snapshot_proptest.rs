@@ -138,7 +138,7 @@ proptest! {
         let rows: Vec<VfsRow> = specs
             .into_iter()
             .enumerate()
-            .map(|(i, (state, obs, gen, disp, fname, prod, tomb))| {
+            .map(|(i, (state, obs, generation, disp, fname, prod, tomb))| {
                 make_row(
                     NS,
                     TENANT,
@@ -153,7 +153,7 @@ proptest! {
                     None,
                     None,
                     None,
-                    gen,
+                    generation,
                     tomb,
                 )
             })
@@ -301,10 +301,13 @@ proptest! {
             "rows": rows.len() as u64,
             "digest": export.digest,
         }));
-        prop_assert!(matches!(
-            verify_snapshot(&export.bytes, &obj_manifest),
-            Err(SnapshotError::ObjectMismatch { .. })
-        ));
+        prop_assert!(
+            matches!(
+                verify_snapshot(&export.bytes, &obj_manifest),
+                Err(SnapshotError::ObjectMismatch { .. })
+            ),
+            "expected ObjectMismatch"
+        );
     }
 
     #[test]
