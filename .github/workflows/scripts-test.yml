@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run cert-exception/provider-crosswalk/group-commit/location-consent tests (#22110 #22121 #22122 #22127 lane-IZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cert_exception_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_provider_registry_crosswalk.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_group_commit_batcher.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_location_consent_cap.py' -v
+          python3 scripts/cert_exception_policy.py
+          python3 scripts/provider_registry_crosswalk.py
+          python3 scripts/group_commit_batcher.py
+          python3 scripts/location_consent_cap.py
       - name: Run roc-abi/tilt-navigation/compound-part/website-equivalent tests (#21990 #21844 #21732 #21555 lane-IX)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_roc_abi_negotiation.py' -v
