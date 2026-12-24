@@ -726,19 +726,18 @@ mod tests {
     #[test]
     fn format_owner_load_sanitizes_control_characters() {
         let line = format_owner_load(&json!({
-            "owner": "org
-injected",
+            "owner": "org\ninjected",
             "cap": 10,
             "gh_running": 1,
             "gh_queued": 0,
             "claims_active": 1,
             "occupancy": 2,
-            "load_read_at": "2026-12-24T00:00:00Z",
-            "load_source": "Broker	Coord",
+            "load_read_at": "2026-12-24T00:00:00Z
+",
+            "load_source": "Broker\tCoord",
         }));
-        assert!(!line.contains('
-'));
-        assert!(!line.contains(''));
+        assert!(!line.contains('\n'));
+        assert!(!line.contains('\n'));
         assert!(line.contains("owner=org?injected"));
         assert!(line.contains("load_source=Broker?Coord"));
     }
@@ -753,7 +752,6 @@ injected",
         assert!(broker.confirm("fp_x", Some(0)).is_err());
         assert!(broker.confirm("fp_x", Some(-7)).is_err());
         assert!(broker.release("fp_x", Some(-0.5)).is_err());
-        assert!(broker.claim_status("fp
-bad").is_err());
+        assert!(broker.claim_status("fp\nbad").is_err());
     }
 }
