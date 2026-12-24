@@ -258,7 +258,18 @@ proptest! {
         let verified_other = verify_commitment(&registry, &sign_commitment(&other_body, &signing_key), now + 10).unwrap();
         prop_assert_eq!(
             evaluate_commitments(&verified_commit, &verified_other),
-            Verdict::Contradiction(ContradictionCase::DivergentCommitments)
+            (
+                Verdict::Contradiction(ContradictionCase::DivergentCommitments),
+                Some(Contradiction {
+                    case: ContradictionCase::DivergentCommitments,
+                    transfer_id,
+                    payload_digest: digest,
+                    peer: "peer-a".to_owned(),
+                    at: now,
+                    retention_policy: policy,
+                    retention_expires: now + 500,
+                })
+            )
         );
 
         // Issue a genuine Accepted receipt for `outsider_key` via IngestGate + Issuer::accept.

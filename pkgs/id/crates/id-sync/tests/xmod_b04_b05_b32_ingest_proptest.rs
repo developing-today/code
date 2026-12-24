@@ -144,7 +144,7 @@ proptest! {
         bindings.bind(&identity, vk).expect("bind identity");
         let bound_ok = verify_bound_signature(&bindings, &identity, &vk, &preimage, &sig_bytes)
             .expect("bound signature verifies");
-        prop_assert_eq!(bound_ok.identity, identity);
+        prop_assert_eq!(bound_ok.identity, identity.clone());
 
         // 3. B32 ingest gate accepts on any ingress path, rejects replay, and rejects unsigned/wrong-signer.
         let mut scopes = BTreeSet::new();

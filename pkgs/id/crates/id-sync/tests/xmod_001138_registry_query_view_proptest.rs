@@ -240,11 +240,11 @@ proptest! {
         let w1_row = search
             .rows
             .iter()
-            .find(|r| r.shown.announcement.world_id == w1_id);
+            .find(|r| r.shown.announcement.announcement.world_id == w1_id);
         let Some(row) = w1_row else {
             return Err(TestCaseError::fail("world 1 missing from fresh_search"));
         };
-        prop_assert_eq!(row.shown.announcement.seq, seq_high);
+        prop_assert_eq!(row.shown.announcement.announcement.seq, seq_high);
         prop_assert_eq!(row.attribution.len(), 2);
         prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_low), "expected Listed");
         prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_high), "expected Listed");

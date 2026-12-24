@@ -55,7 +55,7 @@ proptest! {
         };
         let encoded = frame.encode().unwrap();
         let decoded = FrameV1::decode(&encoded).unwrap();
-        prop_assert_eq!(decoded.clone(), frame);
+        prop_assert_eq!(decoded.clone(), frame.clone());
         prop_assert_eq!(decoded.endpoint_kind().unwrap(), kind);
         prop_assert_eq!(decoded.extension(ext_kind).unwrap(), Some(ext_val.as_slice()));
 

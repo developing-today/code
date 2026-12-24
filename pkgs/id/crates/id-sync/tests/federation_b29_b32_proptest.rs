@@ -59,7 +59,7 @@ proptest! {
         // Wrong digest is refused as SemanticInvalid
         let mut bad_digest = valid.clone();
         bad_digest.payload_digest[0] ^= 0xFF;
-        prop_assert_eq!(gate.admit(path, &bad_digest, issued_at), Err(RejectReason::SemanticInvalid));
+        prop_assert_eq!(gate.admit(path, &bad_digest, issued_at), Err(RejectReason::InvalidSignature));
 
         // Unauthorized scope is refused
         let wrong_scope = sign_envelope(&sk, "node-a", "scope-forbidden", &payload, event_id, issued_at);

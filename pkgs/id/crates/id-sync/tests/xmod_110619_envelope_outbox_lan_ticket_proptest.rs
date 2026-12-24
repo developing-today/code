@@ -208,7 +208,7 @@ proptest! {
 
         let env_a = Envelope::signed(
             &signer,
-            EnvelopeKind::Request,
+            EnvelopeKind::FriendRequest,
             &from,
             &to,
             "world-a",
@@ -217,7 +217,7 @@ proptest! {
         )?;
         let env_b = Envelope::signed(
             &signer,
-            EnvelopeKind::Accept,
+            EnvelopeKind::FriendAccept,
             &from,
             &to,
             "world-a",
@@ -275,7 +275,7 @@ proptest! {
         let to = hex_encode(&[0x33; 32]);
         let env = Envelope::signed(
             &signer,
-            EnvelopeKind::Request,
+            EnvelopeKind::FriendRequest,
             &from,
             &to,
             "world-b",

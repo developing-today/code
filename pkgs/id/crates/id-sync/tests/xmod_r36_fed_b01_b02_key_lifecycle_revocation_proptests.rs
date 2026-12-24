@@ -297,7 +297,7 @@ proptest! {
         prop_assert!(early_rec.is_some() && late_rec.is_some());
         if let (Some(e), Some(l)) = (early_rec, late_rec) {
             prop_assert_eq!(
-                e.status,
+                e.status.clone(),
                 RecordStatus::Flagged {
                     flagged_at: t_now,
                     cause: AffectCause::AdmittedBeforeRevocation,
@@ -309,7 +309,7 @@ proptest! {
             prop_assert_eq!(e.admission_evidence.policy_version, policy_ver);
 
             prop_assert_eq!(
-                l.status,
+                l.status.clone(),
                 RecordStatus::Quarantined {
                     quarantined_at: t_now,
                     cause: AffectCause::AdmittedUnderRevocation,

@@ -139,7 +139,7 @@ proptest! {
             already_present,
             replaced,
         };
-        prop_assert_eq!(receipt.clone(), receipt);
+        prop_assert_eq!(receipt.clone(), receipt.clone());
         prop_assert!(!format!("{receipt:?}").is_empty(), "condition must hold");
     }
 }

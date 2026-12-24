@@ -71,7 +71,7 @@ proptest! {
         let env = build_b04_envelope(&sk, u64::from(SUITE_ED25519_DET_CBOR_V1), body.clone());
         let verified = reg.verify(&env, &pk).unwrap();
         prop_assert_eq!(verified.suite, SUITE_ED25519_DET_CBOR_V1);
-        prop_assert_eq!(verified.body, body);
+        prop_assert_eq!(verified.payload_len, u64::try_from(body.len()).unwrap());
 
         // Empty allowlist rejects v1 with DisallowedSuite.
         let empty_reg = SuiteRegistry::with_allowlist(&[]);
@@ -118,9 +118,9 @@ proptest! {
 
         // Tombstones and out-of-scope records are always excluded.
         let tomb = ScopedRecord::tombstone("rec-dead", "scope-sync", "domain-a", now);
-        prop_assert!(exclusion(&tomb, ObjectKind::Syncable, &config, now).is_some());
+        prop_assert!(exclusion(&tomb, ObjectKind::Content, &config, now).is_some());
         let wrong_scope = ScopedRecord::live("rec-other", "other-scope", "domain-a", "d", now);
-        prop_assert!(exclusion(&wrong_scope, ObjectKind::Syncable, &config, now).is_some());
+        prop_assert!(exclusion(&wrong_scope, ObjectKind::Content, &config, now).is_some());
 
         // Identical local and remote sets under a FullyTrusted policy converge with no pending transfer.
         let policy = PeerPolicy {

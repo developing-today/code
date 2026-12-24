@@ -99,7 +99,7 @@ proptest! {
         let signed = fields.sign(&key).unwrap();
         let encoded = signed.encode().unwrap();
         let decoded = CanonicalEnvelopeV1::decode(&encoded).unwrap();
-        prop_assert_eq!(decoded, signed.clone());
+        prop_assert_eq!(decoded.clone(), signed.clone());
         prop_assert_eq!(decoded.content_hash().unwrap(), signed.content_hash().unwrap());
 
         let frame_bytes = signed

@@ -206,10 +206,11 @@ proptest! {
         let mut count_win = RankedFind::new("a", prefer_name, Some(FindWindow::Count), &[]).unwrap();
 
         for item in &tags {
-            unbounded.push(item.clone()).unwrap();
-            first_win.push(item.clone()).unwrap();
-            last_win.push(item.clone()).unwrap();
-            count_win.push(item.clone()).unwrap();
+            let fresh = || TagInfo { name: item.name.clone(), format: item.format, hash: item.hash };
+            unbounded.push(fresh()).unwrap();
+            first_win.push(fresh()).unwrap();
+            last_win.push(fresh()).unwrap();
+            count_win.push(fresh()).unwrap();
         }
 
         let (total_all, rows_all) = unbounded.finish();

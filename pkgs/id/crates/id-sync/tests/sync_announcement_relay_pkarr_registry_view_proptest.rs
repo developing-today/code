@@ -117,7 +117,7 @@ proptest! {
         for i in 0..err_count {
             outcomes.push((
                 format!("https://err{i}.example.com"),
-                SinkOutcome::Transport("offline".to_owned()),
+                SinkOutcome::Unreachable { error: "offline".to_owned() },
             ));
         }
         let report = PublishReport { outcomes };
@@ -184,9 +184,9 @@ proptest! {
 
         // Detail resolves exact world_id and returns NotFound for an unknown prefix.
         let found = detail(&[published.clone()], &row.world_id, now + 10).unwrap();
-        prop_assert_eq!(found.world_id, row.world_id);
+        prop_assert_eq!(found.rows[0].world_id, row.world_id);
         let missing = detail(&[published], "0000000000000000", now + 10);
-        prop_assert!(matches!(missing, Err(DetailError::NotFound { .. })), "expected NotFound");
+        prop_assert!(matches!(missing, Err(DetailError::NotFound(_))), "expected NotFound");
 
         // normalized_name is idempotent.
         let norm = normalized_name(&name);

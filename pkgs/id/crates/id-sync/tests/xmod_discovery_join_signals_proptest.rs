@@ -135,7 +135,7 @@ proptest! {
 
         let absent = facts_state(&resolution.announcement.announcement, None);
         prop_assert!(!absent.is_verified());
-        prop_assert_eq!(absent, FactsState::Absent);
+        prop_assert_eq!(absent.clone(), FactsState::Absent);
         prop_assert_eq!(absent.disclosure(), FACTS_ABSENT_DISCLOSURE);
     }
 

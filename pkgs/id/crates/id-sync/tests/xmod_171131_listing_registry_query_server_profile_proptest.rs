@@ -151,13 +151,13 @@ proptest! {
 
         // Missing bound facts refuses fail-closed.
         let missing = verify_listing(&listed, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(missing.clone(), ListingRefusal::FactsMissing);
         prop_assert_eq!(missing.code(), "listing.facts_missing");
 
         // Tampered facts digest refuses with FactsMismatch.
         let other_facts = make_facts(operator_seed, &name, epoch + 1);
         let mismatch = verify_listing(&listed, Some(&other_facts), ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(mismatch, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(mismatch.clone(), ListingRefusal::FactsMismatch);
         prop_assert_eq!(mismatch.code(), "listing.facts_mismatch");
 
         // Unlisted world is refused in Registry source, accepted in Direct source.
@@ -173,7 +173,7 @@ proptest! {
             None,
         );
         let unlisted_err = verify_listing(&unlisted, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(unlisted_err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(unlisted_err.clone(), ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(unlisted_err.code(), "listing.unlisted_in_registry");
         let direct = verify_listing(&unlisted, None, ListingSource::Direct, BASE_NOW).unwrap();
         prop_assert_eq!(direct.facts, ListingFacts::Unbound);
@@ -192,7 +192,7 @@ proptest! {
             Some(facts_digest),
         );
         let app_err = verify_listing(&app_with_facts, Some(&facts), ListingSource::Direct, BASE_NOW).unwrap_err();
-        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(app_err.clone(), ListingRefusal::FactsOnApp);
         prop_assert_eq!(app_err.code(), "listing.facts_on_app");
     }
 

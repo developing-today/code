@@ -139,7 +139,7 @@ proptest! {
         let env = fields.sign(&key).unwrap();
         let frame_bytes = env.to_frame(base_frame(issuer, 1, 1000), Some(&route)).unwrap();
         let (opened, opened_route) = open_frame(&frame_bytes).unwrap();
-        prop_assert_eq!(opened, env);
+        prop_assert_eq!(opened, env.clone());
         prop_assert_eq!(opened_route, Some(route.clone()));
 
         // Omitting the committed route in to_frame must fail with ReplyRoute.

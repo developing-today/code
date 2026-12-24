@@ -142,7 +142,7 @@ proptest! {
         let to = hex_encode(&[0x44; 32]);
         let env = Envelope::signed(
             &signer,
-            EnvelopeKind::Request,
+            EnvelopeKind::FriendRequest,
             &from,
             &to,
             "world-host",

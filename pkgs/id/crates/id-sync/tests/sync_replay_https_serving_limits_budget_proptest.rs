@@ -146,6 +146,6 @@ proptest! {
             }
         }
         let page = graph.page(None, true).unwrap();
-        prop_assert!(page.items.len() >= stored_ids.len());
+        prop_assert!(page.len() >= stored_ids.len());
     }
 }

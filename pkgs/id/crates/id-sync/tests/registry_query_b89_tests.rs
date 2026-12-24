@@ -32,7 +32,7 @@ fn signed_world(seed: u8, name: &str, seq: u64, expires_at: u64) -> SignedAnnoun
 fn list_freshness_accepts_fresh_and_refuses_stale_copy() {
     let key = SigningKey::from_bytes(&[71; 32]);
     let mut reg = Registry::new(key, "policy").unwrap();
-    let w = signed_world(72, 1, 5_000);
+    let w = signed_world(72, "World 72", 1, 5_000);
     reg.include(w, 1_200).unwrap();
     let list = reg.publish(1_500).unwrap();
 

@@ -50,7 +50,7 @@ proptest! {
         prop_assert_eq!(record_profile(&wire).unwrap(), RecordProfile::LegacyArtifactJson);
         let decoded: SignedArtifact = serde_json::from_slice(&wire).unwrap();
         decoded.verify().unwrap();
-        prop_assert_eq!(decoded, art2);
+        prop_assert_eq!(decoded.clone(), art2);
 
         // Tampering with seq invalidates verification.
         let mut tampered = decoded;

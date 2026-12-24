@@ -313,7 +313,7 @@ proptest! {
         let all = search(&lists, "world", NOW);
         let unfiltered = search_filtered(&lists, "world", None, NOW);
         prop_assert_eq!(all.len(), 2);
-        prop_assert_eq!(all, unfiltered);
+        prop_assert_eq!(all.clone(), unfiltered);
 
         // w1 deduplicates to the higher seq from list2.
         let alpha = all

@@ -94,7 +94,7 @@ proptest! {
 
         // Verify facts_state and route_for on the resolved announcement.
         let fs = facts_state(&resolved.announcement.announcement, None);
-        prop_assert_eq!(fs, FactsState::Absent);
+        prop_assert_eq!(fs.clone(), FactsState::Absent);
         prop_assert!(!fs.is_verified());
         prop_assert_eq!(fs.disclosure(), FACTS_ABSENT_DISCLOSURE);
 
@@ -102,11 +102,11 @@ proptest! {
         cfg.relay_required = relay_required;
         let route = route_for(&cfg, Some(relay_url.as_str())).unwrap();
         if relay_required {
-            prop_assert_eq!(route, JoinRoute::RelayOnly { relay: relay_url });
+            prop_assert_eq!(route.clone(), JoinRoute::RelayOnly { relay: relay_url });
             prop_assert!(!route.opens_direct());
             prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
         } else {
-            prop_assert_eq!(route, JoinRoute::DirectAllowed { relay: Some(relay_url) });
+            prop_assert_eq!(route.clone(), JoinRoute::DirectAllowed { relay: Some(relay_url) });
             prop_assert!(route.opens_direct());
             prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
         }

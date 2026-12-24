@@ -81,7 +81,7 @@ proptest! {
             name,
             description: desc,
             subject: Subject::Endpoint {
-                node_id: world_id,
+                node_id: { let mut e = world_id; e[0] ^= 1; e },
                 relay: None,
             },
             occupancy: occ,

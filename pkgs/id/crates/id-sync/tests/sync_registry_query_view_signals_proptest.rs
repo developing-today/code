@@ -124,7 +124,7 @@ proptest! {
         for (q_row, v_row) in q_res.rows.iter().zip(v_res.rows.iter()) {
             prop_assert_eq!(q_row.attribution.len(), v_row.attribution.len());
             for ((_, q_st), v_attr) in q_row.attribution.iter().zip(v_row.attribution.iter()) {
-                prop_assert_eq!(StandingView::from(q_st), v_attr.standing);
+                prop_assert_eq!(StandingView::from(q_st), v_attr.standing.clone());
                 if let Standing::Listed { seq, .. } = q_st {
                     prop_assert_eq!(*seq, v_row.seq);
                 }

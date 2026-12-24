@@ -31,7 +31,7 @@ proptest! {
     #[test]
     fn prop_outbox_enqueue_dedup_and_terminal_outcomes(
         seed in 1u8..=250,
-        target in "[a-f0-9]{16}",
+        target in "[a-f0-9]{64}",
         text in "[a-zA-Z0-9 _-]{1,24}",
         deliver in any::<bool>(),
     ) {
@@ -73,7 +73,7 @@ proptest! {
     #[test]
     fn prop_outbox_retries_exhaust_at_max_attempts_and_withdraw_removes(
         seed in 1u8..=250,
-        target in "[a-f0-9]{16}",
+        target in "[a-f0-9]{64}",
         text in "[a-zA-Z0-9]{1,16}",
     ) {
         let dir = tempfile::tempdir().unwrap();

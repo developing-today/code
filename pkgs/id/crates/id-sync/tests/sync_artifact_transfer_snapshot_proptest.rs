@@ -135,7 +135,7 @@ proptest! {
         }
 
         prop_assert_eq!(collected.len(), serialized.len());
-        prop_assert_eq!(collected, serialized);
+        prop_assert_eq!(collected, serialized.clone());
 
         // Resuming past the end of the snapshot returns an empty complete page without panicking.
         let past_end_ctx = SnapshotReadContext {

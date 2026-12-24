@@ -55,7 +55,7 @@ proptest! {
         // DhtPolicy::from_worlds is Off when empty, Endpoint when non-empty, sorted and deduped.
         let policy = DhtPolicy::from_worlds(worlds.clone());
         if worlds.is_empty() {
-            prop_assert_eq!(policy, DhtPolicy::Off);
+            prop_assert_eq!(policy.clone(), DhtPolicy::Off);
             prop_assert!(!policy.is_on());
             prop_assert_eq!(policy.opted_in().count(), 0);
         } else {

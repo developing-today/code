@@ -151,7 +151,7 @@ proptest! {
 
         let page = log.page(&a1.author, 0);
         prop_assert_eq!(page.len(), 1);
-        prop_assert_eq!(page[0].hash, a1.hash);
+        prop_assert_eq!(page[0].hash.clone(), a1.hash);
     }
 
     #[test]

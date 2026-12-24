@@ -260,7 +260,7 @@ proptest! {
         };
         let (_adm, acc_receipt) = issuer.accept(&mut gate, IngressPath::Remote, &env, ctx1).unwrap();
         let acc_decoded = SignedReceipt::decode(&acc_receipt.encode()).unwrap();
-        prop_assert_eq!(acc_decoded, acc_receipt);
+        prop_assert_eq!(acc_decoded.clone(), acc_receipt);
         let acc_verified = verify(&registry, &acc_decoded, issued_at + 10).unwrap();
         prop_assert_eq!(acc_verified.assertion(), Assertion::Accepted);
 

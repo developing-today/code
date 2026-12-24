@@ -132,7 +132,7 @@ proptest! {
             reg.find_record("rec-under").unwrap().status,
             RecordStatus::Quarantined { cause: AffectCause::AdmittedUnderRevocation, .. }
         ), "expected AdmittedUnderRevocation");
-        prop_assert_eq!(reg.find_record("rec-other").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(reg.find_record("rec-other").unwrap().status.clone(), RecordStatus::Accepted);
 
         prop_assert_eq!(
             reg.admission_decision(&revoked_key, "peer-a", effective_from),
@@ -322,6 +322,6 @@ proptest! {
                 payload,
             )
             .unwrap();
-        prop_assert_eq!(rev_reg.find_record("ev-2").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(rev_reg.find_record("ev-2").unwrap().status.clone(), RecordStatus::Accepted);
     }
 }

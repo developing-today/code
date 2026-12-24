@@ -114,7 +114,7 @@ proptest! {
                 .expect("valid thin journal head encodes");
         prop_assert!(head_bytes.len() <= THIN_MAX_FRAME_BYTES);
         let (_, _, decoded_head) = decode_thin_frame(&head_bytes).expect("journal head decodes");
-        prop_assert_eq!(decoded_head, head_msg);
+        prop_assert_eq!(decoded_head, head_msg.clone());
 
         // BulkBackfill is forbidden on the Thin profile.
         let bulk_err = encode_thin_frame(

@@ -127,8 +127,13 @@ proptest! {
 
         let ab = changes(&a, &b);
         let ba = changes(&b, &a);
-        prop_assert_eq!(&ab.appeared, &ba.vanished);
-        prop_assert_eq!(&ab.vanished, &ba.appeared);
+        // Current contract (b23_routing_state::changes): a peer that disappears
+        // is `vanished` only when the after-state reports it down, otherwise it
+        // is `lost_sight`; symmetry therefore holds for vanished ∪ lost_sight.
+        let ba_gone: std::collections::BTreeSet<_> = ba.vanished.union(&ba.lost_sight).cloned().collect();
+        let ab_gone: std::collections::BTreeSet<_> = ab.vanished.union(&ab.lost_sight).cloned().collect();
+        prop_assert_eq!(&ab.appeared, &ba_gone);
+        prop_assert_eq!(&ab_gone, &ba.appeared);
         prop_assert_eq!(&ab.links_added, &ba.links_lost);
         prop_assert_eq!(&ab.links_lost, &ba.links_added);
 

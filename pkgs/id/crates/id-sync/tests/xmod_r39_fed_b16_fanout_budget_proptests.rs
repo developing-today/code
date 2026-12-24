@@ -76,7 +76,7 @@ proptest! {
         let reserved = ledger
             .reserve(res_id, vec_req.clone(), scopes.clone(), expires_at, now)
             .expect("reserve succeeds");
-        prop_assert_eq!(reserved, vec_req);
+        prop_assert_eq!(reserved, vec_req.clone());
         prop_assert!(ledger.is_open(&res_id));
         prop_assert_eq!(ledger.held(&Scope::Node, Dimension::PeerSlots), req_slots);
 

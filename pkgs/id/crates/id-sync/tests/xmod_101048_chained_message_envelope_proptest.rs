@@ -62,7 +62,7 @@ proptest! {
         let hop = relayed
             .append_hop(&relay_key, hop_at)
             .map_err(|err| TestCaseError::fail(format!("append_hop failed: {err}")))?;
-        prop_assert_eq!(hop.relay, relay_id);
+        prop_assert_eq!(hop.relay, relay_id.clone());
         prop_assert!(relayed.check_hops().is_ok());
 
         // Re-visiting the same relay is refused as a loop.

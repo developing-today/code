@@ -193,7 +193,7 @@ proptest! {
         prop_assert_eq!(affected, vec!["rec-early".to_string(), "rec-late".to_string()]);
 
         let r_early = rev.find_record("rec-early").unwrap();
-        prop_assert_eq!(r_early.signed_bytes, bytes_early);
+        prop_assert_eq!(r_early.signed_bytes.clone(), bytes_early);
         prop_assert_eq!(r_early.admission_evidence.policy_version, policy_ver);
         prop_assert_eq!(r_early.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert!(r_early.status.is_releasable());
@@ -206,7 +206,7 @@ proptest! {
         ), "expected AdmittedBeforeRevocation");
 
         let r_late = rev.find_record("rec-late").unwrap();
-        prop_assert_eq!(r_late.signed_bytes, bytes_late);
+        prop_assert_eq!(r_late.signed_bytes.clone(), bytes_late);
         prop_assert_eq!(r_late.admission_evidence.policy_version, policy_ver);
         prop_assert_eq!(r_late.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert!(!r_late.status.is_releasable());
@@ -234,7 +234,7 @@ proptest! {
         let cleared = rev.find_record("rec-late").unwrap();
         prop_assert!(cleared.status.is_releasable());
         prop_assert_eq!(cleared.status.historical_validity(), HistoricalValidity::Valid);
-        prop_assert_eq!(cleared.signed_bytes, bytes_late);
+        prop_assert_eq!(cleared.signed_bytes.clone(), bytes_late);
     }
 
     /// ReplayGuard distinguishes identical payloads with distinct event IDs, rejects

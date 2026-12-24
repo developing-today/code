@@ -209,7 +209,7 @@ proptest! {
         let mut gate1 = RelayGate::with_max_hops(&relay1_key, frontier.clone(), 1);
         let forwarded = match gate1.decide(&msg, 2_000) {
             GateDecision::Forward(out) => out,
-            other => prop_assert!(false, "expected Forward, got {other:?}"),
+            other => panic!("expected Forward, got {other:?}"),
         };
         prop_assert_eq!(forwarded.message_id().unwrap(), msg_id);
         prop_assert_eq!(forwarded.envelope, env);

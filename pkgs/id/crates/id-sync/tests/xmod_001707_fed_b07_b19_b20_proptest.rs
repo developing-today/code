@@ -198,7 +198,7 @@ proptest! {
             dedup.observe(&identity, now + 1),
             Classification::DuplicateInFlight
         );
-        prop_assert_eq!(dedup.complete(&identity.id, report_id), Ok(()));
+        prop_assert_eq!(dedup.complete(&identity, report_id), Ok(()));
         prop_assert_eq!(dedup.cached_outcome(&identity.id), Some(report_id));
         prop_assert_eq!(
             dedup.observe(&identity, now + 2),

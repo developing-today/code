@@ -167,7 +167,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("tempdir failed: {err}")))?;
         let journal = dir.path().join("outbox.jsonl");
         let id = env.id.clone();
-        let target = "target-peer";
+        let target = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         prop_assert_eq!(Payload::Envelope(env.clone()).key(target), id.clone());
 
         {

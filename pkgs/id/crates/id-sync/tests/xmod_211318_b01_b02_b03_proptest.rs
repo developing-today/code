@@ -157,7 +157,7 @@ proptest! {
             ), "expected AdmittedUnderRevocation");
         }
         if let Some(r) = reg.find_record("rec-after") {
-            prop_assert_eq!(r.status, RecordStatus::Accepted);
+            prop_assert_eq!(r.status.clone(), RecordStatus::Accepted);
         }
 
         // Admission during [t_from, t_until) is denied with RevokedKey.

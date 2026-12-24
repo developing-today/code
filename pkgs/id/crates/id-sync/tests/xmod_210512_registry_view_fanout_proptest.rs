@@ -239,7 +239,7 @@ proptest! {
         prop_assert_eq!(ans_late.results, vec![1]);
         prop_assert_eq!(ans_late.unanswered_peers, vec!["p-late".to_owned()]);
         prop_assert_eq!(ans_late.provenance[1].status, HopStatus::Timeout);
-        prop_assert_eq!(ans_late.provenance[1].responder_signature, None);
+        prop_assert_eq!(ans_late.provenance[1].responder_signature.clone(), None);
 
         // 2. Policy exclusion preserves Completeness::Complete.
         let policy_status = if use_ineligible {

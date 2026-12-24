@@ -157,21 +157,21 @@ proptest! {
             body.push(idx as u8);
             let env = match kind {
                 // 0: valid authorized envelope -> admitted
-                0 => sign_envelope(&alice_sk, "alice", SHARED_SCOPE, now, &body),
+                0 => sign_envelope(&alice_sk, "alice", SHARED_SCOPE, &body, *blake3::hash(&body).as_bytes(), now),
                 // 1: unknown signer -> refused
-                1 => sign_envelope(&carol_sk, "carol", SHARED_SCOPE, now, &body),
+                1 => sign_envelope(&carol_sk, "carol", SHARED_SCOPE, &body, *blake3::hash(&body).as_bytes(), now),
                 // 2: unauthorized scope -> refused
-                2 => sign_envelope(&alice_sk, "alice", PRIVATE_SCOPE, now, &body),
+                2 => sign_envelope(&alice_sk, "alice", PRIVATE_SCOPE, &body, *blake3::hash(&body).as_bytes(), now),
                 // 3: stale / expired envelope -> refused
-                3 => sign_envelope(&alice_sk, "alice", SHARED_SCOPE, now - 1_000, &body),
+                3 => sign_envelope(&alice_sk, "alice", SHARED_SCOPE, &body, *blake3::hash(&body).as_bytes(), now - 1_000),
                 // 4: tampered payload after signing -> refused
                 _ => {
-                    let mut e = sign_envelope(&alice_sk, "alice", SHARED_SCOPE, now, &body);
+                    let mut e = sign_envelope(&alice_sk, "alice", SHARED_SCOPE, &body, *blake3::hash(&body).as_bytes(), now);
                     e.payload.push(0xFF);
                     e
                 }
             };
-            let res = gate.admit(&env, IngressPath::Remote, now);
+            let res = gate.admit(IngressPath::Remote, &env, now);
             if *kind == 0 {
                 prop_assert!(res.is_ok());
             } else {
@@ -229,7 +229,7 @@ proptest! {
             ));
         }
 
-        let plan = plan_exchange(&cfg, &local, &[], None, &GateEvidence::Verified, now);
+        let plan = plan_exchange(&cfg, &local, &[], None, &GateEvidence::all_pass(), now);
         prop_assert_eq!(plan.push_content.len(), shared_count);
         for pushed in &plan.push_content {
             prop_assert!(pushed.starts_with("shared-"));
@@ -249,7 +249,7 @@ proptest! {
             .filter(|r| r.record_id.starts_with("shared-"))
             .cloned()
             .collect();
-        let after = plan_exchange(&cfg, &local, &remote_shared, None, &GateEvidence::Verified, now);
+        let after = plan_exchange(&cfg, &local, &remote_shared, None, &GateEvidence::all_pass(), now);
         prop_assert!(!after.has_pending_transfer());
         prop_assert!(after.converged());
     }
@@ -293,7 +293,7 @@ proptest! {
             &mut rep_b,
             &scope_cfg,
             None,
-            &GateEvidence::Verified,
+            &GateEvidence::all_pass(),
             now + 10,
         );
 

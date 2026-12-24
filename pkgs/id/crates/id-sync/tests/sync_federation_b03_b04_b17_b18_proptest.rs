@@ -70,7 +70,7 @@ proptest! {
             issued_at: now,
         };
         prop_assert!(matches!(
-            guard.admit(&zero_ev, now),
+            guard.admit(zero_ev.clone(), now),
             Err(ReplayError::MalformedEnvelope { .. })
         ), "expected MalformedEnvelope");
 
@@ -82,14 +82,14 @@ proptest! {
             payload_digest: payload_a,
             issued_at: now,
         };
-        let accepted = guard.admit(&ev, now).unwrap();
+        let accepted = guard.admit(ev.clone(), now).unwrap();
         prop_assert_eq!(accepted.event_id, event_id);
         prop_assert_eq!(accepted.fresh_until, window.fresh_until(now));
         prop_assert_eq!(guard.ledger_len(), 1);
 
         // Re-presenting identical event fails with Replay.
         prop_assert!(matches!(
-            guard.admit(&ev, now),
+            guard.admit(ev.clone(), now),
             Err(ReplayError::Replay { .. })
         ), "expected Replay");
 
@@ -100,7 +100,7 @@ proptest! {
             issued_at: now,
         };
         prop_assert!(matches!(
-            guard.admit(&conflict, now),
+            guard.admit(conflict.clone(), now),
             Err(ReplayError::BindingConflict { .. })
         ), "expected BindingConflict");
 
@@ -119,7 +119,7 @@ proptest! {
             issued_at: now - max_age - 1,
         };
         prop_assert!(matches!(
-            guard.admit(&expired, now),
+            guard.admit(expired.clone(), now),
             Err(ReplayError::Expired { .. })
         ), "expected Expired");
     }

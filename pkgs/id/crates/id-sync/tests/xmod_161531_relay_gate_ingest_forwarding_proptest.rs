@@ -68,7 +68,7 @@ proptest! {
         prop_assert_eq!(forwarded.message_id().expect("forwarded id"), orig_id);
         prop_assert_eq!(forwarded.envelope, msg.envelope);
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay_id.as_str(), gate.relay_id());
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id());
         prop_assert!(forwarded.check_hops().is_ok());
         prop_assert_eq!(gate.forwarded(), 1);
         prop_assert_eq!(gate.dedupe_len(), 1);

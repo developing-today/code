@@ -72,7 +72,7 @@ proptest! {
         let uri = ticket.to_uri().unwrap();
         prop_assert!(uri.starts_with(SHAPE2_TICKET_URI_PREFIX));
         let decoded = Shape2Ticket::from_uri(&uri, Some(issued_at_ms + 1)).unwrap();
-        prop_assert_eq!(decoded, ticket);
+        prop_assert_eq!(decoded, ticket.clone());
 
         // Wrong URI prefix fails closed
         prop_assert!(matches!(
@@ -154,7 +154,7 @@ proptest! {
         let relay2_sk = SigningKey::from_bytes(&relay2_seed);
         prop_assume!(relay1_sk.verifying_key() != relay2_sk.verifying_key());
 
-        let env = ChainedEnvelope::sign(
+        let env = ChainedEnvelope::signed(
             &origin_sk,
             "group-alpha",
             seq,
@@ -181,7 +181,7 @@ proptest! {
 
         let forwarded = match gate1.decide(&msg, at + 1) {
             GateDecision::Forward(m) => m,
-            GateDecision::Refuse(r) => prop_assert!(false, "unexpected refusal: {r}"),
+            GateDecision::Refuse(r) => panic!("unexpected refusal: {r}"),
         };
         prop_assert_eq!(forwarded.message_id().unwrap(), msg_id);
         prop_assert_eq!(forwarded.hops.len(), 1);

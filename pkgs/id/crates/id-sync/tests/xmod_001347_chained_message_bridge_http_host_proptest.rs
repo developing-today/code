@@ -131,7 +131,7 @@ proptest! {
         busy in any::<bool>(),
     ) {
         let sk = SigningKey::from_bytes(&origin_seed);
-        let mut dedupe = DedupeSet::new(cap);
+        let mut dedupe = DedupeSet::new();
         let mut ids = Vec::with_capacity(count);
         for i in 0..count {
             let env = ChainedEnvelope::signed(
@@ -144,24 +144,22 @@ proptest! {
                 1_000 + i as u64,
             )
             .unwrap();
-            let mid = env.message_id().unwrap();
-            let first_outcome = if dedupe.observe(&mid) {
+            let _mid = env.message_id().unwrap();
+            let first_outcome = if dedupe.observe(&env).expect("observe succeeds") {
                 EnvelopeReceived::Applied
             } else {
                 EnvelopeReceived::Duplicate
             };
             prop_assert_eq!(first_outcome, EnvelopeReceived::Applied);
 
-            let second_outcome = if dedupe.observe(&mid) {
+            let second_outcome = if dedupe.observe(&env).expect("observe succeeds") {
                 EnvelopeReceived::Applied
             } else {
                 EnvelopeReceived::Duplicate
             };
-            if cap == 0 {
-                prop_assert_eq!(second_outcome, EnvelopeReceived::Applied);
-            } else {
-                prop_assert_eq!(second_outcome, EnvelopeReceived::Duplicate);
-            }
+            // Current DedupeSet has a fixed default capacity (no capacity-0 mode):
+            // a second observation of the same envelope is always a duplicate.
+            prop_assert_eq!(second_outcome, EnvelopeReceived::Duplicate);
 
             let avail: Availability<Option<EnvelopeReceived>> = if busy {
                 Availability::Busy

@@ -74,9 +74,9 @@ proptest! {
         let payload = signed_graph_record_bytes(&sk, graph_id, &body_bytes);
 
         // `record_join` recognizes and validates the signed graph record.
-        prop_assert!(is_joined_record(&payload));
+        prop_assert!(is_joined_record(&event_id, &payload));
         let env = sign_envelope(&sk, signer, scope, &payload, event_id, issued_at);
-        prop_assert!(check_join(&env).is_ok());
+        prop_assert!(check_join(&*blake3::hash(&payload).as_bytes(), &sk.verifying_key().to_bytes(), &graph_id, &payload).is_ok());
 
         // `record_store` canonical envelope round-trip + truncation / trailing-byte refusal.
         let wire = encode_envelope(&env);
@@ -87,7 +87,7 @@ proptest! {
         with_trailing.push(0xAA);
         prop_assert!(matches!(
             decode_envelope(&with_trailing),
-            Err(RecordStoreError::TrailingBytes { .. } | RecordStoreError::Malformed(_))
+            Err(RecordStoreError::Decode(_))
         ), "expected Malformed");
         prop_assert!(decode_envelope(&wire[..wire.len() - 1]).is_err());
 
@@ -130,8 +130,8 @@ proptest! {
         // Outer envelope signed by a different key than the inner GraphRecord -> JoinRefusal.
         let mismatched_env = sign_envelope(&outer_sk, "node:outer", "world/beta", &payload, event_id, issued_at);
         prop_assert!(matches!(
-            check_join(&mismatched_env),
-            Err(JoinRefusal::SignerKeyMismatch | JoinRefusal::InnerEnvelope(_))
+            check_join(&*blake3::hash(&payload).as_bytes(), &outer_sk.verifying_key().to_bytes(), &graph_id, &payload),
+            Err(JoinRefusal::SignerMismatch)
         ));
 
         // Stale envelope is rejected by IngestGate and leaves admitted_count == 0.
@@ -144,7 +144,7 @@ proptest! {
         let stale_now = issued_at.saturating_add(max_age).saturating_add(1);
         prop_assert_eq!(
             gate.admit(IngressPath::Remote, &valid_env, stale_now),
-            Err(RejectReason::TooOld)
+            Err(RejectReason::Stale)
         );
         prop_assert_eq!(gate.admitted_count(), 0);
 

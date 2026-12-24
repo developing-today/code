@@ -155,7 +155,7 @@ proptest! {
         prop_assert_eq!(frame.sequence, 42);
         prop_assert_eq!(meta.profile, profile);
         prop_assert_eq!(meta.sync_state, sync_state);
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
 
         // Thin negotiated session must refuse both encoding and decoding RichMessage.
         let thin_enc = encode_rich_frame(
@@ -257,7 +257,7 @@ proptest! {
         prop_assert_eq!(meta.qos, qos);
         prop_assert_eq!(meta.sync_state, sync_state);
         prop_assert_eq!(meta.interest, Some(InterestScope::SingleRoom(room_id)));
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
 
         // BulkBackfill QoS is unconditionally rejected by Thin profile.
         let bulk = encode_thin_frame(

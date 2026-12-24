@@ -190,7 +190,7 @@ proptest! {
         // Verify Flagged vs Quarantined statuses and historical validity.
         let r_before = reg.find_record("rec-before").expect("rec-before exists");
         prop_assert_eq!(
-            r_before.status,
+            r_before.status.clone(),
             RecordStatus::Flagged {
                 flagged_at: recorded_at,
                 cause: AffectCause::AdmittedBeforeRevocation,
@@ -201,7 +201,7 @@ proptest! {
 
         let r_under = reg.find_record("rec-under").expect("rec-under exists");
         prop_assert_eq!(
-            r_under.status,
+            r_under.status.clone(),
             RecordStatus::Quarantined {
                 quarantined_at: recorded_at,
                 cause: AffectCause::AdmittedUnderRevocation,

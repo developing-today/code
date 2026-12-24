@@ -280,7 +280,7 @@ proptest! {
         let divs = divergence(&inv_empty, &inv_local);
         prop_assert_eq!(divs.len(), 1);
         prop_assert_eq!(divs[0].object_id, object_id);
-        prop_assert_eq!(divs[0].missing_local, vec![event_id]);
+        prop_assert_eq!(divs[0].missing_local.clone(), vec![event_id]);
         prop_assert!(divs[0].missing_remote.is_empty());
     }
 }

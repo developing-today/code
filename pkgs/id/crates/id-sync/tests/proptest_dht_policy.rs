@@ -33,7 +33,7 @@ proptest! {
     #[test]
     fn from_worlds_empty_collapses_to_off(_dummy in 0u8..1) {
         let policy = DhtPolicy::from_worlds(Vec::<String>::new());
-        prop_assert_eq!(policy, DhtPolicy::Off);
+        prop_assert_eq!(policy.clone(), DhtPolicy::Off);
         prop_assert!(!policy.is_on());
         prop_assert_eq!(policy.opted_in().next(), None);
         prop_assert_eq!(DhtPolicy::default(), DhtPolicy::Off);

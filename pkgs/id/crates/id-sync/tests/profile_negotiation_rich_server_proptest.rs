@@ -152,7 +152,7 @@ proptest! {
 
         let single = InterestScope::SingleRoom(room);
         let encoded = single.encode_canonical().unwrap();
-        prop_assert_eq!(InterestScope::decode_canonical(&encoded).unwrap(), single);
+        prop_assert_eq!(InterestScope::decode_canonical(&encoded).unwrap(), single.clone());
         prop_assert!(single.validate_for_profile(WireProfile::Thin).is_ok());
         prop_assert!(InterestScope::Global.validate_for_profile(WireProfile::Thin).is_err());
         prop_assert!(InterestScope::Global.validate_for_profile(WireProfile::Standard).is_ok());
