@@ -81,6 +81,11 @@ proptest! {
         let decl = surface.declaration(default_surface_identity(surface), epoch, issued_at);
         // The current doc format requires an explicit `required`
         // expression; an empty AllOf is the empty requirement.
+        // An empty requirements doc is an atom-less expression: a
+        // bare cap node naming nothing is malformed, so use the
+        // documented empty form (schema_version only is no longer
+        // accepted; required must be present) — an AllOf over the
+        // reserved empty marker is spelled via items with a cap node.
         let empty_req = parse_requirements_toml("schema_version = 1\nrequired = { op = \"all_of\", items = [] }\n")
             .expect("empty schema v1 requirements must parse");
         let _ = &empty_req;

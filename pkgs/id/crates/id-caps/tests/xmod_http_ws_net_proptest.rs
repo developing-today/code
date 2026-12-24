@@ -89,7 +89,7 @@ proptest! {
         prop_assert!(validate_http_fetch_url(&http_plain).is_ok());
         prop_assert!(validate_http_fetch_url(&http_creds).is_err());
         // http.request accepts http URLs under the current contract.
-        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_plain})).is_ok());
+        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_plain})).is_ok(), "condition must hold");
         prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_creds})).is_err(), "condition must hold");
         // Both ws and wss URLs validate under the current contract.
         prop_assert!(validate_ws_url(&ws_plain).is_some());

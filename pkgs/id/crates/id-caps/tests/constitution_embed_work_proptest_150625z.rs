@@ -272,8 +272,8 @@ proptest! {
                 text: chunk_a.clone(),
             },
             // The seen revision is the document's own revision
-            // (0 for a freshly defined document).
-            0,
+            // (1 for a freshly defined document: the define entry).
+            1,
             t0 + 5,
         );
         prop_assert!(rev1.is_ok());
