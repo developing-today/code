@@ -5,6 +5,7 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import cards.Cards
+import kit.Panel
 
 ## freecell: FreeCell solitaire with numbered deals.
 ##
@@ -522,10 +523,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore -------------------------------------------------
 

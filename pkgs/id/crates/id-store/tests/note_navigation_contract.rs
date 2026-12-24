@@ -2,9 +2,7 @@
 
 use id_core::id_shape::{ContentId, HashProfile};
 use id_store::note_links::LinkProjection;
-use id_store::note_navigation::{
-    TalkPostRef, project_navigation_subgraph, project_note_subgraph,
-};
+use id_store::note_navigation::{TalkPostRef, project_navigation_subgraph, project_note_subgraph};
 use p2panda_core::Hash;
 
 #[test]

@@ -418,3 +418,6 @@ expect {
         and !Str.contains(out, "\"line 2\"")
         and Str.contains(out, "\"line 3\"")
 }
+
+## Panel.table_text puts the status first, indents each row, and ends with the message.
+expect Panel.table_text("TURN p1", ["hand: 2C", "trick: (empty)"], "Your lead.") == "TURN p1\n  hand: 2C\n  trick: (empty)\nYour lead."

@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::block_list::{BlockKind, BlockList, BlockLookup};
 use id_events::pull_policy::{PullGate, PullPolicy, PullRefused};

@@ -70,7 +70,11 @@ fn input_class_ranks_ordering_and_serde_snake_case_roundtrip() {
 fn cap_source_input_class_mapping_and_serde_roundtrip() {
     let cases = [
         (CapSource::Pure, None, "\"pure\""),
-        (CapSource::WorldLocal, Some(InputClass::Journal), "\"world_local\""),
+        (
+            CapSource::WorldLocal,
+            Some(InputClass::Journal),
+            "\"world_local\"",
+        ),
         (
             CapSource::ClientDevice,
             Some(InputClass::ExternalCaptures),

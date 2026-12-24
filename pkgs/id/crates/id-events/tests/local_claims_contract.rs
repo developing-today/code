@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_events::local_claims::{FILE_NAME, LocalClaims, scope_prefix_error, split_scope_prefix};
 use p2panda_core::Hash;

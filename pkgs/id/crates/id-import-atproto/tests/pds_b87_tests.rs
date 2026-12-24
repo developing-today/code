@@ -52,7 +52,10 @@ fn pds_client_get_repo_car_and_get_blob_return_raw_bytes() {
     };
     let mut client = PdsClient::new(&mut fetcher, "https://pds.example.com");
     assert_eq!(client.get_repo_car("did:plc:pdsb87").unwrap(), b"raw-bytes");
-    assert_eq!(client.get_blob("did:plc:pdsb87", &cid).unwrap(), b"raw-bytes");
+    assert_eq!(
+        client.get_blob("did:plc:pdsb87", &cid).unwrap(),
+        b"raw-bytes"
+    );
 
     assert!(fetcher.urls[0].contains("com.atproto.sync.getRepo"));
     assert!(fetcher.urls[1].contains("com.atproto.sync.getBlob"));

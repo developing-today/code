@@ -38,12 +38,16 @@ fn relay_persists_records_and_preserves_first_seen() {
     let req = request(&succ_admin, &pub_hex(&succ_dev), &head, 1_000, "lost").unwrap();
 
     let mut relay = RecoveryRelay::open(&path).unwrap();
-    let r1 = relay.relay(RelayedRecord::Keyset(genesis.clone()), 100).unwrap();
+    let r1 = relay
+        .relay(RelayedRecord::Keyset(genesis.clone()), 100)
+        .unwrap();
     assert!(r1.new);
     assert_eq!(r1.first_seen, 100);
 
     // Re-relaying at a later timestamp preserves original first_seen.
-    let r1_dup = relay.relay(RelayedRecord::Keyset(genesis.clone()), 999).unwrap();
+    let r1_dup = relay
+        .relay(RelayedRecord::Keyset(genesis.clone()), 999)
+        .unwrap();
     assert!(!r1_dup.new);
     assert_eq!(r1_dup.first_seen, 100);
 

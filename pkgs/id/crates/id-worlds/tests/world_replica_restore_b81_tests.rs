@@ -20,14 +20,9 @@ fn parse_and_restore_replica_journal_from_created_entry() {
 
     let dir = Directory::default();
     let subjects = BTreeSet::new();
-    let restored = restore_replica_journal(
-        "world-rep",
-        WorldLimits::default(),
-        &bytes,
-        &dir,
-        &subjects,
-    )
-    .unwrap();
+    let restored =
+        restore_replica_journal("world-rep", WorldLimits::default(), &bytes, &dir, &subjects)
+            .unwrap();
     assert_eq!(restored.cursor.entries, 1);
     assert_eq!(restored.cursor.sequence, 0);
     assert_eq!(restored.cursor.header_version, 1);

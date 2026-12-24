@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_events::idset::{
     Entry, Excludes, MAX_BODY_BYTES, MAX_ENTRIES, MAX_SCOPE_BYTES, RESCIND_KIND, Rescind, VERSION,

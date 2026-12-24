@@ -10,11 +10,11 @@ use id_worlds::kitty_still::{
 };
 
 const ONE_BY_ONE_PNG: &[u8] = &[
-    0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D',
-    b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
-    0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00,
-    0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, b'I',
-    b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+    0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D', b'R',
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0a, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae,
+    0x42, 0x60, 0x82,
 ];
 
 struct MemStillSource(HashMap<blake3::Hash, Vec<u8>>);
@@ -34,13 +34,18 @@ fn prepares_passthrough_png_and_enforces_budget_and_errors() {
     };
     assert_eq!(
         budget.cell_size(),
-        (u32::from(FALLBACK_CELL_WIDTH_PX), u32::from(FALLBACK_CELL_HEIGHT_PX))
+        (
+            u32::from(FALLBACK_CELL_WIDTH_PX),
+            u32::from(FALLBACK_CELL_HEIGHT_PX)
+        )
     );
     assert_eq!(budget.pixel_box(), (100, 100));
 
     let mut gate = GraphicsGate::new(true);
     gate.record_answer(PayloadClass::Png, true);
-    let prepared = prepare_still(ONE_BY_ONE_PNG, budget, &gate).unwrap().unwrap();
+    let prepared = prepare_still(ONE_BY_ONE_PNG, budget, &gate)
+        .unwrap()
+        .unwrap();
     assert_eq!(prepared.width(), 1);
     assert_eq!(prepared.height(), 1);
     assert!(prepared.is_passthrough());
@@ -65,7 +70,10 @@ fn lookup_still_verifies_content_hash() {
     map.insert(wrong_hash, ONE_BY_ONE_PNG.to_vec());
     let src = MemStillSource(map);
 
-    assert_eq!(lookup_still(&src, &good_hash).unwrap().as_ref(), ONE_BY_ONE_PNG);
+    assert_eq!(
+        lookup_still(&src, &good_hash).unwrap().as_ref(),
+        ONE_BY_ONE_PNG
+    );
     assert!(matches!(
         lookup_still(&src, &wrong_hash),
         Err(StillLookupError::HashMismatch { .. })

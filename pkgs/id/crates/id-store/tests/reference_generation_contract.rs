@@ -13,7 +13,10 @@ fn generation_authority_tracks_preconditions_and_registers_once() {
     auth.attest_non_reuse_proven();
     assert!(auth.deletion_enabled());
 
-    let cid = CanonicalId { content_id: [5u8; 32], payload_id: [5u8; 32] };
+    let cid = CanonicalId {
+        content_id: [5u8; 32],
+        payload_id: [5u8; 32],
+    };
     let key: PhysicalKey = auth.register(cid).unwrap();
     assert!(!key.render().is_empty());
 

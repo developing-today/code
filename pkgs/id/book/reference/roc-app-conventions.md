@@ -93,7 +93,8 @@ the same way in every app. Use `Commands.dispatch_rows` when the app lists
 results in `extra_lines`, and `Commands.route_event` when the host sends
 JSON events. A utility app with presets, history, undo and export takes
 those commands from id-utility-kit instead of writing them again. A seated
-table game's view is `Panel.seated_table`.
+table game's view is `Panel.seated_table`, and a table or board game's
+terminal view is `Panel.table_text`.
 
 ## Saves and records
 

@@ -9,7 +9,8 @@ use id_worlds::world::{
 
 fn world_with_jurisdiction(jurisdiction: &str) -> WorldRecord {
     let mut host = HostFile::empty(Path::new("/srv/id-worlds"));
-    host.worlds.insert("arena".to_owned(), WorldRecord::default());
+    host.worlds
+        .insert("arena".to_owned(), WorldRecord::default());
     host.bind_jurisdiction("arena", jurisdiction).unwrap();
     host.worlds.remove("arena").unwrap()
 }
@@ -40,9 +41,11 @@ fn coordinator_reconciles_missing_and_present_receipts_and_flags_stuck() {
     // A handoff whose export has not been observed is still at its
     // source: never stuck, and with no in-transit status.
     assert!(!active.is_stuck(1_000 + STUCK_THRESHOLD_MS + 1));
-    assert!(coord
-        .in_transit_status("ent-r", 1_000 + STUCK_THRESHOLD_MS + 1)
-        .is_none());
+    assert!(
+        coord
+            .in_transit_status("ent-r", 1_000 + STUCK_THRESHOLD_MS + 1)
+            .is_none()
+    );
 
     assert_eq!(
         coord.reconcile("hf-r", None, None, 2_000).unwrap(),
@@ -87,7 +90,9 @@ fn coordinator_reconciles_missing_and_present_receipts_and_flags_stuck() {
         payload_digest: "dig-1".to_owned(),
     };
     assert!(matches!(
-        coord.reconcile("hf-r", Some(&exp), Some(&imp), 63_000).unwrap(),
+        coord
+            .reconcile("hf-r", Some(&exp), Some(&imp), 63_000)
+            .unwrap(),
         ReconcileOutcome::Completed(_)
     ));
 }

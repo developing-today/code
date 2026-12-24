@@ -12,7 +12,11 @@ fn subscription_url_builders_format_cursor_and_wanted_dids() {
     assert!(firehose.contains("com.atproto.sync.subscribeRepos"));
     assert!(firehose.contains("cursor=1234"));
 
-    let js = jetstream_url("wss://jetstream2.us-east.bsky.network", Some(99), &["did:plc:alice"]);
+    let js = jetstream_url(
+        "wss://jetstream2.us-east.bsky.network",
+        Some(99),
+        &["did:plc:alice"],
+    );
     assert!(js.contains("cursor=99"));
     assert!(js.contains("wantedDids="));
 }
@@ -25,9 +29,7 @@ fn parse_jetstream_event_and_live_follow_apply_create_and_dedupe() {
     let record_value =
         id_import_atproto::cbor::Value::from_json(&serde_json::json!({"text": "live hello"}))
             .unwrap();
-    let cid = id_import_atproto::cid::Cid::for_bytes(
-        &record_value.encode_canonical().unwrap(),
-    );
+    let cid = id_import_atproto::cid::Cid::for_bytes(&record_value.encode_canonical().unwrap());
     let msg = format!(
         r#"{{
         "did": "did:plc:alice",

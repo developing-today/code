@@ -14,7 +14,7 @@ import re
 
 workflow = Path(".github/workflows/mcpx.yml").read_text()
 docs = Path("pkgs/mcpx/docs/testing.md").read_text()
-triggers = workflow.split("on:\n", 1)[1].split("# Push-to-main runs", 1)[0]
+triggers = workflow.split("\non:\n", 1)[1].split("\nconcurrency:", 1)[0]
 # The PR stress leg is dormant under the main-only CI policy. Keep its
 # budget checks below and guard what can consume a runner today.
 if set(re.findall(r"^  ([a-z_]+):", triggers, re.M)) != {"push", "schedule", "workflow_dispatch"}:
@@ -42,6 +42,9 @@ if "concurrency:\n  group: " + group + "\n  cancel-in-progress: false\n" not in 
 budget_job = workflow.split("\n  budget:\n", 1)[1].split("    outputs:", 1)[0]
 if "    if: ${{ !cancelled() }}" not in budget_job:
     raise SystemExit("record failed checks without scheduling budget jobs on cancellation")
+basic = workflow.split("\n  test:\n", 1)[1].split("\n      - name:", 1)[0]
+if "ref: ${{ github.event.pull_request.head.sha || github.sha }}" not in basic:
+    raise SystemExit("queued basic tests must check out the event commit")
 try:
     stress_pr = workflow.split("  stress-pr:\n", 1)[1].split("\n  stress-nightly:\n", 1)[0]
 except IndexError as exc:

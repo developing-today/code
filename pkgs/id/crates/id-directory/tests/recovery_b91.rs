@@ -19,7 +19,10 @@ fn hex_pub(k: &SigningKey) -> String {
 fn recovery_constants_match_protocol_values() {
     assert_eq!(RECOVERY_DELAY_SECONDS, 259_200);
     assert_eq!(CANCELLED_BY_SURVIVING_KEY, "cancelled-by-surviving-key");
-    assert_eq!(CANCELLED_BY_GUARDIAN_PROCESS, "cancelled-by-guardian-process");
+    assert_eq!(
+        CANCELLED_BY_GUARDIAN_PROCESS,
+        "cancelled-by-guardian-process"
+    );
 }
 
 #[test]

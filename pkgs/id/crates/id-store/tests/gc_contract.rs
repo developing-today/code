@@ -10,7 +10,10 @@ fn gc_candidate_terminal_states_and_memory_store_faults() {
     assert!(!MANIFEST_SCHEMA.is_empty());
     assert!(!CandidateState::Pending.is_terminal());
     assert!(CandidateState::Kept(KeepReason::Referenced).is_terminal());
-    let key = PhysicalKey { content_id: [1u8; 32], generation: 0 };
+    let key = PhysicalKey {
+        content_id: [1u8; 32],
+        generation: 0,
+    };
     assert!(CandidateState::Reclaimed(key).is_terminal());
 
     let mut store = MemoryObjectStore::new();
@@ -19,10 +22,7 @@ fn gc_candidate_terminal_states_and_memory_store_faults() {
     assert_eq!(store.stored_bytes(), 5);
 
     store.fail_next_deletes(1);
-    assert!(matches!(
-        store.delete(&key),
-        Err(StoreFault::Unavailable)
-    ));
+    assert!(matches!(store.delete(&key), Err(StoreFault::Unavailable)));
     assert!(store.contains(&key));
 
     store.delete(&key).unwrap();

@@ -210,8 +210,14 @@ fn newline_terminated_invalid_utf8_and_mid_log_corruption_are_fatal() {
     let mut good_log = GroupLog::open(&dir.path().join("good.jsonl")).unwrap();
     good_log.record(OWNER, None, create_body()).unwrap();
     let valid_line = std::fs::read_to_string(dir.path().join("good.jsonl")).unwrap();
-    std::fs::write(&path, format!("{valid_line}{{corrupt}}
-{valid_line}")).unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            "{valid_line}{{corrupt}}
+{valid_line}"
+        ),
+    )
+    .unwrap();
     assert!(GroupLog::open(&path).is_err());
 }
 
@@ -225,8 +231,11 @@ fn hex_parsers_reject_short_long_and_non_hex_inputs() {
     let valid = "01".repeat(32);
     assert_eq!(key_from_hex(&valid).unwrap(), [0x01; 32]);
     assert_eq!(
-        hash_from_hex(&format!("  {valid}
-")).unwrap(),
+        hash_from_hex(&format!(
+            "  {valid}
+"
+        ))
+        .unwrap(),
         Hash::from_bytes([0x01; 32])
     );
 }

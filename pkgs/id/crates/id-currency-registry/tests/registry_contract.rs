@@ -30,7 +30,9 @@ fn registry_currency_registration_minter_and_status_lifecycle() {
     reg.grant_minter("gold", "minter-1", "issuer-1").unwrap();
     assert!(reg.minters("gold").contains(&"minter-1".to_owned()));
 
-    let not_issuer = reg.grant_minter("gold", "minter-2", "stranger").unwrap_err();
+    let not_issuer = reg
+        .grant_minter("gold", "minter-2", "stranger")
+        .unwrap_err();
     assert!(matches!(not_issuer, RegistryError::NotIssuer { .. }));
 
     reg.freeze_currency("gold", "issuer-1").unwrap();
