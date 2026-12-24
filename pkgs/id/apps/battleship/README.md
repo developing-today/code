@@ -1,8 +1,15 @@
 # Battleship (battleship)
 
-Two-player Battleship for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the first app of the hidden-information game suite (#21455).
+Two-player Battleship for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, and the first app of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source, so the same commands give the same game on every platform.
+
+## Manifest (`app.toml`)
+
+- **App**: `id = "battleship"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`
+- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `mode = "adapter"`, `route = "/battleship"`, `wasm_bundle = "web/battleship-web.wasm"`
+- **Platforms & Capabilities**: `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
 
 ## How a game goes
 

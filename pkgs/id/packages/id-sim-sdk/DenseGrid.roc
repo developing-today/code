@@ -24,6 +24,26 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
     values : DenseGrid(a) -> List(a)
     values = |grid| grid.cells
 
+    ## Total number of cells stored in the grid.
+    len : DenseGrid(a) -> U64
+    len = |grid| List.len(grid.cells)
+
+    ## Whether `(x, y)` lies inside the grid's bounds.
+    contains : DenseGrid(a), U64, U64 -> Bool
+    contains = |grid, x, y| x < grid.columns and y < grid.rows
+
+    ## Count cells satisfying `predicate` without allocating an intermediate list.
+    count_if : DenseGrid(a), (a -> Bool) -> U64
+    count_if = |grid, predicate| List.fold(grid.cells, 0, |total, cell|
+        if predicate(cell) { total + 1 } else { total })
+
+    ## Transform a single in-bounds cell in place, leaving all other cells intact.
+    update : DenseGrid(a), U64, U64, (a -> a) -> Try(DenseGrid(a), [Outside])
+    update = |grid, x, y, transform| match get(grid, x, y) {
+        Err(Outside) => Err(Outside)
+        Ok(current) => set(grid, x, y, transform(current))
+    }
+
     get : DenseGrid(a), U64, U64 -> Try(a, [Outside])
     get = |grid, x, y| match offset(grid, x, y) {
         Err(Outside) => Err(Outside)
@@ -75,6 +95,38 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
                         Ok((_, cells)) => Ok({ ..grid, cells })
                     }
                 }
+        } }
+    }
+
+    ## Produce a canonical patch accepted by set_cells. The caller's
+    ## equivalence predicate defines which cells need replacements.
+    changed_cells : DenseGrid(a), DenseGrid(a), U64, (a, a -> Bool) ->
+        Try(List({ x : U64, y : U64, value : a }), [InvalidSource, ShapeMismatch, OverCellBudget])
+    changed_cells = |before, after, max_changed, same| {
+        if before.columns != after.columns or before.rows != after.rows { Err(ShapeMismatch) }
+        else { match count_cells(before.columns, before.rows, 65_536) {
+            Err(_) => Err(InvalidSource)
+            Ok(count) => if List.len(before.cells) != count or List.len(after.cells) != count {
+                Err(InvalidSource)
+            } else {
+                limit = if max_changed < 256 { max_changed } else { 256 }
+                changes = List.fold_until(after.cells, Ok((0.U64, [])), |prior, next| match prior {
+                    Err(reason) => Break(Err(reason))
+                    Ok((index, edits)) => match List.get(before.cells, index) {
+                        Err(_) => Break(Err(InvalidSource))
+                        Ok(old) => if same(old, next) { Continue(Ok((index + 1, edits))) }
+                            else if List.len(edits) >= limit { Break(Err(OverCellBudget)) }
+                            else {
+                                edit = { x: index % before.columns, y: index / before.columns, value: next }
+                                Continue(Ok((index + 1, List.append(edits, edit))))
+                            }
+                    }
+                })
+                match changes {
+                    Err(reason) => Err(reason)
+                    Ok((_, edits)) => Ok(edits)
+                }
+            }
         } }
     }
 
@@ -527,5 +579,22 @@ expect match (
     DenseGrid.fill_rectangle(window_fixture, 3, 1, 2, 2, 4, 77),
 ) {
     (Err(OverCellBudget), Err(Empty), Err(Outside)) => Bool.True
+    _ => Bool.False
+}
+
+expect DenseGrid.len(window_fixture) == 12
+expect DenseGrid.contains(window_fixture, 3, 2)
+expect !DenseGrid.contains(window_fixture, 4, 0)
+expect !DenseGrid.contains(window_fixture, 0, 3)
+expect DenseGrid.count_if(window_fixture, |v| v % 2 == 0) == 6
+
+expect match DenseGrid.update(window_fixture, 2, 1, |v| v + 100) {
+    Err(_) => Bool.False
+    Ok(updated) => DenseGrid.get(updated, 2, 1) == Ok(106)
+        and DenseGrid.get(window_fixture, 2, 1) == Ok(6)
+}
+
+expect match DenseGrid.update(window_fixture, 4, 1, |v| v + 1) {
+    Err(Outside) => Bool.True
     _ => Bool.False
 }

@@ -633,6 +633,10 @@ try {
     });
     const r2 = makeDiskR2(join(rootTemp, "saves-r2"));
     const state = { id: "private-saves-v1-" + id, storage };
+    // One object stands in for the owner's saves, as for owners placed before
+    // sharding (#27758), so record that placement before the first request.
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
+    storage.sql.exec("INSERT OR REPLACE INTO save_placement VALUES(1,'legacy')");
     const store = {
       idFromName: (n) => n,
       get: () => ({ fetch: (u, init) => serveSaves(state, store, new Request(u, { ...init, duplex: "half" }), r2) }),
@@ -717,8 +721,16 @@ try {
       sql.exec("UPDATE save_usage SET names = names + 65536, bytes = bytes + ?", metaBytes);
       const seedMs = performance.now() - tSeed;
 
+      // Each alarm reclaims a bounded batch (#27758). Report the whole drain
+      // and the slowest single sweep, which is what one alarm must fit.
       const tCompact = performance.now();
-      await sweepSaves(state, r2, Date.now());
+      let sweeps = 0, maxSweepMs = 0;
+      while (sql.exec("SELECT count(*) AS n FROM save_heads WHERE deleted=1").toArray()[0].n > 0 && sweeps < 64) {
+        const tSweep = performance.now();
+        await sweepSaves(state, r2, Date.now());
+        maxSweepMs = Math.max(maxSweepMs, performance.now() - tSweep);
+        sweeps++;
+      }
       const compactMs = performance.now() - tCompact;
 
       const afterQuota = await (await sendSave({ op: "quota" })).json();
@@ -728,12 +740,14 @@ try {
         tombstonesSeeded: 65536,
         seedMs: Number(seedMs.toFixed(1)),
         compactMs: Number(compactMs.toFixed(1)),
+        sweeps,
+        maxSweepMs: Number(maxSweepMs.toFixed(1)),
         reclaimedNames: 65536,
         postCompactNames: afterQuota.quota.names,
         postCompactBytes: afterQuota.quota.bytes,
         postCompactChunkedBytes: afterQuota.quota.chunkedBytes,
       };
-      console.error(`[M2c-B5] 65,536 tombstones compacted in ${report.saveObjectsChurn65536.compactMs}ms`);
+      console.error(`[M2c-B5] 65,536 tombstones compacted in ${report.saveObjectsChurn65536.compactMs}ms over ${sweeps} sweeps, slowest ${report.saveObjectsChurn65536.maxSweepMs}ms`);
     }
     storage.close();
   }

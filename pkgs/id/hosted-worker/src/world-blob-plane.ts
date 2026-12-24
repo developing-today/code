@@ -69,7 +69,11 @@ function capabilityBinding(cap: Omit<WorldBlobReadCapability, "mac">): string {
 
 async function capabilityMac(key: Uint8Array, binding: string): Promise<string> {
   const cryptoKey = await crypto.subtle.importKey(
-    "raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+    "raw",
+    key as BufferSource,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
   );
   const signature = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(binding) as BufferSource);
   return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join("");

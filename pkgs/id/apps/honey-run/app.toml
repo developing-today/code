@@ -3,6 +3,8 @@ id = "honey-run"
 name = "Honey Run"
 version = "0.1.0"
 description = "Thread a meadow of flowers and wasps, then catch a hive on the move."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

@@ -1,5 +1,9 @@
 # Four-seat sealed-bid cargo auction. Players spend the same 13 ranks.
 # Only completed rounds become public. A tied high bid carries the prize.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
     scores : List(U64), path : Str, notice : Str, done : Bool,
@@ -36,20 +40,14 @@ put = |items, i, n| match List.set(items, i, n) {
     Err(_) => items
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 char_at : Str, U64 -> Str
 char_at = |s, i| match List.get(Str.to_utf8(s), i) {
-    Ok(b) => as_text([b])
+    Ok(b) => RocText.text_of([b])
     Err(_) => ""
 }
 
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
 }
@@ -58,11 +56,8 @@ number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { st
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
+    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 Deck : { cards : List(U64), rng : U64 }
@@ -263,7 +258,7 @@ records = |m| {
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 # Recompute scores and secret information from the initial seed. Reject
 # noncanonical, invalid or trailing actions by exact round-trip equality.

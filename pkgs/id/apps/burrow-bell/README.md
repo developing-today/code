@@ -7,3 +7,16 @@ Press X to spend one ring. The shade freezes for that turn and your next four mo
 Score 100 per chime and 40 for each optional ore (+). Returning home adds 100, one point per turn left and five per unused ring. Ore locations vary with the seed. Reset replays the same seed at Normal. Each accepted turn occupies one byte in a replay capped at 52 turns.
 
 After your first move, the shade keeps hunting. Standing still costs time, including while the shade is frozen. Use Pause to stop the clock or Step to advance a beat. In the terminal, enter `tick` for one idle beat.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/burrow-bell-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

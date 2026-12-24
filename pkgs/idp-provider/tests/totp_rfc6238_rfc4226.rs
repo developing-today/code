@@ -13,8 +13,8 @@
 //!   are throttled per account.
 
 use idp_provider::totp::{
-    dynamic_truncate, hotp, totp, verify_hotp, verify_totp, AccountOtpState, HotpPolicy,
-    OtpAlgorithm, TotpPolicy, VerifyRejection,
+    AccountOtpState, HotpPolicy, OtpAlgorithm, TotpPolicy, VerifyRejection, dynamic_truncate, hotp,
+    totp, verify_hotp, verify_totp,
 };
 
 /// RFC 4226 Appendix D secret (ASCII seed for SHA-1).
@@ -22,15 +22,14 @@ const SEED_SHA1: &[u8] = b"12345678901234567890";
 /// RFC 6238 Appendix B seed for SHA-256 (32 bytes).
 const SEED_SHA256: &[u8] = b"12345678901234567890123456789012";
 /// RFC 6238 Appendix B seed for SHA-512 (64 bytes).
-const SEED_SHA512: &[u8] =
-    b"1234567890123456789012345678901234567890123456789012345678901234";
+const SEED_SHA512: &[u8] = b"1234567890123456789012345678901234567890123456789012345678901234";
 
 #[test]
 fn rfc4226_appendix_d_hotp_values() {
     // Oracle: RFC 4226 Appendix D table (HOTP, 6 digits, SHA-1).
     let expected = [
-        "755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583",
-        "399871", "520489",
+        "755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871",
+        "520489",
     ];
     for (counter, want) in expected.iter().enumerate() {
         let got = hotp(SEED_SHA1, counter as u64, 6, OtpAlgorithm::Sha1).unwrap();
@@ -104,7 +103,10 @@ fn totp_replay_same_window_is_rejected() {
     let mut state = AccountOtpState::default();
     let now = 59; // step 1
     let code = totp(SEED_SHA1, now, 30, 0, 8, OtpAlgorithm::Sha1).unwrap();
-    assert_eq!(verify_totp(&policy, &mut state, SEED_SHA1, &code, now), Ok(1));
+    assert_eq!(
+        verify_totp(&policy, &mut state, SEED_SHA1, &code, now),
+        Ok(1)
+    );
     assert_eq!(
         verify_totp(&policy, &mut state, SEED_SHA1, &code, now + 5),
         Err(VerifyRejection::Replay)
@@ -117,7 +119,10 @@ fn totp_replay_same_window_is_rejected() {
     // The next step's code still works: monotonicity is a
     // watermark, not a lockout.
     let next = totp(SEED_SHA1, 60, 30, 0, 8, OtpAlgorithm::Sha1).unwrap();
-    assert_eq!(verify_totp(&policy, &mut state, SEED_SHA1, &next, 60), Ok(2));
+    assert_eq!(
+        verify_totp(&policy, &mut state, SEED_SHA1, &next, 60),
+        Ok(2)
+    );
 }
 
 #[test]
@@ -186,7 +191,10 @@ fn hotp_counter_monotonicity_and_resync_window() {
     // Counter 3 submitted first (0–2 generated but never used):
     // inside the look-ahead window, accepted, watermark = 3.
     let code3 = hotp(SEED_SHA1, 3, 6, OtpAlgorithm::Sha1).unwrap();
-    assert_eq!(verify_hotp(&policy, &mut state, SEED_SHA1, &code3, 1000), Ok(3));
+    assert_eq!(
+        verify_hotp(&policy, &mut state, SEED_SHA1, &code3, 1000),
+        Ok(3)
+    );
     // Replay of counter 3, and the skipped counter 2: both dead.
     assert_eq!(
         verify_hotp(&policy, &mut state, SEED_SHA1, &code3, 1001),
@@ -205,7 +213,10 @@ fn hotp_counter_monotonicity_and_resync_window() {
         Err(VerifyRejection::InvalidCode)
     );
     let code4 = hotp(SEED_SHA1, 4, 6, OtpAlgorithm::Sha1).unwrap();
-    assert_eq!(verify_hotp(&policy, &mut state, SEED_SHA1, &code4, 1004), Ok(4));
+    assert_eq!(
+        verify_hotp(&policy, &mut state, SEED_SHA1, &code4, 1004),
+        Ok(4)
+    );
 }
 
 #[test]

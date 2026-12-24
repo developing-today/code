@@ -201,7 +201,9 @@ describe("CF-7 heavy surface projections (#14947)", () => {
         "ses_beta",
         "ses_alpha",
       ]);
-      const sessionsOpen = await (await asyncHandler(new Request("https://pm.test/api/sessions.json?state=open"))).json();
+      const sessionsOpen = await (
+        await asyncHandler(new Request("https://pm.test/api/sessions.json?state=open"))
+      ).json();
       expect(sessionsOpen.total).toBe(1);
       expect(sessionsOpen.items[0].ref).toBe(`${REPO}#101`);
       const sessionsUnknown = await (
@@ -211,7 +213,9 @@ describe("CF-7 heavy surface projections (#14947)", () => {
       expect(sessionsUnknown.items[0].sessionId).toBe("ses_orphan");
 
       // Inspect /discuss/:ref content, pagination, 404, and malformed encoding
-      const discuss101 = await (await asyncHandler(new Request(`https://pm.test/api/discuss/${encodedRef}.json`))).json();
+      const discuss101 = await (
+        await asyncHandler(new Request(`https://pm.test/api/discuss/${encodedRef}.json`))
+      ).json();
       expect(discuss101.total).toBe(3); // item + outbound link + open finding
       expect(discuss101.items.map((r: { entryId: string }) => r.entryId)).toEqual([
         "finding:f-1",

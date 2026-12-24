@@ -5,9 +5,9 @@
  * Ref #25909.
  */
 
-export type FlagType = 'boolean' | 'string' | 'number' | 'object';
-export type FlagState = 'ENABLED' | 'DISABLED';
-export type TargetingOperator = 'eq' | 'neq' | 'in' | 'startsWith' | 'endsWith';
+export type FlagType = "boolean" | "string" | "number" | "object";
+export type FlagState = "ENABLED" | "DISABLED";
+export type TargetingOperator = "eq" | "neq" | "in" | "startsWith" | "endsWith";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | JsonArray;
@@ -58,13 +58,13 @@ export interface ValidatedFlagDefinition extends FlagDefinition {
 }
 
 export interface FlagSet {
-  schemaVersion: '1.0' | 1;
+  schemaVersion: "1.0" | 1;
   flags: Record<string, FlagDefinition>;
   metadata?: FlagMetadata;
 }
 
 export interface ValidatedFlagSet {
-  schemaVersion: '1.0';
+  schemaVersion: "1.0";
   flags: Map<string, ValidatedFlagDefinition>;
   metadata?: FlagMetadata;
 }
@@ -74,35 +74,18 @@ export interface ValidationIssue {
   message: string;
 }
 
-export type ValidationResult<T> =
-  | { ok: true; value: T; errors: [] }
-  | { ok: false; errors: ValidationIssue[] };
+export type ValidationResult<T> = { ok: true; value: T; errors: [] } | { ok: false; errors: ValidationIssue[] };
 
-export const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
-  '__proto__',
-  'constructor',
-  'prototype',
-]);
+export const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 export const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F-\u009F]/;
 export const FLAG_KEY_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
-const VALID_FLAG_TYPES: ReadonlySet<string> = new Set([
-  'boolean',
-  'string',
-  'number',
-  'object',
-]);
+const VALID_FLAG_TYPES: ReadonlySet<string> = new Set(["boolean", "string", "number", "object"]);
 
-const VALID_FLAG_STATES: ReadonlySet<string> = new Set(['ENABLED', 'DISABLED']);
+const VALID_FLAG_STATES: ReadonlySet<string> = new Set(["ENABLED", "DISABLED"]);
 
-const VALID_OPERATORS: ReadonlySet<string> = new Set([
-  'eq',
-  'neq',
-  'in',
-  'startsWith',
-  'endsWith',
-]);
+const VALID_OPERATORS: ReadonlySet<string> = new Set(["eq", "neq", "in", "startsWith", "endsWith"]);
 
 const MAX_KEY_LENGTH = 128;
 const MAX_ATTR_LENGTH = 256;
@@ -115,20 +98,19 @@ const UTF8_ENCODER = new TextEncoder();
 
 // FIPS 180-4 SHA-256 initial hash values (first 32 bits of fractional parts of square roots of first 8 primes).
 const SHA256_H0 = new Uint32Array([
-  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ]);
 
 // FIPS 180-4 SHA-256 round constants (first 32 bits of fractional parts of cube roots of first 64 primes).
 const SHA256_K = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+  0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+  0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+  0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+  0xc67178f2,
 ]);
 
 function rotr(value: number, shift: number): number {
@@ -214,9 +196,9 @@ export function sha256Bytes(input: string): Uint8Array {
 
 export function sha256Hex(input: string): string {
   const bytes = sha256Bytes(input);
-  let hex = '';
+  let hex = "";
   for (let i = 0; i < bytes.length; i += 1) {
-    hex += bytes[i].toString(16).padStart(2, '0');
+    hex += bytes[i].toString(16).padStart(2, "0");
   }
   return hex;
 }
@@ -233,22 +215,15 @@ function lengthPrefixPart(part: string): string {
  * stays stable across all JS runtimes, distributes sequential IDs uniformly,
  * and never uses Math.random().
  */
-export function computeBucketPercent(
-  flagKey: string,
-  salt: string,
-  subject: string,
-): number {
-  const input =
-    lengthPrefixPart(flagKey) +
-    lengthPrefixPart(salt) +
-    lengthPrefixPart(subject);
+export function computeBucketPercent(flagKey: string, salt: string, subject: string): number {
+  const input = lengthPrefixPart(flagKey) + lengthPrefixPart(salt) + lengthPrefixPart(subject);
   const digest = sha256Bytes(input);
   const u32 = new DataView(digest.buffer).getUint32(0, false);
   return (u32 / 0x100000000) * 100;
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }
   const proto = Object.getPrototypeOf(value);
@@ -264,26 +239,26 @@ export function hasControlChars(value: string): boolean {
 }
 
 export function isValidFlagKey(key: string): boolean {
-  if (typeof key !== 'string' || key.length === 0 || key.length > MAX_KEY_LENGTH) {
+  if (typeof key !== "string" || key.length === 0 || key.length > MAX_KEY_LENGTH) {
     return false;
   }
   if (isForbiddenKey(key) || hasControlChars(key)) {
     return false;
   }
-  if (key.includes('..')) {
+  if (key.includes("..")) {
     return false;
   }
   return FLAG_KEY_PATTERN.test(key);
 }
 
 function isValidAttributePath(attr: string): boolean {
-  if (typeof attr !== 'string' || attr.length === 0 || attr.length > MAX_ATTR_LENGTH) {
+  if (typeof attr !== "string" || attr.length === 0 || attr.length > MAX_ATTR_LENGTH) {
     return false;
   }
   if (hasControlChars(attr)) {
     return false;
   }
-  const segments = attr.split('.');
+  const segments = attr.split(".");
   for (const segment of segments) {
     if (segment.length === 0 || isForbiddenKey(segment)) {
       return false;
@@ -293,10 +268,10 @@ function isValidAttributePath(attr: string): boolean {
 }
 
 function isFinitePrimitive(value: unknown): value is JsonPrimitive {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
     return true;
   }
-  return typeof value === 'number' && Number.isFinite(value);
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function validateJsonValue(
@@ -310,22 +285,22 @@ function validateJsonValue(
     errors.push({ path, message: `maximum nesting depth (${MAX_JSON_DEPTH}) exceeded` });
     return false;
   }
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
+  if (value === null || typeof value === "boolean" || typeof value === "string") {
     return true;
   }
-  if (typeof value === 'number') {
+  if (typeof value === "number") {
     if (!Number.isFinite(value)) {
-      errors.push({ path, message: 'number must be finite (no NaN or Infinity)' });
+      errors.push({ path, message: "number must be finite (no NaN or Infinity)" });
       return false;
     }
     return true;
   }
-  if (typeof value !== 'object') {
+  if (typeof value !== "object") {
     errors.push({ path, message: `unsupported JSON value type: ${typeof value}` });
     return false;
   }
   if (seen.has(value)) {
-    errors.push({ path, message: 'circular reference is not allowed' });
+    errors.push({ path, message: "circular reference is not allowed" });
     return false;
   }
   seen.add(value);
@@ -344,7 +319,10 @@ function validateJsonValue(
         continue;
       }
       if (hasControlChars(key)) {
-        errors.push({ path: `${path}.${JSON.stringify(key)}`, message: 'control characters are not allowed in object keys' });
+        errors.push({
+          path: `${path}.${JSON.stringify(key)}`,
+          message: "control characters are not allowed in object keys",
+        });
         valid = false;
         continue;
       }
@@ -353,7 +331,7 @@ function validateJsonValue(
       }
     }
   } else {
-    errors.push({ path, message: 'only plain JSON objects and arrays are allowed' });
+    errors.push({ path, message: "only plain JSON objects and arrays are allowed" });
     valid = false;
   }
   seen.delete(value);
@@ -361,7 +339,7 @@ function validateJsonValue(
 }
 
 export function cloneJsonValue<T>(value: T): T {
-  if (value === null || typeof value !== 'object') {
+  if (value === null || typeof value !== "object") {
     return value;
   }
   if (Array.isArray(value)) {
@@ -379,7 +357,7 @@ export function cloneJsonValue<T>(value: T): T {
  * JSON serialization compatibility (plain `{}` when emitted via Response.json).
  */
 export function clonePlainObject<T>(value: T): T {
-  if (value === null || typeof value !== 'object') {
+  if (value === null || typeof value !== "object") {
     return value;
   }
   if (Array.isArray(value)) {
@@ -396,30 +374,26 @@ export function clonePlainObject<T>(value: T): T {
 }
 
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
+  if (value === null || typeof value !== "object") {
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
   }
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record).sort();
   const entries = keys
     .filter((key) => record[key] !== undefined)
     .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
-  return `{${entries.join(',')}}`;
+  return `{${entries.join(",")}}`;
 }
 
-function validateMetadata(
-  raw: unknown,
-  path: string,
-  errors: ValidationIssue[],
-): FlagMetadata | undefined {
+function validateMetadata(raw: unknown, path: string, errors: ValidationIssue[]): FlagMetadata | undefined {
   if (raw === undefined) {
     return undefined;
   }
   if (!isPlainObject(raw)) {
-    errors.push({ path, message: 'metadata must be a plain object' });
+    errors.push({ path, message: "metadata must be a plain object" });
     return undefined;
   }
   const out: FlagMetadata = {};
@@ -430,72 +404,63 @@ function validateMetadata(
       continue;
     }
     if (key.length === 0 || key.length > MAX_KEY_LENGTH || hasControlChars(key)) {
-      errors.push({ path: entryPath, message: 'invalid metadata key' });
+      errors.push({ path: entryPath, message: "invalid metadata key" });
       continue;
     }
     const val = raw[key];
-    if (typeof val === 'string') {
+    if (typeof val === "string") {
       if (hasControlChars(val)) {
-        errors.push({ path: entryPath, message: 'control characters are not allowed in metadata string values' });
+        errors.push({ path: entryPath, message: "control characters are not allowed in metadata string values" });
         continue;
       }
       out[key] = val;
-    } else if (typeof val === 'boolean') {
+    } else if (typeof val === "boolean") {
       out[key] = val;
-    } else if (typeof val === 'number' && Number.isFinite(val)) {
+    } else if (typeof val === "number" && Number.isFinite(val)) {
       out[key] = val;
     } else {
-      errors.push({ path: entryPath, message: 'metadata values must be string, boolean, or finite number' });
+      errors.push({ path: entryPath, message: "metadata values must be string, boolean, or finite number" });
     }
   }
   return out;
 }
 
-function validateVariantValue(
-  type: FlagType,
-  value: unknown,
-  path: string,
-  errors: ValidationIssue[],
-): boolean {
+function validateVariantValue(type: FlagType, value: unknown, path: string, errors: ValidationIssue[]): boolean {
   switch (type) {
-    case 'boolean':
-      if (typeof value !== 'boolean') {
+    case "boolean":
+      if (typeof value !== "boolean") {
         errors.push({ path, message: `expected boolean variant value, got ${typeof value}` });
         return false;
       }
       return true;
-    case 'string':
-      if (typeof value !== 'string') {
+    case "string":
+      if (typeof value !== "string") {
         errors.push({ path, message: `expected string variant value, got ${typeof value}` });
         return false;
       }
       if (hasControlChars(value)) {
-        errors.push({ path, message: 'control characters are not allowed in string variant values' });
+        errors.push({ path, message: "control characters are not allowed in string variant values" });
         return false;
       }
       return true;
-    case 'number':
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
-        errors.push({ path, message: 'expected finite number variant value' });
+    case "number":
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        errors.push({ path, message: "expected finite number variant value" });
         return false;
       }
       return true;
-    case 'object':
+    case "object":
       if (!isPlainObject(value)) {
-        errors.push({ path, message: 'expected plain JSON object variant value' });
+        errors.push({ path, message: "expected plain JSON object variant value" });
         return false;
       }
       return validateJsonValue(value, path, errors, new WeakSet<object>(), 0);
   }
 }
 
-function validateCondition(
-  raw: unknown,
-  path: string,
-  errors: ValidationIssue[],
-): TargetingCondition | null {
+function validateCondition(raw: unknown, path: string, errors: ValidationIssue[]): TargetingCondition | null {
   if (!isPlainObject(raw)) {
-    errors.push({ path, message: 'condition must be a plain object' });
+    errors.push({ path, message: "condition must be a plain object" });
     return null;
   }
   for (const key of Object.keys(raw)) {
@@ -508,11 +473,11 @@ function validateCondition(
   const op = raw.op;
   const value = raw.value;
 
-  if (typeof attribute !== 'string' || !isValidAttributePath(attribute)) {
-    errors.push({ path: `${path}.attribute`, message: 'invalid targeting attribute name' });
+  if (typeof attribute !== "string" || !isValidAttributePath(attribute)) {
+    errors.push({ path: `${path}.attribute`, message: "invalid targeting attribute name" });
     return null;
   }
-  if (typeof op !== 'string' || !VALID_OPERATORS.has(op)) {
+  if (typeof op !== "string" || !VALID_OPERATORS.has(op)) {
     errors.push({
       path: `${path}.op`,
       message: `unsupported operator "${String(op)}" (expected eq, neq, in, startsWith, or endsWith)`,
@@ -521,7 +486,7 @@ function validateCondition(
   }
 
   const typedOp = op as TargetingOperator;
-  if (typedOp === 'in') {
+  if (typedOp === "in") {
     if (!Array.isArray(value) || value.length === 0) {
       errors.push({ path: `${path}.value`, message: '"in" operator requires a non-empty array' });
       return null;
@@ -543,10 +508,10 @@ function validateCondition(
         });
         return null;
       }
-      if (typeof item === 'string' && hasControlChars(item)) {
+      if (typeof item === "string" && hasControlChars(item)) {
         errors.push({
           path: `${path}.value[${i}]`,
-          message: 'control characters are not allowed in targeting values',
+          message: "control characters are not allowed in targeting values",
         });
         return null;
       }
@@ -555,8 +520,8 @@ function validateCondition(
     return { attribute, op: typedOp, value: items };
   }
 
-  if (typedOp === 'startsWith' || typedOp === 'endsWith') {
-    if (typeof value !== 'string' || value.length === 0 || hasControlChars(value)) {
+  if (typedOp === "startsWith" || typedOp === "endsWith") {
+    if (typeof value !== "string" || value.length === 0 || hasControlChars(value)) {
       errors.push({
         path: `${path}.value`,
         message: `"${typedOp}" operator requires a non-empty string without control characters`,
@@ -573,10 +538,10 @@ function validateCondition(
     });
     return null;
   }
-  if (typeof value === 'string' && hasControlChars(value)) {
+  if (typeof value === "string" && hasControlChars(value)) {
     errors.push({
       path: `${path}.value`,
-      message: 'control characters are not allowed in targeting values',
+      message: "control characters are not allowed in targeting values",
     });
     return null;
   }
@@ -590,7 +555,7 @@ function validateRollout(
   errors: ValidationIssue[],
 ): RolloutAllocation[] | null {
   if (!Array.isArray(raw) || raw.length === 0) {
-    errors.push({ path, message: 'rollout must be a non-empty array' });
+    errors.push({ path, message: "rollout must be a non-empty array" });
     return null;
   }
   const seenVariants = new Set<string>();
@@ -601,7 +566,7 @@ function validateRollout(
     const itemPath = `${path}[${i}]`;
     const item = raw[i];
     if (!isPlainObject(item)) {
-      errors.push({ path: itemPath, message: 'rollout allocation must be a plain object' });
+      errors.push({ path: itemPath, message: "rollout allocation must be a plain object" });
       continue;
     }
     for (const key of Object.keys(item)) {
@@ -612,8 +577,8 @@ function validateRollout(
     const variant = item.variant;
     const percentage = item.percentage;
 
-    if (typeof variant !== 'string' || isForbiddenKey(variant) || hasControlChars(variant)) {
-      errors.push({ path: `${itemPath}.variant`, message: 'invalid rollout variant name' });
+    if (typeof variant !== "string" || isForbiddenKey(variant) || hasControlChars(variant)) {
+      errors.push({ path: `${itemPath}.variant`, message: "invalid rollout variant name" });
       continue;
     }
     if (!Object.hasOwn(variants, variant)) {
@@ -632,15 +597,10 @@ function validateRollout(
     }
     seenVariants.add(variant);
 
-    if (
-      typeof percentage !== 'number' ||
-      !Number.isFinite(percentage) ||
-      percentage < 0 ||
-      percentage > 100
-    ) {
+    if (typeof percentage !== "number" || !Number.isFinite(percentage) || percentage < 0 || percentage > 100) {
       errors.push({
         path: `${itemPath}.percentage`,
-        message: 'rollout percentage must be a finite number between 0 and 100',
+        message: "rollout percentage must be a finite number between 0 and 100",
       });
       continue;
     }
@@ -649,7 +609,7 @@ function validateRollout(
   }
 
   if (total <= 0) {
-    errors.push({ path, message: 'rollout percentage total must be greater than 0' });
+    errors.push({ path, message: "rollout percentage total must be greater than 0" });
     return null;
   }
   if (total > 100 + PERCENT_EPSILON) {
@@ -668,8 +628,8 @@ function canonicalRuleSignature(rule: TargetingRule): string {
     conditions: rule.conditions ?? [],
     variant: rule.variant,
     rollout: rule.rollout,
-    salt: rule.salt ?? '',
-    bucketBy: rule.bucketBy ?? 'targetingKey',
+    salt: rule.salt ?? "",
+    bucketBy: rule.bucketBy ?? "targetingKey",
   });
 }
 
@@ -693,7 +653,7 @@ export function validateFlagDefinition(
   }
 
   if (!isPlainObject(raw)) {
-    errors.push({ path: pathPrefix, message: 'flag definition must be a plain object' });
+    errors.push({ path: pathPrefix, message: "flag definition must be a plain object" });
     return { ok: false, errors };
   }
 
@@ -704,8 +664,8 @@ export function validateFlagDefinition(
   }
 
   if (raw.key !== undefined) {
-    if (typeof raw.key !== 'string' || !isValidFlagKey(raw.key)) {
-      errors.push({ path: `${pathPrefix}.key`, message: 'invalid flag key field' });
+    if (typeof raw.key !== "string" || !isValidFlagKey(raw.key)) {
+      errors.push({ path: `${pathPrefix}.key`, message: "invalid flag key field" });
     } else if (raw.key !== flagKey) {
       errors.push({
         path: `${pathPrefix}.key`,
@@ -716,10 +676,10 @@ export function validateFlagDefinition(
 
   let description: string | undefined;
   if (raw.description !== undefined) {
-    if (typeof raw.description !== 'string' || hasControlChars(raw.description)) {
+    if (typeof raw.description !== "string" || hasControlChars(raw.description)) {
       errors.push({
         path: `${pathPrefix}.description`,
-        message: 'description must be a string without control characters',
+        message: "description must be a string without control characters",
       });
     } else {
       description = raw.description;
@@ -727,7 +687,7 @@ export function validateFlagDefinition(
   }
 
   const type = raw.type;
-  if (typeof type !== 'string' || !VALID_FLAG_TYPES.has(type)) {
+  if (typeof type !== "string" || !VALID_FLAG_TYPES.has(type)) {
     errors.push({
       path: `${pathPrefix}.type`,
       message: `invalid flag type "${String(type)}" (expected boolean, string, number, or object)`,
@@ -735,7 +695,7 @@ export function validateFlagDefinition(
   }
 
   const state = raw.state;
-  if (typeof state !== 'string' || !VALID_FLAG_STATES.has(state)) {
+  if (typeof state !== "string" || !VALID_FLAG_STATES.has(state)) {
     errors.push({
       path: `${pathPrefix}.state`,
       message: `invalid flag state "${String(state)}" (expected ENABLED or DISABLED)`,
@@ -744,11 +704,11 @@ export function validateFlagDefinition(
 
   const validatedVariants: Record<string, FlagValue> = Object.create(null);
   if (!isPlainObject(raw.variants)) {
-    errors.push({ path: `${pathPrefix}.variants`, message: 'variants must be a plain object' });
+    errors.push({ path: `${pathPrefix}.variants`, message: "variants must be a plain object" });
   } else {
     const variantKeys = Object.keys(raw.variants);
     if (variantKeys.length === 0) {
-      errors.push({ path: `${pathPrefix}.variants`, message: 'variants must not be empty' });
+      errors.push({ path: `${pathPrefix}.variants`, message: "variants must not be empty" });
     }
     for (const vKey of variantKeys) {
       const vPath = `${pathPrefix}.variants.${vKey}`;
@@ -757,11 +717,11 @@ export function validateFlagDefinition(
         continue;
       }
       if (vKey.length === 0 || vKey.length > MAX_KEY_LENGTH || hasControlChars(vKey)) {
-        errors.push({ path: vPath, message: 'invalid variant key' });
+        errors.push({ path: vPath, message: "invalid variant key" });
         continue;
       }
       const vVal = raw.variants[vKey];
-      if (typeof type === 'string' && VALID_FLAG_TYPES.has(type)) {
+      if (typeof type === "string" && VALID_FLAG_TYPES.has(type)) {
         if (validateVariantValue(type as FlagType, vVal, vPath, errors)) {
           validatedVariants[vKey] = clonePlainObject(vVal) as FlagValue;
         }
@@ -770,15 +730,15 @@ export function validateFlagDefinition(
   }
 
   const defaultVariant = raw.defaultVariant;
-  if (typeof defaultVariant !== 'string' || defaultVariant.length === 0) {
+  if (typeof defaultVariant !== "string" || defaultVariant.length === 0) {
     errors.push({
       path: `${pathPrefix}.defaultVariant`,
-      message: 'defaultVariant is required and must be a non-empty string',
+      message: "defaultVariant is required and must be a non-empty string",
     });
   } else if (isForbiddenKey(defaultVariant) || hasControlChars(defaultVariant)) {
     errors.push({
       path: `${pathPrefix}.defaultVariant`,
-      message: 'invalid defaultVariant key',
+      message: "invalid defaultVariant key",
     });
   } else if (!Object.hasOwn(validatedVariants, defaultVariant)) {
     errors.push({
@@ -790,14 +750,14 @@ export function validateFlagDefinition(
   let disabledVariant: string | undefined;
   if (raw.disabledVariant !== undefined) {
     if (
-      typeof raw.disabledVariant !== 'string' ||
+      typeof raw.disabledVariant !== "string" ||
       raw.disabledVariant.length === 0 ||
       isForbiddenKey(raw.disabledVariant) ||
       hasControlChars(raw.disabledVariant)
     ) {
       errors.push({
         path: `${pathPrefix}.disabledVariant`,
-        message: 'invalid disabledVariant key',
+        message: "invalid disabledVariant key",
       });
     } else if (!Object.hasOwn(validatedVariants, raw.disabledVariant)) {
       errors.push({
@@ -812,7 +772,7 @@ export function validateFlagDefinition(
   const validatedTargeting: TargetingRule[] = [];
   if (raw.targeting !== undefined) {
     if (!Array.isArray(raw.targeting)) {
-      errors.push({ path: `${pathPrefix}.targeting`, message: 'targeting must be an array' });
+      errors.push({ path: `${pathPrefix}.targeting`, message: "targeting must be an array" });
     } else {
       const seenIds = new Set<string>();
       const seenSignatures = new Set<string>();
@@ -821,7 +781,7 @@ export function validateFlagDefinition(
         const rulePath = `${pathPrefix}.targeting[${i}]`;
         const rawRule = raw.targeting[i];
         if (!isPlainObject(rawRule)) {
-          errors.push({ path: rulePath, message: 'targeting rule must be a plain object' });
+          errors.push({ path: rulePath, message: "targeting rule must be a plain object" });
           continue;
         }
         for (const key of Object.keys(rawRule)) {
@@ -833,12 +793,12 @@ export function validateFlagDefinition(
         let ruleId: string | undefined;
         if (rawRule.id !== undefined) {
           if (
-            typeof rawRule.id !== 'string' ||
+            typeof rawRule.id !== "string" ||
             rawRule.id.length === 0 ||
             rawRule.id.length > MAX_KEY_LENGTH ||
             hasControlChars(rawRule.id)
           ) {
-            errors.push({ path: `${rulePath}.id`, message: 'invalid targeting rule id' });
+            errors.push({ path: `${rulePath}.id`, message: "invalid targeting rule id" });
           } else if (seenIds.has(rawRule.id)) {
             errors.push({ path: `${rulePath}.id`, message: `duplicate rule id "${rawRule.id}"` });
           } else {
@@ -852,7 +812,7 @@ export function validateFlagDefinition(
           if (!Array.isArray(rawRule.conditions)) {
             errors.push({
               path: `${rulePath}.conditions`,
-              message: 'conditions must be an array',
+              message: "conditions must be an array",
             });
           } else {
             for (let c = 0; c < rawRule.conditions.length; c += 1) {
@@ -867,11 +827,11 @@ export function validateFlagDefinition(
         let salt: string | undefined;
         if (rawRule.salt !== undefined) {
           if (
-            typeof rawRule.salt !== 'string' ||
+            typeof rawRule.salt !== "string" ||
             rawRule.salt.length > MAX_SALT_LENGTH ||
             hasControlChars(rawRule.salt)
           ) {
-            errors.push({ path: `${rulePath}.salt`, message: 'invalid salt value' });
+            errors.push({ path: `${rulePath}.salt`, message: "invalid salt value" });
           } else {
             salt = rawRule.salt;
           }
@@ -879,8 +839,8 @@ export function validateFlagDefinition(
 
         let bucketBy: string | undefined;
         if (rawRule.bucketBy !== undefined) {
-          if (typeof rawRule.bucketBy !== 'string' || !isValidAttributePath(rawRule.bucketBy)) {
-            errors.push({ path: `${rulePath}.bucketBy`, message: 'invalid bucketBy attribute path' });
+          if (typeof rawRule.bucketBy !== "string" || !isValidAttributePath(rawRule.bucketBy)) {
+            errors.push({ path: `${rulePath}.bucketBy`, message: "invalid bucketBy attribute path" });
           } else {
             bucketBy = rawRule.bucketBy;
           }
@@ -904,12 +864,12 @@ export function validateFlagDefinition(
         if (hasVariant) {
           const variant = rawRule.variant;
           if (
-            typeof variant !== 'string' ||
+            typeof variant !== "string" ||
             variant.length === 0 ||
             isForbiddenKey(variant) ||
             hasControlChars(variant)
           ) {
-            errors.push({ path: `${rulePath}.variant`, message: 'invalid rule variant key' });
+            errors.push({ path: `${rulePath}.variant`, message: "invalid rule variant key" });
             continue;
           }
           if (!Object.hasOwn(validatedVariants, variant)) {
@@ -921,12 +881,7 @@ export function validateFlagDefinition(
           }
           rule.variant = variant;
         } else {
-          const rollout = validateRollout(
-            rawRule.rollout,
-            validatedVariants,
-            `${rulePath}.rollout`,
-            errors,
-          );
+          const rollout = validateRollout(rawRule.rollout, validatedVariants, `${rulePath}.rollout`, errors);
           if (rollout === null) {
             continue;
           }
@@ -935,7 +890,7 @@ export function validateFlagDefinition(
 
         const sig = canonicalRuleSignature(rule);
         if (seenSignatures.has(sig)) {
-          errors.push({ path: rulePath, message: 'duplicate targeting rule detected' });
+          errors.push({ path: rulePath, message: "duplicate targeting rule detected" });
           continue;
         }
         seenSignatures.add(sig);
@@ -977,7 +932,7 @@ export function validateFlagSet(raw: unknown): ValidationResult<ValidatedFlagSet
   const errors: ValidationIssue[] = [];
 
   if (!isPlainObject(raw)) {
-    return { ok: false, errors: [{ path: '$', message: 'flag set must be a plain object' }] };
+    return { ok: false, errors: [{ path: "$", message: "flag set must be a plain object" }] };
   }
 
   for (const key of Object.keys(raw)) {
@@ -986,16 +941,16 @@ export function validateFlagSet(raw: unknown): ValidationResult<ValidatedFlagSet
     }
   }
 
-  if (raw.schemaVersion !== '1.0' && raw.schemaVersion !== 1) {
+  if (raw.schemaVersion !== "1.0" && raw.schemaVersion !== 1) {
     errors.push({
-      path: '$.schemaVersion',
+      path: "$.schemaVersion",
       message: 'schemaVersion must be "1.0" or 1',
     });
   }
 
   const flags = new Map<string, ValidatedFlagDefinition>();
   if (!isPlainObject(raw.flags)) {
-    errors.push({ path: '$.flags', message: 'flags must be a plain object' });
+    errors.push({ path: "$.flags", message: "flags must be a plain object" });
   } else {
     for (const key of Object.keys(raw.flags)) {
       const result = validateFlagDefinition(key, raw.flags[key], `flags.${key}`);
@@ -1007,14 +962,14 @@ export function validateFlagSet(raw: unknown): ValidationResult<ValidatedFlagSet
     }
   }
 
-  const metadata = validateMetadata(raw.metadata, '$.metadata', errors);
+  const metadata = validateMetadata(raw.metadata, "$.metadata", errors);
 
   if (errors.length > 0) {
     return { ok: false, errors };
   }
 
   const validated: ValidatedFlagSet = {
-    schemaVersion: '1.0',
+    schemaVersion: "1.0",
     flags,
   };
   if (metadata !== undefined) validated.metadata = metadata;

@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
 
 ## Local-first flashcards with portable deck content and private progress.
 ## The scheduler is an explicit-day Leitner box model with fixed intervals.
@@ -762,8 +763,8 @@ split_front_back = |raw| {
     if split >= List.len(bytes) {
         { ok: Bool.False, front: "", back: "" }
     } else {
-        left = trim_text(bytes_to_str(List.sublist(bytes, { start: 0, len: split })))
-        right = trim_text(bytes_to_str(List.sublist(bytes, { start: split + 1, len: List.len(bytes) - split - 1 })))
+        left = trim_text(RocText.text_of(List.sublist(bytes, { start: 0, len: split })))
+        right = trim_text(RocText.text_of(List.sublist(bytes, { start: split + 1, len: List.len(bytes) - split - 1 })))
         { ok: left != "" and right != "", front: left, back: right }
     }
 }
@@ -772,7 +773,7 @@ tail_after_first_space : Str -> Str
 tail_after_first_space = |raw| {
     bytes = Str.to_utf8(raw)
     stop = find_space(bytes, 0)
-    if stop >= List.len(bytes) { "" } else { bytes_to_str(List.sublist(bytes, { start: stop + 1, len: List.len(bytes) - stop - 1 })) }
+    if stop >= List.len(bytes) { "" } else { RocText.text_of(List.sublist(bytes, { start: stop + 1, len: List.len(bytes) - stop - 1 })) }
 }
 
 find_space : List(U8), U64 -> U64
@@ -786,7 +787,7 @@ trim_text = |raw| {
     bytes = Str.to_utf8(raw)
     start = trim_start(bytes, 0)
     end = trim_end(bytes, List.len(bytes))
-    if end <= start { "" } else { bytes_to_str(List.sublist(bytes, { start: start, len: end - start })) }
+    if end <= start { "" } else { RocText.text_of(List.sublist(bytes, { start: start, len: end - start })) }
 }
 
 trim_start : List(U8), U64 -> U64
@@ -803,12 +804,6 @@ text_bytes = |s| List.len(Str.to_utf8(s))
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 parse_u64_or : Str, U64 -> U64
 parse_u64_or = |raw, fallback| match U64.from_str(trim_text(raw)) {
