@@ -98,8 +98,11 @@ async function clearShellCache(){
   if(typeof caches==="undefined"||typeof caches.keys!=="function")return;
   try{
     const keys=await caches.keys();
-    await Promise.all(keys.filter(k=>/^id-launchpad-shell-v/.test(k)).map(k=>caches.delete(k)));
+    await Promise.all(keys.filter(k=>/^id-launchpad-shell-v\d+$/.test(k)).map(k=>caches.delete(k)));
   }catch{}
+}
+function notifyAuthChanged(){
+  try{localStorage.setItem("id.launchpad.auth-changed",String(Date.now()));}catch{}
 }
 function signInLink(text){
   const link=el("a",text);
@@ -663,10 +666,24 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       const statusEl=el("p",null,"id-feedback");
       statusEl.setAttribute("role","status");
       if(readOnly && info.root && info.root!==id){
+        let rootRow=null,rootLoaded=false;
+        for(const r of registry.values()){
+          if(r.id===info.root && r.current){
+            rootRow=r.current;
+            if(r.loaded){rootLoaded=true;break;}
+          }
+        }
+        if(!rootLoaded && personID(info.root)){
+          try{
+            const looked=await lookupPeople([info.root]);
+            if(!active())return;
+            const found=Array.isArray(looked?.people)?looked.people.find(p=>p.id===info.root):null;
+            if(found)rootRow=found;
+          }catch{}
+        }
         const primaryCard=el("article",null,"id-linked-card id-linked-primary");
         const top=el("div",null,"id-linked-head");
         const swatch=el("i",null,"id-swatch");
-        const rootRow=registry.get(info.root);
         drawAvatar(swatch,info.root,rootRow?.avatar||"",pickedColor(info.root,rootRow?.hue??null,policy.strict),policy.palette);
         const cardMeta=el("div");
         const primaryAlias=isStreamerMode()?"Player":(rootRow?.alias||defaultAlias(trueColor(info.root)));
@@ -680,6 +697,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
           cardStatus.textContent="Switching…";
           try{
             await authRequest({op:"switch",owner:id,peer:info.root});
+            notifyAuthChanged();
             await clearShellCache();
             location.reload();
           }catch(e){cardStatus.textContent=errorText(e);}
@@ -758,6 +776,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
           cardStatus.textContent="Switching…";
           try{
             await authRequest({op:"switch",owner:id,peer:item.peer});
+            notifyAuthChanged();
             await clearShellCache();
             location.reload();
           }catch(e){cardStatus.textContent=errorText(e);}
@@ -769,6 +788,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
             cardStatus.textContent="Disconnecting…";
             try{
               await authRequest({op:"unlink",owner:id,peer:item.peer});
+              notifyAuthChanged();
               await clearShellCache();
               await renderLinked();
             }catch(e){cardStatus.textContent=errorText(e);}

@@ -252,7 +252,15 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
       else {
         device.textContent="Retry device sign-in";
         device.disabled=false;
-        device.onclick=()=>location.replace("/try/store/?"+(androidApproval ? "android="+androidApproval : "account=1"));
+        device.onclick=()=>{
+          const approveTicket=typeof location!=="undefined" ? new URLSearchParams(location.search).get("approve-link") : "";
+          const query=androidApproval
+            ? "android="+androidApproval
+            : (/^[a-f0-9]{64}$/.test(approveTicket||"")
+              ? "account=1&approve-link="+encodeURIComponent(approveTicket)
+              : "account=1");
+          location.replace("/try/store/?"+query);
+        };
       }
     });
   }
