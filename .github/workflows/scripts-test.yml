@@ -38,6 +38,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run firmware-matrix/KVM-drift/dashboard/inventory-schema tests (#1099 #1102 #1184 #1810 lane-JQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_firmware_matrix.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_kvm_drift_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dashboard_coherence.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_inventory_schema.py' -v
+          python3 scripts/cluster_firmware_matrix.py
+          python3 scripts/cluster_kvm_drift_check.py
+          python3 scripts/pm_dashboard_coherence.py
+          python3 scripts/cluster_inventory_schema.py
       - name: Run typed-cap-migration/server-switch-wiring/card-deck-variant/three-pane-focus tests (#26114 #26243 #26157 #26048 lane-KA)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_typed_cap_migration_ratchet.py' -v
