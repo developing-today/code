@@ -90,7 +90,9 @@ impl fmt::Display for LineageError {
                 write!(f, "schema {type_name} v{version} is not registered")
             }
             Self::SameType(t) => write!(f, "{t} to {t} is succession, not a derivative"),
-            Self::BadMigration => write!(f, "migration name must be 1..={MAX_MIGRATION_BYTES} bytes"),
+            Self::BadMigration => {
+                write!(f, "migration name must be 1..={MAX_MIGRATION_BYTES} bytes")
+            }
             Self::WrongDomain(d) => write!(f, "not a schema derivative envelope: {d}"),
             Self::WrongSigner => write!(f, "derivative is not signed by its migrator"),
             Self::Malformed(what) => write!(f, "malformed derivative: {what}"),
@@ -151,7 +153,8 @@ pub fn schema_preimage(def: &SchemaDef) -> Result<Vec<u8>, LineageError> {
 /// An encoding or hashing failure.
 pub fn schema_id(def: &SchemaDef) -> Result<ContentId, LineageError> {
     let bytes = schema_preimage(def)?;
-    ContentId::of_bytes(LINEAGE_PROFILE, &bytes).map_err(|error| LineageError::Envelope(error.into()))
+    ContentId::of_bytes(LINEAGE_PROFILE, &bytes)
+        .map_err(|error| LineageError::Envelope(error.into()))
 }
 
 fn registered<'a>(
@@ -190,7 +193,10 @@ pub struct Succession {
 /// # Errors
 ///
 /// An encoding or hashing failure.
-pub fn succession(registry: &SchemaRegistry, type_name: &str) -> Result<Vec<Succession>, LineageError> {
+pub fn succession(
+    registry: &SchemaRegistry,
+    type_name: &str,
+) -> Result<Vec<Succession>, LineageError> {
     let defs: Vec<&SchemaDef> = registry.versions(type_name).collect();
     let mut edges = Vec::with_capacity(defs.len().saturating_sub(1));
     for pair in defs.windows(2) {
@@ -237,9 +243,12 @@ fn content_from(value: &Value) -> Result<ContentId, LineageError> {
         return Err(LineageError::Malformed("content id is not an array"));
     };
     let [Value::Text(token), Value::Bytes(digest)] = parts.as_slice() else {
-        return Err(LineageError::Malformed("content id is not [profile, digest]"));
+        return Err(LineageError::Malformed(
+            "content id is not [profile, digest]",
+        ));
     };
-    let profile = HashProfile::from_token(token).ok_or(LineageError::Malformed("unknown hash profile"))?;
+    let profile =
+        HashProfile::from_token(token).ok_or(LineageError::Malformed("unknown hash profile"))?;
     let digest: [u8; DIGEST_BYTES] = digest
         .as_slice()
         .try_into()
@@ -310,11 +319,20 @@ impl Derivative {
     /// [`LineageError::Malformed`] for anything but the exact layout
     /// [`Self::payload_bytes`] writes.
     pub fn from_payload(bytes: &[u8]) -> Result<Self, LineageError> {
-        let value = decode_canonical(bytes).map_err(|_| LineageError::Malformed("not canonical CBOR"))?;
+        let value =
+            decode_canonical(bytes).map_err(|_| LineageError::Malformed("not canonical CBOR"))?;
         let Value::Array(items) = value else {
             return Err(LineageError::Malformed("not an array"));
         };
-        let [version, source_record, source_schema, derived_record, target_schema, migration, key] = items.as_slice()
+        let [
+            version,
+            source_record,
+            source_schema,
+            derived_record,
+            target_schema,
+            migration,
+            key,
+        ] = items.as_slice()
         else {
             return Err(LineageError::Malformed("wrong item count"));
         };
@@ -343,7 +361,9 @@ impl Derivative {
             migrator_key,
         };
         if derivative.source_schema == derivative.target_schema {
-            return Err(LineageError::Malformed("source and target schema are the same"));
+            return Err(LineageError::Malformed(
+                "source and target schema are the same",
+            ));
         }
         Ok(derivative)
     }
@@ -432,7 +452,10 @@ impl WatchRegistry {
     /// Watch admissions of `type_name`. Returns false if `watcher`
     /// already watched it.
     pub fn watch(&mut self, watcher: WatcherId, type_name: &str) -> bool {
-        self.by_type.entry(type_name.to_owned()).or_default().insert(watcher)
+        self.by_type
+            .entry(type_name.to_owned())
+            .or_default()
+            .insert(watcher)
     }
 
     /// Stop watching `type_name`. Returns false if `watcher` was not
@@ -586,7 +609,9 @@ impl WritePipeline {
         idempotency_key: &str,
         epoch: u64,
     ) -> Result<SubmitReceipt, SubmitError> {
-        self.registry.validate(submission).map_err(SubmitError::Invalid)?;
+        self.registry
+            .validate(submission)
+            .map_err(SubmitError::Invalid)?;
         let digest = submission_digest(submission).map_err(SubmitError::Lineage)?;
         let outcome = self.ledger.admit(idempotency_key, digest, epoch);
         let notifications = self.watches.fan_out(submission, outcome);
@@ -621,20 +646,32 @@ mod tests {
 
     fn registry() -> SchemaRegistry {
         let mut r = SchemaRegistry::new();
-        r.register(def("note.post", 1, &[("title", FieldType::Text, true)])).unwrap();
+        r.register(def("note.post", 1, &[("title", FieldType::Text, true)]))
+            .unwrap();
         r.register(def(
             "note.post",
             2,
-            &[("title", FieldType::Text, true), ("likes", FieldType::Int, false)],
+            &[
+                ("title", FieldType::Text, true),
+                ("likes", FieldType::Int, false),
+            ],
         ))
         .unwrap();
         r.register(def(
             "note.post",
             4,
-            &[("title", FieldType::Text, true), ("tags", FieldType::Text, false)],
+            &[
+                ("title", FieldType::Text, true),
+                ("tags", FieldType::Text, false),
+            ],
         ))
         .unwrap();
-        r.register(def("doc.article", 1, &[("headline", FieldType::Text, true)])).unwrap();
+        r.register(def(
+            "doc.article",
+            1,
+            &[("headline", FieldType::Text, true)],
+        ))
+        .unwrap();
         r
     }
 
@@ -644,14 +681,38 @@ mod tests {
 
     #[test]
     fn schema_id_ignores_field_order_and_tracks_every_change() {
-        let a = def("t", 1, &[("a", FieldType::Text, true), ("b", FieldType::Int, false)]);
-        let b = def("t", 1, &[("b", FieldType::Int, false), ("a", FieldType::Text, true)]);
+        let a = def(
+            "t",
+            1,
+            &[("a", FieldType::Text, true), ("b", FieldType::Int, false)],
+        );
+        let b = def(
+            "t",
+            1,
+            &[("b", FieldType::Int, false), ("a", FieldType::Text, true)],
+        );
         assert_eq!(schema_id(&a).unwrap(), schema_id(&b).unwrap());
         for changed in [
-            def("t", 2, &[("a", FieldType::Text, true), ("b", FieldType::Int, false)]),
-            def("u", 1, &[("a", FieldType::Text, true), ("b", FieldType::Int, false)]),
-            def("t", 1, &[("a", FieldType::Text, false), ("b", FieldType::Int, false)]),
-            def("t", 1, &[("a", FieldType::Key, true), ("b", FieldType::Int, false)]),
+            def(
+                "t",
+                2,
+                &[("a", FieldType::Text, true), ("b", FieldType::Int, false)],
+            ),
+            def(
+                "u",
+                1,
+                &[("a", FieldType::Text, true), ("b", FieldType::Int, false)],
+            ),
+            def(
+                "t",
+                1,
+                &[("a", FieldType::Text, false), ("b", FieldType::Int, false)],
+            ),
+            def(
+                "t",
+                1,
+                &[("a", FieldType::Key, true), ("b", FieldType::Int, false)],
+            ),
             def("t", 1, &[("a", FieldType::Text, true)]),
         ] {
             assert_ne!(schema_id(&a).unwrap(), schema_id(&changed).unwrap());
@@ -662,10 +723,16 @@ mod tests {
     fn succession_joins_each_registered_version_to_the_next() {
         let r = registry();
         let edges = succession(&r, "note.post").unwrap();
-        let versions: Vec<_> = edges.iter().map(|e| (e.from_version, e.to_version)).collect();
+        let versions: Vec<_> = edges
+            .iter()
+            .map(|e| (e.from_version, e.to_version))
+            .collect();
         assert_eq!(versions, vec![(1, 2), (2, 4)]);
         assert_eq!(edges[0].to, edges[1].from);
-        assert_eq!(edges[0].from, schema_id(r.get("note.post", 1).unwrap()).unwrap());
+        assert_eq!(
+            edges[0].from,
+            schema_id(r.get("note.post", 1).unwrap()).unwrap()
+        );
         assert!(succession(&r, "doc.article").unwrap().is_empty());
         assert!(succession(&r, "nothing").unwrap().is_empty());
     }
@@ -697,7 +764,10 @@ mod tests {
         assert_ne!(id.content_id(), &derivative.source_record);
 
         let stranger = SigningKey::from_bytes(&[8; 32]);
-        assert_eq!(derivative.sign("stranger", &stranger), Err(LineageError::WrongSigner));
+        assert_eq!(
+            derivative.sign("stranger", &stranger),
+            Err(LineageError::WrongSigner)
+        );
 
         let mut tampered = envelope.clone();
         tampered.payload[1] ^= 0xff;
@@ -729,7 +799,10 @@ mod tests {
             "m",
             migrator.verifying_key().to_bytes(),
         );
-        assert!(matches!(unknown, Err(LineageError::UnknownSchema { version: 3, .. })));
+        assert!(matches!(
+            unknown,
+            Err(LineageError::UnknownSchema { version: 3, .. })
+        ));
         let unnamed = Derivative::new(
             &r,
             ("note.post", 2),
@@ -762,18 +835,38 @@ mod tests {
 
         let mut ledger = AdmissionLedger::new();
         let first = ledger.admit("k1", 9, 0);
-        let notified: Vec<_> = watches.fan_out(&submission, first).iter().map(|n| n.watcher).collect();
+        let notified: Vec<_> = watches
+            .fan_out(&submission, first)
+            .iter()
+            .map(|n| n.watcher)
+            .collect();
         assert_eq!(notified, vec![1, 2]);
         assert_eq!(watches.fan_out(&submission, first)[0].seq, 0);
-        assert!(watches.fan_out(&submission, ledger.admit("k1", 9, 0)).is_empty());
-        assert!(watches.fan_out(&submission, ledger.admit("k1", 10, 0)).is_empty());
+        assert!(
+            watches
+                .fan_out(&submission, ledger.admit("k1", 9, 0))
+                .is_empty()
+        );
+        assert!(
+            watches
+                .fan_out(&submission, ledger.admit("k1", 10, 0))
+                .is_empty()
+        );
         ledger.advance_epoch(5);
-        assert!(watches.fan_out(&submission, ledger.admit("k2", 1, 4)).is_empty());
+        assert!(
+            watches
+                .fan_out(&submission, ledger.admit("k2", 1, 4))
+                .is_empty()
+        );
 
         assert!(watches.unwatch(2, "note.post"));
         assert!(!watches.unwatch(2, "note.post"));
         let next = ledger.admit("k3", 2, 5);
-        let notified: Vec<_> = watches.fan_out(&submission, next).iter().map(|n| n.watcher).collect();
+        let notified: Vec<_> = watches
+            .fan_out(&submission, next)
+            .iter()
+            .map(|n| n.watcher)
+            .collect();
         assert_eq!(notified, vec![1]);
     }
 
@@ -801,12 +894,19 @@ mod tests {
         assert!(again.notifications.is_empty());
 
         let mut changed = submission.clone();
-        changed.fields.insert("likes".to_owned(), FieldValue::Int(3));
+        changed
+            .fields
+            .insert("likes".to_owned(), FieldValue::Int(3));
         assert_ne!(submission_digest(&changed).unwrap(), first.digest);
-        assert_eq!(pipeline.submit(&changed, "k1", 0).unwrap().outcome, AdmitOutcome::Conflict);
+        assert_eq!(
+            pipeline.submit(&changed, "k1", 0).unwrap().outcome,
+            AdmitOutcome::Conflict
+        );
 
         let mut invalid = submission;
-        invalid.fields.insert("likes".to_owned(), FieldValue::Text("many".to_owned()));
+        invalid
+            .fields
+            .insert("likes".to_owned(), FieldValue::Text("many".to_owned()));
         assert!(matches!(
             pipeline.submit(&invalid, "k2", 0),
             Err(SubmitError::Invalid(ValidateError::TypeMismatch { .. }))
