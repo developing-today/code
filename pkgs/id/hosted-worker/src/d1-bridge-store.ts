@@ -488,9 +488,7 @@ export class D1BridgeStore {
     this.offsetsBackfilled = false;
     await this.db.batch([
       this.db.prepare("DELETE FROM bridge_log_offsets"),
-      this.db
-        .prepare("INSERT OR REPLACE INTO bridge_meta (key, value) VALUES ('log_offset', ?)")
-        .bind(head),
+      this.db.prepare("INSERT OR REPLACE INTO bridge_meta (key, value) VALUES ('log_offset', ?)").bind(head),
       this.db
         .prepare("INSERT OR REPLACE INTO bridge_meta (key, value) VALUES ('log_offset_backfill_end', ?)")
         .bind(reservedEnd),
