@@ -542,7 +542,11 @@ export function sessionChildren(entries: TieredEntry[]): Map<string, TieredEntry
   const children = new Map<string, TieredEntry[]>();
   for (const e of entries) {
     if (e.parentId && e.parentId !== e.sessionId && ids.has(e.parentId)) {
-      children.set(e.parentId, [...(children.get(e.parentId) ?? []), e]);
+      // Keep one sibling array per parent; copying it for each child makes
+      // high-fan-out trees quadratic in both time and temporary allocations.
+      const siblings = children.get(e.parentId);
+      if (siblings) siblings.push(e);
+      else children.set(e.parentId, [e]);
     }
   }
   return children;

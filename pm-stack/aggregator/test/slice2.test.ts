@@ -185,9 +185,10 @@ describe("tiering (#898 §2)", () => {
 describe("session hierarchy (#898 §5)", () => {
   test("children group under parents; roots exclude them", () => {
     const view = buildAttention(FIXTURE_ATTENTION, SECTION);
-    const children = sessionChildren(view.all);
+    const originalChild = view.all.find((e) => e.sessionId === "ses_k_wip_explore")!;
+    const children = sessionChildren([...view.all, { ...originalChild, sessionId: "ses_k_wip_audit" }]);
     const roots = sessionRoots(view.all);
-    expect(children.get("ses_k_wip")?.map((e) => e.sessionId)).toEqual(["ses_k_wip_explore"]);
+    expect(children.get("ses_k_wip")?.map((e) => e.sessionId)).toEqual(["ses_k_wip_explore", "ses_k_wip_audit"]);
     expect(roots.some((e) => e.sessionId === "ses_k_wip_explore")).toBe(false);
     expect(roots.some((e) => e.sessionId === "ses_k_wip")).toBe(true);
     // The finished fixture probe expired out entirely.
