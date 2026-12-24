@@ -1070,11 +1070,21 @@ export class D1BridgeStore {
       }
     }
     if (first.id === second.id) throw new Error("malformed fork: the proof needs two distinct events");
-    const lowest = await this.lowestProof(author);
-    const freezeAt = lowest === null ? seq : Math.min(lowest.seq, seq);
-    const run = await this.storedRun(author);
-    const next = Math.min(run, freezeAt);
-    const head = next > 0 ? ((await this.storedEvent(author, next - 1))?.id ?? null) : null;
+    // The lowest proof, the stored run and the head the chain is cut
+    // back to, in one read (#29968). Appends are contiguous from 0, so
+    // the run is one past the highest stored sequence.
+    const state = await this.db
+      .prepare(
+        `SELECT lowest, run, (SELECT id FROM bridge_events
+                               WHERE author = ?1 AND seq = MIN(run, COALESCE(MIN(lowest, ?2), ?2)) - 1) AS head
+           FROM (SELECT (SELECT seq FROM bridge_forks WHERE author = ?1 ORDER BY seq ASC LIMIT 1) AS lowest,
+                        COALESCE((SELECT MAX(seq) + 1 FROM bridge_events WHERE author = ?1), 0) AS run)`,
+      )
+      .bind(author, seq)
+      .first<{ lowest: unknown; run: unknown; head: unknown }>();
+    const freezeAt = state === null || state.lowest === null ? seq : Math.min(Number(state.lowest), seq);
+    const next = Math.min(state === null ? 0 : Number(state.run), freezeAt);
+    const head = next > 0 && state !== null && state.head !== null ? String(state.head) : null;
     const statements = [
       this.db
         .prepare("INSERT OR REPLACE INTO bridge_forks (author, seq, first_id, second_id) VALUES (?, ?, ?, ?)")
@@ -2030,15 +2040,6 @@ export class D1BridgeStore {
       .bind(author)
       .first<{ seq: unknown }>();
     return row === null ? null : { seq: Number(row.seq) };
-  }
-
-  /** Appends are contiguous from 0, so the stored run is the count. */
-  private async storedRun(author: string): Promise<number> {
-    const row = await this.db
-      .prepare("SELECT COUNT(*) AS n FROM bridge_events WHERE author = ?")
-      .bind(author)
-      .first<{ n: unknown }>();
-    return row === null ? 0 : Number(row.n);
   }
 
   async chainHead(author: string): Promise<D1ChainHead> {
