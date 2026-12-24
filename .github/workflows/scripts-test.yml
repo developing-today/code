@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run CMS-KEM/Jaeger-v2/pg-FSM/pg-IOS tests (#26941 #25272 #25094 #24850 lane-FU)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cms_kem_recipient_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_jaeger_v2_template.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_fsm_bloat.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_ios_heap_fetches.py' -v
+          python3 scripts/cms_kem_recipient_audit.py
+          python3 scripts/jaeger_v2_template.py
+          python3 scripts/pg_fsm_bloat.py
+          python3 scripts/pg_ios_heap_fetches.py
       - name: Run pg-bootstrap/basic-auth/job-disruption/pprof tests (#27267 #27220 #27214 #27197 lane-FQ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_cluster_bootstrap_audit.py' -v
