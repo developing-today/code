@@ -25,9 +25,69 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-JP effort/m tranche 13 checks
+        run: |
+          python3 scripts/h2_window_reset_budget.py
+          python3 scripts/channel_rollback_decision.py
+          python3 scripts/standing_approval_policy.py
+          python3 scripts/source_map_sidecar.py
+          python3 scripts/test_h2_window_reset_budget.py -v
+          python3 scripts/test_channel_rollback_decision.py -v
+          python3 scripts/test_standing_approval_policy.py -v
+          python3 scripts/test_source_map_sidecar.py -v
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run ledger-surface/front-door/keyless-custody/atlas-provenance guard tests (#14968 #14944 #13710 #3125 lane-JW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ledger_surface_freshness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_front_door_route_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keyless_custody_login_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_provenance_registry_guard.py' -v
+          python3 scripts/ledger_surface_freshness_guard.py
+          python3 scripts/pm_front_door_route_guard.py
+          python3 scripts/keyless_custody_login_guard.py
+          python3 scripts/atlas_provenance_registry_guard.py
+      - name: Run a11y-name-source/laptop-agent-argv/pm-git-sync-divergence/nix-keeper-watermark guard tests (#22028 #16088 #12520 #12752 lane-JU)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_a11y_name_source_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_laptop_agent_argv_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_git_sync_divergence_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nix_keeper_watermark_guard.py' -v
+          python3 scripts/a11y_name_source_guard.py
+          python3 scripts/laptop_agent_argv_guard.py
+          python3 scripts/pm_git_sync_divergence_guard.py
+          python3 scripts/nix_keeper_watermark_guard.py
+      - name: Run selinuxmount-audit/quic-guard/otel-k8sattributes/ohttp-discovery tests (#26990 #26935 #26927 #26926 lane-JR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_selinuxmount_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quic_applicability_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sattributes_daemonset_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ohttp_discovery_checklist.py' -v
+          python3 scripts/k8s_selinuxmount_audit.py
+          python3 scripts/quic_applicability_guard.py
+          python3 scripts/otel_k8sattributes_daemonset_lint.py
+          python3 scripts/ohttp_discovery_checklist.py
+      - name: Run event-drain/secrets-plane/fleet-surface/backup-mesh tests (#9570 #13948 #10389 #9093 lane-JK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_event_pipeline_drain_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_secrets_plane_delta_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_surface_routing_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_mesh_policy.py' -v
+          python3 scripts/event_pipeline_drain_policy.py
+          python3 scripts/secrets_plane_delta_guard.py
+          python3 scripts/fleet_surface_routing_guard.py
+          python3 scripts/backup_mesh_policy.py
+      - name: Run otel-pprof/nodelocal-dnscache/mta-sts-tlsrpt/display-fromstr tests (#25751 #25746 #25741 #25734 lane-JG)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_pprof_extension_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_nodelocal_dnscache_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mta_sts_tlsrpt_rollout.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_display_fromstr_audit.py' -v
+          python3 scripts/otel_pprof_extension_audit.py
+          python3 scripts/k8s_nodelocal_dnscache_check.py
+          python3 scripts/mta_sts_tlsrpt_rollout.py
+          python3 scripts/rust_display_fromstr_audit.py
       - name: Run slicer-rebalance/apiservice-slo/deflate-guard/tls9325 tests (#25933 #25929 #25926 #25925 lane-JA)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_slicer_rebalance_sim.py' -v
