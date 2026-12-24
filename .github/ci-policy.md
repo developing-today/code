@@ -72,8 +72,9 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   above). The only push triggers left are deploys, and any push trigger is
   still restricted to exactly `branches: [main]`.
 - `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
-  triggers are forbidden except for the named app-roster guard below. PR-only
-  venues otherwise become manual-only, not new deployments on main.
+  triggers are forbidden except for the named app-roster and deploy check
+  guards below. PR-only venues otherwise become manual-only, not new
+  deployments on main.
 - **Narrow exception — `id-docs.yml` app-roster freshness (#22627, 2026-12-12).**
   Its `pull_request` trigger is path-limited to app manifests, the generated
   roster, its generator/tests, and the workflow itself. It runs the existing
@@ -81,12 +82,13 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   agreement checker and workflow tests enforce this exception's file and path
   boundary. Other PR-derived triggers remain forbidden except the deploy check
   below.
-- **Narrow exception — `deploy-flake-checks.yml` (#7322, 2026-12-23).**
+- **Narrow exception — `deploy-flake-checks.yml` (#7322, #29500, 2026-12-23).**
   Its `pull_request` trigger is limited to `pkgs/deploy/**`, `lib/default.nix`,
-  and the workflow itself. It runs the `basic: deploy flake checks` job for the
-  two deploy-list checks. This restores the missing suite signal without adding
-  a required status check or a merge-queue trigger; the agreement checker
-  enforces the workflow and path boundary.
+  the `pm-aggregator` and `pm-projector` package definitions, and the workflow
+  itself. It runs the `basic: deploy flake checks` job for the two deploy-list checks. This restores
+  the missing suite signal without adding a required status check or a
+  merge-queue trigger; the agreement checker enforces the workflow and path
+  boundary.
 - **App-manifest validation decision (#27652, 2026-12-23):**
   `app_manifest::tests` remains in the manual ID smoke check, not the id-docs
   PR exception. It tests the `id-cli` parser rather than generated roster
