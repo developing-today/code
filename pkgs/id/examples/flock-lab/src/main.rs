@@ -1,4 +1,7 @@
 //! Replay, compare and record deterministic ID flock projections.
+//! CLI entry point for `id-flock`; `--live --wasm FILE` delegates Wasm guest
+//! execution to `pilot.rs` -> `../../roc-egui/src/guest.rs` over
+//! `../../roc-web-wasm/ABI.md` (`roc-web-wasm` ABI v1; no direct Wasm calls here).
 mod hosts;
 #[cfg(feature = "live")]
 mod live;
