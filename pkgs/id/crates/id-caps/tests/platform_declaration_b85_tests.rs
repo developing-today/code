@@ -56,5 +56,8 @@ fn tampered_signature_fails_verification() {
     let decl = gemini_platform_declaration(id, 1, 1_000);
     let mut signed = SignedPlatformDeclaration::sign(decl, &sk);
     signed.signature[0] ^= 0xFF;
-    assert_eq!(signed.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        signed.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
 }

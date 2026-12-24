@@ -40,6 +40,23 @@ pub struct Disclosure {
     pub recipient: &'static str,
 }
 
+impl Disclosure {
+    /// Whether this consent disclosure corresponds to `selected`'s display name.
+    #[must_use]
+    pub fn matches_file(&self, selected: &SelectedFile) -> bool {
+        self.display_name == selected.display_name
+    }
+
+    /// Concise single-line preview suitable for consent prompts across native shells.
+    #[must_use]
+    pub fn summary_line(&self) -> String {
+        format!(
+            "{} ({} bytes) -> {}",
+            self.display_name, self.byte_count, self.model
+        )
+    }
+}
+
 /// One validated, ephemeral suggestion.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Suggestion {
@@ -47,6 +64,25 @@ pub struct Suggestion {
     pub key: String,
     /// Tag value, at most 128 UTF-8 bytes.
     pub value: String,
+}
+
+impl Suggestion {
+    /// Whether this suggestion satisfies the tag key/value length and control-character rules.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        !self.key.trim().is_empty()
+            && !self.value.trim().is_empty()
+            && self.key.len() <= 64
+            && self.value.len() <= 128
+            && !self.key.chars().any(char::is_control)
+            && !self.value.chars().any(char::is_control)
+    }
+
+    /// Render the suggestion in canonical `key=value` display form.
+    #[must_use]
+    pub fn formatted(&self) -> String {
+        format!("{}={}", self.key, self.value)
+    }
 }
 
 /// A file selection prepared for disclosure. The file is read only after the
@@ -112,6 +148,18 @@ impl SelectedFile {
             recipient: "the ID-managed local Ollama process on this device (loopback)",
         };
         Ok((selected, disclosure))
+    }
+
+    /// Basename of the selected file shown in consent disclosures.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    /// Count of existing prompt-safe tags attached to the selected file.
+    #[must_use]
+    pub fn current_tag_count(&self) -> usize {
+        self.current_tags.len()
     }
 }
 
@@ -1138,6 +1186,58 @@ mod tests {
                 .is_empty()
         );
         node.shutdown().await?;
+        Ok(())
+    }
+
+    #[test]
+    fn disclosure_suggestion_and_selected_file_helpers() -> Result<()> {
+        let dir =
+            std::env::temp_dir().join(format!("id-tag-suggestion-helpers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("notes.md");
+        std::fs::write(&file, b"# hello world")?;
+        let (selected, disclosure) = SelectedFile::prepare(
+            &file,
+            vec![
+                ("topic".into(), "roc".into()),
+                ("secret_token".into(), "ignored".into()),
+            ],
+            "qwen2.5:0.5b",
+        )?;
+
+        assert_eq!(selected.display_name(), "notes.md");
+        assert!(selected.current_tag_count() >= 1);
+        assert!(disclosure.matches_file(&selected));
+        assert_eq!(
+            disclosure.summary_line(),
+            "notes.md (13 bytes) -> qwen2.5:0.5b"
+        );
+
+        let good = Suggestion {
+            key: "topic".into(),
+            value: "android".into(),
+        };
+        assert!(good.is_valid());
+        assert_eq!(good.formatted(), "topic=android");
+
+        let empty_key = Suggestion {
+            key: "   ".into(),
+            value: "android".into(),
+        };
+        assert!(!empty_key.is_valid());
+
+        let ctrl_val = Suggestion {
+            key: "topic".into(),
+            value: "bad\nvalue".into(),
+        };
+        assert!(!ctrl_val.is_valid());
+
+        let long_key = Suggestion {
+            key: "k".repeat(65),
+            value: "ok".into(),
+        };
+        assert!(!long_key.is_valid());
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

@@ -6,7 +6,7 @@
 
 ## Scope and Problem Addressed
 
-When a single endpoint sends multiple simultaneous RTP streams (distinct SSRCs) within one RTP session -- for example, under SDP BUNDLE (`RFC 8843`) and multi-media RTP (`RFC 8860`) -- standard `RFC 3550` rules require *every* local SSRC to emit its own RTCP Reception Reports (RR) for all remote SSRCs. Because co-located SSRCs at the same endpoint share the same network path and observe identical reception quality, emitting redundant reception reports per SSRC wastes RTCP bandwidth (for instance, with three co-located SSRCs, two-thirds of reception reports are redundant).
+When a single endpoint sends multiple simultaneous RTP streams (distinct SSRCs) within one RTP session -- for example, under SDP BUNDLE (`RFC 8843`) and multi-media RTP (`RFC 8860`) -- standard `RFC 3550` rules require _every_ local SSRC to emit its own RTCP Reception Reports (RR) for all remote SSRCs. Because co-located SSRCs at the same endpoint share the same network path and observe identical reception quality, emitting redundant reception reports per SSRC wastes RTCP bandwidth (for instance, with three co-located SSRCs, two-thirds of reception reports are redundant).
 
 RFC 8861 defines **RTCP Reporting Groups**, allowing co-located SSRCs to elect one or more **reporting sources** that send RTCP reception quality reports on behalf of the entire group, freeing RTCP bandwidth for more frequent reporting without losing telemetry.
 
@@ -14,11 +14,11 @@ RFC 8861 defines **RTCP Reporting Groups**, allowing co-located SSRCs to elect o
 
 RFC 8861 introduces two RTCP extensions plus SDP signaling:
 
-| Extension / Registry Item | Type / Registry | Purpose |
-| --- | --- | --- |
-| `RGRP` | RTCP SDES Item (`Reporting Group Identifier`) | Sent by the reporting source(s) in RTCP SDES packets to identify the RTCP Reporting Group. |
-| `RGRS` | RTCP Control Packet Type (`Reporting Group Reporting Sources`) | Sent by non-reporting member SSRCs of a Reporting Group to identify which SSRC(s) act as their reporting source(s). |
-| SDP `att-field` | SDP Attribute | Signals support and parameters for RTCP Reporting Groups during session negotiation (Section 3.6). |
+| Extension / Registry Item | Type / Registry                                                | Purpose                                                                                                             |
+| ------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `RGRP`                    | RTCP SDES Item (`Reporting Group Identifier`)                  | Sent by the reporting source(s) in RTCP SDES packets to identify the RTCP Reporting Group.                          |
+| `RGRS`                    | RTCP Control Packet Type (`Reporting Group Reporting Sources`) | Sent by non-reporting member SSRCs of a Reporting Group to identify which SSRC(s) act as their reporting source(s). |
+| SDP `att-field`           | SDP Attribute                                                  | Signals support and parameters for RTCP Reporting Groups during session negotiation (Section 3.6).                  |
 
 ## Failover, Feedback Profiles, and Middlebox Rules
 

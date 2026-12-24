@@ -18,15 +18,15 @@ Each scrape cycle performs:
 
 Key `confighttp` and scraper settings exposed by `couchdbreceiver`:
 
-| Field | Default | Semantics |
-| --- | --- | --- |
-| `endpoint` | `http://localhost:5984` | Base URL of the CouchDB HTTP/HTTPS interface |
-| `username` / `password` | unset | Credentials for CouchDB Basic Authentication (secret value injected via env var, never hardcoded) |
-| `collection_interval` | `1m` | Scrape cadence passed to `scraperhelper.ControllerConfig` |
-| `initial_delay` | `1s` | Startup jitter before the first scrape |
-| `timeout` | `10s` | Per-scrape HTTP client timeout |
-| `tls` | standard `configtls` | CA bundle, client certs for mTLS, `insecure_skip_verify` |
-| `metrics` | `metadata.yaml` defaults | Per-metric `enabled: true|false` toggles |
+| Field                   | Default                  | Semantics                                                                                         |
+| ----------------------- | ------------------------ | ------------------------------------------------------------------------------------------------- |
+| `endpoint`              | `http://localhost:5984`  | Base URL of the CouchDB HTTP/HTTPS interface                                                      |
+| `username` / `password` | unset                    | Credentials for CouchDB Basic Authentication (secret value injected via env var, never hardcoded) |
+| `collection_interval`   | `1m`                     | Scrape cadence passed to `scraperhelper.ControllerConfig`                                         |
+| `initial_delay`         | `1s`                     | Startup jitter before the first scrape                                                            |
+| `timeout`               | `10s`                    | Per-scrape HTTP client timeout                                                                    |
+| `tls`                   | standard `configtls`     | CA bundle, client certs for mTLS, `insecure_skip_verify`                                          |
+| `metrics`               | `metadata.yaml` defaults | Per-metric `enabled: true                                                                         | false` toggles |
 
 ## 3. Core Metric Taxonomy
 

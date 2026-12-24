@@ -2,13 +2,14 @@
 
 - **Track**: Track D (`D772-D774`)
 - **Batch**: `21513-b582` (`offset-producer-seat`)
-- **Primary Source**: The Rust Reference, *Trait and lifetime bounds* (`https://doc.rust-lang.org/reference/trait-bounds.html`).
+- **Primary Source**: The Rust Reference, _Trait and lifetime bounds_ (`https://doc.rust-lang.org/reference/trait-bounds.html`).
 
 ## 1. Grammar and Bound Forms
 
 Trait and lifetime bounds restrict the types and lifetimes permitted as arguments to generic items (`[bound.intro]`). They appear in `where` clauses, inline on generic parameter lists, as supertraits (`trait Circle: Shape {}` desugaring to `trait Circle where Self: Shape {}`), and when naming trait objects.
 
 Grammar productions (`[bound.syntax]`):
+
 - `Bounds` = `Bound ( + Bound )* +?`
 - `Bound` = `Lifetime | TraitBound | UseBound`
 - `TraitBound` = `( ? | ForLifetimes )? TypePath` (or parenthesized)

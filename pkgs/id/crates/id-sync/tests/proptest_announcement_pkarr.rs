@@ -1,13 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use ed25519_dalek::SigningKey;
-use id_sync::announcement::{
-    Announcement, MAX_LIFETIME_SECONDS, Occupancy, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, MAX_LIFETIME_SECONDS, Occupancy, Subject, Visibility};
 use id_sync::announcement_pkarr::{
     DHT_RETENTION_SECONDS, MAX_DNS_PACKET_BYTES, PkarrItem, Publisher, announcement_records,
-    bep44_signable, dns_packet, dns_packet_len, max_signed_announcement_bytes, resolve,
-    txt_packet, txt_packet_multi, txt_records, z32_encode,
+    bep44_signable, dns_packet, dns_packet_len, max_signed_announcement_bytes, resolve, txt_packet,
+    txt_packet_multi, txt_records, z32_encode,
 };
 use proptest::prelude::*;
 

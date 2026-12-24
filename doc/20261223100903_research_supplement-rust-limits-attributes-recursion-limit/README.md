@@ -19,7 +19,7 @@ Sets the maximum nesting depth for recursive compile-time operations. Default va
 Operations governed by `recursion_limit`:
 
 1. **Macro Expansion**: Recursive `macro_rules!` TT-munchers (e.g., `serde_json::json!`, `tokio::select!`, `html!` DSLs) increment depth on each recursive invocation.
-2. **Trait Resolution & Coherence**: Deeply nested generic trait bounds (e.g., `Iterator` adapter chains, `tower::Service` layer stacks, `axum` handler extractors, `diesel` query builders) hit `E0275` (*overflow evaluating the requirement*) when obligation solving exceeds the limit.
+2. **Trait Resolution & Coherence**: Deeply nested generic trait bounds (e.g., `Iterator` adapter chains, `tower::Service` layer stacks, `axum` handler extractors, `diesel` query builders) hit `E0275` (_overflow evaluating the requirement_) when obligation solving exceeds the limit.
 3. **Auto-Deref Chains**: Deeply nested `Deref` coercions during method lookup.
 4. **Const Evaluation / Pattern Depth**: Certain recursive compile-time checks bounded against stack exhaustion.
 
@@ -37,11 +37,11 @@ Why it exists:
 
 ## 4. Operational Guardrails
 
-| Symptom | First Response | Prefer Over Raising Limit? |
-| --- | --- | --- |
-| `macro_rules!` TT-muncher exceeds `128` | Refactor to incremental batching or proc-macro; raise to `256` if bounded | Refactor if input size scales unboundedly |
-| `tower` / `axum` / `Iterator` trait overflow (`E0275`) | Check for accidental cyclic `where` bounds before raising `recursion_limit` | Always check for cycles first |
-| `reached the type-length limit while instantiating ...` | Introduce `Box::pin` / `dyn Trait` erasure at an internal boundary | Yes -- raising `type_length_limit` often worsens compile time and binary size |
+| Symptom                                                 | First Response                                                              | Prefer Over Raising Limit?                                                    |
+| ------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `macro_rules!` TT-muncher exceeds `128`                 | Refactor to incremental batching or proc-macro; raise to `256` if bounded   | Refactor if input size scales unboundedly                                     |
+| `tower` / `axum` / `Iterator` trait overflow (`E0275`)  | Check for accidental cyclic `where` bounds before raising `recursion_limit` | Always check for cycles first                                                 |
+| `reached the type-length limit while instantiating ...` | Introduce `Box::pin` / `dyn Trait` erasure at an internal boundary          | Yes -- raising `type_length_limit` often worsens compile time and binary size |
 
 ## 5. Relevance to `developing-today/code`
 

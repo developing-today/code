@@ -1,7 +1,7 @@
 # Wulf et al. (1974): HYDRA -- The Kernel of a Multiprocessor Operating System
 
 - Story: `developing-today/code#21513` (Track A, cells `A784-A786`; parent `#18437`, epic `#20785`)
-- Primary Source: W. Wulf, E. Cohen, W. Corwin, A. Jones, R. Levin, C. Pierson, and F. Pollack, "HYDRA: The Kernel of a Multiprocessor Operating System," *Communications of the ACM*, Vol. 17, No. 6, June 1974, pp. 337-345 (`https://dl.acm.org/doi/10.1145/355616.364017`)
+- Primary Source: W. Wulf, E. Cohen, W. Corwin, A. Jones, R. Levin, C. Pierson, and F. Pollack, "HYDRA: The Kernel of a Multiprocessor Operating System," _Communications of the ACM_, Vol. 17, No. 6, June 1974, pp. 337-345 (`https://dl.acm.org/doi/10.1145/355616.364017`)
 
 ## 1. Architectural Thesis: Separation of Mechanism and Policy
 
@@ -21,10 +21,10 @@ Instead of embedding a single scheduler, pager, file system, or security policy 
 
 ## 3. Capability Amplification
 
-A central challenge of capability systems is letting a subsystem inspect the private representation of an object it owns *without* granting that same raw access to its callers. HYDRA solved this with **rights amplification** via **Procedure Templates**:
+A central challenge of capability systems is letting a subsystem inspect the private representation of an object it owns _without_ granting that same raw access to its callers. HYDRA solved this with **rights amplification** via **Procedure Templates**:
 
 - When a caller invokes a subsystem procedure `P` passing a capability to a typed object `X` with only an auxiliary right (e.g., `Append`), the kernel constructs a new LNS for `P`.
-- If `P`'s parameter template holds a kernel-verified **amplification template** matching `X`'s type, the kernel temporarily *amplifies* `X`'s capability inside `P`'s LNS (e.g., adding `PutData` / `Modify`) for the duration of the call.
+- If `P`'s parameter template holds a kernel-verified **amplification template** matching `X`'s type, the kernel temporarily _amplifies_ `X`'s capability inside `P`'s LNS (e.g., adding `PutData` / `Modify`) for the duration of the call.
 - When `P` returns, the amplified capability disappears with `P`'s LNS; the caller never observes raw internal fields.
 
 ## 4. Historical Trade-Offs and Lessons

@@ -92,12 +92,14 @@ fn arb_client_transport() -> impl Strategy<Value = ClientTransport> {
         prop::option::of(0_u32..=120_000),
         prop::option::of(0_u8..=MAX_CARRIER_TIER),
     )
-        .prop_map(|(carrier, poll_interval_ms, rtt_ms, carrier_tier)| ClientTransport {
-            carrier,
-            poll_interval_ms,
-            rtt_ms,
-            carrier_tier,
-        })
+        .prop_map(
+            |(carrier, poll_interval_ms, rtt_ms, carrier_tier)| ClientTransport {
+                carrier,
+                poll_interval_ms,
+                rtt_ms,
+                carrier_tier,
+            },
+        )
 }
 
 proptest! {

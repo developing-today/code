@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_worlds::world::{
-    CoordinatorJournalEntry, JournalEntry, TrustBasis, TrustDecision,
-};
+use id_worlds::world::{CoordinatorJournalEntry, JournalEntry, TrustBasis, TrustDecision};
 
 #[test]
 fn journal_entry_created_round_trips_through_json() {

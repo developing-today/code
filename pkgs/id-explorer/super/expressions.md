@@ -11,6 +11,7 @@ The build stages expressions.mjs and avatars/actions.mjs, bundles marks.mjs with
 ## Verification
 
 From pkgs/id-explorer run node --test super/expressions.test.mjs super/art.test.mjs super/labels.test.mjs super/history.test.mjs test/super-cache.test.mjs. Run node super/online-smoke.mjs for two Chromium visitors, peer chat, wave, rave and goal sticker, then inspect the greeting and sticker screenshots. Use the release smoke test after staging to confirm a real offline shell reload with all three modules. A passing simulation alone does not verify a live deployment.
+
 ## Implementation contract (`expressions.mjs`)
 
 - **Exports & catalogs**: `expressions.mjs` exports 7 symbols:

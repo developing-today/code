@@ -20,10 +20,10 @@ The first step of method resolution is constructing an ordered list of **candida
 
 For each candidate receiver type `C` in order:
 
-| Priority Step | Search Target | Notes |
-| --- | --- | --- |
-| 1 | Inherent methods on `C` | Inherent `impl` methods always shadow trait methods on the same receiver step. |
-| 2 | Visible trait methods implemented for `C` | Only traits in scope at the call site are considered; multiple matching traits at the same step cause an ambiguity error. |
+| Priority Step | Search Target                             | Notes                                                                                                                     |
+| ------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 1             | Inherent methods on `C`                   | Inherent `impl` methods always shadow trait methods on the same receiver step.                                            |
+| 2             | Visible trait methods implemented for `C` | Only traits in scope at the call site are considered; multiple matching traits at the same step cause an ambiguity error. |
 
 If no method matches at `C`, lookup advances to `&C`, then `&mut C`, and only then proceeds to the next dereferenced/unsized candidate in the chain.
 

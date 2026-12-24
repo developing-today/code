@@ -6,15 +6,15 @@ Keep three settlers alive in a mountain pass for 24 days. The walls need to stan
 
 Use one key per order. The scout starts at the hall. Each step digs the destination automatically. A tunnel yields nothing on return visits. Builders and smiths can work while the scout is away.
 
-| Key | Order | Cost |
-| --- | --- | --- |
-| w a s d | Step north, west, south or east | One day |
-| x | Cycle between zero, one and two farmers | Free |
-| f | Forge a bar | One day, two ore and one coal |
-| b | Build a wall section | One day, one bar and three stone |
-| h | Build the hothouse, adding two meals each day from then on | One day, three stone and one ore |
-| p | Pass a day to harvest | One day |
-| reset | Begin again in the same valley | New game |
+| Key     | Order                                                      | Cost                             |
+| ------- | ---------------------------------------------------------- | -------------------------------- |
+| w a s d | Step north, west, south or east                            | One day                          |
+| x       | Cycle between zero, one and two farmers                    | Free                             |
+| f       | Forge a bar                                                | One day, two ore and one coal    |
+| b       | Build a wall section                                       | One day, one bar and three stone |
+| h       | Build the hothouse, adding two meals each day from then on | One day, three stone and one ore |
+| p       | Pass a day to harvest                                      | One day                          |
+| reset   | Begin again in the same valley                             | New game                         |
 
 The scout is marked `@` and the hall is `H`. Each miner takes one unit from fresh stone `:`, ore `O` or coal `C`. Digging opens a tunnel `.`. A cache `+` adds eight meals and a steam vent `!` spoils up to five. Cliffs `#` block movement. A blocked step or unaffordable recipe costs nothing.
 
@@ -30,11 +30,11 @@ A versioned save contains the valley, farmer assignment and order per shift, and
 
 For a repeatable playthrough use seed zero. Send each character separately.
 
-| Through day | Inputs for this stretch | Expected balance |
-| --- | --- | --- |
-| 12 | `xxdddxxfbwxaaaxxsxaa` | One wall, nine coal, zero meals |
-| 18 | `xxfbfbaw` | Three walls, seven coal, six meals |
-| 24 | `awdwpp` | Two coal, four meals, score 199 |
+| Through day | Inputs for this stretch | Expected balance                   |
+| ----------- | ----------------------- | ---------------------------------- |
+| 12          | `xxdddxxfbwxaaaxxsxaa`  | One wall, nine coal, zero meals    |
+| 18          | `xxfbfbaw`              | Three walls, seven coal, six meals |
+| 24          | `awdwpp`                | Two coal, four meals, score 199    |
 
 ## Platforms and build
 

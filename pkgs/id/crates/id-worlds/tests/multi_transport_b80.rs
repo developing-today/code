@@ -48,8 +48,14 @@ fn world_join_policy_handles_read_only_fallback_and_downgrade_refusal() {
         min_join_carrier: CarrierKind::Https,
         allow_read_only_below_min: true,
     };
-    assert_eq!(allow_ro.authorize_join(CarrierKind::IrohQuic).unwrap(), JoinAccess::Full);
-    assert_eq!(allow_ro.authorize_join(CarrierKind::Telnet).unwrap(), JoinAccess::ReadOnly);
+    assert_eq!(
+        allow_ro.authorize_join(CarrierKind::IrohQuic).unwrap(),
+        JoinAccess::Full
+    );
+    assert_eq!(
+        allow_ro.authorize_join(CarrierKind::Telnet).unwrap(),
+        JoinAccess::ReadOnly
+    );
 
     let strict = WorldJoinPolicy {
         min_join_carrier: CarrierKind::Ssh,

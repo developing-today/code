@@ -19,7 +19,7 @@ Nested drop scopes from coarsest to finest:
 
 When a composite value drops, Rust follows deterministic field rules:
 
-- **Structs & Tuples**: `Drop::drop(&mut self)` runs first (if implemented), then fields drop in **declaration order** (top-to-bottom / tuple index `0, 1, ...`). Note that this is the *opposite* of local variable LIFO order.
+- **Structs & Tuples**: `Drop::drop(&mut self)` runs first (if implemented), then fields drop in **declaration order** (top-to-bottom / tuple index `0, 1, ...`). Note that this is the _opposite_ of local variable LIFO order.
 - **Enums**: Active variant's fields drop in declaration order.
 - **Arrays & Slices**: Elements drop from index `0` to `len - 1`.
 - **Closure Captures**: Captured values drop in an unspecified order (do not rely on capture drop ordering for lock release).
@@ -33,7 +33,7 @@ Normally, temporaries created inside a `let` initializer drop at the semicolon `
 // let s = String::from("hi").as_str();
 ```
 
-However, Rust applies **temporary lifetime extension** when a temporary appears in an *extending expression* (direct `&expr`, `&mut expr`, struct/tuple/array constructors containing `&expr`) on the right-hand side of a `let` binding. The temporary's drop scope is promoted to the enclosing block scope of the `let` binding, allowing idioms like:
+However, Rust applies **temporary lifetime extension** when a temporary appears in an _extending expression_ (direct `&expr`, `&mut expr`, struct/tuple/array constructors containing `&expr`) on the right-hand side of a `let` binding. The temporary's drop scope is promoted to the enclosing block scope of the `let` binding, allowing idioms like:
 
 ```rust
 let r: &String = &String::from("extended");
@@ -43,7 +43,7 @@ Note that method calls (`.as_str()`, `.borrow()`) break the extending expression
 
 ## 4. Subtle Deadlock Trap & Rust 2024 Edition Changes
 
-In Rust 2021 and earlier, temporaries created in a block's **tail expression** or an **`if let` scrutinee** lived until the *end of the enclosing block/statement* rather than dropping before locals or before the `else` branch. This caused notorious `Mutex` / `RwLock` deadlocks:
+In Rust 2021 and earlier, temporaries created in a block's **tail expression** or an **`if let` scrutinee** lived until the _end of the enclosing block/statement_ rather than dropping before locals or before the `else` branch. This caused notorious `Mutex` / `RwLock` deadlocks:
 
 ```rust
 // Rust 2021: read lock temporary in `if let` stays alive across `else`!
@@ -56,8 +56,9 @@ if let Some(v) = rwlock.read().unwrap().get(&k) {
 ```
 
 **Rust 2024** narrows two key temporary scopes:
+
 - **`if let` scrutinee temporaries** drop before entering the `else` branch.
-- **Block tail-expression temporaries** drop *before* the block's local variables, matching intuitive lock-release order.
+- **Block tail-expression temporaries** drop _before_ the block's local variables, matching intuitive lock-release order.
 
 ## 5. Relevance to `developing-today/code`
 

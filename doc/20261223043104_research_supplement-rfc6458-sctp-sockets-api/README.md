@@ -7,7 +7,7 @@
 
 ## Overview
 
-RFC 6458 (*"Sockets API Extensions for the Stream Control Transmission Protocol (SCTP)"*, Informational, authored by R. Stewart, M. Tuexen, K. Poon, P. Lei, and V. Yasevich) defines the standard POSIX-style sockets API mapping for SCTP. It balances backward compatibility for TCP-style applications with direct access to SCTP-native capabilities including multi-homing, multi-streaming, message boundaries, and consolidated event notifications.
+RFC 6458 (_"Sockets API Extensions for the Stream Control Transmission Protocol (SCTP)"_, Informational, authored by R. Stewart, M. Tuexen, K. Poon, P. Lei, and V. Yasevich) defines the standard POSIX-style sockets API mapping for SCTP. It balances backward compatibility for TCP-style applications with direct access to SCTP-native capabilities including multi-homing, multi-streaming, message boundaries, and consolidated event notifications.
 
 ## Two Socket Styles
 

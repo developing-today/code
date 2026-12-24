@@ -103,7 +103,11 @@ impl PostcardProfileState {
     /// Create responder state offering all v1 profiles with explicit legacy-v1
     /// fallback strictly capped to [`WireProfile::Standard`].
     pub fn new(server_sender: [u8; 32]) -> Result<Self, NegotiationError> {
-        Self::with_config(server_sender, NegotiationConfig::server_all_profiles(), true)
+        Self::with_config(
+            server_sender,
+            NegotiationConfig::server_all_profiles(),
+            true,
+        )
     }
 
     /// Create responder state with explicit negotiation policy and legacy fallback flag.
@@ -320,32 +324,33 @@ impl PostcardProfileState {
             Ok(NegotiationMessage::Hello(hello)) => (hello.nonce, frame.minor),
             _ => ([0_u8; 16], frame.minor),
         };
-        let reply_frame = match self
-            .session
-            .accept_hello_bytes(bytes, self.server_sender, recipient, 0)
-        {
-            Ok((_session, accept)) => {
-                self.last_recipient = recipient;
-                accept
-            }
-            Err(err) => match ProfileSession::build_reject_frame_with_minor(
-                &err,
-                minor,
-                nonce,
-                self.server_sender,
-                recipient,
-                0,
-            ) {
-                Ok(reject) => reject,
-                Err(build_err) => {
-                    return PostcardInboundOutcome::Rejected {
-                        inbound: Inbound::Unsupported,
-                        sender: recipient,
-                        reason: PostcardRejectReason::Negotiation(build_err.to_string()),
-                    };
+        let reply_frame =
+            match self
+                .session
+                .accept_hello_bytes(bytes, self.server_sender, recipient, 0)
+            {
+                Ok((_session, accept)) => {
+                    self.last_recipient = recipient;
+                    accept
                 }
-            },
-        };
+                Err(err) => match ProfileSession::build_reject_frame_with_minor(
+                    &err,
+                    minor,
+                    nonce,
+                    self.server_sender,
+                    recipient,
+                    0,
+                ) {
+                    Ok(reject) => reject,
+                    Err(build_err) => {
+                        return PostcardInboundOutcome::Rejected {
+                            inbound: Inbound::Unsupported,
+                            sender: recipient,
+                            reason: PostcardRejectReason::Negotiation(build_err.to_string()),
+                        };
+                    }
+                },
+            };
         match reply_frame.encode() {
             Ok(encoded) => PostcardInboundOutcome::DirectReply(encoded),
             Err(err) => PostcardInboundOutcome::Rejected {
@@ -570,7 +575,12 @@ mod tests {
     const CLIENT_ID: [u8; 32] = [7; 32];
     const NONCE: [u8; 16] = [0x42; 16];
 
-    fn negotiate(profile: WireProfile) -> (PostcardProfileState, id_sync::profile_negotiation::NegotiatedSession) {
+    fn negotiate(
+        profile: WireProfile,
+    ) -> (
+        PostcardProfileState,
+        id_sync::profile_negotiation::NegotiatedSession,
+    ) {
         let mut server = PostcardProfileState::new(SERVER_ID).unwrap();
         let mut client = ProfileSession::new(
             SessionRole::Initiator,
@@ -583,7 +593,8 @@ mod tests {
             .unwrap()
             .encode()
             .unwrap();
-        let PostcardInboundOutcome::DirectReply(accept_bytes) = server.handle_inbound(&hello) else {
+        let PostcardInboundOutcome::DirectReply(accept_bytes) = server.handle_inbound(&hello)
+        else {
             panic!("expected DirectReply(CapabilityAccept)");
         };
         let negotiated = client.handle_response_bytes(&accept_bytes).unwrap();
@@ -683,7 +694,10 @@ mod tests {
             let (server, negotiated) = negotiate(profile);
             assert_eq!(server.active_profile(), Some(profile));
             assert_eq!(server.effective_profile(), profile);
-            assert_eq!(negotiated.max_frame_bytes(), profile.limits().max_frame_bytes);
+            assert_eq!(
+                negotiated.max_frame_bytes(),
+                profile.limits().max_frame_bytes
+            );
             assert!(!server.legacy_fallback_used());
         }
     }
@@ -710,7 +724,8 @@ mod tests {
             .unwrap()
             .encode()
             .unwrap();
-        let PostcardInboundOutcome::DirectReply(reject_bytes) = server.handle_inbound(&hello) else {
+        let PostcardInboundOutcome::DirectReply(reject_bytes) = server.handle_inbound(&hello)
+        else {
             panic!("expected DirectReply(CapabilityReject)");
         };
         let reject_frame = FrameV1::decode(&reject_bytes).unwrap();
@@ -796,7 +811,8 @@ mod tests {
         .unwrap()
         .encode()
         .unwrap();
-        let PostcardInboundOutcome::DirectReply(reject_bytes) = active_server.handle_inbound(&replay)
+        let PostcardInboundOutcome::DirectReply(reject_bytes) =
+            active_server.handle_inbound(&replay)
         else {
             panic!("expected DirectReply(CapabilityReject)");
         };
@@ -860,7 +876,11 @@ mod tests {
         );
         let std_1025 = exact_encoded_frame(
             &std_sess,
-            &meta_for(WireProfile::Standard, QosTier::ControlCritical, SyncState::Live),
+            &meta_for(
+                WireProfile::Standard,
+                QosTier::ControlCritical,
+                SyncState::Live,
+            ),
             1025,
         );
         let rich_1025 = exact_encoded_frame(
@@ -912,7 +932,11 @@ mod tests {
                 SyncState::OfflineAuthored,
                 InterestScope::Global,
             ),
-            (QosTier::BulkBackfill, SyncState::Live, InterestScope::Global),
+            (
+                QosTier::BulkBackfill,
+                SyncState::Live,
+                InterestScope::Global,
+            ),
         ];
 
         for (qos, sync_state, interest) in scopes {
@@ -1185,9 +1209,13 @@ mod tests {
         // Standard profile rejects FLAG_FRAGMENTED and EXT_CHUNK_META.
         let (mut std_srv, std_sess) = negotiate(WireProfile::Standard);
         let mut std_exts = Vec::new();
-        meta_for(WireProfile::Standard, QosTier::StateReliable, SyncState::Live)
-            .apply_to_extensions(&mut std_exts)
-            .unwrap();
+        meta_for(
+            WireProfile::Standard,
+            QosTier::StateReliable,
+            SyncState::Live,
+        )
+        .apply_to_extensions(&mut std_exts)
+        .unwrap();
         std_exts.push((EXT_CHUNK_META, last_meta.encode_canonical().unwrap()));
         let std_chunk = FrameV1 {
             major: SCHEMA_MAJOR,
@@ -1331,7 +1359,9 @@ mod tests {
                 server.handle_inbound(&inbound),
                 PostcardInboundOutcome::Data { .. }
             ));
-            let reply_bytes = server.encode_response(br#"{"ok":true}"#.to_vec(), 0).unwrap();
+            let reply_bytes = server
+                .encode_response(br#"{"ok":true}"#.to_vec(), 0)
+                .unwrap();
             let decoded = FrameV1::decode(&reply_bytes).unwrap();
             let meta = FrameMetadata::from_frame(&decoded).unwrap().unwrap();
             assert_eq!(meta.profile, profile);

@@ -13,14 +13,14 @@ Base SMTP (`RFC 5321`) restricts message body octets to 7-bit US-ASCII (`0x00..0
 
 RFC 6152 defines the `8bit-MIMEtransport` extension with six normative properties:
 
-| Element | Specification |
-| --- | --- |
-| Service Extension Name | `8bit-MIMEtransport` |
-| EHLO Keyword | `8BITMIME` (takes no EHLO parameters) |
-| Additional SMTP Verbs | None |
-| `MAIL FROM` Parameter | Optional `BODY=<body-value>` parameter |
-| ABNF (`RFC 5234`) | `body-value = "7BIT" / "8BITMIME"` |
-| IANA Registry | Registered in SMTP Service Extensions for SMTP and Submit |
+| Element                | Specification                                             |
+| ---------------------- | --------------------------------------------------------- |
+| Service Extension Name | `8bit-MIMEtransport`                                      |
+| EHLO Keyword           | `8BITMIME` (takes no EHLO parameters)                     |
+| Additional SMTP Verbs  | None                                                      |
+| `MAIL FROM` Parameter  | Optional `BODY=<body-value>` parameter                    |
+| ABNF (`RFC 5234`)      | `body-value = "7BIT" / "8BITMIME"`                        |
+| IANA Registry          | Registered in SMTP Service Extensions for SMTP and Submit |
 
 ## Client/Server Transaction Flow
 

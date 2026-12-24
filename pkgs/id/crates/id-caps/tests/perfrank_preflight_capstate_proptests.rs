@@ -10,9 +10,7 @@ use id_caps::cap_expr::{
     CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext,
     evaluate_requirements,
 };
-use id_caps::cap_state::{
-    CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent,
-};
+use id_caps::cap_state::{CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent};
 use id_caps::performance_rank::{
     PerformanceMeasurement, PerformanceRank, PetnameTrust, ShieldAction, classify, shield_action,
     shield_decision,

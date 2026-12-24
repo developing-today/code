@@ -12,10 +12,10 @@ WebRTC data channels (`RFC 8831`) can be established either in-band via the Data
 
 RFC 8864 introduces two media-level SDP attributes for external data channel negotiation:
 
-| SDP Attribute | Role | Key Semantics |
-| --- | --- | --- |
-| `a=dcmap:` | Data channel mapping | Declares a data channel's SCTP stream identifier, optional subprotocol identifier, label, reliability parameters (`max-retr`, `max-time`), and ordering mode. |
-| `a=dcsa:` | Data channel subprotocol attribute | Carries subprotocol-specific SDP attributes scoped to a particular data channel identified by its stream ID (Section 5.2). |
+| SDP Attribute | Role                               | Key Semantics                                                                                                                                                 |
+| ------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `a=dcmap:`    | Data channel mapping               | Declares a data channel's SCTP stream identifier, optional subprotocol identifier, label, reliability parameters (`max-retr`, `max-time`), and ordering mode. |
+| `a=dcsa:`     | Data channel subprotocol attribute | Carries subprotocol-specific SDP attributes scoped to a particular data channel identified by its stream ID (Section 5.2).                                    |
 
 ## Offer/Answer Atomicity and Error Handling Rules
 

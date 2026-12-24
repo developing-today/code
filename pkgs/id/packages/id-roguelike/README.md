@@ -10,6 +10,7 @@ Use `roguelike: "../package.roc"` in a sibling consumer such as
 ## Exports
 
 - `RunHistory`
+  - Types: `Outcome : [Cleared, Failed, Abandoned]`, `Position : { floor : U64, x : I64, y : I64 }`, `AttemptInput`, `Attempt`, `Ledger`, `Stats`, `GhostMarker`.
   - Persistent attempt ledger (`empty`, `record`, `append`) tracking sequential
     attempt number, player id, seed, depth reached, score, duration ticks,
     death cause, death position `(floor, x, y)`, loadout tag list, and outcome
@@ -25,6 +26,7 @@ Use `roguelike: "../package.roc"` in a sibling consumer such as
     document record export (`encode_attempt_graph_line`,
     `encode_ghost_graph_line`, `encode_ledger_graph_lines`).
 - `Progression`
+  - Types: `UnlockKind : [Class, Relic, Perk]`, `UnlockDef`, `Profile`, `HeatModifiers`, `EncounterKind : [Combat, Elite, Treasure, Shrine, Shop, Boss]`, `Room`, `FloorPlan`.
   - Meta-currency profile (`empty_profile`, `earn_currency`, `spend_currency`)
     and unlock checks (`purchase_unlock`, `is_unlocked`, `unlock_list`) for
     classes, relics, and perks, rejecting empty ids, duplicates, and

@@ -16,10 +16,8 @@ use id_sync::pio::{
 use proptest::prelude::*;
 
 fn interest_strategy() -> impl Strategy<Value = Interest> {
-    ("[a-z0-9/._-]{0,16}", "[a-z0-9/._-]{0,16}").prop_map(|(namespace, topic)| Interest {
-        namespace,
-        topic,
-    })
+    ("[a-z0-9/._-]{0,16}", "[a-z0-9/._-]{0,16}")
+        .prop_map(|(namespace, topic)| Interest { namespace, topic })
 }
 
 fn entry_set_strategy() -> impl Strategy<Value = BTreeSet<[u8; 32]>> {

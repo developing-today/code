@@ -14,17 +14,17 @@ When multiple SDP media descriptions (`m=` sections) are multiplexed over a sing
 
 RFC 8859 defines nine normative multiplexing categories independent of informal semantic groupings:
 
-| Mux Category | Normative Semantics Under Multiplexing | Representative SDP Attributes |
-| --- | --- | --- |
-| `NORMAL` | Attributes may be specified independently per bundled `m=` section and retain their original semantics without transport conflict. | `sendrecv`, `sendonly`, `recvonly`, `inactive`, `label`, `quality`, `orient`, `lang`, `sdplang` |
-| `CAUTION` | Multiplexing with these attributes is not advisable because shared transport can cause incorrect protocol behavior (e.g., connection-oriented DCCP on a single 5-tuple). | `dccp-service-code`, `3GPP-SRTP-Config`, `aal2CPS` |
-| `IDENTICAL` | Attribute and its associated value (if any) MUST be identical across all bundled `m=` descriptions (explicitly or via RFC 8843 implicit application rules). | `rtcp-mux`, `rtcp-mux-only`, `tls-id`, `3ge2ae` |
-| `TRANSPORT` | Attribute applies to the shared bundled transport; only the transport-bearing `m=` section's value governs the multiplexed flow. | `altc` (and BUNDLE transport attributes) |
-| `SUM` | Numeric or resource-budget attributes whose effective value across the multiplexed transport is the sum of per-`m=` values. | Bandwidth/resource-summable attributes per spec |
-| `INHERIT` | Attribute derives its multiplexing category from another attribute it references or modifies. | `acap` (`RFC 5939` capability attributes) |
-| `IDENTICAL-PER-PT` | Attribute value MUST be identical whenever the same RTP Payload Type (PT) is reused across bundled `m=` sections. | `rtpmap`, `fmtp`, `ptime`, `maxptime`, `framerate` |
-| `SPECIAL` | Attribute requires custom specification-defined multiplexing rules that do not fit the standard categories. | `acfg` (`RFC 5939`) |
-| `TBD` | Multiplexing behavior has not yet been analyzed; implementers must not assume safe multiplexing without explicit specification. | `accept-types`, `accept-wrapped-types`, `3gpp.iut.replication` |
+| Mux Category       | Normative Semantics Under Multiplexing                                                                                                                                   | Representative SDP Attributes                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `NORMAL`           | Attributes may be specified independently per bundled `m=` section and retain their original semantics without transport conflict.                                       | `sendrecv`, `sendonly`, `recvonly`, `inactive`, `label`, `quality`, `orient`, `lang`, `sdplang` |
+| `CAUTION`          | Multiplexing with these attributes is not advisable because shared transport can cause incorrect protocol behavior (e.g., connection-oriented DCCP on a single 5-tuple). | `dccp-service-code`, `3GPP-SRTP-Config`, `aal2CPS`                                              |
+| `IDENTICAL`        | Attribute and its associated value (if any) MUST be identical across all bundled `m=` descriptions (explicitly or via RFC 8843 implicit application rules).              | `rtcp-mux`, `rtcp-mux-only`, `tls-id`, `3ge2ae`                                                 |
+| `TRANSPORT`        | Attribute applies to the shared bundled transport; only the transport-bearing `m=` section's value governs the multiplexed flow.                                         | `altc` (and BUNDLE transport attributes)                                                        |
+| `SUM`              | Numeric or resource-budget attributes whose effective value across the multiplexed transport is the sum of per-`m=` values.                                              | Bandwidth/resource-summable attributes per spec                                                 |
+| `INHERIT`          | Attribute derives its multiplexing category from another attribute it references or modifies.                                                                            | `acap` (`RFC 5939` capability attributes)                                                       |
+| `IDENTICAL-PER-PT` | Attribute value MUST be identical whenever the same RTP Payload Type (PT) is reused across bundled `m=` sections.                                                        | `rtpmap`, `fmtp`, `ptime`, `maxptime`, `framerate`                                              |
+| `SPECIAL`          | Attribute requires custom specification-defined multiplexing rules that do not fit the standard categories.                                                              | `acfg` (`RFC 5939`)                                                                             |
+| `TBD`              | Multiplexing behavior has not yet been analyzed; implementers must not assume safe multiplexing without explicit specification.                                          | `accept-types`, `accept-wrapped-types`, `3gpp.iut.replication`                                  |
 
 ## Interaction with RFC 8843 (SDP BUNDLE) and IANA Governance
 
