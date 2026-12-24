@@ -443,7 +443,8 @@ export interface SyncEventStore {
     rawEvents: Uint8Array[],
     nowMs: number,
   ): Awaitable<IngestOutcome[]>;
-  conflictReports(): Awaitable<ConflictReport[]>;
+  /** Open fork reports; given authors, only theirs (#30230). */
+  conflictReports(authors?: readonly string[]): Awaitable<ConflictReport[]>;
 }
 
 export interface ServerSessionOptions {

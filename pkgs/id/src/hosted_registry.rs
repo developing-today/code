@@ -290,7 +290,9 @@ impl CentralRegistryClient {
             || base_url.fragment().is_some()
             || (base_url.scheme() != "https" && !loopback_http)
             || token.is_empty()
-            || token.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+            || token
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
         {
             return Err(CentralRegistryError::InvalidConfiguration);
         }
@@ -712,8 +714,7 @@ mod tests {
             ))
         );
         assert_eq!(
-            CentralRegistryClient::new("https://registry.example.test", "bad\0token")
-                .unwrap_err(),
+            CentralRegistryClient::new("https://registry.example.test", "bad\0token").unwrap_err(),
             CentralRegistryError::InvalidConfiguration
         );
         assert_eq!(

@@ -446,16 +446,16 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-PHYSICS-COLL"],
-    title: "Solid Reception-Atrium baffle (y=2640, x=-550) blocks penetration via WS pose",
+    title: "Solid Reception-Atrium baffle (y=2640, x=-300) blocks penetration via WS pose",
   },
   async (ctx) => {
     const client = await connectGuest({ name: "m3-wall" });
     try {
-      await walkWaypoints(client, [[-550, 2950], [-550, 2670]]);
+      await walkWaypoints(client, [[-300, 2950], [-300, 2670]]);
       await sleep(250);
-      const res = await tryInvalidPose(client, [{ x: -550, y: 2610, ms: 250, n: client.n + 1 }]);
+      const res = await tryInvalidPose(client, [{ x: -300, y: 2610, ms: 250, n: client.n + 1 }]);
       ctx.assert.equal(res.type, "recover");
-      ctx.assert.equal(res.x, -550);
+      ctx.assert.equal(res.x, -300);
       ctx.assert.equal(res.y, 2670);
     } finally {
       await closeClient(client);

@@ -48,7 +48,7 @@ after the game ends) leaves the state unchanged.
 
 - **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"shogi"`), `seed`, `sfen`, `turn`
-  (`"sente"` or `"gote"`), `check`, `legal_moves` (count), `moves` (USI list
+  (`"sente"` or `"gote"`), `check`, `legal_moves` (USI list), `moves` (USI list
   and `"resign"`), `status`, `selected` (`""`, square name, or `<piece>*`),
   and `app_result` (`app_id: "shogi"`, `result_kind: "match"`,
   `players: ["sente", "gote"]`,
