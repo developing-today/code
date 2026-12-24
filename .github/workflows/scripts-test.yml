@@ -28,6 +28,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run atomic-ordering/oci-volume/hpa/sending-queue tests (#26508 #26531 #26510 #26511 lane-DJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_atomic_ordering_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_oci_image_volume_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_hpa_antithrash_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_sending_queue_batch_check.py' -v
+          python3 scripts/rust_atomic_ordering_audit.py pkgs
       - name: Run kangaroo/waldump/forward/CSI-capacity tests (#27146 #27144 #27143 #27142 lane-CS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_kangaroo_flash_cache.py' -v
@@ -40,6 +47,9 @@ jobs:
       - name: Run lane CD helper tests (#902 #1248 #1340 #1191)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_cd_helpers.py' -v
+      - name: Run lane CY helper tests (#4604 #5685 #6759 #8575)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cy_helpers.py' -v
       - name: Run installer symlink-anchor tests (#24251)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_install_units_symlink_anchor.py' -v
@@ -106,6 +116,15 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9535_jsonpath.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7464_json_seq.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8737_acme_tls_alpn.py' -v
+      - name: Run FFI/sys-crate/condvar/toleration audit tests (#26942 #26939 #24736 #27321 lane-CZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ffi_unwind_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sys_crate_link_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_condvar_rwlock_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_toleration_lint.py' -v
+          python3 scripts/ffi_unwind_audit.py pkgs | grep '^count '
+          python3 scripts/sys_crate_link_audit.py pkgs | grep '^count '
+          python3 scripts/condvar_rwlock_audit.py pkgs | grep '^count '
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
@@ -617,6 +636,16 @@ jobs:
           bash pkgs/id/android/check-android-shell.sh
           test -f .github/scripts/id-android-guards.test.sh
           bash .github/scripts/id-android-guards.test.sh
+
+      - name: Run spanmetrics/pg-stat/topology/pg-trgm tests (#26476 #26477 #26499 #26501 lane-CV)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_spanmetrics_cardinality_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_statements_eviction_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
+
+      - name: Run reserve burn guard tests (#8925 lane-DL)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
