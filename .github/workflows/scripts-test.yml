@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PN CI tranche 17 guards (#29822 #28781 #30724 #30740)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_shard_cache_key_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_agents_prompt_fetch_integrity_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_e2e_nightly_retry_mask_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_explorer_deploy_asset_fingerprint_guard.py' -v
+          python3 scripts/id_shard_cache_key_guard.py
+          python3 scripts/agents_prompt_fetch_integrity_guard.py
+          python3 scripts/id_e2e_nightly_retry_mask_guard.py
+          python3 scripts/id_explorer_deploy_asset_fingerprint_guard.py
+          echo LANE-PN-VERIFY-PASS
       - name: lane-PQ oldest normal tranche 25 guards (#9441 #9453 #9455 #9456)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_typed_work_link_guard.py' -v
