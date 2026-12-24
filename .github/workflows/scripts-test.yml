@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run idbundle/voice-transport/id-ui-dsl/graph-query tests (#22035 #22034 #21988 #21986 lane-FT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_idbundle_backup.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_voice_transport_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_ui_dsl.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_graph_query_sdk.py' -v
+          python3 scripts/idbundle_backup.py
+          python3 scripts/voice_transport_policy.py
+          python3 scripts/id_ui_dsl.py
+          python3 scripts/graph_query_sdk.py
       - name: Run roc tier/provenance/rng-audit/catalogue tests (#26112 #26108 #26099 #26105 lane-FG)
         run: |
           python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_package_import_policy.py' -v
