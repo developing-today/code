@@ -327,7 +327,7 @@ impl BoundaryDeclaration {
 
     /// Whether this declaration is in force. Disabled is the default state
     /// of every boundary (§2.3).
-    pub fn is_enabled(&self) -> bool {
+    pub const fn is_enabled(&self) -> bool {
         self.body.enabled
     }
 

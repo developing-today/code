@@ -383,7 +383,7 @@ pub struct FeedLedger {
 impl FeedLedger {
     /// A fresh ledger for `scope`, at generation 1.
     #[must_use]
-    pub fn new(scope: FeedScope) -> Self {
+    pub const fn new(scope: FeedScope) -> Self {
         Self {
             scope,
             generation: 1,
@@ -397,7 +397,7 @@ impl FeedLedger {
     /// A ledger restored from durable state after a restart: the
     /// generation and high-water mark continue where they left off.
     #[must_use]
-    pub fn restored(scope: FeedScope, generation: u64, next_seq: u64) -> Self {
+    pub const fn restored(scope: FeedScope, generation: u64, next_seq: u64) -> Self {
         Self {
             scope,
             generation,
@@ -410,13 +410,13 @@ impl FeedLedger {
 
     /// The scope this ledger serves.
     #[must_use]
-    pub fn scope(&self) -> &FeedScope {
+    pub const fn scope(&self) -> &FeedScope {
         &self.scope
     }
 
     /// The current projection generation.
     #[must_use]
-    pub fn generation(&self) -> u64 {
+    pub const fn generation(&self) -> u64 {
         self.generation
     }
 
@@ -468,7 +468,7 @@ impl FeedLedger {
     /// Rotates the projection generation, as after a ledger loss or
     /// rollback. The high-water mark does not move; cursors of older
     /// generations stop being honoured.
-    pub fn rotate_generation(&mut self) {
+    pub const fn rotate_generation(&mut self) {
         self.generation = self.generation.saturating_add(1);
     }
 
