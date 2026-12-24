@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run cargo-target-discovery/deprecated-semver/feature-hygiene/cddl-rfc9682 tests (#26999 #27130 #27059 #26994 lane-IC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_target_discovery_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_deprecated_semver_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_feature_hygiene_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cddl_rfc9682_check.py' -v
+          python3 scripts/cargo_target_discovery_lint.py
+          python3 scripts/deprecated_semver_audit.py
+          python3 scripts/cargo_feature_hygiene_lint.py
+          python3 scripts/cddl_rfc9682_check.py
       - name: Run conflict-gone/per-boundary/413-early/pdb-audit tests (#25821 #25828 #25830 #25832 lane-IB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_http_conflict_gone_policy.py' -v
