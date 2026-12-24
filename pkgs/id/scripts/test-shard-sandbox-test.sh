@@ -227,7 +227,7 @@ if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
 fi
 
 # In a Nix build, more than one batch must keep the exact partition,
-# clean only completed tests and stop at the first failed batch.
+# clean only completed tests and retain failures across batches.
 mkdir -p "$tmp/batches/tests" "$tmp/build"
 for i in {00..32}; do
   : >"$tmp/batches/tests/case_$i.rs"
@@ -273,8 +273,9 @@ EOF
   diff -u "$tmp/expected" "$CARGO_LOG" || fail 'batch partition or filters changed'
   : >"$CARGO_LOG"
   rc=0
-  FAIL_SECOND=yes bash "$script" 0 1 >"$tmp/out" || rc=$?
-  [[ $rc -eq 82 && $(wc -l <"$CARGO_LOG") -eq 2 ]] || fail 'failed batch did not stop the shard'
+  FAIL_SECOND=yes bash "$script" 0 1 >"$tmp/out" 2>"$tmp/err" || rc=$?
+  [[ $rc -eq 82 ]] || fail 'failed batch status lost'
+  diff -u "$tmp/expected" "$CARGO_LOG" || fail 'failed batch suppressed later tests'
 )
 
 echo 'test-shard-sandbox tests passed'
