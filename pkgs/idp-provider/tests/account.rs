@@ -552,6 +552,14 @@ async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
 #[tokio::test]
 async fn account_session_unlinks_only_its_own_door_and_keeps_one_active() {
     let h = harness().await;
+    let anonymous = h
+        .client
+        .post(format!("{}/account/doors/google/unlink", h.issuer))
+        .form(&[("subject", LINK_SUB)])
+        .send()
+        .await
+        .expect("anonymous unlink request");
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
     let cookie = local_session(&h).await;
     h.identities
         .link("google", LINK_SUB, "drew", "test")
@@ -1005,6 +1013,8 @@ async fn account_page_exposes_session_scoped_link_history_client() {
     assert!(html.contains("cell.textContent = value == null"));
     assert!(html.contains("<form method=\"post\" action=\"/account/doors/google/start\">"));
     assert!(html.contains("<button type=\"submit\">Link Google</button>"));
+    assert!(html.contains("/unlink"));
+    assert!(html.contains("Unlink this sign-in door?"));
     assert!(!html.contains("innerHTML"));
 }
 
