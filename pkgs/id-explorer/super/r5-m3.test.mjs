@@ -1518,9 +1518,10 @@ test('R5-M3 i5 • archiveDetachedSession preserves synced/verified/verifyDone/v
   }
 })
 
-test('R5-M3 i5 • super/hotel.css overrides community/appearance.css light themes with WCAG AA+ contrast', async () => {
+test('R5-M3 i6 • super/hotel.css overrides community/appearance.css light themes without clobbering super/fixtures.css', async () => {
   const {themes} = await import('../community/appearance.mjs')
   const hotelCss = read('./hotel.css')
+  const fixturesCss = read('./fixtures.css')
   const appearanceCss = read('../community/appearance.css')
 
   const relLum = hex => {
@@ -1550,47 +1551,125 @@ test('R5-M3 i5 • super/hotel.css overrides community/appearance.css light them
   }
   assert.ok(contrast('#18132c', '#7bf6d1') >= 7, '#18132c on #7bf6d1 must be >= 7:1')
 
-  // Verify exact appearance.css selectors are strictly out-specified in hotel.css.
+  // Verify exact appearance.css selectors are strictly out-specified in hotel.css (CSS Selectors L4).
   const spec = sel => {
-    let ids = 0, cls = 0, types = 0
-    const s = sel.replace(/:where\([^)]*\)/g, '')
-    ids += (s.match(/#[a-zA-Z0-9_-]+/g) || []).length
-    cls += (s.match(/\[[^\]]+\]/g) || []).length
-    cls += (s.match(/\.[a-zA-Z0-9_-]+/g) || []).length
-    cls += (s.match(/:(?!not\b|is\b|where\b|has\b)[a-zA-Z-]+/g) || []).length
+    const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    const maxOf = list => list.reduce((best, cur) => (
+      cur[0] !== best[0] ? (cur[0] > best[0] ? cur : best)
+        : cur[1] !== best[1] ? (cur[1] > best[1] ? cur : best)
+          : (cur[2] > best[2] ? cur : best)
+    ), [0, 0, 0])
+    const splitArgs = inner => {
+      const out = []
+      let depth = 0, start = 0
+      for (let i = 0; i < inner.length; i++) {
+        if (inner[i] === '(') depth++
+        else if (inner[i] === ')') depth--
+        else if (inner[i] === ',' && depth === 0) {
+          out.push(inner.slice(start, i))
+          start = i + 1
+        }
+      }
+      out.push(inner.slice(start))
+      return out
+    }
+    let total = [0, 0, 0]
+    let s = ''
+    for (let i = 0; i < sel.length; i++) {
+      const fn = sel.slice(i).match(/^:(is|not|where|has)\(/)
+      if (fn) {
+        let j = i + fn[0].length, depth = 1
+        while (j < sel.length && depth > 0) {
+          if (sel[j] === '(') depth++
+          else if (sel[j] === ')') depth--
+          j++
+        }
+        if (fn[1] !== 'where') {
+          total = add(total, maxOf(splitArgs(sel.slice(i + fn[0].length, j - 1)).map(spec)))
+        }
+        s += ' '
+        i = j - 1
+        continue
+      }
+      s += sel[i]
+    }
+    total[0] += (s.match(/#[a-zA-Z0-9_-]+/g) || []).length
+    total[1] += (s.match(/\[[^\]]+\]/g) || []).length
+    total[1] += (s.match(/\.[a-zA-Z0-9_-]+/g) || []).length
+    total[1] += (s.match(/:[a-zA-Z-]+/g) || []).length
     const stripped = s
       .replace(/#[a-zA-Z0-9_-]+/g, ' ')
       .replace(/\[[^\]]+\]/g, ' ')
       .replace(/\.[a-zA-Z0-9_-]+/g, ' ')
-      .replace(/:[a-zA-Z-]+\([^)]*\)/g, m => ' ' + m.slice(m.indexOf('(') + 1, -1) + ' ')
       .replace(/:[a-zA-Z-]+/g, ' ')
-    for (const tok of stripped.match(/\b[a-z][a-z0-9-]*\b/gi) || []) {
-      if (tok) types++
-    }
-    return [ids, cls, types]
+    total[2] += (stripped.match(/\b[a-z][a-z0-9-]*\b/gi) || []).length
+    return total
   }
   const beats = (a, b) => a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]
 
   assert.match(appearanceCss, /html\[data-id-theme\]\s+body\s*\{[^}]*color:\s*var\(--id-text\)/)
   assert.match(appearanceCss, /html\[data-id-theme\]\s+a:not\(\.button,\s*\.logo,\s*\.brand,\s*\.primary,\s*\.home\)\s*\{[^}]*color:\s*var\(--id-link\)/)
+  assert.match(appearanceCss, /html\[data-id-theme\]\s+:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--id-warm\)/)
 
   assert.ok(beats(spec('html[data-id-theme][data-id-theme]'), spec('html[data-id-theme]')))
   assert.ok(beats(spec('html[data-id-theme] body[data-shell-mode="super"]'), spec('html[data-id-theme] body')))
   assert.ok(beats(spec('html[data-id-theme][data-id-theme] body'), spec('html[data-id-theme] body')))
   assert.ok(beats(
-    spec('html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home, .active)'),
     spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
   ))
   assert.ok(beats(
-    spec('html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .active)'),
     spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
   ))
+  assert.ok(beats(
+    spec('html[data-id-theme][data-id-theme] body a.active'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+  ))
+  assert.ok(beats(
+    spec('html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a, summary, canvas, [tabindex]):focus-visible'),
+    spec('html[data-id-theme] :focus-visible'),
+  ))
 
-  // Verify the rules actually exist in super/hotel.css with the expected pinned colors.
+  // Verify dark-surface base rules, low-specificity textarea inheritance, active links, and focus outlines.
   assert.match(hotelCss, /html\[data-id-theme\]\[data-id-theme\]\s*\{[^}]*color-scheme:\s*dark;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
   assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\],\s*html\[data-id-theme\]\[data-id-theme\] body\s*\{[^}]*--ink:\s*#18132c;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
-  assert.match(hotelCss, /:where\(button, input, select, textarea, \.sign, #keys, #compose, #panel, #profile\)\s*\{[^}]*color:\s*#fff3d8;/s)
+  assert.match(hotelCss, /^button,\s*input,\s*select,\s*textarea,\s*a\s*\{[^}]*font:\s*inherit;[^}]*color:\s*inherit;/m)
   assert.match(hotelCss, /:where\(button:active, \.active, \.control-prefs > div button:last-child, \.cabinet-scores button\[aria-pressed="true"\]\)\s*\{[^}]*color:\s*#18132c;/s)
-  assert.match(hotelCss, /body a:not\(\.button, \.logo, \.brand, \.primary, \.home\)\s*\{[^}]*color:\s*var\(--mint\);/s)
+  assert.match(hotelCss, /body a:not\(\.button, \.logo, \.brand, \.primary, \.home, \.active\)\s*\{[^}]*color:\s*var\(--mint\);/s)
   assert.match(hotelCss, /:is\(a\.cabinet-watch-runs, a\.cabinet-drawer-runs\)\s*\{[^}]*color:\s*var\(--hot\);/s)
+  assert.match(hotelCss, /body a\.active\s*\{[^}]*color:\s*#18132c;/s)
+  assert.match(hotelCss, /:is\(button, input, select, textarea, a, summary, canvas, \[tabindex\]\):focus-visible\s*\{[^}]*outline:\s*3px solid var\(--hot\);/s)
+
+  // Guard against blanket html[data-id-theme] color rules that out-specify super/fixtures.css light-background buttons.
+  const themeColorBlocks = [...hotelCss.matchAll(/([^{}]*html\[data-id-theme\][^{}]*)\{([^}]*)\}/g)]
+    .filter(([, , body]) => /(?:^|;)\s*color\s*:/.test(body))
+  for (const [, selList] of themeColorBlocks) {
+    assert.doesNotMatch(
+      selList,
+      /:where\([^)]*\b(?:button|input|select|textarea)\b(?![^,)]*(?::active|\[aria-pressed="true"\]|:last-child))/,
+      `hotel.css must not blanket-override control color at high specificity: ${selList.trim()}`,
+    )
+    assert.doesNotMatch(
+      selList,
+      /(?:^|,|\s)(?:button|input|select|textarea)(?=\s*(?:,|$))/,
+      `hotel.css must not blanket-override bare control color under html[data-id-theme]: ${selList.trim()}`,
+    )
+  }
+  assert.match(hotelCss, /body\s*\{[^}]*color:\s*#fff3d8;/s)
+
+  // Confirm fixtures.css light-background buttons retain dark ink with high contrast.
+  const fixturePairs = [
+    [/\.rally button\[data-play\]\s*\{[^}]*background:\s*(#[0-9a-f]+);[^}]*color:\s*(#[0-9a-f]+);/s, 'rally play'],
+    [/\.lantern-game \.pair button\s*\{[^}]*color:\s*(#[0-9a-f]+);[^}]*background:\s*var\(--jade\);/s, 'lantern pair', '#63f5d3'],
+    [/\.br-tools button\[aria-pressed="true"\],\s*\.br-tools \[data-hit\]\s*\{[^}]*background:\s*(#[0-9a-f]+);[^}]*color:\s*(#[0-9a-f]+);/s, 'backroom tools'],
+    [/\.br-board button\s*\{[^}]*color:\s*(#[0-9a-f]+);[^}]*background:\s*(#[0-9a-f]+);/s, 'chess board'],
+    [/\.br-keys button,\s*\.br-desk \.br-mouse\s*\{[^}]*background:\s*(#[0-9a-f]+);[^}]*color:\s*(#[0-9a-f]+);/s, 'desk keys'],
+  ]
+  for (const [re, label, explicitBg] of fixturePairs) {
+    const m = fixturesCss.match(re)
+    assert.ok(m, `missing fixtures.css rule for ${label}`)
+    const [a, b] = [m[1], explicitBg || m[2]]
+    assert.ok(contrast(a, b) >= 7, `${label} contrast must stay >= 7:1 (${a} vs ${b})`)
+  }
 })
