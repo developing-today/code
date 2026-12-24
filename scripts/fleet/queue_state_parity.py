@@ -7,7 +7,7 @@ usage error before Fleet secret lookup, network access, or filesystem writes.
 It resolves `cloudflare.api-token-day-to-day` and
 `turso.fleet-queue-rw-token` by name through `fleet secrets`, captures both
 values in memory, and issues only `SELECT` queries. Output is JSON counts,
-deltas, and aggregate task-ID overlap; no task contents or credentials are
+deltas, and task/lease key overlap; no task contents or credentials are
 emitted.
 """
 
@@ -87,6 +87,27 @@ def compare_task_ids(d1_ids: list[int], turso_ids: list[int]) -> dict[str, int]:
         "common_ids": len(d1_set & turso_set),
         "d1_only_ids": len(d1_set - turso_set),
         "turso_only_ids": len(turso_set - d1_set),
+    }
+
+
+def compare_lease_identity(
+    d1_task_ids: list[int], turso_task_ids: list[int]
+) -> dict[str, object]:
+    """Compare lease task_id keys; the oracle is exact set membership."""
+    if any(type(value) is not int for value in (*d1_task_ids, *turso_task_ids)):
+        raise ParityError("lease query returned a non-integer task_id")
+    d1, turso = set(d1_task_ids), set(turso_task_ids)
+    if len(d1) != len(d1_task_ids) or len(turso) != len(turso_task_ids):
+        raise ParityError("lease query returned a duplicate task_id")
+    return {
+        "table": "leases",
+        "key": "task_id",
+        "d1_rows": len(d1),
+        "turso_rows": len(turso),
+        "shared_keys": len(d1 & turso),
+        "d1_only_keys": len(d1 - turso),
+        "turso_only_keys": len(turso - d1),
+        "values_compared": False,
     }
 
 
@@ -432,19 +453,34 @@ def build_report(
             _task_ids_from_turso(_read_turso(task_id_sql, turso_token, post)),
         )
         ledger_identity = None
+    if "leases" in d1_names and "leases" in turso_names:
+        d1_lease_ids = _fetch_all_keys(
+            "leases",
+            "task_id",
+            lambda sql: _keys_from_d1(_read_d1(sql, d1_token, post)),
+        )
+        turso_lease_ids = _fetch_all_keys(
+            "leases",
+            "task_id",
+            lambda sql: _keys_from_turso(_read_turso(sql, turso_token, post)),
+        )
+        lease_identity = compare_lease_identity(d1_lease_ids, turso_lease_ids)
+    else:
+        lease_identity = None
     return {
         "checked_at": checked_at
         or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "read_only": True,
         "d1_database_id": D1_DATABASE_ID,
         "turso_database": TURSO_DATABASE,
-        "interpretation": "Counts plus task ID overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
+        "interpretation": "Counts plus task and lease key overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
         "d1_tables": len(d1_names),
         "turso_tables": len(turso_names),
         "count_query_chunk": COUNT_QUERY_CHUNK,
         "comparison": comparison,
         "task_identity": task_identity,
         "ledger_identity": ledger_identity,
+        "lease_identity": lease_identity,
         "summary": summary,
     }
 

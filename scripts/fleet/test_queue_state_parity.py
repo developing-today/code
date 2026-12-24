@@ -96,6 +96,34 @@ class CompareTaskIdsTests(unittest.TestCase):
         with self.assertRaises(parity.ParityError):
             parity.compare_task_ids([1, "2"], [1])
 
+
+class CompareLeaseIdentityTests(unittest.TestCase):
+    def test_lease_key_delta_is_exact_set_membership(self):
+        result = parity.compare_lease_identity([10, 20, 30], [20, 30, 40, 50])
+        self.assertEqual(
+            result,
+            {
+                "table": "leases",
+                "key": "task_id",
+                "d1_rows": 3,
+                "turso_rows": 4,
+                "shared_keys": 2,
+                "d1_only_keys": 1,
+                "turso_only_keys": 2,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            result["d1_rows"] - result["turso_rows"],
+            result["d1_only_keys"] - result["turso_only_keys"],
+        )
+
+    def test_duplicate_or_non_integer_lease_keys_are_rejected(self):
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lease_identity([1, 1], [1])
+        with self.assertRaises(parity.ParityError):
+            parity.compare_lease_identity([1, "2"], [1])
+
     def test_count_sql_is_select_only_and_rejects_untrusted_identifiers(self):
         queries = parity.count_queries(["tasks", "repo_task_lane_ledger"])
         self.assertEqual(len(queries), 1)
@@ -167,16 +195,19 @@ class MainTests(unittest.TestCase):
             parity.D1_TOKEN_SECRET: "D1-PRIVATE-TOKEN",
             parity.TURSO_TOKEN_SECRET: "TURSO-PRIVATE-TOKEN",
         }
-        tables = ["repo_task_lane_ledger", "tasks"]
+        tables = ["leases", "repo_task_lane_ledger", "tasks"]
         d1_keys = {
+            "leases": [4, 6],
             "repo_task_lane_ledger": [1, 2, 4, 6],
             "tasks": [1, 2, 4, 6],
         }
         turso_keys = {
+            "leases": [3, 5, 6],
             "repo_task_lane_ledger": [1, 2, 3],
             "tasks": [1, 2, 3],
         }
         counts = {
+            "leases": 2,
             "repo_task_lane_ledger": 4,
             "tasks": 4,
         }
@@ -253,6 +284,19 @@ class MainTests(unittest.TestCase):
                 "d1_only_keys_on_d1_only_tasks": 2,
                 "d1_only_keys_on_tasks_present_in_turso": 0,
                 "turso_only_keys_on_turso_only_tasks": 1,
+                "values_compared": False,
+            },
+        )
+        self.assertEqual(
+            report["lease_identity"],
+            {
+                "table": "leases",
+                "key": "task_id",
+                "d1_rows": 2,
+                "turso_rows": 3,
+                "shared_keys": 1,
+                "d1_only_keys": 1,
+                "turso_only_keys": 2,
                 "values_compared": False,
             },
         )
