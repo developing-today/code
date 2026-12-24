@@ -11,7 +11,7 @@ use id_sync::federation::slices::b07_conflict_report::{
     RetentionPolicy, VersionHeader, conflict_key, policy_digest as b07_policy_digest,
 };
 use id_sync::federation::slices::b09_anti_entropy::{
-    Inventory, divergence, diverged_objects, object_digest,
+    Inventory, diverged_objects, divergence, object_digest,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
     Envelope, FreshnessWindow, IngressPath, RejectReason, SignerAuthorization, payload_digest,

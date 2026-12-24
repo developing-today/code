@@ -38,7 +38,10 @@ fn measured_known_and_unavailable_serialize_expected_json_shape() {
 
     let missing: Measured<u64> = Measured::Unavailable(UnavailableReason::StorageNotMeasured);
     assert_eq!(missing.value(), None);
-    assert_eq!(missing.reason(), Some(UnavailableReason::StorageNotMeasured));
+    assert_eq!(
+        missing.reason(),
+        Some(UnavailableReason::StorageNotMeasured)
+    );
     let missing_json: serde_json::Value = serde_json::to_value(&missing).unwrap();
     assert!(missing_json["value"].is_null());
     assert!(missing_json["reason"].is_string());

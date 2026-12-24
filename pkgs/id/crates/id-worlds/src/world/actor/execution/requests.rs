@@ -1644,7 +1644,11 @@ impl WorldActor {
 
     /// A participant opened or closed a session: presence transitions deliver
     /// `players` events and arm or disarm ticks.
-    pub(in crate::world::actor) async fn handle_presence(&mut self, participant: u64, joined: bool) {
+    pub(in crate::world::actor) async fn handle_presence(
+        &mut self,
+        participant: u64,
+        joined: bool,
+    ) {
         let was_present = self
             .presence
             .get(&participant)

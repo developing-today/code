@@ -72,6 +72,7 @@ Every subsequent save calls `await archive.recover(game)`. Hosts can also call t
 Delete latest first writes an account-scoped, reusable d1 intent with the chosen recording name and revision. It removes only the confirmed child revisions, removes the manifest last and clears the intent. Repeating the command after reload resumes that target even if a newer recording arrived. A changed revision or an unavailable service interrupts cleanup. If only the final intent removal failed, the content is gone and the next call may clear that pin without deleting any further content. Tombstones retain their name quota. If the store cannot reserve a deletion intent, nothing is removed. Reserve a slot at account creation or add atomic batch deletion on the service to cover completely full accounts.
 
 The fault-injection cases exercise short list pages, interrupted upload and rollback, process loss, tombstone reuse, late delivery, quota, revision changes and retries against older and newer neighbors. They use the real SDK and segmented codec with a substitute graph envelope and transport. Confirm live storage behavior separately.
+
 ## Implementation contract (`sdk.mjs`)
 
 - **Exports**: `sdk.mjs` exports 6 functions: `createRun(game, options = {})`, `verifyRun(game, record)`, `assessScore(game, record, authorize)`, `replay(game, record, options)`, `replayArchive()`, and `archiveStore(owner, graph, transport)`.

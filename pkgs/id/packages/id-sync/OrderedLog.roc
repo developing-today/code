@@ -126,7 +126,7 @@ is_sorted_from = |entries, before, index| match (List.get(entries, index), List.
 }
 
 expect {
-    items = [{ id: "b", seq: 2u64 }, { id: "a", seq: 1u64 }, { id: "b", seq: 9u64 }]
+    items = [{ id: "b", seq: 2.U64 }, { id: "a", seq: 1.U64 }, { id: "b", seq: 9.U64 }]
     OrderedLog.contains_key(items, |e| e.id, "a")
         and !OrderedLog.contains_key(items, |e| e.id, "c")
         and OrderedLog.unique_keys(items, |e| e.id) == ["b", "a"]
@@ -134,12 +134,14 @@ expect {
 }
 
 expect {
+    empty : List(U64)
+    empty = []
     normalized = OrderedLog.normalize(
-        [{ id: "b", seq: 2u64 }, { id: "a", seq: 1u64 }, { id: "b", seq: 9u64 }],
+        [{ id: "b", seq: 2.U64 }, { id: "a", seq: 1.U64 }, { id: "b", seq: 9.U64 }],
         |e| e.id,
         |x, y| x.seq <= y.seq,
     )
     OrderedLog.is_sorted(normalized, |x, y| x.seq <= y.seq)
         and OrderedLog.unique_keys(normalized, |e| e.id) == ["a", "b"]
-        and OrderedLog.is_sorted([], |x : U64, y : U64| x <= y)
+        and OrderedLog.is_sorted(empty, |x, y| x <= y)
 }

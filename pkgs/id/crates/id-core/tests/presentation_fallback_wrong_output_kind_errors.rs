@@ -22,11 +22,15 @@ fn mismatched_art_kind_on_selected_rung_returns_wrong_output_kind() {
         glyph: glyph_cand("G"),
     };
     assert_eq!(
-        bad_rich.resolve(Rung::Rich, &BTreeSet::new(), &[]).unwrap_err(),
+        bad_rich
+            .resolve(Rung::Rich, &BTreeSet::new(), &[])
+            .unwrap_err(),
         FallbackError::WrongOutputKind(Rung::Rich)
     );
     // Starting below Rich skips the invalid Rich candidate cleanly.
-    let ok = bad_rich.resolve(Rung::Static, &BTreeSet::new(), &[]).unwrap();
+    let ok = bad_rich
+        .resolve(Rung::Static, &BTreeSet::new(), &[])
+        .unwrap();
     assert_eq!(ok.rung, Rung::Static);
 
     let bad_static = FallbackPlan {
@@ -36,7 +40,9 @@ fn mismatched_art_kind_on_selected_rung_returns_wrong_output_kind() {
         glyph: glyph_cand("G"),
     };
     assert_eq!(
-        bad_static.resolve(Rung::Rich, &BTreeSet::new(), &[]).unwrap_err(),
+        bad_static
+            .resolve(Rung::Rich, &BTreeSet::new(), &[])
+            .unwrap_err(),
         FallbackError::WrongOutputKind(Rung::Static)
     );
 
@@ -47,7 +53,9 @@ fn mismatched_art_kind_on_selected_rung_returns_wrong_output_kind() {
         glyph: glyph_cand("G"),
     };
     assert_eq!(
-        bad_tileset.resolve(Rung::Rich, &BTreeSet::new(), &[]).unwrap_err(),
+        bad_tileset
+            .resolve(Rung::Rich, &BTreeSet::new(), &[])
+            .unwrap_err(),
         FallbackError::WrongOutputKind(Rung::Tileset)
     );
 
@@ -62,7 +70,9 @@ fn mismatched_art_kind_on_selected_rung_returns_wrong_output_kind() {
         },
     };
     assert_eq!(
-        bad_glyph.resolve(Rung::Glyph, &BTreeSet::new(), &[]).unwrap_err(),
+        bad_glyph
+            .resolve(Rung::Glyph, &BTreeSet::new(), &[])
+            .unwrap_err(),
         FallbackError::WrongOutputKind(Rung::Glyph)
     );
     let _ = Glyph::new("G").unwrap();

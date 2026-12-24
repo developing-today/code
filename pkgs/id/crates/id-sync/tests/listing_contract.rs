@@ -6,7 +6,11 @@ use id_sync::listing::{
     ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing,
 };
 
-fn make_signed(key: &SigningKey, visibility: Visibility, facts_hash: Option<[u8; 32]>) -> SignedAnnouncement {
+fn make_signed(
+    key: &SigningKey,
+    visibility: Visibility,
+    facts_hash: Option<[u8; 32]>,
+) -> SignedAnnouncement {
     let ann = Announcement {
         world_id: key.verifying_key().to_bytes(),
         name: "Listed World".to_owned(),
@@ -28,17 +32,29 @@ fn make_signed(key: &SigningKey, visibility: Visibility, facts_hash: Option<[u8;
 
 #[test]
 fn listing_refusal_codes_and_verify_listing_paths() {
-    assert_eq!(ListingRefusal::UnlistedInRegistry.code(), "listing.unlisted_in_registry");
+    assert_eq!(
+        ListingRefusal::UnlistedInRegistry.code(),
+        "listing.unlisted_in_registry"
+    );
     assert_eq!(ListingRefusal::FactsMissing.code(), "listing.facts_missing");
-    assert_eq!(ListingRefusal::FactsMismatch.code(), "listing.facts_mismatch");
-    assert_eq!(ListingRefusal::FactsSignature.code(), "listing.facts_signature");
+    assert_eq!(
+        ListingRefusal::FactsMismatch.code(),
+        "listing.facts_mismatch"
+    );
+    assert_eq!(
+        ListingRefusal::FactsSignature.code(),
+        "listing.facts_signature"
+    );
     assert_eq!(ListingRefusal::FactsOnApp.code(), "listing.facts_on_app");
 
     let key = SigningKey::from_bytes(&[31u8; 32]);
     let listed = make_signed(&key, Visibility::Listed, None);
     let verified = verify_listing(&listed, None, ListingSource::Registry, 200).unwrap();
     assert_eq!(verified.world_id(), key.verifying_key().to_bytes());
-    assert_eq!(verified.subject, ListingSubject::World { node_id: [3u8; 32] });
+    assert_eq!(
+        verified.subject,
+        ListingSubject::World { node_id: [3u8; 32] }
+    );
     assert_eq!(verified.facts, ListingFacts::Unbound);
     assert!(verified.operator().is_none());
 

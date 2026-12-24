@@ -12,8 +12,8 @@ use id_caps::platform_performance_fixture::{
 use id_caps::session_synth::{BuiltinSurface, default_surface_identity};
 use id_caps::specialization::{
     DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1, PlatformParitySnapshot,
-    SPECIALIZATION_SCHEMA_VERSION, SpecializationEntry, SpecializationKind,
-    SpecializationManifest, evaluate_specializations,
+    SPECIALIZATION_SCHEMA_VERSION, SpecializationEntry, SpecializationKind, SpecializationManifest,
+    evaluate_specializations,
 };
 use id_caps::transport_suitability::{
     ClientTransport, DeliveryCarrier, LatencyClass, MAX_CARRIER_TIER, MAX_COMFORTABLE_RTT_MS,

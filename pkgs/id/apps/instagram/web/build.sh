@@ -13,3 +13,5 @@ wasm-tools strip instagram-web.wasm -o instagram-web.wasm.s
 mv instagram-web.wasm.s instagram-web.wasm
 wasm-tools validate instagram-web.wasm
 echo "Built instagram-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget instagram instagram-web.wasm

@@ -270,12 +270,12 @@ Kinematics := {}.{
     ## zero. Negative duration is refused. An overflow in either axis
     ## yields no partially updated body.
     step : Body, Vec2, Fixed -> Try(Body, [NegativeDuration, Overflow])
-    step = |body, acceleration, duration| {
+    step = |current_body, acceleration, duration| {
         if Fixed.to_raw(duration) < 0 { Err(NegativeDuration) }
         else {
-            match advance_axis(body.position.x, body.velocity.x, acceleration.x, duration) {
+            match advance_axis(current_body.position.x, current_body.velocity.x, acceleration.x, duration) {
                 Err(Overflow) => Err(Overflow)
-                Ok(horizontal) => match advance_axis(body.position.y, body.velocity.y, acceleration.y, duration) {
+                Ok(horizontal) => match advance_axis(current_body.position.y, current_body.velocity.y, acceleration.y, duration) {
                     Err(Overflow) => Err(Overflow)
                     Ok(vertical) => Ok({
                         position: { x: horizontal.position, y: vertical.position },

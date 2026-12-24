@@ -7,9 +7,7 @@ use proptest::prelude::*;
 use tempfile::tempdir;
 
 use id_store::setup_journal::{DirGenesisPublisher, GENESIS_RECORD_EXTENSION};
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 
 #[cfg(unix)]
 use ed25519_dalek::SigningKey;

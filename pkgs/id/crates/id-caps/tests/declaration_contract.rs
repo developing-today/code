@@ -9,7 +9,11 @@ use id_caps::declaration::{
 };
 use id_caps::world_caps::{DefaultCeiling, ProviderKind, ProviderSide, RequiredScope};
 
-fn sample_declaration(provider: ProviderIdentity, manifest_version: u64, epoch: u64) -> ProviderDeclaration {
+fn sample_declaration(
+    provider: ProviderIdentity,
+    manifest_version: u64,
+    epoch: u64,
+) -> ProviderDeclaration {
     ProviderDeclaration {
         format_version: CURRENT_FORMAT_VERSION,
         provider,
@@ -72,7 +76,9 @@ fn signed_manifest_files_admits_marks_live_and_rejects_rollback() {
         LifecycleState::Filed
     );
 
-    let admission = registry.admit(&filed_digest, "admin", 1_700_000_101).unwrap();
+    let admission = registry
+        .admit(&filed_digest, "admin", 1_700_000_101)
+        .unwrap();
     assert_eq!(admission.manifest_digest, filed_digest);
     registry.mark_live(&filed_digest).unwrap();
     assert_eq!(registry.declaration_view().len(), 1);

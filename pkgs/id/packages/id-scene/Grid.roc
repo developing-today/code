@@ -327,11 +327,26 @@ Grid := {}.{
 same_cell : Grid.Cell, Grid.Cell -> Bool
 same_cell = |left, right| left.x == right.x and left.y == right.y
 
-expect Grid.opposite(Grid.Direction.North) == Grid.Direction.South
-expect Grid.opposite(Grid.Direction.East) == Grid.Direction.West
-expect Grid.turn_right(Grid.Direction.North) == Grid.Direction.East
-expect Grid.turn_left(Grid.Direction.North) == Grid.Direction.West
-expect Grid.turn_right(Grid.turn_left(Grid.Direction.South)) == Grid.Direction.South
+expect match Grid.opposite(Grid.Direction.North) {
+    Grid.Direction.South => Bool.True
+    _ => Bool.False
+}
+expect match Grid.opposite(Grid.Direction.East) {
+    Grid.Direction.West => Bool.True
+    _ => Bool.False
+}
+expect match Grid.turn_right(Grid.Direction.North) {
+    Grid.Direction.East => Bool.True
+    _ => Bool.False
+}
+expect match Grid.turn_left(Grid.Direction.North) {
+    Grid.Direction.West => Bool.True
+    _ => Bool.False
+}
+expect match Grid.turn_right(Grid.turn_left(Grid.Direction.South)) {
+    Grid.Direction.South => Bool.True
+    _ => Bool.False
+}
 
 expect {
     board = { columns: 3, rows: 3 }
@@ -341,6 +356,15 @@ expect {
         and !Grid.is_on_edge(board, { x: 3, y: 0 })
 }
 
-expect Grid.clamp({ columns: 4, rows: 3 }, { x: 9, y: 5 }) == Ok({ x: 3, y: 2 })
-expect Grid.clamp({ columns: 4, rows: 3 }, { x: 1, y: 1 }) == Ok({ x: 1, y: 1 })
-expect Grid.clamp({ columns: 0, rows: 3 }, { x: 0, y: 0 }) == Err(Empty)
+expect match Grid.clamp({ columns: 4, rows: 3 }, { x: 9, y: 5 }) {
+    Ok({ x: 3, y: 2 }) => Bool.True
+    _ => Bool.False
+}
+expect match Grid.clamp({ columns: 4, rows: 3 }, { x: 1, y: 1 }) {
+    Ok({ x: 1, y: 1 }) => Bool.True
+    _ => Bool.False
+}
+expect match Grid.clamp({ columns: 0, rows: 3 }, { x: 0, y: 0 }) {
+    Err(Empty) => Bool.True
+    _ => Bool.False
+}
