@@ -216,3 +216,57 @@ export class IndexedRangeParty {
     return key;
   }
 }
+
+/** A store whose reads are asynchronous (the D1 store, #29782 slice 3). */
+export interface AsyncRangeIndexSource {
+  readonly async: true;
+  rangeBuckets(): Promise<RangeBucket[]>;
+  /** Keys of many buckets at once, keyed `author/bucket`. */
+  bucketKeysMany(pairs: readonly { author: string; bucket: number }[]): Promise<Map<string, SyncKey[]>>;
+}
+
+/** `IndexedRangeParty` over an asynchronous store. A flight is answered
+ * by replay: the synchronous party runs over what has been read, every
+ * bucket it asked for and lacked is read in one batch, and it runs
+ * again, until nothing is missing. The first pass reads the buckets
+ * the bounds cut, the second those of ranges small enough to load, so
+ * a flight costs a few queries however many entries it has. */
+export class AsyncIndexedRangeParty {
+  constructor(
+    private readonly source: AsyncRangeIndexSource,
+    private readonly loadLimit = LOAD_LIMIT,
+  ) {}
+
+  async fullRange(): Promise<RangeEntry> {
+    const buckets = await this.source.rangeBuckets();
+    return new IndexedRangeParty({ rangeBuckets: () => buckets, bucketKeys: () => [] }, this.loadLimit).fullRange();
+  }
+
+  async respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): Promise<RangeEntry[]> {
+    const buckets = await this.source.rangeBuckets();
+    const cache = new Map<string, SyncKey[]>();
+    for (let pass = 0; pass < 8; pass++) {
+      const missing = new Map<string, { author: string; bucket: number }>();
+      const source: RangeIndexSource = {
+        rangeBuckets: () => buckets,
+        bucketKeys: (author, bucket) => {
+          const keys = cache.get(`${author}/${bucket}`);
+          if (keys === undefined) {
+            missing.set(`${author}/${bucket}`, { author, bucket });
+            return [];
+          }
+          return keys;
+        },
+      };
+      const scratch = new Set<string>();
+      const out = new IndexedRangeParty(source, this.loadLimit).respond(msg, params, scratch);
+      if (missing.size === 0) {
+        for (const id of scratch) learned.add(id);
+        return out;
+      }
+      const read = await this.source.bucketKeysMany([...missing.values()]);
+      for (const k of missing.keys()) cache.set(k, read.get(k) ?? []);
+    }
+    throw new Error("the range index replay did not settle");
+  }
+}

@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore, computeRangeBuckets, idWords } from "../src/bridge-store.ts";
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
-import { IndexedRangeParty, type RangeIndexSource } from "../src/range-index.ts";
+import { AsyncIndexedRangeParty, IndexedRangeParty, type RangeIndexSource } from "../src/range-index.ts";
 import { DEFAULT_RANGE_PARAMS, RangeParty, simulateExchange, type SyncKey } from "../src/range.ts";
 import { blake3 } from "../../../hosted-primitives/src/blake3.ts";
 
@@ -188,4 +188,53 @@ test("the DO store answers flights from its index, without reading the whole set
   assert.equal(wholeReads, 0, "the session never lists the whole sync set");
   assert.equal(result.learnedA.size, 14);
   store.syncEntries = original;
+});
+
+// ----- slice 3: the asynchronous (D1) party ----------------------------
+
+test("the asynchronous indexed party reconciles exactly, reading a few batches a flight", async () => {
+  const base = keySet("async", 5000);
+  const mine = base.filter((_, i) => i % 61 !== 2).concat(keySet("amine", 25, 2, 900));
+  const theirs = base.filter((_, i) => i % 53 !== 9);
+  const memory = memorySource(mine);
+  let reads = 0;
+  const party = new AsyncIndexedRangeParty(
+    {
+      async: true,
+      rangeBuckets: async () => memory.rangeBuckets(),
+      bucketKeysMany: async (pairs) => {
+        reads += 1;
+        return new Map(pairs.map((p) => [`${p.author}/${p.bucket}`, memory.bucketKeys(p.author, p.bucket)]));
+      },
+    },
+    64,
+  );
+  const plain = new RangeParty(theirs);
+  const params = DEFAULT_RANGE_PARAMS;
+  const learnedPlain = new Set<string>();
+  const learnedIndexed = new Set<string>();
+  let msg = [plain.fullRange()];
+  let flights = 0;
+  let maxReads = 0;
+  for (let plainNext = false; ; plainNext = !plainNext) {
+    flights += 1;
+    assert.ok(flights < 64, "reconciliation terminates");
+    if (msg.every((e) => e.mode.t === "skip")) break;
+    if (plainNext) {
+      msg = plain.respond(msg, params, learnedPlain);
+    } else {
+      const before = reads;
+      msg = await party.respond(msg, params, learnedIndexed);
+      maxReads = Math.max(maxReads, reads - before);
+    }
+  }
+  const a = new Set(mine.map((k) => k.id));
+  const b = new Set(theirs.map((k) => k.id));
+  const diff = [...a]
+    .filter((x) => !b.has(x))
+    .concat([...b].filter((x) => !a.has(x)))
+    .sort();
+  assert.deepEqual([...learnedIndexed].sort(), diff);
+  assert.deepEqual([...learnedPlain].sort(), diff);
+  assert.ok(maxReads <= 3, `a flight read ${maxReads} batches`);
 });
