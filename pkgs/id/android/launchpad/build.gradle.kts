@@ -138,6 +138,7 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("androidx.core:core:1.15.0")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")

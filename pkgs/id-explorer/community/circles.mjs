@@ -96,7 +96,7 @@ export function groupPanel(peopleEnabled = () => false, people) {
   // Only pass the actor and current viewer. Circle IDs, private messages
   // and group membership are never part of a public profile.
   const byline = id => viewer && /^u-[0-9a-f]{64}$/.test(id) && peopleEnabled()
-    ? people.personBadge(id,viewer) : el("bdi",short(id),{title:id});
+    ? people.personBadge(id,viewer) : el("bdi",id===viewer?"You":"Member");
   const drafts = new Map();
   function reset() {
     controller?.abort();
@@ -199,12 +199,12 @@ export function groupPanel(peopleEnabled = () => false, people) {
 
   function directory() {
     const account = el("details");
-    account.append(el("summary","My Launchpad ID"),byline(viewer),el("code",viewer),
+    account.append(el("summary","My Launchpad ID"),byline(viewer),
       button("Copy ID", async () => {
         const id = viewer;
         try { await navigator.clipboard.writeText(id); }
         catch {
-          if (viewer === id) status.textContent = "Select and copy the ID above.";
+          if (viewer === id) status.textContent = "Clipboard unavailable.";
           return;
         }
         if (viewer === id) status.textContent = "Launchpad ID copied.";
@@ -242,7 +242,7 @@ export function groupPanel(peopleEnabled = () => false, people) {
     for (const member of members) {
       const row = el("div",null,{class:"roster"});
       const identity = el("div",null,{class:"member-id"});
-      identity.append(el("code",(member === viewer ? "You · " : "") + (member===circle.owner ? "Owner · " : "") + member));
+      identity.append(el("code",(member === viewer ? "You · " : "") + (member===circle.owner ? "Owner · " : "")));
       labels.set(member,identity);
       row.append(identity);
       if (member !== circle.owner && (owner || member === viewer)) {

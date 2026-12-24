@@ -22,8 +22,8 @@ public final class AccountBadgeTest {
     @Test public void onlyChangedSettledSessionsAreAnnounced() throws Exception {
         String firstId = "u-" + "a".repeat(64);
         String secondId = "u-" + "b".repeat(64);
-        AppSession first = AppSession.from(new JSONObject().put("id", firstId));
-        AppSession second = AppSession.from(new JSONObject().put("id", secondId));
+        AppSession first = AppSession.from(new JSONObject().put("id", firstId).put("name", "Pine"));
+        AppSession second = AppSession.from(new JSONObject().put("id", secondId).put("name", "Finch"));
 
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE,
                 AccountBadge.announcementMode(AppSession.CHECKING, first.description));
