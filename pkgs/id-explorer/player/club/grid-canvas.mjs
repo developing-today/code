@@ -630,6 +630,7 @@ export function createGridCanvas(id, send) {
       canvas.style.boxSizing = "border-box";
     }
     if (send) {
+      if(id==="abyss-ledger")abyssGestures(canvas,send);
       canvas.addEventListener("click", event => {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
@@ -727,7 +728,7 @@ export function createGridCanvas(id, send) {
     if (id==="abyss-ledger") {
       lines.pop(); // Keyboard shortcut list is still available in Text mode.
       if (lines.at(-1)?.startsWith("Floor 1. WASD")) lines.pop();
-      lines.push("Tap a tile to step or attack. Gold hat · merchant. White steps · descend.");
+      if(!lines.slice(end+1).length)lines.push("Tap a tile or swipe to step. Bump a foe to attack. Reach the white stairs.");
     }
     const footerText = end >= 0 && end + 1 < lines.length
       ? lines.slice(end + 1).join("\n")
@@ -752,7 +753,18 @@ export function createGridCanvas(id, send) {
       pre.style.overflowWrap = "anywhere";
       pre.style.textAlign = "center";
     }
-    pre.replaceChildren(title, heading, hidden, canvas, footer);
+    if(id==="abyss-ledger" && records?.class && records.biome && send){
+      const hud=abyssHud(records,send,headingText);
+      const skill=document.querySelector('#keys [data-key="f"]');
+      if(skill)skill.textContent=abyssSkills[records.class.toLowerCase()]||"Skill";
+      if(footer)footer.setAttribute("role","status");
+      if(records.phase!=="in_progress"){
+        const restart=abyssNode("button","",records.phase==="won"?"Victory · New run":"Run ended · Try again");
+        restart.onclick=()=>send("reset");
+        hud.append(restart);
+      }
+      pre.replaceChildren(hud,hidden,canvas,footer);
+    }else pre.replaceChildren(title, heading, hidden, canvas, footer);
     return true;
   };
 }
@@ -815,8 +827,8 @@ export function abyssPanelActions(text) {
   for (const [,id,price,count] of text.matchAll(/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/gm)) {
     if(Number(count)>0) actions.push(["buy "+id,"Buy "+id.replaceAll("_"," ")+" · "+price+"g"]);
   }
-  for (const [,idx,name] of text.matchAll(/^(\d+): (.+?) x\d+ \(wt \d+\)$/gm))
-    actions.push(["equip "+idx,"Equip "+name]);
+  for (const {name,command} of abyssItems(text))
+    actions.push([command,(command.startsWith("use ")?"Use ":"Equip ")+name]);
   return actions;
 }
 
@@ -1491,5 +1503,156 @@ function drawDeck(pre,id,r,send,state){
     nodes[next]?.focus({preventScroll:true});
   };
   root.replaceChildren(stage);
+  return true;
+}
+
+// Gestures resolve to one command on release. Consume the compatibility
+// click following a swipe so it cannot spend a second turn or move back.
+export function abyssSwipe(dx,dy){
+  if(Math.max(Math.abs(dx),Math.abs(dy))<22)return "";
+  return Math.abs(dx)>Math.abs(dy)?(dx<0?"a":"d"):(dy<0?"w":"s");
+}
+function abyssGestures(canvas,send){
+  let origin=null,swiped=false;
+  canvas.addEventListener("pointerdown",e=>{
+    if(e.button!==0||!e.isPrimary)return;
+    swiped=false;
+    origin={x:e.clientX,y:e.clientY,id:e.pointerId};
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointercancel",()=>{origin=null;swiped=false});
+  canvas.addEventListener("pointerup",e=>{
+    if(!origin||origin.id!==e.pointerId)return;
+    const key=abyssSwipe(e.clientX-origin.x,e.clientY-origin.y);
+    origin=null;
+    swiped=!!key;
+    if(key)send(key);
+  });
+  canvas.addEventListener("click",e=>{
+    if(swiped&&e.detail){swiped=false;e.stopImmediatePropagation()}
+  },true);
+}
+
+const abyssSkills={warden:"Aegis Bash",arcanist:"Void Bolt",scout:"Shadow Step",artificer:"Turret Pulse"};
+const prettify=s=>s.replaceAll("_"," ").replace(/(^| )\w/g,c=>c.toUpperCase());
+const slotKeys={Wpn:"weapon",Arm:"armor",Hlm:"helm",Rng:"ring",Trk:"trinket",Tol:"tool"};
+function abyssNode(tag,cls,text=""){
+  const el=document.createElement(tag);
+  el.className=cls;el.textContent=text;
+  return el;
+}
+function abyssHud(r,send,vitals){
+  const hud=abyssNode("div","abyss-hud");
+  const hero=abyssNode("div","abyss-hero");
+  hero.append(abyssNode("strong","","F"+r.floor+" · "+prettify(r.biome)));
+  const current=r.class.toLowerCase();
+  if(r.turns===0 || r.phase!=="in_progress"){
+    const pick=abyssNode("select","abyss-class");
+    pick.setAttribute("aria-label","Choose class");
+    for(const [id,skill] of Object.entries(abyssSkills)){
+      const option=abyssNode("option","",prettify(id)+" · "+skill);
+      option.value=id;option.selected=id===current;
+      pick.append(option);
+    }
+    pick.onchange=()=>send("class "+pick.value);
+    hero.append(pick);
+  }else hero.append(abyssNode("span","",prettify(current)+" · Turn "+r.turns));
+  const health=abyssNode("div","abyss-health");
+  const bar=abyssNode("progress","");
+  bar.max=r.max_hp;bar.value=r.hp;bar.setAttribute("aria-label","Health");
+  health.append(bar,abyssNode("strong","",r.hp+" / "+r.max_hp+" HP"));
+  const stats=abyssNode("div","abyss-stats");
+  for(const text of [r.shield+" shield",r.mana+" mana",r.stamina+" stamina",r.gold+" gold"])stats.append(abyssNode("span","",text));
+  const rating=abyssNode("small","abyss-rating",vitals.match(/ATK \d+\s+DEF \d+/)?.[0]+" · "+r.score+" pts · Heat "+r.heat);
+  hud.append(hero,health,stats,rating);
+  return hud;
+}
+
+export function abyssItems(text){
+  const items=[];
+  for(const [,index,name,count,weight] of text.matchAll(/^(\d+): (.+?) x(\d+) \(wt (\d+)\)$/gm)){
+    const use=/tonic/i.test(name)?"tonic":/ether/i.test(name)?"ether":name==="Ward Scroll"?"ward":"";
+    items.push({index,name,count,weight,command:use?"use "+use:"equip "+index});
+  }
+  return items;
+}
+
+// Guest panels carry stock and slot indices which can change after every
+// action. Rebuild from the current frame instead of caching inventory.
+export function abyssPanel(surface,text,r,send){
+  if(!r?.class||!r.biome)return false;
+  const lines=text.trim().split(/\r?\n/);
+  const body=lines.slice(2,-2);
+  const first=body[0]??"";
+  const bag=first.startsWith("EQUIPPED:"),shop=first.startsWith("VESPERA"),
+    quests=first.startsWith("QUESTS"),history=first.startsWith("RUN HISTORY:");
+  if(!bag&&!shop&&!quests&&!history)return false;
+  const panel=abyssNode("section","abyss-panel");
+  const top=abyssNode("div","abyss-hero");
+  top.append(abyssNode("strong","",bag?"Equipment & bag":shop?"Vespera · "+r.gold+" gold":quests?"Quests":"Run history"));
+  const action=(parent,label,cmd,disabled=false)=>{
+    const button=abyssNode("button","",label);
+    button.type="button";button.dataset.action=cmd;
+    button.disabled=disabled;
+    button.onclick=()=>send(cmd);
+    parent.append(button);
+    return button;
+  };
+  action(top,"Return to map","map");
+  const notice=abyssNode("p","abyss-notice",lines.at(-2));
+  notice.setAttribute("role","status");
+  panel.append(top,notice);
+  function row(name,detail){
+    const entry=abyssNode("div","abyss-entry");
+    const title=abyssNode("div","");
+    title.append(abyssNode("strong","",name),abyssNode("small","",detail));
+    entry.append(title);panel.append(entry);
+    return entry;
+  }
+  const ended=r.phase!=="in_progress";
+  if(bag){
+    for(const [,slot,name] of first.matchAll(/(Wpn|Arm|Hlm|Rng|Trk|Tol): ([^|]+)/g)){
+      if(name.trim()==="-")continue;
+      const entry=row(name.trim(),prettify(slotKeys[slot]));
+      action(entry,"Remove","unequip "+slotKeys[slot],ended);
+    }
+    const items=abyssItems(text);
+    panel.append(abyssNode("strong","abyss-section",items.length?"Bag · "+items.length+" / 12 slots":"Empty bag"));
+    for(const {index,name,count,weight,command} of items){
+      const entry=row(name+" ×"+count,weight+" wt each");
+      action(entry,command.startsWith("use ")?"Use":"Equip",command,ended);
+      const drop=action(entry,"Drop","drop "+index,ended);
+      drop.onclick=()=>{
+        if(drop.dataset.armed)return send("drop "+index);
+        drop.dataset.armed="1";drop.textContent="Confirm";
+      };
+      drop.onblur=()=>{delete drop.dataset.armed;drop.textContent="Drop"};
+    }
+  }else if(shop){
+    panel.append(abyssNode("small","",first.slice(8)));
+    for(const line of body.slice(1)){
+      const match=/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/.exec(line);
+      if(!match)continue;
+      const [,name,price,count]=match;
+      const entry=row(prettify(name),count+" left");
+      action(entry,"Buy · "+price+"g","buy "+name,ended||!Number(count)||Number(price)>r.gold);
+    }
+    if(body.includes("(no stock)"))row("Sold out","Return later");
+    action(panel,"Talk to Vespera","talk",ended);
+  }else if(quests){
+    for(const line of body.slice(1)){
+      const match=/^\[(\w+)\] (.*)/.exec(line);
+      if(match)row(match[2],prettify(match[1]));
+    }
+  }else{
+    panel.append(abyssNode("p","",first.slice(13)),abyssNode("p","",body[1]));
+    for(const [,perk,cost] of (body[2]??"").matchAll(/([a-z_]+)\((\d+)\)/g)){
+      const unlocked=body[1].includes(perk);
+      const entry=row(prettify(perk),unlocked?"Unlocked":cost+" shards");
+      if(!unlocked)action(entry,"Unlock","unlock "+perk,Number(cost)>r.shards);
+    }
+    action(panel,"Fallen adventurers","ghosts");
+  }
+  surface.replaceChildren(panel);
   return true;
 }

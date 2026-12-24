@@ -46,7 +46,7 @@ import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
-import { createGridCanvas, usesPuzzleDeck, abyssPanelActions, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -1815,14 +1815,9 @@ function paint(preserve = false, steering = false) {
       if (id==="abyss-ledger") {
         const stairs=$("keys").querySelector('[data-key="stairs"]');
         if (stairs) stairs.textContent="To stairs";
-        for (const [key,label] of abyssPanelActions(rawText)) {
-          const action=document.createElement("button");
-          action.textContent=label;
-          action.onclick=()=>input(key);
-          surface.append(action);
-        }
       }
-      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
+      const panel=id==="abyss-ledger" && illustrated && abyssPanel(surface,rawText,rec,input);
+      if (panel || preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
         $("graphics").hidden = false;
       }
     }
@@ -3182,6 +3177,9 @@ if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  if (id==="abyss-ledger" && (e.key==="Escape" || e.key==="m")) {
+    e.preventDefault();input("map");return;
+  }
   // The shell focuses the surface on launch and after a move. Let the
   // interactive board receive the first key without a preliminary click.
   if (usesPuzzleDeck(id)) {
