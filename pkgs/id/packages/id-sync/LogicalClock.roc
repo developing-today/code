@@ -137,6 +137,28 @@ LogicalClock := {}.{
         else if is_after(stamp, high) { high }
         else { stamp }
     }
+
+    ## True when `stamp` falls within the inclusive `[low, high]` range under `compare`.
+    ## Returns `Bool.False` when `low` strictly follows `high`.
+    is_between : Stamp, Stamp, Stamp -> Bool
+    is_between = |stamp, low, high| {
+        !is_after(low, high) and !is_before(stamp, low) and !is_after(stamp, high)
+    }
+
+    ## True when `stamp.tick` has reached `U64` max and `advance` would return `Err(Exhausted)`.
+    is_exhausted : Stamp -> Bool
+    is_exhausted = |stamp| stamp.tick == 18446744073709551615
+
+    ## Return a copy of `stamp` carrying `writer` while preserving `stamp.tick`.
+    with_writer : Stamp, U64 -> Stamp
+    with_writer = |stamp, writer| { ..stamp, writer }
+
+    ## Advance `stamp.tick` by one, saturating at `U64` max instead of failing.
+    advance_saturating : Stamp -> Stamp
+    advance_saturating = |local| {
+        if local.tick == 18446744073709551615 { local }
+        else { { ..local, tick: local.tick + 1 } }
+    }
 }
 
 expect {
@@ -209,4 +231,22 @@ expect {
         and clamped_mid.tick == 8 and clamped_mid.writer == 4
         and clamped_hi.tick == 12 and clamped_hi.writer == 1
         and clamped_inv.tick == 12 and clamped_inv.writer == 1
+}
+expect {
+    low = { tick: 5, writer: 2 }
+    mid = { tick: 8, writer: 4 }
+    high = { tick: 12, writer: 1 }
+    max_s = { tick: 18446744073709551615, writer: 9 }
+    retagged = LogicalClock.with_writer(mid, 42)
+    adv_mid = LogicalClock.advance_saturating(mid)
+    adv_max = LogicalClock.advance_saturating(max_s)
+    LogicalClock.is_between(mid, low, high)
+        and LogicalClock.is_between(low, low, high)
+        and !LogicalClock.is_between({ tick: 4, writer: 9 }, low, high)
+        and !LogicalClock.is_between(mid, high, low)
+        and !LogicalClock.is_exhausted(mid)
+        and LogicalClock.is_exhausted(max_s)
+        and retagged.tick == 8 and retagged.writer == 42
+        and adv_mid.tick == 9 and adv_mid.writer == 4
+        and adv_max.tick == 18446744073709551615 and adv_max.writer == 9
 }

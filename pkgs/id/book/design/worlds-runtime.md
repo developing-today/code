@@ -67,7 +67,7 @@ Worlds are long-lived, so the design gives them time:
 
 ## The shell contract's evolution
 
-Worlds are useless without shells, and the design separates the two with a contract. The prose record is `2026-10-25T05-54-40Z_reference_shell_contract` (2026-10-25), "The id shell contract, version 1", which the survey homes in the shells chapter. The normative form lives in `pkgs/id/contract/`: `shell-contract.v1.json` is contract `id-shell`, version 1, currently at revision 29 (56 client frames, 47 server frames). The contract as recorded there:
+Worlds are useless without shells, and the design separates the two with a contract. The prose record is `2026-10-25T05-54-40Z_reference_shell_contract` (2026-10-25), "The id shell contract, version 1", which the survey homes in the shells chapter. The normative form lives in `pkgs/id/contract/`: `shell-contract.v1.json` is contract `id-shell`, version 1, currently at revision 30 (56 client frames, 47 server frames). The contract as recorded there:
 
 - ALPN protocol `/id-world/1`, with four transports: an iroh QUIC stream, a WebSocket at `/ws/world`, SSH exec `id-world/1`, and HTTPS sessions (`POST /id/session/{id}`, `GET /id/session/{id}/stream` SSE, `DELETE /id/session/{id}`, added in revision 18 / #18618).
 - Maximum frame size: 1 MiB (`1048576` bytes).
@@ -101,7 +101,7 @@ Compare a deprecated version with and without the optional sunset, a wrong-order
 Grounded in the code and contract surveys, not the design records:
 
 - Worlds run today. The default build of the `id` binary includes the world runtime (`default = ["world-state", "sandbox-exec"]` in `pkgs/id/Cargo.toml`, with `world` and `sandbox` retained as compatibility aliases), with world join, administration, journal, dev, measure, replay and verify commands in the shipped CLI surface.
-- The shell contract exists as a machine-readable file at revision 29, with the six-shell conformance suite (`shell-suite.v1.json`) and seven golden transcripts under `pkgs/id/contract/sessions/`. That is a shipped contract artifact, not only a design record.
+- The shell contract exists as a machine-readable file at revision 30, with the six-shell conformance suite (`shell-suite.v1.json`) and seven golden transcripts under `pkgs/id/contract/sessions/`. That is a shipped contract artifact, not only a design record.
 - The hosted runtime proof is a proof of concept, not a production path: `pkgs/id/worker-poc` runs one example world unmodified in a Cloudflare Worker isolate and proves journal equality against the native wasmtime host (acceptance boxes checked 2026-11-01, per the web survey). Nothing in `worker-poc` is a production path.
 - The authenticated read-only world host view is a distinct shipped HTTP surface, separate from guest join.
 - Still design only in the survey: recurring cross-world schedules as a general facility.

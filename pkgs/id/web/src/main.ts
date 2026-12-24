@@ -464,6 +464,7 @@ function onMainSwapped(): void {
     bindFileListKeyboard();
     // Populate display name input on settings page
     initSettingsIdentity();
+    initShellRepl();
   }
   initHome();
 }
@@ -525,6 +526,26 @@ function refreshSettingsClientId(): void {
       clientIdEl.append(" (temporary, browser storage unavailable)");
     }
   }
+}
+
+/**
+ * Mount the shell-contract REPL panel (#26246) when the page carries a
+ * #shell-repl host. The panel module and the contract document load
+ * lazily so pages without the host pay nothing for them. No-op elsewhere.
+ */
+function initShellRepl(): void {
+  const host = document.getElementById("shell-repl");
+  if (!host) return;
+  void (async () => {
+    const [{ bindReplPanel }, { parseShellContract }, contractJson] = await Promise.all([
+      import("./repl-panel"),
+      import("./shell-contract"),
+      import("../../contract/shell-contract.v1.json"),
+    ]);
+    bindReplPanel(host, parseShellContract(contractJson.default));
+  })().catch((err: unknown) => {
+    console.warn("[id] Shell REPL unavailable:", err);
+  });
 }
 
 /**
@@ -1809,6 +1830,7 @@ async function init(): Promise<void> {
   initPeersAutoRefresh();
   // Populate display name on settings page (if direct navigation)
   initSettingsIdentity();
+  initShellRepl();
   initHome();
 
   // Check if we're on an editor page (direct navigation)

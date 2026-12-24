@@ -137,6 +137,33 @@ Backoff := {}.{
         ceiling: policy.ceiling,
         retries,
     }
+
+    ## True when every scheduled retry executes with zero delay.
+    is_immediate : Policy -> Bool
+    is_immediate = |policy| policy.initial == 0 or policy.ceiling == 0
+
+    ## Raise `policy.initial` (and `policy.ceiling` if smaller) to at least `min_initial`.
+    with_floor : Policy, U64 -> Policy
+    with_floor = |policy, min_initial| {
+        initial = if policy.initial < min_initial { min_initial } else { policy.initial }
+        ceiling = if policy.ceiling < initial { initial } else { policy.ceiling }
+        { initial, ceiling, retries: policy.retries }
+    }
+
+    ## Return the first 0-based retry index whose delay reaches `policy.ceiling`,
+    ## or `Err(NeverCapped)` if the policy finishes before reaching `ceiling`.
+    capped_at_attempt : Policy -> Try(U64, [NeverCapped])
+    capped_at_attempt = |policy| {
+        if policy.retries == 0 {
+            Err(NeverCapped)
+        } else if policy.ceiling == 0 {
+            Ok(0)
+        } else if policy.initial == 0 {
+            Err(NeverCapped)
+        } else {
+            find_cap_attempt(policy.initial, policy.ceiling, policy.retries, 0)
+        }
+    }
 }
 
 sat_mul : U64, U64 -> U64
@@ -206,6 +233,17 @@ count_within = |initial, ceiling, retries, used, budget| {
     }
 }
 
+find_cap_attempt : U64, U64, U64, U64 -> Try(U64, [NeverCapped])
+find_cap_attempt = |initial, ceiling, retries, used| {
+    if used >= retries {
+        Err(NeverCapped)
+    } else if grow(initial, ceiling, used) >= ceiling {
+        Ok(used)
+    } else {
+        find_cap_attempt(initial, ceiling, retries, used + 1)
+    }
+}
+
 expect !Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 0)
 expect !Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 3)
 expect Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 4)
@@ -271,3 +309,21 @@ expect {
         and retried.initial == 15
         and retried.retries == 7
 }
+expect Backoff.is_immediate(Backoff.none)
+expect Backoff.is_immediate({ initial: 0, ceiling: 10, retries: 3 })
+expect Backoff.is_immediate({ initial: 5, ceiling: 0, retries: 3 })
+expect !Backoff.is_immediate({ initial: 5, ceiling: 19, retries: 4 })
+expect {
+    floored = Backoff.with_floor({ initial: 5, ceiling: 10, retries: 4 }, 15)
+    kept = Backoff.with_floor({ initial: 20, ceiling: 50, retries: 4 }, 15)
+    floored.initial == 15
+        and floored.ceiling == 15
+        and floored.retries == 4
+        and kept.initial == 20
+        and kept.ceiling == 50
+}
+expect Backoff.capped_at_attempt({ initial: 5, ceiling: 19, retries: 4 }) == Ok(2)
+expect Backoff.capped_at_attempt({ initial: 5, ceiling: 19, retries: 2 }) == Err(NeverCapped)
+expect Backoff.capped_at_attempt({ initial: 5, ceiling: 0, retries: 2 }) == Ok(0)
+expect Backoff.capped_at_attempt({ initial: 0, ceiling: 10, retries: 3 }) == Err(NeverCapped)
+expect Backoff.capped_at_attempt(Backoff.none) == Err(NeverCapped)
