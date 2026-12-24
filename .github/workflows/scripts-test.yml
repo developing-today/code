@@ -329,6 +329,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run cleaner-exclusion/restore-drill/alert-escalation/merge-queue-drain tests (#1862 #3860 #8925 #13126 lane-ON)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_tmpdir_cleaner_exclusion_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_backup_restore_drill_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_alert_escalation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_console_merge_queue_drain_guard.py' -v
+          python3 scripts/tmpdir_cleaner_exclusion_guard.py
+          python3 scripts/supabase_backup_restore_drill_guard.py
+          python3 scripts/reserve_alert_escalation_guard.py
+          python3 scripts/pm_console_merge_queue_drain_guard.py
+          echo LANE-ON-VERIFY-PASS
       - name: Run seat-pending-swap/override-probe/origin-socket/close-authority tests (#18344 #18342 #17145 #10136 lane-OB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_seat_binary_pending_swap_guard.py' -v
