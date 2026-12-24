@@ -578,17 +578,6 @@ field = |value, name|
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
@@ -605,8 +594,8 @@ click_target : RocJson -> Str
 click_target = |doc| {
     is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
     is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     column = x / 4
     upper = 13 + column
     lower = if column < 12 { 12 - column } else { 0 }

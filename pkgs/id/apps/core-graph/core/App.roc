@@ -491,8 +491,8 @@ restore = |text| match RocJson.decode(text) {
                 objects: objs,
                 collections: cols,
                 transclusions: trs,
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY core-graph",
@@ -512,15 +512,6 @@ as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 tail_after_first_space : Str -> Str

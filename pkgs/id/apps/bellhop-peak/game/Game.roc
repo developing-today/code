@@ -192,12 +192,12 @@ restore = |text|
             Err(_) => init(0)
             Ok(doc) => {
                 m = {
-                    x: u64_field(doc, "x"),
-                    y: u64_field(doc, "y"),
+                    x: RocJson.get_number_u64_or(doc, "x", 255),
+                    y: RocJson.get_number_u64_or(doc, "y", 255),
                     aim: RocJson.get_string_or(doc, "aim", ""),
-                    frame: u64_field(doc, "frame"),
-                    bells: u64_field(doc, "bells"),
-                    lives: u64_field(doc, "lives"),
+                    frame: RocJson.get_number_u64_or(doc, "frame", 255),
+                    bells: RocJson.get_number_u64_or(doc, "bells", 255),
+                    lives: RocJson.get_number_u64_or(doc, "lives", 255),
                 }
                 if valid(m) and snapshot(m) == text { m } else { init(0) }
             }
@@ -211,17 +211,6 @@ field = |value, name|
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 
 # Oracles: exact flight geometry and state equality through resume.

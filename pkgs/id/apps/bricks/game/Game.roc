@@ -136,7 +136,7 @@ pointer = |model, doc| {
     event = RocJson.get_string_or(doc, "event", "")
     is_click = event == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
     if is_pointer and (event == "move" or is_click) {
-        column = u64_field(doc, "x")
+        column = RocJson.get_number_u64_or(doc, "x", 255)
         left = if column < 3 { 0 } else { column - 3 }
         clamped = if left > paddle_max { paddle_max } else { left }
         { ..model, paddle: clamped }
@@ -350,17 +350,6 @@ field = |value, name|
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 ## A decimal digit at `index`; 99 when it is not a digit.
 digit_at : List(U8), U64 -> U64

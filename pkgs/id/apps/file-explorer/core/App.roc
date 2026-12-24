@@ -624,7 +624,7 @@ restore = |raw| {
                         blake3: RocJson.get_string_or(it, "blake3", ""),
                         tags: tags,
                         mime: RocJson.get_string_or(it, "mime", "application/octet-stream"),
-                        size: json_u64_or(it, "size", 0),
+                        size: RocJson.get_number_u64_or(it, "size", 0),
                         content: RocJson.get_string_or(it, "content", ""),
                     }
                 })
@@ -643,7 +643,7 @@ restore = |raw| {
                     last_read_ok: RocJson.get_bool_or(doc, "last_read_ok", Bool.True),
                     last_read_content: RocJson.get_string_or(doc, "last_read_content", ""),
                     last_open_app: RocJson.get_string_or(doc, "last_open_app", "docs-viewer"),
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: if List.is_empty(lines) { [reply] } else { lines },
                 }
@@ -652,18 +652,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {
