@@ -110,3 +110,12 @@ program = Inspect.stdio(Game.program)
   Easy for 1, Normal for 2 and Hard for anything else.
 - `Tape.capped(model, max_path)` turns a game still `in_progress` into
   `lost` once its key path reaches `max_path` keys.
+
+## CommandLog
+
+Some games save every command they accepted rather than every key:
+`CommandLog.write(tag, seed, log)` gives `AS1:42:2:fire;wait`, and
+`CommandLog.restore(text, tag, max_count, start, step, snapshot)` replays it
+from the seed. A seed of 1,000,000 or more, a count over `max_count` or not
+matching the commands, an empty command, or a replay that saves back
+differently all give `start(0)`.

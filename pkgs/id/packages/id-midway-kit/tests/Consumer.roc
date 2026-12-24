@@ -1,6 +1,7 @@
 import kit.Tape
 import kit.Record
 import kit.Inspect
+import kit.CommandLog
 
 Consumer := {}.{}
 
@@ -88,4 +89,29 @@ expect {
     Record.level_name(1) == "Easy" and Record.level_name(2) == "Normal" and Record.level_name(3) == "Hard"
         and (Tape.capped(run, 3)).phase == "lost" and (Tape.capped(run, 4)).phase == "in_progress"
         and (Tape.capped({ ..run, phase: "won" }, 1)).phase == "won" and (Tape.capped(run, 3)).n == 1
+}
+
+Logged : { seed : U64, log : List(Str) }
+
+logged_start : U64 -> Logged
+logged_start = |seed| { seed, log: [] }
+
+logged_step : Logged, Str -> Logged
+logged_step = |m, cmd| if cmd == "bad" { m } else { { ..m, log: List.append(m.log, cmd) } }
+
+logged_save : Logged -> Str
+logged_save = |m| CommandLog.write("LG1", m.seed, m.log)
+
+## Command-log saves round-trip and refuse anything that would not save back
+## the same way.
+expect {
+    saved = logged_save({ seed: 42, log: ["fire", "wait"] })
+    back = CommandLog.restore(saved, "LG1", 10, logged_start, logged_step, logged_save)
+    fresh = CommandLog.restore("LG1:9:0:", "LG1", 10, logged_start, logged_step, logged_save)
+    saved == "LG1:42:2:fire;wait" and back.log == ["fire", "wait"] and back.seed == 42 and fresh.seed == 9
+        and (CommandLog.restore("XX1:42:2:fire;wait", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:2:fire;wait", "LG1", 1, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:2:fire;bad", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:1000000:0:", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:0:x", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
 }
