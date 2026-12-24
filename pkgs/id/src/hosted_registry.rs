@@ -712,12 +712,14 @@ mod tests {
             ))
         );
         assert_eq!(
-            CentralRegistryClient::new("https://registry.example.test", "bad\0token"),
-            Err(CentralRegistryError::InvalidConfiguration)
+            CentralRegistryClient::new("https://registry.example.test", "bad\0token")
+                .unwrap_err(),
+            CentralRegistryError::InvalidConfiguration
         );
         assert_eq!(
-            CentralRegistryClient::new("https://registry.example.test", "bad\x1btoken"),
-            Err(CentralRegistryError::InvalidConfiguration)
+            CentralRegistryClient::new("https://registry.example.test", "bad\x1btoken")
+                .unwrap_err(),
+            CentralRegistryError::InvalidConfiguration
         );
     }
 }
