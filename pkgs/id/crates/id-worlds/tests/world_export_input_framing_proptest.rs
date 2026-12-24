@@ -195,7 +195,11 @@ fn input_assembler_deadline_eof_queue_loss_and_filter_invariants() {
     assert_eq!(asm_deadline.push(b"\x1b[1", start), Ok(Vec::new()));
     assert!(!asm_deadline.is_empty());
     assert_eq!(asm_deadline.pending_len(), 3);
-    assert!(asm_deadline.check_deadline(start + Duration::from_secs(1)).is_ok());
+    assert!(
+        asm_deadline
+            .check_deadline(start + Duration::from_secs(1))
+            .is_ok()
+    );
     assert_eq!(
         asm_deadline.check_deadline(start + Duration::from_secs(3)),
         Err(AssemblyError::IncompleteToken {
