@@ -138,6 +138,16 @@ jobs:
           python3 scripts/wearable_tile_policy.py
           python3 scripts/gui_presenter_compare.py
           python3 scripts/notebook_supervisor_policy.py
+      - name: Run ruleset/turso-conversion/downtime-demo/world-migration tests (#12291 #6827 #13262 #6285 lane-HT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ruleset_protection_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_turso_mode_conversion_plan.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_downtime_window_demo.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hosted_world_migration_plan.py' -v
+          python3 scripts/ruleset_protection_audit.py
+          python3 scripts/turso_mode_conversion_plan.py
+          python3 scripts/downtime_window_demo.py
+          python3 scripts/hosted_world_migration_plan.py
       - name: Run doq-guardrails/quic-invariant/ws-permessage-deflate/tls-sni-ocsp tests (#25330 #25346 #25397 #25570 lane-GY)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_doq_guardrails.py' -v
