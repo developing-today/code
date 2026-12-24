@@ -4,13 +4,17 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::cap_baseline::{BaselineHistoryKind, BaselineStore, CapBaseline, ConnectVerdict, evaluate_connect};
+use id_caps::cap_baseline::{
+    BaselineHistoryKind, BaselineStore, CapBaseline, ConnectVerdict, evaluate_connect,
+};
 use id_caps::cap_class::{
     CAP_CLASS_TABLE_VERSION, CLASS_DEVICE_MICROPHONE, CLASS_DEVICE_MICROPHONE_CAPTURE,
     CLASS_FS_READ_ARBITRARY, CLASS_FS_SANDBOX, CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGE,
     CLASS_LAYOUT_PAGES, CLASS_NET_OUT, CLASS_NONE, CLASS_UNKNOWN,
 };
-use id_caps::cap_diff::{compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff};
+use id_caps::cap_diff::{
+    compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff,
+};
 use id_caps::cap_notice::{
     NoticeChoice, apply_choice, grant_page_listing, notice_for_diff, uncomputable_notice,
 };

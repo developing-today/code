@@ -15,19 +15,30 @@ fn filter_and_shader_lists_enforce_max_policy_entries() {
     p.filters.allowed = Some(pats(MAX_POLICY_ENTRIES));
     assert!(p.validate().is_ok());
     p.filters.allowed = Some(pats(MAX_POLICY_ENTRIES + 1));
-    assert_eq!(p.validate().unwrap_err(), PolicyError::TooManyEntries("filters.allowed"));
+    assert_eq!(
+        p.validate().unwrap_err(),
+        PolicyError::TooManyEntries("filters.allowed")
+    );
 
     let mut p = PresentationPolicy::default();
     p.filters.denied = pats(MAX_POLICY_ENTRIES);
     assert!(p.validate().is_ok());
     p.filters.denied = pats(MAX_POLICY_ENTRIES + 1);
-    assert_eq!(p.validate().unwrap_err(), PolicyError::TooManyEntries("filters.denied"));
+    assert_eq!(
+        p.validate().unwrap_err(),
+        PolicyError::TooManyEntries("filters.denied")
+    );
 
     let mut p = PresentationPolicy::default();
     p.shaders.formats = vec![ShaderFormat::ShadertoyGlslFragmentV1; MAX_POLICY_ENTRIES];
     assert!(p.validate().is_ok());
-    p.shaders.formats.push(ShaderFormat::ShadertoyGlslFragmentV1);
-    assert_eq!(p.validate().unwrap_err(), PolicyError::TooManyEntries("shaders.formats"));
+    p.shaders
+        .formats
+        .push(ShaderFormat::ShadertoyGlslFragmentV1);
+    assert_eq!(
+        p.validate().unwrap_err(),
+        PolicyError::TooManyEntries("shaders.formats")
+    );
 }
 
 #[test]

@@ -99,7 +99,11 @@ type Decision =
   | { t: "park" }
   // The probe's chain head and whether anything else waits (#29880),
   // so the append need not read them again.
-  | { t: "store"; chain: D1ChainHead; quiet: boolean };
+  | { t: "store"; chain: D1ChainHead; quiet: boolean; unforked: boolean };
+
+/** Events of one in-order run written in one batch (#29908): about
+ * eight statements each, within the hundred a D1 batch here keeps to. */
+const RUN_CHUNK = 12;
 
 /** The append guard's CHECK refused the write (#29880). D1 names
  * the constraint in its message, possibly on the error's cause; the
@@ -418,9 +422,16 @@ function anyBeyond(tops: ReadonlyMap<string, number>, positions: ReadonlyMap<str
   return false;
 }
 
-/** Ids one `heldIds` query checks: each id is bound once per table,
- * and D1 allows at most 100 bound parameters a query. */
-export const HELD_IDS_PER_QUERY = 33;
+/** Ids one `heldIds` query checks. D1 allows at most 100 bound
+ * parameters a query; each id is bound once, as a numbered parameter
+ * every table's list reuses (#29915), where binding it once a table
+ * held a query to 33. */
+export const HELD_IDS_PER_QUERY = 99;
+
+/** `?1, ?2, ... ?n`: numbered parameters a query can name again. */
+function numberedMarks(n: number): string {
+  return Array.from({ length: n }, (_, i) => `?${i + 1}`).join(", ");
+}
 
 export class D1BridgeStore {
   private offsetsBackfilled = false;
@@ -1075,14 +1086,14 @@ export class D1BridgeStore {
     const unique = [...new Set(ids)];
     for (let i = 0; i < unique.length; i += HELD_IDS_PER_QUERY) {
       const chunk = unique.slice(i, i + HELD_IDS_PER_QUERY);
-      const marks = chunk.map(() => "?").join(", ");
+      const marks = numberedMarks(chunk.length);
       const { results } = await this.db
         .prepare(
           `SELECT id FROM bridge_events WHERE id IN (${marks})
            UNION SELECT id FROM bridge_proof_headers WHERE id IN (${marks})
            UNION SELECT id FROM bridge_waiting WHERE id IN (${marks})`,
         )
-        .bind(...chunk, ...chunk, ...chunk)
+        .bind(...chunk)
         .all<{ id: unknown }>();
       for (const row of results) held.add(String(row.id));
     }
@@ -1093,21 +1104,21 @@ export class D1BridgeStore {
    * signed bytes, as `heldEvent` reads one: a stored event before a
    * proof header before a waiting one. One query answers up to
    * `HELD_IDS_PER_QUERY` ids (#29745), so a session answering a
-   * 512-id want reads 16 times, not 512. Absent ids are not in the
+   * 512-id want reads 6 times, not 512. Absent ids are not in the
    * map. */
   async heldEventsById(ids: readonly string[]): Promise<Map<string, HeldEvent>> {
     const found = new Map<string, HeldEvent & { ord: number }>();
     const unique = [...new Set(ids)];
     for (let i = 0; i < unique.length; i += HELD_IDS_PER_QUERY) {
       const chunk = unique.slice(i, i + HELD_IDS_PER_QUERY);
-      const marks = chunk.map(() => "?").join(", ");
+      const marks = numberedMarks(chunk.length);
       const { results } = await this.db
         .prepare(
           `SELECT 1 AS ord, id, author, seq, bytes FROM bridge_events WHERE id IN (${marks})
            UNION ALL SELECT 2 AS ord, id, author, seq, bytes FROM bridge_proof_headers WHERE id IN (${marks})
            UNION ALL SELECT 3 AS ord, id, author, seq, bytes FROM bridge_waiting WHERE id IN (${marks})`,
         )
-        .bind(...chunk, ...chunk, ...chunk)
+        .bind(...chunk)
         .all<{ ord: unknown; id: unknown; author: unknown; seq: unknown; bytes: unknown }>();
       for (const row of results) {
         const id = String(row.id);
@@ -1365,14 +1376,116 @@ export class D1BridgeStore {
     if (!(await this.logOffsetsReady())) await this.backfillLogOffsets();
     await this.expireWaiting(nowMs);
     const outcomes: IngestOutcome[] = [];
-    for (const entry of entries) {
+    for (let i = 0; i < entries.length; ) {
+      const entry = entries[i];
       if ("malformed" in entry) {
         outcomes.push({ kind: "refused", reason: "malformed", message: entry.malformed });
+        i += 1;
         continue;
       }
-      outcomes.push(await this.ingestOne(entry, nowMs));
+      const decision = await this.decide(entry);
+      // An in-order run (#29908): when the first event extends an
+      // unforked chain with nothing else waiting, each next event that
+      // links straight to the one before it, with no checkpoint and no
+      // dependency outside the run, decides to store as well, and
+      // nothing it stores can release anything. Those are written a
+      // chunk per batch, each rechecking the chain inside its write.
+      if (decision.t === "store" && decision.quiet && decision.unforked) {
+        const run = this.inOrderRun(entries, i);
+        if (run.length > 1) {
+          const written = await this.storeRun(run, decision.chain);
+          for (const event of run.slice(0, written)) outcomes.push({ kind: "accepted", id: event.id, released: [] });
+          if (written > 0) {
+            i += written;
+            continue;
+          }
+        }
+      }
+      outcomes.push(await this.applyDecision(entry, decision, nowMs));
+      i += 1;
     }
     return outcomes;
+  }
+
+  /** The longest run from `entries[start]` in which each event is its
+   * author's next, linked to the one before, with no checkpoint and
+   * every dependency earlier in the run (#29908). */
+  private inOrderRun(entries: readonly (SignedEvent | { malformed: string })[], start: number): SignedEvent[] {
+    const first = entries[start] as SignedEvent;
+    const run: SignedEvent[] = [first];
+    const ids = new Set([first.id]);
+    for (let j = start + 1; j < entries.length; j++) {
+      const next = entries[j];
+      if ("malformed" in next) break;
+      const prev = run[run.length - 1];
+      if (
+        next.authorHex !== prev.authorHex ||
+        next.seq !== prev.seq + 1 ||
+        next.backlinkHex !== prev.id ||
+        next.checkpoint ||
+        ids.has(next.id) ||
+        !next.afterHex.every((dep) => ids.has(dep))
+      ) {
+        break;
+      }
+      run.push(next);
+      ids.add(next.id);
+    }
+    return run;
+  }
+
+  /** Append an in-order run a chunk per batch (#29908). Each batch
+   * first checks, inside its own transaction, that the chain still
+   * ends just below the chunk, unforked, with nothing waiting but the
+   * chunk's own events; a failed check writes nothing. Returns how
+   * many events were written, from the start. */
+  private async storeRun(run: readonly SignedEvent[], chain: D1ChainHead): Promise<number> {
+    if (run[0].seq !== chain.next_seq) return 0;
+    await this.ensureSchemaOnce();
+    let written = 0;
+    while (written < run.length) {
+      const chunk = run.slice(written, written + RUN_CHUNK);
+      const marks = chunk.map(() => "?").join(", ");
+      const statements: D1BoundStatement[] = [
+        this.db
+          .prepare(
+            `INSERT INTO bridge_append_guard (ok)
+               SELECT COALESCE((SELECT next_seq FROM bridge_chains WHERE author = ?), 0) = ?
+                  AND NOT EXISTS (SELECT 1 FROM bridge_forks WHERE author = ?)
+                  AND NOT EXISTS (SELECT 1 FROM bridge_events WHERE author = ? AND seq >= ?)
+                  AND NOT EXISTS (SELECT 1 FROM bridge_waiting WHERE id NOT IN (${marks}))`,
+          )
+          .bind(
+            chunk[0].authorHex,
+            chunk[0].seq,
+            chunk[0].authorHex,
+            chunk[0].authorHex,
+            chunk[0].seq,
+            ...chunk.map((event) => event.id),
+          ),
+        this.db.prepare("DELETE FROM bridge_append_guard").bind(),
+      ];
+      for (const event of chunk) {
+        statements.push(
+          ...this.appendStatements(
+            { author: event.authorHex, seq: event.seq, id: event.id, bytes: event.bytes },
+            event.checkpoint
+              ? { header: event.checkpoint.headerEncoding, seq: event.checkpoint.segmentSeq.toString() }
+              : null,
+            event.group,
+            { next_seq: event.seq + 1, head: event.id },
+          ),
+        );
+      }
+      try {
+        await this.db.batch(statements);
+      } catch (error) {
+        if (isGuardRefusal(error)) return written;
+        throw error;
+      }
+      written += chunk.length;
+    }
+    return written;
   }
 
   /** Production Bridge ingress: require authenticated receipt evidence
@@ -1433,8 +1546,7 @@ export class D1BridgeStore {
     return { chains, applied, waiting, proofs };
   }
 
-  private async ingestOne(event: SignedEvent, nowMs: number): Promise<IngestOutcome> {
-    const decision = await this.decide(event);
+  private async applyDecision(event: SignedEvent, decision: Decision, nowMs: number): Promise<IngestOutcome> {
     switch (decision.t) {
       case "duplicate":
         return { kind: "duplicate", id: event.id };
@@ -1552,7 +1664,7 @@ export class D1BridgeStore {
       }
     }
     if (waits.length > 0) return { t: "wait", deps: waits };
-    return { t: "store", chain: probe.chain, quiet: !probe.othersWaiting };
+    return { t: "store", chain: probe.chain, quiet: !probe.othersWaiting, unforked: proof === null };
   }
 
   /** Re-decide held events with nothing missing, in arrival order,
@@ -1767,19 +1879,19 @@ export class D1BridgeStore {
   }
 
   /** The ids among `ids` stored or held as a proof header (what
-   * `isPresent` answers for one), in one query per 50 ids. */
+   * `isPresent` answers for one), in one query per 99 ids (#29915). */
   private async presentIds(ids: readonly string[]): Promise<Set<string>> {
     const present = new Set<string>();
     const unique = [...new Set(ids)];
-    for (let i = 0; i < unique.length; i += 50) {
-      const chunk = unique.slice(i, i + 50);
-      const marks = chunk.map(() => "?").join(", ");
+    for (let i = 0; i < unique.length; i += HELD_IDS_PER_QUERY) {
+      const chunk = unique.slice(i, i + HELD_IDS_PER_QUERY);
+      const marks = numberedMarks(chunk.length);
       const { results } = await this.db
         .prepare(
           `SELECT id FROM bridge_events WHERE id IN (${marks})
            UNION SELECT id FROM bridge_proof_headers WHERE id IN (${marks})`,
         )
-        .bind(...chunk, ...chunk)
+        .bind(...chunk)
         .all<{ id: unknown }>();
       for (const row of results) present.add(String(row.id));
     }

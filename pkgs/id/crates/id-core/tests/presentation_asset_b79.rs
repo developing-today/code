@@ -41,7 +41,10 @@ fn asset_store_publishes_revisions_and_resolves_declared_parts() {
 
 #[test]
 fn rejects_invalid_names_and_unknown_revisions() {
-    assert!(matches!(AssetId::new(""), Err(AssetRefError::InvalidName(_))));
+    assert!(matches!(
+        AssetId::new(""),
+        Err(AssetRefError::InvalidName(_))
+    ));
     let store = AssetStore::new();
     let unknown: AssetRef = "missing-asset@9".parse().unwrap();
     let pref = PresentationRef {

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
-    CATALOG, CATALOG_ENTRIES, DefaultCeiling, PROVIDER_REGISTRY, PRODUCTION_CATALOG_ENTRIES,
+    CATALOG, CATALOG_ENTRIES, DefaultCeiling, PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY,
     ProviderSide,
 };
 use proptest::prelude::*;

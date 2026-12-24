@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::iroh_hash::{BASE32_LEN, HEX_LEN, ParseHashError, parse_hash};
 use iroh_blobs::Hash;

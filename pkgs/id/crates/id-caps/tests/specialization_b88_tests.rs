@@ -9,14 +9,26 @@ use id_caps::specialization::{
 
 #[test]
 fn divergence_severity_ordering_wire_names_and_interstitial_rule() {
-    assert!(DivergenceSeverity::CosmeticOnly.ordinal() < DivergenceSeverity::ErgonomicEnhanced.ordinal());
-    assert!(DivergenceSeverity::ErgonomicEnhanced.ordinal() < DivergenceSeverity::FeatureExtended.ordinal());
-    assert!(DivergenceSeverity::FeatureExtended.ordinal() < DivergenceSeverity::RulesDivergent.ordinal());
+    assert!(
+        DivergenceSeverity::CosmeticOnly.ordinal()
+            < DivergenceSeverity::ErgonomicEnhanced.ordinal()
+    );
+    assert!(
+        DivergenceSeverity::ErgonomicEnhanced.ordinal()
+            < DivergenceSeverity::FeatureExtended.ordinal()
+    );
+    assert!(
+        DivergenceSeverity::FeatureExtended.ordinal()
+            < DivergenceSeverity::RulesDivergent.ordinal()
+    );
 
     assert!(!DivergenceSeverity::CosmeticOnly.requires_blocking_interstitial());
     assert!(!DivergenceSeverity::FeatureExtended.requires_blocking_interstitial());
     assert!(DivergenceSeverity::RulesDivergent.requires_blocking_interstitial());
-    assert_eq!(EquivalenceMode::IdenticalRules.wire_name(), "identical-rules");
+    assert_eq!(
+        EquivalenceMode::IdenticalRules.wire_name(),
+        "identical-rules"
+    );
     assert_eq!(SpecializationKind::RawHtml.wire_name(), "raw-html");
 }
 

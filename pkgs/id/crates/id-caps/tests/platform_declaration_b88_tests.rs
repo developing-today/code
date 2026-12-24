@@ -9,12 +9,7 @@ use id_caps::platform_declaration::{
 use id_caps::world_caps::PROVIDER_REGISTRY;
 
 fn sample_decl(key: &SigningKey, epoch: u64) -> PlatformDeclaration {
-    let first_cap = PROVIDER_REGISTRY
-        .entries()
-        .first()
-        .unwrap()
-        .name
-        .to_owned();
+    let first_cap = PROVIDER_REGISTRY.entries().first().unwrap().name.to_owned();
     PlatformDeclaration {
         format_version: PLATFORM_FORMAT_VERSION,
         platform: "roc-world".to_owned(),
@@ -25,7 +20,10 @@ fn sample_decl(key: &SigningKey, epoch: u64) -> PlatformDeclaration {
         expires_at: Some(1_800_000_000),
         components: vec!["gateway".to_owned()],
         offered_capabilities: vec![first_cap],
-        reserved_extensions: RESERVED_EXTENSIONS.iter().map(|s| (*s).to_owned()).collect(),
+        reserved_extensions: RESERVED_EXTENSIONS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     }
 }
 
