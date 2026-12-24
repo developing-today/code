@@ -27,13 +27,19 @@ class FakeD1:
     """The slice of fq_common.D1Client the CF-3 tools use, over SQLite."""
 
     def __init__(self):
+        import threading
+
         self.dbs = {}  # uuid -> {"name": str, "conn": sqlite3.Connection}
+        self._lock = threading.Lock()
         self._seq = 0
 
     def _register(self, name):
         self._seq += 1
         uuid = f"fake-{self._seq}"
-        self.dbs[uuid] = {"name": name, "conn": sqlite3.connect(":memory:")}
+        self.dbs[uuid] = {
+            "name": name,
+            "conn": sqlite3.connect(":memory:", check_same_thread=False),
+        }
         return {"name": name, "uuid": uuid}
 
     def find_database(self, name):
@@ -50,14 +56,16 @@ class FakeD1:
         return {}
 
     def query(self, db_id, sql, params=()):
-        cur = self.dbs[db_id]["conn"].execute(sql, list(params))
-        cols = [d[0] for d in cur.description or []]
-        return [dict(zip(cols, row)) for row in cur.fetchall()]
+        with self._lock:
+            cur = self.dbs[db_id]["conn"].execute(sql, list(params))
+            cols = [d[0] for d in cur.description or []]
+            return [dict(zip(cols, row)) for row in cur.fetchall()]
 
     def import_sql(self, db_id, sql_text):
-        conn = self.dbs[db_id]["conn"]
-        conn.executescript(sql_text)
-        conn.commit()
+        with self._lock:
+            conn = self.dbs[db_id]["conn"]
+            conn.executescript(sql_text)
+            conn.commit()
         return {"status": "complete"}
 
     def read_meta(self, db_id):
@@ -131,6 +139,55 @@ class D1PlaneTests(unittest.TestCase):
         self.assertTrue(result["dropped"])
         self.assertIsNone(self.fake.find_database("fleet-queue-restore-drill"))
 
+    def test_protected_target_matrix(self):
+        # Oracle: protected data must survive every combination of drill flags.
+        live, backup = fq_common.LIVE_D1_NAME, fq_common.DEFAULT_D1_NAME
+        export_d1_to_d1.export_with_clients(self.fake, live, backup, True)
+        other = self.fake.create_database("other")
+        self.fake.import_sql(other["uuid"], "CREATE TABLE keep_me(id INTEGER)")
+        for target in (live, backup, "other"):
+            for create in (False, True):
+                for drop in (False, True):
+                    with self.subTest(target=target, create=create, drop=drop):
+                        with self.assertRaises(RuntimeError):
+                            restore_drill_d1.drill_with_clients(
+                                self.fake, backup, target, create, drop
+                            )
+                        self.assertIsNotNone(self.fake.find_database(target))
+        with self.assertRaises(RuntimeError):
+            export_d1_to_d1.export_with_clients(self.fake, backup, live, False)
+        self.assertEqual(self.fake.counts(other["uuid"], ["keep_me"]), {"keep_me": 0})
+
+    def test_empty_scratch_is_reusable_but_not_owned(self):
+        live, backup = fq_common.LIVE_D1_NAME, fq_common.DEFAULT_D1_NAME
+        export_d1_to_d1.export_with_clients(self.fake, live, backup, True)
+        self.fake.create_database("empty")
+        with self.assertRaisesRegex(RuntimeError, "pre-existing"):
+            restore_drill_d1.drill_with_clients(self.fake, backup, "empty", True, True)
+        result = restore_drill_d1.drill_with_clients(
+            self.fake, backup, "empty", False, False
+        )
+        self.assertEqual(result["rows"], 5)
+
+    def test_equal_counts_do_not_hide_a_racing_export(self):
+        # Oracle: a changed generation invalidates count-only verification.
+        live, backup = fq_common.LIVE_D1_NAME, fq_common.DEFAULT_D1_NAME
+        export_d1_to_d1.export_with_clients(self.fake, live, backup, True)
+        read = self.fake.read_meta
+        calls = []
+
+        def changed(db):
+            meta = read(db)
+            if calls:
+                meta["exported_at"] = "changed"
+            calls.append(db)
+            return meta
+
+        self.fake.read_meta = changed
+        with self.assertRaisesRegex(RuntimeError, "changed during restore"):
+            restore_drill_d1.drill_with_clients(self.fake, backup, "drill", True, False)
+        self.assertIsNone(self.fake.find_database("drill"))
+
     def test_restore_drill_refuses_backup_as_its_own_scratch(self):
         with self.assertRaises(RuntimeError):
             restore_drill_d1.drill_with_clients(
@@ -190,6 +247,173 @@ class D1PlaneTests(unittest.TestCase):
         self.assertEqual(result["counts"], {"tasks": 3, "task_events": 2})
         self.assertTrue(result["dropped"])
         self.assertIsNone(self.fake.find_database("fleet-queue-restore-drill"))
+
+    def test_build_dump_parallel_matches_sequential(self):
+        # Oracle: sequential build_dump on the same SQLite database.
+        # Parallel workers finishing out of order must emit byte-identical SQL.
+        import threading
+        import time
+
+        class ThreadSafeSource:
+            def __init__(self, conn, workers):
+                self._conn = conn
+                self._lock = threading.Lock()
+                self.page_rows = 2
+                self.min_page_rows = 1
+                self.parallel_workers = workers
+
+            def execute(self, sql, args=()):
+                if self.parallel_workers > 1 and '"tasks"' in sql and "quote(" in sql:
+                    time.sleep(0.02)
+                with self._lock:
+                    cur = self._conn.execute(sql, list(args))
+                    cols = [d[0] for d in cur.description or []]
+                    return cols, cur.fetchall()
+
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.executescript(
+            """
+            CREATE TABLE tasks (id INTEGER PRIMARY KEY, kind TEXT, payload TEXT);
+            CREATE TABLE task_events (id INTEGER PRIMARY KEY, task_id INTEGER, note TEXT);
+            CREATE TABLE extra_meta (id INTEGER PRIMARY KEY, k TEXT, v TEXT);
+            INSERT INTO tasks VALUES (1, 'a', '1'), (2, 'b', '2'), (3, 'c', '3');
+            INSERT INTO task_events VALUES (1, 1, 'e1'), (2, 2, 'e2'), (3, 3, 'e3');
+            INSERT INTO extra_meta VALUES (1, 'k1', 'v1');
+            """
+        )
+        seq_dump, seq_counts, seq_splits = fq_common.build_dump(
+            ThreadSafeSource(conn, workers=1), "2026-12-22T00:00:00Z"
+        )
+        par_dump, par_counts, par_splits = fq_common.build_dump(
+            ThreadSafeSource(conn, workers=4), "2026-12-22T00:00:00Z"
+        )
+        self.assertEqual(par_dump, seq_dump)
+        self.assertEqual(par_counts, seq_counts)
+        self.assertEqual(par_splits, seq_splits)
+
+    def test_read_table_quoted_halves_on_truncation_and_json_error(self):
+        # Oracle: full row set 1..400 in SQLite order.
+        # Simulated proxy truncates responses > 250 rows (IncompleteRead)
+        # and sends partial JSON for pages > 100 rows (JSONDecodeError).
+        import http.client
+        import json
+        import re
+
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+        conn.executemany(
+            "INSERT INTO items VALUES (?, ?)", [(i, f"v-{i}") for i in range(1, 401)]
+        )
+
+        class TruncatingSource:
+            page_rows = 1000
+            min_page_rows = 100
+
+            def __init__(self):
+                self.limits_seen = []
+
+            def execute(self, sql, args=()):
+                m = re.search(r"LIMIT (\d+)", sql)
+                if m:
+                    lim = int(m.group(1))
+                    if lim > 0:
+                        self.limits_seen.append(lim)
+                    if lim > 250:
+                        raise http.client.IncompleteRead(b"cut", lim)
+                    if lim > 100:
+                        raise json.JSONDecodeError("truncated", "{", 1)
+                cur = conn.execute(sql, list(args))
+                cols = [d[0] for d in cur.description or []]
+                return cols, cur.fetchall()
+
+        src = TruncatingSource()
+        rows = list(fq_common.read_table_quoted(src, "items", 2))
+        self.assertEqual([r[0] for r in rows], [str(i) for i in range(1, 401)])
+        # Halving steps: 1000 -> 500 -> 250 -> 125 -> 100, then stays at 100.
+        self.assertEqual(src.limits_seen[:5], [1000, 500, 250, 125, 100])
+        self.assertTrue(all(lim == 100 for lim in src.limits_seen[4:]))
+
+    def test_d1_source_client_env_overrides(self):
+        prev_rows = os.environ.get("FQ_D1_PAGE_ROWS")
+        prev_workers = os.environ.get("FQ_D1_PARALLEL_WORKERS")
+        try:
+            os.environ["FQ_D1_PAGE_ROWS"] = "400"
+            os.environ["FQ_D1_PARALLEL_WORKERS"] = "3"
+            src = fq_common.D1SourceClient(self.fake, "fake-1")
+            self.assertEqual(src.page_rows, 400)
+            self.assertEqual(src.parallel_workers, 3)
+            self.assertEqual(src.min_page_rows, 100)
+        finally:
+            if prev_rows is None:
+                os.environ.pop("FQ_D1_PAGE_ROWS", None)
+            else:
+                os.environ["FQ_D1_PAGE_ROWS"] = prev_rows
+            if prev_workers is None:
+                os.environ.pop("FQ_D1_PARALLEL_WORKERS", None)
+            else:
+                os.environ["FQ_D1_PARALLEL_WORKERS"] = prev_workers
+
+    def test_d1_source_client_defaults_to_single_worker(self):
+        prev_workers = os.environ.pop("FQ_D1_PARALLEL_WORKERS", None)
+        try:
+            src = fq_common.D1SourceClient(self.fake, "fake-1")
+            self.assertEqual(src.parallel_workers, 1)
+        finally:
+            if prev_workers is not None:
+                os.environ["FQ_D1_PARALLEL_WORKERS"] = prev_workers
+
+    def test_d1_client_retries_429_overload(self):
+        calls = 0
+        sleeps = []
+        real_http_json = fq_common.http_json
+        real_sleep = fq_common.time.sleep
+
+        def fake_http_json(method, url, token, payload=None):
+            nonlocal calls
+            calls += 1
+            if calls < 3:
+                raise RuntimeError(
+                    f'{method} {url} -> HTTP 429: {{"errors":[{{"code":7429,'
+                    f'"message":"D1 DB is overloaded"}}]}}'
+                )
+            return {"success": True, "result": [{"results": [{"n": 1}]}]}
+
+        fq_common.http_json = fake_http_json
+        fq_common.time.sleep = lambda s: sleeps.append(s)
+        try:
+            client = fq_common.D1Client("tok", "acct")
+            result = client.query("db-1", "SELECT 1 AS n")
+        finally:
+            fq_common.http_json = real_http_json
+            fq_common.time.sleep = real_sleep
+
+        self.assertEqual(result, [{"n": 1}])
+        self.assertEqual(calls, 3)
+        self.assertEqual(sleeps, [1, 2])
+
+    def test_d1_client_does_not_retry_400(self):
+        calls = 0
+        sleeps = []
+        real_http_json = fq_common.http_json
+        real_sleep = fq_common.time.sleep
+
+        def fake_http_json(method, url, token, payload=None):
+            nonlocal calls
+            calls += 1
+            raise RuntimeError(f"{method} {url} -> HTTP 400: bad sql")
+
+        fq_common.http_json = fake_http_json
+        fq_common.time.sleep = lambda s: sleeps.append(s)
+        try:
+            client = fq_common.D1Client("tok", "acct")
+            with self.assertRaises(RuntimeError):
+                client.query("db-1", "BAD SQL")
+        finally:
+            fq_common.http_json = real_http_json
+            fq_common.time.sleep = real_sleep
+
+        self.assertEqual(calls, 1)
+        self.assertEqual(sleeps, [])
 
 
 if __name__ == "__main__":

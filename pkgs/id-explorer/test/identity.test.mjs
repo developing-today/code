@@ -36,6 +36,9 @@ test("Ed25519 proof, session, logout and independent publishers",async t=>{
       const cookie = result.headers.get("set-cookie").split(";")[0];
       assert.equal((await who(cookie)).id,"u-"+id);
       assert.equal((await who(cookie)).admin,false);
+      assert.equal((await post({op:"key",automatic:true},cookie)).status,409);
+      assert.equal((await post({...command,automatic:true},cookie)).status,409);
+      assert.equal((await who(cookie)).id,"u-"+id);
       assert.equal((await post(command)).status,401);
       await post({op:"logout"},cookie);
       assert.equal((await who(cookie)).guest,true);
@@ -55,7 +58,7 @@ test("linked IDs require both proofs, maintain direct edges and revoke switched 
     const body=JSON.stringify(command);
     const r=await accounts.handle(new Request(origin+"/try/store/auth",{method:"POST",body,
       headers:{"content-type":"application/json","content-length":String(Buffer.byteLength(body)),cookie,origin}}));
-    return {status:r.status,cookie:r.headers.get("set-cookie")?.split(";")[0],...await r.json()};
+    return {status:r.status,headers:r.headers,cookie:r.headers.get("set-cookie")?.split(";")[0],...await r.json()};
   };
   const key=async()=>{
     const pair=await crypto.subtle.generateKey("Ed25519",false,["sign","verify"]);
@@ -92,11 +95,17 @@ test("linked IDs require both proofs, maintain direct edges and revoke switched 
   const bad=await start();
   assert.equal((await allow(bad,bc)).status,409);
   assert.equal((await allow(bad,"")).status,409);
-  assert.equal((await allow(bad,ac,bad.code==="000000"?"111111":"000000")).status,401);
-  assert.equal((await allow(bad)).status,401);
+  const wrongCode=await allow(bad,ac,bad.code==="000000"?"111111":"000000");
+  assert.equal(wrongCode.status,401);
+  assert.equal(wrongCode.code,"pairing_code_wrong");
+  const replayedCode=await allow(bad);
+  assert.equal(replayedCode.status,401);
+  assert.equal(replayedCode.code,"pairing_code_expired");
   const expired=await start();
   storage.sql.exec("UPDATE android_grants SET expires=0 WHERE ticket=?",expired.ticket);
-  assert.equal((await allow(expired)).status,401);
+  const expiredCode=await allow(expired);
+  assert.equal(expiredCode.status,401);
+  assert.equal(expiredCode.code,"pairing_code_expired");
   const signedOut=await start();
   const temp=(await prove(a)).cookie;
   assert.equal((await allow(signedOut,temp)).status,200);
@@ -115,6 +124,17 @@ test("linked IDs require both proofs, maintain direct edges and revoke switched 
   await post({op:"logout"},phone);
   assert.ok((await actor(phone)).guest);
   assert.equal((await actor(ac)).id,a.owner);
+
+  // Oracle: capacity responses name the retryable rate limit and publish
+  // the same bounded wait the client gate uses before another start.
+  for (let i=0;i<128;i++) storage.sql.exec("INSERT INTO android_grants VALUES(?,?,?,NULL,NULL)",
+    i.toString(16).padStart(64,"0"),"123456",Date.now()+180000);
+  const limited=await start();
+  assert.equal(limited.status,429);
+  assert.equal(limited.code,"pairing_rate_limited");
+  assert.equal(limited.retryAfterSeconds,180);
+  assert.equal(limited.headers.get("retry-after"),"180");
+  storage.sql.exec("DELETE FROM android_grants");
 
   // Switching from an existing login requires the opening session and
   // active ID throughout. Rejected attempts cannot consume its approval.
@@ -151,11 +171,25 @@ test("linked IDs require both proofs, maintain direct edges and revoke switched 
     response:{id:a.id,verifier:r.verifier,signature:await k.sign(challenge)},
   },cookie);
   const wrong=await beginLink();
-  assert.equal((await reviewLink(wrong,wrong.code==="111111"?"222222":"111111")).status,401);
-  assert.equal((await reviewLink(wrong)).status,401);
+  const wrongLinkCode=await reviewLink(wrong,wrong.code==="111111"?"222222":"111111");
+  assert.equal(wrongLinkCode.status,401);
+  assert.equal(wrongLinkCode.code,"pairing_code_wrong");
+  const replayedLinkCode=await reviewLink(wrong);
+  assert.equal(replayedLinkCode.status,401);
+  assert.equal(replayedLinkCode.code,"pairing_code_expired");
   const old=await beginLink();
   storage.sql.exec("UPDATE android_id_links SET expires=0 WHERE ticket=?",old.ticket);
-  assert.equal((await reviewLink(old)).status,401);
+  const expiredLinkCode=await reviewLink(old);
+  assert.equal(expiredLinkCode.status,401);
+  assert.equal(expiredLinkCode.code,"pairing_code_expired");
+  for (let i=0;i<128;i++) storage.sql.exec(
+    "INSERT INTO android_id_links(ticket,code,expires,app_hash,app_id,device) VALUES(?,?,?,?,?,?)",
+    i.toString(16).padStart(64,"0"),"123456",Date.now()+180000,"capacity-test",a.owner,b.owner);
+  const limitedLink=await beginLink();
+  assert.equal(limitedLink.status,429);
+  assert.equal(limitedLink.code,"pairing_rate_limited");
+  assert.equal(limitedLink.retryAfterSeconds,180);
+  storage.sql.exec("DELETE FROM android_id_links");
   const authorizeLink=async(r,cookie=bc)=>{
     assert.equal((await reviewLink(r,r.code,cookie)).device,a.owner);
     assert.equal((await reviewLink(r,r.code,cookie)).status,401);

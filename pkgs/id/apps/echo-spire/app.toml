@@ -1,0 +1,23 @@
+[app]
+id = "echo-spire"
+name = "Echo Spire"
+version = "0.1.0"
+description = "Climb twelve deterministic precision hazard rooms and replay every attempt simultaneously with the multi-ghost overlay."
+primary_genre = "precision-platformer"
+genres = ["precision-platformer", "arcade", "replay-overlay"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/echo-spire"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/echo-spire-web.wasm"
+purity = "pure"
+permissions = ["graph", "graph.read"]

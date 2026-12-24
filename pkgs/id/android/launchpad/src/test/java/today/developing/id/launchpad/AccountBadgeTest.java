@@ -22,8 +22,8 @@ public final class AccountBadgeTest {
     @Test public void onlyChangedSettledSessionsAreAnnounced() throws Exception {
         String firstId = "u-" + "a".repeat(64);
         String secondId = "u-" + "b".repeat(64);
-        AppSession first = AppSession.from(new JSONObject().put("id", firstId));
-        AppSession second = AppSession.from(new JSONObject().put("id", secondId));
+        AppSession first = AppSession.from(new JSONObject().put("id", firstId).put("name", "Pine"));
+        AppSession second = AppSession.from(new JSONObject().put("id", secondId).put("name", "Finch"));
 
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE,
                 AccountBadge.announcementMode(AppSession.CHECKING, first.description));
@@ -35,5 +35,39 @@ public final class AccountBadgeTest {
                 AccountBadge.announcementMode(AppSession.GUEST, second.description));
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE,
                 AccountBadge.announcementMode(AppSession.GUEST, AppSession.GUEST.description));
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE,
+                AccountBadge.announcementMode(null, first.description));
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,
+                AccountBadge.announcementMode(AppSession.GUEST, null));
+    }
+
+    @Test public void contentDescriptionFallsBackToUnverifiedWhenNull() {
+        assertEquals(AppSession.GUEST.description + " Open app account",
+                AccountBadge.contentDescription(AppSession.GUEST));
+        assertEquals(AppSession.UNVERIFIED.description + " Open app account",
+                AccountBadge.contentDescription(null));
+        assertEquals(false, AccountBadge.offerReturning(null, ""));
+    }
+
+    @Test public void cookieSessionMappingAndLifecycleNullGuardsAreSafe() {
+        assertEquals(AppSession.UNVERIFIED, AccountBadge.initialSessionForCookie(null));
+        assertEquals(AppSession.GUEST, AccountBadge.initialSessionForCookie(""));
+        assertEquals(AppSession.CHECKING, AccountBadge.initialSessionForCookie("token-123"));
+
+        assertEquals(false, AccountBadge.isSettled(null));
+        assertEquals(false, AccountBadge.isSettled(AppSession.CHECKING));
+        assertEquals(true, AccountBadge.isSettled(AppSession.GUEST));
+        assertEquals(true, AccountBadge.isSettled(AppSession.UNVERIFIED));
+
+        assertEquals(AppSession.GUEST.label, AccountBadge.label(AppSession.GUEST));
+        assertEquals(AppSession.UNVERIFIED.label, AccountBadge.label(null));
+
+        AccountBadge detached = new AccountBadge(null, null);
+        detached.resume();
+        detached.refresh();
+        detached.openAccount();
+        detached.pause();
+        detached.close();
+        assertEquals(AppSession.CHECKING.description, detached.description());
     }
 }

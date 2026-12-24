@@ -50,7 +50,8 @@ test('scale & fall oracle (S5.7, S8.9) • small/medium/large/unknown scale spri
   assert.deepEqual(SCALE_FACTORS,{small:0.82,medium:1.0,large:1.28})
   const {avatar}=art({player:{id:'p'},online:()=>true})
   for(const [scaleClass,expected] of [['small',0.82],['medium',1.0],['large',1.28],['unknown',1.0]]){
-    const {c,scales,ellipses,rotates,balanced}=recorder()
+    let arcs=0
+    const {c,paints,scales,ellipses,rotates,balanced}=recorder({arc(){arcs++}})
     avatar(c,{id:'peer',x:100,y:200,emote:'fall',scaleClass,face:1})
     balanced()
     assert.ok(Math.abs(scales[0][0]-expected)<1e-9)
@@ -58,6 +59,8 @@ test('scale & fall oracle (S5.7, S8.9) • small/medium/large/unknown scale spri
     assert.ok(Math.abs(ellipses[0][2]-22*expected)<1e-9)
     assert.ok(Math.abs(ellipses[0][3]-5*expected)<1e-9)
     assert.ok(rotates.some(a=>Math.abs(a-Math.PI*0.46)<1e-9))
+    assert.ok(paints.includes('#ffe883'),'fall pose must render dizzy star glints')
+    assert.ok(arcs>=1,'fall pose must render dizzy arc above fallen head')
   }
 })
 
@@ -366,7 +369,7 @@ test('HUD insets, chat timestamps, reduced-motion badge & Warehouse ball gate or
   assert.match(mainSrc,/sprites=art\(api,wake\)/)
 })
 
-test('faceImage onload wake oracle • falls back while decoding, wakes once on load (2nd arg & api.wake), ignores duplicate/stale/evicted/replaced & load/error races',t=>{
+test('faceImage onload wake oracle • falls back while decoding, wakes once on load (2nd arg & api.wake), ignores duplicate/stale/evicted/replaced & load/error races',async t=>{
   let clock=1000
   const images=[]
   t.mock.method(Date,'now',()=>clock)
@@ -430,6 +433,10 @@ test('faceImage onload wake oracle • falls back while decoding, wakes once on 
   // 3) Evicted (and same-key replaced) Image with settled===false firing onload later must NOT invoke onReady.
   avatar(make().c,{id:'u-evict',hue:10,palette:'soft',x:0,y:0})
   const evicted=images[3]
+  // Fill the cache two frames later: a portrait drawn in this frame or the one before is never evicted.
+  await null
+  avatar(make().c,{id:'between-frames',x:0,y:0})
+  await null
   for(let i=0;i<192;i++) avatar(make().c,{id:'filler-'+i,x:0,y:0})
   evicted.complete=true;evicted.naturalWidth=96
   evicted.onload()
@@ -554,4 +561,214 @@ test('live api.skin & overrides oracle • avatar() and cabinet() read mutated, 
   lateApi.skin={neon:['#66dd11','#66dd22'],overrides:{coat:'#ee0001',trim:'#ee0002',skinTint:'#ee0003',ink:'#ee0004'}}
   assert.ok(hasAll(paintColors(c=>late.avatar(c,{id:'late',x:0,y:0})),['#ee0001','#ee0002','#ee0003','#ee0004']))
   assert.ok(paintColors(c=>late.cabinet(c,{x:0,y:0,game:{id:'g2',title:'Late'},facing:'south'})).some(c=>c==='#66dd11'||c==='#66dd22'))
+})
+
+test('p3 portrait parity oracle (Refs #27683) • avatar() decodes and renders both p2: and p3: variants via portraits.mjs without falling back',async t=>{
+  const portraits=await import('../community/portraits.mjs')
+  const descriptors=['DOMParser','XMLSerializer','Image'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])
+  t.after(()=>{for(const [k,d] of descriptors){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}})
+
+  const parsedSources=[]
+  const serialized=[]
+  globalThis.DOMParser=class{
+    parseFromString(source,mime){
+      assert.equal(mime,'image/svg+xml')
+      parsedSources.push(source)
+      // Verify the real SVG places the face <g transform="..."> directly before <g class="id-portrait-effect">.
+      const match=/<g transform="([^"]+)">([\s\S]*?)<\/g><g class="id-portrait-effect">/.exec(source)
+      assert.ok(match,'real portraitSVG must place a transformed face <g> immediately before .id-portrait-effect')
+      const faceNode={
+        localName:'g',
+        hasAttribute:attr=>attr==='transform',
+        transform:match[1],
+      }
+      return {
+        documentElement:{
+          querySelector:sel=>sel==='.id-portrait-effect'?{previousElementSibling:faceNode}:null,
+          replaceChildren(node){this.child=node},
+          setAttribute(){},
+        },
+      }
+    }
+  }
+  globalThis.XMLSerializer=class{
+    serializeToString(svg){
+      const out=`<svg width="96" height="96"><g transform="${svg.child.transform}"></g></svg>`
+      serialized.push(out)
+      return out
+    }
+  }
+  globalThis.Image=class{complete=true;naturalWidth=96;src=''}
+
+  const decoded=[]
+  let fallbackCalls=0
+  const profiles={
+    decodePortrait(v){decoded.push(v);return portraits.decodePortrait(v)},
+    portraitFor(id){fallbackCalls++;return portraits.portraitFor(id)},
+    portraitSVG:(...args)=>portraits.portraitSVG(...args),
+  }
+
+  const p2Variant=portraits.encodePortrait(portraits.portraitFor('u-p2-test',1))
+  const p3Variant=portraits.encodePortrait(portraits.portraitV3('u-p3-test',2))
+  assert.match(p2Variant,/^p2:[0-9a-z]{8}$/)
+  assert.match(p3Variant,/^p3:[0-9a-z]{10}$/)
+
+  const drawn=[]
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true})
+  avatar(recorder({drawImage:(...args)=>drawn.push(args)}).c,{id:'u-p2-test',avatar:p2Variant,x:0,y:0})
+  avatar(recorder({drawImage:(...args)=>drawn.push(args)}).c,{id:'u-p3-test',avatar:p3Variant,x:0,y:0})
+
+  assert.deepEqual(decoded,[p2Variant,p3Variant],'both p2: and p3: variants must be passed to decodePortrait')
+  assert.equal(fallbackCalls,0,'valid p2: and p3: variants must not fall back to portraitFor')
+  assert.equal(parsedSources.length,2)
+  assert.equal(serialized.length,2)
+  assert.equal(drawn.length,2,'both p2: and p3: portraits must draw via drawImage')
+  assert.ok(parsedSources[1].includes('id-portrait-trim'),'p3 SVG must include edition-3 trim group')
+})
+
+test('Peer tell oracle • flushed cheeks, stronger sway and a stationary heavy marker in still mode',t=>{
+  let now=2000
+  t.mock.method(Date,'now',()=>now)
+  const draw=(drunk,still=false)=>{
+    const {avatar}=art({player:{id:'me'},online:()=>true,stage:()=>({still})})
+    const rec=recorder()
+    avatar(rec.c,{id:'peer',x:40,y:50,drunk,emote:'',color:'#114488'})
+    rec.balanced()
+    return rec
+  }
+  const sober=draw(0),warm=draw(.3),heavy=draw(.9)
+  assert.ok(!sober.paints.includes('#ff6e78'))
+  assert.ok(warm.paints.includes('#ff6e78'))
+  assert.ok(!warm.paints.includes('#ffe883'))
+  assert.ok(heavy.paints.includes('#ffe883'))
+  const sway=p=>Math.abs(p.rotates[0]-sober.rotates[0])
+  assert.ok(sway(warm)>0&&sway(heavy)>sway(warm))
+  // The base sprite has fixed arm rotations even in still mode.
+  const neutral=draw(0,true).rotates
+  for(const time of [2000,2750]){
+    now=time
+    const still=draw(.9,true)
+    assert.ok(still.paints.includes('#ffe883'))
+    assert.deepEqual(still.rotates,neutral)
+  }
+})
+
+import {movement} from './play.mjs'
+test('Walk oracle • each grounded step advances opposite boots and stops at a wall',()=>{
+  const player={id:'me',x:500,y:2000,face:1}
+  const feet=movement(player),{avatar}=art({player,online:()=>true})
+  const phase=[]
+  for(let i=0;i<120;i++){
+    feet.step(1/60,{x:1,y:0},[{kind:'wall',solid:true,x:670,y:2000,w:20,h:300}])
+    const boots=[]
+    const {c}=recorder({fillRect(x,y,w,h){if(w===10&&h===5)boots.push(y)}})
+    avatar(c,{...player,stride:feet.stride()})
+    if(player.moving)phase.push(boots[0]-boots[1])
+  }
+  assert.ok(Math.min(...phase)<=-6&&Math.max(...phase)>=6)
+  assert.equal(player.moving,false)
+  const previous=feet.stride()
+  feet.step(1/60,{x:1,y:0},[{kind:'wall',solid:true,x:670,y:2000,w:20,h:300}])
+  assert.equal(feet.stride(),previous)
+})
+
+function portraitGlobals(t,ImageClass){
+  const descriptors=['DOMParser','XMLSerializer','Image'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])
+  t.after(()=>{for(const [k,d] of descriptors){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}})
+  globalThis.DOMParser=class{
+    parseFromString(){
+      return {documentElement:{
+        querySelector:()=>({previousElementSibling:{localName:'g',hasAttribute:()=>true}}),
+        replaceChildren(){},setAttribute(){},
+      }}
+    }
+  }
+  globalThis.XMLSerializer=class{serializeToString(){return '<svg></svg>'}}
+  globalThis.Image=ImageClass
+  return {decodePortrait:()=>null,portraitFor:()=>({}),portraitSVG:()=>'<svg></svg>'}
+}
+
+test('#27938 crowd oracle • 197 visible actors decode once and settle instead of re-decoding every frame',async t=>{
+  const images=[]
+  const profiles=portraitGlobals(t,class{complete=false;naturalWidth=0;src='';onerror=null;onload=null;constructor(){images.push(this)}})
+  let wakes=0
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true},()=>{wakes++})
+  const crowd=Array.from({length:197},(_,i)=>({id:'u-'+i,hue:i%360,palette:'soft',x:i,y:0}))
+  const draw=()=>{for(const p of crowd) avatar(recorder().c,p)}
+  draw()
+  assert.equal(images.length,197,'each visible actor decodes once')
+  for(const img of images){img.complete=true;img.naturalWidth=96;img.onload()}
+  assert.equal(wakes,197)
+  for(let frame=0;frame<3;frame++){await null;draw()}
+  assert.equal(images.length,197,'later frames reuse every decoded face')
+  assert.equal(wakes,197,'no further wakes once the crowd is decoded')
+  // A newcomer while the crowd is still on screen evicts none of it.
+  await null
+  for(let i=0;i<10;i++) avatar(recorder().c,{id:'late-'+i,x:0,y:0})
+  await null
+  let before=images.length
+  draw()
+  assert.equal(images.length,before,'faces drawn in the previous frame are never evicted')
+  // After the crowd is gone for two frames, newcomers shrink the cache back to
+  // its cap. A returning crowd decodes again once, then settles.
+  for(let frame=0;frame<2;frame++){await null;avatar(recorder().c,{id:'late-0',x:0,y:0})}
+  await null
+  for(let i=0;i<30;i++) avatar(recorder().c,{id:'new-'+i,x:0,y:0})
+  await null
+  draw()
+  assert.ok(images.length>before,'a crowd that left is decoded again when it returns')
+  for(let frame=0;frame<3;frame++){
+    await null
+    before=images.length
+    draw()
+    assert.equal(images.length,before,'then the returning crowd settles')
+  }
+})
+
+test('#27938 key oracle • a separator inside an id or variant cannot alias another portrait',t=>{
+  const images=[]
+  const profiles=portraitGlobals(t,class{complete=true;naturalWidth=96;src='';constructor(){images.push(this)}})
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true})
+  avatar(recorder().c,{id:'u|p2:a',avatar:'p2:b',x:0,y:0})
+  avatar(recorder().c,{id:'u',avatar:'p2:a|p2:b',x:0,y:0})
+  assert.equal(images.length,2)
+})
+
+test('#27938 decode oracle • an empty load fails and retries; a backwards clock still retries; handlers precede src',t=>{
+  let clock=10000
+  t.mock.method(Date,'now',()=>clock)
+  const images=[]
+  let failSync=false
+  const profiles=portraitGlobals(t,class{
+    complete=false;naturalWidth=0;onerror=null;onload=null;_src=''
+    constructor(){images.push(this)}
+    get src(){return this._src}
+    set src(v){this._src=v;if(failSync&&this.onerror)this.onerror()}
+  })
+  let wakes=0
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true},()=>{wakes++})
+  // A load with no decoded pixels counts as a failure: no wake, a retry after the delay.
+  avatar(recorder().c,{id:'u-empty',x:0,y:0})
+  images[0].complete=true
+  images[0].onload()
+  assert.equal(wakes,0,'an empty decode must not wake the scheduler')
+  avatar(recorder().c,{id:'u-empty',x:0,y:0})
+  assert.equal(images.length,1,'no retry before the delay')
+  clock+=1000
+  avatar(recorder().c,{id:'u-empty',x:0,y:0})
+  assert.equal(images.length,2,'retry once the delay has passed')
+  // The clock moves back an hour after a failure: the retry still happens.
+  images[1].onerror()
+  clock-=3600000
+  avatar(recorder().c,{id:'u-empty',x:0,y:0})
+  assert.equal(images.length,3,'a backwards clock must not postpone the retry for an hour')
+  assert.ok(images[2].src.startsWith('data:image/svg+xml'),'src is set')
+  // A browser that fails synchronously when src is set still reaches onerror.
+  failSync=true
+  avatar(recorder().c,{id:'u-sync',x:0,y:0})
+  const sync=images[3]
+  clock+=1000
+  avatar(recorder().c,{id:'u-sync',x:0,y:0})
+  assert.notEqual(images[4],undefined,'the synchronous error was recorded and retried')
+  assert.notEqual(images[4],sync)
 })

@@ -1,0 +1,23 @@
+[app]
+id = "killer-sudoku"
+name = "Killer Sudoku"
+version = "0.1.0"
+description = "Killer Sudoku: 9x9 number placement where dashed cages must add up to their totals without repeating. Seeded easy, medium and hard deals carved from a full grid while a cage-aware solver confirms one solution, with a running cage total, pencil candidates and conflict highlighting."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/killer-sudoku"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/killer-sudoku-web.wasm"
+purity = "pure"
+permissions = []

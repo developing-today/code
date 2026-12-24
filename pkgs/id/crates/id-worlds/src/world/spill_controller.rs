@@ -97,6 +97,30 @@ impl SignedCursorAuthenticator {
     pub fn pin(&mut self, holder: impl Into<String>, key: VerifyingKey) {
         self.pinned.insert(holder.into(), key);
     }
+
+    /// Remove `holder`'s pinned verifying key from the roster, returning it
+    /// if present.
+    pub fn unpin(&mut self, holder: &str) -> Option<VerifyingKey> {
+        self.pinned.remove(holder)
+    }
+
+    /// Whether `holder` currently has a pinned verifying key.
+    #[must_use]
+    pub fn is_pinned(&self, holder: &str) -> bool {
+        self.pinned.contains_key(holder)
+    }
+
+    /// Number of holders currently pinned in this authenticator.
+    #[must_use]
+    pub fn pinned_count(&self) -> usize {
+        self.pinned.len()
+    }
+
+    /// Whether no holders are currently pinned.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pinned.is_empty()
+    }
 }
 
 impl CursorAuthenticator for SignedCursorAuthenticator {
@@ -224,11 +248,47 @@ pub enum SpillDispatchRefusal {
     Authority(String),
 }
 
+impl SpillDispatchRefusal {
+    /// Stable low-cardinality metric label for the refusal stage.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::UnauthenticatedCursor { .. } => "unauthenticated_cursor",
+            Self::Residency(_) => "residency",
+            Self::Authority(_) => "authority",
+        }
+    }
+
+    /// Whether the dispatch was refused at cursor authentication.
+    #[must_use]
+    pub const fn is_unauthenticated(&self) -> bool {
+        matches!(self, Self::UnauthenticatedCursor { .. })
+    }
+
+    /// Whether the dispatch was refused at the residency gate.
+    #[must_use]
+    pub const fn is_residency(&self) -> bool {
+        matches!(self, Self::Residency(_))
+    }
+
+    /// Whether the dispatch was refused at the serialized authority actor.
+    #[must_use]
+    pub const fn is_authority(&self) -> bool {
+        matches!(self, Self::Authority(_))
+    }
+}
+
 /// The spill host controller: owns the deployment's
 /// [`CursorAuthenticator`] and runs the fixed
 /// authenticate → residency → actor-gate → send flow.
 pub struct SpillController<'a> {
     authenticator: &'a dyn CursorAuthenticator,
+}
+
+impl std::fmt::Debug for SpillController<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpillController").finish_non_exhaustive()
+    }
 }
 
 impl<'a> SpillController<'a> {
@@ -467,5 +527,204 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn signed_cursor_authenticator_pin_management_and_refusal_classification() {
+        let key = SigningKey::from_bytes(&[19_u8; 32]);
+        let mut auth = SignedCursorAuthenticator::new();
+        assert!(auth.is_empty());
+        assert_eq!(auth.pinned_count(), 0);
+        assert!(!auth.is_pinned("native-3"));
+
+        auth.pin("native-3", key.verifying_key());
+        assert!(!auth.is_empty());
+        assert_eq!(auth.pinned_count(), 1);
+        assert!(auth.is_pinned("native-3"));
+
+        let proof = sign_cursor_proof(&key, "native-3", 5, 11);
+        assert!(AuthenticatedReplayCursor::authenticate(&auth, "native-3", 5, 11, &proof).is_ok());
+
+        assert!(auth.unpin("native-3").is_some());
+        assert!(auth.is_empty());
+        let refusal =
+            AuthenticatedReplayCursor::authenticate(&auth, "native-3", 5, 11, &proof).unwrap_err();
+        assert_eq!(refusal.kind(), "unauthenticated_cursor");
+        assert!(refusal.is_unauthenticated());
+        assert!(!refusal.is_residency());
+        assert!(!refusal.is_authority());
+
+        let residency = SpillDispatchRefusal::Residency(Vec::new());
+        assert_eq!(residency.kind(), "residency");
+        assert!(residency.is_residency());
+
+        let authority = SpillDispatchRefusal::Authority("stale epoch".to_owned());
+        assert_eq!(authority.kind(), "authority");
+        assert!(authority.is_authority());
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use ed25519_dalek::SigningKey;
+    use proptest::prelude::*;
+
+    use super::{
+        AuthenticatedReplayCursor, SignedCursorAuthenticator, SpillController,
+        SpillDispatchRefusal, sign_cursor_proof,
+    };
+
+    proptest! {
+        #[test]
+        fn signed_proof_authenticates_exact_triple_via_controller(
+            key_bytes in any::<[u8; 32]>(),
+            holder in "[a-z0-9._-]{1,24}",
+            epoch in any::<u64>(),
+            replayed_position in any::<u64>(),
+        ) {
+            let key = SigningKey::from_bytes(&key_bytes);
+            let auth = SignedCursorAuthenticator::new()
+                .with_pinned(holder.clone(), key.verifying_key());
+            let controller = SpillController::new(&auth);
+            let controller_debug = format!("{controller:?}");
+            prop_assert!(controller_debug.contains("SpillController"));
+
+            let proof = sign_cursor_proof(&key, &holder, epoch, replayed_position);
+            prop_assert_eq!(proof.len(), 64);
+
+            let cursor = controller
+                .authenticate(holder.clone(), epoch, replayed_position, &proof)
+                .unwrap();
+            prop_assert_eq!(cursor.holder(), holder.as_str());
+            prop_assert_eq!(cursor.epoch(), epoch);
+            prop_assert_eq!(cursor.replayed_position(), replayed_position);
+        }
+
+        #[test]
+        fn signed_proof_rejects_any_mutated_field_or_tampered_byte(
+            key_bytes in any::<[u8; 32]>(),
+            holder in "[a-z0-9._-]{1,20}",
+            epoch in any::<u64>(),
+            replayed_position in any::<u64>(),
+            flip_idx in 0usize..64,
+            flip_mask in 1u8..=u8::MAX,
+        ) {
+            let key = SigningKey::from_bytes(&key_bytes);
+            let auth = SignedCursorAuthenticator::new()
+                .with_pinned(holder.clone(), key.verifying_key());
+            let proof = sign_cursor_proof(&key, &holder, epoch, replayed_position);
+
+            let next_epoch = epoch.wrapping_add(1);
+            prop_assert_eq!(
+                AuthenticatedReplayCursor::authenticate(
+                    &auth,
+                    holder.clone(),
+                    next_epoch,
+                    replayed_position,
+                    &proof,
+                ),
+                Err(SpillDispatchRefusal::UnauthenticatedCursor {
+                    holder: holder.clone(),
+                    epoch: next_epoch,
+                    replayed_position,
+                })
+            );
+
+            let next_pos = replayed_position.wrapping_add(1);
+            prop_assert_eq!(
+                AuthenticatedReplayCursor::authenticate(
+                    &auth,
+                    holder.clone(),
+                    epoch,
+                    next_pos,
+                    &proof,
+                ),
+                Err(SpillDispatchRefusal::UnauthenticatedCursor {
+                    holder: holder.clone(),
+                    epoch,
+                    replayed_position: next_pos,
+                })
+            );
+
+            let other_holder = format!("{holder}-other");
+            prop_assert_eq!(
+                AuthenticatedReplayCursor::authenticate(
+                    &auth,
+                    other_holder.clone(),
+                    epoch,
+                    replayed_position,
+                    &proof,
+                ),
+                Err(SpillDispatchRefusal::UnauthenticatedCursor {
+                    holder: other_holder,
+                    epoch,
+                    replayed_position,
+                })
+            );
+
+            let mut tampered = proof;
+            tampered[flip_idx] ^= flip_mask;
+            prop_assert_eq!(
+                AuthenticatedReplayCursor::authenticate(
+                    &auth,
+                    holder.clone(),
+                    epoch,
+                    replayed_position,
+                    &tampered,
+                ),
+                Err(SpillDispatchRefusal::UnauthenticatedCursor {
+                    holder,
+                    epoch,
+                    replayed_position,
+                })
+            );
+        }
+
+        #[test]
+        fn signed_proof_rejects_other_signing_key_and_short_proofs(
+            key_a in any::<[u8; 32]>(),
+            key_b in any::<[u8; 32]>(),
+            holder in "[a-z0-9._-]{1,20}",
+            epoch in any::<u64>(),
+            replayed_position in any::<u64>(),
+            short_proof in prop::collection::vec(any::<u8>(), 0..=63),
+        ) {
+            prop_assume!(key_a != key_b);
+            let pinned_key = SigningKey::from_bytes(&key_a);
+            let stranger_key = SigningKey::from_bytes(&key_b);
+            let auth = SignedCursorAuthenticator::new()
+                .with_pinned(holder.clone(), pinned_key.verifying_key());
+
+            let forged = sign_cursor_proof(&stranger_key, &holder, epoch, replayed_position);
+            prop_assert_eq!(
+                AuthenticatedReplayCursor::authenticate(
+                    &auth,
+                    holder.clone(),
+                    epoch,
+                    replayed_position,
+                    &forged,
+                ),
+                Err(SpillDispatchRefusal::UnauthenticatedCursor {
+                    holder: holder.clone(),
+                    epoch,
+                    replayed_position,
+                })
+            );
+
+            prop_assert_eq!(
+                AuthenticatedReplayCursor::authenticate(
+                    &auth,
+                    holder.clone(),
+                    epoch,
+                    replayed_position,
+                    &short_proof,
+                ),
+                Err(SpillDispatchRefusal::UnauthenticatedCursor {
+                    holder,
+                    epoch,
+                    replayed_position,
+                })
+            );
+        }
     }
 }

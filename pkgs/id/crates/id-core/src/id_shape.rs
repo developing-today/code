@@ -126,26 +126,26 @@ impl IdShape {
     /// The binary shape tag.
     pub fn tag(self) -> u8 {
         match self {
-            IdShape::Content => SHAPE_TAG_CONTENT,
-            IdShape::Array => SHAPE_TAG_ARRAY,
-            IdShape::Derived => SHAPE_TAG_DERIVED,
+            Self::Content => SHAPE_TAG_CONTENT,
+            Self::Array => SHAPE_TAG_ARRAY,
+            Self::Derived => SHAPE_TAG_DERIVED,
         }
     }
 
     /// The text-form shape token.
     pub fn token(self) -> &'static str {
         match self {
-            IdShape::Content => "content",
-            IdShape::Array => "array",
-            IdShape::Derived => "derived",
+            Self::Content => "content",
+            Self::Array => "array",
+            Self::Derived => "derived",
         }
     }
 
     fn from_tag(tag: u8) -> Option<Self> {
         match tag {
-            SHAPE_TAG_CONTENT => Some(IdShape::Content),
-            SHAPE_TAG_ARRAY => Some(IdShape::Array),
-            SHAPE_TAG_DERIVED => Some(IdShape::Derived),
+            SHAPE_TAG_CONTENT => Some(Self::Content),
+            SHAPE_TAG_ARRAY => Some(Self::Array),
+            SHAPE_TAG_DERIVED => Some(Self::Derived),
             _ => None,
         }
     }
@@ -177,23 +177,20 @@ pub enum HashProfile {
 
 impl HashProfile {
     /// Every admitted profile, in tag order.
-    pub const ALL: [HashProfile; 2] = [
-        HashProfile::RawBlake3_256,
-        HashProfile::AtlasChunkSha256Utf8,
-    ];
+    pub const ALL: [Self; 2] = [Self::RawBlake3_256, Self::AtlasChunkSha256Utf8];
 
     /// The profile token used in text forms.
     pub fn token(self) -> &'static str {
         match self {
-            HashProfile::RawBlake3_256 => "raw-blake3-256",
-            HashProfile::AtlasChunkSha256Utf8 => "atlas-chunk-sha256-utf8",
+            Self::RawBlake3_256 => "raw-blake3-256",
+            Self::AtlasChunkSha256Utf8 => "atlas-chunk-sha256-utf8",
         }
     }
 
     /// Strict token parsing: exact match only, no prefix or
     /// case-folding heuristics.
     pub fn from_token(token: &str) -> Option<Self> {
-        HashProfile::ALL
+        Self::ALL
             .into_iter()
             .find(|profile| profile.token() == token)
     }
@@ -201,15 +198,15 @@ impl HashProfile {
     /// The binary profile tag.
     pub fn tag(self) -> u8 {
         match self {
-            HashProfile::RawBlake3_256 => PROFILE_TAG_RAW_BLAKE3_256,
-            HashProfile::AtlasChunkSha256Utf8 => PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8,
+            Self::RawBlake3_256 => PROFILE_TAG_RAW_BLAKE3_256,
+            Self::AtlasChunkSha256Utf8 => PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8,
         }
     }
 
     fn from_tag(tag: u8) -> Option<Self> {
         match tag {
-            PROFILE_TAG_RAW_BLAKE3_256 => Some(HashProfile::RawBlake3_256),
-            PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8 => Some(HashProfile::AtlasChunkSha256Utf8),
+            PROFILE_TAG_RAW_BLAKE3_256 => Some(Self::RawBlake3_256),
+            PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8 => Some(Self::AtlasChunkSha256Utf8),
             _ => None,
         }
     }
@@ -220,8 +217,8 @@ impl HashProfile {
     /// input is an invalid profile parameter, not a digest.
     pub fn digest(&self, bytes: &[u8]) -> Result<[u8; DIGEST_BYTES], IdShapeError> {
         match self {
-            HashProfile::RawBlake3_256 => Ok(*blake3::hash(bytes).as_bytes()),
-            HashProfile::AtlasChunkSha256Utf8 => {
+            Self::RawBlake3_256 => Ok(*blake3::hash(bytes).as_bytes()),
+            Self::AtlasChunkSha256Utf8 => {
                 if std::str::from_utf8(bytes).is_err() {
                     return Err(IdShapeError::InvalidProfileParameters {
                         profile: *self,
@@ -352,26 +349,26 @@ pub enum IdShapeError {
 impl fmt::Display for IdShapeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            IdShapeError::Malformed { detail } => {
+            Self::Malformed { detail } => {
                 write!(f, "malformed ID encoding: {detail}")
             }
-            IdShapeError::UnsupportedShape { tag } => {
+            Self::UnsupportedShape { tag } => {
                 write!(f, "unsupported ID shape tag 0x{tag:02x}")
             }
-            IdShapeError::UnsupportedVersion { shape, version } => {
+            Self::UnsupportedVersion { shape, version } => {
                 write!(f, "unsupported {shape} ID version {version}")
             }
-            IdShapeError::UnsupportedProfile { profile } => {
+            Self::UnsupportedProfile { profile } => {
                 write!(f, "unsupported content profile {profile}")
             }
-            IdShapeError::UnsupportedDerivedKind { tag } => {
+            Self::UnsupportedDerivedKind { tag } => {
                 write!(f, "unsupported derived ID kind tag 0x{tag:02x}")
             }
-            IdShapeError::DigestMismatch => f.write_str("content digest does not match the ID"),
-            IdShapeError::InvalidProfileParameters { profile, detail } => {
+            Self::DigestMismatch => f.write_str("content digest does not match the ID"),
+            Self::InvalidProfileParameters { profile, detail } => {
                 write!(f, "invalid parameters for profile {profile}: {detail}")
             }
-            IdShapeError::ResourceLimit { limit, actual } => {
+            Self::ResourceLimit { limit, actual } => {
                 write!(f, "resource limit exceeded: {limit} (actual {actual})")
             }
         }
@@ -492,20 +489,20 @@ impl DerivedKind {
     /// The kind token used in text forms.
     pub fn token(self) -> &'static str {
         match self {
-            DerivedKind::Name => "name",
-            DerivedKind::Numeric => "numeric",
-            DerivedKind::Stream => "stream",
-            DerivedKind::SignedWorld => "signed-world",
+            Self::Name => "name",
+            Self::Numeric => "numeric",
+            Self::Stream => "stream",
+            Self::SignedWorld => "signed-world",
         }
     }
 
     /// Strict token parsing: exact match only.
     pub fn from_token(token: &str) -> Option<Self> {
         match token {
-            "name" => Some(DerivedKind::Name),
-            "numeric" => Some(DerivedKind::Numeric),
-            "stream" => Some(DerivedKind::Stream),
-            "signed-world" => Some(DerivedKind::SignedWorld),
+            "name" => Some(Self::Name),
+            "numeric" => Some(Self::Numeric),
+            "stream" => Some(Self::Stream),
+            "signed-world" => Some(Self::SignedWorld),
             _ => None,
         }
     }
@@ -513,19 +510,19 @@ impl DerivedKind {
     /// The binary kind tag.
     pub fn tag(self) -> u8 {
         match self {
-            DerivedKind::Name => DERIVED_TAG_NAME,
-            DerivedKind::Numeric => DERIVED_TAG_NUMERIC,
-            DerivedKind::Stream => DERIVED_TAG_STREAM,
-            DerivedKind::SignedWorld => DERIVED_TAG_SIGNED_WORLD,
+            Self::Name => DERIVED_TAG_NAME,
+            Self::Numeric => DERIVED_TAG_NUMERIC,
+            Self::Stream => DERIVED_TAG_STREAM,
+            Self::SignedWorld => DERIVED_TAG_SIGNED_WORLD,
         }
     }
 
     fn from_tag(tag: u8) -> Option<Self> {
         match tag {
-            DERIVED_TAG_NAME => Some(DerivedKind::Name),
-            DERIVED_TAG_NUMERIC => Some(DerivedKind::Numeric),
-            DERIVED_TAG_STREAM => Some(DerivedKind::Stream),
-            DERIVED_TAG_SIGNED_WORLD => Some(DerivedKind::SignedWorld),
+            DERIVED_TAG_NAME => Some(Self::Name),
+            DERIVED_TAG_NUMERIC => Some(Self::Numeric),
+            DERIVED_TAG_STREAM => Some(Self::Stream),
+            DERIVED_TAG_SIGNED_WORLD => Some(Self::SignedWorld),
             _ => None,
         }
     }
@@ -590,9 +587,9 @@ impl Id {
     /// The shape discriminator of this ID.
     pub fn shape(&self) -> IdShape {
         match self {
-            Id::Content(_) => IdShape::Content,
-            Id::Array(_) => IdShape::Array,
-            Id::Derived(_) => IdShape::Derived,
+            Self::Content(_) => IdShape::Content,
+            Self::Array(_) => IdShape::Array,
+            Self::Derived(_) => IdShape::Derived,
         }
     }
 
@@ -605,11 +602,11 @@ impl Id {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = vec![self.shape().tag(), ID_SHAPE_VERSION];
         match self {
-            Id::Content(content) => {
+            Self::Content(content) => {
                 out.push(content.profile.tag());
                 out.extend_from_slice(&content.digest);
             }
-            Id::Array(array) => {
+            Self::Array(array) => {
                 out.extend_from_slice(&(array.slots.len() as u32).to_le_bytes());
                 for slot in &array.slots {
                     match slot {
@@ -622,7 +619,7 @@ impl Id {
                     }
                 }
             }
-            Id::Derived(derived) => {
+            Self::Derived(derived) => {
                 out.push(derived.kind.tag());
                 out.extend_from_slice(&(derived.payload.len() as u32).to_le_bytes());
                 out.extend_from_slice(&derived.payload);
@@ -669,7 +666,7 @@ impl Id {
                 let digest_bytes = reader.take(DIGEST_BYTES, "content digest")?;
                 let mut digest = [0u8; DIGEST_BYTES];
                 digest.copy_from_slice(digest_bytes);
-                Id::Content(ContentId::new(profile, digest))
+                Self::Content(ContentId::new(profile, digest))
             }
             IdShape::Array => {
                 let count = reader.u32("array slot count")? as usize;
@@ -700,7 +697,7 @@ impl Id {
                         }
                     }
                 }
-                Id::Array(ArrayId { slots })
+                Self::Array(ArrayId { slots })
             }
             IdShape::Derived => {
                 let kind_tag = reader.u8("derived kind tag")?;
@@ -714,7 +711,7 @@ impl Id {
                     });
                 }
                 let payload = reader.take(len, "derived payload")?.to_vec();
-                Id::Derived(DerivedId::new(kind, payload)?)
+                Self::Derived(DerivedId::new(kind, payload)?)
             }
         };
         if reader.pos != bytes.len() {
@@ -763,12 +760,12 @@ impl Id {
     /// Encode to the canonical text form (see module docs).
     pub fn to_text(&self) -> String {
         match self {
-            Id::Content(content) => format!(
+            Self::Content(content) => format!(
                 "content/{}.{}",
                 content.profile.token(),
                 hex_encode(&content.digest)
             ),
-            Id::Array(array) => {
+            Self::Array(array) => {
                 let mut out = String::from("array");
                 for slot in &array.slots {
                     match slot {
@@ -781,7 +778,7 @@ impl Id {
                 }
                 out
             }
-            Id::Derived(derived) => format!(
+            Self::Derived(derived) => format!(
                 "derived/{}/v{}.{}",
                 derived.kind.token(),
                 ID_SHAPE_VERSION,
@@ -824,7 +821,7 @@ impl Id {
             let digest: [u8; DIGEST_BYTES] = digest_vec
                 .try_into()
                 .map_err(|_| malformed("content digest is not 32 bytes"))?;
-            return Ok(Id::Content(ContentId::new(profile, digest)));
+            return Ok(Self::Content(ContentId::new(profile, digest)));
         }
         if text == "array" || text.starts_with("array/") {
             let rest = &text["array".len()..];
@@ -840,7 +837,7 @@ impl Id {
                     }
                 }
             }
-            return Ok(Id::Array(ArrayId::new(slots)?));
+            return Ok(Self::Array(ArrayId::new(slots)?));
         }
         if let Some(rest) = text.strip_prefix("derived/") {
             let (token, rest) = rest
@@ -865,7 +862,7 @@ impl Id {
                 }
             })?;
             let payload = hex_decode(hex, "derived payload")?;
-            return Ok(Id::Derived(DerivedId::new(kind, payload)?));
+            return Ok(Self::Derived(DerivedId::new(kind, payload)?));
         }
         Err(malformed(
             "text ID does not start with a known shape token (content/, array, derived/)",

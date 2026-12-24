@@ -60,7 +60,7 @@ func (c *Client) startListen() {
 // server says it can announce, and updates for the resources subscribed.
 // Nothing the server did not declare is asked for.
 func (l *listener) filter() ListenFilter {
-	caps := l.c.Capabilities
+	caps := l.c.Metadata().Capabilities
 	flag := func(cap, key string) bool { return declares(caps, cap, key) }
 	f := ListenFilter{
 		ToolsListChanged:     flag("tools", "listChanged"),
@@ -141,7 +141,7 @@ func (l *listener) open(f ListenFilter) (int64, <-chan *rpcResponse, func()) {
 	c := l.c
 	ctx, cancel := context.WithCancel(context.Background())
 	params, _ := json.Marshal(map[string]any{"notifications": f})
-	params, _ = c.withMeta(ctx, params, c.metaVersion)
+	params, _ = c.withMeta(ctx, params, c.Metadata().MetaVersion)
 	id, err := c.allocateRequestID()
 	if err != nil {
 		cancel()

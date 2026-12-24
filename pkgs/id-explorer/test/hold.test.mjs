@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {getHoldMode,installArcade,installHold,isHoldCapable,setHoldMode,steerVector} from "../player/hold.mjs";
+import {getHoldMode,installArcade,installHold,installThrust,isHoldCapable,setHoldMode,steerVector} from "../player/hold.mjs";
 import {commandPad,commands,formatControlHint} from "../player/commands.mjs";
 
 // A manual clock allows exact checks of start, repeat and cancellation
@@ -162,6 +162,35 @@ test("independent paddle controls, repeated flight actions and no repeat for boa
     assert.ok(!clock);
     assert.equal(b.dataset.held,undefined);
   }
+});
+
+test("Cave Copter thrust follows pointer ownership and always releases", () => {
+  const win = new EventTarget();
+  const doc = Object.assign(new EventTarget(),{defaultView:win,hidden:false});
+  const button=Object.assign(new EventTarget(),{ownerDocument:doc,dataset:{},setPointerCapture(){}});
+  const sent=[];
+  const thrust=installThrust(button,key=>sent.push(key),()=>true);
+  function pointer(type,pointerId=1) {
+    button.dispatchEvent(Object.assign(new Event(type,{cancelable:true}),{button:0,pointerId}));
+  }
+  for (const release of ["pointerup","pointercancel","lostpointercapture"]) {
+    pointer("pointerdown");
+    pointer("pointerdown",2);
+    pointer(release,2);
+    assert.equal(sent.at(-1),"thrust-on");
+    pointer(release);
+    pointer("lostpointercapture");
+    assert.equal(sent.at(-1),"thrust-off");
+  }
+  pointer("pointerdown");
+  doc.hidden=true;
+  doc.dispatchEvent(new Event("visibilitychange"));
+  assert.equal(sent.at(-1),"thrust-off");
+  doc.hidden=false;
+  pointer("pointerdown");
+  thrust.destroy();
+  pointer("pointerdown");
+  assert.deepEqual(sent,Array.from({length:5},()=>["thrust-on","thrust-off"]).flat());
 });
 
 test("oracle: hold-mode preference toggles between hold-to-move and click-per-tick safely",()=>{

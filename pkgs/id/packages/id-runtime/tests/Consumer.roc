@@ -56,6 +56,16 @@ expect match Debounce.remaining(Debounce.arm(10, 40), 35) {
     In(15) => Bool.True
     _ => Bool.False
 }
+expect Debounce.deadline(Debounce.arm(10, 40)) == Ok(50)
+expect Debounce.deadline(Debounce.idle) == Err(Idle)
+expect {
+    flushed = Debounce.flush(Debounce.arm(10, 40))
+    flushed.fire and !Debounce.is_armed(flushed.state)
+}
+expect {
+    kept = Debounce.arm_unless_armed(Debounce.arm(10, 40), 25, 40)
+    Debounce.deadline(kept) == Ok(50)
+}
 
 # Oracle: stable partition by deadline after replacement and cancellation.
 jobs : List(Agenda.Job)
@@ -101,3 +111,21 @@ bounded = |state, depth| {
     }
 }
 expect List.all([0, 1, 2, 3], |capacity| bounded(History.start("", capacity), 4))
+
+# Oracle: Backoff remaining budget and saturating total_wait sum.
+expect Backoff.remaining(policy, 0) == 4
+expect Backoff.remaining(policy, 3) == 1
+expect Backoff.remaining(policy, 4) == 0
+expect Backoff.remaining(policy, 99) == 0
+expect Backoff.total_wait(policy) == 53
+expect Backoff.total_wait({ initial: 5, ceiling: 19, retries: 0 }) == 0
+expect Backoff.total_wait({ initial: 18446744073709551615, ceiling: 18446744073709551615, retries: 4 }) == 18446744073709551615
+
+# Oracle: History can_undo, can_redo, and clear preserve current snapshot and capacity.
+expect !History.can_undo(History.start("a", 2))
+expect !History.can_redo(History.start("a", 2))
+expect History.can_undo(rewound) and History.can_redo(rewound)
+cleared : History.State
+cleared = History.clear(rewound)
+expect cleared.current == rewound.current and cleared.capacity == rewound.capacity
+expect !History.can_undo(cleared) and !History.can_redo(cleared)

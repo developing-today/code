@@ -264,7 +264,7 @@ class CheckModeAndRealRegistryTests(unittest.TestCase):
     def test_real_registry_bijection_and_determinism(self) -> None:
         raw_reg = json.loads(REAL_REGISTRY.read_text(encoding="utf-8"))
         expected_ids = sorted(u["id"] for u in raw_reg["units"])
-        self.assertEqual(len(expected_ids), 60)
+        self.assertEqual(len(expected_ids), 62)
 
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "checklist.md"
@@ -283,7 +283,7 @@ class CheckModeAndRealRegistryTests(unittest.TestCase):
 
             rc = _run_cli("--check", str(out), "--registry", str(REAL_REGISTRY))
             self.assertEqual(rc.returncode, 0, rc.stderr)
-            self.assertIn("60 unit ID(s)", rc.stdout)
+            self.assertIn("62 unit ID(s)", rc.stdout)
 
     def test_check_catches_missing_extra_duplicate_and_tampered(self) -> None:
         reg = _sample_registry()

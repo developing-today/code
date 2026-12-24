@@ -101,7 +101,10 @@ export function renderBoardBody(
   for (const item of board) {
     const key = item.status === "done" ? "done" : item.status;
     const k = key === "to-do" ? "to-do" : key;
-    cols.set(k, [...(cols.get(k) ?? []), item]);
+    // Append in place so each card does not copy every earlier card in its column.
+    const column = cols.get(k);
+    if (column) column.push(item);
+    else cols.set(k, [item]);
   }
   for (const lane of wipByLane.keys()) {
     if (!cols.has(lane)) cols.set(lane, []);

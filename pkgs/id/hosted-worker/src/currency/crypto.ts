@@ -13,6 +13,33 @@
 
 const subtle = globalThis.crypto.subtle;
 const encoder = new TextEncoder();
+const HEX_BYTES: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+const MAX_VERIFY_KEY_CACHE = 256;
+const verifyKeyCache = new Map<string, CryptoKey>();
+
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 97 && code <= 102) return code - 87;
+  if (code >= 65 && code <= 70) return code - 55;
+  return -1;
+}
+
+async function getVerifyKey(normalizedPublicKeyHex: string): Promise<CryptoKey> {
+  const cached = verifyKeyCache.get(normalizedPublicKeyHex);
+  if (cached !== undefined) {
+    verifyKeyCache.delete(normalizedPublicKeyHex);
+    verifyKeyCache.set(normalizedPublicKeyHex, cached);
+    return cached;
+  }
+  const raw = hexToBytes(normalizedPublicKeyHex);
+  const key = await subtle.importKey("raw", raw as BufferSource, "Ed25519", false, ["verify"]);
+  if (verifyKeyCache.size >= MAX_VERIFY_KEY_CACHE) {
+    const oldest = verifyKeyCache.keys().next().value;
+    if (oldest !== undefined) verifyKeyCache.delete(oldest);
+  }
+  verifyKeyCache.set(normalizedPublicKeyHex, key);
+  return key;
+}
 
 // Deterministic JSON: object keys sorted recursively, so a hash or
 // signature over a record does not depend on construction order.
@@ -26,12 +53,24 @@ export function canonical(value: unknown): string {
 }
 
 export function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += HEX_BYTES[bytes[i]];
+  return out;
 }
 
 export function hexToBytes(hex: string): Uint8Array {
+  if (typeof hex !== "string" || hex.length % 2 !== 0) {
+    throw new RangeError("hex string must have an even length");
+  }
   const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+  for (let i = 0; i < out.length; i++) {
+    const hi = hexNibble(hex.charCodeAt(2 * i));
+    const lo = hexNibble(hex.charCodeAt(2 * i + 1));
+    if (hi < 0 || lo < 0) {
+      throw new RangeError("hex string contains non-hexadecimal characters");
+    }
+    out[i] = (hi << 4) | lo;
+  }
   return out;
 }
 
@@ -70,10 +109,18 @@ export class Ed25519Key {
   }
 
   static async verifyHex(publicKeyHex: string, message: string, signatureHex: string): Promise<boolean> {
+    if (
+      typeof publicKeyHex !== "string" ||
+      typeof signatureHex !== "string" ||
+      publicKeyHex.length !== 64 ||
+      signatureHex.length !== 128
+    ) {
+      return false;
+    }
     try {
-      const raw = hexToBytes(publicKeyHex);
-      const key = await subtle.importKey("raw", raw as BufferSource, "Ed25519", false, ["verify"]);
-      return await subtle.verify("Ed25519", key, hexToBytes(signatureHex) as BufferSource, encoder.encode(message));
+      const key = await getVerifyKey(publicKeyHex.toLowerCase());
+      const sig = hexToBytes(signatureHex);
+      return await subtle.verify("Ed25519", key, sig as BufferSource, encoder.encode(message));
     } catch {
       return false;
     }

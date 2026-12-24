@@ -1,4 +1,4 @@
-import { snapshot } from "../history-snapshot.mjs";
+import { anchorSql, parseArgs, snapshot } from "../history-snapshot.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -202,6 +202,7 @@ test("offline snapshots reproduce public windows with neither blobs nor unrelate
   const binding=db=>({
     prepare:sql=>({sql,first:()=>db.prepare(sql).get(),bind:(...params)=>({
       all:()=>({results:db.prepare(sql).all(...params)}),
+      first:()=>db.prepare(sql).get(...params) ?? null,
     })}),
     batch:stmts=>db.exec(stmts.map(s=>s.sql).join(";")),
   });
@@ -233,6 +234,67 @@ test("offline snapshots reproduce public windows with neither blobs nor unrelate
     assert.deepEqual(page,await read(query,env),query);
     if(query==="feed=connections")assert.equal(page.items[0].label,"Maps");
   }
+  // An anchor that differs from the primary's own boundary rows blocks the prune.
+  const before={};
+  for (const query of ["feed=recent","feed=forum&before=100","feed=mine&target=id:weekly&after=3","feed=connections"])
+    before[query]=await read(query,env);
+  const stale=new DatabaseSync(":memory:");
+  t.after(()=>stale.close());
+  stale.exec("CREATE TABLE events(seq INTEGER PRIMARY KEY, room TEXT, id TEXT, actor TEXT, created INTEGER, reply TEXT)");
+  for (let seq=1;seq<=113;seq++) stale.prepare("INSERT INTO events VALUES(?,?,?,?,?,NULL)").run(seq,"forum","other-"+seq,"alice",seq);
+  for (const sql of anchorSql(stale,1,113)) primary.exec(sql);
+  for (const sql of anchorSql(primary,1,113,{prune:true})) primary.exec(sql);
+  assert.equal(primary.prepare("SELECT count(*) AS n FROM events").get().n,114);
+  primary.exec("DELETE FROM archived_windows");
+  // The matching anchor prunes exactly the sealed range, and the mirror still
+  // verifies and serves the same pages from fresh bindings.
+  const statements=anchorSql(primary,1,113,{prune:true});
+  assert.ok(statements.every(sql=>!sql.includes("\n")));
+  for (const sql of statements) primary.exec(sql);
+  assert.deepEqual(primary.prepare("SELECT seq FROM events ORDER BY seq").all().map(r=>r.seq),[114]);
+  assert.equal(primary.prepare("SELECT count(*) AS n FROM post_context").get().n,0);
+  const pruned={GRAPH:binding(primary),GRAPH_LOG_01:binding(archive),GRAPH_HISTORY:catalog};
+  for (const [query,page] of Object.entries(before)) {
+    const now=await read(query,pruned);
+    assert.deepEqual(now.items.filter(item=>item.seq<=113),page.items.filter(item=>item.seq<=113),query);
+  }
+  // A mirror whose boundary disagrees with the anchor fails closed.
+  archive.exec("UPDATE events SET actor='mallory' WHERE seq=113");
+  const forged=await graphResponse(new Request("https://local.invalid/try/graph/api?feed=recent"),
+    {GRAPH:binding(primary),GRAPH_LOG_01:binding(archive),GRAPH_HISTORY:catalog},{id:"alice"});
+  assert.equal(forged.status,503);
+  assert.throws(()=>anchorSql(primary,1,113),/Incomplete/);
+  primary.exec("INSERT INTO events VALUES(1,'forum','post-1','bob',1,NULL)");
+  assert.throws(()=>anchorSql(primary,1,113),/Incomplete/);
+  primary.exec("DELETE FROM events WHERE seq=1");
+});
+
+test("history snapshot arguments are strict",()=>{
+  assert.deepEqual(parseArgs(["g.sqlite","1","113","out.sql"]),
+    {file:"g.sqlite",first:1,last:113,output:"out.sql",anchor:null,prune:false});
+  assert.deepEqual(parseArgs(["g.sqlite","1","113","out.sql","--emit-anchor-sql","a.sql","--prune-sealed"]),
+    {file:"g.sqlite",first:1,last:113,output:"out.sql",anchor:"a.sql",prune:true});
+  for (const argv of [["g.sqlite","1","113"],["g.sqlite","1","113","out.sql","--prune-sealed"],
+    ["g.sqlite","1","113","out.sql","--emit-anchor-sql"],["g.sqlite","1","113","out.sql","--emit-anchor-sql","--prune-sealed"],
+    ["g.sqlite","1","113","out.sql","--prune"],["g.sqlite","01","113","out.sql"],["g.sqlite","1","1e3","out.sql"],
+    ["g.sqlite","1","113","out.sql","--prune-sealed","--prune-sealed","--emit-anchor-sql","a.sql"],
+    ["--help","1","113","out.sql"],["g.sqlite","1","113","out.sql","extra"]])
+    assert.throws(()=>parseArgs(argv),/Usage|needs/,argv.join(" "));
+});
+
+test("offline snapshots reject gaps",async t=>{
+  const primary=new DatabaseSync(":memory:");
+  t.after(()=>primary.close());
+  const binding=db=>({
+    prepare:sql=>({sql,first:()=>db.prepare(sql).get(),bind:(...params)=>({
+      all:()=>({results:db.prepare(sql).all(...params)}),
+      first:()=>db.prepare(sql).get(...params) ?? null,
+    })}),
+    batch:stmts=>db.exec(stmts.map(s=>s.sql).join(";")),
+  });
+  await readFeed(binding(primary),new URLSearchParams("feed=recent"));
+  const add=primary.prepare("INSERT INTO events VALUES(?,?,?,?,?,?)");
+  for(let i=1;i<=113;i++) add.run(i,"forum","post-"+i,"alice",i,null);
   primary.exec("DELETE FROM events WHERE seq=4");
   await assert.rejects(snapshot(primary,1,113,()=>{}),/Gap/);
   await assert.rejects(snapshot(primary,1,999,()=>{}),/Gap/);

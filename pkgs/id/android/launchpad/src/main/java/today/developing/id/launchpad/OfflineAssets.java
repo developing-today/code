@@ -31,11 +31,20 @@ final class OfflineAssets {
         COMMUNITY = Collections.unmodifiableMap(community);
     }
     private static final String ID = "[a-z0-9][a-z0-9-]{0,79}";
+    private static final Pattern VALID_ID = Pattern.compile(ID);
     private static final Pattern PAGE = Pattern.compile("\\?app=(" + ID + ")(?:&offline=1)?(?:&seed=[0-9]{1,16})?");
     private static final Pattern MODULE = Pattern.compile("apps/(" + ID + ")-web\\.wasm");
     private static final Pattern SCRIPT = Pattern.compile("(?:club/)?[a-z0-9-]+\\.mjs");
 
     private OfflineAssets() {}
+
+    static boolean isValidId(String id) {
+        return id != null && VALID_ID.matcher(id).matches();
+    }
+
+    static boolean isLocalOrigin(String url) {
+        return url != null && url.startsWith(ORIGIN);
+    }
 
     static String page(String id) {
         // Preserve the web player's explicit offline choice on app switches.
@@ -59,6 +68,9 @@ final class OfflineAssets {
         if (!url.startsWith(ROOT)) return null;
         if (page) return pageId(url, catalog) == null ? null : PATH + "index.html";
         String file = url.substring(ROOT.length());
+        // pair.mjs pins its peer protocol for browser caches. The matching
+        // script ships under its bare asset name in this APK.
+        if ("club/peers.mjs?v=public1".equals(file)) return PATH + "club/peers.mjs";
         Matcher module = MODULE.matcher(file);
         if (catalog != null && module.matches() && catalog.contains(module.group(1))) return PATH + file;
         if (STATIC_FILES.contains(file) || SCRIPT.matcher(file).matches()) return PATH + file;
@@ -67,10 +79,11 @@ final class OfflineAssets {
 
     static String mime(String path) {
         if (path == null) return "application/octet-stream";
+        if (path.endsWith(".html") || path.endsWith(".htm")) return "text/html";
         if (path.endsWith(".wasm")) return "application/wasm";
         if (path.endsWith(".mjs")) return "text/javascript";
         if (path.endsWith(".css")) return "text/css";
         if (path.endsWith(".json")) return "application/json";
-        return "text/html";
+        return "application/octet-stream";
     }
 }

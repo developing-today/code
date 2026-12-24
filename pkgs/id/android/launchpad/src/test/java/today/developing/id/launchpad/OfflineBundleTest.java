@@ -26,6 +26,16 @@ public final class OfflineBundleTest {
         Path assets = Path.of(System.getProperty("launchpad.assets"));
         assertTrue(Files.isRegularFile(assets.resolve("packaged.json")));
         assertTrue(Files.isRegularFile(assets.resolve("try/community/target.mjs")));
+        // Both variants fetch verified modules into app-private storage.
+        assertTrue(BuildConfig.PRIVATE_MODULES);
+        if (!BuildConfig.DEBUG) assertEquals("today.developing.id.launchpad", BuildConfig.APPLICATION_ID);
+        Path bundledModules = assets.resolve("try/player/apps");
+        if (Files.isDirectory(bundledModules)) {
+            try (var files = Files.list(bundledModules)) {
+                assertFalse("Offline modules must be staged by variant, outside common assets",
+                        files.anyMatch(Files::isRegularFile));
+            }
+        }
         for (String file : new String[]{"appearance.css", "appearance.mjs", "portraits.mjs", "audio.mjs"}) {
             String name = "try/community/" + file;
             String url = "https://appassets.androidplatform.net/" + name;

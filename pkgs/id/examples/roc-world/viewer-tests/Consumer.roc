@@ -2,6 +2,11 @@ import world.Viewer
 
 Consumer := {}.{}
 
+# ABI reference: verifies `../Viewer.roc` against `../ABI.md` (`Viewer
+# projection contract (pre-v2)`): distinct `Seat`, `Role` (case-sensitive),
+# `Spectator`, and `PublicArchive` variants; projection-only (not host
+# auth); ABI v1 has no viewer-scoped projection exports.
+
 # Model-based property: exhaustive pair matrix over boundary representatives.
 # The independent oracle uses fixture IDs, not Viewer equality or inspection.
 # Duplicate identities ensure equality is about values, not list positions.
@@ -37,3 +42,8 @@ expect !can_see_hand(Viewer.Seat(8))
 expect !can_see_hand(Viewer.Role({ pid: 7, role: "dealer" }))
 expect !can_see_hand(Viewer.Spectator)
 expect !can_see_hand(Viewer.PublicArchive)
+expect Viewer.is_seat(Viewer.Seat(7), 7) and !Viewer.is_seat(Viewer.Role({ pid: 7, role: "dealer" }), 7)
+expect Viewer.has_role(Viewer.Role({ pid: 7, role: "観客" }), "観客")
+expect Viewer.participant_id(Viewer.Role({ pid: 7, role: "dealer" })) == Ok(7)
+expect Viewer.participant_id(Viewer.Spectator) == Err(NoParticipant)
+expect Viewer.is_public(Viewer.PublicArchive) and !Viewer.is_public(Viewer.Seat(7))

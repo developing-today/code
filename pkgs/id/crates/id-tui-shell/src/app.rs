@@ -56,6 +56,14 @@ pub enum Step {
     End(String),
 }
 
+impl Step {
+    /// Whether this step ends the session loop rather than continuing it.
+    #[must_use]
+    pub const fn is_terminal(&self) -> bool {
+        matches!(self, Self::Quit | Self::End(_))
+    }
+}
+
 /// The session loop's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct App {
@@ -126,6 +134,36 @@ impl App {
         &self.keys
     }
 
+    /// Whether [`App::opening_frames`] has been emitted for a join.
+    #[must_use]
+    pub const fn is_joined(&self) -> bool {
+        self.joined
+    }
+
+    /// The current terminal viewport tracked by the session loop.
+    #[must_use]
+    pub const fn viewport(&self) -> Rect {
+        self.viewport
+    }
+
+    /// The current top scroll offset of the room selector panel.
+    #[must_use]
+    pub const fn room_offset(&self) -> usize {
+        self.room_offset
+    }
+
+    /// The current bottom scroll offset of the chat panel.
+    #[must_use]
+    pub const fn chat_offset(&self) -> usize {
+        self.chat_offset
+    }
+
+    /// Whether the shell is currently showing the reconnecting status.
+    #[must_use]
+    pub fn is_reconnecting(&self) -> bool {
+        self.keys.prompt.status.as_deref() == Some(RECONNECTING)
+    }
+
     /// The `join` for the next connection: fresh the first time, then a
     /// resume from the last applied sequence with the session's resume
     /// token.
@@ -189,7 +227,11 @@ impl App {
                         if self.chat_offset > 0 {
                             let (width, _) = render::chat_dimensions(self.viewport);
                             let added = self.session.events().last().map_or(0, |event| {
-                                render::wrap_chat_line(&present::event_line(&self.session, event), width).len()
+                                render::wrap_chat_line(
+                                    &present::event_line(&self.session, event),
+                                    width,
+                                )
+                                .len()
                             });
                             self.chat_offset = self.chat_offset.saturating_add(added);
                             self.clamp_chat_offset();
@@ -360,5 +402,40 @@ impl App {
         let last = panels.selector.len().saturating_sub(1);
         panels.selector.drain(..self.room_offset.min(last));
         render::draw_with_chat_offset(frame, &panels, &self.keys.prompt, self.chat_offset);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn step_is_terminal_distinguishes_continuing_and_ending_steps() {
+        assert!(!Step::Send(serde_json::json!({})).is_terminal());
+        assert!(!Step::Reconnect.is_terminal());
+        assert!(Step::Quit.is_terminal());
+        assert!(Step::End("refused".to_owned()).is_terminal());
+    }
+
+    #[test]
+    fn app_state_queries_track_initial_join_and_reconnect_state() {
+        let mut app = App::new("cap-demo");
+        assert!(!app.is_joined());
+        assert_eq!(app.viewport(), Rect::new(0, 0, 80, 24));
+        assert_eq!(app.room_offset(), 0);
+        assert_eq!(app.chat_offset(), 0);
+        assert!(!app.is_reconnecting());
+
+        let frames = app.opening_frames(120, 40).expect("opening frames");
+        assert_eq!(frames.len(), 3);
+        assert!(app.is_joined());
+        assert_eq!(app.viewport(), Rect::new(0, 0, 120, 40));
+
+        let step = app.handle(Input::HostClosed);
+        assert_eq!(step, Some(Step::Reconnect));
+        assert!(app.is_reconnecting());
+
+        app.set_status(None);
+        assert!(!app.is_reconnecting());
     }
 }

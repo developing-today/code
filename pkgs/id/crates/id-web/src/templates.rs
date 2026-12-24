@@ -964,6 +964,7 @@ pub fn render_settings(node_id: &str) -> String {
     html.push_str("        \n");
 
     html.push_str("        <h3 class=\"mt-8\">Keyboard Shortcuts</h3>\n");
+    html.push_str("        <div class=\"overflow-x-auto max-w-full\">\n");
     html.push_str("        <table class=\"table table-xs\">\n");
     html.push_str("            <tr><td><kbd>Alt+T</kbd></td><td>Cycle themes</td></tr>\n");
     html.push_str(
@@ -978,6 +979,7 @@ pub fn render_settings(node_id: &str) -> String {
         "            <tr><td><kbd>Alt+L</kbd></td><td>Toggle line numbers (in editor)</td></tr>\n",
     );
     html.push_str("        </table>\n");
+    html.push_str("        </div>\n");
     html.push_str("    </div>\n");
     html.push_str("</div>");
 
@@ -1317,6 +1319,7 @@ pub fn render_peers_content(
     if peers.is_empty() {
         html.push_str("        <p class=\"text-muted\">No peers discovered yet.</p>\n");
     } else {
+        html.push_str("        <div class=\"overflow-x-auto max-w-full\">\n");
         html.push_str("        <table class=\"table table-xs\">\n");
         html.push_str(
             "            <tr><th>Node ID</th><th>Name</th><th>Blobs</th><th>Last Seen</th><th>Status</th><th></th></tr>\n",
@@ -1378,6 +1381,7 @@ pub fn render_peers_content(
             }
         }
         html.push_str("        </table>\n");
+        html.push_str("        </div>\n");
     }
 
     html.push_str("    </div>\n");
@@ -1441,6 +1445,7 @@ pub fn render_blocks(blocks: &[Block]) -> String {
         html.push_str("        <p class=\"text-muted\">No blocks. The list is empty.</p>\n");
     } else {
         let now_ms = id_core::time::unix_ms();
+        html.push_str("        <div class=\"overflow-x-auto max-w-full\">\n");
         html.push_str("        <table class=\"table table-xs\">\n");
         html.push_str(
             "            <tr><th>Kind</th><th>Value</th><th>Added</th><th>Reason</th><th>Expires</th><th></th></tr>\n",
@@ -1483,6 +1488,7 @@ pub fn render_blocks(blocks: &[Block]) -> String {
             );
         }
         html.push_str("        </table>\n");
+        html.push_str("        </div>\n");
     }
 
     html.push_str("        <h3 class=\"text-sm font-bold mt-6 mb-2\">Add a block</h3>\n");
@@ -1661,6 +1667,23 @@ mod tests {
     }
 
     #[test]
+    fn test_render_tables_wrapped_for_horizontal_scroll() {
+        let wrap =
+            "<div class=\"overflow-x-auto max-w-full\">\n        <table class=\"table table-xs\">";
+        assert!(render_settings("node-123").contains(wrap));
+        let peers = vec![("abcdef0123456789".to_owned(), "peer".to_owned(), 1, 5)];
+        assert!(render_peers_content(&peers, &std::collections::HashSet::new()).contains(wrap));
+        let blocks = vec![Block {
+            kind: BlockKind::Ip,
+            value: b"127.0.0.1".to_vec(),
+            added_at_ms: 1_700_000_000_000,
+            reason: "test".to_owned(),
+            expires_at_ms: None,
+        }];
+        assert!(render_blocks(&blocks).contains(wrap));
+    }
+
+    #[test]
     fn test_html_escape() {
         assert_eq!(html_escape("<script>"), "&lt;script&gt;");
         assert_eq!(html_escape("a & b"), "a &amp; b");
@@ -1805,6 +1828,28 @@ mod tests {
         let html = render_file_list(&page);
         assert!(html.contains("No files stored yet"));
         assert!(html.contains("id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""));
+    }
+
+    #[test]
+    fn test_render_file_list_show_deleted_filter_has_accessible_name() {
+        let page = FileListPage {
+            files: vec![],
+            total: 0,
+            page: 1,
+            per_page: 50,
+            search: None,
+            show_deleted: false,
+            sort: None,
+            origin_filter: None,
+        };
+        let html = render_file_list(&page);
+        // Oracle: the named rendering contract is on the show-deleted input itself.
+        assert!(
+            html.contains(
+                "id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""
+            ),
+            "show-deleted filter should expose its accessible name: {html}"
+        );
     }
 
     #[test]

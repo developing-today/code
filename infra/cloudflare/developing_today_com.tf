@@ -96,7 +96,7 @@ resource "cloudflare_dns_record" "com_archive_zulip" {
 
 # Redirect-only placeholders for the forwarder names + apex + www.
 resource "cloudflare_dns_record" "com_redirect_placeholders" {
-  for_each = toset(["@", "www", "code", "git", "zk", "zulip", "*.code", "*.git", "*.zk", "*.zulip"])
+  for_each = toset(["@", "www", "code", "git", "zk", "zulip", "*", "*.code", "*.git", "*.zk", "*.zulip"])
   zone_id  = cloudflare_zone.developing_today_com.id
   name     = each.value
   type     = "AAAA"
@@ -182,6 +182,21 @@ resource "cloudflare_ruleset" "com_redirects" {
           status_code = 307
           target_url = {
             expression = "concat(\"https://news.developing-today.com\", http.request.uri.path)"
+          }
+          preserve_query_string = false
+        }
+      }
+    },
+    {
+      description = "wildcard -> news (Porkbun forwarder parity for every other host)"
+      expression  = "not (http.host in {\"developing-today.com\" \"www.developing-today.com\" \"news.developing-today.com\" \"static.developing-today.com\" \"zettel.developing-today.com\" \"archive.zulip.developing-today.com\" \"pki.developing-today.com\" \"code.developing-today.com\" \"git.developing-today.com\" \"zk.developing-today.com\" \"zulip.developing-today.com\"}) and not (http.host wildcard \"*.code.developing-today.com\" or http.host wildcard \"*.git.developing-today.com\" or http.host wildcard \"*.zk.developing-today.com\" or http.host wildcard \"*.zulip.developing-today.com\")"
+      enabled     = true
+      action      = "redirect"
+      action_parameters = {
+        from_value = {
+          status_code = 307
+          target_url = {
+            value = "https://news.developing-today.com/"
           }
           preserve_query_string = false
         }

@@ -78,7 +78,16 @@ impl Transfer {
                 Ok(Some((target, mut candidate, mut buffer))) => {
                     if self.wanted.is_some_and(|(next, _, _)| next == target) {
                         current.host().visit(|id, p, v| buffer[id] = (p, v));
-                        candidate.host().load(&buffer);
+                        if candidate.host().load(&buffer).is_err() {
+                            self.refuse("restore");
+                            self.job = Builder::new()
+                                .spawn(move || {
+                                    drop((candidate, buffer));
+                                    None
+                                })
+                                .ok();
+                            return;
+                        }
                         // The ready target now represents exactly the last acknowledged tick.
                         std::mem::swap(current, &mut candidate);
                         *owner = target;
@@ -203,5 +212,37 @@ mod tests {
         tx.cancel();
         tx.poll(&mut engine, &mut owner, 11, 33, None);
         assert_eq!(owner, Backend::Parallel);
+    }
+
+    #[test]
+    fn test_candidate_restore_failure_preserves_source_authority() {
+        let source = Backend::Packed;
+        let target = Backend::Bevy;
+        let init = initial(33, 7, Grid::new(33).side());
+        let mut engine = Engine::new(source, init.clone(), None);
+        let mut owner = source;
+        let mut tx = Transfer::new(256 << 20);
+        tx.request(source, target, 0);
+
+        let candidate_state = initial(32, 11, Grid::new(33).side());
+        let candidate = Engine::new(target, candidate_state, None);
+        tx.job = Some(
+            Builder::new()
+                .spawn(move || Some((target, Box::new(candidate), vec![Default::default(); 33])))
+                .unwrap(),
+        );
+
+        let start = Instant::now();
+        while tx.refused == 0 || tx.job.is_some() {
+            tx.poll(&mut engine, &mut owner, 0, 33, None);
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::yield_now();
+        }
+
+        assert_eq!(engine.host().snapshot(), init);
+        assert_eq!(owner, source);
+        assert_eq!(tx.commits, 0);
+        assert_eq!(tx.refused, 1);
+        assert_eq!(tx.status, "Stayed / restore");
     }
 }

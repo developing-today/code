@@ -136,7 +136,7 @@ impl EndpointKeepalive {
     /// Starts keepalive for a leg established at `now`, drawing jitter
     /// samples from `jitter`.
     pub fn new(now: Duration, mut jitter: impl FnMut() -> u32 + Send + 'static) -> Self {
-        let next_ping_at = now + jittered_interval(jitter());
+        let next_ping_at = now.saturating_add(jittered_interval(jitter()));
         Self {
             next_ping_at,
             unanswered: 0,
@@ -161,8 +161,26 @@ impl EndpointKeepalive {
         self.dead.is_some()
     }
 
+    /// The open [`ResumeWindow`] once this leg is dead, or `None` while alive.
+    #[must_use]
+    pub const fn resume_window(&self) -> Option<ResumeWindow> {
+        self.dead
+    }
+
+    /// Remaining unanswered PING budget before the next missed interval kills the leg.
+    #[must_use]
+    pub const fn remaining_unanswered_budget(&self) -> u32 {
+        MAX_UNANSWERED_PINGS.saturating_sub(self.unanswered)
+    }
+
+    /// Time remaining until the next PING deadline, or `None` once the leg is dead.
+    #[must_use]
+    pub fn remaining_until_ping(&self, now: Duration) -> Option<Duration> {
+        self.next_deadline().map(|due| due.saturating_sub(now))
+    }
+
     fn reschedule(&mut self, now: Duration) {
-        self.next_ping_at = now + jittered_interval((self.jitter)());
+        self.next_ping_at = now.saturating_add(jittered_interval((self.jitter)()));
     }
 
     /// Records a frame this endpoint sent on the leg.
@@ -241,14 +259,38 @@ impl BrokerIdle {
     pub fn deadline(&self) -> Option<Duration> {
         self.closed
             .is_none()
-            .then_some(self.last_frame_at + BROKER_IDLE_TIMEOUT)
+            .then_some(self.last_frame_at.saturating_add(BROKER_IDLE_TIMEOUT))
+    }
+
+    /// Whether the broker has closed this leg for idleness.
+    #[must_use]
+    pub const fn is_closed(&self) -> bool {
+        self.closed.is_some()
+    }
+
+    /// Timestamp of the most recent received frame (or leg start if none arrived).
+    #[must_use]
+    pub const fn last_frame_at(&self) -> Duration {
+        self.last_frame_at
+    }
+
+    /// Time remaining until idle closure, or `None` once already closed.
+    #[must_use]
+    pub fn remaining_until_close(&self, now: Duration) -> Option<Duration> {
+        self.deadline().map(|due| due.saturating_sub(now))
+    }
+
+    /// The [`ResumeWindow`] opened when this leg closed for idleness, if closed.
+    #[must_use]
+    pub const fn resume_window(&self) -> Option<ResumeWindow> {
+        self.closed
     }
 
     /// Advances the clock to `now`. Returns the session's resume window
     /// once the leg has been silent for [`BROKER_IDLE_TIMEOUT`]; the
     /// leg is then closed and stays closed.
     pub fn poll(&mut self, now: Duration) -> Option<ResumeWindow> {
-        if self.closed.is_none() && now >= self.last_frame_at + BROKER_IDLE_TIMEOUT {
+        if self.closed.is_none() && now >= self.last_frame_at.saturating_add(BROKER_IDLE_TIMEOUT) {
             self.closed = Some(ResumeWindow::opened_at(now));
         }
         self.closed
@@ -274,12 +316,19 @@ impl ResumeWindow {
 
     /// The first instant at which RESUME is refused.
     pub fn expires_at(&self) -> Duration {
-        self.died_at + RESUME_WINDOW
+        self.died_at.saturating_add(RESUME_WINDOW)
     }
 
     /// Whether RESUME is still accepted at `now`.
     pub fn is_open(&self, now: Duration) -> bool {
         now < self.expires_at()
+    }
+
+    /// Time remaining before this resume window expires, or `Duration::ZERO`
+    /// once `now` reaches or passes [`expires_at`](Self::expires_at).
+    #[must_use]
+    pub fn remaining(&self, now: Duration) -> Duration {
+        self.expires_at().saturating_sub(now)
     }
 }
 
@@ -486,5 +535,62 @@ mod tests {
         assert!(w.is_open(secs(1_000)));
         assert!(w.is_open(secs(1_300) - ms(1)));
         assert!(!w.is_open(secs(1_300)));
+        assert_eq!(w.remaining(secs(1_100)), secs(200));
+        assert_eq!(w.remaining(secs(1_300)), Duration::ZERO);
+        assert_eq!(w.remaining(secs(1_500)), Duration::ZERO);
+    }
+
+    #[test]
+    fn near_max_durations_saturate_instead_of_panicking() {
+        let near_max = Duration::MAX - secs(1);
+        let k = fixed(near_max, 0);
+        assert_eq!(k.next_deadline(), Some(Duration::MAX));
+
+        let mut idle = BrokerIdle::new(near_max);
+        assert_eq!(idle.deadline(), Some(Duration::MAX));
+        assert_eq!(idle.poll(near_max), None);
+        assert_eq!(
+            idle.poll(Duration::MAX),
+            Some(ResumeWindow::opened_at(Duration::MAX))
+        );
+
+        let w = ResumeWindow::opened_at(near_max);
+        assert_eq!(w.expires_at(), Duration::MAX);
+        assert_eq!(w.remaining(Duration::MAX), Duration::ZERO);
+    }
+
+    #[test]
+    fn endpoint_and_broker_observability_helpers_track_headroom_and_closure() {
+        let mut k = fixed(secs(10), 0); // 20 s interval -> due at 30 s
+        assert_eq!(k.remaining_until_ping(secs(15)), Some(secs(15)));
+        assert_eq!(k.remaining_until_ping(secs(35)), Some(Duration::ZERO));
+        assert_eq!(k.remaining_unanswered_budget(), MAX_UNANSWERED_PINGS);
+        assert_eq!(k.resume_window(), None);
+
+        assert_eq!(k.poll(secs(30)), KeepaliveAction::SendPing);
+        assert_eq!(k.remaining_unanswered_budget(), MAX_UNANSWERED_PINGS - 1);
+        assert_eq!(k.poll(secs(50)), KeepaliveAction::SendPing);
+        assert_eq!(k.poll(secs(70)), KeepaliveAction::SendPing);
+        assert_eq!(k.remaining_unanswered_budget(), 0);
+        let KeepaliveAction::Dead(window) = k.poll(secs(90)) else {
+            panic!("expected Dead after MAX_UNANSWERED_PINGS");
+        };
+        assert_eq!(k.resume_window(), Some(window));
+        assert_eq!(k.remaining_until_ping(secs(90)), None);
+
+        let mut b = BrokerIdle::new(secs(10));
+        assert!(!b.is_closed());
+        assert_eq!(b.last_frame_at(), secs(10));
+        assert_eq!(b.remaining_until_close(secs(50)), Some(secs(80)));
+        assert_eq!(b.resume_window(), None);
+
+        b.on_received(secs(40));
+        assert_eq!(b.last_frame_at(), secs(40));
+        assert_eq!(b.remaining_until_close(secs(100)), Some(secs(60)));
+
+        let closed_window = b.poll(secs(160)).unwrap();
+        assert!(b.is_closed());
+        assert_eq!(b.resume_window(), Some(closed_window));
+        assert_eq!(b.remaining_until_close(secs(160)), None);
     }
 }

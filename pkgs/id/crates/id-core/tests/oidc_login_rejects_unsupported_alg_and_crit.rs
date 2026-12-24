@@ -13,6 +13,7 @@ use id_core::oidc_login::{
     AuthorizationRequest, IdTokenPolicy, Jwks, MAX_ID_TOKEN_BYTES, OidcError, PKCE_METHOD, Pkce,
     random_token, token_request_body, validate_id_token,
 };
+use ring::hmac;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 use serde_json::{Value as Json, json};
@@ -84,6 +85,18 @@ fn valid_claims(nonce: &str) -> Json {
     })
 }
 
+fn rsa_jwks() -> Jwks {
+    Jwks::parse(&format!(
+        r#"{{"keys":[{{"kty":"RSA","kid":"rsa-1","use":"sig","alg":"RS256","n":"{}","e":"AQAB"}}]}}"#,
+        include_str!("../test-data/oidc_rs256_fixture.n").trim()
+    ))
+    .unwrap()
+}
+
+fn segment(value: &Json) -> String {
+    URL_SAFE_NO_PAD.encode(value.to_string())
+}
+
 #[test]
 fn unsupported_alg_and_crit_header_are_rejected() {
     let issuer = EcTestIssuer::new();
@@ -104,5 +117,65 @@ fn unsupported_alg_and_crit_header_are_rejected() {
     assert_eq!(
         validate_id_token(&tok, &jwks, &default_policy(), "n-alg", NOW).unwrap_err(),
         OidcError::UnsupportedAlgorithm
+    );
+}
+
+#[test]
+fn rsa_public_key_cannot_be_reused_as_hmac_secret_and_jwe_is_not_unwrapped() {
+    let jwks = rsa_jwks();
+    let claims = valid_claims("n-confusion");
+
+    let unsigned = format!(
+        "{}.{}.",
+        segment(&json!({"alg": "none", "kid": "rsa-1"})),
+        segment(&claims)
+    );
+    assert_eq!(
+        validate_id_token(&unsigned, &jwks, &default_policy(), "n-confusion", NOW).map(|_| ()),
+        Err(OidcError::UnsupportedAlgorithm)
+    );
+
+    let header = segment(&json!({"alg": "HS256", "kid": "rsa-1"}));
+    let payload = segment(&claims);
+    let signing_input = format!("{header}.{payload}");
+    // RFC 8725 §2's key-confusion attack: the public RSA modulus is
+    // available to anyone who can fetch this JWKS, so it must never
+    // become a symmetric signing secret for this verifier.
+    let public_modulus = URL_SAFE_NO_PAD
+        .decode(include_str!("../test-data/oidc_rs256_fixture.n").trim())
+        .unwrap();
+    let hmac_key = hmac::Key::new(hmac::HMAC_SHA256, &public_modulus);
+    let mac = hmac::sign(&hmac_key, signing_input.as_bytes());
+    let confused = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()));
+    assert_eq!(
+        validate_id_token(&confused, &jwks, &default_policy(), "n-confusion", NOW).map(|_| ()),
+        Err(OidcError::UnsupportedAlgorithm)
+    );
+
+    let jwe_header = segment(&json!({
+        "alg": "RSA-OAEP",
+        "enc": "A256GCM",
+        "kid": "rsa-1",
+        "cty": "JWT"
+    }));
+    let nested = format!(
+        "{jwe_header}.{}.{}.{}.{}",
+        URL_SAFE_NO_PAD.encode("encrypted-key"),
+        URL_SAFE_NO_PAD.encode("iv"),
+        URL_SAFE_NO_PAD.encode("ciphertext"),
+        URL_SAFE_NO_PAD.encode("tag")
+    );
+    assert_eq!(
+        validate_id_token(&nested, &jwks, &default_policy(), "n-confusion", NOW).map(|_| ()),
+        Err(OidcError::Malformed("not three segments"))
+    );
+
+    let jwe_shaped = format!(
+        "{jwe_header}.{payload}.{}",
+        URL_SAFE_NO_PAD.encode("not-a-signature")
+    );
+    assert_eq!(
+        validate_id_token(&jwe_shaped, &jwks, &default_policy(), "n-confusion", NOW).map(|_| ()),
+        Err(OidcError::UnsupportedAlgorithm)
     );
 }

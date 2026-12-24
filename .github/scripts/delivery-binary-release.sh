@@ -202,8 +202,8 @@ done
 # Strict validation before any subprocess, network, or file write.
 [[ -n ${SEEN[--unit]:-} ]] || usage_error "missing required --unit"
 [[ -n ${SEEN[--sha]:-} ]] || usage_error "missing required --sha"
-[[ -n ${SEEN[--artifact - file]:-} ]] || usage_error "missing required --artifact-file"
-[[ -n ${SEEN[--sha256 - file]:-} ]] || usage_error "missing required --sha256-file"
+[[ -n ${SEEN["--artifact-file"]:-} ]] || usage_error "missing required --artifact-file"
+[[ -n ${SEEN["--sha256-file"]:-} ]] || usage_error "missing required --sha256-file"
 [[ $UNIT =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || usage_error "invalid --unit: $UNIT"
 [[ $SHA =~ ^[0-9a-f]{40}$ ]] || usage_error "--sha must be a 40-char lowercase hex commit SHA"
 [[ $CHANNEL == "production" || $CHANNEL == "prerelease" ]] || usage_error "--channel must be production|prerelease"

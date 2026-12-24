@@ -28,7 +28,7 @@ const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Form r
     send(frame) {
       window.pendingFixturePost = fetch("/" + phase, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(frame),
-      }).then(r => r.status);
+      }).then(r => r.status, () => "network-unavailable");
       return true; // Transport acceptance is not the form result or acknowledgment.
     }
   });
@@ -124,6 +124,15 @@ try {
   assert.equal((await first.exit).signal, "SIGKILL");
   await original.context.close();
 
+  const disconnected = await show(origin, "retry");
+  await disconnected.context.setOffline(true);
+  await disconnected.page.getByRole("button", { name: "Retry submission" }).click();
+  assert.equal(await disconnected.page.evaluate(() => window.pendingFixturePost), "network-unavailable");
+  assert.equal(captures.has("retry"), false);
+  assert.equal(await disconnected.page.getByLabel("Name").inputValue(), "Ada");
+  assert.equal(await disconnected.page.getByLabel("Name").isDisabled(), true);
+  await disconnected.context.close();
+
   const restored = await show(origin, "retry");
   const field = restored.page.getByLabel("Name");
   assert.equal(await field.inputValue(), "Ada");
@@ -135,6 +144,7 @@ try {
   await until("restored durable receipt", () => receiver.output.includes("ID_FORM_PROCESS_browser-retry="), receiver);
   assert.equal((await receiver.exit).code, 0, receiver.output);
   assert.match(receiver.output, /1 passed; 0 failed/);
+  console.log("ID_FORM_BROWSER_OFFLINE_RETRY_OK=" + engine);
   console.log("ID_FORM_BROWSER_RECEIVER_OK=" + engine);
 } finally {
   await Promise.allSettled(contexts.map(context => context.close()));

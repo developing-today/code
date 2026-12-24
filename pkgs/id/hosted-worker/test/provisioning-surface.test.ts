@@ -221,3 +221,60 @@ test("the API client reports a response without a jurisdiction field as null, no
   });
   assert.deepEqual(await client.getR2Bucket("b"), { status: 200, jurisdiction: null });
 });
+
+test("gatherAccountEvidence probes multiple buckets concurrently while preserving input order", async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const fake = new FakeCloudflare();
+  fake.buckets.set("b-default", null);
+  fake.buckets.set("b-eu", "eu");
+  fake.buckets.set("b-us", "us");
+  const client: CloudflareApiClient = {
+    createR2Bucket: (name, j) => fake.createR2Bucket(name, j),
+    async getR2Bucket(name, j) {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      try {
+        return await fake.getR2Bucket(name, j);
+      } finally {
+        inFlight--;
+      }
+    },
+  };
+  const evidence = await gatherAccountEvidence(client, {
+    buckets: ["b-eu", "b-default", "b-us"],
+    canary: EU_CANARY,
+  });
+  assert.ok(maxInFlight >= 3, `expected concurrent bucket probes, saw maxInFlight=${maxInFlight}`);
+  assert.deepEqual(evidence.buckets, [
+    { bucketName: "b-eu", actualJurisdiction: "eu" },
+    { bucketName: "b-default", actualJurisdiction: "default" },
+    { bucketName: "b-us", actualJurisdiction: "us" },
+  ]);
+});
+
+test("createCloudflareApiClient rejects blank or path-injecting credentials and tolerates malformed 200 JSON", async () => {
+  for (const bad of [
+    { accountId: "", apiToken: "tok" },
+    { accountId: "acct/../../other", apiToken: "tok" },
+    { accountId: "acct?x=1", apiToken: "tok" },
+    { accountId: "acct-1", apiToken: "   " },
+  ]) {
+    assert.throws(
+      () => createCloudflareApiClient(bad),
+      (e: unknown) => e instanceof ProvisioningError && e.code === "invalid_client_config",
+    );
+  }
+  const client = createCloudflareApiClient({
+    accountId: "acct-1",
+    apiToken: "token-1",
+    fetchFn: async () => ({
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("truncated json");
+      },
+    }),
+  });
+  assert.deepEqual(await client.getR2Bucket("b"), { status: 200, jurisdiction: null });
+});

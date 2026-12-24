@@ -59,10 +59,10 @@ test('silhouette and jump stay in the usable area across doors, walls, zoom and 
 
 test('oracle: hard room/exterior clamping prevents Warehouse, Atrium, and void bleed across all walls and screens',()=>{
   const probes=[
-    // Hall north/east/south
+    // Hall north/east/south (note: [1400,240] is inside open NE Den)
     [1400,240],[3052,3000],[1400,5316],
-    // Den north/west/east/south (including locked NE room inside Den bounds)
-    [2200,240],[1920,800],[3052,800],[2200,1280],
+    // Den north/west/east/south (including open NE corner)
+    [2200,240],[860,800],[3052,800],[2200,1280],
     // Arcade north/west/south/east
     [-700,240],[-1440,1000],[-700,1820],[-92,1000],
     // Backroom south/east/west/north & service corridor north
@@ -71,17 +71,20 @@ test('oracle: hard room/exterior clamping prevents Warehouse, Atrium, and void b
     [-1440,3000],[-1440,4500],[-500,5316],
   ]
   const den=hotel.bounds(2200,800)
-  assert.deepEqual(den,{name:'Den',left:1900,top:220,right:3072,bottom:1300})
-  // Locked NE room [2630,220,3072,570] sits completely inside Den interior bounds.
-  assert.ok(2630>=den.left&&3072<=den.right&&220>=den.top&&570<=den.bottom)
+  assert.deepEqual(den,{name:'Den',left:840,top:220,right:3072,bottom:1300})
+  assert.deepEqual(hotel.bounds(1400,240),den)
   for(const screen of screens)for(const zoom of [.8,1,1.25]){
     for(const [x,y] of probes){
-      const b=hotel.bounds(x,y)
+      const bounds=hotel.bounds(x,y)
+      const b=bounds.name==='Arcade'||bounds.name==='Den'?{...bounds,bottom:5336}:bounds
       const p={x,y,jump:58}
       const c=frame(p,screen,null,{zoom})
       if(c.w<=b.right-b.left){
         assert.ok(c.x-c.w/2>=b.left,`left bleed at (${x},${y}) W=${screen.W} z=${zoom}: ${c.x-c.w/2} < ${b.left}`)
         assert.ok(c.x+c.w/2<=b.right,`right bleed at (${x},${y}) W=${screen.W} z=${zoom}: ${c.x+c.w/2} > ${b.right}`)
+      }else if(b.name==='Backroom'){
+        assert.ok(c.x+c.w/2<=b.right,`Backroom east bleed at (${x},${y}) W=${screen.W} z=${zoom}: ${c.x+c.w/2} > ${b.right}`)
+        close(c.x,b.right-c.w/2,1/c.scale+.05)
       }else{
         close(c.x,(b.left+b.right)/2,.5)
       }
@@ -96,6 +99,9 @@ test('oracle: hard room/exterior clamping prevents Warehouse, Atrium, and void b
       if(next.w<=b.right-b.left){
         assert.ok(next.x-next.w/2>=b.left)
         assert.ok(next.x+next.w/2<=b.right)
+      }else if(b.name==='Backroom'){
+        assert.ok(next.x+next.w/2<=b.right)
+        close(next.x,b.right-next.w/2,1/next.scale+.05)
       }
       if(next.h<=b.bottom-b.top){
         assert.ok(next.y-next.h/2>=b.top)
@@ -103,15 +109,49 @@ test('oracle: hard room/exterior clamping prevents Warehouse, Atrium, and void b
       }
     }
   }
-  // Viewport wider/taller than Backroom and Den centers cleanly via clamp.
+  // Viewport wider/taller than Backroom pins its east wall (S11.10); closed Den stays clamped/centered.
   const huge={W:2400,H:1800,insets:{top:112,bottom:58}}
   const br=hotel.bounds(400,1200)
   const brCam=frame({x:100,y:1800},huge,null,{zoom:.8})
-  close(brCam.cx,(br.left+br.right)/2,.01)
+  close(brCam.cx,br.right-brCam.w/2,.01)
+  assert.ok(brCam.x+brCam.w/2<=br.right)
+  close(brCam.x+brCam.w/2,br.right,1/brCam.scale+.05)
   close(brCam.cy,(br.top+br.bottom)/2,.01)
-  const denCam=frame({x:2000,y:300},huge,null,{zoom:.8})
+  const closedDenHotel=floor({catalog:[],read:(k,d)=>k==='den'?true:d})
+  const ultraDen={W:3200,H:1440,insets:{top:112,bottom:58}}
+  const denCam=cameraFrame(null,{x:2000,y:300},closedDenHotel,{dt:1/60,dpr:2,...ultraDen,zoom:.8})
+  assert.ok(denCam.w>den.right-den.left)
   close(denCam.cx,(den.left+den.right)/2,.01)
   close(denCam.cy,(den.top+den.bottom)/2,.01)
+})
+
+test('Arcade aisle oracle • crossing either way tracks walking speed with no room pan',()=>{
+  for(const screen of screens)for(const zoom of [.8,1,1.25]){
+    for(const x of [-1150,-764,-370])for(const dir of [-1,1]){
+      let prev=frame({x,y:1840-dir*30},screen,null,{zoom})
+      for(let i=-29;i<=30;i++){
+        const next=frame({x,y:1840+dir*i},screen,prev,{zoom})
+        assert.ok(Math.abs(next.cy-prev.cy)<=1.01,'unexpected vertical pan')
+        assert.ok(Math.abs(next.cx-prev.cx)<=1.01,'unexpected lateral pan')
+        prev=next
+      }
+    }
+  }
+})
+
+test('Open Den crossing oracle • walking across y=1300 with retracted gate has no vertical jump and smooth lateral ease near west wall',()=>{
+  for(const screen of screens)for(const zoom of [.8,1,1.25]){
+    for(const x of [1100,1956,2800])for(const dir of [-1,1]){
+      let prev=frame({x,y:1300-dir*30},screen,null,{zoom})
+      for(let i=-29;i<=30;i++){
+        const next=frame({x,y:1300+dir*i},screen,prev,{zoom})
+        assert.ok(Math.abs(next.cy-prev.cy)<=1.01,'unexpected vertical pan across open Den threshold')
+        if(x>=1956)assert.ok(Math.abs(next.cx-prev.cx)<=1.01,'unexpected lateral pan away from west wall')
+        else assert.ok(Math.abs(next.cx-prev.cx)<next.w*.05,'lateral ease too abrupt across open Den threshold')
+        prev=next
+      }
+    }
+  }
 })
 
 test('doorway pans between the two room edges without a one-frame cut or vertical shake',()=>{
@@ -184,4 +224,134 @@ test('notice oracle • wrapped, short and empty hints keep the same portrait pr
     assert.equal(projectHint(53.2),projectHint(33.6))
     assert.equal(projectHint(53.2),projectHint(0))
   }
+})
+
+test('S11.10 oracle • live cameraFrame pins Backroom east wall on wide viewports across reduced motion, ultra-wide and unnamed bounds',()=>{
+  const br=hotel.bounds(100,1310)
+  assert.equal(br.name,'Backroom')
+  const wide={W:1920,H:1080,insets:{top:112,bottom:58}}
+  const c=frame({x:100,y:1310},wide,null,{zoom:1})
+  assert.ok(c.w>br.right-br.left,`expected wide viewport w=${c.w} > ${br.right-br.left}`)
+  close(c.cx,br.right-c.w/2,.001)
+  assert.ok(c.x+c.w/2<=br.right)
+  close(c.x+c.w/2,br.right,1/c.scale+.05)
+  assert.ok(c.x-c.w/2<br.left,'left side must expose Arcade/thin wall beyond Backroom west wall')
+
+  // Reduced motion still pins the Backroom east wall on wide viewports (matches computeCamera).
+  const reduced=frame({x:100,y:1310},wide,null,{reduced:true})
+  close(reduced.cx,br.right-reduced.w/2,.001)
+  assert.ok(reduced.x+reduced.w/2<=br.right)
+  close(reduced.x+reduced.w/2,br.right,1/reduced.scale+.05)
+
+  // Maintenance passage (y < 780) shares Backroom east wall pinning.
+  const passage=frame({x:0,y:400},wide,null)
+  close(passage.cx,br.right-passage.w/2,.001)
+  assert.ok(passage.x+passage.w/2<=br.right)
+
+  // Ultra-wide viewport where br.right - w < exterior.left (-1460) stays pinned flush to east wall.
+  const ultra={W:3200,H:1440,insets:{top:112,bottom:58}}
+  const u1=frame({x:100,y:1310},ultra,null,{zoom:.8})
+  assert.ok(br.right-u1.w<-1460)
+  close(u1.cx,br.right-u1.w/2,.001)
+  const u2=frame({x:120,y:1310},ultra,u1,{zoom:.8})
+  close(u2.cx,br.right-u2.w/2,.001)
+  assert.ok(u2.x+u2.w/2<=br.right)
+  close(u2.x+u2.w/2,br.right,1/u2.scale+.05)
+
+  // Unnamed bounds matching [-72, 840] (as passed in art.test.mjs) also pin east wall.
+  const unnamedHotel={bounds:()=>({left:-72,right:840,top:780,bottom:1840})}
+  const uNamed=cameraFrame(null,{x:100,y:1310},unnamedHotel,{dt:1/60,dpr:2,...wide,reduced:true})
+  close(uNamed.cx,840-uNamed.w/2,.001)
+  assert.ok(uNamed.x+uNamed.w/2<=840)
+
+  // Warehouse (y < 220) and riding bypass pinning.
+  const wh=frame({x:0,y:150},wide,null)
+  close(wh.cx,0,.001)
+  const ride=frame({x:100,y:1310},wide,null,{riding:true})
+  close(ride.cx,100,.001)
+
+  // Non-Backroom wide room stays centered.
+  const den=hotel.bounds(2200,800)
+  const denWide=frame({x:2000,y:800},ultra,null,{zoom:.8})
+  assert.ok(denWide.w>den.right-den.left)
+  close(denWide.cx,(den.left+den.right)/2,.01)
+})
+
+test('S11.10 oracle • wide doorway transitions smooth-pan from both Arcade and Hall to east-wall pin',()=>{
+  const wide={W:1920,H:1080,insets:{top:112,bottom:58}}
+  const br=hotel.bounds(100,1310)
+
+  // Arcade -> Backroom smooth-pans east without a one-frame cut; avatar & thin wall end on the left.
+  const arcadePos={x:-73,y:1310},backroomPos={x:-71,y:1310}
+  const fromArcade=frame(arcadePos,wide)
+  assert.ok(fromArcade.x+fromArcade.w/2<=-72)
+  let c=fromArcade
+  for(let i=0;i<160;i++){
+    const next=frame(backroomPos,wide,c)
+    assert.ok(next.x>=c.x,`unexpected westward step at frame ${i}: ${next.x} < ${c.x}`)
+    assert.ok(next.x-c.x<next.w*.05,`cut too large at frame ${i}: ${next.x-c.x}`)
+    assert.ok(next.x+next.w/2<=br.right+1/next.scale)
+    c=next
+  }
+  close(c.cx,br.right-c.w/2,1)
+  assert.ok(c.x+c.w/2<=br.right)
+  const expectedAvatarX=wide.W-(br.right-backroomPos.x)*c.zoom
+  close(project(c,backroomPos).x,expectedAvatarX,2)
+  assert.ok(project(c,backroomPos).x<wide.W*.3,'avatar and thin wall must sit on the far (left) side')
+
+  // Hall -> Backroom smooth-pans west without premature east-wall snap until reaching the target.
+  const fromHall=frame({x:841,y:1310},wide)
+  assert.ok(fromHall.cx>br.right-fromHall.w/2+10)
+  const firstHallStep=frame({x:839,y:1310},wide,fromHall)
+  assert.ok(firstHallStep.cx>br.right-firstHallStep.w/2+10,'must not snap on first frame from Hall')
+  let h=firstHallStep
+  for(let i=0;i<160;i++){
+    const next=frame({x:839,y:1310},wide,h)
+    assert.ok(next.x<=h.x,`unexpected eastward step at frame ${i}: ${next.x} > ${h.x}`)
+    h=next
+  }
+  close(h.cx,br.right-h.w/2,1)
+  assert.ok(h.x+h.w/2<=br.right)
+})
+
+test('S11.10 oracle • narrow viewport Backroom clamping and exact width threshold (w == 912)',()=>{
+  const br=hotel.bounds(400,1200)
+  const roomW=br.right-br.left
+  assert.equal(roomW,912)
+
+  // Narrow viewport (1240x780 @ zoom 1 -> w ~ 898 < 912) clamps cleanly to both walls.
+  const narrow=screens[4]
+  const west=frame({x:-50,y:1310},narrow,null,{zoom:1})
+  assert.ok(west.w<roomW)
+  assert.ok(west.x-west.w/2>=br.left)
+  close(west.x-west.w/2,br.left,1/west.scale+.05)
+  const east=frame({x:820,y:1310},narrow,null,{zoom:1})
+  assert.ok(east.x+east.w/2<=br.right)
+  close(east.x+east.w/2,br.right,1/east.scale+.05)
+  const mid=frame({x:384,y:1310},narrow,null,{zoom:1})
+  assert.ok(mid.x-mid.w/2>br.left&&mid.x+mid.w/2<br.right)
+  close(mid.cx,384,.01)
+
+  // Reduced motion on narrow Backroom preserves player centering (matches doorway test).
+  const narrowReduced=frame({x:-71,y:1310},narrow,null,{zoom:1,reduced:true})
+  close(project(narrowReduced,{x:-71,y:1310}).x,narrow.W/2,.26)
+
+  // Exact boundary w === 912 uses normal clamping (both walls flush at center 384).
+  // For W=912, H=700, zoom=1: z=min(912/510, clamp(min(912/740, 700/565), .92, 1.56))=1.2324 -> w=740.
+  // Pick zoom so w is exactly 912 using synthetic hotel + cameraFrame zoom ratio.
+  const exactHotel={bounds:()=>({name:'Backroom',left:-72,right:840,top:780,bottom:1840})}
+  const base=cameraFrame(null,{x:100,y:1310},exactHotel,{W:912,H:700,dpr:2,zoom:1,insets:{top:112,bottom:58}})
+  const exactZoom=1/base.zoom
+  assert.ok(exactZoom>=.8&&exactZoom<=1.25,`exactZoom=${exactZoom}`)
+  const atBoundary=cameraFrame(null,{x:100,y:1310},exactHotel,{W:912,H:700,dpr:2,zoom:exactZoom,insets:{top:112,bottom:58}})
+  close(atBoundary.w,912,.001)
+  close(atBoundary.cx,384,.001)
+  assert.ok(atBoundary.x-atBoundary.w/2>=br.left)
+  assert.ok(atBoundary.x+atBoundary.w/2<=br.right)
+
+  // Just above threshold (W=913 at same z=1 -> w=913 > 912) pins east wall flush to 840.
+  const justWide=cameraFrame(null,{x:100,y:1310},exactHotel,{W:913,H:700,dpr:2,zoom:exactZoom,insets:{top:112,bottom:58}})
+  assert.ok(justWide.w>912)
+  close(justWide.cx,840-justWide.w/2,.001)
+  assert.ok(justWide.x+justWide.w/2<=840)
 })

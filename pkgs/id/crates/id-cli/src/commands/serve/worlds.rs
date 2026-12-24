@@ -107,7 +107,7 @@ impl id_worlds::world_hub::WorldOpener for MemberReadReplicaOpener {
 }
 
 #[cfg(all(test, feature = "world-state"))]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod member_replica_config_tests {
     use super::*;
     use id_worlds::world_hub::WorldOpener;
@@ -681,13 +681,6 @@ pub fn resolve_world_idle_secs(given: Option<u64>, world_host: bool) -> Result<u
 
 #[cfg(feature = "world-state")]
 pub(super) const OUTBOX_FLUSH_SECS: u64 = 30;
-
-/// Directory of one durable world, relative to the data directory.
-#[cfg(feature = "world-state")]
-#[must_use]
-pub fn world_dir(name: &str) -> PathBuf {
-    PathBuf::from(WORLDS_DIR).join(name)
-}
 
 /// Validate a partition before using it as a single directory component.
 /// Keep the journal binding and CLI label grammar: 1–63 ASCII `[a-z0-9-]` bytes.

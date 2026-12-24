@@ -30,7 +30,11 @@ pkgs/id/apps/<game>/
     build.sh      # Builds `<game>-web.wasm` for standalone browser execution
 ```
 
-The four packaged apps currently wired to both platforms are:
+`build-apps.sh` automatically discovers every packaged app under
+`pkgs/id/apps/*/web/build.sh` (currently **373** apps with `web/main.roc` out of
+375 packaged apps under `pkgs/id/apps/*/app.toml`; override the per-app build
+timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds).
+Representative starter apps wired to both platforms include:
 
 - `pkgs/id/apps/chess`
 - `pkgs/id/apps/checkers`
@@ -43,10 +47,10 @@ With the pinned Roc nightly (`pkgs/id/nix/roc-version`), Zig (`pkgs/id/nix/zig-v
 `wasm-opt`, and `wasm-tools` on `PATH` (for example via `nix develop ./pkgs/id`):
 
 ```bash
-# 1. Build the freestanding wasm32 host + all 4 games and stage them into web/apps/
-bash pkgs/id/examples/roc-web-wasm/build-apps.sh
+# 1. Build the freestanding wasm32 host + discovered apps (or pass specific app IDs) and stage into web/apps/
+bash pkgs/id/examples/roc-web-wasm/build-apps.sh chess checkers space-invaders tic-tac-toe
 
-# 2. Run the end-to-end Node.js smoke suite against all 4 built *-web.wasm modules
+# 2. Run the end-to-end Node.js smoke suite against the built *-web.wasm modules
 node pkgs/id/examples/roc-web-wasm/test/smoke.mjs
 ```
 
@@ -60,11 +64,16 @@ python3 -m http.server 8080 --directory pkgs/id/examples/roc-web-wasm/web
 # Open http://localhost:8080/
 ```
 
-The browser launcher (`web/index.html`, `web/app.mjs`, `web/runtime.mjs`,
-`web/renderer.mjs`) switches between **Chess**, **Checkers**, **Space Invaders**,
-and **Tic-Tac-Toe**, renders both `Screen` JSON v1 documents (with xterm-256
-colours) and plain-text views, drives `time.tick:<ms>` subscriptions, supports
-1-player vs AI and 2-player hot-seat modes via `players` events, and persists
+The unified browser launcher (`web/index.html`, `web/app.mjs`, `web/runtime.mjs`,
+`web/renderer.mjs`, `web/embed.mjs`, `web/midway.mjs`, and
+`web/hosting-persistence-client.mjs`) registers **126** apps in `APP_CATALOG`
+across **7** category tabs (`All Apps`, `Games`, `Social`, `Knowledge`,
+`Viewers & Tools`, `Protocol Viewers`, and `Meta / Layout & Default View`) and
+supports **5** workspace layout presets (`single`, `split_h`, `split_v`,
+`quarters`, and `id_default_home`). It renders both `Screen` JSON v1 documents
+(with xterm-256 colours) and plain-text views, drives `time.tick:<ms>`
+subscriptions, supports 1-player vs AI and 2-player hot-seat modes via `players`
+events, manages background sessions via `WasmSessionPool`, and persists
 snapshots to `localStorage`.
 
 ## ABI

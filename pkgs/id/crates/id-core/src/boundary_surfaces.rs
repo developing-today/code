@@ -64,9 +64,9 @@ impl Surface {
     /// The surface's stable name, as recorded in the decision log.
     pub const fn name(self) -> &'static str {
         match self {
-            Surface::SignupLogin => "signup_login",
-            Surface::WorldMembershipBlobs => "world_membership_blobs",
-            Surface::BridgeFederationRelay => "bridge_federation_relay",
+            Self::SignupLogin => "signup_login",
+            Self::WorldMembershipBlobs => "world_membership_blobs",
+            Self::BridgeFederationRelay => "bridge_federation_relay",
         }
     }
 
@@ -75,12 +75,12 @@ impl Surface {
     /// surface, and the adapter allows without evaluating.
     pub const fn enforcement_points(self) -> &'static [EnforcementPoint] {
         match self {
-            Surface::SignupLogin => &[EnforcementPoint::AccountCreation, EnforcementPoint::Login],
-            Surface::WorldMembershipBlobs => &[
+            Self::SignupLogin => &[EnforcementPoint::AccountCreation, EnforcementPoint::Login],
+            Self::WorldMembershipBlobs => &[
                 EnforcementPoint::WorldMembership,
                 EnforcementPoint::BlobStorage,
             ],
-            Surface::BridgeFederationRelay => &[
+            Self::BridgeFederationRelay => &[
                 EnforcementPoint::BridgeFederation,
                 EnforcementPoint::RelayTransit,
             ],
@@ -92,25 +92,23 @@ impl Surface {
     /// addition to any planes the operator's policy itself requires.
     pub const fn hop_planes(self) -> &'static [Plane] {
         match self {
-            Surface::SignupLogin => &[Plane::Transport, Plane::Storage],
-            Surface::WorldMembershipBlobs => &[Plane::Storage, Plane::Processing],
-            Surface::BridgeFederationRelay => &[Plane::Transport],
+            Self::SignupLogin => &[Plane::Transport, Plane::Storage],
+            Self::WorldMembershipBlobs => &[Plane::Storage, Plane::Processing],
+            Self::BridgeFederationRelay => &[Plane::Transport],
         }
     }
 
     /// The surface a specific enforcement point belongs to. `None` for
     /// points outside this step's scope table (capability grants are a
     /// separate, minimal surface in §8, not part of issue #7787's three).
-    pub const fn for_point(point: EnforcementPoint) -> Option<Surface> {
+    pub const fn for_point(point: EnforcementPoint) -> Option<Self> {
         match point {
-            EnforcementPoint::AccountCreation | EnforcementPoint::Login => {
-                Some(Surface::SignupLogin)
-            }
+            EnforcementPoint::AccountCreation | EnforcementPoint::Login => Some(Self::SignupLogin),
             EnforcementPoint::WorldMembership | EnforcementPoint::BlobStorage => {
-                Some(Surface::WorldMembershipBlobs)
+                Some(Self::WorldMembershipBlobs)
             }
             EnforcementPoint::BridgeFederation | EnforcementPoint::RelayTransit => {
-                Some(Surface::BridgeFederationRelay)
+                Some(Self::BridgeFederationRelay)
             }
             EnforcementPoint::CapabilityGrant => None,
         }
@@ -159,20 +157,17 @@ impl FrameworkOutcome {
     /// proceeds (the user is told; the decision is logged); `StepUp` and
     /// `Quarantine` are not plain access, and `Deny` refuses.
     pub const fn is_allow(&self) -> bool {
-        matches!(
-            self,
-            FrameworkOutcome::Allow | FrameworkOutcome::Warn { .. }
-        )
+        matches!(self, Self::Allow | Self::Warn { .. })
     }
 
     /// The outcome's stable name, as recorded in the decision log.
     pub const fn name(&self) -> &'static str {
         match self {
-            FrameworkOutcome::Allow => "allow",
-            FrameworkOutcome::Warn { .. } => "warn",
-            FrameworkOutcome::StepUp { .. } => "step_up",
-            FrameworkOutcome::Quarantine { .. } => "quarantine",
-            FrameworkOutcome::Deny { .. } => "deny",
+            Self::Allow => "allow",
+            Self::Warn { .. } => "warn",
+            Self::StepUp { .. } => "step_up",
+            Self::Quarantine { .. } => "quarantine",
+            Self::Deny { .. } => "deny",
         }
     }
 }

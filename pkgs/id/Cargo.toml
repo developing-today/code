@@ -22,6 +22,7 @@ categories = ["command-line-utilities", "network-programming"]
 resolver = "3"
 members = [
   "crates/id-core",
+  "crates/id-wire",
   "crates/id-pcap",
   "crates/id-config",
   "crates/id-caps",
@@ -54,6 +55,9 @@ members = [
   "crates/id-bridge-irc",
   "crates/id-transport-nats",
   "examples/flock-rapier-replay",
+  "examples/flock-avian",
+  "examples/flock-comparison",
+  "examples/flock-component",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -218,7 +222,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 tempfile = "3"
-tigerbeetle = { version = "=0.18.0", optional = true }
+tigerbeetle = { version = "=0.18.1", optional = true }
 tokio = { version = "1", features = ["full"] }
 # TOML parser for the server config (P2.9).
 toml = "1"
@@ -260,7 +264,7 @@ webpki-roots = "1"
 # #3808): required in every build variant, not only `world`/`web`.
 sha2 = "0.11"
 # Durable board receipt adapter in src/boards/receipts.rs.
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # HMAC-SHA512 for the Seitan V2 invite ID and Ed25519 seed (P6.1, src/seitan/derive.rs). Already in the lock.
 # scrypt for the Seitan V2 stretch (P6.1). Already in the lock as a transitive dependency.
 # wasmtime moved to id-worlds in step 5b of the crate split (#4408):
@@ -468,6 +472,10 @@ incremental = true
 [profile.release]
 # Optimize for size and speed
 opt-level = 3
+# Explicit (#27331): release wraps on integer overflow while
+# tests panic; profile.ci-check inherits this, so release-shaped
+# tests wrap exactly like production.
+overflow-checks = false
 lto = "thin"
 codegen-units = 1
 strip = true
