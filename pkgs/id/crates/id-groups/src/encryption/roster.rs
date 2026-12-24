@@ -19,6 +19,7 @@ pub struct Roster;
 /// The members one device believes are in the group. Kept sorted, so every device serializes the
 /// same members to the same bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RosterState {
     members: BTreeSet<VerifyingKey>,
 }
@@ -74,5 +75,30 @@ impl GroupMembership<VerifyingKey, Hash> for Roster {
 
     fn members(y: &Self::State) -> Result<HashSet<VerifyingKey>, Self::Error> {
         Ok(y.members.iter().copied().collect())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use p2panda_core::SigningKey;
+
+    use super::*;
+
+    #[test]
+    fn roster_state_round_trips_and_rejects_unknown_fields() {
+        let member = SigningKey::from_bytes(&[11_u8; 32]).verifying_key();
+        let state = Roster::create(member, &[member]).unwrap();
+
+        let mut value = serde_json::to_value(&state).unwrap();
+        let rt: RosterState = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(rt, state);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("shadow_member".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<RosterState>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
     }
 }
