@@ -1,11 +1,13 @@
 """RFC 2183 Content-Disposition tests (#27464). Oracle: RFC 2183."""
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "rfc2183_content_disposition.py"
 spec = importlib.util.spec_from_file_location("rfc2183", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod  # dataclass resolution needs registration
 spec.loader.exec_module(mod)
 
 
