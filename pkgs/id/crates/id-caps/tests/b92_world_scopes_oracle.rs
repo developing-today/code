@@ -15,11 +15,14 @@ fn world_scopes_roles_and_names_parse_deterministically() {
 
 #[test]
 fn world_scopes_attenuation_forbids_widening_and_invalid_bits() {
+    // Attenuation is delegation now: holder must carry DELEGATE, requested
+    // must keep JOIN.
     assert_eq!(
-        WorldScopes::GUEST.attenuate(WorldScopes::JOIN),
+        WorldScopes::ALL.attenuate(WorldScopes::JOIN),
         Some(WorldScopes::JOIN)
     );
-    assert_eq!(WorldScopes::GUEST.attenuate(WorldScopes::MODERATOR), None);
+    assert_eq!(WorldScopes::ALL.attenuate(WorldScopes::MODERATOR), None);
+    assert_eq!(WorldScopes::GUEST.attenuate(WorldScopes::JOIN), None);
     assert_eq!(WorldScopes::from_bits(0xFF), None);
     assert_eq!(
         WorldScopes::from_bits(WorldScopes::all_recognized().bits()),

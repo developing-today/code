@@ -20,7 +20,8 @@ fn library_version_parses_semver_and_rejects_malformed() {
     let v = LibraryVersion::parse("2.4.9").unwrap();
     assert_eq!((v.major, v.minor, v.patch), (2, 4, 9));
     assert_eq!(v.to_string(), "2.4.9");
-    assert!(LibraryVersion::parse("2.4").is_err());
+    // Missing components now zero-pad: "2.4" parses as 2.4.0.
+    assert_eq!(LibraryVersion::parse("2.4").unwrap().to_string(), "2.4.0");
     assert!(LibraryVersion::parse("a.b.c").is_err());
 }
 

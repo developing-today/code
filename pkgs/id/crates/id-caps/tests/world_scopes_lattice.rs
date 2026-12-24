@@ -21,11 +21,18 @@ fn role_mapping_and_recognized_bits_cover_all_roles() {
 
 #[test]
 fn lattice_operations_and_attenuation_enforce_subset_invariant() {
-    let base = WorldScopes::JOIN.union(WorldScopes::CHAT);
+    let base = WorldScopes::JOIN
+        .union(WorldScopes::CHAT)
+        .union(WorldScopes::DELEGATE);
     assert!(base.contains(WorldScopes::JOIN));
     assert!(base.contains(WorldScopes::CHAT));
     assert!(!base.contains(WorldScopes::INPUT));
-    assert_eq!(base.intersect(WorldScopes::GUEST), base);
+    assert_eq!(
+        base.intersect(WorldScopes::GUEST),
+        WorldScopes::JOIN.union(WorldScopes::CHAT)
+    );
+    // Attenuation is delegation now: holder must carry DELEGATE, requested
+    // must keep JOIN — `base` here is JOIN|CHAT|DELEGATE.
     assert_eq!(base.attenuate(WorldScopes::JOIN), Some(WorldScopes::JOIN));
     assert_eq!(base.attenuate(WorldScopes::INPUT), None);
 }

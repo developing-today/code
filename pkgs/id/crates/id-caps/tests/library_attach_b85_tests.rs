@@ -15,7 +15,8 @@ fn library_version_parses_semver_and_rejects_malformed_strings() {
     assert_eq!(v.patch, 3);
     assert_eq!(v.to_string(), "1.2.3");
 
-    assert!(LibraryVersion::parse("1.2").is_err());
+    // Missing components now zero-pad: "1.2" parses as 1.2.0.
+    assert_eq!(LibraryVersion::parse("1.2").unwrap().to_string(), "1.2.0");
     assert!(LibraryVersion::parse("not-a-version").is_err());
 }
 

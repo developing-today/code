@@ -24,8 +24,11 @@ fn world_scopes_presets_and_predicates() {
 
 #[test]
 fn world_scopes_attenuation_is_monotonic() {
-    let parent = WorldScopes::GUEST;
+    // Attenuation is delegation now: holder must carry DELEGATE, requested
+    // must keep JOIN.
+    let parent = WorldScopes::GUEST.union(WorldScopes::DELEGATE);
     assert_eq!(parent.attenuate(WorldScopes::JOIN), Some(WorldScopes::JOIN));
+    assert_eq!(WorldScopes::GUEST.attenuate(WorldScopes::JOIN), None);
     assert_eq!(parent.attenuate(WorldScopes::MODERATOR), None);
 
     let combined = WorldScopes::JOIN.union(WorldScopes::CHAT);

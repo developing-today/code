@@ -32,11 +32,14 @@ fn governance_scopes_algebra_and_monotonic_attenuation() {
         granted.intersect(GovernanceScopes::HIDE),
         GovernanceScopes::HIDE
     );
+    // Attenuation is delegation now: the holder must carry DELEGATE.
+    let delegating = granted.union(GovernanceScopes::DELEGATE);
     assert_eq!(
-        granted.attenuate(GovernanceScopes::FLAG),
+        delegating.attenuate(GovernanceScopes::FLAG),
         Some(GovernanceScopes::FLAG)
     );
-    assert_eq!(granted.attenuate(GovernanceScopes::EXPEL), None);
+    assert_eq!(delegating.attenuate(GovernanceScopes::EXPEL), None);
+    assert_eq!(granted.attenuate(GovernanceScopes::FLAG), None);
 }
 
 #[test]

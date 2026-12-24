@@ -15,7 +15,8 @@ fn library_version_parse_display_and_ordering() {
     assert_eq!(v1.to_string(), "1.0.0");
     assert!(v1 < v1_1);
     assert!(v1_1 < v2);
-    assert!(LibraryVersion::parse("1.0").is_err());
+    // Missing components now zero-pad: "1.0" parses as 1.0.0.
+    assert_eq!(LibraryVersion::parse("1.0").unwrap(), v1);
     assert!(LibraryVersion::parse("abc").is_err());
 }
 

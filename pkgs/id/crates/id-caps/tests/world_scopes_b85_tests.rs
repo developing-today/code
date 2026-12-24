@@ -17,8 +17,11 @@ fn guest_and_all_scopes_satisfy_inclusion_and_bit_round_trip() {
 
 #[test]
 fn attenuation_allows_subsets_and_refuses_widening() {
-    let held = WorldScopes::GUEST;
+    // Attenuation is delegation now: holder must carry DELEGATE, requested
+    // must keep JOIN.
+    let held = WorldScopes::GUEST.union(WorldScopes::DELEGATE);
     assert_eq!(held.attenuate(WorldScopes::JOIN), Some(WorldScopes::JOIN));
+    assert_eq!(WorldScopes::GUEST.attenuate(WorldScopes::JOIN), None);
     assert_eq!(held.attenuate(WorldScopes::DELEGATE), None);
     assert_eq!(held.intersect(WorldScopes::CHAT), WorldScopes::CHAT);
 }

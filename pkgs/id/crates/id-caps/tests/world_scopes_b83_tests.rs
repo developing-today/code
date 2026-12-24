@@ -18,11 +18,14 @@ fn world_scopes_guest_attenuation_and_role_checks() {
     assert!(!WorldScopes::GUEST.is_builder());
     assert!(!WorldScopes::GUEST.is_moderator());
 
+    // Attenuation is delegation now: the holder must carry DELEGATE and
+    // the requested set must keep JOIN (world_scopes.rs `attenuate`).
     assert_eq!(
-        WorldScopes::GUEST.attenuate(WorldScopes::JOIN),
+        WorldScopes::ALL.attenuate(WorldScopes::JOIN),
         Some(WorldScopes::JOIN)
     );
-    assert_eq!(WorldScopes::GUEST.attenuate(WorldScopes::BUILDER), None);
+    assert_eq!(WorldScopes::ALL.attenuate(WorldScopes::BUILDER), None);
+    assert_eq!(WorldScopes::GUEST.attenuate(WorldScopes::JOIN), None);
 }
 
 #[test]
