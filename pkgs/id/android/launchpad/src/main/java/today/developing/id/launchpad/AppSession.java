@@ -27,19 +27,35 @@ final class AppSession {
     final String label, description, svg, rgb;
     final boolean signedIn;
     final boolean confirmedSignedOut;
+    /** The signed-in user's graph identity (`u-<hex>`), retained
+     * for scoped first-party calls (Atlas search, #30921). Null
+     * unless signed in; never rendered — the badge shows only the
+     * account tail, exactly as before. */
+    final String userId;
 
     private AppSession(String label, String description, boolean signedIn, boolean confirmedSignedOut) {
-        this(label, description, signedIn, confirmedSignedOut, "", "");
+        this(label, description, signedIn, confirmedSignedOut, "", "", null);
     }
 
     private AppSession(String label, String description, boolean signedIn, boolean confirmedSignedOut,
                        String svg, String rgb) {
+        this(label, description, signedIn, confirmedSignedOut, svg, rgb, null);
+    }
+
+    private AppSession(String label, String description, boolean signedIn, boolean confirmedSignedOut,
+                       String svg, String rgb, String userId) {
         this.svg = svg;
         this.rgb = rgb;
         this.label = label;
         this.description = description;
         this.signedIn = signedIn;
         this.confirmedSignedOut = confirmedSignedOut;
+        this.userId = userId;
+    }
+
+    /** The signed-in user's graph identity, or null when signed out. */
+    String userId() {
+        return signedIn ? userId : null;
     }
 
     boolean isSettled() {
@@ -99,7 +115,7 @@ final class AppSession {
         String symbol = profile.optString("symbol", "");
         String label = symbol.matches("[🌱🦊🐙🦉🐝🐢🌻🪐🌙🌊🍄🦋]") ? symbol + " " + name : name;
         return new AppSession(label, "Signed in to this app as " + name + ".", true, false,
-                profile.optString("svg", ""), profile.optString("rgb", ""));
+                profile.optString("svg", ""), profile.optString("rgb", ""), (String) id);
     }
 
     static AppSession check(String session) {
