@@ -172,7 +172,8 @@ try {
   const target=new URL(await page.locator('#panel iframe').getAttribute('src'))
   assert.equal(target.origin,service.origin)
   assert.equal(target.pathname,'/try/player/')
-  assert.deepEqual(Object.fromEntries(target.searchParams),{app:'irc',room:'links',target:'id:app/super'})
+  // Feedback retains the Super return route without entering cabinet mode.
+  assert.deepEqual(Object.fromEntries(target.searchParams),{app:'irc',room:'links',target:'id:app/super',return:'super'})
   await close(page)
   // Stay inside the 96 px two-way Say radius, even while facing away.
   await move(page,'ArrowLeft','x',-600)
