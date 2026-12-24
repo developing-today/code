@@ -309,6 +309,12 @@ self_test() {
     return 1
   fi
   trap 'rm -rf "$tmp"' RETURN
+  local self_script
+  self_script="$(script_self_path)" || self_script=""
+  if [ -z "$self_script" ]; then
+    echo "release-gate self-test: cannot resolve script path" >&2
+    return 1
+  fi
   mkdir -p "$tmp/bin"
   cat >"$tmp/bin/gh" <<'FAKE_GH'
 #!/usr/bin/env bash
@@ -353,11 +359,18 @@ JSON
 esac
 FAKE_GH
   chmod +x "$tmp/bin/gh"
+  git init -q "$tmp/gate-repo" || {
+    echo "release-gate self-test: git init failed" >&2
+    return 1
+  }
 
   run_gate_case() {
     local fixture="$1" expected="$2" sha="${3:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" got=0
-    GH_FIXTURE="$fixture" GH_TOKEN=test GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
-      PATH="$tmp/bin:$PATH" bash "$0" "$sha" >"$tmp/output" 2>&1 || got=$?
+    (
+      cd "$tmp/gate-repo" &&
+        GH_FIXTURE="$fixture" GH_TOKEN=test GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
+          PATH="$tmp/bin:$PATH" bash "$self_script" "$sha"
+    ) >"$tmp/output" 2>&1 || got=$?
     if [ "$got" = "$expected" ]; then
       echo "ok: full gate fixture $fixture (exit $got)"
     else
