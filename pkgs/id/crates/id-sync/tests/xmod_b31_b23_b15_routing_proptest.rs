@@ -32,13 +32,13 @@ use b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SkipReason, Source, StopReason, plan,
 };
 use b20_request_identity::RequestId;
-use b23_routing_state::{
-    LinkStatus, RouteObservation, RoutingMode, RoutingPolicy, RoutingState,
-};
+use b23_routing_state::{LinkStatus, RouteObservation, RoutingMode, RoutingPolicy, RoutingState};
 use b31_peer_classes::{
     Decision, DenyReason, Direction, GateEvidence, Operation, PeerClass, PeerPolicy, decide,
 };
-use b32_ingest_gate::{FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, sign_envelope};
+use b32_ingest_gate::{
+    FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, sign_envelope,
+};
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 

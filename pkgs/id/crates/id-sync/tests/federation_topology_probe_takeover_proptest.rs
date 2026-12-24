@@ -6,9 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::{Signer, SigningKey};
-use id_sync::federation::slices::b02_key_revocation::{
-    HistoricalValidity, RevalidationEvidence,
-};
+use id_sync::federation::slices::b02_key_revocation::{HistoricalValidity, RevalidationEvidence};
 use id_sync::federation::slices::b23_routing_state::LinkStatus;
 use id_sync::federation::slices::b24_topology_probe::{
     ConfigError, ProbeConfig, ProbeError, Prober, RespondError, respond,

@@ -18,9 +18,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b17_query_grants::{OriginQuery, RelayGrant};
-use id_sync::federation::slices::b20_request_identity::{
-    QueryBinding, RequestId, RequestIdentity,
-};
+use id_sync::federation::slices::b20_request_identity::{QueryBinding, RequestId, RequestIdentity};
 use id_sync::federation::slices::b22_loop_inform::{
     Arrival, LoopInformer, NoticeKind, Refusal, verify_notice,
 };
