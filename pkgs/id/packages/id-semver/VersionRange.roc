@@ -66,7 +66,16 @@ VersionRange := {}.{
     }
 
     ComparedCandidate := { candidate : Str, before_matches : Bool, after_matches : Bool }.{}
-    CompareFailure := [InvalidBefore, InvalidAfter, InvalidCandidate, CandidateLimit].{}
+    CompareFailure := [InvalidBefore, InvalidAfter, InvalidCandidate, CandidateLimit].{
+        is_eq : CompareFailure, CompareFailure -> Bool
+        is_eq = |a, b| match (a, b) {
+            (InvalidBefore, InvalidBefore) => Bool.True
+            (InvalidAfter, InvalidAfter) => Bool.True
+            (InvalidCandidate, InvalidCandidate) => Bool.True
+            (CandidateLimit, CandidateLimit) => Bool.True
+            _ => Bool.False
+        }
+    }
 
     ## Compare acceptance over the supplied candidates, not over the space
     ## of all possible versions. Never return a partial comparison.
