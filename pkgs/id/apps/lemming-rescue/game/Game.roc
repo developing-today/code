@@ -293,9 +293,9 @@ capped = |m| Tape.capped(m, max_path)
 select : Model, Str -> Model
 select = |m, key| {
     live = List.keep_if(RocList.indices(List.len(m.lems)), |i| active(lem_at(m.lems, i)))
-    ahead = if key == "d" { List.first(List.keep_if(live, |i| i > m.sel)) } else { List.last(List.keep_if(live, |i| i < m.sel)) }
+    forward = if key == "d" { List.first(List.keep_if(live, |i| i > m.sel)) } else { List.last(List.keep_if(live, |i| i < m.sel)) }
     wrapped = if key == "d" { List.first(live) } else { List.last(live) }
-    match ahead {
+    match forward {
         Ok(i) => { ..m, sel: i }
         Err(_) => match wrapped {
             Ok(i) => { ..m, sel: i }
