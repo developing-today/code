@@ -28,6 +28,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run three-pane/server-switch-exec/cards/hidden-view witnesses (#26048 #26243 #26157 #26103 lane-HC)
+        run: |
+          grep -q 'pub fn three_pane_regions' pkgs/id/crates/id-tui-shell/src/world_mux.rs
+          grep -q 'pub fn draw_three_pane' pkgs/id/crates/id-tui-shell/src/world_mux/draw.rs
+          grep -q 'export async function executeServerSwitch' pkgs/id/web/src/server-switch.ts
+          grep -q 'sort_hand :' pkgs/id/packages/id-cards/Cards.roc
+          grep -q 'commit_checked_all :' pkgs/id/packages/id-hidden-view/HiddenView.roc
       - name: Run sdp-dcmap/rust-method/smtp-8bitmime/kubelet-restart tests (#29442 #29443 #29444 #29445 lane-GR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_sdp_dcmap_check.py' -v
