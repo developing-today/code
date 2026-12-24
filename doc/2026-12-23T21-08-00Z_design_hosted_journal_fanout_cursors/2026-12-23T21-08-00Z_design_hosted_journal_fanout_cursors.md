@@ -166,3 +166,8 @@ The D1 store (`src/d1-bridge-store.ts`) now numbers its log the same way, and a 
 - `bridge_consumer_groups` is created with the bridge schema in both stores and joins `MIGRATED_TABLES`. The D1 rehome copies each group's cursor, without leases.
 
 Cross-tenant operator groups (section 6) and the push hint (slice 4) are not built yet. The first reader (slice 3) is next.
+
+## 2026-12-24T04:30:00Z Update: slice 3 and slice 5
+
+- **Slice 3 needs a different first reader.** The meter rollup was the planned candidate, but it no longer reads the log. Storage and request counts now come from trigger-kept meters in the UserDO and the D1 log (#29613, #29614), and the cron writes the rollup from those counters in constant time per tenant (#29599, run hourly since #29651). A first reader should instead be a projection that has to see every event: a search index, a feed or the self-hosted bridge of slice 6.
+- **Slice 5 is filed as #29679.** The server side is complete: `GET /v1/log` and the group poll already serve entries after an offset with their bytes. What remains is in the native client, `pkgs/id/crates/id-sync/src/bridge_http.rs`. It should resume from a group's committed offset, fall back to the per-author `pull_all`, and decide whether a log poll needs the bridge proof headers or whether the bearer credential suffices.
