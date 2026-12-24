@@ -484,3 +484,25 @@ expect {
     }
     empty_ok and history_ok and depth_ok and slots_ok and preset_ok
 }
+
+## encode_lines and decode_lines round-trip a full workspace, including text
+## with tabs, newlines and percent signs, and refuse broken saves.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    ws1 = Workspace.record_entry(base, "a\tb", "50% of\n2", "1")
+    ws2 = match Workspace.save_preset(ws1, "p", "x", "y") {
+        Ok(saved) => saved
+        Err(_) => ws1
+    }
+    text = Workspace.encode_lines("set 50%\tnow", ws2)
+    round = match Workspace.decode_lines(text, base) {
+        Ok(back) => back.command == "set 50%\tnow" and back.state == ws2
+        Err(_) => Bool.False
+    }
+    starts = Str.starts_with(text, "ws1\nstate\tset 50%25%09now\n")
+    no_state = Workspace.decode_lines("ws1\ncaps\t10\t10\t1\nactive\t\t", base) == Err(BadSnapshot)
+    twice = Workspace.decode_lines("${text}\nstate\tagain", base) == Err(BadSnapshot)
+    zero_seq = Workspace.decode_lines("ws1\nstate\t\ncaps\t10\t10\t0\nactive\t\t", base) == Err(BadSnapshot)
+    bad_escape = Workspace.decode_lines("ws1\nstate\t%zz\ncaps\t10\t10\t1\nactive\t\t", base) == Err(BadSnapshot)
+    round and starts and no_state and twice and zero_seq and bad_escape
+}
