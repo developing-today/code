@@ -32,7 +32,15 @@ fn sign_ann(
 #[test]
 fn verify_listing_accepts_world_and_app_without_facts() {
     let node_id = [0x51; 32];
-    let world_ann = sign_ann(51, Subject::Endpoint { node_id, relay: None }, Visibility::Listed, None);
+    let world_ann = sign_ann(
+        51,
+        Subject::Endpoint {
+            node_id,
+            relay: None,
+        },
+        Visibility::Listed,
+        None,
+    );
     let listing = verify_listing(&world_ann, None, ListingSource::Registry, 2_000).unwrap();
     assert_eq!(listing.world_id(), world_ann.announcement.world_id);
     assert_eq!(listing.subject, ListingSubject::World { node_id });
@@ -40,7 +48,12 @@ fn verify_listing_accepts_world_and_app_without_facts() {
     assert!(listing.operator().is_none());
 
     let content_hash = [0x52; 32];
-    let app_ann = sign_ann(52, Subject::Program { content_hash }, Visibility::Listed, None);
+    let app_ann = sign_ann(
+        52,
+        Subject::Program { content_hash },
+        Visibility::Listed,
+        None,
+    );
     let app_listing = verify_listing(&app_ann, None, ListingSource::Direct, 2_000).unwrap();
     assert_eq!(app_listing.subject, ListingSubject::App { content_hash });
 }

@@ -7,9 +7,8 @@ use id_core::recovery_codes::{GeneratedRecoveryCodes, RECOVERY_SLOT_COUNT, Recov
 #[test]
 fn generated_recovery_codes_binds_all_ten_slots_and_commitments() {
     let identity = [0x99u8; 32];
-    let set = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
-        [slot.index().wrapping_add(10); 13]
-    });
+    let set =
+        GeneratedRecoveryCodes::from_entropy(&identity, |slot| [slot.index().wrapping_add(10); 13]);
 
     assert_eq!(set.commitments().len(), RECOVERY_SLOT_COUNT);
     for slot in RecoverySlot::all() {

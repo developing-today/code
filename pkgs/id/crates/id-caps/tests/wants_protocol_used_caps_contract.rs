@@ -100,11 +100,7 @@ fn fixture_tree(app_body: &str) -> BTreeMap<PathBuf, String> {
 }
 
 fn scan_app(app_body: &str) -> Result<UsedCaps, UsedCapsError> {
-    derive_used_caps(
-        &fixture_tree(app_body),
-        Path::new("/fx/app/main.roc"),
-        None,
-    )
+    derive_used_caps(&fixture_tree(app_body), Path::new("/fx/app/main.roc"), None)
 }
 
 fn cap_set(items: &[&str]) -> BTreeSet<String> {
@@ -220,7 +216,10 @@ fn persisted_record_wire_format_round_trips_and_rejects_malformed_json()
     ];
     for raw in bad_records {
         assert!(
-            matches!(UsedCaps::parse_record(raw), Err(UsedCapsError::InvalidRecord(_))),
+            matches!(
+                UsedCaps::parse_record(raw),
+                Err(UsedCapsError::InvalidRecord(_))
+            ),
             "expected InvalidRecord for: {raw}"
         );
     }
@@ -308,7 +307,10 @@ wants = |_model| "{\"v\":1,\"requests\":[{\"id\":\"r1\",\"cap\":\"time.now\"}]}"
 
     // Unparseable error on missing entry file.
     let missing_file = derive_used_caps(&tree, Path::new("/fx/app/missing.roc"), None);
-    assert!(matches!(missing_file, Err(UsedCapsError::Unparseable { .. })));
+    assert!(matches!(
+        missing_file,
+        Err(UsedCapsError::Unparseable { .. })
+    ));
     Ok(())
 }
 

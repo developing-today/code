@@ -48,11 +48,15 @@ fn visitors_grant_act_arrive_depart_and_presence_roster() {
 
     let human = [9_u8; 32];
     let mut visitors = Visitors::new("studio", "owner");
-    visitors.grant(&registry, "owner", human, "visitor", 100).unwrap();
+    visitors
+        .grant(&registry, "owner", human, "visitor", 100)
+        .unwrap();
     assert!(visitors.is_visitor(&human));
     assert_eq!(visitors.grants().len(), 1);
 
-    visitors.act(&registry, &human, &VisitorAct::PostChat, 110).unwrap();
+    visitors
+        .act(&registry, &human, &VisitorAct::PostChat, 110)
+        .unwrap();
     let summary = visitors.arrive(&human, &[], 120).unwrap();
     assert!(summary.is_quiet());
 

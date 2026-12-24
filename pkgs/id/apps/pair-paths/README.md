@@ -1,6 +1,6 @@
 # Pair Paths (pair-paths)
 
-A Numberlink-style path puzzle on `roc-world`, `roc-web-wasm` and `roc-stdio`. Join each pair of matching letters with a path of orthogonal steps. Paths may not cross, and together they must fill every cell of the grid.
+A Numberlink-style path puzzle on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`. Join each pair of matching letters with a path of orthogonal steps. Paths may not cross, and together they must fill every cell of the grid.
 
 The game is pure: it reads no clock and no random source. The deal comes from the seed alone, so the same seed and the same moves give the same game on every surface.
 
@@ -17,12 +17,12 @@ A deal starts from a path that snakes through every cell, shuffles it with backb
 
 ## Controls
 
-| Surface  | Control                                                                 |
-| -------- | ----------------------------------------------------------------------- |
-| Text     | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints |
-| Text     | `clear <letter>`, `reset`, `new <seed> [5|6|7|8]`                     |
-| Pointer  | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish |
-| Pointer  | A secondary tap clears the path under it                                |
+| Surface | Control                                                                                                                                |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Text    | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints                                            |
+| Text    | `clear <letter>`, `reset`, `new <seed> [5                                                                                              | 6   | 7   | 8]` |
+| Pointer | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish |
+| Pointer | A secondary tap clears the path under it                                                                                               |
 
 Rows and columns are numbered from 1, so `draw a 1,1 1,2 2,2` runs from the top-left corner.
 
@@ -39,7 +39,7 @@ A snapshot encodes a JSON object (`version: 1`) holding `seed`, `size_pref` (`0`
 Declared in `app.toml`:
 
 - Route: `/pair-paths` (`[interfaces.web]`, `mode = "adapter"`)
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/pair-paths-web.wasm`
 - Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)

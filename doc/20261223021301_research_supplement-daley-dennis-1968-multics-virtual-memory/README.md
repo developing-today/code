@@ -9,7 +9,7 @@
 
 ## 1. Two-Dimensional Segmented Virtual Memory
 
-Published in *Communications of the ACM* Vol. 11, No. 5 (May 1968, pp. 306--312; DOI `10.1145/363095.363139`), Robert C. Daley and Jack B. Dennis detailed how Multics combined segmentation and paging to support process isolation, dynamic linking, and safe inter-process sharing of both procedures and data. Rather than exposing a single flat linear address space, Multics addressed memory via a two-part generalized address `(segment_number, word_offset)`.
+Published in _Communications of the ACM_ Vol. 11, No. 5 (May 1968, pp. 306--312; DOI `10.1145/363095.363139`), Robert C. Daley and Jack B. Dennis detailed how Multics combined segmentation and paging to support process isolation, dynamic linking, and safe inter-process sharing of both procedures and data. Rather than exposing a single flat linear address space, Multics addressed memory via a two-part generalized address `(segment_number, word_offset)`.
 
 ## 2. Per-Process Descriptor Segments and Per-Segment Page Tables
 

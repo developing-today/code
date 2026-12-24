@@ -3,14 +3,14 @@
 Each seat completes six turns. Roll up to three times per turn and bank
 a different contract each time. The highest total wins. Tied leaders draw.
 
-| Contract | Payout |
-| --- | --- |
-| Sum | Total of all five dice |
-| Pairs | Twice each distinct face appearing at least twice |
-| Triple | Sum plus 8 for three or more matching dice |
-| Run | 25 for four consecutive faces or 35 for five |
-| House | 30 for a triple and a separate pair |
-| Crown | 40 for four matching dice or 50 for five |
+| Contract | Payout                                            |
+| -------- | ------------------------------------------------- |
+| Sum      | Total of all five dice                            |
+| Pairs    | Twice each distinct face appearing at least twice |
+| Triple   | Sum plus 8 for three or more matching dice        |
+| Run      | 25 for four consecutive faces or 35 for five      |
+| House    | 30 for a triple and a separate pair               |
+| Crown    | 40 for four matching dice or 50 for five          |
 
 Before rolling, **U** cycles 1–4 humans and **V** sets CPU difficulty.
 Roll with **X**. Navigate with **A/D** and toggle holds with **Z** to
@@ -27,10 +27,10 @@ recorded move path; malformed snapshots fall back to `init(0)`).
 
 ## Platforms and capabilities
 
-Declared in `app.toml`:
+Declared in `app.toml` (`id = "vault-dice"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`):
 
 - Route: `/vault-dice` (`[interfaces.web]`, `mode = "adapter"`)
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/vault-dice-web.wasm`
 - Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)

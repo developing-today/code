@@ -303,7 +303,8 @@ fn test_s2_content_by_a_removed_author_after_a_voided_add_is_voided() {
 #[test]
 fn test_s2_mutual_removal_removes_both() {
     let mut b = Builder::default();
-    b.op(0, 'A', &[], create(&['A', 'B', 'C']));
+    // The creator is Admin (#24636). Keep that role outside the manager cycle.
+    b.op(0, 'C', &[], create(&['C', 'A', 'B']));
     b.op(1, 'A', &[0], remove('B'));
     b.op(2, 'B', &[0], remove('A'));
     check(
@@ -315,9 +316,9 @@ fn test_s2_mutual_removal_removes_both() {
 }
 
 #[test]
-fn test_s2_three_cycle_removes_every_member() {
+fn test_s2_three_cycle_removes_every_cycle_member() {
     let mut b = Builder::default();
-    b.op(0, 'A', &[], create(&['A', 'B', 'C']));
+    b.op(0, 'D', &[], create(&['D', 'A', 'B', 'C']));
     b.op(1, 'A', &[0], remove('B'));
     b.op(2, 'B', &[0], remove('C'));
     b.op(3, 'C', &[0], remove('A'));
@@ -325,7 +326,37 @@ fn test_s2_three_cycle_removes_every_member() {
         "4b three-cycle",
         &b.steps,
         &[(0, true), (1, true), (2, true), (3, true)],
-        &[],
+        &['D'],
+    );
+}
+
+#[test]
+fn test_s2_mutual_removal_cannot_remove_the_creator_admin() {
+    let mut b = Builder::default();
+    b.op(0, 'A', &[], create(&['A', 'B', 'C']));
+    b.op(1, 'A', &[0], remove('B'));
+    b.op(2, 'B', &[0], remove('A'));
+    check(
+        "4c creator Admin survives",
+        &b.steps,
+        &[(0, true), (1, true), (2, false)],
+        &['A', 'C'],
+    );
+}
+
+#[test]
+fn test_s2_admin_protection_breaks_a_three_cycle() {
+    let mut b = Builder::default();
+    b.op(0, 'A', &[], create(&['A', 'B', 'C']));
+    b.op(1, 'A', &[0], remove('B'));
+    b.op(2, 'B', &[0], remove('C'));
+    b.op(3, 'C', &[0], remove('A'));
+    // C cannot remove Admin A. Without that edge, A's removal voids B's removal of C.
+    check(
+        "4d refused Admin removal breaks the cycle",
+        &b.steps,
+        &[(0, true), (1, true), (2, false), (3, false)],
+        &['A', 'C'],
     );
 }
 

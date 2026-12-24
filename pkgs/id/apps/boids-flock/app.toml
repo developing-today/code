@@ -2,7 +2,7 @@
 id = "boids-flock"
 name = "Boids Flock"
 version = "0.1.0"
-description = "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, on web, stdio and roc-world."
+description = "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
 primary_genre = "indie"
 genres = ["indie", "strategy"]
 

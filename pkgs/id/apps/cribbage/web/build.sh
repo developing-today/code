@@ -14,3 +14,5 @@ mv cribbage-web.wasm.opt cribbage-web.wasm
 $WASM_TOOLS strip cribbage-web.wasm -o cribbage-web.wasm.stripped
 mv cribbage-web.wasm.stripped cribbage-web.wasm
 $WASM_TOOLS validate cribbage-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget cribbage cribbage-web.wasm

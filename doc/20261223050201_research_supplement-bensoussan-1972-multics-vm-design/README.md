@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b584` (`Track A`, cells `A775-A777`)
 - **Primary Reference**:
-  - A. Bensoussan, C. T. Clingen, and R. C. Daley, *The Multics Virtual Memory: Concepts and Design*, Communications of the ACM, Vol. 15, No. 5, May 1972 (archival full text: `https://multicians.org/multics-vm.html`)
+  - A. Bensoussan, C. T. Clingen, and R. C. Daley, _The Multics Virtual Memory: Concepts and Design_, Communications of the ACM, Vol. 15, No. 5, May 1972 (archival full text: `https://multicians.org/multics-vm.html`)
 
 ## Scope and Architectural Context
 
@@ -28,12 +28,12 @@ Hardware address translation proceeds in two stages:
 
 Because the number of virtual memory segments across the system vastly exceeds the number of Page Tables that can reside in core memory simultaneously, Multics multiplexes a small shared pool of `(PT, ASTE)` pairs across active segments:
 
-| Structure | Scope | Role in Address Translation and Fault Resolution |
-| --- | --- | --- |
-| Descriptor Segment (`DS`) | Per-process | Hardware-read array of `SDW`s mapping segment numbers `s` to Page Tables and access rights. |
-| Known Segment Table (`KST`) | Per-process | Maps process-local segment numbers `s` to file-system directory branches. |
-| Active Segment Table (`AST`) | System-wide | Fixed pool of `ASTE` entries paired 1-to-1 with core-resident Page Tables (`(PT, ASTE)`). |
-| Directory Branch | File-system hierarchy | Persistent metadata holding segment map, length, access control, and active status pointer. |
+| Structure                    | Scope                 | Role in Address Translation and Fault Resolution                                            |
+| ---------------------------- | --------------------- | ------------------------------------------------------------------------------------------- |
+| Descriptor Segment (`DS`)    | Per-process           | Hardware-read array of `SDW`s mapping segment numbers `s` to Page Tables and access rights. |
+| Known Segment Table (`KST`)  | Per-process           | Maps process-local segment numbers `s` to file-system directory branches.                   |
+| Active Segment Table (`AST`) | System-wide           | Fixed pool of `ASTE` entries paired 1-to-1 with core-resident Page Tables (`(PT, ASTE)`).   |
+| Directory Branch             | File-system hierarchy | Persistent metadata holding segment map, length, access control, and active status pointer. |
 
 When a process references a segment whose `SDW(s)*F` missing-segment switch is set:
 

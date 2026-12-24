@@ -1,6 +1,9 @@
 ## Timestamp local events and order concurrent writers without consulting wall time.
 LogicalClock := {}.{
-    Stamp := { tick : U64, writer : U64 }.{}
+    Stamp := { tick : U64, writer : U64 }.{
+        is_eq : Stamp, Stamp -> Bool
+        is_eq = |a, b| a.tick == b.tick and a.writer == b.writer
+    }
 
     ## Issue a local event, preserving the writer ID.
     advance : Stamp -> Try(Stamp, [Exhausted])
@@ -91,8 +94,8 @@ expect {
         and !LogicalClock.is_zero(a)
         and LogicalClock.same_writer(z, a)
         and !LogicalClock.same_writer(a, b)
-        and LogicalClock.min(a, b) == a
-        and LogicalClock.min(c, b) == b
+        and LogicalClock.min(a, b).tick == a.tick and LogicalClock.min(a, b).writer == a.writer
+        and LogicalClock.min(c, b).tick == b.tick and LogicalClock.min(c, b).writer == b.writer
         and LogicalClock.tick_delta(a, c) == 7
         and LogicalClock.tick_delta(c, a) == 7
 }

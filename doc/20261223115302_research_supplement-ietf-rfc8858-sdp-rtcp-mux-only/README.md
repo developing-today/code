@@ -2,7 +2,7 @@
 
 - **Track**: Track C (`C772-C774`)
 - **Batch**: `21513-b582` (`offset-producer-seat`)
-- **Primary Source**: C. Holmberg, *Indicating Exclusive Support of RTP and RTP Control Protocol (RTCP) Multiplexing Using the Session Description Protocol (SDP)*, IETF Proposed Standard RFC 8858, January 2021, DOI `10.17487/RFC8858` (`https://www.rfc-editor.org/info/rfc8858/`). Updates RFC 5761.
+- **Primary Source**: C. Holmberg, _Indicating Exclusive Support of RTP and RTP Control Protocol (RTCP) Multiplexing Using the Session Description Protocol (SDP)_, IETF Proposed Standard RFC 8858, January 2021, DOI `10.17487/RFC8858` (`https://www.rfc-editor.org/info/rfc8858/`). Updates RFC 5761.
 
 ## 1. Motivation and Attribute Definition
 

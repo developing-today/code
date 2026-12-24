@@ -19,6 +19,8 @@
  * the whole shell (importing main.ts runs init()).
  */
 
+import { fetchWorldRequest } from "./world-http";
+
 /** The slice of the app object navigation needs (main.ts's IdApp). */
 type IdAppLike = {
   collab: unknown;
@@ -62,11 +64,7 @@ export function createNavigation(deps: NavigationDeps): Navigation {
    * Fetch a URL and replace the innerHTML of a target element.
    * Used for partial page updates (search, pagination, tags WS refresh, peers auto-refresh).
    */
-  async function fetchPartial(
-    url: string,
-    targetSelector: string,
-    options?: FetchPartialOptions,
-  ): Promise<void> {
+  async function fetchPartial(url: string, targetSelector: string, options?: FetchPartialOptions): Promise<void> {
     if (options?.skipIfInFlight && partialInFlight.has(targetSelector)) return;
 
     const token = (partialTokens.get(targetSelector) ?? 0) + 1;
@@ -75,7 +73,7 @@ export function createNavigation(deps: NavigationDeps): Navigation {
     const generation = pageGeneration;
     const isCurrent = (): boolean => partialTokens.get(targetSelector) === token && generation === pageGeneration;
     try {
-      const response = await fetch(url, {
+      const response = await fetchWorldRequest(fetch, url, {
         headers: { "X-Partial-Request": "true" },
       });
       if (!isCurrent()) return;
@@ -124,7 +122,7 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       if (closeEditorBeforeFetch && app?.collab) {
         app.closeEditor();
       }
-      const response = await fetch(url, {
+      const response = await fetchWorldRequest(fetch, url, {
         headers: { "X-Partial-Request": "true" },
       });
       if (!isCurrent()) return;

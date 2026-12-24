@@ -1,13 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::mcp_gateway::{
-    ATTACH_TOOL, DETACH_TOOL, McpRoute, McpUpstreamError, NAV_TOOL, PROTOCOL_VERSIONS,
-    STATUS_TOOL, UPSTREAM_TICK_GAP, alias_for,
+    ATTACH_TOOL, DETACH_TOOL, McpRoute, McpUpstreamError, NAV_TOOL, PROTOCOL_VERSIONS, STATUS_TOOL,
+    UPSTREAM_TICK_GAP, alias_for,
 };
 
 #[test]
 fn alias_for_sanitizes_urls_and_falls_back_to_mcp() {
-    assert_eq!(alias_for("https://example.test/tools/Search-V2/"), "search_v2");
+    assert_eq!(
+        alias_for("https://example.test/tools/Search-V2/"),
+        "search_v2"
+    );
     assert_eq!(alias_for("local:notes"), "notes");
     assert_eq!(alias_for("///---///"), "mcp");
     assert_eq!(alias_for(""), "mcp");

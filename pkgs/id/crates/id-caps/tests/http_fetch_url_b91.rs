@@ -26,7 +26,10 @@ fn validate_http_fetch_entry_normalizes_and_rejects_urls_wildcards_and_bad_ports
         "example.com:99999",
         "example.com:abc",
     ] {
-        assert!(validate_http_fetch_entry(bad).is_err(), "expected err for {bad:?}");
+        assert!(
+            validate_http_fetch_entry(bad).is_err(),
+            "expected err for {bad:?}"
+        );
     }
 }
 
@@ -45,21 +48,42 @@ fn validate_http_fetch_url_enforces_http_https_and_forbids_credentials() {
         "https://user:pass@example.com/secret",
         "not a url",
     ] {
-        assert!(validate_http_fetch_url(bad).is_err(), "expected err for {bad:?}");
+        assert!(
+            validate_http_fetch_url(bad).is_err(),
+            "expected err for {bad:?}"
+        );
     }
 }
 
 #[test]
 fn http_fetch_admission_is_exact_host_and_port_match() {
-    assert!(http_fetch_entry_admits("example.com", "https://example.com/path"));
-    assert!(http_fetch_entry_admits("example.com", "https://example.com:443/path"));
-    assert!(!http_fetch_entry_admits("example.com", "https://example.com:8443/path"));
-    assert!(!http_fetch_entry_admits("example.com", "https://sub.example.com/path"));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "https://example.com/path"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:443/path"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:8443/path"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://sub.example.com/path"
+    ));
 
     let source = HttpFetchSource {
         entry: "api.example.com:8443".to_owned(),
         capture_lifetime_ms: Some(60_000),
     };
-    assert!(http_fetch_source_admits(&source, "https://api.example.com:8443/v1"));
-    assert!(!http_fetch_source_admits(&source, "https://api.example.com/v1"));
+    assert!(http_fetch_source_admits(
+        &source,
+        "https://api.example.com:8443/v1"
+    ));
+    assert!(!http_fetch_source_admits(
+        &source,
+        "https://api.example.com/v1"
+    ));
 }

@@ -2,7 +2,7 @@
 
 - **Track**: Track B (`B772-B774`)
 - **Batch**: `21513-b582` (`offset-producer-seat`)
-- **Primary Source**: M. Thomson, *Unknown Key-Share Attacks on Uses of TLS with the Session Description Protocol (SDP)*, IETF Proposed Standard RFC 8844, January 2021 (`https://www.rfc-editor.org/info/rfc8844/`).
+- **Primary Source**: M. Thomson, _Unknown Key-Share Attacks on Uses of TLS with the Session Description Protocol (SDP)_, IETF Proposed Standard RFC 8844, January 2021 (`https://www.rfc-editor.org/info/rfc8844/`).
 
 ## 1. Threat Model: Unknown Key-Share (UKS) in SDP-Signaled TLS/DTLS
 

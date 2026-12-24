@@ -73,3 +73,12 @@ and the capability report with the shared fixture and reference model. They
 print the browser versions and vector counts. This is not a Safari product
 certification or evidence for Chromium's additional lifecycle, quota and
 production draft probes.
+
+## Scheduled CI verification
+
+- **Nightly Chromium conformance**: `.github/workflows/id-browser-tests.yml`
+  (job `full (main tier): id browser indexeddb conformance`) runs the
+  IndexedDB conformance suite against preinstalled headless Chromium on
+  `ubuntu-latest` daily at `07:23 UTC` (`cron: "23 7 * * *"`) and via
+  `workflow_dispatch`, with no `push` or `pull_request` triggers (main tier
+  only per `.github/ci-policy.md`; `#17818`, `#9082`).

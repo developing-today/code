@@ -39,9 +39,21 @@ fn transitions_program_state_from_draft_to_published_in_records() {
     let pub_fact = ProgramPublishFact::published(id.clone(), bundle.record()).unwrap();
     pub_fact.validate().unwrap();
     let val = serde_json::to_value(&pub_fact).unwrap();
-    assert_eq!(parse_fact(&val).unwrap().state, ProgramPublishState::Published);
+    assert_eq!(
+        parse_fact(&val).unwrap().state,
+        ProgramPublishState::Published
+    );
 
     record_fact(&mut records, &pub_fact).unwrap();
-    assert_eq!(state_in(&records, &id).unwrap(), ProgramPublishState::Published);
-    assert!(fact_in(&records, &id).unwrap().unwrap().publication.is_some());
+    assert_eq!(
+        state_in(&records, &id).unwrap(),
+        ProgramPublishState::Published
+    );
+    assert!(
+        fact_in(&records, &id)
+            .unwrap()
+            .unwrap()
+            .publication
+            .is_some()
+    );
 }

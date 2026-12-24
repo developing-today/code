@@ -6,8 +6,7 @@ batch applies that table in order to one authoritative SQLite plot. The
 host owns the UTC day, request limits and persistence.
 
 The tile number is the flower value plus nine if today’s nectar has been
-collected. Zero means soil. Species 1 through 4 grow into flowers 5 through
-8. Tools 1 through 4 sow matching seeds, 5 waters a seed, and 6 collects
+collected. Zero means soil. Species 1 through 4 grow into flowers 5 through 8. Tools 1 through 4 sow matching seeds, 5 waters a seed, and 6 collects
 available nectar. Water and harvest never replace an existing flower.
 At midnight UTC a plot’s harvest mask clears on its next read or write.
 The nectar total persists.

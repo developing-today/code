@@ -543,7 +543,10 @@ describe("world page offline read model (#10927)", () => {
     const maxObjects = q<HTMLInputElement>("[data-world-working-set-max-objects]");
     const maxBytes = q<HTMLInputElement>("[data-world-working-set-max-bytes]");
     const planButton = q<HTMLButtonElement>("[data-world-working-set-plan]");
-    for (const [objects, bytes] of [["", "6"], ["1", ""]] as const) {
+    for (const [objects, bytes] of [
+      ["", "6"],
+      ["1", ""],
+    ] as const) {
       maxObjects.value = objects;
       maxBytes.value = bytes;
       planButton.click();
