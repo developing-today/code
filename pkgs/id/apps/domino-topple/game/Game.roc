@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import kit.Record
 
 # Domino Topple: build a chain reaction that knocks over every flag.
 #
@@ -307,7 +308,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 compass : U64 -> Str
 compass = |dir| if dir == 0 { "east" } else if dir == 1 { "south" } else if dir == 2 { "west" } else { "north" }

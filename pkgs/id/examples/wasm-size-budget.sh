@@ -27,16 +27,22 @@ wasm_size_budget() {
   if [[ -f $ID_WASM_BUDGET_FILE ]]; then
     local row
     row="$(awk -v app="$app" '$1 == app { print $2; exit }' "$ID_WASM_BUDGET_FILE")"
-    if [[ -n $row ]]; then ceiling=$row; source=override; fi
+    if [[ -n $row ]]; then
+      ceiling=$row
+      source=override
+    fi
   fi
-  if [[ -n ${ROC_WASM_BUDGET_BYTES:-} ]]; then ceiling=$ROC_WASM_BUDGET_BYTES; source=ROC_WASM_BUDGET_BYTES; fi
+  if [[ -n ${ROC_WASM_BUDGET_BYTES:-} ]]; then
+    ceiling=$ROC_WASM_BUDGET_BYTES
+    source=ROC_WASM_BUDGET_BYTES
+  fi
   if [[ ! $ceiling =~ ^[0-9]+$ ]]; then
     printf 'WASM size budget: %s has a non-numeric ceiling %q (%s)\n' "$app" "$ceiling" "$source" >&2
     return 2
   fi
-  size=$(wc -c < "$file")
+  size=$(wc -c <"$file")
   size=${size//[[:space:]]/}
-  if (( size > ceiling )); then
+  if ((size > ceiling)); then
     printf 'WASM size budget exceeded: %s is %d bytes, over its %d-byte ceiling (%s)\n' "$app" "$size" "$ceiling" "$source" >&2
     return 1
   fi

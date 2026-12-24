@@ -192,6 +192,27 @@ VersionRange := {}.{
         Ok(NoMatch) => Ok(Bool.False)
         Err(problem) => Err(problem)
     }
+
+    ## True when the range parses cleanly and every candidate satisfies at least one branch.
+    all_match : Str, List(Str) -> Try(Bool, Failure)
+    all_match = |range, candidates| match partition_any(range, candidates) {
+        Ok(groups) => Ok(List.is_empty(groups.excluded))
+        Err(problem) => Err(problem)
+    }
+
+    ## Return every valid candidate excluded by the range in original input order.
+    excluding_any : Str, List(Str) -> Try(List(Str), Failure)
+    excluding_any = |range, candidates| match partition_any(range, candidates) {
+        Ok(groups) => Ok(groups.excluded)
+        Err(problem) => Err(problem)
+    }
+
+    ## Return the number of " || " alternatives (1..8) in a valid range expression.
+    alternative_count : Str -> Try(U64, [InvalidRange])
+    alternative_count = |range| match parse_alternatives(range) {
+        Ok(rules) => Ok(List.len(rules))
+        Err(InvalidRange) => Err(InvalidRange)
+    }
 }
 
 classify : List(Rule), Version -> VersionRange.Explanation
@@ -467,3 +488,11 @@ expect VersionRange.lowest("^1.2.0", ["1.9.0", "1.2.1", "2.0.0"]) == Ok(Found("1
 expect VersionRange.count_matching("^1.0.0", ["0.9.0", "1.0.0", "1.5.2", "2.0.0"]) == Ok(2)
 expect VersionRange.has_match("^2.0.0", ["1.0.0", "1.9.9"]) == Ok(Bool.False)
 expect VersionRange.has_match("^2.0.0", ["1.0.0", "2.1.0"]) == Ok(Bool.True)
+
+expect VersionRange.all_match("^1.0.0", ["1.0.0", "1.4.2"]) == Ok(Bool.True)
+expect VersionRange.all_match("^1.0.0", ["1.0.0", "2.0.0"]) == Ok(Bool.False)
+expect VersionRange.all_match("^1.0.0", []) == Ok(Bool.True)
+expect VersionRange.all_match("not-a-range", []) == Err(InvalidRange)
+expect VersionRange.excluding_any("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"]) == Ok(["0.9.0", "2.0.0"])
+expect VersionRange.alternative_count("^1.0.0 || ~2.1.0 || >=3.0.0") == Ok(3)
+expect VersionRange.alternative_count("bad || ^1.0.0") == Err(InvalidRange)

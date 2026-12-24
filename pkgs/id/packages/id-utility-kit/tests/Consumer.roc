@@ -1,6 +1,8 @@
 import util.Workspace
 import util.WorkspaceCommands
 import util.WorkspaceLine
+import util.WorkspaceModes
+import util.WorkspaceView
 
 Consumer := {}.{}
 
@@ -625,4 +627,89 @@ expect {
         and compared.message == "compared"
         and other.message == "not workspace"
         and !no_pin.ok
+}
+
+ModesModel : { workspace : Workspace.State, mode : [Main, Presets, History, Compare, Export([Csv, Md, Json, Graph])], ok : Bool, message : Str }
+
+modes_preset : ModesModel, List(Str) -> ModesModel
+modes_preset = |m, _words| { ..m, ok: Bool.True, message: "preset hook" }
+
+modes_restore : ModesModel, Workspace.State, Str -> ModesModel
+modes_restore = |m, ws, msg| { ..m, workspace: ws, ok: Bool.True, message: msg }
+
+modes_presets_message : Workspace.State -> Str
+modes_presets_message = |_ws| "presets hook"
+
+modes_run : ModesModel, List(Str) -> ModesModel
+modes_run = |m, words| WorkspaceModes.apply(m, words, { preset: modes_preset, pin: modes_preset, restore: modes_restore, presets_message: modes_presets_message }) ?? { ..m, message: "not workspace" }
+
+## WorkspaceModes sets the view mode and hands app-specific steps to hooks.
+expect {
+    base = { workspace: Workspace.commit(Workspace.initial(Workspace.default_history_cap), { input: "3 kWh", summary: "$1" }), mode: Main, ok: Bool.False, message: "" }
+    hist = modes_run(base, ["history"])
+    csv = modes_run(base, ["export", "csv"])
+    bad = modes_run(base, ["export", "pdf"])
+    undone = modes_run(base, ["undo"])
+    listed = modes_run(base, ["presets"])
+    cmp = modes_run(base, ["compare"])
+    other = modes_run(base, ["plan"])
+    hist.mode == History and hist.ok
+        and csv.mode == Export(Csv) and csv.message == "CSV export ready."
+        and !bad.ok and undone.message == "Undid to empty state."
+        and listed.mode == Presets and listed.message == "presets hook"
+        and cmp.mode == Compare and cmp.message == "Pin both slots with pin a and pin b to compare."
+        and other.message == "not workspace"
+        and WorkspaceModes.active_entry(Workspace.initial(10)) == Err(NoActive)
+}
+
+## pin stores the current calculation; compare lists the slots.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: Workspace.record_entry(base, "fence", "12 m", "7 posts"), ok: Bool.False, message: "", extra_lines: [] }
+    none = WorkspaceCommands.pin(model, ["pin", "a"], "", "")
+    bad = WorkspaceCommands.pin(model, ["pin", "c"], "12 m", "7 posts")
+    a = WorkspaceCommands.pin(model, ["pin", "a"], "12 m", "7 posts")
+    half = WorkspaceCommands.compare(a, ["compare"])
+    b = WorkspaceCommands.pin(a, ["pin", "b"], "3 m", "2 posts")
+    both = WorkspaceCommands.compare(b, ["compare"])
+    !none.ok and none.message == "Run a calculation before pinning a slot." and bad.message == "Use pin a or pin b."
+        and a.message == "Pinned current calculation to slot A." and half.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: (empty)"]
+        and both.extra_lines == ["Slot A: #1 12 m -> 7 posts", "Slot B: #0 3 m -> 2 posts", "Comparison: Different inputs"]
+        and Workspace.current_entry(model.workspace, "12 m", "x").seq == 1
+}
+
+ViewModel : { workspace : Workspace.State, workspace_view : [Calc, Lines(List(Str))], ok : Bool, message : Str, input : Str }
+
+view_snapshot : ViewModel -> Str
+view_snapshot = |m| m.input
+
+view_summary : ViewModel -> Str
+view_summary = |m| "= ${m.input}"
+
+view_entry : ViewModel, Str -> Workspace.Entry
+view_entry = |m, input| Workspace.current_entry(m.workspace, input, view_summary(m))
+
+view_restore : ViewModel, Workspace.State, Str, Str -> ViewModel
+view_restore = |m, ws, input, msg| { ..m, workspace: ws, input, ok: Bool.True, message: msg }
+
+view_run : ViewModel, List(Str) -> ViewModel
+view_run = |m, words| match WorkspaceView.apply(m, words, { app_id: "demo", snapshot: view_snapshot, summary: view_summary, entry: view_entry, restore: view_restore }) {
+    Handled(next) => next
+    NotWorkspace => { ..m, message: "not workspace" }
+}
+
+## WorkspaceView shows answers in workspace_view and restores through the app.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), workspace_view: Calc, ok: Bool.True, message: "", input: "4 km" }
+    saved = view_run(base, ["preset", "save", "walk"])
+    listed = view_run(saved, ["presets"])
+    loaded = view_run({ ..saved, input: "" }, ["preset", "load", "walk"])
+    pinned = view_run(base, ["pin", "a"])
+    cmp = view_run(pinned, ["compare"])
+    other = view_run(base, ["go"])
+    saved.message == "Saved preset \"walk\"." and saved.workspace_view == Calc
+        and listed.workspace_view == Lines(["walk: 4 km (= 4 km)"])
+        and loaded.input == "4 km" and loaded.message == "Loaded preset \"walk\"."
+        and cmp.workspace_view == Lines(["Slot A: 4 km -> = 4 km", "Slot B: (empty)"])
+        and other.message == "not workspace"
 }

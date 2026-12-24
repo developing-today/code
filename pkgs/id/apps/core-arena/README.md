@@ -14,33 +14,33 @@ using:
 
 ## Arena Legend
 
-| Glyph | Meaning |
-| --- | --- |
-| `#` | Firewall wall or server rack pillar |
-| `.` | Open packet lane |
-| `*` | Neutral network relay node |
-| `+` | Player-captured relay node |
-| `x` | Rival-captured relay node |
-| `@` | Player bot (unshielded) |
-| `O` | Player bot (shield active) |
-| `R` / `1`–`3` | Rival AI bot (lower/upper or numbered when multiple) |
-| `s` | Rival AI bot (shield active) |
-| `^` `v` `<` `>` | In-flight packet projectile (N/S/W/E) |
+| Glyph           | Meaning                                              |
+| --------------- | ---------------------------------------------------- |
+| `#`             | Firewall wall or server rack pillar                  |
+| `.`             | Open packet lane                                     |
+| `*`             | Neutral network relay node                           |
+| `+`             | Player-captured relay node                           |
+| `x`             | Rival-captured relay node                            |
+| `@`             | Player bot (unshielded)                              |
+| `O`             | Player bot (shield active)                           |
+| `R` / `1`–`3`   | Rival AI bot (lower/upper or numbered when multiple) |
+| `s`             | Rival AI bot (shield active)                         |
+| `^` `v` `<` `>` | In-flight packet projectile (N/S/W/E)                |
 
 ## Bot Instruction Set (Deterministic Tick VM)
 
 Each bot runs a cyclic script (up to `16` instructions). On every tick, each
 living bot executes the instruction at `pc % len(script)` and increments `pc`.
 
-| Instruction | Effect |
-| --- | --- |
-| `MOVE N\|E\|S\|W` | Move 1 tile if walkable and not occupied by another living bot |
-| `SCAN` | Sweep N/E/S/W line-of-sight up to `#`; sets `seen` flag and `seen_dir` |
-| `FIRE N\|E\|S\|W` | Emit a packet projectile 1 tile ahead (2 dmg unshielded, 1 dmg shielded) |
-| `SHIELD` | Raise firewall barrier for 2 ticks (halves incoming packet damage) |
-| `HACK` | Capture a neutral/enemy relay node within Manhattan distance `1` (+2 bonus control) |
-| `NOP` | Hold position for 1 cycle |
-| `IF_SEEN <op>` | Execute `<op>` (any base instruction) if the bot's `seen` flag is true |
+| Instruction       | Effect                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| `MOVE N\|E\|S\|W` | Move 1 tile if walkable and not occupied by another living bot                      |
+| `SCAN`            | Sweep N/E/S/W line-of-sight up to `#`; sets `seen` flag and `seen_dir`              |
+| `FIRE N\|E\|S\|W` | Emit a packet projectile 1 tile ahead (2 dmg unshielded, 1 dmg shielded)            |
+| `SHIELD`          | Raise firewall barrier for 2 ticks (halves incoming packet damage)                  |
+| `HACK`            | Capture a neutral/enemy relay node within Manhattan distance `1` (+2 bonus control) |
+| `NOP`             | Hold position for 1 cycle                                                           |
+| `IF_SEEN <op>`    | Execute `<op>` (any base instruction) if the bot's `seen` flag is true              |
 
 Relay nodes grant `+1` control point per owned node at the end of every tick.
 Matches run up to `40` ticks or until either side is eliminated or hits `25`
@@ -68,21 +68,25 @@ control points with a lead.
 ## Example Bot Scripts
 
 **Hunter** (balanced scan-and-fire push):
+
 ```text
 SCAN;IF_SEEN FIRE E;MOVE E;SCAN;IF_SEEN FIRE E;SHIELD;HACK;FIRE E
 ```
 
 **Fortress** (shield-heavy turret):
+
 ```text
 SHIELD;SCAN;IF_SEEN FIRE E;HACK;SHIELD;FIRE E;SCAN;IF_SEEN FIRE S
 ```
 
 **Hacker** (relay rush):
+
 ```text
 MOVE E;MOVE E;MOVE E;HACK;SHIELD;SCAN;IF_SEEN FIRE E;MOVE N;HACK;MOVE S;MOVE S;HACK
 ```
 
 **Swarmer** (aggressive rapid fire):
+
 ```text
 MOVE E;FIRE E;MOVE E;FIRE E;HACK;MOVE N;FIRE E;MOVE S;FIRE E
 ```
@@ -100,6 +104,7 @@ MOVE E;FIRE E;MOVE E;FIRE E;HACK;MOVE N;FIRE E;MOVE S;FIRE E
 ```sh
 python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 ```
+
 ## Engine Limits, Wants & Manifest
 
 `game/Game.roc` gives the player bot `10` HP (`player_max_hp = 10`), caps scripts at `16` instructions (`max_script_len = 16`), caps matches at `40` ticks (`max_ticks = 40`), clamps `replay tick <n>` to the overlay duration, and returns `{"v":1,"subscribe":[],"requests":[]}` from `wants` (no live subscriptions or runtime capability requests).

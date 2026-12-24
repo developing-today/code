@@ -16,7 +16,6 @@ Use `example` to try the sample or `reset` to clear the calculation. A saved cop
 - `undo` / `redo`
 - `export csv` / `export md` / `export json` / `export graph`
 
-
 ## Platforms and build
 
 `app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/sale-price-web.wasm"`.

@@ -29,13 +29,13 @@ the same seed (at 1 human, Normal difficulty).
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "brass-darts"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/brass-darts`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`):
+Declared in `app.toml` (`id = "brass-darts"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/brass-darts`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`). `platforms.supported` declares all 8 targets: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`):
 
-| Platform | Entrypoint | Build script | Output |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `bash program/build.sh` | `program/brass-darts.wasm` |
-| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` | `web/brass-darts-web.wasm` |
-| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` | `stdio/brass-darts-stdio` |
+| Platform       | Entrypoint         | Build script            | Output                     |
+| -------------- | ------------------ | ----------------------- | -------------------------- |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` | `program/brass-darts.wasm` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/brass-darts-web.wasm` |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/brass-darts-stdio`  |
 
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text view. Run unit tests with:
 

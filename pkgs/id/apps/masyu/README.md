@@ -22,13 +22,13 @@ Views and records carry the pearls, the lines drawn, the tally and the journal, 
 
 ## Commands
 
-| Command                                   | Effect                                        |
-| ----------------------------------------- | --------------------------------------------- |
-| `as p1\|spectator`                        | Choose the viewer                             |
-| `link <row> <col> <up\|down\|left\|right>` | Draw or erase the line to a neighbour         |
-| `reset`                                   | Erase every line                              |
-| `check`                                   | Count pearls met, dead ends and branches      |
-| `hint`                                    | Erase one wrong line or draw one right line   |
-| `next`                                    | Deal the next puzzle once this one is solved  |
-| `new <seed>`                              | Start a new match                             |
-| `help`, `quit`                            | Show the commands, or end the session         |
+| Command                                    | Effect                                       |
+| ------------------------------------------ | -------------------------------------------- |
+| `as p1\|spectator`                         | Choose the viewer                            |
+| `link <row> <col> <up\|down\|left\|right>` | Draw or erase the line to a neighbour        |
+| `reset`                                    | Erase every line                             |
+| `check`                                    | Count pearls met, dead ends and branches     |
+| `hint`                                     | Erase one wrong line or draw one right line  |
+| `next`                                     | Deal the next puzzle once this one is solved |
+| `new <seed>`                               | Start a new match                            |
+| `help`, `quit`                             | Show the commands, or end the session        |

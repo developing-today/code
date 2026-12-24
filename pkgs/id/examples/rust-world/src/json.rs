@@ -268,8 +268,8 @@ impl<'a> Parser<'a> {
                                 let scalar = 0x1_0000
                                     + (((u32::from(code) - 0xD800) << 10)
                                         | (u32::from(low) - 0xDC00));
-                                let ch = char::from_u32(scalar)
-                                    .ok_or("json: invalid surrogate pair")?;
+                                let ch =
+                                    char::from_u32(scalar).ok_or("json: invalid surrogate pair")?;
                                 out.push(ch);
                             } else if (0xDC00..=0xDFFF).contains(&code) {
                                 return Err("json: lone low surrogate".into());

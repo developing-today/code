@@ -54,6 +54,142 @@ export interface SqlStorageLike {
   ): { toArray(): Record<string, unknown>[] };
 }
 
+/** Sequence numbers per range-index bucket, as a shift (#29782). */
+export const RANGE_BUCKET_SHIFT = 8;
+
+/** Eight hex digits of `col` from 1-based `start`, as an integer. */
+export function hexWord(col: string, start: number): string {
+  const terms: string[] = [];
+  for (let k = 0; k < 8; k++) {
+    terms.push(`(instr('0123456789abcdef', substr(${col}, ${start + k}, 1)) - 1) * ${16 ** (7 - k)}`);
+  }
+  return `(${terms.join(" + ")})`;
+}
+
+/** XOR `delta`'s id into its range bucket (#29782): the first 16
+ * bytes of the id, the part a range fingerprint takes, as four 32-bit
+ * words. `a XOR b` is written `(a | b) - (a & b)`, so no read comes
+ * first. Adding and removing are the same update with `delta` +1 or
+ * -1. */
+function rangeBucketUpsert(author: string, seq: string, id: string, delta: string): string {
+  return `INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd)
+     SELECT ${author}, ${seq} >> ${RANGE_BUCKET_SHIFT}, ${delta}, ${hexWord(id, 1)}, ${hexWord(id, 9)}, ${hexWord(id, 17)}, ${hexWord(id, 25)} WHERE true
+     ON CONFLICT (author, bucket) DO UPDATE SET count = count + excluded.count, ${RANGE_XOR_SET}`;
+}
+
+/** The four 32-bit words of an id's first 16 bytes. */
+export function idWords(id: string): [number, number, number, number] {
+  return [0, 8, 16, 24].map((o) => Number.parseInt(id.slice(o, o + 8), 16)) as [number, number, number, number];
+}
+
+const RANGE_XOR_SET = ["fa", "fb", "fc", "fd"]
+  .map((c) => `${c} = (${c} | excluded.${c}) - (${c} & excluded.${c})`)
+  .join(", ");
+
+/** `rangeBucketUpsert` with its values bound, for a proof header that
+ * is new to the sync set. */
+const RANGE_HEADER_ADD = `INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd)
+   SELECT ?, ?, 1, ?, ?, ?, ?
+    WHERE ? NOT IN (SELECT id FROM bridge_events) AND ? NOT IN (SELECT id FROM bridge_proof_headers)
+      AND ? NOT IN (SELECT id FROM bridge_waiting)
+   ON CONFLICT (author, bucket) DO UPDATE SET count = count + excluded.count, ${RANGE_XOR_SET}`;
+
+const notStored = (id: string) => `${id} NOT IN (SELECT id FROM bridge_events)`;
+const notHeader = (id: string) => `${id} NOT IN (SELECT id FROM bridge_proof_headers)`;
+const notWaiting = (id: string) => `${id} NOT IN (SELECT id FROM bridge_waiting)`;
+
+/** The range index (#29782): each bucket's count and XOR fingerprint
+ * over the sync set, kept as ids enter and leave the union of stored,
+ * proof-header and waiting events. Stored and waiting events move it
+ * by trigger; a proof header has no position column here, so
+ * `recordFork` moves it. Not migrated: a store without its ready row
+ * rebuilds it. */
+export const RANGE_INDEX_SCHEMA: string[] = [
+  `CREATE TABLE IF NOT EXISTS bridge_range_buckets (
+     author TEXT NOT NULL, bucket INTEGER NOT NULL, count INTEGER NOT NULL,
+     fa INTEGER NOT NULL, fb INTEGER NOT NULL, fc INTEGER NOT NULL, fd INTEGER NOT NULL,
+     PRIMARY KEY (author, bucket))`,
+  `CREATE TABLE IF NOT EXISTS bridge_range_index_state (k TEXT PRIMARY KEY)`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_events_ins AFTER INSERT ON bridge_events
+     WHEN ${notWaiting("NEW.id")} AND ${notHeader("NEW.id")} BEGIN
+     ${rangeBucketUpsert("NEW.author", "NEW.seq", "NEW.id", "1")}; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_events_del AFTER DELETE ON bridge_events
+     WHEN ${notWaiting("OLD.id")} AND ${notHeader("OLD.id")} BEGIN
+     ${rangeBucketUpsert("OLD.author", "OLD.seq", "OLD.id", "-1")}; END`,
+  // INSERT OR REPLACE removes the old row without a delete trigger, so
+  // the row it replaces leaves first.
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_waiting_pre BEFORE INSERT ON bridge_waiting
+     WHEN EXISTS (SELECT 1 FROM bridge_waiting WHERE id = NEW.id) AND ${notStored("NEW.id")} AND ${notHeader("NEW.id")} BEGIN
+     ${rangeBucketUpsert("NEW.author", "NEW.seq", "NEW.id", "-1")}; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_waiting_ins AFTER INSERT ON bridge_waiting
+     WHEN ${notStored("NEW.id")} AND ${notHeader("NEW.id")} BEGIN
+     ${rangeBucketUpsert("NEW.author", "NEW.seq", "NEW.id", "1")}; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_waiting_del AFTER DELETE ON bridge_waiting
+     WHEN ${notStored("OLD.id")} AND ${notHeader("OLD.id")} BEGIN
+     ${rangeBucketUpsert("OLD.author", "OLD.seq", "OLD.id", "-1")}; END`,
+];
+
+/** XOR of a 32-bit integer column across a group, in SQL, which has
+ * no XOR aggregate: each bit is set where an odd number of rows set
+ * it. */
+export function xorAggregate(col: string): string {
+  const bits: string[] = [];
+  for (let b = 0; b < 32; b++) bits.push(`((SUM((${col} >> ${b}) & 1) % 2) << ${b})`);
+  return `(${bits.join(" + ")})`;
+}
+
+/** Recomputes the range buckets of the authors in `[from, to)` from
+ * the sync set in one statement (#29782 slice 3b), after the caller
+ * deletes theirs. One statement sees one state, so a write cannot land
+ * between the read and the write, as it could for a rebuild that
+ * reads in one call and writes in another. */
+export const RANGE_REBUILD_AUTHORS = `INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd)
+  SELECT author, seq >> ${RANGE_BUCKET_SHIFT}, COUNT(*), ${xorAggregate("fa")}, ${xorAggregate("fb")}, ${xorAggregate("fc")}, ${xorAggregate("fd")}
+    FROM (SELECT author, seq, ${hexWord("id", 1)} AS fa, ${hexWord("id", 9)} AS fb, ${hexWord("id", 17)} AS fc, ${hexWord("id", 25)} AS fd
+            FROM (SELECT author, seq, id FROM bridge_events WHERE author >= ?1 AND author < ?2
+                  UNION SELECT author, seq, id FROM bridge_proof_headers WHERE author >= ?1 AND author < ?2
+                  UNION SELECT author, seq, id FROM bridge_waiting WHERE author >= ?1 AND author < ?2))
+   GROUP BY author, seq >> ${RANGE_BUCKET_SHIFT}`;
+
+/** The range index for the D1 store (#29782 slice 3): its proof
+ * header table has author and seq, so headers move the index by
+ * trigger too. */
+export const D1_RANGE_INDEX_SCHEMA: string[] = [
+  ...RANGE_INDEX_SCHEMA,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_headers_ins AFTER INSERT ON bridge_proof_headers
+     WHEN ${notStored("NEW.id")} AND ${notWaiting("NEW.id")} BEGIN
+     ${rangeBucketUpsert("NEW.author", "NEW.seq", "NEW.id", "1")}; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_range_headers_del AFTER DELETE ON bridge_proof_headers
+     WHEN ${notStored("OLD.id")} AND ${notWaiting("OLD.id")} BEGIN
+     ${rangeBucketUpsert("OLD.author", "OLD.seq", "OLD.id", "-1")}; END`,
+];
+
+/** The range buckets of a sync set, computed directly. */
+export function computeRangeBuckets(entries: { author: string; seq: number; id: string }[]): RangeBucket[] {
+  const byKey = new Map<string, RangeBucket>();
+  for (const e of entries) {
+    const bucket = Math.floor(e.seq / 2 ** RANGE_BUCKET_SHIFT);
+    const k = `${e.author}/${bucket}`;
+    let b = byKey.get(k);
+    if (!b) {
+      b = { author: e.author, bucket, count: 0, fp: [0, 0, 0, 0] };
+      byKey.set(k, b);
+    }
+    b.count += 1;
+    const w = idWords(e.id);
+    for (let i = 0; i < 4; i++) b.fp[i] = (b.fp[i] ^ w[i]) >>> 0;
+  }
+  return [...byKey.values()].sort((a, b) => (a.author < b.author ? -1 : a.author > b.author ? 1 : a.bucket - b.bucket));
+}
+
+/** One range-index bucket: its count and fingerprint words. */
+export interface RangeBucket {
+  author: string;
+  bucket: number;
+  count: number;
+  fp: [number, number, number, number];
+}
+
 export const BRIDGE_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_events (
      author TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,
@@ -94,6 +230,7 @@ export const BRIDGE_SCHEMA: string[] = [
      UNIQUE (author, seq, kind))`,
   // #22870 slice 2: consumer-group cursors live beside the log.
   ...CONSUMER_SCHEMA,
+  ...RANGE_INDEX_SCHEMA,
 ];
 
 /** One entry of the log's commit order (#22870). */
@@ -318,9 +455,7 @@ export class BridgeStore {
 
   private backfillMeta(): { next: number; end: number } | null {
     const rows = this.sql
-      .exec(
-        "SELECT key, value FROM bridge_meta WHERE key IN ('log_offset_backfill_next', 'log_offset_backfill_end')",
-      )
+      .exec("SELECT key, value FROM bridge_meta WHERE key IN ('log_offset_backfill_next', 'log_offset_backfill_end')")
       .toArray();
     let next: number | null = null;
     let end: number | null = null;
@@ -490,14 +625,109 @@ export class BridgeStore {
     for (const r of this.sql.exec("SELECT author, seq, id FROM bridge_events").toArray()) {
       add(r.author as string, Number(r.seq), r.id as string);
     }
-    for (const r of this.sql.exec("SELECT author, seq, first_id, second_id FROM bridge_forks").toArray()) {
-      add(r.author as string, Number(r.seq), r.first_id as string);
-      add(r.author as string, Number(r.seq), r.second_id as string);
-    }
+    // Every proof header, a superseded one included, as the native
+    // sync set has it (#29766): a fork replaced by a lower pair keeps
+    // the earlier pair's header, and a peer that advertises it must
+    // find it here too, or the range never agrees.
+    for (const h of this.proofHeaders()) add(h.author, h.seq, h.id);
     for (const r of this.sql.exec("SELECT author, seq, id FROM bridge_waiting").toArray()) {
       add(r.author as string, Number(r.seq), r.id as string);
     }
     return [...byId.values()];
+  }
+
+  /** Whether the range index covers the whole sync set (#29782). A
+   * store that had a sync set before the index existed, or that a
+   * migration filled, has none until `rebuildRangeIndex` runs. */
+  rangeIndexReady(): boolean {
+    return this.sql.exec("SELECT 1 AS x FROM bridge_range_index_state WHERE k = 'ready'").toArray().length > 0;
+  }
+
+  /** Recomputes the range index from the sync set and marks it ready. */
+  rebuildRangeIndex(): void {
+    this.sql.exec("DELETE FROM bridge_range_buckets");
+    for (const b of computeRangeBuckets(this.syncEntries())) {
+      this.sql.exec(
+        "INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        b.author,
+        b.bucket,
+        b.count,
+        ...b.fp,
+      );
+    }
+    this.sql.exec("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')");
+  }
+
+  /** The sync-set keys of one range-index bucket (#29782): each id
+   * once, as `syncEntries` lists it. */
+  bucketKeys(author: string, bucket: number): { author: string; seq: number; id: string }[] {
+    const from = bucket * 2 ** RANGE_BUCKET_SHIFT;
+    const to = from + 2 ** RANGE_BUCKET_SHIFT;
+    const byId = new Map<string, { author: string; seq: number; id: string }>();
+    const add = (seq: number, id: string) => {
+      if (!byId.has(id)) byId.set(id, { author, seq, id });
+    };
+    for (const table of ["bridge_events", "bridge_waiting"]) {
+      for (const r of this.sql
+        .exec(`SELECT seq, id FROM ${table} WHERE author = ? AND seq >= ? AND seq < ?`, author, from, to)
+        .toArray()) {
+        add(Number(r.seq), String(r.id));
+      }
+    }
+    for (const h of this.proofHeaders(author)) if (h.seq >= from && h.seq < to) add(h.seq, h.id);
+    return [...byId.values()];
+  }
+
+  /** The range index as `IndexedRangeParty` reads it, built first if
+   * the store has none yet. */
+  rangeIndex(): this {
+    if (!this.rangeIndexReady()) {
+      // An empty sync set needs no rebuild: the triggers kept it.
+      const empty =
+        this.sql
+          .exec(
+            "SELECT 1 AS x FROM bridge_events UNION ALL SELECT 1 FROM bridge_proof_headers UNION ALL SELECT 1 FROM bridge_waiting LIMIT 1",
+          )
+          .toArray().length === 0;
+      if (empty) {
+        // Clear anything the triggers kept before the index was whole.
+        this.sql.exec("DELETE FROM bridge_range_buckets");
+        this.sql.exec("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')");
+      } else {
+        this.rebuildRangeIndex();
+      }
+    }
+    return this;
+  }
+
+  /** The range index's buckets with entries, in key order. */
+  rangeBuckets(): RangeBucket[] {
+    return this.sql
+      .exec(
+        "SELECT author, bucket, count, fa, fb, fc, fd FROM bridge_range_buckets WHERE count != 0 ORDER BY author, bucket",
+      )
+      .toArray()
+      .map((r) => ({
+        author: String(r.author),
+        bucket: Number(r.bucket),
+        count: Number(r.count),
+        fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)],
+      }));
+  }
+
+  /** The buckets where the index differs from a recomputation over
+   * the sync set, by `author/bucket`: empty when the index is right. */
+  checkRangeIndex(): string[] {
+    const key = (b: RangeBucket) => `${b.author}/${b.bucket}`;
+    const want = new Map(computeRangeBuckets(this.syncEntries()).map((b) => [key(b), b]));
+    const have = new Map(this.rangeBuckets().map((b) => [key(b), b]));
+    const wrong: string[] = [];
+    for (const k of new Set([...want.keys(), ...have.keys()])) {
+      const a = want.get(k);
+      const b = have.get(k);
+      if (!a || !b || a.count !== b.count || a.fp.some((w, i) => w !== b.fp[i])) wrong.push(k);
+    }
+    return wrong.sort();
   }
 
   /** The sync set beyond the caller's per-author frontiers, in
@@ -506,10 +736,7 @@ export class BridgeStore {
    * `D1BridgeStore.eventsFrom` serves it. Reads only the authors with
    * something at or past their frontier, by index, instead of the
    * whole sync set. */
-  eventsFrom(
-    positions: ReadonlyMap<string, number>,
-    maxEvents: number,
-  ): { events: HeldEvent[]; more: boolean } {
+  eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): { events: HeldEvent[]; more: boolean } {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
     // Every stored event and fork has a chain row (refreshAuthor), so
     // chains and the waiting pool name every author with an entry.
@@ -532,13 +759,15 @@ export class BridgeStore {
       const remaining = maxEvents - events.length;
       // Each id once, with its bytes from the table heldEvent would
       // read it from first: stored, then proof header, then waiting.
-      const rows = this.sql
+      // Proof headers carry their seq only in their bytes, and an
+      // author has few, so they are read whole and merged in (#29766).
+      const headers = this.proofHeaders(author).filter(
+        (h) =>
+          h.seq >= from && this.sql.exec("SELECT 1 AS x FROM bridge_events WHERE id = ?", h.id).toArray().length === 0,
+      );
+      const rows: Record<string, unknown>[] = this.sql
         .exec(
           `SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ?
-           UNION ALL
-           SELECT f.seq AS seq, h.id AS id, h.bytes AS bytes
-             FROM bridge_forks f JOIN bridge_proof_headers h ON h.id IN (f.first_id, f.second_id)
-            WHERE f.author = ? AND f.seq >= ? AND h.id NOT IN (SELECT id FROM bridge_events)
            UNION ALL
            SELECT seq, id, bytes FROM bridge_waiting
             WHERE author = ? AND seq >= ?
@@ -549,11 +778,14 @@ export class BridgeStore {
           from,
           author,
           from,
-          author,
-          from,
-          remaining + 1,
+          remaining + 1 + headers.length,
         )
         .toArray();
+      if (headers.length > 0) {
+        rows.push(...headers.map((h) => ({ seq: h.seq, id: h.id, bytes: h.bytes })));
+        rows.sort((a, b) => Number(a.seq) - Number(b.seq) || (String(a.id) < String(b.id) ? -1 : 1));
+        rows.length = Math.min(rows.length, remaining + 1);
+      }
       for (const row of rows) {
         if (events.length === maxEvents) return { events, more: true };
         events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobBytes(row.bytes) });
@@ -564,6 +796,28 @@ export class BridgeStore {
       }
     }
     return { events, more: false };
+  }
+
+  /** Every proof header (an author's alone, given one) with the
+   * position its signed bytes name. */
+  private proofHeaders(author?: string): { author: string; seq: number; id: string; bytes: Uint8Array }[] {
+    const rows =
+      author === undefined
+        ? this.sql
+            .exec(
+              "SELECT p.author AS author, h.id AS id, h.bytes AS bytes FROM bridge_proof_headers h JOIN bridge_proof_ids p ON p.id = h.id",
+            )
+            .toArray()
+        : this.sql
+            .exec(
+              "SELECT p.author AS author, h.id AS id, h.bytes AS bytes FROM bridge_proof_headers h JOIN bridge_proof_ids p ON p.id = h.id WHERE p.author = ?",
+              author,
+            )
+            .toArray();
+    return rows.map((r) => {
+      const bytes = blobBytes(r.bytes);
+      return { author: String(r.author), seq: parseEvent(bytes).seq, id: String(r.id), bytes };
+    });
   }
 
   heldEvent(id: string): HeldEvent | null {
@@ -604,6 +858,35 @@ export class BridgeStore {
         id: r.id as string,
         bytes: blobBytes(r.bytes),
       }));
+  }
+
+  /** Applied events after `cursor` in `(author, seq)` order, at most
+   * `limit`, for a paged export (#29830), and how many there are. */
+  appliedEventsAfter(cursor: { author: string; seq: number } | null, limit: number): HeldEvent[] {
+    const rows =
+      cursor === null
+        ? this.sql
+            .exec("SELECT author, seq, id, bytes FROM bridge_events ORDER BY author, seq LIMIT ?", limit)
+            .toArray()
+        : this.sql
+            .exec(
+              "SELECT author, seq, id, bytes FROM bridge_events WHERE author > ? OR (author = ? AND seq > ?) ORDER BY author, seq LIMIT ?",
+              cursor.author,
+              cursor.author,
+              cursor.seq,
+              limit,
+            )
+            .toArray();
+    return rows.map((r) => ({
+      author: String(r.author),
+      seq: Number(r.seq),
+      id: String(r.id),
+      bytes: blobBytes(r.bytes),
+    }));
+  }
+
+  appliedCount(): number {
+    return Number(this.sql.exec("SELECT COUNT(*) AS n FROM bridge_events").toArray()[0].n);
   }
 
   /** Bytes stored by this store, for the storage ceiling. */
@@ -914,6 +1197,17 @@ export class BridgeStore {
     this.assignLogOffset(author, seq, "fork");
     for (const proofEvent of [first, second]) {
       this.sql.exec("INSERT OR IGNORE INTO bridge_proof_ids (id, author) VALUES (?, ?)", proofEvent.id, author);
+      // A header that brings its id into the sync set moves the range
+      // index here, where its position is known (#29782).
+      this.sql.exec(
+        RANGE_HEADER_ADD,
+        author,
+        Math.floor(seq / 2 ** RANGE_BUCKET_SHIFT),
+        ...idWords(proofEvent.id),
+        proofEvent.id,
+        proofEvent.id,
+        proofEvent.id,
+      );
       this.sql.exec(
         "INSERT OR IGNORE INTO bridge_proof_headers (id, bytes) VALUES (?, ?)",
         proofEvent.id,
@@ -996,11 +1290,7 @@ export class BridgeStore {
     // rows per append, not the author's whole chain.
     const prior = this.chainOf(author);
     const rows = this.sql
-      .exec(
-        "SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC",
-        author,
-        prior.next_seq,
-      )
+      .exec("SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC", author, prior.next_seq)
       .toArray();
     let run = prior.next_seq;
     const idAt = new Map<number, string>();
