@@ -340,6 +340,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run midway-platforming/midway-simulation/phase14-plan/atlas-tuning tests (#23602 #23605 #6312 #13107 lane-OJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_platforming_checkpoint_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_simulation_oracle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_phase14_plan_ladder_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_hot_cache_tuning_guard.py' -v
+          python3 scripts/midway_platforming_checkpoint_guard.py
+          python3 scripts/midway_simulation_oracle_guard.py
+          python3 scripts/phase14_plan_ladder_guard.py
+          python3 scripts/atlas_hot_cache_tuning_guard.py
+          echo LANE-OJ-VERIFY-PASS
       - name: Run cleaner-exclusion/restore-drill/alert-escalation/merge-queue-drain tests (#1862 #3860 #8925 #13126 lane-ON)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_tmpdir_cleaner_exclusion_guard.py' -v
