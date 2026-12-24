@@ -1,0 +1,151 @@
+{
+  "issue": 22386,
+  "kind": "synthetic-design-fixture",
+  "coordinateRule": "Half-open pixel crop [x,y,width,height] in the oriented source, not raw encoded axes.",
+  "source": {
+    "rawSize": [
+      4,
+      2
+    ],
+    "orientation": "rotate-90-clockwise",
+    "uprightSize": [
+      2,
+      4
+    ]
+  },
+  "baseRecipe": {
+    "sourceVersion": "source-v1",
+    "crop": [
+      0,
+      2,
+      2,
+      2
+    ],
+    "output": [
+      1,
+      1
+    ],
+    "color": "srgb",
+    "alpha": "straight",
+    "transformRevision": "renderer-v1"
+  },
+  "cases": [
+    {
+      "name": "same-input",
+      "change": {},
+      "sameRecipe": true,
+      "validCrop": true,
+      "sourceRead": true,
+      "blobRead": true,
+      "expect": "allow"
+    },
+    {
+      "name": "source-version-change",
+      "change": {
+        "sourceVersion": "source-v2"
+      },
+      "sameRecipe": false,
+      "validCrop": true,
+      "sourceRead": true,
+      "blobRead": true,
+      "expect": "allow"
+    },
+    {
+      "name": "crop-change",
+      "change": {
+        "crop": [
+          0,
+          0,
+          2,
+          2
+        ]
+      },
+      "sameRecipe": false,
+      "validCrop": true,
+      "sourceRead": true,
+      "blobRead": true,
+      "expect": "allow"
+    },
+    {
+      "name": "output-change",
+      "change": {
+        "output": [
+          2,
+          2
+        ]
+      },
+      "sameRecipe": false,
+      "validCrop": true,
+      "sourceRead": true,
+      "blobRead": true,
+      "expect": "allow"
+    },
+    {
+      "name": "color-change",
+      "change": {
+        "color": "display-p3"
+      },
+      "sameRecipe": false,
+      "validCrop": true,
+      "sourceRead": true,
+      "blobRead": true,
+      "expect": "allow"
+    },
+    {
+      "name": "alpha-change",
+      "change": {
+        "alpha": "opaque"
+      },
+      "sameRecipe": false,
+      "validCrop": true,
+      "sourceRead": true,
+      "blobRead": true,
+      "expect": "allow"
+    },
+    {
+      "name": "renderer-change",
+      "change": {
+        "transformRevision": "renderer-v2"
+      },
+      "sameRecipe": false,
+      "validCrop": true,
+      "sourceRead": true,
+      "blobRead": true,
+      "expect": "allow"
+    },
+    {
+      "name": "crop-fits-raw-but-not-upright",
+      "change": {
+        "crop": [
+          2,
+          0,
+          2,
+          2
+        ]
+      },
+      "sameRecipe": false,
+      "validCrop": false,
+      "sourceRead": true,
+      "blobRead": true,
+      "expect": "invalid-recipe"
+    },
+    {
+      "name": "known-recipe-without-source-read",
+      "change": {},
+      "sameRecipe": true,
+      "validCrop": true,
+      "sourceRead": false,
+      "blobRead": true,
+      "expect": "unavailable"
+    },
+    {
+      "name": "known-recipe-without-blob-read",
+      "change": {},
+      "sameRecipe": true,
+      "validCrop": true,
+      "sourceRead": true,
+      "blobRead": false,
+      "expect": "unavailable"
+    }
+  ]
+}
