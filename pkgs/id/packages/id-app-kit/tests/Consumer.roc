@@ -407,3 +407,14 @@ expect {
     host.events == 1 and host.seen == "" and j.seen == "json" and j.last_participant == 2
         and t.seen == "line hello" and t.events == 3 and t.last_payload == "hello"
 }
+
+## Panel.seated_table keeps the last 12 journal lines and fills in an 80x24 viewport.
+expect {
+    journal = ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12", "line 13", "line 14"]
+    out = Panel.seated_table({ title: "Hearts", app_id: "hearts", viewer: "north", message: "Your lead.", table: ["hand: 2C"], journal, status: "round 1", width: 0, height: 0 })
+    Str.contains(out, "Hearts as seen by north")
+        and Str.contains(out, "round 1 vp=80x24")
+        and Str.contains(out, "line 14")
+        and !Str.contains(out, "\"line 2\"")
+        and Str.contains(out, "\"line 3\"")
+}
