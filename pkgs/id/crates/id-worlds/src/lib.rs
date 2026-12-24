@@ -163,6 +163,7 @@ pub mod world_hub;
 pub mod world_intent;
 pub mod world_line;
 pub mod world_memo;
+pub mod world_memo_shared;
 pub mod world_native;
 pub mod world_net;
 pub mod world_owner_report;
