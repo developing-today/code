@@ -19,7 +19,7 @@ import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { pagesPath, pagesResponse } from "./pages.mjs";
-import { peoplePath, peopleResponse } from "./people.mjs";
+import { accountBadge, peoplePath, peopleResponse } from "./people.mjs";
 import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
@@ -622,7 +622,9 @@ export class PublicLaunchpad {
       }
       const actor = await this.accounts.actor(request);
       return Response.json(
-        { id: actor.guest ? null : actor.id },
+        !actor.guest && request.headers.get("accept") === "application/vnd.launchpad.badge+json"
+          ? { id: actor.id, ...accountBadge(this.state.storage, actor.id) }
+          : { id: actor.guest ? null : actor.id },
         { headers: { "cache-control": "private, no-store" } },
       );
     }
