@@ -242,7 +242,7 @@ export function groupPanel(peopleEnabled = () => false, people) {
     for (const member of members) {
       const row = el("div",null,{class:"roster"});
       const identity = el("div",null,{class:"member-id"});
-      identity.append(el("code",(member === viewer ? "You · " : "") + (member===circle.owner ? "Owner · " : "")));
+      identity.append(el("small",[member===viewer?"You":"",member===circle.owner?"Owner":""].filter(Boolean).join(" · ")));
       labels.set(member,identity);
       row.append(identity);
       if (member !== circle.owner && (owner || member === viewer)) {
@@ -431,7 +431,7 @@ export function groupPanel(peopleEnabled = () => false, people) {
     const message = el("li");
     const stamp = el("div",null,{class:"stamp"});
     const {circle} = view;
-    if (item.actor === viewer) stamp.append(el("strong","You",{title:item.actor}));
+    if (item.actor === viewer) stamp.append(el("strong","You"));
     stamp.append(byline(item.actor),
       el("time",new Date(item.created).toLocaleString()),el("small",item.id.slice(-8)));
     if (item.replyTo) stamp.append(button("↳ "+item.replyTo.slice(-8),()=>load({circle,thread:item.replyTo})));

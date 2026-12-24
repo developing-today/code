@@ -105,6 +105,17 @@ test("oracle: viewer can read group snippets only while an active member",async 
     assert.match(response.headers.get("cache-control"),/no-store/);
     return body;
   }
+  const profile=async(cookie,accept="application/vnd.launchpad.badge+json")=>{
+    const response=await mf.dispatchFetch(origin+"/try/player/profile",{headers:{accept,cookie}});
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    return response.json();
+  };
+  await send(owner,"profiles",{op:"profile",owner:owner.actor,alias:"Alice",hue:null,
+    avatar:"🦉",about:"",nicknames:["Night Owl"],defaultNickname:"Night Owl"});
+  assert.deepEqual(await profile(owner.cookie),{id:owner.actor,name:"Night Owl",symbol:"🦉"});
+  assert.deepEqual(await profile(owner.cookie,"application/json"),{id:owner.actor});
+  assert.deepEqual(await profile(""),{id:null});
+  assert.match((await profile(member.cookie)).svg,/^<svg /);
   const manage=data=>send(owner,"circles",{viewer:owner.actor,...data});
   const read=account=>send(account,"profiles",{op:"activity",subject:owner.actor,owner:account?.actor??null});
   const {id:circle}=await manage({op:"create",name:"Orchard"});

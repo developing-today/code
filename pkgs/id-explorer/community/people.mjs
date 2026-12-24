@@ -74,6 +74,8 @@ function signInLink(text){
 }
 const enabled=()=>document.body.hasAttribute("data-people") && !hasOverride(new URL(location.href).searchParams);
 const registry=new Map();
+const badgeOwners=new WeakMap();
+export const badgeOwner=node=>badgeOwners.get(node);
 let pending,epoch=0,refreshAt=0,policy,dialog,channel,inspector;
 const fresh=id=>({id,alias:"",hue:null});
 const hue=row=>pickedColor(row.id,row.hue,policy.strict);
@@ -188,6 +190,7 @@ export function personBadge(id,viewer,appId=null){
   const node=button("",()=>inspectPerson(id,viewer,null,false,appId),"id-person");
   const dot=el("i",null,"id-swatch"),label=el("bdi"),hash=el("small",reduced(id));
   node.title=showAccountIds()?id:"";node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
+  badgeOwners.set(node,id);
   node.append(dot,label,hash);
   const r={id,viewer,appId,label,dot,hash,node};
   draw(r,fresh(id));
@@ -401,7 +404,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   full.append(el("summary","Inspect full ID"),fullCode,revealBtn,copy);
   const editor=el("section",null,"id-edit"),feedback=el("p",null,"id-feedback");
   feedback.setAttribute("role","status");
-  let picker,about,chooseName;
+  let picker,about,chooseName,refreshPrivacy=()=>{};
   let draftNicknames=Array.isArray(row.nicknames)?[...row.nicknames]:[];
   let draftDefault=typeof row.defaultNickname==="string"?row.defaultNickname:"";
   let draftVisibility=row.showTrueNameByApp && typeof row.showTrueNameByApp==="object"?{...row.showTrueNameByApp}:{};
@@ -410,6 +413,13 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     const field=el("label",own?"Public alias":"Private nickname");
     const input=el("input");input.type="text";input.autocomplete="off";input.maxLength=20;
     input.value=own?row.alias:row.pet||"";input.placeholder=own?fallback:row.alias||fallback;
+    refreshPrivacy=()=>{
+      if(own)input.type=isStreamerMode()?"password":"text";
+      else input.placeholder=isStreamerMode()?fallback:row.alias||fallback;
+      manual.hidden=true;
+      manual.value="";
+    };
+    refreshPrivacy();
     field.append(input);
     editor.append(field,el("small",own?"Other people see this name. Clear it to use your generated name.":
       "Only you see this nickname. Leave it blank to follow changes to their public name."));
@@ -577,7 +587,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     revealFull=showAccountIds();
     fullCode.textContent=revealFull?id:maskId(id);
     revealBtn.textContent=revealFull?"Hide full ID":"Reveal full ID";
-    preview();describe();
+    refreshPrivacy();preview();describe();
     if(own)editor.querySelector("input[type=range]").oninput();
   });
 
@@ -621,7 +631,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
         const input=editor.querySelector("input");
         if(input && input.value===(row.pet||""))input.value=check.people[0].pet||"";
         Object.assign(row,fresh(id),{pet:"",avatar:"",about:""},check.people[0]);
-        preview();describe();
+        refreshPrivacy();preview();describe();
       }
       content.hidden=false;
       social?.refresh();
