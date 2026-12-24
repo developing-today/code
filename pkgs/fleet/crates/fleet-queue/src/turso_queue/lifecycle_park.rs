@@ -51,7 +51,14 @@ pub(crate) fn apply_wait_floor(
     match wait_floor_seconds(wait_kind) {
         Some(floor) => {
             let earliest = after_iso(floor);
-            if not_before < earliest {
+            let earlier = match (
+                crate::disposition::parse_rfc3339_epoch(&not_before),
+                crate::disposition::parse_rfc3339_epoch(&earliest),
+            ) {
+                (Some(nb_epoch), Some(earliest_epoch)) => nb_epoch < earliest_epoch,
+                _ => not_before < earliest,
+            };
+            if earlier {
                 (earliest, "relative")
             } else {
                 (not_before, park_kind)
@@ -141,7 +148,15 @@ pub(crate) fn manual_override_park_cover(
     if !audit.is_object() {
         return None;
     }
-    if audit.get("claimed_at") != row.get("claimed_at") {
+    let audit_claimed_at = audit
+        .get("claimed_at")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let row_claimed_at = row
+        .get("claimed_at")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    if audit_claimed_at != row_claimed_at {
         return None;
     }
     if audit.get("previous_wait_kind").and_then(Value::as_str) != Some(wait_kind) {
@@ -206,12 +221,13 @@ pub(crate) fn verb_park(t: &TursoBackend, req: &Value) -> Value {
             return fail(2, format!("park_task: {e}"));
         }
     }
+    let delay_seconds = req_i64(req, "delay_seconds").unwrap_or(1200);
+    if delay_seconds < 0 {
+        return fail(2, "park_task: delay_seconds must be non-negative".to_string());
+    }
     let (not_before, park_kind) = match req_str(req, "not_before") {
         Some(nb) => (nb.to_string(), "absolute"),
-        None => (
-            after_iso(req_i64(req, "delay_seconds").unwrap_or(1200)),
-            "relative",
-        ),
+        None => (after_iso(delay_seconds), "relative"),
     };
     let given_progress = req.get("progress").cloned().unwrap_or(json!({}));
     let mut condition_defaulted = false;
@@ -414,5 +430,63 @@ pub(crate) fn verb_park(t: &TursoBackend, req: &Value) -> Value {
     match work {
         Ok(v) => v,
         Err(e) => terr(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_wait_floor_enforces_epoch_across_timezone_offsets() {
+        // An earlier instant with a positive UTC offset must still be bumped to the floor.
+        let (bumped, kind) =
+            apply_wait_floor("ci", "2020-01-01T23:59:59+05:00".to_string(), "absolute");
+        assert_eq!(kind, "relative");
+        assert_ne!(bumped, "2020-01-01T23:59:59+05:00");
+
+        // A far-future instant with a negative UTC offset must be preserved.
+        let future = "2099-01-01T00:00:00-08:00".to_string();
+        let (kept, kept_kind) = apply_wait_floor("ci", future.clone(), "absolute");
+        assert_eq!(kept_kind, "absolute");
+        assert_eq!(kept, future);
+    }
+
+    #[test]
+    fn manual_override_park_cover_requires_non_empty_claimed_at() {
+        let cond = json!({"kind": "ci"});
+        let missing_claimed_at = json!({
+            "result": {
+                "manual_override": {
+                    "previous_wait_kind": "ci",
+                    "previous_ready_condition": cond,
+                }
+            }
+        });
+        assert!(manual_override_park_cover(&missing_claimed_at, "ci", &cond).is_none());
+
+        let empty_claimed_at = json!({
+            "claimed_at": "",
+            "result": {
+                "manual_override": {
+                    "claimed_at": "",
+                    "previous_wait_kind": "ci",
+                    "previous_ready_condition": cond,
+                }
+            }
+        });
+        assert!(manual_override_park_cover(&empty_claimed_at, "ci", &cond).is_none());
+
+        let valid = json!({
+            "claimed_at": "2026-12-24T18:00:00Z",
+            "result": {
+                "manual_override": {
+                    "claimed_at": "2026-12-24T18:00:00Z",
+                    "previous_wait_kind": "ci",
+                    "previous_ready_condition": cond,
+                }
+            }
+        });
+        assert!(manual_override_park_cover(&valid, "ci", &cond).is_some());
     }
 }
