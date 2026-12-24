@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OL Astra tranche 19 guards (#26108 #26105 #26112 #26243)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_module_digest_pin_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_extraction_consumer_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_tier_transitive_import_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_server_switch_session_handoff_guard.py' -v
+          python3 scripts/roc_module_digest_pin_guard.py
+          python3 scripts/roc_extraction_consumer_guard.py
+          python3 scripts/roc_tier_transitive_import_guard.py
+          python3 scripts/server_switch_session_handoff_guard.py
+          echo LANE-OL-VERIFY-PASS
       - name: lane-OS priority/high tranche 29 guards (#18339 #18338 #16304 #17146)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_worker_drift_census_guard.py' -v
