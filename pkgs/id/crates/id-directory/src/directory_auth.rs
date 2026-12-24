@@ -470,6 +470,7 @@ impl ReplayGuard {
 
 /// The headers a signed request carries.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Signed {
     /// The public key, as lower-case hex.
     pub key: String,
@@ -1691,5 +1692,25 @@ mod tests {
         };
         let mut replays = ReplayGuard::default();
         assert!(verify_signed(&mut replays, &signed, "GET", "/x", b"", now()).is_err());
+    }
+
+    #[test]
+    fn signed_header_rejects_unknown_serde_fields() {
+        let valid = serde_json::json!({
+            "key": "aa",
+            "at": 1_700_000_000_000_u64,
+            "nonce": "n1",
+            "signature": "bb"
+        });
+        assert!(serde_json::from_value::<Signed>(valid).is_ok());
+
+        let smuggled = serde_json::json!({
+            "key": "aa",
+            "at": 1_700_000_000_000_u64,
+            "nonce": "n1",
+            "signature": "bb",
+            "extra_role": "admin"
+        });
+        assert!(serde_json::from_value::<Signed>(smuggled).is_err());
     }
 }
