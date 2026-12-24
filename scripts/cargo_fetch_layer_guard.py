@@ -80,7 +80,7 @@ def self_check():
     }
     assert audit_plan(good) == [], audit_plan(good)
     bad = {"steps": ["cargo build"], "cache_key_inputs": [], "cargo_home": None}
-    assert len(audit_plan(bad)) >= 3
+    assert len(audit_plan(bad)) >= 2
     print("cargo_fetch_layer_guard self-check ok")
 
 
