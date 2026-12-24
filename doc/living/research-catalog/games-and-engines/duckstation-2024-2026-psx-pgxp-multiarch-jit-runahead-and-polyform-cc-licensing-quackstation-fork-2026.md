@@ -21,29 +21,33 @@ Equally consequential for open-source preservation is DuckStation's **licensing 
 ## 2. Architecture & Technical Highlights
 
 ### 2.1 Four-Architecture MIPS R3000A Recompiler/JIT
-DuckStation targets **x86-64, AArch32/armv7, AArch64/ARMv8, and RISC-V/RV64** with native JIT backends, enabling full-speed PSX emulation even on low-power ARM handhelds and single-board computers ([`stenzek/duckstation`](https://github.com/stenzek/duckstation)). Late-2026 fixes include MIPS `mthi`/`mtlo` register-field encoding (`91da108`), `lwl`/`lwr` load-delay handling across block boundaries (`dc98bb1`), and GameDB per-title recompiler ICache enforcement (e.g., *Tomba!*) ([`stenzek/duckstation` Releases](https://github.com/stenzek/duckstation/releases)).
+
+DuckStation targets **x86-64, AArch32/armv7, AArch64/ARMv8, and RISC-V/RV64** with native JIT backends, enabling full-speed PSX emulation even on low-power ARM handhelds and single-board computers ([`stenzek/duckstation`](https://github.com/stenzek/duckstation)). Late-2026 fixes include MIPS `mthi`/`mtlo` register-field encoding (`91da108`), `lwl`/`lwr` load-delay handling across block boundaries (`dc98bb1`), and GameDB per-title recompiler ICache enforcement (e.g., _Tomba!_) ([`stenzek/duckstation` Releases](https://github.com/stenzek/duckstation/releases)).
 
 ### 2.2 PGXP, Hardware Renderers & Software Accuracy
+
 Original PSX hardware lacked a hardware Z-buffer and snapped vertices to integer screen coordinates, causing signature polygon wobble and affine texture warping. DuckStation's **PGXP (Parallel/Precision Geometry Transform Pipeline)** intercepts GTE fixed-point transforms in parallel with floating-point coordinates to provide:
+
 - Sub-pixel geometry precision, perspective-correct texturing, and depth-buffer emulation.
 - Accurate PSX semi-transparency blending via **Rasterizer Order Views (ROV) / Fragment Shader Interlock (FSI)** across **D3D11, D3D12, OpenGL, Vulkan, and Metal**, backed by a vectorized multi-threaded software renderer for edge-case titles.
 - Dec 2026 GPU updates preserve SPIR-V stage interfaces for HLSL (`217cfdd`), optimize SPIR-V→GLSL translation (`629c9ce`), add a TIM texture replacement name generator (`0d7d4b7`), and extend `EnableWithWidescreen` + auto-enable PGXP patches (`#3845`).
 
 ### 2.3 Runahead, Rewind, Lightguns & RetroAchievements
+
 - **Runahead & Rewind**: Dec 2026 refactored rewind/runahead storage (`71b03e8`) and fixed a hotkey crash when toggling PGXP while runahead is active (`34b31b4`).
 - **Arcade Lightguns**: Recent commits tightened **Justifier** IRQ line timing at display edges/borders (`5d85176`, `79cf2b6`) and fixed **GunCon** held-trigger release when firing off-screen (`b8a7c66`) and GPU lightgun Y-line rounding (`ccef2fb`).
 - **RetroAchievements**: Ships integrated `rcheevos` (`35a791f`) and a community cheat/patch database (`duckstation/chtdb`).
 
 ## 3. Licensing Shift & Governance Failure Mode
 
-| Milestone | Date | Impact on Ecosystem |
-| :--- | :--- | :--- |
-| **GPLv3 → PolyForm Strict 1.0.0** | 2024-09-01 | Converted DuckStation from OSI-approved FOSS to source-available non-commercial; blocked downstream redistribution/forking under GPLv3 |
-| **Switch to CC-BY-NC-ND** | Post-Sep 2024 | Content-oriented non-derivative license incompatible with Linux distro packaging & downstream FOSS patches |
-| **Flathub Deprecation** | Late Oct 2025 | Flathub marked the DuckStation package deprecated and stopped updates |
-| **QuackStation Fork** | 2025-10-30 | Hard-forked from Leah Rowe's archived final GPLv3 snapshot (`codeberg.org/vimuser/duckstation`) with new branding/logo to preserve a FOSS Linux PSX emulator |
+| Milestone                         | Date          | Impact on Ecosystem                                                                                                                                          |
+| :-------------------------------- | :------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **GPLv3 → PolyForm Strict 1.0.0** | 2024-09-01    | Converted DuckStation from OSI-approved FOSS to source-available non-commercial; blocked downstream redistribution/forking under GPLv3                       |
+| **Switch to CC-BY-NC-ND**         | Post-Sep 2024 | Content-oriented non-derivative license incompatible with Linux distro packaging & downstream FOSS patches                                                   |
+| **Flathub Deprecation**           | Late Oct 2025 | Flathub marked the DuckStation package deprecated and stopped updates                                                                                        |
+| **QuackStation Fork**             | 2025-10-30    | Hard-forked from Leah Rowe's archived final GPLv3 snapshot (`codeberg.org/vimuser/duckstation`) with new branding/logo to preserve a FOSS Linux PSX emulator |
 
-*Fact vs. Community Commentary*: The license commits (`9ca6b543`), Flathub deprecation, and QuackStation fork creation are verified facts ([`cameronbosch/quackstation`](https://github.com/cameronbosch/quackstation)); interpersonal friction assessments belong strictly to community commentary and should be separated from the concrete legal/packaging takeaway.
+_Fact vs. Community Commentary_: The license commits (`9ca6b543`), Flathub deprecation, and QuackStation fork creation are verified facts ([`cameronbosch/quackstation`](https://github.com/cameronbosch/quackstation)); interpersonal friction assessments belong strictly to community commentary and should be separated from the concrete legal/packaging takeaway.
 
 ## 4. Cross-Platform, Wasm & Android Implications
 

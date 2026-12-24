@@ -11,12 +11,12 @@ Delta Chat V2 (`2.48`–`2.69.1`) packages collaborative mini-apps as **zero-int
 
 ## Architectural Comparison
 
-| Capability | Webxdc (`.xdc` in Delta Chat) | Holepunch Pear / Bare | Target Pattern for `id` / ROC Arcade |
-| :--- | :--- | :--- | :--- |
-| Artifact Format | Single `.xdc` ZIP (HTML/JS/CSS + manifest) | Hyperdrive / Bare JS bundle | Content-addressed BLAKE3 bundle (`iroh-blobs`) or deterministic Roc/Wasm cartridge |
-| Network Isolation | Strict zero-internet sandbox; host mediates all I/O | P2P Swarm access | Capability-gated host ABI (zero ambient network) |
-| Durable State Sync | Append-only JSON updates via chat transport | Hypercore / Autobase multi-writer Merkle logs | Deterministic snapshot / CRDT log over Iroh |
-| Realtime Multiplayer | Ephemeral Iroh QUIC channels (proven up to Quake III Arena) | Direct P2P streams | Iroh ephemeral datagrams/streams with optional TURN/relay fallback for IP privacy |
+| Capability           | Webxdc (`.xdc` in Delta Chat)                               | Holepunch Pear / Bare                         | Target Pattern for `id` / ROC Arcade                                               |
+| :------------------- | :---------------------------------------------------------- | :-------------------------------------------- | :--------------------------------------------------------------------------------- |
+| Artifact Format      | Single `.xdc` ZIP (HTML/JS/CSS + manifest)                  | Hyperdrive / Bare JS bundle                   | Content-addressed BLAKE3 bundle (`iroh-blobs`) or deterministic Roc/Wasm cartridge |
+| Network Isolation    | Strict zero-internet sandbox; host mediates all I/O         | P2P Swarm access                              | Capability-gated host ABI (zero ambient network)                                   |
+| Durable State Sync   | Append-only JSON updates via chat transport                 | Hypercore / Autobase multi-writer Merkle logs | Deterministic snapshot / CRDT log over Iroh                                        |
+| Realtime Multiplayer | Ephemeral Iroh QUIC channels (proven up to Quake III Arena) | Direct P2P streams                            | Iroh ephemeral datagrams/streams with optional TURN/relay fallback for IP privacy  |
 
 ## Next Research Steps (`r1` -> `r2`)
 

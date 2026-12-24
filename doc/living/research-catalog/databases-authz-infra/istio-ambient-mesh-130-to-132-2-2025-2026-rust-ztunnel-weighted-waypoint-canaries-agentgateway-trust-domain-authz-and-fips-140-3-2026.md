@@ -14,18 +14,19 @@ For Kubernetes and Talos Linux homelab/fleet deployments, Istio Ambient is the p
 
 ## Release & Support Matrix (As of December 2026)
 
-| Istio Minor | Release Date | EOL | Supported Kubernetes | Gateway API | Envoy Branch | Clean Patch Floor (No Known CVEs) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`1.32`** | 2026-11-09 | ~Jun 2027 | `1.33` – `1.37` | `v1.6.1` | `release/v1.40` | **`1.32.2+`** |
-| **`1.31`** | 2026-08-27 | ~Mar 2027 | `1.32` – `1.37` | `v1.6.0` | `release/v1.39` | **`1.31.6+`** |
-| `1.30` | 2026-05-14 | 2026-12-17 (EOL) | `1.32` – `1.36` | `v1.5.1` | `release/v1.38` | `1.30.10+` |
-| `1.29` | 2026-02-16 | 2026-10-15 (EOL) | `1.31` – `1.35` | `v1.4.1` | — | EOL |
+| Istio Minor | Release Date | EOL              | Supported Kubernetes | Gateway API | Envoy Branch    | Clean Patch Floor (No Known CVEs) |
+| :---------- | :----------- | :--------------- | :------------------- | :---------- | :-------------- | :-------------------------------- |
+| **`1.32`**  | 2026-11-09   | ~Jun 2027        | `1.33` – `1.37`      | `v1.6.1`    | `release/v1.40` | **`1.32.2+`**                     |
+| **`1.31`**  | 2026-08-27   | ~Mar 2027        | `1.32` – `1.37`      | `v1.6.0`    | `release/v1.39` | **`1.31.6+`**                     |
+| `1.30`      | 2026-05-14   | 2026-12-17 (EOL) | `1.32` – `1.36`      | `v1.5.1`    | `release/v1.38` | `1.30.10+`                        |
+| `1.29`      | 2026-02-16   | 2026-10-15 (EOL) | `1.31` – `1.35`      | `v1.4.1`    | —               | EOL                               |
 
 Source: [Istio Supported Releases](https://istio.io/latest/docs/releases/supported-releases/). Control plane may be at most 1 minor version ahead of data plane; data plane may never be ahead of control plane.
 
 ## Ambient Architecture & 2026 Milestones (`1.31` – `1.32.2`)
 
 ### 1. Split L4 (`ztunnel`) + L7 (Waypoint / `agentgateway`) Data Plane
+
 - **L4 Secure Overlay (`ztunnel`)**: Per-node Rust proxy encapsulating traffic in **HBONE** (HTTP-Based Overlay Network Encapsulation) with automatic mTLS and SPIFFE identity verification. In `1.31.0`, `ztunnel` added `ZTUNNEL_RESOURCE_CPU_LIMIT` and `ZTUNNEL_RESOURCE_CPU_REQUEST` env vars to size Rust worker threads cleanly under container CPU quotas ([Istio 1.31.0 Change Notes](https://istio.io/latest/news/releases/1.31.x/announcing-1.31/change-notes/)).
 - **Weighted Waypoint Canaries (`1.31.0`, `#60801`)**: Services or namespaces can attach primary + canary waypoints (`istio.io/use-waypoint-canary`, `istio.io/use-waypoint-canary-weight`) to shift L7 traffic gradually without client changes ([Announcing Istio 1.31.0](https://istio.io/latest/news/releases/1.31.x/announcing-1.31/)).
 - **`agentgateway` Waypoints (`1.31.0`)**: Added the `istio-agentgateway-waypoint` `GatewayClass` (expanding `1.30`'s gateway-only support) for deploying `agentgateway` as an ambient L7 waypoint proxy, with fixes for `ListenerSet` and mTLS backends ([Announcing Istio 1.31.0](https://istio.io/latest/news/releases/1.31.x/announcing-1.31/)).
@@ -33,12 +34,14 @@ Source: [Istio Supported Releases](https://istio.io/latest/docs/releases/support
 - **CNI & SPIRE Hardening (`1.31.0`)**: The CNI node agent checks whether the host `nft` binary supports JSON output at startup and automatically falls back to `iptables` if not (`#60328`); waypoint and `kube-gateway` workload-socket volumes were fixed for **SPIRE CSI driver** compatibility (`#60108`) ([Istio 1.31.0 Change Notes](https://istio.io/latest/news/releases/1.31.x/announcing-1.31/change-notes/)).
 
 ### 2. AuthorizationPolicy, Trust Domains & FIPS 140-3
+
 - **Trust-Domain Matching (`1.31.0`)**: Added `trustDomains` and `notTrustDomains` on `AuthorizationPolicy` `Source` to allow or deny traffic by peer SPIFFE trust domain (`spiffe://<trust-domain>/ns/...`) ([Announcing Istio 1.31.0](https://istio.io/latest/news/releases/1.31.x/announcing-1.31/)).
 - **FIPS 140-3 Compliance (`1.31.0`)**: Setting `COMPLIANCE_POLICY=fips-140-3` enforces TLS 1.2+ with FIPS cipher suites and P-256/P-384 curves (requiring Go 1.24+ built with `GOFIPS140=v1.0.0`) ([Announcing Istio 1.31.0](https://istio.io/latest/news/releases/1.31.x/announcing-1.31/)).
 - **Strict Gateway Merging & MCP Auth (`1.31.0`)**: `PILOT_ENABLE_STRICT_GATEWAY_MERGING` defaults to on, preventing cross-namespace Gateway CRD merges, and the MCP xDS config-serving endpoint now requires verified control-plane identity ([Announcing Istio 1.31.0](https://istio.io/latest/news/releases/1.31.x/announcing-1.31/)).
 
 ### 3. Critical 2026 Advisories & Failure Modes
-- **`CVE-2026-145367` / `GHSA-2crx-44xc-8wq7` (CVSS 6.8, fixed in `1.32.1`, `1.31.5`, `1.30.9`)**: Prior to `1.32.1`, `istiod`'s policy conversion for `ztunnel` ignored `trustDomains`, `notTrustDomains`, `source.trustDomain`, and trust-domain aliases in `principals`/`notPrincipals`. As a result, L4 `DENY` policies with only trust-domain matchers silently denied *nothing*, and multi-field `ALLOW` policies admitted callers from unintended trust domains—even while policy status appeared healthy ([Istio 1.32.1 Trust-Domain Analysis](https://aicassindra.com/blogs/distributed/istio_1_32_1_ztunnel_trust_domain_policies.html)). Operators must audit existing `AuthorizationPolicy` manifests before upgrading to `1.32.1+`.
+
+- **`CVE-2026-145367` / `GHSA-2crx-44xc-8wq7` (CVSS 6.8, fixed in `1.32.1`, `1.31.5`, `1.30.9`)**: Prior to `1.32.1`, `istiod`'s policy conversion for `ztunnel` ignored `trustDomains`, `notTrustDomains`, `source.trustDomain`, and trust-domain aliases in `principals`/`notPrincipals`. As a result, L4 `DENY` policies with only trust-domain matchers silently denied _nothing_, and multi-field `ALLOW` policies admitted callers from unintended trust domains—even while policy status appeared healthy ([Istio 1.32.1 Trust-Domain Analysis](https://aicassindra.com/blogs/distributed/istio_1_32_1_ztunnel_trust_domain_policies.html)). Operators must audit existing `AuthorizationPolicy` manifests before upgrading to `1.32.1+`.
 - **`CVE-2026-144420` / `GHSA-7p2q-4xvg-vxc6` (CVSS 7.7, fixed in `1.31.2`)**: `istiod` crashed in ambient mode when a `ServiceEntry` or other service claimed the IP address of an IP-addressed waypoint ([Announcing Istio 1.31.2](https://istio.io/latest/news/releases/1.31.x/announcing-1.31.2/)).
 - **ARM64 Hardware & Page-Size Fixes**: `1.31.2` fixed `ztunnel` `SIGTRAP` (exit 133) crash loops on ARM64 CPUs with `RNDR` (e.g., GKE Axion) by updating `aws-lc-rs` to `1.18.2` ([Announcing Istio 1.31.2](https://istio.io/latest/news/releases/1.31.x/announcing-1.31.2/)); `1.32.2` added an ARM64 page-size fix for `ztunnel` ([Istio Docs Changelog](https://istio.io/latest/docs/releases/log/)).
 

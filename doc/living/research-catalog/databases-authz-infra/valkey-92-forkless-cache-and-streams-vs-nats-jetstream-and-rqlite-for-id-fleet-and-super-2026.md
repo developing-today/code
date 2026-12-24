@@ -16,13 +16,14 @@
 
 For `id`, `fleet`, and `super`, ephemeral hot state (rate limits, short-lived sessions, response caches) is often conflated with durable messaging or small-scale consensus state. Valkey `9.2.2`'s forkless snapshots, `INCREX`, `XACKDEL`, and modular Lua removal make it far cheaper to run safely on Talos homelab nodes, but it does **not** replace Raft consensus or JetStream's durable subject routing.
 
-| Dimension | Valkey `9.2.2` | NATS JetStream | `rqlite v10.10.2` |
-| :--- | :--- | :--- | :--- |
-| **Primary Role** | Sub-ms volatile/semi-durable KV, rate limits (`INCREX`), hot sorted sets | Durable pub/sub, work queues, KV/Object over subject hierarchy | Linearizable Raft-replicated SQLite control state |
-| **Consistency Model** | Async replication (potential data loss on failover) | Raft per stream/bucket (R3/R5) | Raft SQLite (strong/linearizable reads) |
-| **Memory Footprint** | In-memory dataset; forkless `BGSAVE` removes 2x CoW spike | Disk- or memory-backed streams; modest baseline | Full SQLite DB in memory/disk; tiny cluster footprint |
-| **Best Fit in Our Stack** | `id` rate-limit buckets, `launchpad` edge/API hot cache, `super` presence | Cross-service event bus, decoupled async workers | `fleet` metadata, small HA control-plane tables |
+| Dimension                 | Valkey `9.2.2`                                                            | NATS JetStream                                                 | `rqlite v10.10.2`                                     |
+| :------------------------ | :------------------------------------------------------------------------ | :------------------------------------------------------------- | :---------------------------------------------------- |
+| **Primary Role**          | Sub-ms volatile/semi-durable KV, rate limits (`INCREX`), hot sorted sets  | Durable pub/sub, work queues, KV/Object over subject hierarchy | Linearizable Raft-replicated SQLite control state     |
+| **Consistency Model**     | Async replication (potential data loss on failover)                       | Raft per stream/bucket (R3/R5)                                 | Raft SQLite (strong/linearizable reads)               |
+| **Memory Footprint**      | In-memory dataset; forkless `BGSAVE` removes 2x CoW spike                 | Disk- or memory-backed streams; modest baseline                | Full SQLite DB in memory/disk; tiny cluster footprint |
+| **Best Fit in Our Stack** | `id` rate-limit buckets, `launchpad` edge/API hot cache, `super` presence | Cross-service event bus, decoupled async workers               | `fleet` metadata, small HA control-plane tables       |
 
 ## Open Questions for Follow-Up (`r2` Promotion)
+
 1. Measure `Valkey 9.2.2` forkless `BGSAVE` p99 latency impact under 50k ops/s write load on Threadripper homelab nodes vs. classic `fork()` CoW.
 2. Track the official Valkey Kubernetes Operator `1.0` release (targeted Jan 2027) for automated Talos cluster-mode deployments with `cert-manager` mTLS.

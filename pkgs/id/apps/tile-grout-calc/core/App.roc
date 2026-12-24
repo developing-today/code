@@ -260,41 +260,7 @@ handle_sample = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| {
-    sub = arg(words, 1)
-    name = Str.join_with(List.drop_first(words, 2), " ")
-    if sub == "save" {
-        current = snapshot(model)
-        if current == "" {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before saving a preset." }
-        } else {
-            match Workspace.save_preset(model.workspace, name, current, summary_text(model)) {
-                Err(EmptyPresetName) => { ..model, ok: Bool.False, extra_lines: [], message: "Enter a preset name after preset save." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Saved preset ${Str.trim(name)}." }
-            }
-        }
-    } else if sub == "load" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset load <name>" }
-        } else {
-            match Workspace.load_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => apply_workspace_snapshot(model, workspace, "Loaded preset ${Str.trim(name)}.")
-            }
-        }
-    } else if sub == "del" {
-        if List.len(words) < 3 {
-            { ..model, ok: Bool.False, extra_lines: [], message: "Usage: preset del <name>" }
-        } else {
-            match Workspace.delete_preset(model.workspace, name) {
-                Err(PresetNotFound) => { ..model, ok: Bool.False, extra_lines: [], message: "Preset not found: ${Str.trim(name)}." }
-                Ok(workspace) => { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Deleted preset ${Str.trim(name)}." }
-            }
-        }
-    } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
-    }
-}
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)

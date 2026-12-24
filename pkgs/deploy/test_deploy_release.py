@@ -78,7 +78,7 @@ class FakeGh:
         self.workflows = [
             {"id": i + 1, "name": name}
             for i, name in enumerate(deploy.WATCHED_WORKFLOWS)
-        ] + [{"id": 10, "name": "fleet-rust-tests"}]
+        ] + [{"id": 999, "name": "fleet-rust-tests"}]
         self.runs = {}
         for wf in self.workflows:
             sha = head_sha if wf["name"] == "fleet-rust-tests" else parent_sha
@@ -103,7 +103,20 @@ class FakeGh:
         if argv[0] == "gh":
             endpoint = argv[2].split("/", 3)[3]  # after repos/<slug>/
             if endpoint.startswith("actions/workflows?"):
-                return 0, json.dumps({"workflows": self.workflows}), ""
+                query = endpoint.split("?", 1)[1]
+                params = dict(part.split("=", 1) for part in query.split("&"))
+                page = int(params.get("page", "1"))
+                start = (page - 1) * 100
+                return (
+                    0,
+                    json.dumps(
+                        {
+                            "total_count": len(self.workflows),
+                            "workflows": self.workflows[start : start + 100],
+                        }
+                    ),
+                    "",
+                )
             if endpoint.startswith("actions/workflows/"):
                 wid = int(endpoint.split("/")[2])
                 return (
@@ -207,6 +220,47 @@ class ReleaseFixture(unittest.TestCase):
 
 
 class TestReleaseSuccess(ReleaseFixture):
+    def test_workflow_registry_is_read_across_pages(self):
+        watched = self.gh.workflows
+        filler = [
+            {"id": 1000 + i, "name": f"unwatched workflow {i}"} for i in range(100)
+        ]
+        self.gh.workflows = filler + watched
+        for workflow in watched:
+            wid = workflow["id"]
+            self.gh.runs[wid] = [
+                {
+                    "id": 500 + wid,
+                    "head_sha": self.parent,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "created_at": "2026-11-23T00:00:00Z",
+                }
+            ]
+        code, lines = self.release()
+        self.assertEqual(code, 0, lines)
+        self.assertIn("released fleet/v0.1.0", "\n".join(lines))
+
+    def test_watched_workflows_match_main_broken_workflow_run_list(self):
+        workflow = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+            ".github",
+            "workflows",
+            "main-broken.yml",
+        )
+        with open(workflow, encoding="utf-8") as fh:
+            lines = fh.readlines()
+        start = lines.index("  workflow_run:\n")
+        list_start = lines.index("    workflows:\n", start) + 1
+        listed = []
+        for line in lines[list_start:]:
+            if not line.startswith("      - "):
+                if listed:
+                    break
+                continue
+            listed.append(line.removeprefix("      - ").strip().strip('"'))
+        self.assertEqual(set(deploy.WATCHED_WORKFLOWS), set(listed))
+
     def test_release_against_fixture_remote(self):
         code, lines = self.release()
         self.assertEqual(code, 0, lines)

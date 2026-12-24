@@ -15,13 +15,14 @@
 
 ## Decision Matrix for `developing-today/code`
 
-| Dimension | SeaweedFS `4.59` | Garage `v2.6.0` | Ceph RGW (`Rook 1.21`) | Cloudflare R2 |
-| :--- | :--- | :--- | :--- | :--- |
-| **License** | Apache 2.0 | AGPLv3 | LGPL / GPL | Managed SaaS |
-| **Redundancy** | Replication + background Erasure Coding | Replication only (3x overhead) | Synchronous Erasure Coding / Replication | Managed multi-AZ |
-| **Small-Object Write Profile** | Excellent (12.9k 4 KiB PUT/s; Haystack packing) | Modest; WAN-tolerant CRDT metadata | Moderate; requires bucket-index sharding | Global edge, zero egress |
-| **RAM & Ops Footprint** | 114 MiB idle, up to 1.7 GiB burst; separate filer DB for HA | Ultra-light (27 MiB idle, 0.1 s recovery) | Heavy (16+ GiB RAM/OSD host, 3+ nodes, 10 GbE) | Zero ops |
-| **Best Fit** | Local Nix binary cache mirror, `atlas` high-file-count + POSIX/S3 | Geo-distributed homelab/edge S3 on small nodes | Full enterprise S3 (Object Lock, versioning) + RBD | Public Nix binary cache & zero-egress artifacts |
+| Dimension                      | SeaweedFS `4.59`                                                  | Garage `v2.6.0`                                | Ceph RGW (`Rook 1.21`)                             | Cloudflare R2                                   |
+| :----------------------------- | :---------------------------------------------------------------- | :--------------------------------------------- | :------------------------------------------------- | :---------------------------------------------- |
+| **License**                    | Apache 2.0                                                        | AGPLv3                                         | LGPL / GPL                                         | Managed SaaS                                    |
+| **Redundancy**                 | Replication + background Erasure Coding                           | Replication only (3x overhead)                 | Synchronous Erasure Coding / Replication           | Managed multi-AZ                                |
+| **Small-Object Write Profile** | Excellent (12.9k 4 KiB PUT/s; Haystack packing)                   | Modest; WAN-tolerant CRDT metadata             | Moderate; requires bucket-index sharding           | Global edge, zero egress                        |
+| **RAM & Ops Footprint**        | 114 MiB idle, up to 1.7 GiB burst; separate filer DB for HA       | Ultra-light (27 MiB idle, 0.1 s recovery)      | Heavy (16+ GiB RAM/OSD host, 3+ nodes, 10 GbE)     | Zero ops                                        |
+| **Best Fit**                   | Local Nix binary cache mirror, `atlas` high-file-count + POSIX/S3 | Geo-distributed homelab/edge S3 on small nodes | Full enterprise S3 (Object Lock, versioning) + RBD | Public Nix binary cache & zero-egress artifacts |
 
 ## Next Steps
+
 1. Keep **Cloudflare R2** as the public zero-egress Nix binary cache origin, and evaluate **SeaweedFS `4.59`** (with bounded `concurrentUploadLimitMB` and PostgreSQL filer) as the LAN/homelab build-artifact and `atlas` media tier where background EC beats Garage's 3x storage tax.

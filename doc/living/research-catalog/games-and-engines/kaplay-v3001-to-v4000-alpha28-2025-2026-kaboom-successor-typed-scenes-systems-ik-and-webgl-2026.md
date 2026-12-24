@@ -18,16 +18,19 @@
 ## 2. Architecture & `v4000` Technical Highlights
 
 ### 2.1 Composable Game Objects, `system()` Phases & TypeScript Advanced Features
+
 - **Component Composition**: Entities are declared via compact component arrays (`add([pos(), sprite(), area(), body()])`) with scene-graph parenting (`obj.setParent()`), tag watchers (`onTag()`/`onUntag()`), and **Singleton Tags** (`v4000-alpha.28`).
 - **Explicit Loop Phases (`system()` + `SystemPhase`)**: Developers can replace internal subsystems or register custom systems anchored to `SystemPhase.AfterFixedUpdate` and `SystemPhase.AfterUpdate` — bridging Kaboom's callback style toward deterministic ECS scheduling ([`kaplay/CHANGELOG.md`](https://github.com/kaplayjs/kaplay/blob/master/CHANGELOG.md)).
 - **TypeScript Advanced Features (TAF)**: `kaplayTypes<Opt<{ scenes: { ... }, strictScenes: true }>>()` enforces compile-time scene name and parameter checking across `scene()`, `go()`, `onSceneLeave()`, and `getSceneName()` — catching broken scene transitions at type-check time.
 
 ### 2.2 Rendering, Collision Broadphase & Asset Loading
+
 - **WebGL 2D Pipeline**: Supports custom shaders with **multi-texture uniforms**, selectable sprite **blend modes**, `Mat23` skew transforms, a **`Picture` API** for caching static draw batches, `drawCanvas()`, `video()` playback, and per-character text shaders / sprite-atlas bitmap fonts.
 - **Broadphase & Physics (`alpha.24`–`alpha.26`)**: Added new broadphase algorithms, circle and rotated-ellipse collision shapes, polygon helpers, restitution/friction, global spatial `retrieve()`, and a key performance breaking change (`AreaCompOpt.isSensor`): areas without `body()` or `isSensor: true` are no longer evaluated for collisions.
 - **Build-Time Atlas Fast Path (`#1063`)**: `loadSprite()` / `loadSpriteAtlas()` gained `repack: false` so pre-packed build-time texture atlases skip runtime repacking overhead.
 
 ### 2.3 Built-In AI, Inverse Kinematics, Input & Tooling
+
 - **Gameplay Primitives**: Ships `RuleSystem`, `DecisionTree`, and `StateMachine` for enemy AI, plus **FABRIK and CCD inverse kinematics** constraint components with bone angle limits (`v4000`) ([`kaplay/CHANGELOG.md`](https://github.com/kaplayjs/kaplay/blob/master/CHANGELOG.md)).
 - **Virtual Cursor & Debug UX**: `fakeMouse()` lets gamepads/keyboards drive `onClick` UI interactions seamlessly, and an automatic **blue crash screen** catches runtime errors during object creation directly on canvas.
 - **Ecosystem**: Official KAPLAYground web IDE (Monaco-based), Colyseus multiplayer integration guide (Mar 2025), and community editors such as Kaplayer ([KAPLAY Blog](https://kaplayjs.com/blog/), [`kaboomjs` GitHub Topic](https://github.com/topics/kaboomjs)).

@@ -19,6 +19,30 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "pad_right_1": (
+        "pad_right : Str, U64 -> Str\npad_right = |s, target| {\n    len = List.len(Str.to_utf8(s))\n    if len >= target {\n        s\n    } else {\n        spaces = List.repeat(32, target - len)\n        match Str.from_utf8(List.concat(Str.to_utf8(s), spaces)) {\n            Ok(out) => out\n            Err(_) => s\n        }\n    }\n}\n",
+        "RocText.pad_right",
+    ),
+    "pad_right_2": (
+        'pad_right : Str, U64 -> Str\npad_right = |s, target| {\n    cur = List.len(Str.to_utf8(s))\n    if cur >= target {\n        s\n    } else {\n        Str.concat(s, match Str.from_utf8(List.repeat(32.U8, target - cur)) {\n            Ok(sp) => sp\n            Err(_) => ""\n        })\n    }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_right_3": (
+        'pad_right : Str, U64 -> Str\npad_right = |s, width| {\n    len = List.len(Str.to_utf8(s))\n    if len >= width {\n        s\n    } else {\n        spaces = match Str.from_utf8(List.repeat(32, width - len)) {\n            Ok(sp) => sp\n            Err(_) => ""\n        }\n        "${s}${spaces}"\n    }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_right_4": (
+        'pad_right : Str, U64 -> Str\npad_right = |text, width| {\n    len = List.len(Str.to_utf8(text))\n    if len >= width {\n        text\n    } else {\n        pad = List.fold(List.repeat(" ", width - len), "", |acc, sp| "${acc}${sp}")\n        "${text}${pad}"\n    }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_right_5": (
+        'pad_right : Str, U64 -> Str\npad_right = |text, width| {\n    len = List.len(Str.to_utf8(text))\n    if len >= width {\n        text\n    } else {\n        pad = Str.repeat(" ", width - len)\n        "${text}${pad}"\n    }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_right_6": (
+        'pad_right : Str, U64 -> Str\npad_right = |s, width| {\n    len = Str.count_utf8_bytes(s)\n    if len >= width { s } else { "${s}${repeat_str(" ", width - len)}" }\n}\n',
+        "RocText.pad_right",
+    ),
     "pad_zero": (
         'pad : U64, U64 -> Str\npad = |n, count| {\n    text = n.to_str()\n    short = count - List.len(Str.to_utf8(text))\n    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))\n    "${zeros}${text}"\n}\n',
         "RocText.zero_pad",

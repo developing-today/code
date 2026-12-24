@@ -84,7 +84,7 @@ purchases, saves or other mutations.
   disconnect and `pool.pause(false)` on return. The optional `now`,
   `random`, `schedule` and `clear` hooks support virtual clocks.
   `pool.stats()` returns `{ started, peak, failed, timeouts, cancelled,
-  skipped, running, paused, watching, queued }` without retaining payloads.
+skipped, running, paused, watching, queued }` without retaining payloads.
 
 ## Presence
 

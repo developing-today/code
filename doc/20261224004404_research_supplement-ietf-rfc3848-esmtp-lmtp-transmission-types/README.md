@@ -4,22 +4,22 @@
 - **Batch**: `21513-b608` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 3848 (July 2004, Standards Track): *ESMTP and LMTP Transmission Types Registration*: https://www.rfc-editor.org/info/rfc3848/
+  - IETF RFC 3848 (July 2004, Standards Track): _ESMTP and LMTP Transmission Types Registration_: https://www.rfc-editor.org/info/rfc3848/
   - IANA Mail Transmission Types Registry: https://www.iana.org/assignments/smtp
 
 ## 1. Purpose and Registered Keywords
 
 RFC 3848 registers seven mail transmission type keywords in the IANA Mail Parameters (`WITH` Protocol Types) registry for use in the `with` clause of Internet message `Received:` trace headers, extending the original `SMTP` and `ESMTP` values to record whether transport encryption (`STARTTLS`, RFC 3207) and/or SMTP authentication (`AUTH`, RFC 2554 / RFC 4954) were successfully negotiated on that hop:
 
-| Keyword | Base Protocol | `STARTTLS` (`S`) | `AUTH` (`A`) |
-| :--- | :--- | :--- | :--- |
-| `ESMTPA` | ESMTP | No | Yes |
-| `ESMTPS` | ESMTP | Yes | No |
-| `ESMTPSA` | ESMTP | Yes | Yes |
-| `LMTP` | LMTP (RFC 2033) | No | No |
-| `LMTPA` | LMTP (RFC 2033) | No | Yes |
-| `LMTPS` | LMTP (RFC 2033) | Yes | No |
-| `LMTPSA` | LMTP (RFC 2033) | Yes | Yes |
+| Keyword   | Base Protocol   | `STARTTLS` (`S`) | `AUTH` (`A`) |
+| :-------- | :-------------- | :--------------- | :----------- |
+| `ESMTPA`  | ESMTP           | No               | Yes          |
+| `ESMTPS`  | ESMTP           | Yes              | No           |
+| `ESMTPSA` | ESMTP           | Yes              | Yes          |
+| `LMTP`    | LMTP (RFC 2033) | No               | No           |
+| `LMTPA`   | LMTP (RFC 2033) | No               | Yes          |
+| `LMTPS`   | LMTP (RFC 2033) | Yes              | No           |
+| `LMTPSA`  | LMTP (RFC 2033) | Yes              | Yes          |
 
 ## 2. Trace Semantics and Security Boundaries
 

@@ -31,6 +31,7 @@ wording for each outcome, for any app model that has `workspace`, `ok`,
 - `WorkspaceCommands.export(model, words, app_id)` handles `export csv|md|json|graph` and puts the text in `extra_lines`.
 - `WorkspaceCommands.history(model, words)` handles `history` and `history clear`.
 - `WorkspaceCommands.presets(model, words)` lists saved presets.
+- `WorkspaceCommands.preset(model, words, current, summary, restore)` handles `preset save|load|del <name>`; `current` and `summary` are the calculation to save (`current` empty when there is none), and a loaded preset goes to `restore` as for `undo`.
 - `WorkspaceCommands.undo(model, words, restore)` and `redo(model, words, restore)` step the workspace and pass it, with its message, to the app's `restore(model, workspace, message)`, which re-runs the app's calculation.
 
 `Workspace.encode_lines(command, state)` and `Workspace.decode_lines(text, base)` write and read the one-line-per-record `ws1` save.
@@ -71,3 +72,12 @@ but is not a restore API.
 cd pkgs/id/packages/id-utility-kit
 roc test tests/package.roc
 ```
+
+## WorkspaceLine
+
+`WorkspaceLine.apply(model, words, app_id, hooks)` is the same command set
+for apps that answer in one `message` line rather than in `extra_lines`, with
+`pin a|b` and `compare` besides. It returns `Handled(model)` or
+`NotWorkspace`. `hooks` holds the app's `snapshot`, `summary`, `active`,
+`replay` and `compare` functions; see the module header for what each
+returns.
