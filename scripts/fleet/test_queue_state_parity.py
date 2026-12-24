@@ -200,7 +200,7 @@ class CompareLeaseIdentityTests(unittest.TestCase):
                     "status": "blocked",
                     "queue": "repo-health-nix-pilot",
                     "priority": 25,
-                    "created_at": "2026-12-01T00:00:00Z",
+                    "created_at": "2026-11-01T00:00:00Z",
                 },
                 {
                     "task_id": 40,
