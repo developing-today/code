@@ -25,6 +25,10 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run CI-track contract tests (#30376 #28781 #30093 #28813 lane-KM)
+        run: |
+          bash .github/scripts/pm-scheduled-self-pin.test.sh
+          python3 -m unittest discover -s scripts/fleet -p test_queue_cutover_check.py -v
       - name: lane-KU guards
         run: |
           python3 -m unittest tests.test_id_core_app_model_guard tests.test_graph_query_capability_guard tests.test_guest_profile_pin_guard tests.test_store_port_boundary_guard -v
