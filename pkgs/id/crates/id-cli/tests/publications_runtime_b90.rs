@@ -119,5 +119,5 @@ fn publication_manager_restore_is_quiet_for_empty_registry() {
     let reg_path = dir.path().join("publications.json");
     let mut mgr = PublicationManager::new(Registry::default(), reg_path, Vec::new(), FakeFactory, FakeMountSink::default());
     assert!(mgr.restore().unwrap().is_empty());
-    assert!(mgr.registry().list().is_empty());
+    assert!(mgr.list().is_empty());
 }

@@ -26,7 +26,10 @@ fn fold_create_event_initializes_active_group_and_members() {
         group: None,
         at: Some(100),
         body: Body::Create(Create {
-            template: Template::Channel,
+            // Template::Custom is what production's own normal-group
+            // create uses (id_groups::groups::actions::create) for a
+            // hand-built member list with the default policy.
+            template: Template::Custom,
             policy: Policy::default(),
             // Current new_group rules (fold.rs): the author is added as
             // manager automatically and must not be listed in members,

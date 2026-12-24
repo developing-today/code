@@ -7,10 +7,22 @@ use id_cli::{Cli, Command, to_absolute};
 
 #[test]
 fn cli_parses_no_subcommand_and_rejects_unknown_flags() {
-    let bare = Cli::try_parse_from(["id"]).unwrap();
-    assert!(bare.command.is_none());
-
-    assert!(Cli::try_parse_from(["id", "--definitely-not-a-real-flag"]).is_err());
+    // The error path (unknown flag) also needs the big stack: clap's
+    // suggestion generation walks this CLI's whole command tree.
+    let (bare_ok, unknown_flag_err) = std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            let bare = Cli::try_parse_from(["id"]).unwrap();
+            (
+                bare.command.is_none(),
+                Cli::try_parse_from(["id", "--definitely-not-a-real-flag"]).is_err(),
+            )
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(bare_ok);
+    assert!(unknown_flag_err);
 }
 
 #[test]
