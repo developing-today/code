@@ -327,7 +327,7 @@ mod tests {
         );
         view["skip"] = json!(1);
         assert_eq!(run(&view, &rows, 1)?[0]["t"], "B");
-        assert!(run(&view, &[], 1)?.is_empty());
+        assert_eq!(run(&view, &[], 1)?, [] as [serde_json::Value; 0]);
         Ok(())
     }
 

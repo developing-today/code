@@ -9,10 +9,10 @@ fn empty_json_matches_conservative_defaults() {
     assert_eq!(policy.assets.user_uploads, Permit::Allow);
     assert_eq!(policy.assets.max_rung, Rung::Rich);
     assert!(policy.filters.allowed.is_none());
-    assert!(policy.filters.denied.is_empty());
+    assert_eq!(policy.filters.denied, [] as [id_core::presentation_policy::FilterPattern; 0]);
     assert_eq!(policy.filters.disguise, Permit::Deny);
     assert!(!policy.shaders.enabled);
-    assert!(policy.shaders.formats.is_empty());
+    assert_eq!(policy.shaders.formats, [] as [id_core::presentation_policy::ShaderFormat; 0]);
     assert!(policy.fallback.world_glyphs.is_empty());
     assert!(policy.fallback.world_substitutes.is_empty());
     assert!(policy.fallback.tileset.is_none());

@@ -5,7 +5,7 @@ use id_core::id_uri_v2::{ByteRange, IdUriV2};
 #[test]
 fn valid_canonical_byte_ranges_strip_suffix_from_segments() {
     let zero = IdUriV2::parse("id://node.example/bytes/0-0").unwrap();
-    assert!(zero.segments.is_empty());
+    assert_eq!(zero.segments, [] as [std::string::String; 0]);
     assert_eq!(zero.byte_range, Some(ByteRange { start: 0, end: 0 }));
     assert_eq!(zero.to_string(), "id://node.example/bytes/0-0");
 

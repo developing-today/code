@@ -265,7 +265,7 @@ async fn holder_leaving_mid_fetch_live() {
     // genuinely served bytes before it dies and remaining work is left
     // for the driver. Every fetch here is a real `execute_get`.
     let first = sched.assignments();
-    assert!(!first.is_empty());
+    assert_ne!(first, [] as [id_core::swarm::Assignment; 0]);
     let mut b_served_first = false;
     for a in &first {
         for (i, r) in a.ranges.iter().enumerate() {

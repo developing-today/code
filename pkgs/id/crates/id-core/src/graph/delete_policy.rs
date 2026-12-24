@@ -192,7 +192,7 @@ mod tests {
             .expect("nonqualifying marker is deferred");
             assert_eq!(outcome, TransitionOutcome::Deferred);
             assert_eq!(state.state(), &DeletionState::Available);
-            assert!(state.evidence().is_empty());
+            assert_eq!(state.evidence(), []);
         }
     }
 

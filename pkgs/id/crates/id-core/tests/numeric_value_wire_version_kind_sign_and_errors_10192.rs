@@ -26,5 +26,5 @@ fn rejects_bad_version_kind_sign_truncation_and_trailing_bytes() {
     let err = NumericValue::decode(&trailing).unwrap_err();
     assert_eq!(err, NumericError::TrailingBytes);
     assert_eq!(err.code(), "malformed");
-    assert!(!err.to_string().is_empty());
+    assert_ne!(err.to_string(), "");
 }

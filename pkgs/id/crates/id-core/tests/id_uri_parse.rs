@@ -517,7 +517,7 @@ fn shared_ndef_id_uri_fixtures_match_strict_parser() {
         u64::try_from(id_core::id_uri::MAX_ID_URI_LEN).ok()
     );
     let cases = fixture["cases"].as_array().unwrap();
-    assert!(!cases.is_empty());
+    assert_ne!(cases.as_slice(), [] as [serde_json::Value; 0]);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let uri = case["uri"].as_str().unwrap();

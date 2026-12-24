@@ -924,7 +924,7 @@ mod tests {
                 |handler, declaration, path, query| {
                     assert_eq!(handler.0, "docs-handler");
                     assert_eq!(declaration.name(), "docs");
-                    assert!(query.is_empty());
+                    assert_eq!(query, []);
                     path.clone()
                 },
             )

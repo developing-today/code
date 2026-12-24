@@ -281,11 +281,11 @@ mod tests {
             assert_eq!(resolved.rung, expected_rung);
             match start_at {
                 Rung::Rich => {
-                    assert!(resolved.dropped_tags.is_empty());
-                    assert!(resolved.dropped_filters.is_empty());
+                    assert_eq!(resolved.dropped_tags, [] as [std::string::String; 0]);
+                    assert_eq!(resolved.dropped_filters, [] as [crate::presentation_asset::FilterRef; 0]);
                 }
                 Rung::Static => {
-                    assert!(resolved.dropped_tags.is_empty());
+                    assert_eq!(resolved.dropped_tags, [] as [std::string::String; 0]);
                     assert_eq!(resolved.dropped_filters, source_filters);
                 }
                 Rung::Tileset => {

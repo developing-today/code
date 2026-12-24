@@ -13,7 +13,7 @@ fn open_policy_allows_any_writer_and_reports_open() {
     assert!(policy.is_open());
     assert!(policy.can_write(&key_id(1)));
     assert!(policy.can_write(&key_id(2)));
-    assert!(policy.writers().is_empty());
+    assert_eq!(policy.writers(), [] as [iroh::PublicKey; 0]);
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn parse_and_load_allowed_nodes_ignores_comments_and_invalid_lines() {
     assert_eq!(parsed, vec![a, b]);
 
     let dir = tempfile::tempdir().unwrap();
-    assert!(load_allowed_nodes(dir.path()).is_empty());
+    assert_eq!(load_allowed_nodes(dir.path()), [] as [iroh::PublicKey; 0]);
 
     std::fs::write(dir.path().join(ALLOWED_NODES_FILE), &text).unwrap();
     assert_eq!(load_allowed_nodes(dir.path()), vec![a, b]);

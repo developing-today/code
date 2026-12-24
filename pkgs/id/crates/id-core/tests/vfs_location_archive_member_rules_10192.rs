@@ -30,7 +30,7 @@ fn r2_archive_member_extends_display_path_and_serializes_to_json() {
     );
     let proj = project(&json!({"schema_version": 1, "fields": f}));
     assert!(proj.projectable);
-    assert!(proj.reports.is_empty());
+    assert_eq!(proj.reports, [] as [id_core::vfs_location::Report; 0]);
     let view = proj.view.unwrap();
     assert_eq!(
         view.display_path.as_deref(),

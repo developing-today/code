@@ -40,8 +40,8 @@ fn resolve_honors_each_start_at_rung_when_available() {
 
     let r = plan.resolve(Rung::Rich, &src_tags, &src_filters).unwrap();
     assert_eq!(r.rung, Rung::Rich);
-    assert!(r.dropped_tags.is_empty());
-    assert!(r.dropped_filters.is_empty());
+    assert_eq!(r.dropped_tags, [] as [std::string::String; 0]);
+    assert_eq!(r.dropped_filters, [] as [id_core::presentation_asset::FilterRef; 0]);
 
     let s = plan.resolve(Rung::Static, &src_tags, &src_filters).unwrap();
     assert_eq!(s.rung, Rung::Static);

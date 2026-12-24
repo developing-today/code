@@ -14,7 +14,7 @@ fn empty_and_default_are_identical_zero_length_addresses() {
     assert_eq!(empty, from_new);
     assert!(empty.is_empty());
     assert_eq!(empty.len(), 0);
-    assert!(empty.slots().is_empty());
+    assert_eq!(empty.slots(), []);
 }
 
 #[test]
