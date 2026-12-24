@@ -111,3 +111,29 @@ The guard now refuses 22 known helper texts. Variants that differ in
 behaviour (space-trimming number readers, other escape rules, apps with
 non-standard record shapes) stay in their apps until someone decides which
 behaviour is right.
+
+---
+
+## 2026-12-24T03-00-00Z Update: JSON fields, list and word helpers, checks and Workspace
+
+- #29636 added `RocList.replace_at` and `RocText.split_first_word` and moved
+  68 apps' `set_at`, `put_at`, `ascii_lower` and `split_first_word` copies.
+- #29640 added `RocJson.get_or_null` and `RocJson.from_strings` and moved 64
+  apps' `field`, `string_field`, `bool_field`, `arr_field` and `json_strings`
+  readers onto them, matching each reader by shape rather than exact text.
+- #29647 and #29666 added `scripts/roc-check-apps.sh`, run nightly by
+  `id-roc-game.yml` with `--tests`: every `apps/*/*/main.roc` must pass
+  `roc check` and every app package must pass `roc test`. It found
+  Hnefatafl and Hex Tactics broken on main. A package that fails is rerun
+  once with `--no-cache`, because JWT Inspect fails on a warm cache (#29667).
+- #29672, #29674 and #29675 grew `id-utility-kit` for the 22 utility
+  calculators (#29671): `Workspace.encode_lines` and `decode_lines` for the
+  `ws1` save, `WorkspaceCommands` for `export`, `history`, `presets`, `undo`
+  and `redo`, and `Workspace.is_pristine` and `is_single_calculation`.
+  `WorkspaceCommands` has no type annotations so that Roc infers it for any
+  model with `workspace`, `ok`, `message` and `extra_lines`; the pinned
+  nightly does not parse an open-record annotation.
+
+Families whose commands show results differently (a `mode` view, or the
+text in `message`) are left until someone decides which presentation to
+keep.
