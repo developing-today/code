@@ -80,6 +80,7 @@ proptest! {
         // The backup stages a consistent snapshot copy of the store, so the
         // restored file is semantically equal, not byte-identical: read the
         // payload back out of the restored store.
+        use redb::{ReadableDatabase as _, ReadableTable as _};
         let restored_db = redb::Database::open(restore_dir.path().join(&file_rel)).unwrap();
         let read_txn = restored_db.begin_read().unwrap();
         let table = read_txn
