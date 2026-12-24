@@ -43,14 +43,20 @@ cd "$app_dir"
 export ROC="${ROC:-roc}"
 source "$id_root/examples/roc-toolchain.sh"
 case "$target" in
-  web) platform=roc-web-wasm; out="$id-web.wasm" ;;
-  program) platform=roc-world; out="$id.wasm" ;;
-  stdio)
-    if [[ ! -f $id_root/examples/roc-stdio/targets/x64musl/libhost.a ]]; then
-      bash "$id_root/examples/roc-stdio/build-host.sh"
-    fi
-    exec "$ROC" build main.roc --target=x64musl --output="$id-stdio"
-    ;;
+web)
+  platform=roc-web-wasm
+  out="$id-web.wasm"
+  ;;
+program)
+  platform=roc-world
+  out="$id.wasm"
+  ;;
+stdio)
+  if [[ ! -f $id_root/examples/roc-stdio/targets/x64musl/libhost.a ]]; then
+    bash "$id_root/examples/roc-stdio/build-host.sh"
+  fi
+  exec "$ROC" build main.roc --target=x64musl --output="$id-stdio"
+  ;;
 esac
 if [[ ! -f $id_root/examples/$platform/targets/wasm32/host.wasm ]]; then
   bash "$id_root/examples/$platform/build-host.sh"
@@ -65,13 +71,13 @@ compiler=()
 passes=(-Os)
 # Bloodline Ascent also needs the dev backend. The pinned LLVM build segfaults.
 case "$target/$id" in
-  web/abyss-ledger|web/bloodline-ascent|web/deck-delver|web/star-sector-bbs|web/chomper-maze)
-    compiler=(--opt=dev)
-    passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
-    ;;
+web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs | web/chomper-maze)
+  compiler=(--opt=dev)
+  passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
+  ;;
 esac
 "$ROC" build main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"
-echo "Optimizing $out ($(wc -c < "$out") bytes) with ${passes[*]}"
+echo "Optimizing $out ($(wc -c <"$out") bytes) with ${passes[*]}"
 "${WASM_OPT:-wasm-opt}" "${passes[@]}" --all-features "$out" -o "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
 rm -f "$out.opt"
