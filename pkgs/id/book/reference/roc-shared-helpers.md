@@ -26,13 +26,14 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 
 ## JSON (`lib` and `json`)
 
-| Need                                 | Call                                                                        |
-| ------------------------------------ | --------------------------------------------------------------------------- |
-| Read a member with a fallback        | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
-| A member, or `Null`                  | `RocJson.get_or_null(value, key)`                                           |
-| An array of strings                  | `RocJson.from_strings(items)`                                               |
-| Encode, or a fallback when too large | `RocJson.encode_or(value, fallback)`                                        |
-| Quote a string as a JSON token       | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
+| Need                                                      | Call                                                                        |
+| --------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Read a member with a fallback                             | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
+| Read a member's number with `U64.from_str`, or a fallback | `RocJson.get_number_u64_or(value, key, fallback)`                           |
+| A member, or `Null`                                       | `RocJson.get_or_null(value, key)`                                           |
+| An array of strings                                       | `RocJson.from_strings(items)`                                               |
+| Encode, or a fallback when too large                      | `RocJson.encode_or(value, fallback)`                                        |
+| Quote a string as a JSON token                            | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
 
 ## Seeds, hashes and games
 
