@@ -142,6 +142,7 @@ pub struct SearchQuery {
 
 /// Request body for POST /api/tags (set a tag).
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetTagRequest {
     pub subject: String,
     pub key: String,
@@ -154,6 +155,7 @@ pub struct SetTagRequest {
 
 /// Request body for DELETE /api/tags.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DelTagRequest {
     pub subject: String,
     pub key: String,
