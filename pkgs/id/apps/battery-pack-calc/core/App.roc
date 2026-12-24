@@ -50,14 +50,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Give the cell voltage, cell capacity in amp-hours, then the series and parallel counts. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Give the cell voltage, cell capacity in amp-hours, then the series and parallel counts. ${help}", { reset: init, example, apply })
 
 Model : { cell_v : U64, cell_ah : U64, series : U64, parallel : U64, crate : U64, message : Str, ok : Bool }
 

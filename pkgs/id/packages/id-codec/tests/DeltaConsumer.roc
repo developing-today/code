@@ -286,3 +286,50 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    base : List(U8)
+    base = [7, 3, 9, 1]
+    edits : List(FrameDelta.Edit)
+    edits = [{ index: 0, byte: 8 }, { index: 3, byte: 4 }]
+    match (FrameDelta.apply(base, edits, 4), FrameDelta.reverse_edits(base, edits, 4)) {
+        (Ok(updated), Ok(undo_edits)) => match (undo_edits, FrameDelta.apply(updated, undo_edits, 4)) {
+            ([{ index: 0, byte: 7 }, { index: 3, byte: 1 }], Ok(restored)) => restored == base
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect match (
+    FrameDelta.reverse_edits([1, 2], [], 2),
+    FrameDelta.reverse_edits([1, 2], [{ index: 0, byte: 1 }], 2),
+    FrameDelta.reverse_edits([1, 2], [{ index: 2, byte: 9 }], 2),
+    FrameDelta.reverse_edits([1, 2], [{ index: 1, byte: 9 }, { index: 0, byte: 9 }], 2),
+    FrameDelta.reverse_edits([1, 2], [], 1),
+) {
+    (Ok([]), Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.Malformed),
+        Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.OverBudget)) => Bool.True
+    _ => Bool.False
+}
+
+# Independently enumerate all binary three-byte before/after frames.
+# The checked inverse must agree with a fresh diff in the other direction.
+expect {
+    samples : List(List(U8))
+    samples = [[0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1], [1, 0, 0], [1, 0, 1], [1, 1, 0], [1, 1, 1]]
+    List.all(samples, |before| List.all(samples, |after| match FrameDelta.between(before, after, 3) {
+        Err(_) => Bool.False
+        Ok(forward) => match (FrameDelta.reverse_edits(before, forward, 3), FrameDelta.between(after, before, 3)) {
+            (Ok(inverse), Ok(direct)) => {
+                edit_pairs = |edits| List.map(edits, |edit| (edit.index, edit.byte))
+                edit_pairs(inverse) == edit_pairs(direct)
+                    and match FrameDelta.apply(after, inverse, 3) {
+                        Ok(restored) => restored == before
+                        Err(_) => Bool.False
+                    }
+            }
+            _ => Bool.False
+        }
+    }))
+}

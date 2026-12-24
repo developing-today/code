@@ -212,6 +212,36 @@ describe("DraftStore quota eviction (#26291)", () => {
     expect(await store.loadDraft("keep.md")).not.toBeNull();
   });
 
+  it("breaks updatedAt ties deterministically by draft name during quota eviction", async () => {
+    const oneDraftBytes = JSON.stringify({ name: "alpha.md", baseHash: "h", doc: BIG_DOC, updatedAt: 100 }).length;
+    const port = new QuotaPort(oneDraftBytes * 2 + 12);
+    const notices: string[][] = [];
+    const store = new DraftStore(port, { onQuotaEviction: (names) => notices.push(names) });
+    await store.saveDraft("zeta.md", "h", BIG_DOC, 100);
+    await store.saveDraft("alpha.md", "h", BIG_DOC, 100);
+
+    await store.saveDraft("current.md", "h", BIG_DOC, 200);
+    expect(await store.loadDraft("alpha.md")).toBeNull();
+    expect(await store.loadDraft("zeta.md")).not.toBeNull();
+    expect(notices).toEqual([["alpha.md"]]);
+  });
+
+  it("evicts multiple oldest drafts when freeing one draft is not enough", async () => {
+    const smallBytes = JSON.stringify({ name: "a.md", baseHash: "h", doc: DOC, updatedAt: 10 }).length;
+    const bigBytes = JSON.stringify({ name: "big.md", baseHash: "h", doc: BIG_DOC, updatedAt: 30 }).length;
+    const port = new QuotaPort(bigBytes + smallBytes - 1);
+    const notices: string[][] = [];
+    const store = new DraftStore(port, { onQuotaEviction: (names) => notices.push(names) });
+    await store.saveDraft("first.md", "h", DOC, 10);
+    await store.saveDraft("second.md", "h", DOC, 20);
+
+    const saved = await store.saveDraft("big.md", "h", BIG_DOC, 30);
+    expect(saved.name).toBe("big.md");
+    expect(await store.loadDraft("first.md")).toBeNull();
+    expect(await store.loadDraft("second.md")).toBeNull();
+    expect(notices).toEqual([["first.md", "second.md"]]);
+  });
+
   it("recognises quota errors by name, legacy code, and message", () => {
     expect(isQuotaExceededError(new DOMException("x", "QuotaExceededError"))).toBe(true);
     expect(isQuotaExceededError(Object.assign(new Error("x"), { code: 22 }))).toBe(true);
@@ -229,6 +259,9 @@ describe("parseDraft", () => {
     expect(parseDraft("42")).toBeNull();
     expect(parseDraft(JSON.stringify({ name: "x" }))).toBeNull();
     expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", updatedAt: 1 }))).toBeNull();
+    expect(parseDraft(JSON.stringify([]))).toBeNull();
+    expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", doc: DOC, updatedAt: -1 }))).toBeNull();
+    expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", doc: DOC, updatedAt: null }))).toBeNull();
   });
 });
 

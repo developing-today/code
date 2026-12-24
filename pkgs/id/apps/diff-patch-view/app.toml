@@ -3,6 +3,8 @@ id = "diff-patch-view"
 name = "Diff & Patch Hunk Viewer"
 version = "0.1.0"
 description = "Paste a unified diff and read it per file and per hunk: added and removed line counts, hunk navigation and a side-by-side view."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"

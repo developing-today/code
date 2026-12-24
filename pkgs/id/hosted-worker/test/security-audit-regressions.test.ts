@@ -12,12 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ReferenceStore, checkAccess, type Partition } from "../src/references.ts";
 import { PublicationService } from "../src/publication.ts";
-import {
-  mintReadCapability,
-  sha256Hex,
-  verifyReadCapability,
-  type ObjectReadCapability,
-} from "../src/object-plane.ts";
+import { mintReadCapability, sha256Hex, verifyReadCapability, type ObjectReadCapability } from "../src/object-plane.ts";
 const contentIdFor = (digest: string): string => digest;
 import { R2ObjectPlaneAdapter, type R2ListableBucket } from "../src/object-plane-r2.ts";
 import { TenantOpsDO, HDR_ACTOR_ROLE, HDR_ACTOR_ID } from "../src/tenant-ops.ts";
@@ -47,7 +42,9 @@ function sqlAdapter(db: DatabaseSync): SqlExecutor {
 
 function makeTenancyDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
-  for (const f of readdirSync(MIGRATIONS_DIR).filter((n) => n.endsWith(".sql")).sort()) {
+  for (const f of readdirSync(MIGRATIONS_DIR)
+    .filter((n) => n.endsWith(".sql"))
+    .sort()) {
     db.exec(readFileSync(join(MIGRATIONS_DIR, f), "utf8"));
   }
   return db;
@@ -70,7 +67,10 @@ function makeOps(db: DatabaseSync, envExtra: Record<string, unknown> = {}) {
       bind: (...args: unknown[]) => ({
         first: async () => (db.prepare(q).get(...(args as never[])) as Record<string, unknown> | undefined) ?? null,
         all: async () => ({ results: db.prepare(q).all(...(args as never[])) }),
-        run: async () => { db.prepare(q).run(...(args as never[])); return { success: true }; },
+        run: async () => {
+          db.prepare(q).run(...(args as never[]));
+          return { success: true };
+        },
       }),
     }),
   };
@@ -82,7 +82,13 @@ function makeOps(db: DatabaseSync, envExtra: Record<string, unknown> = {}) {
   return new TenantOpsDO(state as never, { TENANCY_DB: tenancyDb, ...envExtra } as never);
 }
 
-async function callOps(ops: TenantOpsDO, path: string, role: string, body: unknown, extraHeaders: Record<string, string> = {}) {
+async function callOps(
+  ops: TenantOpsDO,
+  path: string,
+  role: string,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+) {
   return ops.fetch(
     new Request(`https://tenant.internal${path}`, {
       method: "POST",
@@ -118,9 +124,19 @@ test("checkAccess and PublicationService.publish block cross-tenant IDOR on shar
 
   const adapter = {
     partition: US_PUBLIC,
-    head: async () => ({ contentId, partition: US_PUBLIC, digestHex: digest, sizeBytes: payload.length, verifiedAt: T0 }),
-    mintReadCapability: async () => { throw new Error("unused"); },
-    read: async () => { throw new Error("unused"); },
+    head: async () => ({
+      contentId,
+      partition: US_PUBLIC,
+      digestHex: digest,
+      sizeBytes: payload.length,
+      verifiedAt: T0,
+    }),
+    mintReadCapability: async () => {
+      throw new Error("unused");
+    },
+    read: async () => {
+      throw new Error("unused");
+    },
   };
   const svc = new PublicationService(sql as never, {
     publicDb: store,
@@ -142,28 +158,50 @@ test("TenantOpsDO rejects front-door owner backend/participantKind injection, su
   const revokedJtis: string[] = [];
   const issuer = {
     mint: async () => ({ token: "tok", jti: "jti-123" }),
-    revoke: async (jti: string) => { revokedJtis.push(jti); },
+    revoke: async (jti: string) => {
+      revokedJtis.push(jti);
+    },
   };
   const ops = makeOps(db, { TENANT_TOKEN_ISSUER: issuer });
 
   // Front-door owner cannot inject turso backend or public participantKind
   assert.equal(
-    (await callOps(ops, "/v1/tenant/request", "owner", { jurisdiction: "us", backend: "turso" }, { "x-hosted-front-door": "1" })).status,
+    (
+      await callOps(
+        ops,
+        "/v1/tenant/request",
+        "owner",
+        { jurisdiction: "us", backend: "turso" },
+        { "x-hosted-front-door": "1" },
+      )
+    ).status,
     403,
   );
   assert.equal(
-    (await callOps(ops, "/v1/tenant/request", "owner", { jurisdiction: "us", participantKind: "public" }, { "x-hosted-front-door": "1" })).status,
+    (
+      await callOps(
+        ops,
+        "/v1/tenant/request",
+        "owner",
+        { jurisdiction: "us", participantKind: "public" },
+        { "x-hosted-front-door": "1" },
+      )
+    ).status,
     403,
   );
 
   // Oversized body (> 16 KiB) rejected with 413
   assert.equal(
-    (await callOps(ops, "/v1/tenant/request", "owner", { pad: "x".repeat(20_000) }, { "x-hosted-front-door": "1" })).status,
+    (await callOps(ops, "/v1/tenant/request", "owner", { pad: "x".repeat(20_000) }, { "x-hosted-front-door": "1" }))
+      .status,
     413,
   );
 
   // Legitimate request + activate + suspend -> owner cannot self-transition suspended->export_only
-  assert.equal((await callOps(ops, "/v1/tenant/request", "owner", { jurisdiction: "us" }, { "x-hosted-front-door": "1" })).status, 200);
+  assert.equal(
+    (await callOps(ops, "/v1/tenant/request", "owner", { jurisdiction: "us" }, { "x-hosted-front-door": "1" })).status,
+    200,
+  );
   db.prepare("UPDATE tenant_db SET state = 'suspended' WHERE tenant_id = ?").run(ALICE);
   assert.equal((await callOps(ops, "/v1/tenant/export-only", "owner", {}, { "x-hosted-front-door": "1" })).status, 403);
 
@@ -176,7 +214,13 @@ test("TenantOpsDO rejects front-door owner backend/participantKind injection, su
   assert.deepEqual(revokedJtis, ["jti-123"]);
 
   // Front-door body.at far in the future cannot bypass 24h cooling-off window
-  const bypass = await callOps(ops, "/v1/tenant/delete", "owner", { at: "2099-01-01T00:00:00.000Z" }, { "x-hosted-front-door": "1" });
+  const bypass = await callOps(
+    ops,
+    "/v1/tenant/delete",
+    "owner",
+    { at: "2099-01-01T00:00:00.000Z" },
+    { "x-hosted-front-door": "1" },
+  );
   assert.equal(bypass.status, 409);
   assert.equal(((await bypass.json()) as { error?: string }).error, "cooling_off");
 });
@@ -215,7 +259,14 @@ test("verifyReadCapability rejects MAC-preserving range type confusion and malfo
     (err: { status?: number; code?: string }) => err.status === 400 && err.code === "invalid_capability_range",
   );
   await assert.rejects(
-    () => verifyReadCapability(KEY, contentId, US_PUBLIC, { ...cap, mac: undefined } as unknown as ObjectReadCapability, T0),
+    () =>
+      verifyReadCapability(
+        KEY,
+        contentId,
+        US_PUBLIC,
+        { ...cap, mac: undefined } as unknown as ObjectReadCapability,
+        T0,
+      ),
     (err: { status?: number; code?: string }) => err.status === 401 && err.code === "capability_bad_mac",
   );
 });
@@ -225,20 +276,23 @@ test("R2ObjectPlaneAdapter.readStream enforces maxBytes on non-ranged fallback d
   const digest = await sha256Hex(payload);
   const contentId = contentIdFor(digest);
   const bucket: R2ListableBucket = {
-    head: async () => ({ size: payload.length }),
+    head: async (key: string) => (key.endsWith(".outboard") ? null : { size: payload.length }),
     put: async () => ({ size: payload.length }),
     delete: async () => {},
     list: async () => ({ objects: [], truncated: false }),
     // Simulate backing store ignoring range option (returns full object with range: undefined)
-    get: async () => ({
-      size: payload.length,
-      body: new ReadableStream({
-        start(ctrl) {
-          ctrl.enqueue(payload);
-          ctrl.close();
-        },
-      }),
-    }),
+    get: async (key: string) =>
+      key.endsWith(".outboard")
+        ? null
+        : {
+            size: payload.length,
+            body: new ReadableStream({
+              start(ctrl) {
+                ctrl.enqueue(payload);
+                ctrl.close();
+              },
+            }),
+          },
   };
   const adapter = new R2ObjectPlaneAdapter({
     bucket,
@@ -268,7 +322,8 @@ test("TenantOpsDO enforces signed, single-use, binding-scoped DoorProof on ident
   seedActiveBinding(dbNoKey, ALICE, "2".repeat(64));
   const opsNoKey = makeOps(dbNoKey);
   assert.equal(
-    (await callOps(opsNoKey, "/v1/tenant/identity-links", "owner", { proof: { door: "github", providerSub: "gh-1" } })).status,
+    (await callOps(opsNoKey, "/v1/tenant/identity-links", "owner", { proof: { door: "github", providerSub: "gh-1" } }))
+      .status,
     503,
   );
 
@@ -279,16 +334,14 @@ test("TenantOpsDO enforces signed, single-use, binding-scoped DoorProof on ident
 
   // Raw unsigned proof rejected (403)
   assert.equal(
-    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: { door: "github", providerSub: "gh-1" } })).status,
+    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: { door: "github", providerSub: "gh-1" } }))
+      .status,
     403,
   );
 
   // Cross-binding proof rejected (403)
   const bobProof = await mintDoorProof(secret, { bindingId: BOB, door: "github", providerSub: "gh-1" });
-  assert.equal(
-    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: bobProof })).status,
-    403,
-  );
+  assert.equal((await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: bobProof })).status, 403);
 
   // Expired proof rejected (403)
   const expiredProof = await mintDoorProof(secret, {
@@ -297,17 +350,11 @@ test("TenantOpsDO enforces signed, single-use, binding-scoped DoorProof on ident
     providerSub: "gh-1",
     expiresAt: "2020-01-01T00:00:00.000Z",
   });
-  assert.equal(
-    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: expiredProof })).status,
-    403,
-  );
+  assert.equal((await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: expiredProof })).status, 403);
 
   // Valid proof succeeds (200) and replay is rejected (403 door_proof_replayed)
   const validProof = await mintDoorProof(secret, { bindingId: ALICE, door: "github", providerSub: "gh-1" });
-  assert.equal(
-    (await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: validProof })).status,
-    200,
-  );
+  assert.equal((await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: validProof })).status, 200);
   const replay = await callOps(ops, "/v1/tenant/identity-links", "owner", { proof: validProof });
   assert.equal(replay.status, 403);
   assert.equal(((await replay.json()) as { error?: string }).error, "door_proof_replayed");

@@ -1,7 +1,11 @@
 # notes-wall — App development tutorial app
 
-A pure Roc app written once (`core/`) and bound to three platforms by thin
-shims (`program/` roc-world, `web/` roc-web-wasm, `stdio/` roc-stdio), with one
+A pure Roc app (`purity = "pure"`, `permissions = []`) written once (`core/`)
+and bound to three shims (`program/` `roc-world`, `web/` `roc-web-wasm`,
+`stdio/` `roc-stdio`) serving all eight platforms declared in `app.toml`
+(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "semantic"` via
+`Ui.render_json`), with one
 declared platform specialization in the sidecar `specializations.toml`
 (designed Track D format, validated here, not yet read by any host — IDEA-0447).
 
