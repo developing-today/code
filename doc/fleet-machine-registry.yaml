@@ -98,25 +98,25 @@ machines:
       # scripts/fleet-machine-watchdog.py; never hand-edited (the
       # validator requires the earned checks record below).
       source: watchdog
-      last_seen: '2026-12-24T09:58:07Z'
+      last_seen: '2026-12-24T10:57:02Z'
       status: degraded
       checks:
-        reported_at: '2026-12-24T09:58:07Z'
+        reported_at: '2026-12-24T10:57:02Z'
         reachable:
           state: ok
           ssh: true
           opencode_server_http: 200
         load_headroom:
           state: ok
-          load15: 3.66
+          load15: 4.1
           cpu_cores: 16
-          load15_per_core: 0.229
+          load15_per_core: 0.256
         disk_headroom:
           state: failed
           volume: worktree (home)
           total_gb: 3371
-          free_gb: 48
-          free_pct: 1.4
+          free_gb: 42
+          free_pct: 1.3
         sessions:
           state: ok
           listed: 50
@@ -124,8 +124,5 @@ machines:
           max_sessions: 12
           source: openchamber attach api
         last_queue_job:
-          state: ok
-          task_id: '29358'
-          queue: repo-health-code-pilot
-          worker: agent-next-25-local
-          completed_at: '2026-12-24T09:55:39Z'
+          state: unknown
+          reason: queue store unavailable
