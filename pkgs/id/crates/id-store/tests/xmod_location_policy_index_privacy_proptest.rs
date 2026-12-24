@@ -20,8 +20,8 @@ use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::Value;
-use id_core::id_shape::{ContentId, HashProfile};
 use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::location_ref::TypedLocator;
 use id_store::location_index::{
     LocationIndex, LocationState, LocationTombstoneV1, TOMBSTONE_DOMAIN, TombstoneBodyV1,
@@ -141,11 +141,7 @@ fn build_tombstone(
 }
 
 fn access_class_strategy() -> impl Strategy<Value = &'static str> {
-    prop_oneof![
-        Just("public"),
-        Just("scope"),
-        Just("stored_unverified"),
-    ]
+    prop_oneof![Just("public"), Just("scope"), Just("stored_unverified"),]
 }
 
 proptest! {

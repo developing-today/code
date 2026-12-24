@@ -44,7 +44,11 @@ fn review_queue_offer_deny_world_review_and_digests() {
 
     let bridge = BridgeSession::start(&v1_tool_definitions()).unwrap();
     let mut session = PolicySession::new(grant, bridge, host_key, 1_000);
-    let _ = session.act("world.join", &json!({"world": "atlas", "capability": "guest"}), 1_001);
+    let _ = session.act(
+        "world.join",
+        &json!({"world": "atlas", "capability": "guest"}),
+        1_001,
+    );
     let refused = session.act("chat.post", &json!({"text": "hi"}), 1_002);
     assert!(matches!(refused, PolicyOutcome::Refused(_)));
 
@@ -54,7 +58,13 @@ fn review_queue_offer_deny_world_review_and_digests() {
         digest_every_refusals: 1,
     };
     let req_id = queue
-        .offer(&session, &policy, "chat.post", &json!({"text": "hi"}), 1_002)
+        .offer(
+            &session,
+            &policy,
+            "chat.post",
+            &json!({"text": "hi"}),
+            1_002,
+        )
         .unwrap();
     assert_eq!(queue.pending().len(), 1);
     assert!(queue.request(req_id).is_some());

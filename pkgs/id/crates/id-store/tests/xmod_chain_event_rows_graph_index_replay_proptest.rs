@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use id_store::chain::{ChainError, ChainExt, MAX_AFTER, MAX_KIND_BYTES};
 use id_store::graph_index::{
     AssertionKey, AuthorSeqEntry, IndexedTriple, Order, RetractionEntry, TypeTimeEntry,
@@ -12,7 +13,6 @@ use id_store::graph_index::{
     decode_type_time, decode_willow_3d, retraction_key, row_key, type_time_key, willow_3d_key,
     willow_3d_value,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use id_store::replay_graph::{ReplayGraph, Trust, check_id};
 use p2panda_core::Hash;
 use proptest::prelude::*;

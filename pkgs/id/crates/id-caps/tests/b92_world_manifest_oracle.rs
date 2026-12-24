@@ -2,7 +2,7 @@
 
 use id_caps::world_caps::MAX_SCHEDULE_HORIZON_MS;
 use id_caps::world_manifest::{
-    apply, check_schedule_horizon, diff, parse, plan, round_trip, WorldState,
+    WorldState, apply, check_schedule_horizon, diff, parse, plan, round_trip,
 };
 
 const SAMPLE_MANIFEST: &str = r#"

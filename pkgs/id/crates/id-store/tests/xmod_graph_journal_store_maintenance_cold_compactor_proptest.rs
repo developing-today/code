@@ -29,15 +29,17 @@ fn arb_cold_event(seq: u64) -> impl Strategy<Value = ColdEvent> {
         1u64..=2_048u64,
         any::<[u8; 32]>(),
     )
-        .prop_map(move |(tenant, graph, predicate, subject, encoded_bytes, hash)| ColdEvent {
-            tenant,
-            graph,
-            predicate,
-            subject,
-            seq,
-            encoded_bytes,
-            hash,
-        })
+        .prop_map(
+            move |(tenant, graph, predicate, subject, encoded_bytes, hash)| ColdEvent {
+                tenant,
+                graph,
+                predicate,
+                subject,
+                seq,
+                encoded_bytes,
+                hash,
+            },
+        )
 }
 
 proptest! {

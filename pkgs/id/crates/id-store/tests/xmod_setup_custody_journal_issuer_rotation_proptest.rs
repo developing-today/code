@@ -64,9 +64,8 @@ fn issuer_id_ed(key: &SigningKey) -> id_store::issuer_rotation::IssuerId {
 
 fn make_genesis(key: &SigningKey, day_offset_days: u64, entropy_salt: u8) -> GenesisArtefacts {
     let identity = key.verifying_key().to_bytes();
-    let codes = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
-        [entropy_salt ^ slot.index(); 13]
-    });
+    let codes =
+        GeneratedRecoveryCodes::from_entropy(&identity, |slot| [entropy_salt ^ slot.index(); 13]);
     let ts = BASE_DAY + day_offset_days * 86_400;
     GenesisArtefacts::sign(key, CustodyVariant::B, &codes, AdvisoryDay::containing(ts)).unwrap()
 }

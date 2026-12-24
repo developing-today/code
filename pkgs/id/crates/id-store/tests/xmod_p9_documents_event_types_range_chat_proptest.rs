@@ -16,8 +16,8 @@
 use std::mem::size_of;
 
 use id_store::chat::{
-    ChatError, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig, MAX_HINT_BYTES,
-    MAX_TEXT_BYTES, SendRate,
+    ChatError, ChatLink, ChatLinkKind, ChatMessage, ChatRateConfig, MAX_HINT_BYTES, MAX_TEXT_BYTES,
+    SendRate,
 };
 use id_store::documents::{DocumentError, DocumentRef, MAX_MEDIA_TYPE_BYTES};
 use id_store::event_types::{Block, BlockKind, Chain, StoreError, be_u64, hash_of, seq_num};
@@ -26,9 +26,7 @@ use p2panda_core::Hash;
 use proptest::prelude::*;
 
 fn arb_block_kind() -> impl Strategy<Value = BlockKind> {
-    let valid_kinds: Vec<BlockKind> = (0u8..=255u8)
-        .filter_map(BlockKind::from_tag)
-        .collect();
+    let valid_kinds: Vec<BlockKind> = (0u8..=255u8).filter_map(BlockKind::from_tag).collect();
     prop::sample::select(valid_kinds)
 }
 

@@ -10,11 +10,11 @@
 use std::collections::BTreeMap;
 
 use id_caps::cap_expr::{CapOfferSet, ParamVal};
+use id_caps::declaration::ProviderIdentity;
 use id_caps::session_synth::{
     SessionSynthError, StorageAccessMode, StorageScopeKind, StorageScopePolicy,
     cli_terminal_platform_declaration, intersect_offer_sets, narrow_client_offers,
 };
-use id_caps::declaration::ProviderIdentity;
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 

@@ -4,8 +4,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use ed25519_dalek::{Signer as _, SigningKey};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ed25519_dalek::{Signer as _, SigningKey};
 use proptest::prelude::*;
 use serde::Serialize;
 use tempfile::tempdir;

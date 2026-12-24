@@ -28,10 +28,12 @@ quota = 50
     let decl = CuratorDeclaration::from_app_toml(toml).unwrap().unwrap();
     let _grant = decl.grant(10_000, 7);
 
-    let parsed = outline("# Capsule Home
+    let parsed = outline(
+        "# Capsule Home
 => gemini://example.com/a Link A
 Body line
-");
+",
+    );
     assert_eq!(parsed.title.as_deref(), Some("Capsule Home"));
     assert_eq!(parsed.links.len(), 1);
     assert_eq!(parsed.links[0].target, "gemini://example.com/a");

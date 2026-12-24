@@ -66,5 +66,8 @@ fn resolution_refusal_variants_are_distinct() {
         pins: vec![1, 2],
     };
     assert_ne!(cycle, pin);
-    assert_ne!(ResolutionOutcome::Resolved, ResolutionOutcome::Refused(cycle));
+    assert_ne!(
+        ResolutionOutcome::Resolved,
+        ResolutionOutcome::Refused(cycle)
+    );
 }

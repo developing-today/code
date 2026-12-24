@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use id_caps::admission_lock::{DomainLocks, LockExpr, Verb};
 use id_caps::conformance_kit::{ConformanceCaseResult, ConformanceReport, ConformanceSuite};
-use id_caps::lock_diff::{diff_locks, lock_or_pass};
 use id_caps::declaration::ProviderIdentity;
+use id_caps::lock_diff::{diff_locks, lock_or_pass};
 use id_caps::world_facts::{
     FACTS_HASH_ALGORITHM, PersistencePolicy, WORLD_FACTS_FORMAT_VERSION, WorldFacts,
 };

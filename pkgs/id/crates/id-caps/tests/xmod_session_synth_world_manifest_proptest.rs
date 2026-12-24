@@ -12,7 +12,9 @@ use id_caps::session_synth::{
     verify_synthesis_symmetry,
 };
 use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
-use id_caps::world_manifest::{WorldManifest, WorldState, apply, fold_reported_ceiling, plan, round_trip};
+use id_caps::world_manifest::{
+    WorldManifest, WorldState, apply, fold_reported_ceiling, plan, round_trip,
+};
 use proptest::prelude::*;
 
 const SCOPES: [StorageScopeKind; 3] = [

@@ -534,7 +534,8 @@ impl PrivacyPolicy {
                         relay_enabled_scopes += 1;
                     }
                     max_retention_secs = Some(
-                        max_retention_secs.map_or(d.retention_secs, |cur| cur.max(d.retention_secs)),
+                        max_retention_secs
+                            .map_or(d.retention_secs, |cur| cur.max(d.retention_secs)),
                     );
                 }
             }

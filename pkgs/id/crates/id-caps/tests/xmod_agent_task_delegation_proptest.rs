@@ -35,7 +35,13 @@ fn setup_world_with_starter(
     world: &str,
     board_name: &str,
     now: u64,
-) -> (WorkSurfaces, RoleRegistry, TaskDelegation, String, SurfaceActor) {
+) -> (
+    WorkSurfaces,
+    RoleRegistry,
+    TaskDelegation,
+    String,
+    SurfaceActor,
+) {
     let mut surfaces = WorkSurfaces::new(world);
     let mut registry = RoleRegistry::new(world);
     registry.install_starters("owner", now);

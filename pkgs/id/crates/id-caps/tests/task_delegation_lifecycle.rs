@@ -7,9 +7,7 @@ use id_caps::agent_quota_ledger::AgentQuotaLedger;
 use id_caps::mcp_policy::Quota;
 use id_caps::role_config::QuotaClass;
 use id_caps::role_config::RoleRegistry;
-use id_caps::task_delegation::{
-    Assignee, DELEGATION_STATES, TaskDelegation, delegation_board,
-};
+use id_caps::task_delegation::{Assignee, DELEGATION_STATES, TaskDelegation, delegation_board};
 use id_caps::work_surfaces::{ItemDraft, Priority, SurfaceActor, WorkSurfaces};
 
 #[test]
@@ -61,7 +59,14 @@ fn task_delegation_create_claim_transition_and_owner_release() {
         .unwrap();
     assert!(td.assignment("work", item_id).is_some());
 
-    let seen_ver = surfaces.board(&registry, &owner, "work", 101).unwrap().items.iter().find(|i| i.id == item_id).unwrap().version;
+    let seen_ver = surfaces
+        .board(&registry, &owner, "work", 101)
+        .unwrap()
+        .items
+        .iter()
+        .find(|i| i.id == item_id)
+        .unwrap()
+        .version;
     // Current contract: an agent's claim/transition charges the agent's
     // own quota ledger; None is a LedgerMismatch.
     let mut agent_ledger = AgentQuotaLedger::open(
@@ -90,7 +95,14 @@ fn task_delegation_create_claim_transition_and_owner_release() {
     )
     .unwrap();
 
-    let ver_after_claim = surfaces.board(&registry, &agent_actor, "work", 102).unwrap().items.iter().find(|i| i.id == item_id).unwrap().version;
+    let ver_after_claim = surfaces
+        .board(&registry, &agent_actor, "work", 102)
+        .unwrap()
+        .items
+        .iter()
+        .find(|i| i.id == item_id)
+        .unwrap()
+        .version;
     let ver_after_move = td
         .transition(
             &mut surfaces,

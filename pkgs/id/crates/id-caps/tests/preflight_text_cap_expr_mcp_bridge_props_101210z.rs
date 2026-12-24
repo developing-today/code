@@ -7,9 +7,11 @@ use id_caps::cap_expr::{
     CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, MAX_EXPR_DEPTH, MAX_EXPR_NODES,
     MAX_OPTIONAL_CLAUSES, collect_referenced_caps, parse_requirements_toml,
 };
-use id_caps::mcp_bridge::{BridgeSession, FORBIDDEN_TOOL_NAMES, ToolDefinition, v1_tool_definitions};
-use id_caps::preflight_text::render_compatibility;
+use id_caps::mcp_bridge::{
+    BridgeSession, FORBIDDEN_TOOL_NAMES, ToolDefinition, v1_tool_definitions,
+};
 use id_caps::preflight::{DeclaredSide, OfferedSide, ScannedSide, preflight};
+use id_caps::preflight_text::render_compatibility;
 use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;

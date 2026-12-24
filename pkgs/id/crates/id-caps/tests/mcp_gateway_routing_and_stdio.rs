@@ -53,12 +53,7 @@ fn gateway_initializes_routes_upstream_tools_and_lists_admin_tools() {
     let mut reg = McpAttachRegistry::new(RemovabilityPolicy::default());
     reg.attach(["calc"], AttachOrigin::AdminRuntime, &StubResolver);
 
-    let mut gw = McpGateway::new(
-        reg,
-        Box::new(StubResolver),
-        Box::new(StubClient),
-        true,
-    );
+    let mut gw = McpGateway::new(reg, Box::new(StubResolver), Box::new(StubClient), true);
     // McpGateway::new performs the initial tick itself; a further
     // tick with nothing newly staged reports no change.
     assert!(!gw.tick());
@@ -82,7 +77,9 @@ fn gateway_initializes_routes_upstream_tools_and_lists_admin_tools() {
     assert!(tools.iter().any(|t| t["name"] == STATUS_TOOL));
 
     let routed_name = format!("{alias}_add");
-    let route = gw.route(&routed_name).expect("upstream tool must be routed");
+    let route = gw
+        .route(&routed_name)
+        .expect("upstream tool must be routed");
     let res = gw.call_route(&route, json!({"a": 2, "b": 3})).unwrap();
     assert_eq!(res["tool"], "add");
 }

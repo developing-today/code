@@ -8,11 +8,11 @@
 use std::fs;
 
 use id_store::gc::{Budget, MANIFEST_SCHEMA, MemoryObjectStore, ObjectStore, StoreFault};
-use id_store::reference_generation::PhysicalKey;
 use id_store::node_backup::{
     NodeBackupOptions, NodeRestoreOptions, create_node_backup, restore_node_backup,
     verify_node_backup,
 };
+use id_store::reference_generation::PhysicalKey;
 use proptest::prelude::*;
 use tempfile::tempdir;
 

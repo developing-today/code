@@ -176,7 +176,10 @@ fn validate_entry_enforces_exact_length_bounds_and_syntax_rules() {
 #[test]
 fn validate_url_enforces_length_bounds_schemes_and_no_credentials() {
     let prefix = "https://example.com/";
-    let exact_len_url = format!("{prefix}{}", "a".repeat(MAX_HTTP_FETCH_URL_BYTES - prefix.len()));
+    let exact_len_url = format!(
+        "{prefix}{}",
+        "a".repeat(MAX_HTTP_FETCH_URL_BYTES - prefix.len())
+    );
     assert_eq!(exact_len_url.len(), MAX_HTTP_FETCH_URL_BYTES);
     assert_eq!(
         validate_http_fetch_url(&exact_len_url).ok(),
@@ -214,37 +217,100 @@ fn validate_url_enforces_length_bounds_schemes_and_no_credentials() {
 #[test]
 fn default_and_explicit_ports_match_contract_across_http_and_https() {
     // Bare host admits only the URL scheme's default port (implicit or explicit).
-    assert!(http_fetch_entry_admits("example.com", "http://example.com/"));
-    assert!(http_fetch_entry_admits("example.com", "http://example.com:80/"));
-    assert!(http_fetch_entry_admits("example.com", "https://example.com/"));
-    assert!(http_fetch_entry_admits("example.com", "https://example.com:443/"));
-    assert!(!http_fetch_entry_admits("example.com", "http://example.com:443/"));
-    assert!(!http_fetch_entry_admits("example.com", "https://example.com:80/"));
-    assert!(!http_fetch_entry_admits("example.com", "https://example.com:8443/"));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "http://example.com/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "http://example.com:80/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "https://example.com/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:443/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "http://example.com:443/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:80/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://example.com:8443/"
+    ));
 
     // Explicit :443 admits implicit/explicit 443 on https and explicit 443 on http,
     // but refuses default http (port 80).
-    assert!(http_fetch_entry_admits("example.com:443", "https://example.com/"));
-    assert!(http_fetch_entry_admits("example.com:443", "https://example.com:443/"));
-    assert!(http_fetch_entry_admits("example.com:443", "http://example.com:443/"));
-    assert!(!http_fetch_entry_admits("example.com:443", "http://example.com/"));
+    assert!(http_fetch_entry_admits(
+        "example.com:443",
+        "https://example.com/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com:443",
+        "https://example.com:443/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com:443",
+        "http://example.com:443/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:443",
+        "http://example.com/"
+    ));
 
     // Explicit :80 admits implicit/explicit 80 on http and explicit 80 on https,
     // but refuses default https (port 443).
-    assert!(http_fetch_entry_admits("example.com:80", "http://example.com/"));
-    assert!(http_fetch_entry_admits("example.com:80", "http://example.com:80/"));
-    assert!(http_fetch_entry_admits("example.com:80", "https://example.com:80/"));
-    assert!(!http_fetch_entry_admits("example.com:80", "https://example.com/"));
+    assert!(http_fetch_entry_admits(
+        "example.com:80",
+        "http://example.com/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com:80",
+        "http://example.com:80/"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com:80",
+        "https://example.com:80/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:80",
+        "https://example.com/"
+    ));
 
     // Non-standard explicit port admits that port only under either scheme.
-    assert!(http_fetch_entry_admits("example.com:8443", "https://example.com:8443/a"));
-    assert!(http_fetch_entry_admits("example.com:8443", "http://example.com:8443/a"));
-    assert!(!http_fetch_entry_admits("example.com:8443", "https://example.com/a"));
-    assert!(!http_fetch_entry_admits("example.com:8443", "https://example.com:8444/a"));
+    assert!(http_fetch_entry_admits(
+        "example.com:8443",
+        "https://example.com:8443/a"
+    ));
+    assert!(http_fetch_entry_admits(
+        "example.com:8443",
+        "http://example.com:8443/a"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:8443",
+        "https://example.com/a"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:8443",
+        "https://example.com:8444/a"
+    ));
 
     // Port 0 is a valid u16 port.
-    assert!(http_fetch_entry_admits("example.com:0", "http://example.com:0/"));
-    assert!(!http_fetch_entry_admits("example.com:0", "http://example.com/"));
+    assert!(http_fetch_entry_admits(
+        "example.com:0",
+        "http://example.com:0/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:0",
+        "http://example.com/"
+    ));
 }
 
 #[test]
@@ -262,11 +328,26 @@ fn ipv6_bracketed_and_bare_entries_behave_consistently() {
         Some("[2001:db8::1]".to_owned())
     );
 
-    assert!(http_fetch_entry_admits("[2001:db8::1]", "https://[2001:db8::1]/x"));
-    assert!(http_fetch_entry_admits("[2001:db8::1]", "https://[2001:db8::1]:443/x"));
-    assert!(!http_fetch_entry_admits("[2001:db8::1]", "https://[2001:db8::1]:8443/x"));
-    assert!(http_fetch_entry_admits("[2001:db8::1]:8443", "https://[2001:db8::1]:8443/x"));
-    assert!(!http_fetch_entry_admits("[2001:db8::1]:8443", "https://[2001:db8::1]/x"));
+    assert!(http_fetch_entry_admits(
+        "[2001:db8::1]",
+        "https://[2001:db8::1]/x"
+    ));
+    assert!(http_fetch_entry_admits(
+        "[2001:db8::1]",
+        "https://[2001:db8::1]:443/x"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "[2001:db8::1]",
+        "https://[2001:db8::1]:8443/x"
+    ));
+    assert!(http_fetch_entry_admits(
+        "[2001:db8::1]:8443",
+        "https://[2001:db8::1]:8443/x"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "[2001:db8::1]:8443",
+        "https://[2001:db8::1]/x"
+    ));
 
     // Bare IPv6 is not mis-split on its internal colons and fails closed against
     // bracketed URL hosts.
@@ -274,19 +355,40 @@ fn ipv6_bracketed_and_bare_entries_behave_consistently() {
         validate_http_fetch_entry("2001:db8::1").ok(),
         Some("2001:db8::1".to_owned())
     );
-    assert!(!http_fetch_entry_admits("2001:db8::1", "https://[2001:db8::1]/x"));
+    assert!(!http_fetch_entry_admits(
+        "2001:db8::1",
+        "https://[2001:db8::1]/x"
+    ));
 }
 
 #[test]
 fn malformed_entries_and_invalid_urls_fail_closed_in_admission() {
-    assert!(!http_fetch_entry_admits("example.com:99999", "https://example.com/"));
-    assert!(!http_fetch_entry_admits("example.com:abc", "https://example.com/"));
-    assert!(!http_fetch_entry_admits("example.com:", "https://example.com/"));
+    assert!(!http_fetch_entry_admits(
+        "example.com:99999",
+        "https://example.com/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:abc",
+        "https://example.com/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com:",
+        "https://example.com/"
+    ));
     assert!(!http_fetch_entry_admits(":443", "https://example.com/"));
-    assert!(!http_fetch_entry_admits("*.example.com", "https://api.example.com/"));
+    assert!(!http_fetch_entry_admits(
+        "*.example.com",
+        "https://api.example.com/"
+    ));
     assert!(!http_fetch_entry_admits("example.com", "ws://example.com/"));
-    assert!(!http_fetch_entry_admits("example.com", "https://user@example.com/"));
-    assert!(!http_fetch_entry_admits("example.com", "https://user:pass@example.com/"));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://user@example.com/"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "example.com",
+        "https://user:pass@example.com/"
+    ));
 }
 
 #[test]
@@ -339,10 +441,22 @@ fn http_fetch_source_serde_wire_contract_and_admission_parity() {
     assert!(serde_json::from_str::<HttpFetchSource>(unknown_field).is_err());
 
     // Source admission matches entry admission identically regardless of lifetime.
-    assert!(http_fetch_source_admits(&minimal, "https://api.example.com/x"));
-    assert!(!http_fetch_source_admits(&minimal, "https://api.example.com:8443/x"));
-    assert!(http_fetch_source_admits(&with_lifetime, "https://api.example.com:8443/x"));
-    assert!(!http_fetch_source_admits(&with_lifetime, "https://api.example.com/x"));
+    assert!(http_fetch_source_admits(
+        &minimal,
+        "https://api.example.com/x"
+    ));
+    assert!(!http_fetch_source_admits(
+        &minimal,
+        "https://api.example.com:8443/x"
+    ));
+    assert!(http_fetch_source_admits(
+        &with_lifetime,
+        "https://api.example.com:8443/x"
+    ));
+    assert!(!http_fetch_source_admits(
+        &with_lifetime,
+        "https://api.example.com/x"
+    ));
 }
 
 fn dns_label_strategy() -> impl Strategy<Value = String> {

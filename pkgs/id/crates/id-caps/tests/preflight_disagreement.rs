@@ -75,7 +75,7 @@ fn expr_preflight_and_negotiate_preflight_produce_session_agreement() {
     let rep = preflight_with_expr(&doc, &scanned, &ctx);
     assert!(rep.passes());
 
-    let agreement = negotiate_preflight("arena", "desktop", &doc, &scanned, None, &ctx, None, 1)
-        .unwrap();
+    let agreement =
+        negotiate_preflight("arena", "desktop", &doc, &scanned, None, &ctx, None, 1).unwrap();
     agreement.verify_integrity().unwrap();
 }

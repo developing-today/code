@@ -670,7 +670,13 @@ mod proptest_invariants {
             any::<bool>(),
         )
             .prop_map(
-                |(first_listed_at_ms, publication_times_ms, worlds, transparency_worlds, under_review)| {
+                |(
+                    first_listed_at_ms,
+                    publication_times_ms,
+                    worlds,
+                    transparency_worlds,
+                    under_review,
+                )| {
                     ListingFacts {
                         identity: ProgramIdentity {
                             author: "aa".repeat(32),

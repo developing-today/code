@@ -27,8 +27,7 @@ use id_caps::quota_cap::{
 };
 use id_caps::role_config::{QuotaClass, Replenishment};
 use id_core::jini_lease::{
-    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken,
-    LocalLeaseWindow,
+    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken, LocalLeaseWindow,
 };
 use proptest::prelude::*;
 
@@ -36,9 +35,16 @@ fn make_key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed.max(1); 32])
 }
 
-fn make_lease(grantor: &SigningKey, holder_pk: [u8; 32], epoch: u64, ttl_ms: u64, nonce: u64) -> LeaseToken {
+fn make_lease(
+    grantor: &SigningKey,
+    holder_pk: [u8; 32],
+    epoch: u64,
+    ttl_ms: u64,
+    nonce: u64,
+) -> LeaseToken {
     let issuer_pk = grantor.verifying_key().to_bytes();
-    let lease_id = LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "xmod-hub", nonce);
+    let lease_id =
+        LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "xmod-hub", nonce);
     let grant = LeaseGrant {
         version: LEASE_WIRE_VERSION,
         lease_id,

@@ -19,14 +19,29 @@ fn host_normalization_entry_validation_and_url_admission() {
 
     let url = validate_http_fetch_url("https://api.example.com/v1/items").unwrap();
     assert_eq!(url, "api.example.com");
-    assert!(http_fetch_entry_admits(&entry, "https://api.example.com/v1/items"));
-    assert!(!http_fetch_entry_admits(&entry, "https://other.example.com/v1/items"));
+    assert!(http_fetch_entry_admits(
+        &entry,
+        "https://api.example.com/v1/items"
+    ));
+    assert!(!http_fetch_entry_admits(
+        &entry,
+        "https://other.example.com/v1/items"
+    ));
 
     let source = HttpFetchSource {
         entry,
         capture_lifetime_ms: Some(60_000),
     };
-    assert!(http_fetch_source_admits(&source, "https://api.example.com/v1/items"));
-    assert!(http_fetch_source_admits(&source, "https://api.example.com/v2/items"));
-    assert!(!http_fetch_source_admits(&source, "https://other.example.com/v1/items"));
+    assert!(http_fetch_source_admits(
+        &source,
+        "https://api.example.com/v1/items"
+    ));
+    assert!(http_fetch_source_admits(
+        &source,
+        "https://api.example.com/v2/items"
+    ));
+    assert!(!http_fetch_source_admits(
+        &source,
+        "https://other.example.com/v1/items"
+    ));
 }

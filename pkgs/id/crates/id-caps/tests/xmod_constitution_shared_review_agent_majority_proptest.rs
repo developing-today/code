@@ -13,9 +13,7 @@ use id_caps::constitution_workflow::{
 };
 use id_caps::role_config::RoleRegistry;
 use id_caps::shared_review::{NOT_PERMITTED, SharedDecision, SharedOp};
-use id_caps::work_surfaces::{
-    EVENT_DOCUMENT_REVIEW, EVENT_ITEM_MOVE, ReviewState, SurfaceId,
-};
+use id_caps::work_surfaces::{EVENT_DOCUMENT_REVIEW, EVENT_ITEM_MOVE, ReviewState, SurfaceId};
 use proptest::prelude::*;
 
 fn arb_power() -> impl Strategy<Value = Power> {
