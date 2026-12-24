@@ -16,3 +16,5 @@ mv screen-dpi-aspect-web.wasm.opt screen-dpi-aspect-web.wasm
 $WASM_TOOLS strip screen-dpi-aspect-web.wasm -o screen-dpi-aspect-web.wasm.stripped
 mv screen-dpi-aspect-web.wasm.stripped screen-dpi-aspect-web.wasm
 $WASM_TOOLS validate screen-dpi-aspect-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget screen-dpi-aspect screen-dpi-aspect-web.wasm

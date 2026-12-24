@@ -45,7 +45,7 @@ The text view shows pegs as `o`, empty holes as `.`, the selected peg as `@` and
 
 ## Manifest and capabilities
 
-In `app.toml`, `peg-solitaire` declares `route = "/peg-solitaire"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/peg-solitaire-web.wasm"`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+In `app.toml`, `peg-solitaire` declares `route = "/peg-solitaire"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/peg-solitaire-web.wasm"`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 
 ## Build and test
 

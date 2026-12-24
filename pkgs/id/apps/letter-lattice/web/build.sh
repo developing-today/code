@@ -17,3 +17,5 @@ $WASM_TOOLS strip letter-lattice-web.wasm -o letter-lattice-web.wasm.stripped
 mv letter-lattice-web.wasm.stripped letter-lattice-web.wasm
 $WASM_TOOLS validate letter-lattice-web.wasm
 echo "Built letter-lattice-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget letter-lattice letter-lattice-web.wasm

@@ -1733,7 +1733,7 @@ restore = |raw| {
                     execution_order: executed.order,
                     cycle_detected: executed.cycle_detected,
                     cycle_nodes: executed.cycle_nodes,
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: stdio_lines,
                 }
@@ -1742,18 +1742,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {

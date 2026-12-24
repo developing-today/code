@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import cards.Cards
 
 ## gin-rummy: two-player Gin Rummy to 100 with per-viewer hands.
 ##
@@ -146,18 +147,7 @@ wants = |_model| "{}"
 # --- Dealing -------------------------------------------------------------------
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    start = { left: seq(52), out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 29) }
-    mixed = List.fold(seq(52), start, |acc, _| {
-        roll = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (roll / 1024) % n
-        card = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, card), rng: roll }
-    })
-    mixed.out
-}
+shuffled = |seed, hand_no| Cards.draw_shuffle(Rng.step(seed * 2654435761 + hand_no * 40503 + 29)).deck
 
 ## Deal the next hand: ten cards to each player, the non-dealer's first,
 ## then the upcard.
@@ -772,29 +762,18 @@ suit_chars : List(U8)
 suit_chars = Str.to_utf8("CDHS")
 
 card_name : U64 -> Str
-card_name = |card| if card >= 52 { "none" } else { RocText.text_of([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63]) }
+card_name = |card| if card >= 52 { "none" } else { Cards.name_in(card, rank_chars, suit_chars) }
 
 deck_text : List(U64) -> Str
 deck_text = |cards| Str.join_with(List.map(cards, card_name), " ")
 
 ## `QS`, `10h`, `ah`: a rank then a suit, either case. 52 when it is not one.
 parse_card : Str -> U64
-parse_card = |text| {
-    bytes = List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
-    len = List.len(bytes)
-    suit_byte = List.last(bytes) ?? 0
-    rank_bytes = List.take_first(bytes, if len > 0 { len - 1 } else { 0 })
-    st = index_of(suit_chars, suit_byte)
-    rk = if rank_bytes == [49, 48] { 9 } else if List.len(rank_bytes) == 1 { index_of(rank_chars, List.first(rank_bytes) ?? 0) } else { 13 }
-    if st < 4 and rk < 13 { st * 13 + rk } else { no_card }
-}
+parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? no_card
 
 ## The cards named in `text`, skipping anything that is not a card.
 cards_in : Str -> List(U64)
 cards_in = |text| List.keep_if(List.map(List.keep_if(Str.split_on(text, " "), |w| w != ""), parse_card), |c| c < 52)
-
-index_of : List(U8), U8 -> U64
-index_of = |bytes, b| List.fold(seq(List.len(bytes)), List.len(bytes), |found, i| if found == List.len(bytes) and (List.get(bytes, i) ?? 0) == b { i } else { found })
 
 sort_cards : List(U64) -> List(U64)
 sort_cards = |cards| List.keep_if(seq(52), |c| holds(cards, c))

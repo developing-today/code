@@ -3,6 +3,7 @@ import replay.Overlay
 import graph.Graph
 import lib.RocText
 import json.JsonText
+import midway.Record
 
 # Three ghost racers run the same six sectors. Every intermediate
 # cell counts even at boost speed. Cars can pass through each other.
@@ -41,7 +42,7 @@ wants = |m| {
 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|

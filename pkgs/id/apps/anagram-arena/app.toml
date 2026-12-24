@@ -2,7 +2,7 @@
 id = "anagram-arena"
 name = "Anagram Arena"
 version = "0.1.0"
-description = "A deterministic seeded anagram round from a shared letter rack, playable across web, stdio, and roc-world."
+description = "A deterministic seeded anagram round from a shared letter rack, playable across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
 primary_genre = "indie"
 genres = ["indie", "strategy"]
 

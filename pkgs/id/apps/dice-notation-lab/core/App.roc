@@ -1,5 +1,7 @@
 import kit.Commands
 import kit.Panel
+import lib.RocList
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -275,15 +277,12 @@ outcomes = |count, sides| List.fold(List.repeat(0, count), 1, |acc, _x| {
     if acc > max_outcomes / sides { max_outcomes + 1 } else { acc * sides }
 })
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 smaller : U64, U64 -> U64
 smaller = |a, b| if a < b { a } else { b }
 
 ## n choose k, exact at every step.
 choose : U64, U64 -> U64
-choose = |n, k| List.fold(indices(k), 1, |acc, i| acc * (n - i) / (i + 1))
+choose = |n, k| List.fold(RocList.indices(k), 1, |acc, i| acc * (n - i) / (i + 1))
 
 ## dst[i] += ways * src[i - shift] for every i at or past `shift`.
 add_shifted : List(U64), List(U64), U64, U64 -> List(U64)
@@ -304,13 +303,13 @@ distribution = |dice| {
     zeros = List.repeat(0, width)
     unit = List.set(zeros, 0, 1) ?? zeros
     start = List.map_with_index(List.repeat(0, dice.count + 1), |_z, i| if i == dice.count { unit } else { zeros })
-    faces = List.map(indices(dice.sides), |i| if dice.low { i + 1 } else { dice.sides - i })
+    faces = List.map(RocList.indices(dice.sides), |i| if dice.low { i + 1 } else { dice.sides - i })
     final = List.fold(faces, { states: start, step: 0 }, |acc, face| {
         last = acc.step + 1 == dice.sides
-        next = List.fold(indices(dice.count + 1), List.repeat(zeros, dice.count + 1), |built, left| {
+        next = List.fold(RocList.indices(dice.count + 1), List.repeat(zeros, dice.count + 1), |built, left| {
             src = List.get(acc.states, left) ?? zeros
             placed = dice.count - left
-            choices = if last { [left] } else { indices(left + 1) }
+            choices = if last { [left] } else { RocList.indices(left + 1) }
             List.fold(choices, built, |inner, c| {
                 gained = smaller(placed + c, dice.keep) - smaller(placed, dice.keep)
                 dest = left - c
@@ -336,7 +335,7 @@ total_text = |dice, sum| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 pad3 : U64 -> Str
 pad3 = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }
@@ -365,7 +364,7 @@ units_text = |units| {
 ## The exact mean rounded half up to four places, modifier included.
 mean_text : Dice, List(U64), U64 -> Str
 mean_text = |dice, counts, total| {
-    weighted = List.fold(indices(List.len(counts)), 0, |acc, i| acc + i * (List.get(counts, i) ?? 0))
+    weighted = List.fold(RocList.indices(List.len(counts)), 0, |acc, i| acc + i * (List.get(counts, i) ?? 0))
     quotient = weighted / total
     rounded = ((weighted % total) * 10000 + total / 2) / total
     units = quotient * 10000 + rounded
@@ -405,7 +404,7 @@ lines = |model| {
         dice = model.dice
         counts = distribution(dice)
         total = outcomes(dice.count, dice.sides)
-        sums = List.keep_if(indices(List.len(counts)), |i| (List.get(counts, i) ?? 0) > 0)
+        sums = List.keep_if(RocList.indices(List.len(counts)), |i| (List.get(counts, i) ?? 0) > 0)
         top = List.fold(counts, 0, |acc, c| if c > acc { c } else { acc })
         modes = List.keep_if(sums, |i| (List.get(counts, i) ?? 0) == top)
         lowest = dice.keep

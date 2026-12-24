@@ -4,7 +4,7 @@
 - **Batch**: `21513-b606` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - IETF RFC 8838 (January 2021, Standards Track): *Trickle ICE: Incremental Provisioning of Candidates for the Interactive Connectivity Establishment (ICE) Protocol*: https://www.rfc-editor.org/info/rfc8838/
+  - IETF RFC 8838 (January 2021, Standards Track): _Trickle ICE: Incremental Provisioning of Candidates for the Interactive Connectivity Establishment (ICE) Protocol_: https://www.rfc-editor.org/info/rfc8838/
 
 ## 1. Motivation and Core Mechanism
 

@@ -168,6 +168,26 @@ def collect_wrangler_crons(root: Path) -> dict[str, list[str]]:
     return by_rel_dir
 
 
+def collect_repo_timers(root: Path) -> list[str]:
+    """Return sorted relative paths of all repository-shipped systemd .timer units."""
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*.timer")
+        if ".git" not in path.parts and "node_modules" not in path.parts
+    )
+
+
+def extract_surface6_source_paths(text: str) -> list[str]:
+    """Extract backticked pm-stack TypeScript entrypoint paths cited in Surface 6."""
+    s6_start = text.find("## Surface 6")
+    s7_start = text.find("## Surface 7")
+    if s6_start < 0 or s7_start < 0 or s7_start <= s6_start:
+        return []
+    s6_text = text[s6_start:s7_start]
+    paths = sorted(set(re.findall(r"`(pm-stack/[A-Za-z0-9_./-]+\.ts)`", s6_text)))
+    return paths
+
+
 def audit_live_repo_drift() -> int:
     """Print repo-verifiable Surface 4 and Surface 7 drift diagnostics."""
     text = REGISTRY.read_text(encoding="utf-8")
@@ -194,7 +214,9 @@ def audit_live_repo_drift() -> int:
     )
     print(f"  Missing from Surface 4 ({len(missing_s4)}): {missing_s4}")
     print(f"  Orphaned in Surface 4 ({len(orphaned_s4)}): {orphaned_s4}")
-    print(f"  Cadence drifts in Surface 4 ({len(cadence_drifts_s4)}): {cadence_drifts_s4}")
+    print(
+        f"  Cadence drifts in Surface 4 ({len(cadence_drifts_s4)}): {cadence_drifts_s4}"
+    )
 
     # Surface 7 vs wrangler*.{toml,jsonc,json}
     s7_start = next(i for i, l in enumerate(lines) if l.startswith("## Surface 7"))
@@ -211,6 +233,18 @@ def audit_live_repo_drift() -> int:
         f"Surface 7: {total_s7_crons} wrangler cron triggers across {len(wrangler_crons)} Worker dirs"
     )
     print(f"  Missing from Surface 7 ({len(missing_s7)}): {missing_s7}")
+
+    # Surface 2b/2c/2d vs repo-shipped *.timer files
+    repo_timers = collect_repo_timers(ROOT)
+    missing_timers = [rel for rel in repo_timers if Path(rel).name not in text]
+    print(f"Surface 2 timers: {len(repo_timers)} .timer files on disk")
+    print(f"  Missing from registry ({len(missing_timers)}): {missing_timers}")
+
+    # Surface 6 cited TypeScript entrypoints
+    s6_paths = extract_surface6_source_paths(text)
+    missing_s6 = [rel for rel in s6_paths if not (ROOT / rel).exists()]
+    print(f"Surface 6 entrypoints: {len(s6_paths)} cited pm-stack/*.ts files")
+    print(f"  Missing on disk ({len(missing_s6)}): {missing_s6}")
     return 0
 
 
@@ -277,8 +311,33 @@ class FleetScheduleRegistryInvariantsTest(unittest.TestCase):
         self.assertEqual(sorted(parsed.keys()), ["alpha.yml", "beta.yml"])
         self.assertEqual(parsed["beta.yml"][1], "`0 2 * * *`")
         self.assertEqual(
-            extract_active_workflow_crons("  # - cron: '0 0 * * *'\n  - cron: '17 7 * * *'\n"),
+            extract_active_workflow_crons(
+                "  # - cron: '0 0 * * *'\n  - cron: '17 7 * * *'\n"
+            ),
             ["17 7 * * *"],
+        )
+
+    def test_surface6_source_paths_exist(self):
+        paths = extract_surface6_source_paths(self.text)
+        self.assertGreaterEqual(len(paths), 10)
+        for rel in paths:
+            self.assertTrue(
+                (ROOT / rel).exists(),
+                f"Missing Surface 6 entrypoint path cited in registry: {rel}",
+            )
+
+    def test_collect_repo_timers_and_surface6_extractor(self):
+        timers = collect_repo_timers(ROOT)
+        self.assertGreater(len(timers), 0)
+        self.assertTrue(all(t.endswith(".timer") for t in timers))
+        sample = (
+            "## Surface 6 — PM-stack process intervals (1 entry)\n"
+            "| a | b | c | d | e | `pm-stack/aggregator/src/server.ts` |\n"
+            "## Surface 7 — Cloudflare Worker cron triggers (0 entries)\n"
+        )
+        self.assertEqual(
+            extract_surface6_source_paths(sample),
+            ["pm-stack/aggregator/src/server.ts"],
         )
 
 

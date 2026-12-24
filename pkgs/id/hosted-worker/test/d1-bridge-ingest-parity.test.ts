@@ -12,7 +12,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { BRIDGE_SCHEMA, BridgeStore, type IngestOutcome, type WaitingLimits } from "../src/bridge-store.ts";
+import {
+  BRIDGE_SCHEMA,
+  BridgeStore,
+  computeRangeBuckets,
+  type IngestOutcome,
+  type WaitingLimits,
+} from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -302,4 +308,150 @@ test("parity: checkpoint predecessors accept, refuse a skip or a foreign session
     extra: checkpointDraft(1n, cp0.idBytes),
   });
   assert.equal((await stores.ingest([foreign], NOW + 4))[0].kind, "refused");
+});
+
+test("a D1 ingest reads an accepted event's decision in one round trip (#29749)", async () => {
+  const inner = fakeD1Binding();
+  let trips = 0;
+  let batching = false;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      const statement = inner.prepare(query);
+      const wrap: D1BoundStatement = {
+        bind(...bound) {
+          statement.bind(...bound);
+          return wrap;
+        },
+        async run() {
+          if (!batching) trips += 1;
+          return statement.run();
+        },
+        async all<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.all<T>();
+        },
+        async first<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.first<T>();
+        },
+      };
+      return wrap;
+    },
+    async batch<T>(statements: D1BoundStatement[]) {
+      trips += 1;
+      batching = true;
+      try {
+        return await inner.batch<T>(statements);
+      } finally {
+        batching = false;
+      }
+    },
+  };
+  const key = await importIdKey(new Uint8Array(32).fill(47));
+  const chain: SignedEvent[] = [];
+  for (let seq = 0; seq < 10; seq++) {
+    chain.push(
+      await signEvent(key, { seq, backlink: seq === 0 ? undefined : chain[seq - 1].idBytes, kind: "message" }),
+    );
+  }
+  const d1 = new D1BridgeStore(counting);
+  await d1.ingestBatch([chain[0]], 1_000);
+  trips = 0;
+  const outcomes = await d1.ingestBatch(chain.slice(1), 1_000);
+  assert.deepEqual(
+    outcomes.map((o) => o.kind),
+    Array(9).fill("accepted"),
+  );
+  // Per event: the decision probe, the append's state read and its
+  // write batch, and the release check, plus one for the batch.
+  // Before the probe this was 91 (#29749), and 46 before the append
+  // read its proof and head together (#29755).
+  assert.ok(trips <= 9 * 4 + 1, `${trips} round trips for 9 accepted events`);
+});
+
+test("parity: a pull page over many authors reads them in groups and matches the DO store (#29765)", async () => {
+  const p = await pair();
+  const keys = await Promise.all(Array.from({ length: 30 }, (_, i) => importIdKey(new Uint8Array(32).fill(100 + i))));
+  const chains: SignedEvent[][] = [];
+  for (let i = 0; i < keys.length; i++) chains.push(await chainOf(keys[i], 1 + (i % 4)));
+  await p.ingest(chains.flat(), NOW);
+  // A fork at one author and a waiting event at another: the sync
+  // set's extra rows past the sequence tops. Two rivals beside the
+  // stored event, so a superseded proof header stays behind; both
+  // stores keep it in the sync set, as the native store does (#29766).
+  const [r1, r2] = await rivalsAt1(keys[3], chains[3][0], ["x", "y"]);
+  await p.ingest([r1, r2], NOW);
+  const orphan = await signEvent(keys[5], { seq: 9, backlink: chains[5][0].idBytes, kind: "message" });
+  await p.ingest([orphan], NOW);
+
+  const authors = keys.map((k) => k.publicHex).sort();
+  const shape = (page: { events: { author: string; seq: number; id: string }[]; more: boolean }) => ({
+    events: page.events.map((e) => [e.author, e.seq, e.id]),
+    more: page.more,
+  });
+  let seed = 7;
+  const rand = (n: number) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed % n;
+  };
+  for (let round = 0; round < 40; round++) {
+    const positions = new Map<string, number>();
+    for (const author of authors) if (rand(3) > 0) positions.set(author, rand(6));
+    const max = 1 + rand(25);
+    assert.deepEqual(
+      shape(await p.d1.eventsFrom(positions, max)),
+      shape(p.durable.eventsFrom(positions, max)),
+      `round ${round}, max ${max}`,
+    );
+  }
+  const keyed = (entries: { author: string; seq: number; id: string }[]) =>
+    entries.map((e) => `${e.author}/${e.seq}/${e.id}`).sort();
+  assert.deepEqual(keyed(await p.d1.syncEntries()), keyed(p.durable.syncEntries()), "the same sync set");
+  // A full replay pages through every author and ends where the DO does.
+  let positions = new Map<string, number>();
+  for (;;) {
+    const page = await p.d1.eventsFrom(positions, 7);
+    assert.deepEqual(shape(page), shape(p.durable.eventsFrom(positions, 7)));
+    for (const e of page.events) positions.set(e.author, Math.max(positions.get(e.author) ?? 0, e.seq + 1));
+    if (!page.more) break;
+    positions = new Map(positions);
+  }
+});
+
+test("parity: the D1 range index equals the DO's and a recomputation (#29782)", async () => {
+  const p = await pair();
+  const key = await importIdKey(new Uint8Array(32).fill(140));
+  const other = await importIdKey(new Uint8Array(32).fill(141));
+  const chain = await chainOf(key, 300);
+  for (let i = 0; i < chain.length; i += 60) await p.ingest(chain.slice(i, i + 60), NOW);
+  const oc = await chainOf(other, 5);
+  await p.ingest([oc[0], oc[4], oc[3]], NOW);
+  await p.ingest([oc[1]], NOW);
+  await p.ingest([oc[2]], NOW);
+  const [r1, r2] = await rivalsAt1(other, oc[0], ["x", "y"]);
+  await p.ingest([r1], NOW);
+  await p.ingest([r2], NOW);
+  const orphan = await signEvent(key, { seq: 900, backlink: new Uint8Array(32).fill(3), kind: "message" });
+  await p.ingest([orphan], NOW);
+  const index = await p.d1.rangeIndex();
+  assert.ok(index !== null, "a store set up empty has a ready index");
+  const d1Buckets = await index.rangeBuckets();
+  assert.deepEqual(d1Buckets, computeRangeBuckets(await p.d1.syncEntries()), "the D1 triggers kept the index");
+  assert.deepEqual(d1Buckets, p.durable.rangeIndex().rangeBuckets(), "and it is the DO's");
+  // The waiting orphan expires on both.
+  await p.ingest([], NOW + 10_000_000);
+  assert.deepEqual(await index.rangeBuckets(), p.durable.rangeIndex().rangeBuckets());
+  assert.deepEqual(p.durable.checkRangeIndex(), []);
+});
+
+test("a D1 store that held a sync set before its index answers without it (#29782)", async () => {
+  const inner = fakeD1Binding();
+  const d1 = new D1BridgeStore(inner);
+  await d1.ensureSchema();
+  const key = await importIdKey(new Uint8Array(32).fill(142));
+  await d1.ingestBatch(await chainOf(key, 3), NOW);
+  // As if the index arrived after these events: no ready row.
+  await inner.prepare("DELETE FROM bridge_range_index_state").bind().run();
+  await d1.ensureSchema();
+  assert.equal(await d1.rangeIndex(), null, "a store that is not empty is not marked ready later");
 });

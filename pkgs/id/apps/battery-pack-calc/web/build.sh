@@ -16,3 +16,5 @@ mv battery-pack-calc-web.wasm.opt battery-pack-calc-web.wasm
 $WASM_TOOLS strip battery-pack-calc-web.wasm -o battery-pack-calc-web.wasm.stripped
 mv battery-pack-calc-web.wasm.stripped battery-pack-calc-web.wasm
 $WASM_TOOLS validate battery-pack-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget battery-pack-calc battery-pack-calc-web.wasm

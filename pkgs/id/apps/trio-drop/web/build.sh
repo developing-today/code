@@ -16,3 +16,5 @@ mv trio-drop-web.wasm.opt trio-drop-web.wasm
 $WASM_TOOLS strip trio-drop-web.wasm -o trio-drop-web.wasm.stripped
 mv trio-drop-web.wasm.stripped trio-drop-web.wasm
 $WASM_TOOLS validate trio-drop-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget trio-drop trio-drop-web.wasm

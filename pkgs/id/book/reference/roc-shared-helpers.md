@@ -12,36 +12,45 @@ as `apps/<app>/game/main.roc`.
 
 Alias: `lib: "../../../examples/roc-world/package.roc"`.
 
-| Need                                                  | Call                                                       |
-| ----------------------------------------------------- | ---------------------------------------------------------- |
-| Bytes to text, or `""` if not UTF-8                   | `RocText.text_of(bytes)`                                   |
-| Trim ASCII space, tab, CR and LF                      | `RocText.trim(text)`                                       |
-| ASCII lower or upper case                             | `RocText.lowercase(text)`, `RocText.uppercase(text)`       |
-| First space-separated word and the rest               | `RocText.split_first_word(text)`                           |
-| A number that must write back as the same text        | `RocText.canonical_u64(text)`                              |
-| One to `n` digits, or a fallback                      | `RocText.digits_u64_or(text, n, fallback)`                 |
-| Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)` |
-| The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`          |
-| Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                   |
+| Need                                                  | Call                                                              |
+| ----------------------------------------------------- | ----------------------------------------------------------------- |
+| Bytes to text, or `""` if not UTF-8                   | `RocText.text_of(bytes)`                                          |
+| Trim ASCII space, tab, CR and LF                      | `RocText.trim(text)`                                              |
+| ASCII lower or upper case                             | `RocText.lowercase(text)`, `RocText.uppercase(text)`              |
+| First space-separated word and the rest               | `RocText.split_first_word(text)`                                  |
+| Pad text with spaces on the left or right             | `RocText.pad_left(text, width)`, `RocText.pad_right(text, width)` |
+| A number with leading zeros                           | `RocText.zero_pad(n, width)`                                      |
+| A number that must write back as the same text        | `RocText.canonical_u64(text)`                                     |
+| One to `n` digits, or a fallback                      | `RocText.digits_u64_or(text, n, fallback)`                        |
+| Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)`        |
+| The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`                 |
+| Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                          |
 
 ## JSON (`lib` and `json`)
 
-| Need                                 | Call                                                                        |
-| ------------------------------------ | --------------------------------------------------------------------------- |
-| Read a member with a fallback        | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
-| A member, or `Null`                  | `RocJson.get_or_null(value, key)`                                           |
-| An array of strings                  | `RocJson.from_strings(items)`                                               |
-| Encode, or a fallback when too large | `RocJson.encode_or(value, fallback)`                                        |
-| Quote a string as a JSON token       | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
+| Need                                                      | Call                                                                        |
+| --------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Read a member with a fallback                             | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
+| Read a member's number with `U64.from_str`, or a fallback | `RocJson.get_number_u64_or(value, key, fallback)`                           |
+| Read a member's number as at most N digits, or a fallback | `RocJson.get_digits_u64_or(value, key, max_digits, fallback)`               |
+| A member, or `Null`                                       | `RocJson.get_or_null(value, key)`                                           |
+| An array of strings                                       | `RocJson.from_strings(items)`                                               |
+| Encode, or a fallback when too large                      | `RocJson.encode_or(value, fallback)`                                        |
+| Quote a string as a JSON token                            | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
 
 ## Seeds, hashes and games
 
-| Need                                         | Call                                             | Alias                                                |
-| -------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------- |
-| Deal an unbiased index from a seed           | `Rng.park_miller_draw(state, count)`             | `rng: "../../../packages/id-rng/package.roc"`        |
-| Advance a xorshift state                     | `Rng.step(state)`                                | `rng`                                                |
-| SHA-256 as lowercase hex                     | `Sha256.hash_bytes(bytes)`                       | `hash: "../../../packages/id-hash/package.roc"`      |
-| Save, replay and report a seeded Midway game | `Tape.write`, `Tape.replay`, `Record.completion` | `kit: "../../../packages/id-midway-kit/package.roc"` |
+| Need                                           | Call                                                                                           | Alias                                                   |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Deal an unbiased index from a seed             | `Rng.park_miller_draw(state, count)`                                                           | `rng: "../../../packages/id-rng/package.roc"`           |
+| Advance a xorshift state                       | `Rng.step(state)`                                                                              | `rng`                                                   |
+| SHA-256 as lowercase hex                       | `Sha256.hash_bytes(bytes)`                                                                     | `hash: "../../../packages/id-hash/package.roc"`         |
+| Deal a deck by drawing without replacement     | `Cards.draw_shuffle(state)`, `Cards.draw_order(cards, state)`                                  | `cards: "../../../packages/id-cards/package.roc"`       |
+| Write or read a card in the app's own letters  | `Cards.name_in(card, ranks, suits)`, `Cards.parse_in(text, ranks, suits)`                      | `cards`                                                 |
+| Save, replay and report a seeded Midway game   | `Tape.write`, `Tape.replay`, `Record.completion`                                               | `kit: "../../../packages/id-midway-kit/package.roc"`    |
+| A Midway game's whole `stdio/main.roc`         | `program = Inspect.stdio(Game.program)`, or `Inspect.stdio_resettable` for `state` and `reset` | `midway: "../../../packages/id-midway-kit/package.roc"` |
+| Save every command, or the history with a hash | `CommandLog.write`/`restore`, `HistorySave.write`/`restore`                                    | `midway`                                                |
+| The level word, and the key-path cap           | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                | `midway`                                                |
 
 The book's [app development guide](../development/app-development.md) walks
 through the Midway kit.
@@ -50,21 +59,32 @@ through the Midway kit.
 
 Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
 
-| Need                                                           | Call                                                                              |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Save and restore a workspace on one line per record            | `Workspace.encode_lines(command, state)`, `Workspace.decode_lines(text, base)`    |
-| The `export`, `history`, `presets`, `undo` and `redo` commands | `WorkspaceCommands.export`, `history`, `presets`, `undo`, `redo`                  |
-| Whether a workspace is untouched, or holds one calculation     | `Workspace.is_pristine(state)`, `Workspace.is_single_calculation(state, command)` |
+| Need                                                                        | Call                                                                                               |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Save and restore a workspace on one line per record                         | `Workspace.encode_lines(command, state)`, `Workspace.decode_lines(text, base)`                     |
+| The `export`, `history`, `presets`, `undo` and `redo` commands              | `WorkspaceCommands.export`, `history`, `presets`, `undo`, `redo`                                   |
+| `preset save`, `load` and `del`                                             | `WorkspaceCommands.preset(model, words, current, summary, restore)`                                |
+| The same commands, plus `pin` and `compare`, answered in one `message` line | `WorkspaceLine.apply(model, words, app_id, hooks)`                                                 |
+| The same commands for apps that switch a view `mode`                        | `WorkspaceModes.apply(model, words, hooks)`                                                        |
+| The same commands for apps that show a `workspace_view`                     | `WorkspaceView.apply(model, words, hooks)`                                                         |
+| `pin a`/`pin b` and `compare`, listed in `extra_lines`                      | `WorkspaceCommands.pin(model, words, current, summary)`, `WorkspaceCommands.compare(model, words)` |
+| A pinned slot as one line                                                   | `Workspace.format_slot(label, slot)`                                                               |
+| Whether a workspace is untouched, or holds one calculation                  | `Workspace.is_pristine(state)`, `Workspace.is_single_calculation(state, command)`                  |
 
 `WorkspaceCommands` works on any model with `workspace`, `ok`, `message`
 and `extra_lines` fields. Undo and redo take the app's own
-`restore(model, workspace, message)` step.
+`restore(model, workspace, message)` step. `WorkspaceLine` needs only
+`workspace`, `ok` and `message`, and takes the app's `snapshot`, `summary`,
+`active`, `replay` and `compare` functions as hooks.
 
 ## Graph proposals (`graph`)
 
 A tool app's `id.workspace/v1` proposal: `Graph.workspace_proposal({ app_id,
 snapshot, persistence_hint, rev, pinned, presets })`, with
 `graph: "../../../packages/id-graph/package.roc"`.
+
+Its `id.backup/v2` manifest: `Backup.manifest_json(app_id, backup_id,
+entries)`, with each entry from `Backup.artifact(name, media_type, text)`.
 
 ## Checks
 

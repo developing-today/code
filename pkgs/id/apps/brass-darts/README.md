@@ -29,7 +29,7 @@ the same seed (at 1 human, Normal difficulty).
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "brass-darts"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/brass-darts`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`):
+Declared in `app.toml` (`id = "brass-darts"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/brass-darts`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`). `platforms.supported` declares all 8 targets: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`):
 
 | Platform | Entrypoint | Build script | Output |
 | --- | --- | --- | --- |

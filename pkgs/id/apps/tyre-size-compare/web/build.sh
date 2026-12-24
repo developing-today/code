@@ -16,3 +16,5 @@ mv tyre-size-compare-web.wasm.opt tyre-size-compare-web.wasm
 $WASM_TOOLS strip tyre-size-compare-web.wasm -o tyre-size-compare-web.wasm.stripped
 mv tyre-size-compare-web.wasm.stripped tyre-size-compare-web.wasm
 $WASM_TOOLS validate tyre-size-compare-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget tyre-size-compare tyre-size-compare-web.wasm

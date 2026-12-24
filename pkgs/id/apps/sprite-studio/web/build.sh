@@ -16,3 +16,5 @@ fi
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
 rm "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" validate "$out"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sprite-studio sprite-studio-web.wasm

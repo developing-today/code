@@ -4,7 +4,7 @@
 - **Batch**: `21513-b604` (`offset-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Kubernetes KEP-5491 (*DRA: List Types for Attributes*, SIG Scheduling / WG Device Management): https://www.kubernetes.dev/resources/keps/5491/
+  - Kubernetes KEP-5491 (_DRA: List Types for Attributes_, SIG Scheduling / WG Device Management): https://www.kubernetes.dev/resources/keps/5491/
   - Enhancements Tracking Issue: https://github.com/kubernetes/enhancements/issues/5491
 
 ## 1. Motivation and Feature Gate
