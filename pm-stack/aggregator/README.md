@@ -1340,3 +1340,27 @@ Tick duration and sanitized failure reasons appear in the existing quota UI.
 Heartbeat-only provider failures have no measurement timestamp; successes do
 not invent fresh measurements or pools. Quota measurement precedence, refresh
 behavior and the existing current-file read retry remain unchanged.
+
+## Schedule Registry
+
+All recurring loops owned by the live aggregator process are inventoried in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
+**Surface 6** (live-mode intervals only):
+
+- **SLO journal sampler** (`60s`, `src/server-schedulers.ts`, started in `src/server.ts`)
+- **PM-core quota refresh** (`15m` + startup, `src/pm-core-scheduler.ts` via `src/pm-core-wiring.ts`)
+- **PM-core fleet-feed collection** (`5m` + startup, `src/pm-core-scheduler.ts` via `src/pm-core-wiring.ts`)
+- **Freshness reconciler** (`5m` + startup, `src/freshness-reconcile.ts`)
+- **Snapshot ingest** (`5m` + startup, `src/server-schedulers.ts`)
+- **GitHub hot-list sync** (`60s` + startup, `src/server.ts`)
+- **Watchdog derivation** (`5m` + startup, `src/server.ts`)
+- **Alert engine tick** (`cfg.alerts.tickMs`, default `60s`, `src/alerts.ts`)
+- **Actions-exec applier** (`60s`, first pass `10s`, `src/actions-exec-apply.ts`)
+- **Notify-relay heartbeat** (`60s` when `PM_AGG_NOTIFY_RELAY_URL` is set, `src/notify-relay.ts`)
+- **C7 daily report publisher** (`5m` + startup, `src/report-scheduler.ts`)
+- **Spend rollup ingestion** (`cfg.alerts.tickMs`, default `60s` + startup when `PM_SPEND_INGESTION_ENABLED` is `1`/`true`, `src/spend-ingestion.ts` via `src/server-wiring.ts`)
+
+Companion laptop systemd timers under `pm-stack/aggregator/systemd/`
+(`digest-weekly.timer`, `age-feed-drill.timer`, `drop-service-drill.timer`) are
+tracked in **Surface 2b** of `doc/fleet-schedule-registry.md`. Update the
+registry whenever any interval, timer cadence, or gating condition changes.

@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import lib.RocList
 
 ## Vector Tank: a first-person wireframe tank duel in a walled arena.
 ##
@@ -132,7 +133,7 @@ spawns = [{ x: 2000, y: 3600, h: 24 }, { x: 600, y: 600, h: 8 }, { x: 2000, y: 4
 ## Up to eight blocks from 100 seeded tries, each kept clear of the spawns
 ## and of the blocks before it.
 blocks_for : U64 -> List(Block)
-blocks_for = |seed| List.fold(range(0, 100), [], |acc, k| {
+blocks_for = |seed| List.fold(RocList.range(0, 100), [], |acc, k| {
     cx = 400 + roll(seed, 3 * k) % 3200
     cy = 400 + roll(seed, 3 * k + 1) % 3200
     half = 100 + roll(seed, 3 * k + 2) % 3 * 50
@@ -174,7 +175,7 @@ hop = |m, t, sign| {
 ## The heading that points most nearly along (dx, dy); the first wins ties.
 bearing : I64, I64 -> U64
 bearing = |dx, dy| {
-    best = List.fold(range(0, headings), { h: 0, v: 0, any: Bool.False }, |b, k| {
+    best = List.fold(RocList.range(0, headings), { h: 0, v: 0, any: Bool.False }, |b, k| {
         v = dx * table(cos_table, k) + dy * table(sin_table, k)
         if !b.any or v > b.v { { h: k, v: v, any: Bool.True } } else { b }
     })
@@ -195,7 +196,7 @@ apart_by = |a, b| {
 
 ## Nothing blocks the straight line between two points (31 samples).
 clear : Model, I64, I64, I64, I64 -> Bool
-clear = |m, ax, ay, bx, by| List.all(range(1, 32), |k| {
+clear = |m, ax, ay, bx, by| List.all(RocList.range(1, 32), |k| {
     i = k.to_i64_wrap()
     !(in_block(m, (ax * (32 - i) + bx * i) / 32, (ay * (32 - i) + by * i) / 32, 0))
 })
@@ -284,7 +285,7 @@ fly : Model, U64 -> Model
 fly = |m, id| match List.first(List.keep_if(m.shells, |s| s.id == id)) {
     Err(_) => m
     Ok(s0) => {
-        flight = List.fold(range(0, 3), { m: m, s: s0, gone: Bool.False }, |acc, _k| {
+        flight = List.fold(RocList.range(0, 3), { m: m, s: s0, gone: Bool.False }, |acc, _k| {
             if acc.gone {
                 acc
             } else {
@@ -499,7 +500,7 @@ screen = |m| {
     shots = List.map(m.shells, |s| { x: s.x, y: s.y, glyph: "*", kind: 3 })
     marks = List.concat(List.concat(corners, walls), List.concat(foes, shots))
     seen = flatten(List.map_with_index(marks, |mark, i| project(m, mark, i)))
-    blank = List.map(range(0, screen_width * screen_height), |i| { glyph: if i / screen_width == horizon { "-" } else { " " }, depth: far })
+    blank = List.map(RocList.range(0, screen_width * screen_height), |i| { glyph: if i / screen_width == horizon { "-" } else { " " }, depth: far })
     drawn = List.fold(seen, blank, |cells, v| {
         span =
             if v.kind == 0 {
@@ -511,7 +512,7 @@ screen = |m| {
             } else {
                 { lo: horizon, hi: horizon }
             }
-        List.fold(range(span.lo, span.hi + 1), cells, |c, r| {
+        List.fold(RocList.range(span.lo, span.hi + 1), cells, |c, r| {
             i = r * screen_width + v.col
             match List.get(c, i) {
                 Ok(old) => if v.depth <= old.depth { set_cell(c, i, { glyph: v.glyph, depth: v.depth }) } else { c }
@@ -520,14 +521,14 @@ screen = |m| {
         })
     })
     glyphs = List.map(drawn, |c| c.glyph)
-    List.map(range(0, screen_height), |r| Str.join_with(List.sublist(glyphs, { start: r * screen_width, len: screen_width }), ""))
+    List.map(RocList.range(0, screen_height), |r| Str.join_with(List.sublist(glyphs, { start: r * screen_width, len: screen_width }), ""))
 }
 
 ## The radar: 16 by 16 cells of 250 units, north up.
 radar : Model -> List(Str)
 radar = |m| {
     cell = |v| (v / 250).to_u64_wrap()
-    base = List.map(range(0, 256), |i| {
+    base = List.map(RocList.range(0, 256), |i| {
         cx = (i % 16).to_i64_wrap() * 250 + 125
         cy = (i / 16).to_i64_wrap() * 250 + 125
         if in_block(m, cx, cy, 0) { "#" } else { "." }
@@ -536,7 +537,7 @@ radar = |m| {
     foes = List.fold(m.enemies, shots, |c, e| set_str(c, cell(e.y) * 16 + cell(e.x), e.id.to_str()))
     p = m.player
     drawn = set_str(foes, cell(p.y) * 16 + cell(p.x), "@")
-    List.map(range(0, 16), |r| Str.join_with(List.sublist(drawn, { start: r * 16, len: 16 }), ""))
+    List.map(RocList.range(0, 16), |r| Str.join_with(List.sublist(drawn, { start: r * 16, len: 16 }), ""))
 }
 
 view : Model -> Str
@@ -612,7 +613,7 @@ snapshot = |m| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and number_field(doc, "seed") < 1000000
+        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed")
         replayed = if ok { replay(number_field(doc, "seed"), string_field(doc, "actions")) } else { Err(Bad) }
         match replayed {
             Ok(m) => if m.tick == number_field(doc, "tick") and m.score == number_field(doc, "score") { m } else { init(0) }
@@ -633,9 +634,6 @@ replay = |seed, digits| List.fold(Str.to_utf8(digits), Ok(init(seed)), |acc, b| 
 })
 
 ## ---- helpers -------------------------------------------------------------------
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
 
 flatten : List(List(a)) -> List(a)
 flatten = |lists| List.fold(lists, [], |acc, l| List.concat(acc, l))
@@ -690,7 +688,7 @@ bot_runs = [
 expect List.map(init(0).blocks, |b| [b.cx, b.cy, b.half]) == [[2668, 1829, 200], [2738, 1285, 100], [850, 3212, 100], [921, 1799, 200], [2707, 2637, 200], [3546, 1325, 200], [1741, 1670, 150], [1267, 428, 100]]
 
 ## No seed's blocks overlap a spawn or each other.
-expect List.all(range(0, 40), |seed| {
+expect List.all(RocList.range(0, 40), |seed| {
     m = init(seed)
     List.all(tanks_of(m), |t| room(m, t.id, t.x, t.y))
 })
@@ -753,6 +751,11 @@ expect {
     forged = Str.join_with(Str.split_on(good, "\"tick\":50"), "\"tick\":51")
     bad = Str.join_with(Str.split_on(good, "\"actions\":\""), "\"actions\":\"9")
     restore(good) == m and restore(forged) == init(0) and restore(bad) == init(0)
+}
+## A browser seeds the game with the clock, so a save must take any seed.
+expect {
+    m = run(1766560007919, "455")
+    m.tick == 3 and restore(snapshot(m)) == m
 }
 
 ## Words, host ticks and clicks are actions; nothing else is.

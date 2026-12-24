@@ -4,6 +4,7 @@ import sync.OrderedLog
 import lib.RocJson
 import cal.Icalendar
 import cal.Recurrence
+import lib.RocText
 
 ## checklist: offline shared checklists that merge without a server.
 ##
@@ -494,7 +495,7 @@ task_uid : Str, Str, Str -> Str
 task_uid = |namespace, list, item| {
     encode = |value| Str.join_with(List.map(Str.to_utf8(value), |b|
         if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 45 or b == 64 or b == 95 {
-            bytes_to_str([b])
+            RocText.text_of([b])
         } else {
             "+${U8.to_str(b)}+"
         }), "")
@@ -1037,7 +1038,7 @@ encode_id_component = |text| {
             List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
         }
     })
-    bytes_to_str(encoded)
+    RocText.text_of(encoded)
 }
 
 hex_upper : U8 -> U8
@@ -1061,9 +1062,9 @@ op_line = |op| Str.join_with([
 
 parse_op_line : Str -> Try(Op, [Invalid])
 parse_op_line = |line| {
-    parts = List.map(split_bytes(Str.to_utf8(line), 9), bytes_to_str)
+    parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
     part = |idx| List.get(parts, idx) ?? ""
-    number = |idx| parse_u64_or(part(idx), 0)
+    number = |idx| RocText.digits_u64_or(part(idx), 19, 0)
     prev_text = part(8)
     op = {
         writer: part(0),
@@ -1201,17 +1202,6 @@ digits = |bytes, start, count| {
 }
 
 ## Up to 19 digits, so ranks near 2^40 survive a snapshot.
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 19 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
 
 parse_export_stamp : Str -> Try(Icalendar.Stamp, [Invalid])
 parse_export_stamp = |raw| {
@@ -1278,12 +1268,6 @@ bytes_lt = |a, b, idx| {
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 # A model has fixed shallow nesting and validated numeric fields. Refuse
 # to return a replacement document if those invariants ever change.
 encode_snapshot : RocJson -> Str
@@ -1299,13 +1283,7 @@ json_field = |obj, key| match RocJson.get(obj, key) {
 }
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {

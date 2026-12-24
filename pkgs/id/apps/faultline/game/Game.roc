@@ -759,7 +759,7 @@ records = |m| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 # F1<shift:2><path> preserves classic stage-1 replay saves.
 # F2<stage:1><shift:2><cleared:2><path> encodes full multi-stage campaign state.

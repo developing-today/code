@@ -27,6 +27,17 @@ public final class TiltNavigation implements TiltSensor.Listener {
         int degrees();
     }
 
+    /**
+     * Provisional Launchpad thresholds: a deliberate wrist flick passes 1.5 rad/s
+     * while holding a phone to read stays well under 0.35 rad/s. At
+     * {@code SENSOR_DELAY_GAME} readings arrive about every 20 ms, so a 200 ms
+     * gap means the stream stalled. #21844 replaces these with values measured
+     * from recorded traces.
+     */
+    public static final double DEFAULT_TRIGGER_RAD_S = 1.5;
+    public static final double DEFAULT_NEUTRAL_RAD_S = 0.35;
+    public static final long DEFAULT_MAX_GAP_US = 200_000L;
+
     private final double triggerRadS;
     private final double neutralRadS;
     private final long maxGapUs;
@@ -51,6 +62,27 @@ public final class TiltNavigation implements TiltSensor.Listener {
         this.navigator = navigator;
     }
 
+    /** Creates a {@link TiltNavigation} using the provisional Launchpad defaults. */
+    public static TiltNavigation withDefaults(Rotation rotation, Navigator navigator) {
+        return new TiltNavigation(DEFAULT_TRIGGER_RAD_S, DEFAULT_NEUTRAL_RAD_S, DEFAULT_MAX_GAP_US,
+                rotation, navigator);
+    }
+
+    public double triggerRadS() { return triggerRadS; }
+
+    public double neutralRadS() { return neutralRadS; }
+
+    public long maxGapUs() { return maxGapUs; }
+
+    public boolean isArmed() { return armed; }
+
+    /** Last accepted display rotation in degrees (0, 90, 180, 270), or -1 when reset/uninitialized. */
+    public int lastRotationDegrees() { return lastAngle; }
+
+    static boolean isValidQuarterTurn(int angleDeg) {
+        return angleDeg == 0 || angleDeg == 90 || angleDeg == 180 || angleDeg == 270;
+    }
+
     /**
      * The rate about the screen's vertical axis. The screen's vertical basis is
      * (-sin(angle), cos(angle)) in the device's x/y plane; exact quarter turns
@@ -65,6 +97,23 @@ public final class TiltNavigation implements TiltSensor.Listener {
             default: return null;
         }
     }
+
+    /**
+     * Degrees for an Android {@code Surface.ROTATION_*} value (0..3), or -1 for
+     * any other value, which {@link #screenVerticalRate} treats as no axis.
+     */
+    static int degreesForSurfaceRotation(int surfaceRotation) {
+        return surfaceRotation >= 0 && surfaceRotation <= 3 ? surfaceRotation * 90 : -1;
+    }
+
+    /** The keyboard focus direction a step stands for: Tab forward, Shift+Tab back. */
+    static int focusDirection(Action action) {
+        return action == Action.RIGHT ? FOCUS_FORWARD : FOCUS_BACKWARD;
+    }
+
+    /** {@code View.FOCUS_FORWARD} and {@code View.FOCUS_BACKWARD}, without Android on the JVM. */
+    static final int FOCUS_BACKWARD = 0x00000001;
+    static final int FOCUS_FORWARD = 0x00000002;
 
     /** Map one sample; returns the action it fires, or null. */
     Action accept(TiltSensor.Sample sample, int angleDeg) {

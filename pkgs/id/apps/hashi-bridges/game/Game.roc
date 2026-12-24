@@ -1,5 +1,7 @@
 import lib.RocJson
 import rng.Rng
+import lib.RocList
+import midway.HistorySave
 
 # Hashi Bridges: a seeded 7x7 Hashiwokakero. The seed grows a network of
 # islands, each new island one to four empty cells from an old one along a row
@@ -172,13 +174,13 @@ occupied = |isl, right, down| List.fold(all_cells, List.repeat(0, cell_count), |
     if !is_island(isl, c) {
         occ
     } else {
-        across = if at(right, c) > 0 { List.fold(between(c, next_island(isl, c, 0), 0), occ, |o, k| set_at(o, k, 1)) } else { occ }
-        if at(down, c) > 0 { List.fold(between(c, next_island(isl, c, 1), 1), across, |o, k| set_at(o, k, 2)) } else { across }
+        across = if at(right, c) > 0 { List.fold(between(c, next_island(isl, c, 0), 0), occ, |o, k| RocList.replace_at(o, k, 1)) } else { occ }
+        if at(down, c) > 0 { List.fold(between(c, next_island(isl, c, 1), 1), across, |o, k| RocList.replace_at(o, k, 2)) } else { across }
     }
 })
 
 add_at : List(U64), U64, U64 -> List(U64)
-add_at = |items, index, amount| set_at(items, index, at(items, index) + amount)
+add_at = |items, index, amount| RocList.replace_at(items, index, at(items, index) + amount)
 
 degrees : List(Bool), List(U64), List(U64) -> List(U64)
 degrees = |isl, right, down| List.fold(all_cells, List.repeat(0, cell_count), |deg, c| {
@@ -212,7 +214,7 @@ spread = |frontier, seen, links| {
         out = List.fold(frontier, { seen: seen, next: [] }, |acc, c|
             List.fold(links(c), acc, |a, n| {
                 fresh = !(List.get(a.seen, n) ?? Bool.True)
-                grown = { seen: set_at(a.seen, n, Bool.True), next: List.append(a.next, n) }
+                grown = { seen: RocList.replace_at(a.seen, n, Bool.True), next: List.append(a.next, n) }
                 if fresh { grown } else { a }
             }))
         spread(out.next, out.seen, links)
@@ -224,7 +226,7 @@ pieces : List(Bool), List(U64), List(U64) -> U64
 pieces = |isl, right, down| {
     out = List.fold(all_cells, { seen: List.repeat(Bool.False, cell_count), count: 0 }, |acc, c| {
         if is_island(isl, c) and !(List.get(acc.seen, c) ?? Bool.True) {
-            grown = spread([c], set_at(acc.seen, c, Bool.True), |k| linked(isl, right, down, k))
+            grown = spread([c], RocList.replace_at(acc.seen, c, Bool.True), |k| linked(isl, right, down, k))
             { seen: grown, count: acc.count + 1 }
         } else {
             acc
@@ -240,7 +242,7 @@ generate = |puzzle| {
     r1 = Rng.step(U64.bitwise_xor(puzzle, 11400714819323198485))
     target = 8 + r1 % 5
     r2 = Rng.step(r1)
-    start = { isl: set_at(List.repeat(Bool.False, cell_count), r2 % cell_count, Bool.True), right: List.repeat(0, cell_count), down: List.repeat(0, cell_count), count: 1, r: r2 }
+    start = { isl: RocList.replace_at(List.repeat(Bool.False, cell_count), r2 % cell_count, Bool.True), right: List.repeat(0, cell_count), down: List.repeat(0, cell_count), count: 1, r: r2 }
     grown = List.fold(count_to(200), start, |acc, _k| grow(acc, target))
     extra = List.fold(all_cells, grown, |acc, c| List.fold([0, 1], acc, |a, dir| loop_bridge(a, c, dir)))
     deg = degrees(extra.isl, extra.right, extra.down)
@@ -271,9 +273,9 @@ grow = |acc, target| {
             { ..acc, r: rn }
         } else {
             b = List.last(cells) ?? no_cell
-            isl = set_at(acc.isl, b, Bool.True)
-            right = if dir == 0 { set_at(acc.right, a, n) } else if dir == 2 { set_at(acc.right, b, n) } else { acc.right }
-            down = if dir == 1 { set_at(acc.down, a, n) } else if dir == 3 { set_at(acc.down, b, n) } else { acc.down }
+            isl = RocList.replace_at(acc.isl, b, Bool.True)
+            right = if dir == 0 { RocList.replace_at(acc.right, a, n) } else if dir == 2 { RocList.replace_at(acc.right, b, n) } else { acc.right }
+            down = if dir == 1 { RocList.replace_at(acc.down, a, n) } else if dir == 3 { RocList.replace_at(acc.down, b, n) } else { acc.down }
             { isl: isl, right: right, down: down, count: acc.count + 1, r: rn }
         }
     }
@@ -295,9 +297,9 @@ loop_bridge = |acc, c, dir| {
         if roll >= 2 or nb == no_cell or have > 0 or crossing {
             { ..acc, r: r }
         } else if dir == 0 {
-            { ..acc, right: set_at(acc.right, c, roll + 1), r: r }
+            { ..acc, right: RocList.replace_at(acc.right, c, roll + 1), r: r }
         } else {
-            { ..acc, down: set_at(acc.down, c, roll + 1), r: r }
+            { ..acc, down: RocList.replace_at(acc.down, c, roll + 1), r: r }
         }
     }
 }
@@ -361,8 +363,8 @@ set_bridge = |model, s, n| {
     if model.won or s.to == no_cell or n > 2 or n == old or crossing {
         model
     } else {
-        right = if s.dir == 0 { set_at(model.right, s.from, n) } else { model.right }
-        down = if s.dir == 1 { set_at(model.down, s.from, n) } else { model.down }
+        right = if s.dir == 0 { RocList.replace_at(model.right, s.from, n) } else { model.right }
+        down = if s.dir == 1 { RocList.replace_at(model.down, s.from, n) } else { model.down }
         placed = { ..model, right: right, down: down, selected: no_cell, undo: List.append(model.undo, { from: s.from, dir: s.dir, n: old }), moves: model.moves + 1 }
         word = if n == 0 { "no bridge" } else if n == 1 { "1 bridge" } else { "2 bridges" }
         if solved(placed) {
@@ -439,8 +441,8 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    right = if entry.dir == 0 { set_at(model.right, entry.from, entry.n) } else { model.right }
-                    down = if entry.dir == 1 { set_at(model.down, entry.from, entry.n) } else { model.down }
+                    right = if entry.dir == 0 { RocList.replace_at(model.right, entry.from, entry.n) } else { model.right }
+                    down = if entry.dir == 1 { RocList.replace_at(model.down, entry.from, entry.n) } else { model.down }
                     to = next_island(islands_of(model), entry.from, entry.dir)
                     { ..model, right: right, down: down, selected: no_cell, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.from)} to ${cell_name(to)}." }
                 }
@@ -651,39 +653,18 @@ records = |model| {
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |entry| RocJson.String(entry))) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, entry| {
-            next = update(acc.model, 0, entry)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
+restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
-
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
@@ -691,10 +672,8 @@ has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False
 }
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 # --- tests -------------------------------------------------------------------------
 
@@ -718,8 +697,6 @@ answer_text : Model -> Str
 answer_text = |model| bridge_text(model.answer_right, model.answer_down)
 
 ## List.set reports an index out of range; out-of-range writes are ignored.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect number_text(init(0)) == "2000404004020000000003070005002000000000003050003"
 expect answer_text(init(0)) == "2000200002000000000002020000000000000000002020000/0000002002000000000001010001001000000000000000000"

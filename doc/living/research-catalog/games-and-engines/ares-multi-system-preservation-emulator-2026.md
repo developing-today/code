@@ -7,7 +7,7 @@
 - **Parent Epics**: `Refs #20785`, `Refs #28437`
 - **Related**:
   - [Cycle-Accurate Software Emulation vs. FPGA Hardware Preservation (Starter)](./cycle-accurate-emulation-vs-fpga-preservation-starter.md)
-  - [MAME 0.285–0.289, FBNeo & Fightcade Preservation](./mame-0285-to-0289-fbneo-fightcade-arcade-preservation-2026.md) *(in b038)*
+  - [MAME 0.285–0.289, FBNeo & Fightcade Preservation](./mame-0285-to-0289-fbneo-fightcade-arcade-preservation-2026.md) _(in b038)_
 
 ## 1. Executive Summary & Scope
 
@@ -17,7 +17,7 @@
 
 - **Cooperative Hardware Concurrency (`libco`)**: Rather than approximating inter-chip interactions with coarse scanline/frame slices, `ares` models independent hardware chips (CPU, PPU/VDP, APU/SPU, coprocessors, CD-ROM controllers) as lightweight cooperative coroutines via `libco`, synchronizing whenever one chip reads/writes a shared bus or timing boundary. In `v148`, the Sony PlayStation core was refactored to use `libco` threading (fixing CD-ROM command/busy timing, DMA chopping, MDEC FIFO, and PAL/NTSC GPU clock accuracy), and `libco` aligned `co_active_buffer` on `amd64` and `aarch64`.
 - **Unified Driver Abstraction (`ruby` & `nall`)**: Platform I/O (video, audio, input) lives in `ruby`, allowing `ares` to pair accurate emulation cores with modern host backends: Metal (default on macOS as of `v148`), OpenGL `4.6` (added on Windows in `v148`), Vulkan/`MoltenVK 1.4.1`, `librashader 0.10.1` + `slang-shaders` for CRT/LCD post-processing, XAudio2 `2.9`, and `SDL 3.4.4` with deterministic controller device IDs.
-- **Selective JIT vs. Pure Interpreter Discipline**: `ares` maintains strict accuracy gates on recompilers. In `v145` (Jul 2025), the team *temporarily removed* the PlayStation recompiler until interpreter accuracy matured; conversely, in `v148` (May 2026), rewritten N64 VR4300 CPU and RSP JITs delivered major speedups while adding homebrew extensions, reverse-endian mode, and EEPROM timing.
+- **Selective JIT vs. Pure Interpreter Discipline**: `ares` maintains strict accuracy gates on recompilers. In `v145` (Jul 2025), the team _temporarily removed_ the PlayStation recompiler until interpreter accuracy matured; conversely, in `v148` (May 2026), rewritten N64 VR4300 CPU and RSP JITs delivered major speedups while adding homebrew extensions, reverse-endian mode, and EEPROM timing.
 - **Arcade & Cabinet Ergonomics**: `v148` added `--kiosk` mode (launch with zero UI chrome), `--settings-file`, `--save-state`, `--pseudofullscreen`, Dip Switches menu fixes on Linux, per-core input mappings, and manual integer scaling ratios—making `ares` viable inside dedicated arcade cabinets and HTPC frontends.
 
 ## 3. History & 2025–2026 Evolution
@@ -34,12 +34,12 @@
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
+| Dimension                             | Strength                                                                            | Trade-Off / Failure Mode                                                                                                                              |
+| :------------------------------------ | :---------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Cycle-Accurate `libco` Coroutines** | Eliminates entire classes of game-specific hacks; exposes authentic hardware quirks | Significantly higher single-thread CPU overhead than HLE/scanline emulators (e.g., RetroArch fast cores); harder to run on low-power ARM/Wasm targets |
-| **Strict Preservation Scope** | Clean, readable C++ reference implementation of dozens of historical systems | Smaller arcade board coverage than MAME/FBNeo; experimental cores (like PS1) trade speed for accuracy until stable |
-| **Host Binary Distribution** | Native macOS universal, Windows x64/arm64, Linux, and FreeBSD 15.0 builds | Windows code-signing certificate expired as of `v148` (unsigned Windows binaries trigger SmartScreen warnings until replaced) |
-| **No Built-in Rollback Netplay** | Keeps core architecture uncluttered and deterministic | Unlike Fightcade/FBNeo or RetroArch, lacks integrated GGPO/rollback online multiplayer |
+| **Strict Preservation Scope**         | Clean, readable C++ reference implementation of dozens of historical systems        | Smaller arcade board coverage than MAME/FBNeo; experimental cores (like PS1) trade speed for accuracy until stable                                    |
+| **Host Binary Distribution**          | Native macOS universal, Windows x64/arm64, Linux, and FreeBSD 15.0 builds           | Windows code-signing certificate expired as of `v148` (unsigned Windows binaries trigger SmartScreen warnings until replaced)                         |
+| **No Built-in Rollback Netplay**      | Keeps core architecture uncluttered and deterministic                               | Unlike Fightcade/FBNeo or RetroArch, lacks integrated GGPO/rollback online multiplayer                                                                |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

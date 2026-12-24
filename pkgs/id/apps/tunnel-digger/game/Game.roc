@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import lib.RocList
 
 ## Tunnel Digger: dig through soil, pump up the burrowers, drop apples.
 ##
@@ -105,16 +106,16 @@ soil_solid = |soil, x, y| List.get(soil, cell(x, y)) ?? Bool.True
 
 level_layout : U64, U64 -> Level
 level_layout = |seed, lv| {
-    soil = List.map(range(0, width * height), |i| i >= width)
-    caves = List.fold(range(0, lv + 1), { soil, enemies: [] }, |acc, e| {
+    soil = List.map(RocList.range(0, width * height), |i| i >= width)
+    caves = List.fold(RocList.range(0, lv + 1), { soil, enemies: [] }, |acc, e| {
         r = roll(seed, lv, e)
         y = List.get([9.U64, 5, 7, 3], e) ?? 0
         x0 = r % (width - 5)
         x = x0 + 1 + (r / 128) % 2
-        tunnel = List.fold(range(x0, x0 + 4), acc.soil, |current, tx| set_bool(current, cell(tx, y), Bool.False))
+        tunnel = List.fold(RocList.range(x0, x0 + 4), acc.soil, |current, tx| set_bool(current, cell(tx, y), Bool.False))
         { soil: tunnel, enemies: List.append(acc.enemies, { id: e, x, y, home_x: x, home_y: y, inflate: 0 }) }
     })
-    apples = List.fold(range(0, 200), [], |acc, k| {
+    apples = List.fold(RocList.range(0, 200), [], |acc, k| {
         r = roll(seed, lv, 100 + k)
         x = r % width
         y = 2 + (r / 16) % 7
@@ -215,9 +216,9 @@ apple_tick = |m, a| {
 
 apples_stage : Model -> { model : Model, killed : Bool }
 apples_stage = |m| {
-    order = List.fold(range(0, height), [], |all, row| {
+    order = List.fold(RocList.range(0, height), [], |all, row| {
         y = height - 1 - row
-        List.fold(range(0, width), all, |acc, x|
+        List.fold(RocList.range(0, width), all, |acc, x|
             List.concat(acc, List.keep_if(m.apples, |a| a.x == x and a.y == y)))
     })
     List.fold(order, { model: m, killed: Bool.False }, |acc, a| if acc.killed { acc } else { apple_tick(acc.model, a) })
@@ -227,7 +228,7 @@ Dist : { values : List(U64), queue : List(Point) }
 distances : Model -> List(U64)
 distances = |m| {
     start = point(m.px, m.py)
-    values = set_at(List.repeat(999, width * height), cell(start.x, start.y), 0)
+    values = RocList.replace_at(List.repeat(999, width * height), cell(start.x, start.y), 0)
     walk(m, { values, queue: [start] }, 0)
 }
 
@@ -241,7 +242,7 @@ walk = |m, search, cursor| match List.get(search.queue, cursor) {
             Ok(n) => {
                 idx = cell(n.x, n.y)
                 if (List.get(acc.values, idx) ?? 999) == 999 and !soil_solid(m.soil, n.x, n.y) and !apple_at(m, n.x, n.y) {
-                    { values: set_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
+                    { values: RocList.replace_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
                 } else { acc }
             }
         })
@@ -354,7 +355,7 @@ rows_text = |m| {
     fruit = List.fold(m.apples, dirt, |grid, a| set_str(grid, cell(a.x, a.y), if a.state == 0 { "a" } else { "A" }))
     monsters = List.fold(m.enemies, fruit, |grid, e| set_str(grid, cell(e.x, e.y), if e.inflate == 0 { "e" } else { e.inflate.to_str() }))
     grid = set_str(monsters, cell(m.px, m.py), "@")
-    List.map(range(0, height), |y| Str.join_with(List.sublist(grid, { start: y * width, len: width }), ""))
+    List.map(RocList.range(0, height), |y| Str.join_with(List.sublist(grid, { start: y * width, len: width }), ""))
 }
 
 view : Model -> Str
@@ -427,17 +428,8 @@ replay = |seed, digits| List.fold(Str.to_utf8(digits), Ok(init(seed)), |acc, b| 
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
@@ -498,7 +490,7 @@ expect rows_text(init(0)) == [
 
 ## Every level of the first 20 seeds has its burrowers on open cells and four
 ## apples resting on soil with soil above and below.
-expect List.all(range(0, 20), |seed| List.all(range(1, 4), |level| {
+expect List.all(RocList.range(0, 20), |seed| List.all(RocList.range(1, 4), |level| {
     lay = level_layout(seed, level)
     solid = |x, y| List.get(lay.soil, y * width + x) ?? Bool.False
     List.len(lay.enemies) == level + 1 and List.len(lay.apples) == 4 and List.all(lay.enemies, |e| !(solid(e.x, e.y))) and List.all(lay.apples, |a| solid(a.x, a.y) and solid(a.x, a.y - 1) and solid(a.x, a.y + 1))

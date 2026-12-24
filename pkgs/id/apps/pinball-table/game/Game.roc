@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import lib.RocList
 
 ## Pinball Table: one table in fixed-point physics.
 ##
@@ -160,7 +161,7 @@ isqrt = |n| {
     if n <= 0 {
         0
     } else {
-        done = List.fold(range(0, 64), { x: n, y: (n + 1) / 2, stop: Bool.False }, |s, _k| {
+        done = List.fold(RocList.range(0, 64), { x: n, y: (n + 1) / 2, stop: Bool.False }, |s, _k| {
             if s.stop or s.y >= s.x { { x: s.x, y: s.y, stop: Bool.True } } else { { x: s.y, y: (s.y + n / s.y) / 2, stop: Bool.False } }
         })
         done.x
@@ -298,7 +299,7 @@ substep = |m0, rise_l, rise_r| {
         }
         when_fate
     })
-    m1 = List.fold(range(0, moved.locked), moved.m, |m, _k| lock(m))
+    m1 = List.fold(RocList.range(0, moved.locked), moved.m, |m, _k| lock(m))
     if List.is_empty(m1.balls) and m1.phase == "play" {
         if moved.drained > 0 {
             left = m1.balls_left - 1
@@ -341,7 +342,7 @@ act = |m0, action| {
         }
     hold_l = action == 1 or action == 3
     hold_r = action == 2 or action == 3
-    after = List.fold(range(0, 4), m2, |m, _s| {
+    after = List.fold(RocList.range(0, 4), m2, |m, _s| {
         rise_l = hold_l and m.left < 4
         rise_r = hold_r and m.right < 4
         l = if rise_l { m.left + 1 } else if hold_l { m.left } else if m.left > 0 { m.left - 1 } else { 0 }
@@ -460,7 +461,7 @@ mark = |cells, x, y, glyph| {
 
 ## Points along a segment: n + 1 of them, evenly spaced.
 along : I64, I64, I64, I64, I64 -> List({ x : I64, y : I64 })
-along = |ax, ay, bx, by, n| List.map(range(0, n.to_u64_wrap() + 1), |k| {
+along = |ax, ay, bx, by, n| List.map(RocList.range(0, n.to_u64_wrap() + 1), |k| {
     i = k.to_i64_wrap()
     { x: ax + tdiv((bx - ax) * i, n), y: ay + tdiv((by - ay) * i, n) }
 })
@@ -471,7 +472,7 @@ table_rows : Model -> List(Str)
 table_rows = |m| {
     blank = List.repeat(".", cols * rows)
     with_walls = List.fold(walls, blank, |c, w| List.fold(along(w.ax, w.ay, w.bx, w.by, 32), c, |cc, p| mark(cc, p.x, p.y, "#")))
-    with_lanes = List.fold(range(0, 3), with_walls, |c, i| mark(c, List.get(lane_xs, i) ?? 0, 4800, if List.get(m.lanes, i) ?? Bool.False { "*" } else { "^" }))
+    with_lanes = List.fold(RocList.range(0, 3), with_walls, |c, i| mark(c, List.get(lane_xs, i) ?? 0, 4800, if List.get(m.lanes, i) ?? Bool.False { "*" } else { "^" }))
     with_marks = mark(mark(with_lanes, lock_hole.x, lock_hole.y, "U"), 26000, 17600, "R")
     with_bumpers = List.fold(bumpers, with_marks, |c, b| mark(c, b.x, b.y, "O"))
     left_glyph = if m.left < 2 { "\\" } else if m.left == 2 { "-" } else { "/" }
@@ -481,7 +482,7 @@ table_rows = |m| {
     with_left = List.fold(along(left_pivot.x, left_pivot.y, lt.x, lt.y, 8), with_bumpers, |c, p| mark(c, p.x, p.y, left_glyph))
     with_right = List.fold(along(right_pivot.x, right_pivot.y, rt.x, rt.y, 8), with_left, |c, p| mark(c, p.x, p.y, right_glyph))
     drawn = List.fold(m.balls, with_right, |c, b| mark(c, b.x, b.y, "o"))
-    List.map(range(0, rows), |r| Str.join_with(List.sublist(drawn, { start: r * cols, len: cols }), ""))
+    List.map(RocList.range(0, rows), |r| Str.join_with(List.sublist(drawn, { start: r * cols, len: cols }), ""))
 }
 
 view : Model -> Str
@@ -566,7 +567,7 @@ snapshot = |m| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and number_field(doc, "seed") < 1000000
+        ok = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed")
         replayed = if ok { replay(number_field(doc, "seed"), string_field(doc, "actions")) } else { Err(Bad) }
         match replayed {
             Ok(m) => if m.tick == number_field(doc, "tick") and m.score == number_field(doc, "score") { m } else { init(0) }
@@ -590,9 +591,6 @@ replay = |seed, chars| List.fold(Str.to_utf8(chars), Ok(init(seed)), |acc, b| {
 })
 
 ## ---- helpers -------------------------------------------------------------------
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
 
 set_str : List(Str), U64, Str -> List(Str)
 set_str = |list, i, v| match List.set(list, i, v) {
@@ -734,6 +732,11 @@ expect {
     forged = Str.join_with(Str.split_on(good, "\"score\":550"), "\"score\":560")
     relaunch = Str.join_with(Str.split_on(good, "\"actions\":\"i0"), "\"actions\":\"ii")
     restore(good) == m and restore(forged) == init(0) and restore(relaunch) == init(0)
+}
+## A browser seeds the game with the clock, so a save must take any seed.
+expect {
+    m = run(1766560007919, "i00")
+    m.tick == 3 and restore(snapshot(m)) == m
 }
 
 ## Words, host ticks and clicks are actions; nothing else is.

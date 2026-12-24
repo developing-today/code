@@ -28,14 +28,15 @@ Syncthing (`syncthing/syncthing`) is the benchmark open-source peer-to-peer cont
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Syncthing `v2.0+` (BEP + SQLite) | `iroh-blobs` (BLAKE3 Bao) | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Scope | Continuous mutable directory sync + conflict copies | Immutable content-addressed blob transfer | Syncthing handles real filesystem trees/mtimes; `iroh-blobs` excels at verifiable immutable artifacts |
-| Database & portability | SQLite via `cgo` (dropped prebuilt binaries for `netbsd/*`, `illumos`, `solaris`, `ppc64`, `windows/arm`) | Pure-Rust `redb`/SQLite | SQLite improved index reliability at the cost of Go `cgo` cross-compilation portability |
-| Long-offline peers | Deletes forgotten after 6 months by default | Immutable hashes never suffer tombstone expiry | Reconnecting a device offline >6 months can re-introduce deleted files unless retention is raised |
-| Shifted-byte dedup | Removed in `v2.0` (fixed block boundaries only) | Fixed-chunk BLAKE3 Merkle tree | Faster scans, but prepending bytes to a huge uncompressed file re-transfers blocks |
+| Dimension              | Syncthing `v2.0+` (BEP + SQLite)                                                                          | `iroh-blobs` (BLAKE3 Bao)                      | Trade-Off                                                                                             |
+| :--------------------- | :-------------------------------------------------------------------------------------------------------- | :--------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| Scope                  | Continuous mutable directory sync + conflict copies                                                       | Immutable content-addressed blob transfer      | Syncthing handles real filesystem trees/mtimes; `iroh-blobs` excels at verifiable immutable artifacts |
+| Database & portability | SQLite via `cgo` (dropped prebuilt binaries for `netbsd/*`, `illumos`, `solaris`, `ppc64`, `windows/arm`) | Pure-Rust `redb`/SQLite                        | SQLite improved index reliability at the cost of Go `cgo` cross-compilation portability               |
+| Long-offline peers     | Deletes forgotten after 6 months by default                                                               | Immutable hashes never suffer tombstone expiry | Reconnecting a device offline >6 months can re-introduce deleted files unless retention is raised     |
+| Shifted-byte dedup     | Removed in `v2.0` (fixed block boundaries only)                                                           | Fixed-chunk BLAKE3 Merkle tree                 | Faster scans, but prepending bytes to a huge uncompressed file re-transfers blocks                    |
 
 ### Key Failure Modes
+
 - **6-Month Tombstone Expiry Resurrection**: Cold-backup laptops offline longer than `--db-delete-retention-interval` (default 6 months) can resurrect deleted files upon rejoining unless retention is set to `0` ([Syncthing 2.0 Release Notes](https://www.reddit.com/r/Syncthing/comments/1mokwb7/syncthing_20_released/)).
 - **`cgo` Cross-Compilation Platform Loss**: Moving to SQLite led upstream to drop official prebuilt binaries for `dragonfly/amd64`, `illumos/amd64`, `solaris/amd64`, `linux/ppc64`, `netbsd/*`, `openbsd/386`, `openbsd/arm`, and `windows/arm` ([Syncthing 2.0 Release Notes](https://www.reddit.com/r/Syncthing/comments/1mokwb7/syncthing_20_released/)).
 - **Lengthy First-Launch Migration**: Large existing LevelDB setups experience a one-time blocking migration to SQLite on upgrade to `v2.0`.

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv solar-tilt-planner-web.wasm.opt solar-tilt-planner-web.wasm
 $WASM_TOOLS strip solar-tilt-planner-web.wasm -o solar-tilt-planner-web.wasm.stripped
 mv solar-tilt-planner-web.wasm.stripped solar-tilt-planner-web.wasm
 $WASM_TOOLS validate solar-tilt-planner-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget solar-tilt-planner solar-tilt-planner-web.wasm

@@ -4,12 +4,12 @@ Feed four districts for twelve nights. The aqueduct runs dry after night eight. 
 
 ## Play
 
-| Key | Action |
-| --- | --- |
-| w a s d | Select a gate on the two-by-two map |
-| x | Toggle the selected gate |
-| z | Commit the settings and advance one night |
-| reset | Restart with the same festival schedule |
+| Key     | Action                                    |
+| ------- | ----------------------------------------- |
+| w a s d | Select a gate on the two-by-two map       |
+| x       | Toggle the selected gate                  |
+| z       | Commit the settings and advance one night |
+| reset   | Restart with the same festival schedule   |
 
 Brackets mark the selected gate. A **v** lets water through and a **-** shuts it off. The numbers by each district preview the delivery and the draw for the upcoming night. Each tilde on the gauge is one stored unit. Gate settings persist until you change them. Move and toggle as often as you like before committing.
 
@@ -26,12 +26,12 @@ The game starts with four units in each tank and an empty basin. Each night reso
 
 Send each character separately for this seed-zero route. The resting gate moves clockwise ahead of the festival. Balances are in map order, Mill, Port, Hall, Farm.
 
-| Nights | Keys | Stored at the end | Basin |
-| --- | --- | --- | --- |
-| 1 | `dxsxaxwz` | 3, 4, 5, 5 | 2 |
-| 2–4 | `xdxzxsxzxaxz` | 5, 5, 5, 5 | 0 |
-| 5–8 | `xwxzxdxzxsxzxaxz` | 6, 6, 6, 6 | 0 |
-| 9–12 | `zzzz` | 1, 1, 1, 1 | 0 |
+| Nights | Keys               | Stored at the end | Basin |
+| ------ | ------------------ | ----------------- | ----- |
+| 1      | `dxsxaxwz`         | 3, 4, 5, 5        | 2     |
+| 2–4    | `xdxzxsxzxaxz`     | 5, 5, 5, 5        | 0     |
+| 5–8    | `xwxzxdxzxsxzxaxz` | 6, 6, 6, 6        | 0     |
+| 9–12   | `zzzz`             | 1, 1, 1, 1        | 0     |
 
 Each resolved night earns ten points. Surviving earns another 100 plus one per remaining unit. This route earns 224 points. The water ledger balances the initial 16 plus 48 from rain against 60 drawn, zero spilled and four remaining.
 

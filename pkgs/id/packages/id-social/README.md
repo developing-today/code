@@ -10,6 +10,12 @@ Use `social: "../package.roc"` in a sibling consumer such as [the tests](tests/p
 - **`Chat`**: Multi-channel chat (`Global`, `Room`, `Guild`, `Party`, `Trade`, and canonically ordered `Dm` via `dm_channel`, `canonicalize_channel`, `channel_key`, `channel_label`, `is_dm_participant`), posting (`empty`, `post`, `max_body_bytes` = `500`), sliding-window rate limiting (`default_rate_limit` = `5` messages per `5000` ms) tracked independently of retained history, per-user mute/block filtering (`mute`, `unmute`, `is_muted`, `block`, `unblock`, `is_blocked`, `visible_messages`), bounded history and thread replies (`channel_history`, `thread_replies`), monotonic unread cursors (`mark_read`, `last_read_id`, `unread_count`), and JSON message encoding (`encode_message_json`).
 - **`Group`**: Parties (cap 8), custom Lobbies (cap 32), and Guilds/Clans (cap 200) via `max_capacity_for_kind` and `create`, with hierarchical roles (`Leader > Officer > Member`; `is_member`, `member_role`, `leader_count`), invite/public-join flows (`invite`, `accept_invite`, `decline_invite`, `join_public`), moderation and role changes (`kick`, `leave`, `promote`, `demote`, `transfer_leadership`), ready-check convergence (`start_ready_check`, `set_ready`, `ready_check_outcome`, `is_all_ready`, `finish_ready_check` across `Inactive` / `InProgress` / `AllReady` / `HasNotReady`), room privacy (`Public`, `InviteOnly`, `FriendsOnly`, `Private`) and capacity settings (`update_settings`, plus `kind_label` / `role_label` / `privacy_label` / `ready_label`), and JSON state encoding (`encode_group_json`).
 
+## Exported Types
+
+- **`Identity`**: `Archetype`, `Stats`, `StatRules`, `Cosmetics`, `Badge`, `Profile`, `CreateRequest`, `HandleError`, `StatsError`, `CosmeticsError`, `CreateError`.
+- **`Chat`**: `Channel`, `Message`, `RateLimit`, `Moderation`, `Cursor`, `SendRecord`, `State`, `PostRequest`, `PostError`.
+- **`Group`**: `Kind`, `Role`, `Privacy`, `ReadyStatus`, `ReadyOutcome`, `MemberEntry`, `Invite`, `Settings`, `CreateRequest`, `State`, `Error`.
+
 ## Tests
 
 Run from `pkgs/id/packages/id-social`:

@@ -260,7 +260,7 @@ handle_opt_out = |model, cmd| {
 
 handle_search : Model, Line.Command -> Model
 handle_search = |model, cmd| {
-    query = Line.format_line(tail_after_first_space(cmd.raw))
+    query = Line.format_line(RocText.split_first_word(cmd.raw).rest)
     if query == "" {
         {
             ..model,
@@ -281,8 +281,8 @@ handle_search = |model, cmd| {
 
 handle_add_rec : Model, Line.Command -> Model
 handle_add_rec = |model, cmd| {
-    rest = tail_after_first_space(cmd.raw)
-    split = split_first_word(rest)
+    rest = RocText.split_first_word(cmd.raw).rest
+    split = RocText.split_first_word(rest)
     obj_id = Line.format_line(split.first)
     reason = Line.format_line(split.rest)
     if obj_id == "" or reason == "" {
@@ -666,39 +666,9 @@ parse_digits = |bytes, idx, len, acc, fallback| {
     }
 }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
-}
-
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {

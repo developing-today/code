@@ -3,6 +3,7 @@ import lib.Line
 import lib.RocJson
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 ## hanabi: cooperative Hanabi for 2 to 5 seats with the inverse projection.
 ##
@@ -213,7 +214,7 @@ handle_as = |model, who| {
 
 handle_seats : Model, Str -> Model
 handle_seats = |model, text| {
-    n = parse_u64_or(text, 0)
+    n = RocText.digits_u64_or(text, 19, 0)
     if !(List.is_empty(model.journal)) {
         fail(model, "seats_fixed_once_play_starts")
     } else if n < 2 or n > 5 {
@@ -293,7 +294,7 @@ parse_hint = |text| {
     match by_name {
         Ok(e) => Ok({ is_colour: Bool.True, value: e.index, label: e.name })
         Err(_) => {
-            n = parse_u64_or(text, 0)
+            n = RocText.digits_u64_or(text, 19, 0)
             if n >= 1 and n <= 5 { Ok({ is_colour: Bool.False, value: n, label: "${U64.to_str(n)}s" }) } else { Err(Invalid) }
         }
     }
@@ -306,7 +307,7 @@ matches = |card, hint| if hint.is_colour { card_colour(card) == hint.value } els
 take_slot : Model, U64, Str -> Try({ me : U64, card : U64, rest : List(HandCard) }, [Refused(Str)])
 take_slot = |model, me, slot_text| {
     hand = hand_at(model, me)
-    slot = parse_u64_or(slot_text, 0)
+    slot = RocText.digits_u64_or(slot_text, 19, 0)
     if slot < 1 or slot > List.len(hand) {
         Err(Refused("slot_must_be_1_to_${U64.to_str(List.len(hand))}"))
     } else {
@@ -550,7 +551,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
 
 json_nums : RocJson, Str -> List(U64)
 json_nums = |obj, key| List.map(json_array_or(obj, key), |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 999)
+    Ok(s) => RocText.digits_u64_or(s, 19, 999)
     Err(_) => 999
 })
 
@@ -622,52 +623,13 @@ json_as_str = |v| match RocJson.as_string(v) {
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 19 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 19 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {

@@ -10,6 +10,7 @@
 # in the result record.
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 Model : {
     seed : U64, difficulty : U64, field : List(U64), shown : List(U64),
@@ -59,9 +60,6 @@ max_path = 1800
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 width : U64 -> U64
 width = |difficulty| if difficulty == 1 { 9 } else if difficulty == 2 { 16 } else { 30 }
 
@@ -105,10 +103,7 @@ value_at = |m, p| List.get(m.field, p) ?? 0
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 start : U64, U64 -> Model
 start = |seed, difficulty| {
@@ -128,14 +123,14 @@ init = |seed| start(seed, 2)
 lay : Model -> Model
 lay = |m| {
     clear = List.append(neighbors(m, m.cursor), m.cursor)
-    free = List.keep_if(indices(square_count(m)), |c| !List.any(clear, |k| k == c))
-    dealt = List.fold(indices(mine_count(m.difficulty)), { rng: m.seed + 1, left: free, mines: [] }, |acc, _i| {
+    free = List.keep_if(RocList.indices(square_count(m)), |c| !List.any(clear, |k| k == c))
+    dealt = List.fold(RocList.indices(mine_count(m.difficulty)), { rng: m.seed + 1, left: free, mines: [] }, |acc, _i| {
         pick = sample(acc.rng, List.len(acc.left))
         chosen = List.get(acc.left, pick.index) ?? 0
         { rng: pick.rng, left: List.keep_if(acc.left, |c| c != chosen), mines: List.append(acc.mines, chosen) }
     })
     is_mine = |c| List.any(dealt.mines, |b| b == c)
-    field = List.map(indices(square_count(m)), |c| if is_mine(c) { mine } else { List.count_if(neighbors(m, c), is_mine) })
+    field = List.map(RocList.indices(square_count(m)), |c| if is_mine(c) { mine } else { List.count_if(neighbors(m, c), is_mine) })
     { ..m, field }
 }
 
@@ -174,10 +169,10 @@ flood = |m, acc, stack|
     }
 
 safe_left : Model -> U64
-safe_left = |m| List.count_if(indices(square_count(m)), |c| state_at(m, c) != opened and value_at(m, c) != mine)
+safe_left = |m| List.count_if(RocList.indices(square_count(m)), |c| state_at(m, c) != opened and value_at(m, c) != mine)
 
 opened_safe : Model -> U64
-opened_safe = |m| List.count_if(indices(square_count(m)), |c| state_at(m, c) == opened and value_at(m, c) != mine)
+opened_safe = |m| List.count_if(RocList.indices(square_count(m)), |c| state_at(m, c) == opened and value_at(m, c) != mine)
 
 flags : Model -> U64
 flags = |m| List.count_if(m.shown, |s| s == flagged)
@@ -247,7 +242,7 @@ steer = |m, key| {
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -293,8 +288,8 @@ symbol = |m, c| {
 board : Model -> Str
 board = |m| {
     w = width(m.difficulty)
-    Str.join_with(List.map(indices(height(m.difficulty)), |y|
-        Str.join_with(List.map(indices(w), |x| {
+    Str.join_with(List.map(RocList.indices(height(m.difficulty)), |y|
+        Str.join_with(List.map(RocList.indices(w), |x| {
             c = y * w + x
             lead = if c == m.cursor { ">" } else { " " }
             "${lead}${symbol(m, c)}"
@@ -352,7 +347,7 @@ expect {
 }
 expect {
     opening = play(init(0), "x")
-    early_mines = List.take_first(List.keep_if(indices(256), |c| value_at(opening, c) == mine), 6)
+    early_mines = List.take_first(List.keep_if(RocList.indices(256), |c| value_at(opening, c) == mine), 6)
     opening.cursor == 136 and value_at(opening, 136) == 0 and opened_safe(opening) == 80 and List.count_if(opening.field, |v| v == mine) == 40 and early_mines == [3, 14, 16, 23, 29, 35]
 }
 expect List.is_empty(init(0).field) and List.len(init(0).shown) == 256 and Str.contains(view(init(0)), "Mines left 40  Opened 0 of 216  Turn 0\n # # # # # # # # # # # # # # # #")

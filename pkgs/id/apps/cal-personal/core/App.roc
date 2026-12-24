@@ -253,7 +253,7 @@ handle_add : Model, List(Str) -> Model
 handle_add = |model, args| {
     date = parse_dash_date(arg(args, 0))
     time = parse_hhmm(arg(args, 1))
-    minutes = parse_u64_or(arg(args, 2), 0)
+    minutes = RocText.digits_u64_or(arg(args, 2), 12, 0)
     title = join_from(args, 3)
     if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
@@ -270,7 +270,7 @@ handle_add = |model, args| {
 handle_allday : Model, List(Str) -> Model
 handle_allday = |model, args| {
     date = parse_dash_date(arg(args, 0))
-    days = parse_u64_or(arg(args, 1), 0)
+    days = RocText.digits_u64_or(arg(args, 1), 12, 0)
     title = join_from(args, 2)
     if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
@@ -349,10 +349,10 @@ repeat_options = |args, acc| {
         value = arg(args, 1)
         rest = List.drop_first(args, 2)
         if key == "every" {
-            n = parse_u64_or(value, 0)
+            n = RocText.digits_u64_or(value, 12, 0)
             if n == 0 { { ..acc, ok: Bool.False, problem: "invalid_every" } } else { repeat_options(rest, { ..acc, interval: n }) }
         } else if key == "count" {
-            n = parse_u64_or(value, 0)
+            n = RocText.digits_u64_or(value, 12, 0)
             if n == 0 { { ..acc, ok: Bool.False, problem: "invalid_count" } } else { repeat_options(rest, { ..acc, count: n }) }
         } else if key == "until" {
             d = parse_dash_date(value)
@@ -423,7 +423,7 @@ show_month = |model, month| {
 handle_agenda : Model, List(Str) -> Model
 handle_agenda = |model, args| {
     date = parse_dash_date(arg(args, 0))
-    days = if arg(args, 1) == "" { 7 } else { parse_u64_or(arg(args, 1), 0) }
+    days = if arg(args, 1) == "" { 7 } else { RocText.digits_u64_or(arg(args, 1), 12, 0) }
     if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
     } else if days == 0 or days > 366 {
@@ -464,7 +464,7 @@ handle_alarm : Model, List(Str) -> Model
 handle_alarm = |model, args| {
     uid = arg(args, 0)
     value = arg(args, 1)
-    lead = parse_u64_or(value, max_lead + 1)
+    lead = RocText.digits_u64_or(value, 12, max_lead + 1)
     if !has_event(model, uid) {
         { ..model, last_msg: "ERROR: unknown_event ${uid}" }
     } else if value == "off" {
@@ -1536,11 +1536,11 @@ parse_rrule = |bytes| {
                     }
                 }
                 "INTERVAL" => {
-                    n = parse_u64_or(RocText.text_of(value), 0)
+                    n = RocText.digits_u64_or(RocText.text_of(value), 12, 0)
                     if n == 0 { { ..acc, ok: Bool.False, problem: "rrule:INTERVAL" } } else { { ..acc, interval: n } }
                 }
                 "COUNT" => {
-                    n = parse_u64_or(RocText.text_of(value), 0)
+                    n = RocText.digits_u64_or(RocText.text_of(value), 12, 0)
                     if n == 0 { { ..acc, ok: Bool.False, problem: "rrule:COUNT" } } else { { ..acc, count: n } }
                 }
                 "UNTIL" => {
@@ -2257,18 +2257,6 @@ parse_hhmm = |text| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 insert_sorted_unique : List(U64), U64 -> List(U64)
 insert_sorted_unique = |list, value| {
     if List.any(list, |x| x == value) {
@@ -2566,7 +2554,7 @@ expect {
 # Oversized numbers are refused rather than overflowing.
 expect !parse_duration(Str.to_utf8("PT99999999999999999999M")).ok
 expect !parse_duration(Str.to_utf8("P99999999W99999999D")).ok
-expect parse_u64_or("99999999999999999999", 7) == 7
+expect RocText.digits_u64_or("99999999999999999999", 12, 7) == 7
 expect parse_wide_or("1796774400000", 7) == 1796774400000 and parse_wide_or("9999999999999999999", 7) == 7
 expect !digits(Str.to_utf8("123456789012345678901234"), 0, 24).ok
 

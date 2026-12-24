@@ -158,7 +158,7 @@ test("parseSlipstreamState extracts racer distances and heats", () => {
   assert.equal(state.b.dist, 4);
 });
 
-import { abyssStep, abyssPanelActions, drawAbyssTile } from "../player/club/grid-canvas.mjs";
+import { abyssSwipe, abyssStep, abyssPanelActions, drawAbyssTile } from "../player/club/grid-canvas.mjs";
 
 test("Abyss oracle • one command per tile tap, avoiding traps, stone and merchant detours",()=>{
   const rows=["#######","#@^..>#","#..M..#","#.....#","#######"].map(r=>[...r]);
@@ -181,4 +181,17 @@ test("Abyss oracle • every dungeon object has artwork and merchant buttons ref
   }
   const panel="tonic: 12g (stock 4)\nether: 20g (stock 0)\n1: Scout Ring x1 (wt 2)";
   assert.deepEqual(abyssPanelActions(panel),[["buy tonic","Buy tonic · 12g"],["equip 1","Equip Scout Ring"]]);
+});
+
+test("Abyss swipes commit one cardinal move outside the tap radius",()=>{
+  for(const [x,y,key] of [[0,0,""],[-20,1,""],[23,-7,"d"],[-24,-10,"a"],[-10,-50,"w"],[6,42,"s"]])
+    assert.equal(abyssSwipe(x,y),key);
+});
+
+test("Abyss bag actions distinguish consumables from gear and keep the original indices",()=>{
+  const text="0: Healing Tonic x2 (wt 1)\n1: Aether Vial x3 (wt 1)\n2: Ward Scroll x1 (wt 1)\n3: Warded Cloak x1 (wt 4)";
+  assert.deepEqual(abyssPanelActions(text),[
+    ["use tonic","Use Healing Tonic"],["use ether","Use Aether Vial"],
+    ["use ward","Use Ward Scroll"],["equip 3","Equip Warded Cloak"]
+  ]);
 });

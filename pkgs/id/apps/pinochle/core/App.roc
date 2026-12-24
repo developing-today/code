@@ -3,6 +3,9 @@ import lib.Line
 import lib.RocJson
 import rng.Rng
 import lib.RocText
+import lib.RocList
+import cards.Cards
+import kit.Panel
 
 ## pinochle: four-seat partnership Pinochle with the 48-card pinochle deck,
 ## an auction, meld scoring, twelve tricks with trump and counters, played
@@ -229,18 +232,7 @@ deck : List(U64)
 deck = List.concat(seq(24), seq(24))
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    start = { left: deck, out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 1234) }
-    done_shuffle = List.fold(deck, start, |acc, _| {
-        next = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        c = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, c), rng: next }
-    })
-    done_shuffle.out
-}
+shuffled = |seed, hand_no| Cards.draw_order(deck, Rng.step(seed * 2654435761 + hand_no * 40503 + 1234)).deck
 
 hand_text : List(U64) -> Str
 hand_text = |cards| if List.is_empty(cards) { "(empty)" } else { Str.join_with(List.map(cards, card_name), " ") }
@@ -361,7 +353,7 @@ handle_as = |model, who| {
 
 handle_new : Model, Str -> Model
 handle_new = |model, text| {
-    seed = parse_u64_or(text, 0)
+    seed = RocText.digits_u64_or(text, 12, 0)
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
@@ -417,7 +409,7 @@ next_bidder = |model, seat| List.fold([1, 2, 3], none, |found, k| {
 
 do_bid : Model, U64, Str -> Model
 do_bid = |model, seat, text| {
-    amount = parse_u64_or(text, 0)
+    amount = RocText.digits_u64_or(text, 12, 0)
     floor = if model.high_bid == 0 { min_bid } else { model.high_bid + 1 }
     if model.phase != "bid" {
         fail(model, "not_bidding")
@@ -438,7 +430,7 @@ do_pass = |model, seat| {
     if model.phase != "bid" {
         fail(model, "not_bidding")
     } else {
-        out = log({ ..model, passed: put_at(model.passed, seat, Bool.True) }, "${seat_name(seat)} passes")
+        out = log({ ..model, passed: RocList.replace_at(model.passed, seat, Bool.True) }, "${seat_name(seat)} passes")
         settle_auction(out, seat, "PASS ${seat_name(seat)}")
     }
 }
@@ -536,7 +528,7 @@ do_play = |model, seat, text| {
     } else if !(holds(legal_cards(model, seat), c)) {
         fail(model, "must_follow_or_beat")
     } else {
-        placed = { ..model, hands: put_at(model.hands, seat, remove_one(hand, c)), trick: List.append(model.trick, { seat: seat, card: c }), played: List.append(model.played, c) }
+        placed = { ..model, hands: RocList.replace_at(model.hands, seat, remove_one(hand, c)), trick: List.append(model.trick, { seat: seat, card: c }), played: List.append(model.played, c) }
         if List.len(placed.trick) == seats {
             finish_trick(placed, "PLAY ${seat_name(seat)} ${card_name(c)}")
         } else {
@@ -559,8 +551,8 @@ finish_trick = |model, said| {
             ..model,
             trick: [],
             last_trick: model.trick,
-            tricks_won: put_at(model.tricks_won, winner, at(model.tricks_won, winner) + 1),
-            counters: put_at(model.counters, team, at(model.counters, team) + taken),
+            tricks_won: RocList.replace_at(model.tricks_won, winner, at(model.tricks_won, winner) + 1),
+            counters: RocList.replace_at(model.counters, team, at(model.counters, team) + taken),
             turn: winner,
         },
         "trick ${U64.to_str(number)} to ${seat_name(winner)}, ${U64.to_str(taken)} counters",
@@ -702,10 +694,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -805,8 +794,6 @@ hand_of : Model, U64 -> List(U64)
 hand_of = |model, seat| List.get(model.hands, seat) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -822,43 +809,10 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
@@ -1058,7 +1012,7 @@ expect {
 # Restore refuses a move list that does not replay and anything else.
 expect {
     m = bot_steps(init(42), 6)
-    forged = snapshot({ ..m, moves: put_at(m.moves, 0, "p1 bid 50") })
+    forged = snapshot({ ..m, moves: RocList.replace_at(m.moves, 0, "p1 bid 50") })
     snapshot(restore(forged)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
     and snapshot(restore(snapshot(m))) == snapshot(m)

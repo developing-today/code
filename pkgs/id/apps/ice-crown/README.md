@@ -27,7 +27,7 @@ Inputs are matched as exact lowercase strings (calls with `pid == 0` are ignored
 Declared in `app.toml`:
 
 - **App ID / Route**: `ice-crown` (`version = "0.1.0"`, web adapter route `/ice-crown`, `wasm_bundle = "web/ice-crown-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
 Build and verification commands (from `pkgs/id/`):

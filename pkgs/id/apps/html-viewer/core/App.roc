@@ -192,7 +192,7 @@ cmd_open = |model, raw_path| {
 
 cmd_follow : Model, Str -> Model
 cmd_follow = |model, raw_idx| {
-    n = parse_u64_or(trim_str(Line.sanitize(raw_idx)), 0)
+    n = RocText.digits_u64_or(trim_str(Line.sanitize(raw_idx)), 19, 0)
     if n < 1 or n > 9 or n > List.len(model.doc.links) {
         with_msg(model, "ERR invalid_link_index=${U64.to_str(n)}")
     } else {
@@ -1519,13 +1519,7 @@ bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
@@ -1537,27 +1531,6 @@ json_str_list_or = |obj, key| match RocJson.get(obj, key) {
         Err(_) => []
     }
     Err(_) => []
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 { fallback } else { parse_u64_loop(bytes, 0, len, 0, fallback) }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-        } else {
-            fallback
-        }
-    }
 }
 
 byte_at : List(U8), U64 -> U8
