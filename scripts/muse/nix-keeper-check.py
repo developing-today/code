@@ -159,14 +159,16 @@ def check_store(db, watermark):
             raise ValueError("invalid watermark") from exc
         raise
     if fd is not None:
+        info = os.fstat(fd)
+        # The keeper writes at most 13 bytes; a larger regular
+        # file is corruption, and reading it whole before the
+        # length check below would let a planted multi-GB file
+        # exhaust memory. Judge before fdopen: wrapping a directory
+        # fd raises IsADirectoryError instead of the refusal below.
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 64:
+            os.close(fd)
+            raise ValueError("invalid watermark")
         with os.fdopen(fd, "rb") as handle:
-            info = os.fstat(handle.fileno())
-            # The keeper writes at most 13 bytes; a larger regular
-            # file is corruption, and reading it whole before the
-            # length check below would let a planted multi-GB file
-            # exhaust memory.
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 64:
-                raise ValueError("invalid watermark")
             raw = handle.read(65).decode().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
         # watermark in any of those shapes is corruption, not a count.
