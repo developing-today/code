@@ -128,7 +128,7 @@ impl NetworkEvidence {
     /// Whether IP is the only evidence offered. §3.4's bar keys on
     /// exactly this: the easiest signal to spoof may not drive the
     /// strongest action alone.
-    pub fn ip_only(&self) -> bool {
+    pub const fn ip_only(&self) -> bool {
         self.source_ip.is_some()
             && self.overlay_peer.is_none()
             && self.mtls_identity.is_none()
@@ -136,7 +136,7 @@ impl NetworkEvidence {
     }
 
     /// Whether any mechanism evidence was offered at all.
-    pub fn any_offered(&self) -> bool {
+    pub const fn any_offered(&self) -> bool {
         self.source_ip.is_some()
             || self.overlay_peer.is_some()
             || self.mtls_identity.is_some()

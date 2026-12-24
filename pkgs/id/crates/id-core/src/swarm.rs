@@ -59,7 +59,7 @@ pub struct ByteRange {
 }
 
 impl ByteRange {
-    pub fn new(start: u64, end: u64) -> Self {
+    pub const fn new(start: u64, end: u64) -> Self {
         Self { start, end }
     }
 }

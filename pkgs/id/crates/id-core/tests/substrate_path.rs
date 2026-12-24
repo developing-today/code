@@ -47,7 +47,7 @@ fn writer_key() -> SigningKey {
     SigningKey::from_bytes(&[7; 32])
 }
 
-fn graph() -> LogicalGraphId {
+const fn graph() -> LogicalGraphId {
     LogicalGraphId::new([0x11; 32])
 }
 

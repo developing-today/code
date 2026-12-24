@@ -118,7 +118,7 @@ pub enum Value {
 impl Value {
     /// The primitive type of this value.
     #[must_use]
-    pub fn ty(&self) -> FieldType {
+    pub const fn ty(&self) -> FieldType {
         match self {
             Self::Bool(_) => FieldType::Bool,
             Self::Int(_) => FieldType::Int,
@@ -335,13 +335,13 @@ impl AdmissionLedger {
 
     /// The ledger's current epoch.
     #[must_use]
-    pub fn epoch(&self) -> u64 {
+    pub const fn epoch(&self) -> u64 {
         self.epoch
     }
 
     /// Move the current epoch forward. Moving it backward (or to the
     /// same value) is refused and changes nothing.
-    pub fn advance_epoch(&mut self, next: u64) -> bool {
+    pub const fn advance_epoch(&mut self, next: u64) -> bool {
         if next <= self.epoch {
             return false;
         }
