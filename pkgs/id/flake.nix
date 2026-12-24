@@ -505,6 +505,19 @@
             };
           };
 
+        # The standard Cargo hook copies the whole release tree before
+        # checking, exhausting CI disk on deps/*.rlib (#29822). Tests use
+        # ci-check, so the release outputs are still intact at install time.
+        buildIdRuntime =
+          args:
+          pkgs.rustPlatform.buildRustPackage (
+            args
+            // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+              idCargoTarget = pkgs.stdenv.targetPlatform.rust.cargoShortTarget;
+              installPhase = builtins.readFile ./nix/install-runtime.sh;
+            }
+          );
+
         # Common metadata for all apps and packages
         commonMeta = {
           homepage = "https://github.com/developing-today/code";
@@ -1420,7 +1433,7 @@
                 };
               }
             else
-              pkgs.rustPlatform.buildRustPackage {
+              buildIdRuntime {
                 pname = "id";
                 version = "0.1.0";
                 src = ./.;
@@ -1529,7 +1542,7 @@
                 };
               }
             else
-              pkgs.rustPlatform.buildRustPackage {
+              buildIdRuntime {
                 pname = "id-lib";
                 version = "0.1.0";
                 src = ./.;
