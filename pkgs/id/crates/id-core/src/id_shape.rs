@@ -124,7 +124,7 @@ pub enum IdShape {
 
 impl IdShape {
     /// The binary shape tag.
-    pub fn tag(self) -> u8 {
+    pub const fn tag(self) -> u8 {
         match self {
             Self::Content => SHAPE_TAG_CONTENT,
             Self::Array => SHAPE_TAG_ARRAY,
@@ -133,7 +133,7 @@ impl IdShape {
     }
 
     /// The text-form shape token.
-    pub fn token(self) -> &'static str {
+    pub const fn token(self) -> &'static str {
         match self {
             Self::Content => "content",
             Self::Array => "array",
@@ -141,7 +141,7 @@ impl IdShape {
         }
     }
 
-    fn from_tag(tag: u8) -> Option<Self> {
+    const fn from_tag(tag: u8) -> Option<Self> {
         match tag {
             SHAPE_TAG_CONTENT => Some(Self::Content),
             SHAPE_TAG_ARRAY => Some(Self::Array),
@@ -180,7 +180,7 @@ impl HashProfile {
     pub const ALL: [Self; 2] = [Self::RawBlake3_256, Self::AtlasChunkSha256Utf8];
 
     /// The profile token used in text forms.
-    pub fn token(self) -> &'static str {
+    pub const fn token(self) -> &'static str {
         match self {
             Self::RawBlake3_256 => "raw-blake3-256",
             Self::AtlasChunkSha256Utf8 => "atlas-chunk-sha256-utf8",
@@ -196,14 +196,14 @@ impl HashProfile {
     }
 
     /// The binary profile tag.
-    pub fn tag(self) -> u8 {
+    pub const fn tag(self) -> u8 {
         match self {
             Self::RawBlake3_256 => PROFILE_TAG_RAW_BLAKE3_256,
             Self::AtlasChunkSha256Utf8 => PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8,
         }
     }
 
-    fn from_tag(tag: u8) -> Option<Self> {
+    const fn from_tag(tag: u8) -> Option<Self> {
         match tag {
             PROFILE_TAG_RAW_BLAKE3_256 => Some(Self::RawBlake3_256),
             PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8 => Some(Self::AtlasChunkSha256Utf8),
@@ -262,7 +262,7 @@ impl ParsePolicy {
     };
 
     /// Admit exactly one content profile.
-    pub fn only(profile: HashProfile) -> Self {
+    pub const fn only(profile: HashProfile) -> Self {
         let mut policy = Self {
             raw_blake3_256: false,
             atlas_chunk_sha256_utf8: false,
@@ -275,7 +275,7 @@ impl ParsePolicy {
     }
 
     /// Whether this policy admits `profile`.
-    pub fn admits(&self, profile: HashProfile) -> bool {
+    pub const fn admits(&self, profile: HashProfile) -> bool {
         match profile {
             HashProfile::RawBlake3_256 => self.raw_blake3_256,
             HashProfile::AtlasChunkSha256Utf8 => self.atlas_chunk_sha256_utf8,
@@ -394,7 +394,7 @@ pub struct ContentId {
 
 impl ContentId {
     /// Build a content ID from an explicit profile and digest.
-    pub fn new(profile: HashProfile, digest: [u8; DIGEST_BYTES]) -> Self {
+    pub const fn new(profile: HashProfile, digest: [u8; DIGEST_BYTES]) -> Self {
         Self { profile, digest }
     }
 
@@ -407,12 +407,12 @@ impl ContentId {
     }
 
     /// The hash profile this ID dispatches on.
-    pub fn profile(&self) -> HashProfile {
+    pub const fn profile(&self) -> HashProfile {
         self.profile
     }
 
     /// The raw digest bytes.
-    pub fn digest(&self) -> &[u8; DIGEST_BYTES] {
+    pub const fn digest(&self) -> &[u8; DIGEST_BYTES] {
         &self.digest
     }
 
@@ -487,7 +487,7 @@ pub enum DerivedKind {
 
 impl DerivedKind {
     /// The kind token used in text forms.
-    pub fn token(self) -> &'static str {
+    pub const fn token(self) -> &'static str {
         match self {
             Self::Name => "name",
             Self::Numeric => "numeric",
@@ -508,7 +508,7 @@ impl DerivedKind {
     }
 
     /// The binary kind tag.
-    pub fn tag(self) -> u8 {
+    pub const fn tag(self) -> u8 {
         match self {
             Self::Name => DERIVED_TAG_NAME,
             Self::Numeric => DERIVED_TAG_NUMERIC,
@@ -517,7 +517,7 @@ impl DerivedKind {
         }
     }
 
-    fn from_tag(tag: u8) -> Option<Self> {
+    const fn from_tag(tag: u8) -> Option<Self> {
         match tag {
             DERIVED_TAG_NAME => Some(Self::Name),
             DERIVED_TAG_NUMERIC => Some(Self::Numeric),
@@ -561,7 +561,7 @@ impl DerivedId {
     }
 
     /// The derived family.
-    pub fn kind(&self) -> DerivedKind {
+    pub const fn kind(&self) -> DerivedKind {
         self.kind
     }
 
@@ -585,7 +585,7 @@ pub enum Id {
 
 impl Id {
     /// The shape discriminator of this ID.
-    pub fn shape(&self) -> IdShape {
+    pub const fn shape(&self) -> IdShape {
         match self {
             Self::Content(_) => IdShape::Content,
             Self::Array(_) => IdShape::Array,
@@ -594,7 +594,7 @@ impl Id {
     }
 
     /// The encoding version of this ID.
-    pub fn version(&self) -> u8 {
+    pub const fn version(&self) -> u8 {
         ID_SHAPE_VERSION
     }
 
@@ -660,7 +660,7 @@ impl Id {
                     })?;
                 if !policy.admits(profile) {
                     return Err(IdShapeError::UnsupportedProfile {
-                        profile: profile.token().to_string(),
+                        profile: profile.token().to_owned(),
                     });
                 }
                 let digest_bytes = reader.take(DIGEST_BYTES, "content digest")?;
@@ -810,11 +810,11 @@ impl Id {
                 .ok_or_else(|| malformed("content text lacks the profile/digest '.'"))?;
             let profile =
                 HashProfile::from_token(token).ok_or(IdShapeError::UnsupportedProfile {
-                    profile: token.to_string(),
+                    profile: token.to_owned(),
                 })?;
             if !policy.admits(profile) {
                 return Err(IdShapeError::UnsupportedProfile {
-                    profile: token.to_string(),
+                    profile: token.to_owned(),
                 });
             }
             let digest_vec = hex_decode(hex, "content digest")?;
@@ -912,7 +912,7 @@ fn hex_value(byte: u8, what: &str) -> Result<u8, IdShapeError> {
 
 /// RFC 3986 unreserved octets — the only bytes the #9117 slot
 /// grammar spells literally.
-fn is_unreserved(byte: u8) -> bool {
+const fn is_unreserved(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
 }
 

@@ -84,7 +84,7 @@ impl Value {
 
     /// Returns the byte slice if this is [`Value::Bytes`].
     #[must_use]
-    pub fn as_bytes(&self) -> Option<&[u8]> {
+    pub const fn as_bytes(&self) -> Option<&[u8]> {
         match self {
             Self::Bytes(bytes) => Some(bytes.as_slice()),
             _ => None,
@@ -93,7 +93,7 @@ impl Value {
 
     /// Returns the UTF-8 string slice if this is [`Value::Text`].
     #[must_use]
-    pub fn as_text(&self) -> Option<&str> {
+    pub const fn as_text(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text.as_str()),
             _ => None,
@@ -102,7 +102,7 @@ impl Value {
 
     /// Returns the element slice if this is [`Value::Array`].
     #[must_use]
-    pub fn as_array(&self) -> Option<&[Self]> {
+    pub const fn as_array(&self) -> Option<&[Self]> {
         match self {
             Self::Array(items) => Some(items.as_slice()),
             _ => None,
@@ -111,7 +111,7 @@ impl Value {
 
     /// Returns the key-value entry slice if this is [`Value::Map`].
     #[must_use]
-    pub fn as_map(&self) -> Option<&[(Self, Self)]> {
+    pub const fn as_map(&self) -> Option<&[(Self, Self)]> {
         match self {
             Self::Map(entries) => Some(entries.as_slice()),
             _ => None,
@@ -408,7 +408,7 @@ impl<'a> Reader<'a> {
                     .map_err(|_| CborError::UnexpectedEof)?;
                 let bytes = self.take(len)?;
                 let text = std::str::from_utf8(bytes).map_err(|_| CborError::InvalidUtf8)?;
-                Ok(Value::Text(text.to_string()))
+                Ok(Value::Text(text.to_owned()))
             }
             4 => {
                 let len = self.argument(additional)?;

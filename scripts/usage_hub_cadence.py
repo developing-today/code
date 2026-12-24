@@ -10,6 +10,7 @@ collectors and the console reads themselves stay with the umbrella;
 this module only decides, from a card's last-read age and usage,
 what is due -- and it never calls a stale card placement-ready.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

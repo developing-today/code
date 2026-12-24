@@ -243,7 +243,7 @@ export function rally(api,watch=false,deal) {
     const turns=(api.results?.rows()??personal(api).flat()).filter(row=>row.game==='rally')
     const latest=turns.reduce((a,b)=>!a||b.started>a.started?b:a,null)
     const best=turns.reduce((score,row)=>Math.max(score,row.score),0)
-    own.textContent=latest?'Last '+latest.score+' · Best '+best+' pts':'Complete a turn to set your best'
+    own.textContent=latest?turns.length+(turns.length===1?' play':' plays')+' · Last '+latest.score+' · Best '+best+' pts':'Complete a turn to set your best'
   }
   function showReceipt(){
     if(!savedTurn)return

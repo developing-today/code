@@ -19,6 +19,7 @@ Between **Godot 4.5** (September 15, 2025) and **Godot 4.6** (January 26, 2026),
 ## 2. Architecture & Key Platform Shifts
 
 ### 2.1 Godot 4.5 (September 15, 2025 — Maintenance through 4.5.2)
+
 - **AccessKit Screen Reader Integration**: Added screen-reader bindings to `Control` nodes and custom Node accessibility hooks, plus initial editor coverage for the Project Manager, standard UI nodes, and Inspector ([Godot 4.5 Release](https://godotengine.org/releases/4.5/)).
 - **Ahead-of-Time Shader Baker**: Scans scenes and resources at export time to pre-compile shaders into target driver formats (Metal on Apple, D3D12 on Windows), eliminating first-launch stalls alongside ubershaders—reporting up to **20× faster load times** on Godot's TPS demo ([Godot 4.5 Release](https://godotengine.org/releases/4.5/)).
 - **Stencil Buffers & Chunked 2D Physics**: Stencil buffers unlock silhouette reveals, portals, and masked VFX; `TileMapLayer` merges adjacent tile shapes into chunked collision bodies to eliminate per-tile physics overhead ([Jettelly 4.5 Breakdown](https://jettelly.com/blog/godot-4-5-new-update-new-features)).
@@ -26,6 +27,7 @@ Between **Godot 4.5** (September 15, 2025) and **Godot 4.6** (January 26, 2026),
 - **Vulkan Mobile Foveated Rendering**: Fragment Density Map extension support improves standalone XR/mobile headset throughput ([Oflight 4.5 & 4.6 Recap](https://www.oflight.co.jp/en/columns/godot-4-5-and-4-6-feature-update-2026)).
 
 ### 2.2 Godot 4.6 (January 26, 2026 — Maintenance through 4.6.3)
+
 - **Jolt Physics by Default**: New 3D projects default to Jolt for rigid-body stability and predictable stacking; existing projects do not auto-migrate because collision/joint tuning differs ([Godot 4.6 Release](https://godotengine.org/releases/4.6/)).
 - **LibGodot Library Embedding**: Experimental support for building Godot as a static or shared library (`LibGodot`) embedded inside host applications on Windows, macOS, and Linux (with Android/iOS planned), enabling Godot-backed viewports inside desktop tools and launchers ([Godot FAQ](https://docs.godotengine.org/en/latest/about/faq.html), [Oflight Recap](https://www.oflight.co.jp/en/columns/godot-4-5-and-4-6-feature-update-2026)).
 - **Rendering Correctness & D3D12 Default**: Windows defaults to Direct3D 12 (retaining Vulkan as an option) to sidestep consumer Vulkan driver instability; SSR was rewritten for lower grazing-angle artifacts, glow composites pre-tonemapping for HDR consistency, and reflection probes adopt octahedral encoding ([Digital Production](https://digitalproduction.com/2026/01/28/godot-4-6-arrives-with-major-cg-friendly-updates/)).

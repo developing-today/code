@@ -50,9 +50,7 @@ class ZpagesValidatorTests(unittest.TestCase):
 
     def test_nonlocalhost_support_bundle_warns(self):
         cfg = config(
-            extensions={
-                "zpages": {"support_bundle": {"endpoint": "0.0.0.0:55679"}}
-            }
+            extensions={"zpages": {"support_bundle": {"endpoint": "0.0.0.0:55679"}}}
         )
         _, warnings = validate_config(cfg)
         self.assertTrue(any("non-localhost" in w for w in warnings))
@@ -73,9 +71,7 @@ class ZpagesValidatorTests(unittest.TestCase):
 
     def test_localhost_support_bundle_ok(self):
         cfg = config(
-            extensions={
-                "zpages": {"support_bundle": {"endpoint": "127.0.0.1:55679"}}
-            }
+            extensions={"zpages": {"support_bundle": {"endpoint": "127.0.0.1:55679"}}}
         )
         _, warnings = validate_config(cfg)
         self.assertEqual(warnings, [])

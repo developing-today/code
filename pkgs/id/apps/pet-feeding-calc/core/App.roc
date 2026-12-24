@@ -58,9 +58,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use feed for a daily food amount or dose for a weight-based dose. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
 
@@ -103,9 +100,9 @@ record_calc = |model, words, message| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if arg(words, 0) == "feed" {
+    if Commands.arg(words, 0) == "feed" {
         apply_feed(model, words)
-    } else if arg(words, 0) == "dose" {
+    } else if Commands.arg(words, 0) == "dose" {
         apply_dose(model, words)
     } else {
         { ..model, ok: Bool.False, message: "Try feed 10 350 2 or dose 10 5." }
@@ -120,9 +117,9 @@ apply = |model, words| {
 ## rounded once at display.
 apply_feed : Model, List(Str) -> Model
 apply_feed = |model, words| {
-    weight = Portions.amount(arg(words, 1), 1)
-    density = Portions.amount(arg(words, 2), 0)
-    percent = Portions.amount(arg(words, 3), 0)
+    weight = Portions.amount(Commands.arg(words, 1), 1)
+    density = Portions.amount(Commands.arg(words, 2), 0)
+    percent = Portions.amount(Commands.arg(words, 3), 0)
     if List.len(words) != 4 {
         { ..model, ok: Bool.False, message: "Enter feed, then weight in kg, food kcal per 100 g and the body-weight percent rule." }
     } else if weight == Portions.invalid or weight < 1 or weight > 2000 {
@@ -141,8 +138,8 @@ apply_feed = |model, words| {
 ## to one decimal place.
 apply_dose : Model, List(Str) -> Model
 apply_dose = |model, words| {
-    weight = Portions.amount(arg(words, 1), 1)
-    rate = Portions.amount(arg(words, 2), 1)
+    weight = Portions.amount(Commands.arg(words, 1), 1)
+    rate = Portions.amount(Commands.arg(words, 2), 1)
     if List.len(words) != 3 {
         { ..model, ok: Bool.False, message: "Enter dose, then weight in kg and the dose rate in mg per kg." }
     } else if weight == Portions.invalid or weight < 1 or weight > 2000 {
@@ -158,7 +155,7 @@ lines : Model -> List(Str)
 lines = |model| {
     if List.is_empty(model.words) {
         []
-    } else if arg(model.words, 0) == "feed" {
+    } else if Commands.arg(model.words, 0) == "feed" {
         feed_lines(model.words)
     } else {
         dose_lines(model.words)
@@ -167,9 +164,9 @@ lines = |model| {
 
 feed_lines : List(Str) -> List(Str)
 feed_lines = |words| {
-    weight = Portions.amount(arg(words, 1), 1)
-    density = Portions.amount(arg(words, 2), 0)
-    percent = Portions.amount(arg(words, 3), 0)
+    weight = Portions.amount(Commands.arg(words, 1), 1)
+    density = Portions.amount(Commands.arg(words, 2), 0)
+    percent = Portions.amount(Commands.arg(words, 3), 0)
     allowance = weight * percent
     grams = (allowance * 100 + density / 2) / density
     [
@@ -182,8 +179,8 @@ feed_lines = |words| {
 
 dose_lines : List(Str) -> List(Str)
 dose_lines = |words| {
-    weight = Portions.amount(arg(words, 1), 1)
-    rate = Portions.amount(arg(words, 2), 1)
+    weight = Portions.amount(Commands.arg(words, 1), 1)
+    rate = Portions.amount(Commands.arg(words, 2), 1)
     total_hundredths = weight * rate
     total_tenths = (total_hundredths + 5) / 10
     [
@@ -201,14 +198,14 @@ calc_label : Model -> Str
 calc_label = |m| {
     if List.is_empty(m.words) {
         ""
-    } else if arg(m.words, 0) == "feed" {
-        weight = Portions.amount(arg(m.words, 1), 1)
-        density = Portions.amount(arg(m.words, 2), 0)
-        percent = Portions.amount(arg(m.words, 3), 0)
+    } else if Commands.arg(m.words, 0) == "feed" {
+        weight = Portions.amount(Commands.arg(m.words, 1), 1)
+        density = Portions.amount(Commands.arg(m.words, 2), 0)
+        percent = Portions.amount(Commands.arg(m.words, 3), 0)
         "feed ${decimal1(weight)}kg ${density.to_str()}kcal ${percent.to_str()}%"
     } else {
-        weight = Portions.amount(arg(m.words, 1), 1)
-        rate = Portions.amount(arg(m.words, 2), 1)
+        weight = Portions.amount(Commands.arg(m.words, 1), 1)
+        rate = Portions.amount(Commands.arg(m.words, 2), 1)
         "dose ${decimal1(weight)}kg ${decimal1(rate)}mg/kg"
     }
 }
@@ -225,19 +222,19 @@ apply_domain_only = |model, text| {
         Ok({ words: [], message: help, ok: Bool.True, workspace: model.workspace })
     } else {
         words = Str.split_on(text, " ")
-        cmd = arg(words, 0)
+        cmd = Commands.arg(words, 0)
         if cmd == "feed" and List.len(words) == 4 {
-            weight = Portions.amount(arg(words, 1), 1)
-            density = Portions.amount(arg(words, 2), 0)
-            percent = Portions.amount(arg(words, 3), 0)
+            weight = Portions.amount(Commands.arg(words, 1), 1)
+            density = Portions.amount(Commands.arg(words, 2), 0)
+            percent = Portions.amount(Commands.arg(words, 3), 0)
             if weight == Portions.invalid or weight < 1 or weight > 2000 or density == Portions.invalid or density < 1 or density > 1000 or percent == Portions.invalid or percent < 1 or percent > 10 {
                 Err(BadState)
             } else {
                 Ok({ words, ok: Bool.True, message: "Daily food amount computed. Confirm any dose with your vet.", workspace: model.workspace })
             }
         } else if cmd == "dose" and List.len(words) == 3 {
-            weight = Portions.amount(arg(words, 1), 1)
-            rate = Portions.amount(arg(words, 2), 1)
+            weight = Portions.amount(Commands.arg(words, 1), 1)
+            rate = Portions.amount(Commands.arg(words, 2), 1)
             if weight == Portions.invalid or weight < 1 or weight > 2000 or rate == Portions.invalid or rate < 1 or rate > 1000 {
                 Err(BadState)
             } else {

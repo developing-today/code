@@ -1,0 +1,8 @@
+[Unit]
+Description=github-backup: verify and upload all planned cold bundles to Google Drive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash __GB_DIR__/systemd/run-drive.sh

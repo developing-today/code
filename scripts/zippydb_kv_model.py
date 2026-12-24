@@ -4,6 +4,7 @@
 Executable specification, not production code: primary-lease reads,
 Paxos quorum fallback, epoch fencing, mu-shard atomic batches.
 """
+
 from dataclasses import dataclass
 
 
@@ -30,8 +31,12 @@ def read(replicas, *, primary, lease_valid, quorum):
         return {"source": "primary-lease", "version": r.version, "value": r.value}
     respondents = sorted(replicas, key=lambda r: r.version, reverse=True)[:quorum]
     best = respondents[0]
-    return {"source": "paxos-quorum", "version": best.version, "value": best.value,
-            "respondents": [r.name for r in respondents]}
+    return {
+        "source": "paxos-quorum",
+        "version": best.version,
+        "value": best.value,
+        "respondents": [r.name for r in respondents],
+    }
 
 
 def write_allowed(*, write_epoch, current_epoch, lease_valid):
@@ -58,8 +63,20 @@ def mu_shard_batch(keys, *, prefix, p_shards, epoch, current_epoch):
         return {"applied": False, "reason": "empty batch", "keys": []}
     for k in keys:
         if not k.startswith(prefix):
-            return {"applied": False, "reason": f"key outside mu-shard prefix: {k}", "keys": []}
+            return {
+                "applied": False,
+                "reason": f"key outside mu-shard prefix: {k}",
+                "keys": [],
+            }
         if k not in p_shards:
-            return {"applied": False, "reason": f"key unmapped after split: {k}", "keys": []}
-    return {"applied": True, "reason": "ok", "keys": list(keys),
-            "p_shards": sorted({p_shards[k] for k in keys})}
+            return {
+                "applied": False,
+                "reason": f"key unmapped after split: {k}",
+                "keys": [],
+            }
+    return {
+        "applied": True,
+        "reason": "ok",
+        "keys": list(keys),
+        "p_shards": sorted({p_shards[k] for k in keys}),
+    }

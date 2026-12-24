@@ -25,6 +25,28 @@ SELECT id, priority, status,
        EXISTS(SELECT 1 FROM events e WHERE e.task_id=t.id AND kind='claimed') AS claimed
 FROM tasks t WHERE id IN (28171,28513,28740,28856,28870) ORDER BY id
 """
+# Correlate each release to subsequent claims and rejections. An earlier
+# claim is not evidence that the current serving build accepts priority 15.
+TRANSITIONS = """
+SELECT task_id, id, unixepoch(created_at) AS ts, kind,
+       CASE WHEN json_valid(detail) THEN
+         json_extract(detail, '$.binding_id') IS NOT NULL END AS hosted_binding,
+       CASE WHEN json_valid(detail) THEN
+         json_extract(detail, '$.via')='claim_payload_quarantine' END AS claim_guard,
+       CASE WHEN json_valid(detail) THEN
+         json_extract(detail, '$.reason') LIKE '%not on the design scale%' END AS sparse
+FROM events
+WHERE task_id IN (28513,28740,28856,28870)
+  AND created_at >= '2026-12-24'
+  AND kind IN ('unblocked','blocked','claimed','parked','completed')
+ORDER BY id DESC LIMIT 24
+"""
+DRAIN = """
+SELECT count(*) AS signals,
+       max(CASE WHEN key LIKE 'drain:%' THEN unixepoch(updated_at) END) AS latest_cursor,
+       sum(key LIKE 'drain-due:%') AS due
+FROM agent_watermarks WHERE key LIKE 'drain:%' OR key LIKE 'drain-due:%'
+"""
 REFRESH = """
 SELECT unixepoch(created_at) AS ts, detail
 FROM events WHERE worker_id='fleet-fetcher' AND kind='snapshot_refresh'
@@ -56,7 +78,8 @@ def evidence(read):
     checks = {
         "events": len(times),
         "latest_age_seconds": now - times[0],
-        "cadence": len(times) == 3 and 0 <= now - times[0] <= 900
+        "cadence": len(times) == 3
+        and 0 <= now - times[0] <= 900
         and all(480 <= a - b <= 720 for a, b in zip(times, times[1:])),
         "systemd": True,
         "writes": True,
@@ -101,18 +124,29 @@ def main(argv=None):
     if not cf or (plane == "legacy" and not turso):
         sys.exit("Missing Actions credential for " + plane)
     if plane == "d1":
+
         def read(sql):
             return parity._read_d1(sql, cf)
 
         print("incident_tasks", json.dumps(read(TASKS)))
+        for event in read(TRANSITIONS):
+            print("incident_event", json.dumps(event))
+        print("drain_cursors", json.dumps(read(DRAIN)))
         report = evidence(read)
         print("snapshot_checks", json.dumps(report))
         if not report["recent_timer_series"]:
             sys.exit("Pending three fresh systemd refreshes on D1")
     else:
         ((count, last, recent),) = parity._read_turso(LEGACY, turso)
-        print("legacy_refreshes", int(count), "latest_epoch", int(last),
-              "in_last_40_minutes", int(recent), flush=True)
+        print(
+            "legacy_refreshes",
+            int(count),
+            "latest_epoch",
+            int(last),
+            "in_last_40_minutes",
+            int(recent),
+            flush=True,
+        )
         tokens = {parity.D1_TOKEN_SECRET: cf, parity.TURSO_TOKEN_SECRET: turso}
         report = parity.build_report(secret_get=tokens.__getitem__)
         for key in ("comparison", "task_identity", "lease_identity", "ledger_identity"):

@@ -97,7 +97,7 @@ pub enum TypeName {
 impl TypeName {
     /// Borrow the registered URI-like identifier if this is [`TypeName::Registered`].
     #[must_use]
-    pub fn as_registered(&self) -> Option<&str> {
+    pub const fn as_registered(&self) -> Option<&str> {
         match self {
             Self::Registered(name) => Some(name.as_str()),
             Self::Code(_) => None,
@@ -128,15 +128,15 @@ impl TypeId {
     /// A registered name under [`PROFILE_V1`].
     pub fn registered(name: &str) -> Self {
         Self {
-            profile: PROFILE_V1.to_string(),
-            name: TypeName::Registered(name.to_string()),
+            profile: PROFILE_V1.to_owned(),
+            name: TypeName::Registered(name.to_owned()),
         }
     }
 
     /// A numeric code under [`PROFILE_V1`].
     pub fn code(code: u64) -> Self {
         Self {
-            profile: PROFILE_V1.to_string(),
+            profile: PROFILE_V1.to_owned(),
             name: TypeName::Code(code),
         }
     }
@@ -232,12 +232,12 @@ impl TypedValue {
     /// validation applies; the tag alone determines equality and the
     /// typed accessors still refuse to interpret the payload as a
     /// built-in type.
-    pub fn opaque(type_id: TypeId, payload: Vec<u8>) -> Self {
+    pub const fn opaque(type_id: TypeId, payload: Vec<u8>) -> Self {
         Self { type_id, payload }
     }
 
     /// The type tag of this value.
-    pub fn type_id(&self) -> &TypeId {
+    pub const fn type_id(&self) -> &TypeId {
         &self.type_id
     }
 
@@ -289,7 +289,7 @@ impl TypedValue {
 
     /// Byte length of the raw payload.
     #[must_use]
-    pub fn payload_len(&self) -> usize {
+    pub const fn payload_len(&self) -> usize {
         self.payload.len()
     }
 
@@ -398,7 +398,7 @@ impl TypedValue {
         let value = Self::decode(bytes)?;
         if value.type_id.profile != profile.id {
             return Err(ValueError::ProfileMismatch {
-                expected: profile.id.to_string(),
+                expected: profile.id.to_owned(),
                 found: value.type_id.profile.clone(),
             });
         }
@@ -428,7 +428,6 @@ impl TypedValue {
                     })
                 }
             }
-            TYPE_BYTES => Ok(()),
             TYPE_TEXT => {
                 if std::str::from_utf8(&self.payload).is_ok() {
                     Ok(())
@@ -498,13 +497,13 @@ fn decode_type_id(cursor: &mut Cursor<'_>, profile: &str) -> Result<TypeId, Valu
             if name.is_empty() {
                 return Err(ValueError::EmptyTypeName);
             }
-            TypeName::Registered(name.to_string())
+            TypeName::Registered(name.to_owned())
         }
         TAG_CODE => TypeName::Code(cursor.u64()?),
         tag => return Err(ValueError::UnknownTag(tag)),
     };
     Ok(TypeId {
-        profile: profile.to_string(),
+        profile: profile.to_owned(),
         name,
     })
 }
@@ -539,7 +538,7 @@ fn parse_elements(
                 if name.is_empty() {
                     return Err(ValueError::EmptyTypeName);
                 }
-                TypeName::Registered(name.to_string())
+                TypeName::Registered(name.to_owned())
             }
             TAG_CODE => TypeName::Code(cursor.u64()?),
             tag => return Err(ValueError::UnknownTag(tag)),
@@ -547,7 +546,7 @@ fn parse_elements(
         let payload = cursor.field()?.to_vec();
         let element = TypedValue {
             type_id: TypeId {
-                profile: profile.to_string(),
+                profile: profile.to_owned(),
                 name,
             },
             payload,
@@ -573,7 +572,7 @@ pub struct CodecProfile {
 impl CodecProfile {
     /// The V1 codec with no critical types: every unknown type is
     /// preserved opaque.
-    pub fn permissive() -> Self {
+    pub const fn permissive() -> Self {
         Self {
             id: PROFILE_V1,
             critical: &[],
@@ -581,7 +580,7 @@ impl CodecProfile {
     }
 
     /// The V1 codec with the given registered type names critical.
-    pub fn new(critical: &'static [&'static str]) -> Self {
+    pub const fn new(critical: &'static [&'static str]) -> Self {
         Self {
             id: PROFILE_V1,
             critical,
@@ -678,7 +677,7 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn remaining(&self) -> usize {
+    const fn remaining(&self) -> usize {
         self.bytes.len() - self.pos
     }
 

@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from dns_srv_resolver import SrvError, SrvUnavailable, order_targets
 
@@ -62,9 +60,7 @@ class SrvResolverTests(unittest.TestCase):
 
     def test_root_target_aborts(self):
         with self.assertRaises(SrvUnavailable):
-            order_targets(
-                [record(0, 0, ".", port=0)], randbelow=lambda n: 0
-            )
+            order_targets([record(0, 0, ".", port=0)], randbelow=lambda n: 0)
 
     def test_root_target_among_others_is_error(self):
         with self.assertRaises(SrvError):
@@ -87,9 +83,7 @@ class SrvResolverTests(unittest.TestCase):
                 randbelow=lambda n: 0,
             )
         with self.assertRaises(SrvError):
-            order_targets(
-                [record(-1, 1, "a.example.")], randbelow=lambda n: 0
-            )
+            order_targets([record(-1, 1, "a.example.")], randbelow=lambda n: 0)
 
 
 if __name__ == "__main__":

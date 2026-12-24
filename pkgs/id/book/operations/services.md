@@ -20,6 +20,14 @@ Serve runs until it is interrupted. The binary itself has no daemon mode and no 
 
 On the NixOS host configuration, `nixos/services/id-mail/default.nix` configures the primary `id` instance on port `3005` (`services.id.instances.primary.port = 3005`). A second demo node on laptop loopback port `3210` appears only in operator standing notes and is not configured in the repository; a fresh `id serve --web` defaults to port `3000`.
 
+## Choosing a self-hosted shape
+
+The [self-hosting decision](https://github.com/developing-today/code/issues/5975) names four intended support shapes: full system (worlds, chat and registry), worlds without chat, chat only, and registry only. These are support boundaries, not four installation recipes. Leave out a surface only when the remaining peers can still resolve the references they need and agree on identity, capabilities and a supported wire version.
+
+**Started is not interoperable.** A successful start proves the selected process can open its local state. A shared Rust library likewise does not prove compatibility with a peer. Before declaring a self-hosted shape interoperable, record the tested feature set and peer revisions, protocol version, negotiated capabilities, and matching [adapter conformance matrix](https://github.com/developing-today/code/issues/5814) result. A result for registry lookup alone does not certify world traffic, chat, another peer version or an untested direction. Mark those cells unverified until a matching test passes.
+
+The [conformance research chapter](../research/federation.md) distinguishes scripted peer fixtures from evidence involving real peer implementations.
+
 ## Data directory selection
 
 The global flags decide where a node lives, and they apply to every command, not only to `serve`:

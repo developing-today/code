@@ -12,6 +12,7 @@ pkgs/id/apps), skipping target/ and .git/. Exit 0 always: this is
 an audit, not a gate -- the remaining games use save formats Tape
 cannot express without changing saved text, tracked on #29534.
 """
+
 import os
 import re
 import sys

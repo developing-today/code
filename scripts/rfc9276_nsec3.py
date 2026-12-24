@@ -9,6 +9,7 @@ send EDE 27, and SHOULD use the same threshold for insecure and
 SERVFAIL (section 3.2). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 EDE_UNSUPPORTED_NSEC3_ITERATIONS = 27

@@ -150,6 +150,15 @@ pub(crate) const fn is_directional_formatting(ch: char) -> bool {
     matches!(ch, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
+/// A name made only of whitespace, controls, or directional
+/// formatting renders empty once `escape_html` strips those
+/// characters, so it is no accessible name at all (#22028) even
+/// though a plain `trim()` check passes it.
+fn has_visible_text(s: &str) -> bool {
+    s.chars()
+        .any(|c| !c.is_whitespace() && !c.is_control() && !is_directional_formatting(c))
+}
+
 fn escape_html(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -256,13 +265,20 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
     if !doc.actions.is_empty() {
         body.push_str("<nav class=\"id-actions\" aria-label=\"Actions\">");
         for act in &doc.actions {
+            // An empty/whitespace/control-only label would leave the
+            // action button nameless (WCAG 4.1.2, #22028): fall back to
+            // the action verb, then the id, then a generic name.
+            let label = [&act.label, &act.action, &act.id]
+                .into_iter()
+                .find(|s| has_visible_text(s))
+                .map_or("Action", String::as_str);
             let _ = write!(
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
                  <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
                 escape_html(&opts.action_route),
                 escape_html(&act.action),
-                escape_html(&act.label),
+                escape_html(label),
             );
         }
         body.push_str("</nav>");
@@ -340,7 +356,32 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .or_else(|| attrs.get("href"))
                     .and_then(|u| sanitize_url(u))
                     .unwrap_or_else(|| "#".to_owned());
-                let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
+                // #22028: a link with no text and no children has no
+                // accessible name (WCAG 2.4.4/4.1.2); name it from its
+                // title/label attr, else from the destination itself.
+                let named =
+                    text.as_deref().is_some_and(has_visible_text) || !children.is_empty();
+                if named {
+                    let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
+                } else {
+                    // A whitespace-only title must not shadow a real
+                    // label: filter each candidate, not just the first.
+                    let name = ["title", "label"]
+                        .iter()
+                        .find_map(|key| {
+                            attrs
+                                .get(*key)
+                                .map(String::as_str)
+                                .filter(|t| has_visible_text(t))
+                        })
+                        .unwrap_or(&href);
+                    let _ = write!(
+                        out,
+                        "<a href=\"{}\" aria-label=\"{}\">",
+                        escape_html(&href),
+                        escape_html(name)
+                    );
+                }
                 if let Some(t) = text {
                     out.push_str(&escape_html(t));
                 }
@@ -387,12 +428,24 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</form>");
             }
             "field" => {
-                let name = attrs
-                    .get("name")
-                    .or_else(|| attrs.get("id"))
-                    .map(String::as_str)
+                // #22028: a whitespace-only name/label is no accessible
+                // name (WCAG 4.1.2); fall through like a missing one.
+                // Likewise a whitespace-only name must not shadow a
+                // real id.
+                let name = ["name", "id"]
+                    .iter()
+                    .find_map(|key| {
+                        attrs
+                            .get(*key)
+                            .map(String::as_str)
+                            .filter(|t| has_visible_text(t))
+                    })
                     .unwrap_or("input");
-                let label = attrs.get("label").map(String::as_str).unwrap_or(name);
+                let label = attrs
+                    .get("label")
+                    .map(String::as_str)
+                    .filter(|t| has_visible_text(t))
+                    .unwrap_or(name);
                 let input_type = match attrs.get("kind").map(String::as_str) {
                     Some("secret" | "password") => "password",
                     Some("number") => "number",
@@ -428,9 +481,17 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 );
             }
             "button" => {
+                // #22028: a whitespace-only label is no accessible name
+                // (WCAG 4.1.2); fall through to the default.
                 let label = text
                     .as_deref()
-                    .or_else(|| attrs.get("label").map(String::as_str))
+                    .filter(|t| has_visible_text(t))
+                    .or_else(|| {
+                        attrs
+                            .get("label")
+                            .map(String::as_str)
+                            .filter(|t| has_visible_text(t))
+                    })
                     .unwrap_or("Submit");
                 let action = attrs.get("action").map(String::as_str).unwrap_or("");
                 if action.is_empty() {
@@ -510,6 +571,11 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                         escape_html(&src),
                         escape_html(alt)
                     );
+                } else if !has_visible_text(alt) {
+                    // No usable src and no alt text: an empty
+                    // aria-label names nothing (WCAG 4.1.2, #22028);
+                    // hide the empty figure like a decorative image.
+                    out.push_str("<figure aria-hidden=\"true\"></figure>");
                 } else {
                     let _ = write!(
                         out,
@@ -628,6 +694,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 let label = attrs
                     .get("title")
                     .map(String::as_str)
+                    .filter(|t| has_visible_text(t))
                     .unwrap_or("Navigation");
                 let _ = write!(out, "<nav aria-label=\"{}\">", escape_html(label));
                 for child in children {
@@ -728,12 +795,12 @@ fn lower_html_v2(
             let label = attrs
                 .get("label")
                 .map(|l| l.trim())
-                .filter(|l| !l.is_empty())
+                .filter(|l| has_visible_text(l))
                 .unwrap_or("Meter");
             let unit = attrs
                 .get("unit")
                 .map(|u| u.trim())
-                .filter(|u| !u.is_empty())
+                .filter(|u| has_visible_text(u))
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             if let Some((min, value, max)) = v2::meter_values(attrs) {
@@ -793,12 +860,12 @@ fn lower_html_v2(
             let title = attrs
                 .get("title")
                 .map(|t| t.trim())
-                .filter(|t| !t.is_empty())
+                .filter(|t| has_visible_text(t))
                 .unwrap_or("Series");
             let unit = attrs
                 .get("unit")
                 .map(|u| u.trim())
-                .filter(|u| !u.is_empty())
+                .filter(|u| has_visible_text(u))
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             let points = attrs.get("points").and_then(|p| v2::parse_points(p));
@@ -1126,9 +1193,17 @@ fn lower_term_node(
                 lines.push(format!("{pad}{}: [{}]", strip_ctrl(label), strip_ctrl(val)));
             }
             "button" => {
+                // #22028: a whitespace-only label is no accessible name
+                // (WCAG 4.1.2); fall through to the default.
                 let label = text
                     .as_deref()
-                    .or_else(|| attrs.get("label").map(String::as_str))
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| {
+                        attrs
+                            .get("label")
+                            .map(String::as_str)
+                            .filter(|t| !t.trim().is_empty())
+                    })
                     .unwrap_or("Submit");
                 lines.push(format!("{pad}< {} >", strip_ctrl(label)));
             }
@@ -1677,6 +1752,8 @@ mod tests {
                         "src".into(),
                         "https://example.com/c.png".into(),
                     )])),
+                    image(BTreeMap::from([("alt".into(), "  ".into())])),
+                    image(BTreeMap::from([("alt".into(), "A dog".into())])),
                 ],
             },
             actions: vec![],
@@ -1695,6 +1772,224 @@ mod tests {
             "{html}"
         );
         assert!(!html.contains("alt=\"image\""), "{html}");
+        // No src + no usable alt: hidden empty figure, never an
+        // empty aria-label; a real alt still names the figure.
+        assert!(
+            html.contains("<figure aria-hidden=\"true\"></figure>"),
+            "{html}"
+        );
+        assert!(!html.contains("aria-label=\"\""), "{html}");
+        assert!(
+            html.contains("<figure aria-label=\"A dog\">A dog</figure>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn native_html_link_and_button_always_have_accessible_names() {
+        // #22028: empty/whitespace link text and button labels left
+        // controls nameless for assistive tech (WCAG 2.4.4/4.1.2).
+        let el = |kind: &str, attrs: BTreeMap<String, String>, text: Option<&str>| {
+            SemanticDocNode::Element {
+                kind: kind.into(),
+                attrs,
+                text: text.map(str::to_owned),
+                children: vec![],
+            }
+        };
+        let doc = SemanticDoc {
+            title: "Names".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    el(
+                        "link",
+                        BTreeMap::from([("to".into(), "/inbox".into())]),
+                        Some("  "),
+                    ),
+                    el(
+                        "link",
+                        BTreeMap::from([
+                            ("to".into(), "/settings".into()),
+                            ("title".into(), "Settings".into()),
+                        ]),
+                        None,
+                    ),
+                    el(
+                        "link",
+                        BTreeMap::from([("to".into(), "/named".into())]),
+                        Some("Named"),
+                    ),
+                    el("button", BTreeMap::new(), Some(" ")),
+                    el(
+                        "field",
+                        BTreeMap::from([
+                            ("name".into(), "email".into()),
+                            ("label".into(), "  ".into()),
+                        ]),
+                        None,
+                    ),
+                    el("field", BTreeMap::from([("name".into(), " ".into())]), None),
+                    // A whitespace-only first candidate must not shadow
+                    // the real fallback behind it.
+                    el(
+                        "link",
+                        BTreeMap::from([
+                            ("to".into(), "/profile".into()),
+                            ("title".into(), " ".into()),
+                            ("label".into(), "Profile".into()),
+                        ]),
+                        None,
+                    ),
+                    el(
+                        "field",
+                        BTreeMap::from([
+                            ("name".into(), " ".into()),
+                            ("id".into(), "username".into()),
+                        ]),
+                        None,
+                    ),
+                    el("nav", BTreeMap::from([("title".into(), "  ".into())]), None),
+                    // Control/BiDi-only names pass a trim check but
+                    // escape_html strips them to nothing: they must
+                    // fall through like whitespace-only ones.
+                    el(
+                        "link",
+                        BTreeMap::from([
+                            ("to".into(), "/ctrl".into()),
+                            ("title".into(), "\u{202E}".into()),
+                            ("label".into(), "Ctrl".into()),
+                        ]),
+                        Some("\u{1}"),
+                    ),
+                    el(
+                        "button",
+                        BTreeMap::from([("label".into(), "Save".into())]),
+                        Some("\u{2066}"),
+                    ),
+                    el(
+                        "field",
+                        BTreeMap::from([
+                            ("name".into(), "email2".into()),
+                            ("label".into(), "\u{202E}\u{1}".into()),
+                        ]),
+                        None,
+                    ),
+                ],
+            },
+            actions: vec![
+                SemanticDocAction {
+                    id: "a1".into(),
+                    action: "archive".into(),
+                    label: "  ".into(),
+                },
+                SemanticDocAction {
+                    id: "a2".into(),
+                    action: "\u{202E}".into(),
+                    label: String::new(),
+                },
+            ],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(
+            html.contains("<a href=\"/inbox\" aria-label=\"/inbox\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<a href=\"/settings\" aria-label=\"Settings\">"),
+            "{html}"
+        );
+        assert!(html.contains("<a href=\"/named\">Named</a>"), "{html}");
+        assert!(
+            html.contains("<button type=\"submit\">Submit</button>"),
+            "{html}"
+        );
+        // Top-level action buttons fall back the same way: whitespace
+        // label -> action verb; control-only verb -> id.
+        assert!(
+            html.contains("value=\"archive\">archive</button>"),
+            "{html}"
+        );
+        assert!(html.contains(">a2</button>"), "{html}");
+        // Whitespace-only field label/name fall back the same way.
+        assert!(
+            html.contains("<label for=\"id-field-email\">email: </label>"),
+            "{html}"
+        );
+        assert!(html.contains("aria-label=\"email\""), "{html}");
+        assert!(
+            html.contains("<label for=\"id-field-input\">input: </label>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<a href=\"/profile\" aria-label=\"Profile\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<label for=\"id-field-username\">username: </label>"),
+            "{html}"
+        );
+        assert!(html.contains("<nav aria-label=\"Navigation\">"), "{html}");
+        assert!(
+            html.contains("<a href=\"/ctrl\" aria-label=\"Ctrl\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<button type=\"submit\">Save</button>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<label for=\"id-field-email2\">email2: </label>"),
+            "{html}"
+        );
+        assert!(!html.contains("aria-label=\"\""), "{html}");
+    }
+
+    #[test]
+    fn native_html_meter_and_sparkline_invisible_labels_fall_back() {
+        // Control/BiDi-only label/title/unit render empty once
+        // escape_html strips them (#22028): the v2 kinds must fall
+        // back like nav/link/button names already do, not emit an
+        // empty aria-label.
+        let doc = SemanticDoc {
+            title: "T".into(),
+            root: SemanticDocNode::Element {
+                kind: "section".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "meter".into(),
+                        attrs: BTreeMap::from([
+                            ("label".into(), "\u{202e}\u{1}".into()),
+                            ("unit".into(), "\u{2066}".into()),
+                            ("min".into(), "0".into()),
+                            ("value".into(), "1".into()),
+                            ("max".into(), "2".into()),
+                        ]),
+                        text: None,
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "sparkline".into(),
+                        attrs: BTreeMap::from([
+                            ("title".into(), "\u{202e}".into()),
+                            ("unit".into(), "\u{1}".into()),
+                            ("points".into(), "1,2".into()),
+                        ]),
+                        text: None,
+                        children: vec![],
+                    },
+                ],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("aria-label=\"Meter\""), "{html}");
+        assert!(html.contains("Series: min"), "{html}");
+        assert!(!html.contains("aria-label=\"\""), "{html}");
     }
 
     #[test]
