@@ -18,7 +18,31 @@
 //! The facade re-exports each module at its historical `id::` path, so
 //! no call site outside the moved modules changed. The `MetaClient`
 //! enum composition is in `id-cli` (`meta_client`), over this crate's
-//! [`meta_client`] request/response plumbing.
+//! [`meta_client`] request/response plumbing. Among workspace crates,
+//! this crate depends on `id-caps`, `id-core`, `id-events`, `id-store`,
+//! and `id-wire`.
+//!
+//! ## Modules
+//!
+//! - **Log/graph sync, admission & replay:** [`log_sync`], [`admission`],
+//!   [`graph_frontier`], [`hosted_graph_sync`], [`pio`], [`replay`],
+//!   [`receive_budget`], [`serving_limits`], [`snapshot_serving`].
+//! - **Wire protocols, framing & client profiles:** [`protocol`],
+//!   [`fileops`], [`meta_client`], [`transfer`], [`host`],
+//!   [`canonical_envelope`], [`wire_frame`], [`profile_negotiation`],
+//!   [`thin_codec`], [`rich_profile`], [`server_profile`].
+//! - **Friend envelopes, artifacts & hosted bridge:** [`envelope`],
+//!   [`envelope_net`], [`envelope_outbox`], [`artifact`], [`bridge`],
+//!   [`bridge_export`], [`bridge_http`].
+//! - **Discovery, announcements, registries & DHT:** [`dht`], `world_dht`
+//!   (`#[cfg(feature = "dht")]`), [`announcement`], [`announcement_pkarr`],
+//!   [`announcement_relay`], [`world_facts_pkarr`], [`discovery_client`],
+//!   [`discovery_join`], [`discovery_resolver`], [`lan_ticket`],
+//!   [`listing`], [`negative_cache`], [`registry`], [`registry_query`],
+//!   [`registry_signals`], [`registry_view`].
+//! - **Federation & chained relay:** [`federation`], [`fanout_answer`],
+//!   [`chained_message`], [`relay_gate`], [`relay_ingest`],
+//!   [`forwarding_sink`].
 
 pub mod admission;
 pub mod announcement;
