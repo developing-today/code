@@ -378,6 +378,18 @@ fn every_server_frame_variant_is_in_the_contract_and_nothing_else_is() {
             code: Some("actor_denied"),
             retryable: None,
         },
+        // A rate-limited chat and a saturated host say whether a retry
+        // can succeed (#30225); strict clients must accept the field.
+        ServerFrame::Error {
+            message: "chat refused",
+            code: Some("rate_limited"),
+            retryable: Some(true),
+        },
+        ServerFrame::Error {
+            message: "host capacity is temporarily saturated",
+            code: Some("capacity_overload"),
+            retryable: Some(false),
+        },
         ServerFrame::ProviderRequest {
             nonce: "ab12",
             provider: "client.file.read",
