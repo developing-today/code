@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run cluster-platform/backup-drill/first-workload/pool-flag tests (#1088 #1090 #1092 #1409 lane-ID)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_platform_services.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_backup_drill.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_first_workload.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_flag_test_gate.py' -v
+          python3 scripts/cluster_platform_services.py --self-check
+          python3 scripts/cluster_backup_drill.py --self-check
+          python3 scripts/cluster_first_workload.py --self-check
+          python3 scripts/pool_flag_test_gate.py --self-check
       - name: Run flecs-index/dense-export/atlas-quote/wasm-facade tests (#24348 #24344 #24341 #22774 lane-IF)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_flecs_relationship_index.py' -v
