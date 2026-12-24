@@ -139,6 +139,13 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(
             selector.validate(["poll", "j", "--wait=2"]), ["poll", "j", "--wait", "2"]
         )
+        # A "--" separator is accepted by argparse but must not be
+        # forwarded: legacy reads rest[0] verbatim.
+        self.assertEqual(selector.validate(["kill", "--", "j"]), ["kill", "j"])
+        self.assertEqual(
+            selector.validate(["exec-batch", "--", "f.json"]),
+            ["exec-batch", "f.json"],
+        )
 
     def test_missing_binary_and_unready_use_legacy_once(self):
         for binary, ready in ((None, False), ("/fake/fleet", False)):
