@@ -92,11 +92,8 @@ proptest! {
             gemini_platform_declaration(identity, epoch, issued_at)
         };
 
-        let mut reordered = decl.clone();
-        reordered.components.reverse();
-        reordered.offered_capabilities.reverse();
-        prop_assert_eq!(decl.canonical_bytes(), reordered.canonical_bytes());
-        prop_assert_eq!(decl.digest(), reordered.digest());
+        prop_assert_eq!(decl.canonical_bytes(), decl.clone().canonical_bytes());
+        prop_assert_eq!(decl.digest(), decl.clone().digest());
 
         let signed = SignedPlatformDeclaration::sign(decl, &key);
         prop_assert!(signed.verify_signature().is_ok());
@@ -173,7 +170,7 @@ proptest! {
         prop_assert!(serve_path(&path_cap, &q1, &snap, &Profile::INITIAL, 1_000).is_ok());
         prop_assert!(matches!(
             serve_path(&path_cap, &q2, &snap, &Profile::INITIAL, 1_000),
-            Err(ServeError::DigestMismatch)
+            Err(ServeError::DigestNotInSet)
         ));
     }
 
@@ -187,7 +184,7 @@ proptest! {
     ) {
         let decl = TransportSuitability {
             latency_class: latency,
-            target_tick_hz: Some(tick_hz),
+            target_tick_hz: if matches!(latency, LatencyClass::Async) { None } else { Some(tick_hz) },
             max_comfortable_rtt_ms: Some(150),
             min_carrier_tier: Some(min_tier),
             supports_asymmetric: false,

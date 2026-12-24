@@ -357,7 +357,7 @@ proptest! {
         let offered: BTreeSet<String> = offered_vec.into_iter().collect();
         let preflight = evaluate_specializations(&manifest, &client_platform, &offered);
 
-        prop_assert_eq!(preflight.client_platform, client_platform);
+        prop_assert_eq!(preflight.client_platform.clone(), client_platform);
         prop_assert_eq!(
             preflight.active_here.len() + preflight.other_platforms.len(),
             manifest.entries.len()

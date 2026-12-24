@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use id_caps::agent_delegation::AgentId;
 use id_caps::admission_lock::{
     AdmissionFacts, LockError, LockExpr, NoLocks, Verb, decode_key_hex, evaluate, scope_by_name,
     validate_lock,
@@ -138,9 +139,9 @@ proptest! {
 
         let first_role = starters[0].name.clone();
         let agent = [key_byte; 32];
-        prop_assert!(reg.grant(&first_role, agent, "owner-1", now + 1).is_ok());
+        prop_assert!(reg.grant(&first_role, AgentId(agent), "owner-1", now + 1).decision.is_ok());
         prop_assert_eq!(reg.list_grants().len(), 1);
-        prop_assert!(reg.revoke(&first_role, agent, "owner-1", now + 2).is_ok());
+        prop_assert!(reg.revoke(&first_role, AgentId(agent), "owner-1", now + 2).decision.is_ok());
         prop_assert!(reg.list_grants().is_empty());
         prop_assert!(reg.events().len() >= starters.len() + 2);
     }

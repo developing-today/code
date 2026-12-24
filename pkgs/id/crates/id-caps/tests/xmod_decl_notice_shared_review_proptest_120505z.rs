@@ -19,7 +19,9 @@ use id_caps::role_config::RoleRegistry;
 use id_caps::shared_review::{
     OfferRefusal, SURFACE_ACT_CHARGE, SharedEditQueue, SharedOp,
 };
-use id_caps::work_surfaces::{EditOp, ItemDraft, ReviewState, SurfaceActor, SurfaceId, WorkSurfaces};
+use id_caps::work_surfaces::{
+    EditOp, ItemDraft, Priority, ReviewState, SurfaceActor, SurfaceId, WorkSurfaces,
+};
 use id_caps::world_caps::{PROVIDER_REGISTRY, ProviderKind, ProviderRegistry, ProviderSide};
 use proptest::prelude::*;
 
@@ -35,7 +37,7 @@ fn sample_declaration(
         instance: "inst-1".to_owned(),
         name: "demo-provider".to_owned(),
         side: ProviderSide::Host,
-        kind: ProviderKind::WorldCapability,
+        kind: ProviderKind::Request,
         manifest_version,
         epoch,
         scope: DeclarationScope::World("world-1".to_owned()),
@@ -158,8 +160,10 @@ proptest! {
                 board: "tasks".to_owned(),
                 draft: ItemDraft {
                     title: "audit".to_owned(),
-                    body: String::new(),
-                    labels: BTreeSet::new(),
+                    description: String::new(),
+                    priority: Priority::Normal,
+                    blocked_by: BTreeSet::new(),
+                    artifacts: Vec::new(),
                 },
             },
             1 => SharedOp::Move {
@@ -171,7 +175,7 @@ proptest! {
             2 => SharedOp::Edit {
                 document: "spec".to_owned(),
                 edit: EditOp::Replace {
-                    content: "v2".to_owned(),
+                    text: "v2".to_owned(),
                 },
                 decided_against: 0,
             },

@@ -92,7 +92,7 @@ proptest! {
                 tool_calls: reads_limit,
                 program_invocations: 10,
             },
-            replenishment: Replenishment::Never,
+            replenishment: None,
         };
         let mut store = QuotaLedgerStore::new();
         let Ok(mut ledger) = store.open(agent_key, "world-a", "worker", class.clone(), now) else {
@@ -131,7 +131,7 @@ proptest! {
         prop_assert_eq!(reopened.agent_key(), &agent_key);
         let _ = AgentQuotaLedger::open(agent_key, "world-b", "worker", QuotaClass {
             budget: Quota::zero(),
-            replenishment: Replenishment::Never,
+            replenishment: None,
         }, now);
     }
 }

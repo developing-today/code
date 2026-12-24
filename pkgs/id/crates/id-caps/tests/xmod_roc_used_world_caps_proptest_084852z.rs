@@ -59,11 +59,11 @@ proptest! {
         let decision = ledger.decide_for(cap, actor_permits);
 
         if !in_allowed {
-            prop_assert_eq!(decision, Decision::Deny(CapError::OutsideCeiling));
+            prop_assert_eq!(decision, Decision::Deny(CapError::outside_ceiling()));
         } else if !in_granted && !grant_on_use {
-            prop_assert_eq!(decision, Decision::Deny(CapError::Denied));
+            prop_assert_eq!(decision, Decision::Deny(CapError::denied()));
         } else if !actor_permits {
-            prop_assert_eq!(decision, Decision::Deny(CapError::ActorDenied));
+            prop_assert_eq!(decision, Decision::Deny(CapError::actor_denied()));
         } else {
             prop_assert!(matches!(decision, Decision::Allow | Decision::AllowAndGrant));
             prop_assert!(ledger.is_granted(cap));

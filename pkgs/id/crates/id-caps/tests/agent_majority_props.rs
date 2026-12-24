@@ -62,7 +62,7 @@ proptest! {
         cadence in 1u64..=86_400,
         review_prominence in arb_prominence(),
         cap_opt in proptest::option::of(0u32..=64),
-        budget_events in proptest::option::of((1u64..=1000, 1u64..=3600)),
+        budget_events in proptest::option::of((1u32..=1000, 1u64..=3600)),
     ) {
         let mut population = PopulationPolicy::default();
         if let Some(cap) = cap_opt {
@@ -162,7 +162,7 @@ proptest! {
         prop_assert_eq!(store.version(), 1);
         prop_assert_eq!(store.profile(), &valid);
         let store_json = store.to_json();
-        prop_assert_eq!(store_json["version"], serde_json::json!(1));
+        prop_assert_eq!(store_json["version"].clone(), serde_json::json!(1));
 
         let events = store.events();
         prop_assert_eq!(events.len(), 6);

@@ -125,7 +125,7 @@ proptest! {
         } else {
             prop_assert!(req.is_ok());
             if let Ok(parsed) = req {
-                prop_assert_eq!(parsed.host, host);
+                prop_assert_eq!(parsed.host, host.clone());
                 prop_assert_eq!(parsed.method, method);
                 prop_assert_eq!(parsed.body.len(), body_len);
             }

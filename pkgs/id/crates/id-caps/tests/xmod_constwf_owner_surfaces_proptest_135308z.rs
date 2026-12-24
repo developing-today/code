@@ -86,13 +86,15 @@ proptest! {
             prop_assert_eq!(state, QueueState::PublishedDirectly);
             prop_assert!(queue.is_published(submission_id));
         } else {
-            prop_assert!(matches!(state, QueueState::Queued { .. }));
+            let __pa = matches!(state, QueueState::Queued { .. });
+            prop_assert!(__pa);
             prop_assert!(!queue.is_published(submission_id));
             let after_one = match queue.approve(&charter, submission_id, "rev-a") {
                 Ok(s) => s,
                 Err(err) => return Err(TestCaseError::fail(format!("approve 1 failed: {err:?}"))),
             };
-            prop_assert!(matches!(after_one, QueueState::Queued { .. }));
+            let __pa2 = matches!(after_one, QueueState::Queued { .. });
+            prop_assert!(__pa2);
             let after_two = match queue.approve(&charter, submission_id, "rev-b") {
                 Ok(s) => s,
                 Err(err) => return Err(TestCaseError::fail(format!("approve 2 failed: {err:?}"))),

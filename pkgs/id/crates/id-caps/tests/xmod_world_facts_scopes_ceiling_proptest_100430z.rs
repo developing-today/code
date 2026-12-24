@@ -160,7 +160,7 @@ proptest! {
                 entries
                     .iter()
                     .find(|entry| entry.name == *name)
-                    .is_some_and(|entry| *declared < entry.min_purity_level)
+                    .is_some_and(|entry| *declared < entry.min_purity_level())
             })
             .count();
         prop_assert_eq!(findings.len(), expected_violations);

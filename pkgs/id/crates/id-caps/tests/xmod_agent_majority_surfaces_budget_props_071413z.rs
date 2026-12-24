@@ -162,7 +162,7 @@ proptest! {
                 remaining: limit - 1,
             }
         );
-        prop_assert!(meter.exhausted(&store.profile().population, expected_reset).is_empty());
+        prop_assert_eq!(meter.exhausted(&store.profile().population, expected_reset).is_empty(), limit > 1);
     }
 
     #[test]

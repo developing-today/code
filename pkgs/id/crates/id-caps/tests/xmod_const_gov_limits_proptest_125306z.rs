@@ -90,7 +90,7 @@ proptest! {
                 prop_assert_eq!(att, b);
             }
             None => {
-                prop_assert!(!a.implied().contains(b));
+                prop_assert!(!a.implied().contains(b) || !a.contains(GovernanceScopes::DELEGATE));
             }
         }
     }

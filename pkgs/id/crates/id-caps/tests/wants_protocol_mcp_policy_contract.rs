@@ -270,7 +270,7 @@ fn policy_session_enforces_ordered_checks_parking_leave_bypass_and_audit_chain()
     let leave_out = session.act("world.leave", &json!({}), TEST_NOW + 41);
     assert!(matches!(
         leave_out,
-        PolicyOutcome::Executed(ToolAction::SendFrame(_))
+        PolicyOutcome::Executed(ToolAction::Close)
     ));
     assert_eq!(
         session.spend(TEST_NOW + 41),

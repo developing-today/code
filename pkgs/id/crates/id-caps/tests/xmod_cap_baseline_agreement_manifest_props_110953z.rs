@@ -195,7 +195,7 @@ proptest! {
         prop_assert_eq!(a1.canonical_bytes(), a2.canonical_bytes());
         prop_assert_eq!(a1.compute_hash(), a2.compute_hash());
 
-        let diff = diff_agreements(&a1, &a2);
+        let diff = diff_agreements(&a1, &a2, None);
         prop_assert!(diff.is_equivalent());
         prop_assert!(!diff.has_widening());
         prop_assert!(!diff.has_narrowing());

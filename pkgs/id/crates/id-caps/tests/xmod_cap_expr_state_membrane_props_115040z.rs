@@ -66,7 +66,7 @@ proptest! {
         prop_assert_eq!(event.version, CAP_STATE_VERSION);
         prop_assert_eq!(event.optional_count(), 1);
         prop_assert_eq!(event.optional_granted("opt-tick"), offer_opt);
-        prop_assert_eq!(event.optional_degrade_note("opt-tick"), Some("degraded:opt-tick"));
+        prop_assert_eq!(event.optional_degrade_note("opt-tick"), if offer_opt { None } else { Some("degraded:opt-tick") });
 
         for cap in &req {
             prop_assert!(event.cap_granted(cap));

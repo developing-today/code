@@ -12,7 +12,7 @@ use id_caps::declaration::{
 };
 use id_caps::role_config::RoleRegistry;
 use id_caps::shared_review::{OfferRefusal, SharedEditQueue, SharedOp};
-use id_caps::work_surfaces::{SurfaceActor, WorkSurfaces};
+use id_caps::work_surfaces::{ItemDraft, Priority, SurfaceActor, WorkSurfaces};
 use id_caps::world_caps::{PRODUCTION_CATALOG_ENTRIES, ProviderRegistry};
 use proptest::prelude::*;
 
@@ -108,11 +108,18 @@ proptest! {
         let mut roles = RoleRegistry::new("w-rev");
         roles.install_starters("owner-1", now);
 
-        let human = SurfaceActor::Human {
-            key: "human-key".to_owned(),
+        let human = SurfaceActor::Owner {
+            label: "human-key".to_owned(),
         };
-        let op = SharedOp::PostChat {
-            body: "hello".to_owned(),
+        let op = SharedOp::Create {
+            board: "chat".to_owned(),
+            draft: ItemDraft {
+                title: "hello".to_owned(),
+                description: String::new(),
+                priority: Priority::Normal,
+                blocked_by: BTreeSet::new(),
+                artifacts: Vec::new(),
+            },
         };
         prop_assert_eq!(
             queue.offer(&surfaces, &roles, "owner-1", &human, op.clone(), now),
@@ -134,6 +141,6 @@ proptest! {
 
         let policy = if grant_on_use { "grant-on-use" } else { "upfront" };
         let notice = uncomputable_notice("w-cross", policy);
-        prop_assert_eq!(notice.honesty_line.is_some(), grant_on_use);
+        prop_assert_eq!(notice.grant_on_use, grant_on_use);
     }
 }

@@ -79,13 +79,13 @@ proptest! {
 
         let decision = ledger.decide("records.read");
         if !allowed_read {
-            prop_assert_eq!(decision, Decision::Deny(CapError::OutsideCeiling));
+            prop_assert_eq!(decision, Decision::Deny(CapError::outside_ceiling()));
         } else if granted_read {
             prop_assert_eq!(decision, Decision::Allow);
         } else if grant_on_use {
             prop_assert_eq!(decision, Decision::AllowAndGrant);
         } else {
-            prop_assert_eq!(decision, Decision::Deny(CapError::Denied));
+            prop_assert_eq!(decision, Decision::Deny(CapError::denied()));
         }
 
         // KV key validator boundary.
@@ -100,9 +100,9 @@ proptest! {
 
         // LocationSource round-trip.
         for src in [
-            LocationSource::Gps,
+            LocationSource::Gnss,
             LocationSource::Network,
-            LocationSource::Manual,
+            LocationSource::CallerSupplied,
         ] {
             prop_assert_eq!(LocationSource::parse(src.as_str()), Some(src));
         }

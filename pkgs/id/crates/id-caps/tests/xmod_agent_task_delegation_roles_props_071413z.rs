@@ -5,7 +5,9 @@ use id_caps::agent_delegation::{
     AgentId, Delegation, DelegationRefusal, MAX_LIFETIME_SECS, MIN_LIFETIME_SECS, Role,
     RoleBinding, verify_join,
 };
-use id_caps::role_config::{RoleRegistry, starter_roles};
+use id_caps::agent_quota_ledger::AgentQuotaLedger;
+use id_caps::mcp_policy::Quota;
+use id_caps::role_config::{QuotaClass, RoleRegistry, starter_roles};
 use id_caps::task_delegation::{Assignee, DelegationError, TaskDelegation, delegation_board};
 use id_caps::work_surfaces::{ItemDraft, SurfaceActor, WorkSurfaces};
 use id_caps::world_scopes::WorldScopes;
@@ -117,6 +119,34 @@ proptest! {
 
         let actor_a = SurfaceActor::agent(id_a, "participant");
         let actor_b = SurfaceActor::agent(id_b, "participant");
+        let mut ledger_a = AgentQuotaLedger::open(
+            [agent_a_byte; 32],
+            WORLD,
+            "participant",
+            QuotaClass {
+                budget: Quota {
+                    frames: 100,
+                    tool_calls: 100,
+                    program_invocations: 100,
+                },
+                replenishment: None,
+            },
+            T0,
+        );
+        let mut ledger_b = AgentQuotaLedger::open(
+            [agent_b_byte; 32],
+            WORLD,
+            "participant",
+            QuotaClass {
+                budget: Quota {
+                    frames: 100,
+                    tool_calls: 100,
+                    program_invocations: 100,
+                },
+                replenishment: None,
+            },
+            T0,
+        );
         let mut tasks = TaskDelegation::new(WORLD);
 
         // Owner creates a task assigned to the participant role.
@@ -147,7 +177,7 @@ proptest! {
                 &mut surfaces,
                 &registry,
                 &actor_a,
-                None,
+                Some(&mut ledger_a),
                 "tasks",
                 item_id,
                 1,
@@ -166,7 +196,7 @@ proptest! {
             &mut surfaces,
             &registry,
             &actor_b,
-            None,
+            Some(&mut ledger_b),
             "tasks",
             item_id,
             "in-progress",
@@ -180,7 +210,7 @@ proptest! {
             &mut surfaces,
             &registry,
             &actor_a,
-            None,
+            Some(&mut ledger_a),
             "tasks",
             item_id,
             "in-progress",

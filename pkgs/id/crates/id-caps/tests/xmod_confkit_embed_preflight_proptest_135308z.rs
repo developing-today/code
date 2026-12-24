@@ -43,10 +43,7 @@ proptest! {
         if add_unknown {
             child_caps.insert("unknown.custom.cap.135308z".to_owned());
         }
-        let child = CapabilityProfile {
-            granted: child_caps,
-            ..CapabilityProfile::default()
-        };
+        let child = CapabilityProfile::from_names(&registry, &child_caps);
         let unann = unannotated_names(&child, &registry);
         prop_assert_eq!(unann.contains("unknown.custom.cap.135308z"), add_unknown);
 
@@ -98,9 +95,9 @@ proptest! {
 #[test]
 fn conformance_suite_variants_are_distinct() {
     let suites = [
-        ConformanceSuite::Caps,
-        ConformanceSuite::Lifecycle,
-        ConformanceSuite::Policy,
+        ConformanceSuite::C1CapabilityHonesty,
+        ConformanceSuite::C3SpecializationHonesty,
+        ConformanceSuite::C4PreflightExpressionOracle,
     ];
     for (i, a) in suites.iter().enumerate() {
         for (j, b) in suites.iter().enumerate() {
