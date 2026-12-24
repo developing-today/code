@@ -38,8 +38,8 @@ def check_config(config: dict, feature_gates: list[str]) -> list[str]:
         problems.append(f"feature gate {FEATURE_GATE} explicitly disabled")
     elif FEATURE_GATE not in enabled:
         problems.append(f"feature gate +{FEATURE_GATE} not enabled")
-    ext = (config.get("extensions") or {}).get("healthcheck") or {}
-    if not ext:
+    ext = (config.get("extensions") or {}).get("healthcheck")
+    if ext is None:
         problems.append("extensions.healthcheck not configured")
         return problems
     probes = ext.get("probes") or {}
