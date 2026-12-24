@@ -2,7 +2,7 @@
 # Run through Fleet, using the ID dev shell's Rust compiler.
 set -euo pipefail
 
-if (( $# > 1 )) || { (( $# == 1 )) && [[ ! $1 =~ ^[[:alpha:]_][[:alnum:]_]*(::[[:alpha:]_][[:alnum:]_]*)+$ ]]; }; then
+if (($# > 1)) || { (($# == 1)) && [[ ! $1 =~ ^[[:alpha:]_][[:alnum:]_]*(::[[:alpha:]_][[:alnum:]_]*)+$ ]]; }; then
   printf 'Usage: %s [module::test_name]\n' "$0" >&2
   exit 2
 fi
@@ -14,10 +14,10 @@ test_binary="$scratch/netsim-tests"
 
 rustc --version
 rustc --edition=2024 --test "$source_dir/lib.rs" -o "$test_binary"
-if (( $# == 1 )); then
+if (($# == 1)); then
   # libtest itself succeeds when an exact filter matches nothing.
   listing=$("$test_binary" --list --exact "$1")
-  if ! grep -Fxq "$1: test" <<< "$listing"; then
+  if ! grep -Fxq "$1: test" <<<"$listing"; then
     printf 'No simulator test named %s\n' "$1" >&2
     exit 2
   fi

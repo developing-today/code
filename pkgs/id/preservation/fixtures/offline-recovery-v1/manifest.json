@@ -241,9 +241,12 @@
           "size_bytes": 2386
         },
         {
+          "packaging_transform": "formatted with shfmt 3.14.1 -i 2 -s",
           "path": "source/pkgs/id/examples/roc-world/test-platform-pure.sh",
-          "sha256": "28a8570eac74cd4199876f3377e1a9ccfb3b35927bac8434877b442ea6ec74b9",
-          "size_bytes": 21794
+          "sha256": "d8fd6c0c06df0ceba833b8c5e17004de8172f2041a1f011be3d9273205c0889d",
+          "size_bytes": 21753,
+          "source_git_blob": "05e4f4f519862ecbf256713584600312c27446a2",
+          "source_sha256": "28a8570eac74cd4199876f3377e1a9ccfb3b35927bac8434877b442ea6ec74b9"
         },
         {
           "path": "source/pkgs/id/examples/roc-world/viewer-tests/Consumer.roc",
@@ -371,8 +374,8 @@
       "files": [
         {
           "path": "README.md",
-          "sha256": "e23fa4a8d39ba9e02d711e1ecc7f8a34a2f1ca4115088c5ae29f51881592ef76",
-          "size_bytes": 3408
+          "sha256": "059490bfcdf1ec7ac378f9c833d76131b7888c3cedd0c4fb3b0a81dab6f9696a",
+          "size_bytes": 3436
         }
       ],
       "id": "fixture-documentation",

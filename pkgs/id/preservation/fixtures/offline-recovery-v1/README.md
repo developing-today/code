@@ -1,6 +1,6 @@
 # calc-basic offline recovery fixture v1
 
-This is a small, synthetic recovery fixture for the shipped `calc-basic` Roc app. The app source and Roc-world platform/host source are copied under `source/`; `save/calc-basic.snapshot.json` is an authored synthetic snapshot with no user data. The manifest separates checked-in byte artifacts from tool/runtime identifiers that are not packaged. One copied Zig source file omits a single trailing blank line to keep the fixture diff clean; its original Git blob ID and SHA-256 are recorded so exact source bytes remain identifiable. The verifier performs no network access and does not treat a content ID as file bytes.
+This is a small, synthetic recovery fixture for the shipped `calc-basic` Roc app. The app source and Roc-world platform/host source are copied under `source/`; `save/calc-basic.snapshot.json` is an authored synthetic snapshot with no user data. The manifest separates checked-in byte artifacts from tool/runtime identifiers that are not packaged. One copied Zig file omits a trailing blank line. The copied test-platform-pure.sh uses two-space indentation. The manifest records both original Git blob IDs and SHA-256 digests alongside the packaged file digests. The verifier performs no network access and does not treat a content ID as file bytes.
 
 ## Rights
 

@@ -27,8 +27,8 @@ WASM_TOOLS="${WASM_TOOLS:-wasm-tools}"
 NODE="${NODE:-node}"
 
 if [ ! -f "$SCRIPT_DIR/targets/wasm32/host.wasm" ]; then
-    echo "Building targets/wasm32/host.wasm..."
-    bash "$SCRIPT_DIR/build-host.sh"
+  echo "Building targets/wasm32/host.wasm..."
+  bash "$SCRIPT_DIR/build-host.sh"
 fi
 
 SCRATCH="$(mktemp -d)"
@@ -44,7 +44,7 @@ REL_PDF="$(realpath --relative-to="$SCRATCH/pos" "$PKGS_DIR/id-pdf/package.roc")
 # ---------------------------------------------------------------------------
 # 1. Positive pure app
 # ---------------------------------------------------------------------------
-cat > "$SCRATCH/pos/main.roc" <<ROC
+cat >"$SCRATCH/pos/main.roc" <<ROC
 app [program] {
     pf: platform "$REL_PF_POS",
     layout: "$REL_LAYOUT",
@@ -214,12 +214,12 @@ echo "[2/4] Positive: roc build --target=wasm32 + wasm-opt + wasm-tools strip/va
 
 WAT="$("$WASM_TOOLS" print "$SCRATCH/pos/pure.wasm")"
 if printf '%s\n' "$WAT" | grep -q '(import '; then
-    echo "FAIL: pure wasm module unexpectedly has host imports!" >&2
-    exit 1
+  echo "FAIL: pure wasm module unexpectedly has host imports!" >&2
+  exit 1
 fi
 if printf '%s\n' "$WAT" | grep -q '"plaza_wants"'; then
-    echo "FAIL: pure wasm module unexpectedly exports plaza_wants!" >&2
-    exit 1
+  echo "FAIL: pure wasm module unexpectedly exports plaza_wants!" >&2
+  exit 1
 fi
 echo "  Verified: ZERO imports, NO plaza_wants export, valid wasm32."
 
@@ -399,7 +399,7 @@ JS
 # ---------------------------------------------------------------------------
 echo "[4/4] Negative compile-time tests (pf.RocCap import & wants field)..."
 REL_PF_NEG1="$(realpath --relative-to="$SCRATCH/neg_cap" "$SCRIPT_DIR/platform-pure.roc")"
-cat > "$SCRATCH/neg_cap/main.roc" <<ROC
+cat >"$SCRATCH/neg_cap/main.roc" <<ROC
 app [program] { pf: platform "$REL_PF_NEG1" }
 
 import pf.RocCap
@@ -419,19 +419,19 @@ restore = |_s| { n: 0 }
 ROC
 
 if "$ROC" check "$SCRATCH/neg_cap/main.roc" >"$SCRATCH/neg1.out" 2>"$SCRATCH/neg1.err"; then
-    echo "FAIL: app importing pf.RocCap unexpectedly passed roc check!" >&2
-    exit 1
+  echo "FAIL: app importing pf.RocCap unexpectedly passed roc check!" >&2
+  exit 1
 fi
 NEG1_ALL="$(cat "$SCRATCH/neg1.out" "$SCRATCH/neg1.err")"
 if ! printf '%s\n' "$NEG1_ALL" | grep -q "pf.RocCap"; then
-    echo "FAIL: negative test 1 diagnostic did not mention pf.RocCap:" >&2
-    printf '%s\n' "$NEG1_ALL" >&2
-    exit 1
+  echo "FAIL: negative test 1 diagnostic did not mention pf.RocCap:" >&2
+  printf '%s\n' "$NEG1_ALL" >&2
+  exit 1
 fi
 if ! printf '%s\n' "$NEG1_ALL" | grep -q "does not exist"; then
-    echo "FAIL: negative test 1 diagnostic did not mention 'does not exist':" >&2
-    printf '%s\n' "$NEG1_ALL" >&2
-    exit 1
+  echo "FAIL: negative test 1 diagnostic did not mention 'does not exist':" >&2
+  printf '%s\n' "$NEG1_ALL" >&2
+  exit 1
 fi
 echo "  Verified: importing pf.RocCap fails compile-time with expected diagnostic."
 
@@ -439,7 +439,7 @@ echo "  Verified: importing pf.RocCap fails compile-time with expected diagnosti
 # 3. Negative Test 2: adding `wants` field to `program` must fail compile-time
 # ---------------------------------------------------------------------------
 REL_PF_NEG2="$(realpath --relative-to="$SCRATCH/neg_wants" "$SCRIPT_DIR/platform-pure.roc")"
-cat > "$SCRATCH/neg_wants/main.roc" <<ROC
+cat >"$SCRATCH/neg_wants/main.roc" <<ROC
 app [program] { pf: platform "$REL_PF_NEG2" }
 
 Model := { n : U64 }
@@ -455,14 +455,14 @@ restore = |_s| { n: 0 }
 ROC
 
 if "$ROC" check "$SCRATCH/neg_wants/main.roc" >"$SCRATCH/neg2.out" 2>"$SCRATCH/neg2.err"; then
-    echo "FAIL: app supplying wants field unexpectedly passed roc check!" >&2
-    exit 1
+  echo "FAIL: app supplying wants field unexpectedly passed roc check!" >&2
+  exit 1
 fi
 NEG2_ALL="$(cat "$SCRATCH/neg2.out" "$SCRATCH/neg2.err")"
 if ! printf '%s\n' "$NEG2_ALL" | grep -qi "type mismatch"; then
-    echo "FAIL: negative test 2 diagnostic did not report closed-record type mismatch:" >&2
-    printf '%s\n' "$NEG2_ALL" >&2
-    exit 1
+  echo "FAIL: negative test 2 diagnostic did not report closed-record type mismatch:" >&2
+  printf '%s\n' "$NEG2_ALL" >&2
+  exit 1
 fi
 echo "  Verified: adding wants field to program fails compile-time with closed-record type mismatch."
 

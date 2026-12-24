@@ -166,13 +166,21 @@ check_fail 2500 'symlinked src dir refused' 'symlinked directory src/linked cont
 reset_tree
 write_small src
 if PROD_LINES_ROOT='' bash "$script" >"$out" 2>&1; then
-  echo "unexpected success: empty PROD_LINES_ROOT defaulted" >&2; exit 1
+  echo "unexpected success: empty PROD_LINES_ROOT defaulted" >&2
+  exit 1
 fi
-grep -q 'PROD_LINES_ROOT must not be empty' "$out" || { cat "$out" >&2; exit 1; }
+grep -q 'PROD_LINES_ROOT must not be empty' "$out" || {
+  cat "$out" >&2
+  exit 1
+}
 if PROD_LINES_ROOT="$tmp" PROD_LINES_LIMIT='' bash "$script" >"$out" 2>&1; then
-  echo "unexpected success: empty PROD_LINES_LIMIT defaulted" >&2; exit 1
+  echo "unexpected success: empty PROD_LINES_LIMIT defaulted" >&2
+  exit 1
 fi
-grep -q 'PROD_LINES_LIMIT must not be empty' "$out" || { cat "$out" >&2; exit 1; }
+grep -q 'PROD_LINES_LIMIT must not be empty' "$out" || {
+  cat "$out" >&2
+  exit 1
+}
 echo "pass: explicitly-empty seam env refused"
 
 # Failed find (#23799): a find that errors mid-scan (unreadable subtree)
@@ -192,7 +200,10 @@ if PATH="$tmp/stubbin:$PATH" PROD_LINES_ROOT="$tmp" bash "$script" >"$out" 2>&1;
   echo "unexpected success: failed find passed on a partial scan" >&2
   exit 1
 fi
-grep -q 'refusing to certify a partial scan' "$out" || { cat "$out" >&2; exit 1; }
+grep -q 'refusing to certify a partial scan' "$out" || {
+  cat "$out" >&2
+  exit 1
+}
 echo "pass: failed find refused, not a partial-scan pass"
 
 # Symlink anchor (#23949): invoking a symlinked copy with no seam env
