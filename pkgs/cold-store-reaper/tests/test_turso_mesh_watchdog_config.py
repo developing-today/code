@@ -95,6 +95,10 @@ class MeshWatchdogConfigTests(unittest.TestCase):
         self.assertIn("services.laptop-backups.watchdog.meshClassBEnable = true;", host)
         self.assertIn("if want_job mesh-class-b; then", watchdog)
         self.assertIn("turso-mesh-restic-class-b: run record", watchdog)
+        self.assertIn("meshClassBMaxSnapshotAgeHours", module)
+        self.assertIn("LAPTOP_BACKUPS_MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS", module)
+        self.assertIn("class-b-last-success.json", module)
+        self.assertIn("oldest_snapshot database=", watchdog)
 
     def test_service_forwards_configured_scope_without_enabling_mesh(self):
         module = MODULE.read_text(encoding="utf-8")

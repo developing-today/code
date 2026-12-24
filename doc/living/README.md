@@ -1,7 +1,7 @@
 ---
 created: 2026-11-23
-last-modified: 2026-12-03
-revision: 7
+last-modified: 2026-12-20
+revision: 8
 ---
 
 # Living documents
@@ -39,6 +39,8 @@ Data files that are appended mechanically (e.g. dataset tables) may live beside 
 - [`design-register-intake-and-repair.md`](design-register-intake-and-repair.md) — the design register's new-design intake checklist, repair-item format and invariant keys (#8986 slice 2).
 - [`atlas-v1-design-set-ledger.md`](atlas-v1-design-set-ledger.md) — the Atlas v1 design mill's running checklist: workstreams A to I against their designs on `main` and their implementation issues (#9091).
 - [`atlas-corpus-recount-runbook.md`](atlas-corpus-recount-runbook.md) — how Atlas's corpus and source counts are re-measured, so published numbers never freeze silently (#9097).
+- [`program-status-tracker/`](program-status-tracker/README.md) — living Programme Status & Tracking Hub, live Cloudflare snapshot, recursive exploration queue, and complete census verification ledger (PR #28462 / 66 goals + 88 memory topics).
+- [`research-catalog/`](research-catalog/README.md) — living generic-first Research Catalog covering games (pointer to `doc/roc-arcade-program/games/`), software/tools, protocols/standards, topics/concepts, and crosscutting concerns.
 
 ## Change log
 
@@ -49,3 +51,4 @@ Data files that are appended mechanically (e.g. dataset tables) may live beside 
 - r5 (2026-12-02): Added the design register intake and repair protocol (#8986 slice 2).
 - r6 (2026-12-02): Added the Atlas v1 design-set ledger (#9091).
 - r7 (2026-12-03): Added the Atlas corpus recount runbook (#9097).
+- r8 (2026-12-20): Added `program-status-tracker/` and `research-catalog/` living hubs (Wave 1, PR #28462 census verification).

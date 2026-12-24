@@ -75,6 +75,89 @@ async fn test_a_saved_event_survives_reopen_and_reads_as_saved_locally() {
     assert_eq!(reopened.state(id).await, SyncState::SavedLocally);
 }
 
+#[test]
+fn test_offline_journal_reopens_in_a_new_process_with_same_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("journal");
+    let record = root.path().join("committed-event");
+    std::fs::create_dir(&dir).unwrap();
+    let executable = std::env::current_exe().unwrap();
+    for phase in ["save", "reopen"] {
+        let status = std::process::Command::new(&executable)
+            .args([
+                "--ignored",
+                "--exact",
+                "process_restart_child_helper",
+                "--nocapture",
+            ])
+            .env("ID_CLIENT_PROCESS_RESTART_DIR", &dir)
+            .env("ID_CLIENT_PROCESS_RESTART_RECORD", &record)
+            .env("ID_CLIENT_PROCESS_RESTART_PHASE", phase)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "child process phase {phase} failed: {status}"
+        );
+    }
+    assert!(
+        record.is_file(),
+        "the save phase never recorded the committed event"
+    );
+}
+
+/// Child entry point for the process-restart integration test above.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "spawned by test_offline_journal_reopens_in_a_new_process_with_same_identity"]
+async fn process_restart_child_helper() {
+    let dir = std::env::var("ID_CLIENT_PROCESS_RESTART_DIR")
+        .expect("the parent test must pass the journal directory");
+    let record = std::env::var("ID_CLIENT_PROCESS_RESTART_RECORD")
+        .expect("the parent test must pass the committed-event record path");
+    let phase = std::env::var("ID_CLIENT_PROCESS_RESTART_PHASE")
+        .expect("the parent test must pass the phase");
+    // Both child processes use the same fixture signing key; this test
+    // does not claim to implement a platform key store.
+    let journal = ClientJournal::open(
+        std::path::Path::new(&dir),
+        SigningKey::from_bytes(&[14; 32]),
+    )
+    .unwrap();
+    match phase.as_str() {
+        "save" => {
+            let saved = journal
+                .save("text/plain", b"committed before process exit")
+                .await
+                .unwrap();
+            assert!(journal.holds(saved).await);
+            assert_eq!(journal.unsynchronized().await.unwrap(), [saved]);
+            // Hand the exact committed event to the next process; the
+            // reopen phase compares against it instead of trusting the
+            // store's sole entry to be the same event.
+            std::fs::write(&record, saved.to_string()).unwrap();
+        }
+        "reopen" => {
+            let committed: Hash = std::fs::read_to_string(&record).unwrap().parse().unwrap();
+            let before = journal.unsynchronized().await.unwrap();
+            assert_eq!(
+                before,
+                [committed],
+                "the reopened process lost or replaced the committed event"
+            );
+            assert!(journal.holds(committed).await);
+            assert_eq!(journal.state(committed).await, SyncState::SavedLocally);
+
+            let after = journal
+                .save("text/plain", b"offline edit after restart")
+                .await
+                .unwrap();
+            assert_eq!(journal.unsynchronized().await.unwrap(), [committed, after]);
+            assert!(journal.holds(after).await);
+        }
+        other => panic!("unknown process-restart test phase: {other}"),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_a_save_is_synchronized_only_after_a_clean_session() {
     let client_dir = tempfile::tempdir().unwrap();

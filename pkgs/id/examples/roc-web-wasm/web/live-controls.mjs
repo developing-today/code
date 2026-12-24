@@ -1,6 +1,8 @@
-// One held mask for keyboard, controller, pointer capture and the touch pad.
-// Game-specific meaning lives in the guest. Sample at the input cadence,
-// independently of how often the browser fires repeat events or draws.
+// One held 5-bit input mask (bits 1/2/4/8/16) for keyboard, controller,
+// pointer capture, and the touch pad, feeding Plaza ABI v1 `plaza_update`
+// participant events (`../../roc-world/ABI.md`). Game-specific meaning
+// lives in the guest. Sample at the input cadence, independently of how
+// often the browser fires repeat events or draws.
 const bindings = new Map([["ArrowLeft",1],["KeyA",1],["ArrowRight",2],["KeyD",2],
   ["ArrowUp",4],["KeyW",4],["ArrowDown",8],["KeyS",8],["Space",16]]);
 export function liveControls(target, action, {enabled, blur, togglePause, width=640, height=800}) {
@@ -20,7 +22,8 @@ export function liveControls(target, action, {enabled, blur, togglePause, width=
   });
   listen(window,"keydown",event=>{
     if (event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
-        event.target?.matches("input, textarea, select, [contenteditable=true]")) return;
+        (typeof event.target?.matches === "function" &&
+          event.target.matches("input, textarea, select, [contenteditable=true]"))) return;
     if ((event.code === "KeyP" || event.code === "Escape") && !event.repeat) {
       togglePause();
       return;
@@ -32,20 +35,30 @@ export function liveControls(target, action, {enabled, blur, togglePause, width=
     keys.add(event.code);
   });
   listen(window,"keyup",event=>keys.delete(event.code));
+  function capturePointer(node, pointerId) {
+    try {
+      node.setPointerCapture?.(pointerId);
+    } catch {
+      /* Synthetic or WebView pointer events may not support capture. */
+    }
+  }
   function drag(event) {
     const r = target.getBoundingClientRect();
+    if (!r || !Number.isFinite(r.width) || !Number.isFinite(r.height) || r.width <= 0 || r.height <= 0) {
+      return;
+    }
     aim = {id:event.pointerId,x:width*(event.clientX-r.left)/r.width,y:height*(event.clientY-r.top)/r.height};
   }
   for (const control of [target,action]) listen(control,"contextmenu",event=>event.preventDefault());
   listen(target,"pointerdown",event=>{
     if (!enabled() || aim || event.button !== 0) return;
-    target.setPointerCapture(event.pointerId);
+    capturePointer(target, event.pointerId);
     drag(event);
   });
   listen(target,"pointermove",event=>{ if (aim?.id===event.pointerId) drag(event); });
   listen(action,"pointerdown",event=>{
     if (!enabled() || event.button !== 0) return;
-    action.setPointerCapture(event.pointerId);
+    capturePointer(action, event.pointerId);
     pointers.add(event.pointerId);
     latch |= 16;
   });
@@ -61,12 +74,15 @@ export function liveControls(target, action, {enabled, blur, togglePause, width=
     latch=0;
     for (const code of keys) mask |= bindings.get(code);
     if (pointers.size) mask |= 16;
-    if (aim) mask |= axis(aim.x-pilot.x,aim.y-pilot.y,18);
+    if (aim && pilot && Number.isFinite(pilot.x) && Number.isFinite(pilot.y)) {
+      mask |= axis(aim.x-pilot.x,aim.y-pilot.y,18);
+    }
     if (!blocked && !document.hidden) {
       try {
         const pad = Array.from(navigator.getGamepads?.() || []).find(p=>p?.connected && p.mapping==="standard");
         if (pad) {
-          mask |= axis(pad.axes[0],pad.axes[1],.28);
+          const ax = pad.axes?.[0], ay = pad.axes?.[1];
+          if (Number.isFinite(ax) && Number.isFinite(ay)) mask |= axis(ax,ay,.28);
           for (const [i,bit] of [[14,1],[15,2],[12,4],[13,8],[0,16]]) if (pad.buttons[i]?.pressed) mask |= bit;
         }
       } catch { /* A restricted iframe can still use keys and touch. */ }

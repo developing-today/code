@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { add, remove, runId, parseArgs, validatePrefix, blockingChanges, fetchRefspec, ScratchError } from './scratch-worktree.mjs';
+import { add, remove, runId, parseArgs, validatePrefix, blockingChanges, fetchRefspec, addLockPath, withAddLock, ScratchError } from './scratch-worktree.mjs';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'scratch-worktree.mjs');
 
@@ -208,7 +208,20 @@ test('fetch refspecs target a per-run private ref, never origin/main (#23373)', 
   assert.equal(fetchRefspec('HEAD', 'id1'), '+HEAD:refs/scratch-worktree/id1');
 });
 
-test('concurrent adds against one checkout all succeed on the fetched base (#23373)', async () => {
+test('the add lock lives in the common git dir and a stale lock is broken (#25850)', () => {
+  const { repo } = fixture();
+  const lockPath = addLockPath(repo);
+  assert.equal(lockPath, path.join(sh(['rev-parse', '--path-format=absolute', '--git-common-dir'], repo), 'scratch-worktree-add.lock'));
+  // A lock left by a crashed holder (mtime far past the stale bound) must
+  // not wedge every later add: withAddLock breaks it and proceeds.
+  fs.writeFileSync(lockPath, 'crashed\n');
+  const longAgo = new Date(Date.now() - 11 * 60 * 1000);
+  fs.utimesSync(lockPath, longAgo, longAgo);
+  assert.equal(withAddLock(repo, () => 'ran'), 'ran');
+  assert.ok(!fs.existsSync(lockPath), 'the lock is released afterwards');
+});
+
+test('concurrent adds against one checkout all succeed on the fetched base (#23373, #25850)', async () => {
   const { dir, seed, repo, root } = fixture();
   // Advance origin so every add must fetch a new value — the exact shape
   // that raced on refs/remotes/origin/main before the private-ref fetch.
@@ -229,7 +242,7 @@ test('concurrent adds against one checkout all succeed on the fetched base (#233
       child.stderr.on('data', (chunk) => { stderr += chunk; });
       child.on('close', (status) => resolve({ status, stdout, stderr }));
     });
-  const results = await Promise.all([run(), run(), run(), run()]);
+  const results = await Promise.all([run(), run(), run(), run(), run(), run(), run(), run()]);
   const heads = new Set();
   for (const result of results) {
     assert.equal(result.status, 0, result.stderr);

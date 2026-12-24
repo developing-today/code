@@ -11,7 +11,7 @@ import { exactWorkerId, parseCfJson, parseVersionItems, releaseRepository, relea
 const here = dirname(fileURLToPath(import.meta.url));
 const workerDir = resolve(here, "..");
 if (process.env.GITHUB_REPOSITORY !== releaseRepository || process.env.GITHUB_REF !== "refs/heads/main"
-  || process.env.GITHUB_EVENT_NAME !== "workflow_dispatch") throw new Error("the upload requires the exact manual main workflow");
+  || !["push", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME)) throw new Error("the upload requires the exact main-branch release workflow");
 const sha = requiredEnv("GITHUB_SHA");
 if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("GITHUB_SHA must be a full commit SHA");
 const runId = requiredEnv("GITHUB_RUN_ID");

@@ -226,15 +226,20 @@ const serializeEntry = (raw, entry, stamps) => {
   return `{${note}${stampFields.length > 0 ? `,${stampFields.join(',')}` : ''}}`;
 };
 
-// One O_APPEND write of the whole line: concurrent appenders cannot
-// interleave partial lines. Creates the parent directory and the file
-// on first append. Throws on failure; callers decide what that means
-// (record() treats it as a no-op).
+// O_APPEND writes are retried until the whole line is present. Creates the
+// parent directory and the file on first append. Throws on failure; callers
+// decide what that means (record() treats it as a no-op).
 export const appendLine = (file, line) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const fd = fs.openSync(file, 'a');
   try {
-    fs.writeSync(fd, line.endsWith('\n') ? line : `${line}\n`);
+    const data = Buffer.from(line.endsWith('\n') ? line : `${line}\n`);
+    let offset = 0;
+    while (offset < data.length) {
+      const written = fs.writeSync(fd, data, offset, data.length - offset);
+      if (written <= 0) throw new Error('writeSync made no progress');
+      offset += written;
+    }
   } finally {
     fs.closeSync(fd);
   }

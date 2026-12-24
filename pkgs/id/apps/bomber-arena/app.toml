@@ -1,0 +1,23 @@
+[app]
+id = "bomber-arena"
+name = "Bomber Arena"
+version = "0.1.0"
+description = "Duel a computer rival in a seeded bomb maze. Drop bombs that burst in a cross three beats later, break soft blocks for extra bombs and reach, and catch the rival in a blast without standing in one yourself."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/bomber-arena"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/bomber-arena-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

@@ -17,6 +17,12 @@ main {
   margin: clamp(16px, 4vw, 42px) auto;
   overflow-wrap: anywhere;
 }
+nav {
+  margin-bottom: 0.5rem;
+}
+nav a {
+  color: #7ee5bf;
+}
 small {
   color: #7ee5bf;
   text-transform: uppercase;

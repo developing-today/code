@@ -216,7 +216,7 @@ export function wardrobe(v) {
   const saved=validLook(v.player.look)?v.player.look:0;
   return '<section class="v-style" aria-label="Customize your explorer"><h3>Trail wardrobe</h3>'+
     '<div class="v-mirror"><canvas id="vPortrait" width="56" height="44" aria-label="Outfit preview"></canvas>'+
-    '<div><button type="button" id="vSpinLook">Turn ↻</button><button type="button" id="vShuffleLook">Surprise me</button></div></div>'+
+    '<div><button type="button" id="vSpinLook">Turn</button><button type="button" id="vShuffleLook">Surprise me</button></div></div>'+
     fields.map((key,i)=>'<div class="v-fabric" role="group" aria-label="'+labels[i]+'"><div><b>'+labels[i]+
       '</b><span data-picked="'+key+'"></span></div>'+options[i].map((name,d)=>
       '<button type="button" data-look="'+key+'" data-pick="'+d+'" aria-label="'+name+'" title="'+name+

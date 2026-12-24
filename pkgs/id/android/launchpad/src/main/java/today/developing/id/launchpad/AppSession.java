@@ -5,6 +5,8 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.Objects;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -13,6 +15,14 @@ final class AppSession {
     static final AppSession GUEST = new AppSession("Sign in", "This app is signed out.", false);
     static final AppSession CHECKING = new AppSession("Checking…", "Checking your app sign-in.", false);
     static final AppSession UNVERIFIED = new AppSession("Check ID", "App sign-in could not be verified.", false);
+    static final int MAX_RESPONSE_BYTES = 4096;
+    static final int CONNECT_TIMEOUT_MS = 4500;
+    static final int READ_TIMEOUT_MS = 4500;
+    static final int ACCOUNT_TAIL_LENGTH = 8;
+    static final String PROFILE_PATH = "/try/player/profile";
+    static final String SESSION_COOKIE_NAME = "__Host-launchpad";
+    private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
+    private static final Pattern SESSION_TOKEN = Pattern.compile("[0-9a-f]{64}");
     final String label, description;
     final boolean signedIn;
 
@@ -22,37 +32,80 @@ final class AppSession {
         this.signedIn = signedIn;
     }
 
+    boolean isSettled() {
+        return this != CHECKING;
+    }
+
+    boolean isGuest() {
+        return !signedIn && equals(GUEST);
+    }
+
+    boolean isChecking() {
+        return this == CHECKING;
+    }
+
+    boolean isUnverified() {
+        return !signedIn && equals(UNVERIFIED);
+    }
+
+    static boolean isValidUserId(String id) {
+        return id != null && USER_ID.matcher(id).matches();
+    }
+
+    static boolean isValidSessionToken(String session) {
+        return session != null && SESSION_TOKEN.matcher(session).matches();
+    }
+
+    static String accountTail(String userId) {
+        return isValidUserId(userId) ? userId.substring(userId.length() - ACCOUNT_TAIL_LENGTH) : null;
+    }
+
+    static String cookieHeader(String session) {
+        return isValidSessionToken(session) ? SESSION_COOKIE_NAME + "=" + session : null;
+    }
+
+    static AppSession fromJson(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > MAX_RESPONSE_BYTES) return UNVERIFIED;
+        try {
+            return from(new JSONObject(raw));
+        } catch (Exception invalid) {
+            return UNVERIFIED;
+        }
+    }
+
     static AppSession from(JSONObject profile) {
+        if (profile == null) return UNVERIFIED;
         Object id = profile.opt("id");
         if (id == JSONObject.NULL) return GUEST;
-        if (!(id instanceof String) || !((String) id).matches("u-[0-9a-f]{64}")) return UNVERIFIED;
-        String account = (String) id;
-        String tail = account.substring(account.length() - 8);
+        if (!(id instanceof String)) return UNVERIFIED;
+        String tail = accountTail((String) id);
+        if (tail == null) return UNVERIFIED;
         return new AppSession("Account\n#" + tail, "Signed in to this app as #" + tail + ".", true);
     }
 
     static AppSession check(String session) {
-        if (!session.matches("[0-9a-f]{64}")) return UNVERIFIED;
+        String cookie = cookieHeader(session);
+        if (cookie == null) return UNVERIFIED;
         // Fixed first-party URL only. No redirects, browser cookies, disk cache or WebView bridge.
         try {
             HttpsURLConnection connection = (HttpsURLConnection)
-                    new URL(Catalog.ORIGIN + "/try/player/profile").openConnection();
+                    new URL(Catalog.ORIGIN + PROFILE_PATH).openConnection();
             try {
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false);
-                connection.setConnectTimeout(4500);
-                connection.setReadTimeout(4500);
-                connection.setRequestProperty("Cookie", "__Host-launchpad=" + session);
+                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(READ_TIMEOUT_MS);
+                connection.setRequestProperty("Cookie", cookie);
                 connection.setRequestProperty("Accept", "application/json");
                 if (connection.getResponseCode() != 200) return UNVERIFIED;
                 try (InputStream input = connection.getInputStream()) {
                     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                     byte[] buffer = new byte[512];
                     for (int n; (n = input.read(buffer)) != -1;) {
-                        if (bytes.size() + n > 4096) return UNVERIFIED;
+                        if (bytes.size() + n > MAX_RESPONSE_BYTES) return UNVERIFIED;
                         bytes.write(buffer, 0, n);
                     }
-                    return from(new JSONObject(bytes.toString("UTF-8")));
+                    return fromJson(bytes.toString("UTF-8"));
                 }
             } finally {
                 connection.disconnect();
@@ -60,5 +113,20 @@ final class AppSession {
         } catch (Exception unavailable) {
             return UNVERIFIED;
         }
+    }
+
+    @Override public boolean equals(Object other) {
+        if (this == other) return true;
+        if (!(other instanceof AppSession)) return false;
+        AppSession that = (AppSession) other;
+        return signedIn == that.signedIn && label.equals(that.label) && description.equals(that.description);
+    }
+
+    @Override public int hashCode() {
+        return Objects.hash(label, description, signedIn);
+    }
+
+    @Override public String toString() {
+        return "AppSession{signedIn=" + signedIn + ", label=" + label.replace('\n', ' ') + "}";
     }
 }

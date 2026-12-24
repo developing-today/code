@@ -1,1 +1,1 @@
-package [Consumer] { odds: "../package.roc" }
+package [Consumer, WeightedConsumer] { odds: "../package.roc" }

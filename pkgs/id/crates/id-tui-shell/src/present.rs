@@ -53,6 +53,8 @@ pub struct Panels {
     pub document: Vec<String>,
     /// Chatroom: the folded events.
     pub chat: Vec<String>,
+    /// Number of interactive fields in the document's active form.
+    pub form_field_count: usize,
 }
 
 /// Project a folded session onto the three panels.
@@ -62,6 +64,7 @@ pub fn project(session: &Session) -> Panels {
         selector: selector_lines(session),
         document: document_lines(session),
         chat: chat_lines(session),
+        form_field_count: form::active(session).map_or(0, |form| form.fields.len()),
     }
 }
 

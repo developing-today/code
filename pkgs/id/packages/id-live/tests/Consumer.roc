@@ -405,3 +405,23 @@ expect {
     }
     tickloop_mbt_loop(init_state, init_model, Seed.from_u64(9001), 120)
 }
+
+# Oracle: circular shortest distance, overflow-safe step_toward, and smoothstep easing.
+expect Interpolate.wrapped_distance(100, 98, 2) == Ok(4) and
+    Interpolate.wrapped_distance(100, 2, 98) == Ok(4) and
+    Interpolate.wrapped_distance(100, 10, 60) == Ok(50) and
+    Interpolate.wrapped_distance(100, 100, 0) == Err(Outside) and
+    Interpolate.wrapped_distance(0, 0, 0) == Err(Outside)
+
+expect Interpolate.step_toward(10, 25, 6) == 16 and
+    Interpolate.step_toward(10, 25, 20) == 25 and
+    Interpolate.step_toward(25, 10, 6) == 19 and
+    Interpolate.step_toward(25, 10, 50) == 10 and
+    Interpolate.step_toward(0, 18446744073709551615, 18446744073709551615) == 18446744073709551615
+
+expect Interpolate.smoothstep(0) == 0 and
+    Interpolate.smoothstep(500) == 500 and
+    Interpolate.smoothstep(1000) == 1000 and
+    Interpolate.smoothstep(1500) == 1000 and
+    Interpolate.smoothstep(250) == 156 and
+    Interpolate.smoothstep(750) == 843

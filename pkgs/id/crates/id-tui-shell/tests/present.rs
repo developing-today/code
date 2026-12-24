@@ -50,6 +50,7 @@ fn a_fresh_session_shows_placeholders_in_every_panel() {
             selector: lines(&[NO_RECORDS]),
             document: lines(&[NO_VIEW]),
             chat: lines(&[NO_MESSAGES]),
+            form_field_count: 0,
         }
     );
 }

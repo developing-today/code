@@ -86,6 +86,26 @@ test("oracle: a max-width 600px guarantee keeps every interactive control at 44p
   assert.deepEqual(minHeights(rule.body), [44]);
 });
 
+test("oracle: narrow max-width 600px overrides keep #hold-mode-toggle, .vault-ac button, and #midway a at 44px", () => {
+  const narrow600 = blocks(css).filter(
+    (b) => b.prelude.startsWith("@media") && /max-width:\s*600px/.test(b.prelude),
+  );
+  const rules = narrow600.flatMap((b) => blocks(b.body));
+  const holdRule = findRule(rules, "#hold-mode-toggle");
+  assert.ok(holdRule, "narrow override must target #hold-mode-toggle");
+  assert.deepEqual(minHeights(holdRule.body), [44]);
+  assert.ok(hasDeclaration(holdRule.body, "min-inline-size", "44px"));
+
+  const vaultAcNarrow = findRule(rules, ".vault-ac button, .vault-shell .vault-ac button");
+  assert.ok(vaultAcNarrow, "narrow override must target .vault-ac button, .vault-shell .vault-ac button");
+  assert.deepEqual(minHeights(vaultAcNarrow.body), [44]);
+
+  const midwayLink = findRule(rules, "#midway a");
+  assert.ok(midwayLink, "narrow override must target #midway a");
+  assert.deepEqual(minHeights(midwayLink.body), [44]);
+  assert.ok(hasDeclaration(midwayLink.body, "display", "inline-flex"));
+});
+
 test("oracle: player and vault ship styles in player.css without runtime <style> injection under strict style-src 'self'", () => {
   const playerJs = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
   const vaultJs = readFileSync(new URL("../player/vault.mjs", import.meta.url), "utf8");
@@ -99,13 +119,18 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   }
   assert.doesNotMatch(playerHtml, /<style\b/i);
   assert.match(playerHtml, /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/)?player\.css["']/);
-  assert.match(starterTs, /superPage \? "style-src 'self' 'unsafe-inline'" : "style-src 'self'"/);
+  assert.doesNotMatch(starterTs, /style-src 'self' 'unsafe-inline'/);
+  assert.match(starterTs, /"style-src 'self'"/);
 
   const playerCssIdx = playerHtml.indexOf("player.css");
   const vaultCssIdx = playerHtml.indexOf("vault.css");
   assert.ok(playerCssIdx !== -1 && vaultCssIdx !== -1 && playerCssIdx < vaultCssIdx, "vault.css loads after player.css");
 
   const playerBlocks = blocks(css);
+  const gridText = findRule(playerBlocks, "#surface .grid-footer, #surface .grid-heading");
+  assert.ok(gridText, "player.css must keep both grid text selectors in one wrapping rule");
+  assert.ok(hasDeclaration(gridText.body, "white-space", "pre-wrap"));
+  assert.ok(hasDeclaration(gridText.body, "overflow-wrap", "anywhere"));
   const vaultAcBaseIdx = playerBlocks.findIndex(
     (b) => normalizePrelude(b.prelude) === ".vault-ac button, .vault-shell .vault-ac button",
   );
@@ -127,7 +152,6 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   for (const selector of [
     "#surface .plain-pre.illustrated",
     "#surface .plain-pre.illustrated .midway-scene",
-    "#surface .grid-footer, #surface .grid-heading",
     'body[data-utility="1"]',
     'body[data-non-game-utility="1"]',
     'body[data-own-header="1"][data-cabinet="play"] header #title',

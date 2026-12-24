@@ -13,3 +13,5 @@ wasm-tools strip irc-web.wasm -o irc-web.wasm.s
 mv irc-web.wasm.s irc-web.wasm
 wasm-tools validate irc-web.wasm
 echo "Built irc-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget irc irc-web.wasm

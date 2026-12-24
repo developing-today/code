@@ -84,3 +84,49 @@ expect match (
     (Err(InvalidBounds), Err(InvalidBounds)) => Bool.True
     _ => Bool.False
 }
+
+LatticeBox : { lx : I32, ly : I32, hx : I32, hy : I32 }
+
+inside_model : LatticeBox, I32, I32 -> Bool
+inside_model = |box, x, y| x >= box.lx and x <= box.hx and y >= box.ly and y <= box.hy
+
+intersection_matches_cells : LatticeBox, LatticeBox, List((I32, I32)) -> Bool
+intersection_matches_cells = |a, b, cells| {
+    common = |coord| {
+        (x, y) = coord
+        inside_model(a, x, y) and inside_model(b, x, y)
+    }
+    actual = Kinematics.box_intersection(point(a.lx, a.ly), point(a.hx, a.hy), point(b.lx, b.ly), point(b.hx, b.hy))
+    match actual {
+        Err(_) => Bool.False
+        Ok(Disjoint) => !List.any(cells, common)
+        Ok(Intersection(hit)) => {
+            observed : LatticeBox
+            observed = {
+                lx: Fixed.to_raw(hit.lower.x), ly: Fixed.to_raw(hit.lower.y),
+                hx: Fixed.to_raw(hit.upper.x), hy: Fixed.to_raw(hit.upper.y),
+            }
+            List.any(cells, common) and List.all(cells, |coord| {
+                (x, y) = coord
+                inside_model(observed, x, y) == common(coord)
+            })
+        }
+    }
+}
+
+expect {
+    axis : List(I32)
+    axis = [-2, -1, 0, 1, 2]
+    cells = List.fold(axis, [], |acc, x| List.concat(acc, List.map(axis, |y| (x, y))))
+    boxes : List(LatticeBox)
+    boxes = [
+        { lx: -2, ly: -2, hx: 2, hy: 2 },
+        { lx: -2, ly: -1, hx: 0, hy: 1 },
+        { lx: 0, ly: 0, hx: 2, hy: 2 },
+        { lx: 0, ly: -2, hx: 0, hy: 2 },
+        { lx: -2, ly: 2, hx: 2, hy: 2 },
+        { lx: -2, ly: -2, hx: -2, hy: -2 },
+        { lx: 1, ly: 1, hx: 1, hy: 1 },
+    ]
+    List.all(boxes, |a| List.all(boxes, |b| intersection_matches_cells(a, b, cells)))
+}

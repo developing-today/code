@@ -1,3 +1,3 @@
 # Zero-dependency monophonic event arithmetic.
-package [Track]
+package [Track, Tempo, Source, Midi, TempoMap, Arrangement]
     {}

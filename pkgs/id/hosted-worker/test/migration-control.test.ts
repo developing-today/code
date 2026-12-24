@@ -163,3 +163,43 @@ test("seeded event sequences preserve migration invariants across generated hist
     }
   }
 });
+
+test("beginMigration rejects blank migration IDs and unsupported runtime jurisdictions", () => {
+  assert.throws(
+    () =>
+      beginMigration({ activeJurisdiction: "us", routingEpoch: 0 }, { migrationId: "   ", targetJurisdiction: "eu" }),
+    MigrationTransitionError,
+  );
+  assert.throws(
+    () =>
+      beginMigration(
+        { activeJurisdiction: "apac" as never, routingEpoch: 0 },
+        { migrationId: "m-bad-src", targetJurisdiction: "eu" },
+      ),
+    MigrationTransitionError,
+  );
+  assert.throws(
+    () =>
+      beginMigration(
+        { activeJurisdiction: "us", routingEpoch: 0 },
+        { migrationId: "m-bad-dst", targetJurisdiction: "apac" as never },
+      ),
+    MigrationTransitionError,
+  );
+});
+
+test("transitionMigration fails closed with MigrationTransitionError on corrupted phase, jurisdiction, or event", () => {
+  const valid = beginMigration(
+    { activeJurisdiction: "us", routingEpoch: 1 },
+    { migrationId: "m-corrupt", targetJurisdiction: "eu" },
+  );
+  assert.throws(
+    () => transitionMigration({ ...valid, phase: "unknown-phase" as never }, { type: "abort" }),
+    MigrationTransitionError,
+  );
+  assert.throws(
+    () => transitionMigration({ ...valid, sourceJurisdiction: "apac" as never }, { type: "abort" }),
+    MigrationTransitionError,
+  );
+  assert.throws(() => transitionMigration(valid, { type: "bogus-event" as never }), MigrationTransitionError);
+});

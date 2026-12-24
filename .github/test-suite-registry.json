@@ -75,7 +75,7 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 17,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -103,6 +103,14 @@
       },
       "status": "mapped",
       "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
+    },
+    {
+      "id": "id.gui.study-slint-parity",
+      "paths": ["pkgs/id/examples/roc-slint/tests/study_parity.rs"],
+      "invocation": "nix develop --impure --expr 'import ./pkgs/id/examples/roc-slint/shell.nix' --command bash -c 'bash pkgs/id/apps/study/verify.sh && cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml && cargo test --locked --manifest-path pkgs/id/examples/roc-slint/Cargo.toml --test study_parity -- --ignored --nocapture'",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "The optional Slint presenter is verified by a Fleet dispatch on the task branch; no existing workflow builds this standalone GUI package. Continuous CI qualification is a later decision on #22770, outside this software-renderer slice."
     },
     {
       "id": "id.meeting-planner.python",
@@ -365,6 +373,24 @@
       "notes": "Inline Roc oracles cover one-bake oven contention, same-seed replay, versioned bounded saves and touch release; the workflow builds the shared ID world, browser WASM and stdio hosts."
     },
     {
+      "id": "id.roc.hnefatafl",
+      "paths": [
+        "pkgs/id/apps/hnefatafl/app.toml",
+        "pkgs/id/apps/hnefatafl/game/Game.roc",
+        "pkgs/id/apps/hnefatafl/program/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Hnefatafl rules-core oracles",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26285],
+      "notes": "Roc expect oracles pin the 11x11 opening, piece counts, legal rook movement, blocked and diagonal rejection, turn alternation, king corner escape, and snapshot/restore equality."
+    },
+    {
       "id": "id.roc.flock.host-parity",
       "paths": [
         "pkgs/id/examples/flock-roc/core/Flight.roc",
@@ -393,6 +419,25 @@
       },
       "status": "mapped",
       "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
+    },
+    {
+      "id": "id.roc.stitch-row-counter.host-parity",
+      "paths": [
+        "pkgs/id/apps/stitch-row-counter/**",
+        "pkgs/id/scripts/test_roc_kit_web.mjs",
+        "pkgs/id/packages/README.md",
+        ".github/workflows/id-roc-game.yml"
+      ],
+      "invocation": "nix develop ./pkgs/id --command bash -c 'bash pkgs/id/apps/stitch-row-counter/verify.sh && bash pkgs/id/apps/stitch-row-counter/verify-browser.sh'",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify Stitch & Row Counter adapters and browser acceptance",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26131],
+      "notes": "Builds program, browser and stdio adapters from the same Roc core, compares their fixture records and snapshots, then runs the named Playwright browser fixture across desktop, phone and narrow-dark viewports."
     },
     {
       "id": "id.rust.id-import-atproto.integration",
@@ -617,9 +662,11 @@
         "pkgs/id/packages/id-journal/**",
         "pkgs/id/packages/id-foundation/**",
         "pkgs/id/packages/id-interaction/**",
+        "pkgs/id/packages/id-ui/**",
         "pkgs/id/packages/id-runtime/**",
         "pkgs/id/packages/id-scene/**",
         "pkgs/id/packages/id-sync/**",
+        "pkgs/id/apps/yarn-yardage-scaler/**",
         "pkgs/id/packages/id-app-kit/**",
         "pkgs/id/packages/id-live/**",
         "pkgs/id/examples/roc-kit-live/**",
@@ -641,11 +688,19 @@
         "pkgs/id/examples/roc-stdio/host/src/roc_platform_abi.zig",
         "pkgs/id/scripts/roc_package_import_policy.py",
         "pkgs/id/scripts/test_roc_package_import_policy.py",
+        "pkgs/id/scripts/roc_app_host_shape.py",
+        "pkgs/id/scripts/test_roc_app_host_shape.py",
+        "pkgs/id/scripts/roc_changed_scope.py",
+        "pkgs/id/scripts/test_roc_changed_scope.py",
+        "pkgs/id/scripts/roc_shared_helper_guard.py",
+        "pkgs/id/scripts/test_roc_shared_helper_guard.py",
         "pkgs/id/apps/seed-germination-planner/**",
         "pkgs/id/packages/**",
-        "pkgs/id/examples/roc-kit-starter/**"
+        "pkgs/id/examples/roc-kit-starter/**",
+        "pkgs/id/examples/roc-kit-game/**",
+        "pkgs/id/apps/stitch-row-counter/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc, portable kit consumers, generated app and utility cores, and the documented zero-dependency package import guard and generated host ABI drift gate",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, Stitch & Row Counter and other generated app and utility cores, the documented zero-dependency package import guard, the shared-helper copy guard, the app host shape check and generated host ABI drift gate",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -653,8 +708,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957, 19948, 21986, 26112, 26088],
-      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
+      "related_issues": [5957, 19948, 21986, 21988, 26112, 26088],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986). The id-ui consumer checks typed App/Wasm embed kinds, reuses id-layout's EmbedMode, and pins the existing semantic wire projection (#21988)."
     },
     {
       "id": "id.roc.slipstream-sleds",
@@ -1414,6 +1469,7 @@
       "id": "mcpx.realsoftware.playwright-isolation",
       "paths": [
         "pkgs/mcpx/internal/e2e/real_playwright_test.go",
+        "pkgs/mcpx/internal/e2e/real_playwright_hover_test.go",
         "pkgs/mcpx/real-browser-servers.nix",
         "lib/default.nix",
         ".github/workflows/mcpx-realsoftware-nightly.yml"
@@ -1428,6 +1484,62 @@
       "status": "mapped",
       "related_issues": [1990],
       "notes": "Separate browser-only closure: nixpkgs playwright-mcp pins its Playwright runtime and matching Chromium; does not expand the ordinary real-server nightly dependency set."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-type",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_type_test.go"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightType$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page greeting visible in a real browser snapshot is the oracle for the browser_type tool leg."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-select-option",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_select_option_test.go"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightSelectOption$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page change-event result visible in a browser snapshot is the oracle for the browser_select_option tool leg."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-press-key",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_press_key_test.go"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightPressKey$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. Form submission state visible in a real browser snapshot is the oracle for the browser_press_key tool leg."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-console",
+      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_console_test.go"],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywrightConsoleMessages$' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Uses the separate flake-pinned Playwright MCP and Chromium closure. The page console marker returned by browser_console_messages is the oracle for the console tool leg."
     },
     {
       "id": "mcpx.container.tier2",
@@ -4077,7 +4189,13 @@
     },
     {
       "id": "deploy.flake-checks",
-      "paths": ["pkgs/deploy/**", "lib/default.nix"],
+      "paths": [
+        "pkgs/deploy/**",
+        "lib/default.nix",
+        "pkgs/pm-aggregator/package.nix",
+        "pkgs/pm-projector/package.nix",
+        ".github/workflows/deploy-flake-checks.yml"
+      ],
       "invocation": "nix build .#checks.x86_64-linux.deploy-list .#checks.x86_64-linux.deploy-list-malformed",
       "venue": {
         "workflow": ".github/workflows/deploy-flake-checks.yml",
@@ -4087,7 +4205,7 @@
       },
       "status": "mapped",
       "related_issues": [7322],
-      "notes": "Basic-tier PR gate for the deploy registry checks (#7322); before this workflow the two checks ran only in the full flake check on main / the nix-ci schedule."
+      "notes": "Narrow basic-tier PR signal for deploy registry checks and the pm-aggregator package hash (#7322, #29500); the workflow runs only for its registered paths and remains optional for merge."
     },
     {
       "id": "pkgs.deploy.drift-census-target",
@@ -4425,6 +4543,7 @@
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
         "pkgs/id/crates/id-store/tests/namespace_binding_resolution.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
+        "pkgs/id/crates/id-store/tests/namespace_registry_lease.rs",
         "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
         "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
         "pkgs/id/crates/id-store/tests/numeric_registry.rs",
@@ -4617,6 +4736,26 @@
       "status": "mapped",
       "related_issues": [10330],
       "reason": "mcpx-test.yml runs this suite (step 'Run-seed wrapper regressions (#1949)'). Row was stale; updated by #10330 triage."
+    },
+    {
+      "id": "mcpx.rust-pilot.contract",
+      "paths": [
+        "pkgs/mcpx/rust-pilot/go-reference/main_test.go",
+        "pkgs/mcpx/rust-pilot/rust/src/main.rs",
+        "pkgs/mcpx/scripts/rust-pilot/replay.py",
+        "pkgs/mcpx/scripts/rust-pilot/workload-v1.json",
+        "pkgs/mcpx/scripts/rust-pilot/tests/test_replay_contract.py"
+      ],
+      "invocation": "From pkgs/mcpx: go test ./rust-pilot/go-reference -count=1; go build -o target/rust-pilot-go-reference ./rust-pilot/go-reference; cargo test --locked --manifest-path rust-pilot/rust/Cargo.toml; cargo build --locked --release --manifest-path rust-pilot/rust/Cargo.toml; python3 -I scripts/rust-pilot/tests/test_replay_contract.py; python3 -I scripts/rust-pilot/replay.py --go-bin target/rust-pilot-go-reference --rust-bin <cargo-target-directory>/release/mcpx-rust-pilot --contract-only",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-rust-pilot.yml",
+        "job_step": "mcpx Rust pilot response-equivalence and replay-contract checks",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [13669],
+      "notes": "Pilot-only remote checks; the workload and pre-registered decision remain scoped to issue #13669, with no production cutover."
     },
     {
       "id": "mcpx.scripts.darwin-compile-check",
@@ -5852,6 +5991,32 @@
       "notes": "Synthetic Checklist browser scenario exercises the normal roc-wasm-app entry point. Its oracle reads the per-window Checklist operation log and selected ID before and after narrow to wide to narrow resize; two page sessions and cancel prove isolation and no duplicate write. Physical posture is outside this browser receipt."
     },
     {
+      "id": "id.checklist.web-locale",
+      "paths": [
+        "pkgs/id/apps/checklist/core/App.roc",
+        "pkgs/id/apps/checklist/README.md",
+        "pkgs/id/apps/checklist/locales/ar.example.ftl",
+        "pkgs/id/apps/checklist/locales/catalogue.json",
+        "pkgs/id/apps/checklist/locales/en-US.ftl",
+        "pkgs/id/apps/checklist/tests/web-locale.html",
+        "pkgs/id/e2e/checklist-locale.config.ts",
+        "pkgs/id/e2e/checklist-locale.spec.ts",
+        "pkgs/id/examples/roc-web-wasm/web/embed.mjs",
+        "pkgs/id/examples/roc-web-wasm/web/renderer.mjs",
+        "pkgs/id/nix-common.nix"
+      ],
+      "invocation": "Build pkgs/id/apps/checklist/web/checklist-web.wasm, then node node_modules/@playwright/test/cli.js test --config=checklist-locale.config.ts --project=chromium checklist-locale.spec.ts (from pkgs/id/e2e)",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Run Checklist locale selection in headless Chromium",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [21857],
+      "notes": "Packaged Checklist browser locale scenario (slice 2 of #21857) exercises the normal roc-wasm-app entry point. Its oracle reads the guest records (app/release, selected locale and source, op log, task identities) before and after switching between the English base catalog and the explicitly selected Arabic overlay; translated title and plural count, visible overlay publisher, English fallback for the omitted empty-state message, unchanged protected command text, and identical item/event identity for a tick and an edit under the translation are all asserted."
+    },
+    {
       "id": "model-deprecation-watch-sweep.contract",
       "paths": ["scripts/model-deprecation-watch-sweep.test.sh", "scripts/model-deprecation-watch-sweep.sh"],
       "invocation": "bash scripts/model-deprecation-watch-sweep.test.sh (hermetic stub curl; no network)",
@@ -5887,6 +6052,24 @@
       "status": "uncovered",
       "related_issues": [23609],
       "reason": "The suite is invoked by pkgs/id/scripts/verify-midway.sh, but no active workflow or flake check references that wrapper or this test file. id-roc-game.yml runs separate roc-web-wasm tests; it does not run midway-controls.test.mjs."
+    },
+    {
+      "id": "id.examples.run-replay",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/run-replay.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/run-replay.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18437],
+      "reason": "Additive id.run/v1 web replay recorder and verifier unit suite run directly via node --test; no active workflow step yet references run-replay.test.mjs."
+    },
+    {
+      "id": "id.examples.hosting-persistence-client",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/hosting-persistence-client.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/hosting-persistence-client.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18437, 20629, 22035, 23029],
+      "reason": "Pure-ESM hosting, pool scaling, autosave, replay BLAKE3, policy, and IDBUNDLE/2 backup client unit suite run directly via node --test; no active workflow step yet references hosting-persistence-client.test.mjs."
     },
     {
       "id": "id.hosted-worker.fork-frozen-equivalence",
@@ -6116,6 +6299,83 @@
       "status": "mapped",
       "related_issues": [25896, 28192],
       "notes": "Binary-only SHA-256 verified release adapter tests (no install, clobber refusal)."
+    },
+    {
+      "id": "fleet-delivery.baseline-seeder",
+      "paths": ["scripts/test_seed_delivery_baselines.py", "scripts/seed_delivery_baselines.py"],
+      "invocation": "python3 -I scripts/test_seed_delivery_baselines.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28197],
+      "notes": "Seeds missing deploy-records/v1 baselines from workers.json and GitHub Releases while preserving existing ledger entries."
+    },
+    {
+      "id": "fleet-delivery.laptop-systemd",
+      "paths": ["infra/fleet-converge/systemd/test-install-units.sh", "infra/fleet-converge/systemd/install-units.sh"],
+      "invocation": "bash infra/fleet-converge/systemd/test-install-units.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28199],
+      "notes": "Offline tests for laptop pull-based fleet-converge systemd unit installer (strict arg contract, dry-run, symlink anchor, mock systemctl)."
+    },
+    {
+      "id": "fleet-delivery.live-workers-drift",
+      "paths": ["scripts/test_check_live_workers_drift.py", "scripts/check_live_workers_drift.py"],
+      "invocation": "python3 -I scripts/test_check_live_workers_drift.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28196],
+      "notes": "Offline contract and PBT suite verifying live Cloudflare Workers drift reconciliation against deploy/units.json."
+    },
+    {
+      "id": "id.roc.cart-runner.core",
+      "paths": ["pkgs/id/apps/cart-runner/game/Game.roc"],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "Cart Runner replay and restore tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26003],
+      "notes": "First core slice: oracles pin seeded obstacle generation, equal-input replay, collision avoidance by jumping, and identical continuation after snapshot restore. App metadata and host adapters remain later slices."
+    },
+    {
+      "id": "id.roc.mirror-lasers",
+      "paths": [
+        "pkgs/id/apps/mirror-lasers/app.toml",
+        "pkgs/id/apps/mirror-lasers/game/Game.roc",
+        "pkgs/id/apps/mirror-lasers/game/main.roc",
+        "pkgs/id/apps/mirror-lasers/program/main.roc",
+        "pkgs/id/apps/mirror-lasers/web/main.roc",
+        "pkgs/id/apps/mirror-lasers/stdio/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Mirror Lasers deterministic model tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [26000],
+      "notes": "Inline Roc oracles check seeded beam traces, mirror rotation, splitter routing, cycle bounds, canonical replay and restore continuation. The named test_roc_kit_web.mjs suite covers static tool HTML rather than a Roc game record; a game-specific browser record check remains a follow-up."
     }
   ],
   "waivers": []

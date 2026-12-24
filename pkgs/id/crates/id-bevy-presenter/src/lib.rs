@@ -14,6 +14,8 @@
 //! - [`app`]: the bridge in a Bevy app, the local avatar's moves with
 //!   predicted presentation that reconciles or snaps back, the 2D sprite
 //!   surface and audio cues.
+//! - [`focus`]: a synthetic, public-only focus tour for the desktop
+//!   presenter simulator.
 //! - [`host`]: the demo arena the binary serves in `host` mode.
 //! - [`world_host`] and [`journal_store`]: the host posture (slice 5,
 //!   #13706), where the Bevy process also runs the world's gate and its
@@ -34,6 +36,7 @@ pub mod world_host;
 
 use std::sync::Arc;
 
+use app::RemoteFeed;
 use bevy::input::ButtonInput;
 use bevy::prelude::{App, Entity, Gamepad, GamepadButton, KeyCode, MinimalPlugins};
 use id_bevy_bridge::{
@@ -51,7 +54,9 @@ pub use focus::{
 };
 pub use journal_store::{JournalStore, StoreError};
 pub use provider::{Surface, SurfaceGrants, device_manifest};
-pub use remote::{HostedWorld, Listener, RemoteError, RemoteWorld, connect_tcp, listen};
+pub use remote::{
+    HostedWorld, Listener, RemoteError, RemoteFeedStatus, RemoteWorld, connect_tcp, listen,
+};
 pub use world_host::{EmbeddedHost, HostSettings, WorldRules};
 
 /// Render surface size the app declares, in pixels.
@@ -94,6 +99,8 @@ pub fn join(app: &mut App, link: &Arc<RemoteWorld>) -> Result<SurfaceGrants, Rem
         grants.clone(),
         LagBudget::new(PRESENTER_LAG_BUDGET),
     );
+    app.world_mut()
+        .insert_resource(RemoteFeed::new(Arc::clone(link)));
     Ok(grants)
 }
 

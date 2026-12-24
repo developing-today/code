@@ -20,12 +20,27 @@ in
   # critical, and only lets a *sustained* critical state (300s, or 60s
   # at a true 2%) put the machine to hybrid-sleep — issuing the sleep
   # itself. On AC it can never fire. UPower's own detection and
-  # thresholds stay untouched.
+  # thresholds stay untouched, but its independent critical action is
+  # disabled while this guard is enabled.
   options.services.power-guard = {
     enable = lib.mkEnableOption "power-guard battery confirmation service";
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion =
+          config.services.upower.criticalPowerAction == "Ignore"
+          && config.services.upower.allowRiskyCriticalPowerAction;
+        message = "services.power-guard requires UPower's independent critical action to be ignored";
+      }
+    ];
+
+    services.upower = {
+      allowRiskyCriticalPowerAction = true;
+      criticalPowerAction = "Ignore";
+    };
+
     systemd.services.power-guard = {
       description = "Confirm critical battery readings before UPower can hybrid-sleep the machine";
       wantedBy = [ "multi-user.target" ];

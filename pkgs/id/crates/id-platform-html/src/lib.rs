@@ -24,6 +24,8 @@ use id_render::lower_semantic::{
 use serde_json::Value;
 use tokio::net::TcpListener;
 
+pub mod site_equivalents;
+
 /// Convert a validated `id-core` [`SemanticSurface`] into `id-render`'s
 /// target-neutral [`SemanticDoc`].
 #[must_use]

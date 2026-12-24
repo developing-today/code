@@ -80,20 +80,27 @@ pub struct Keys {
     /// What the input line shows and where focus is.
     pub prompt: Prompt,
     capability: String,
+    form_field_count: usize,
 }
 
-const fn next(focus: Focus) -> Focus {
+const fn next(focus: Focus, form_field_count: usize) -> Focus {
     match focus {
         Focus::Selector => Focus::Document,
+        Focus::Document if form_field_count > 0 => Focus::FormField(0),
         Focus::Document => Focus::Chat,
+        Focus::FormField(index) if index + 1 < form_field_count => Focus::FormField(index + 1),
+        Focus::FormField(_) => Focus::Chat,
         Focus::Chat => Focus::Selector,
     }
 }
 
-const fn previous(focus: Focus) -> Focus {
+const fn previous(focus: Focus, form_field_count: usize) -> Focus {
     match focus {
         Focus::Selector => Focus::Chat,
         Focus::Document => Focus::Selector,
+        Focus::FormField(0) => Focus::Document,
+        Focus::FormField(index) => Focus::FormField(index - 1),
+        Focus::Chat if form_field_count > 0 => Focus::FormField(form_field_count - 1),
         Focus::Chat => Focus::Document,
     }
 }
@@ -106,6 +113,22 @@ impl Keys {
         Self {
             prompt: Prompt::default(),
             capability: capability.to_owned(),
+            form_field_count: 0,
+        }
+    }
+
+    /// Update the form's navigable field count, clamping stale focus after a
+    /// host replaces or closes the presented form.
+    pub(crate) fn set_form_field_count(&mut self, count: usize) {
+        self.form_field_count = count;
+        if let Focus::FormField(index) = self.prompt.focus {
+            self.prompt.focus = if count == 0 {
+                Focus::Document
+            } else if index >= count {
+                Focus::FormField(count - 1)
+            } else {
+                Focus::FormField(index)
+            };
         }
     }
 
@@ -119,11 +142,11 @@ impl Keys {
         match key {
             Key::Esc | Key::CtrlC => return Ok(Action::Quit),
             Key::Tab => {
-                self.prompt.focus = next(self.prompt.focus);
+                self.prompt.focus = next(self.prompt.focus, self.form_field_count);
                 return Ok(Action::Redraw);
             }
             Key::BackTab => {
-                self.prompt.focus = previous(self.prompt.focus);
+                self.prompt.focus = previous(self.prompt.focus, self.form_field_count);
                 return Ok(Action::Redraw);
             }
             Key::CtrlR => {
@@ -138,7 +161,7 @@ impl Keys {
         match self.prompt.focus {
             Focus::Chat => self.chat_key(key),
             Focus::Document => Self::document_key(&key),
-            Focus::Selector => Ok(Action::Redraw),
+            Focus::Selector | Focus::FormField(_) => Ok(Action::Redraw),
         }
     }
 
@@ -150,9 +173,21 @@ impl Keys {
                     // Explicit line boundaries must become word separators in chat.
                     if matches!(
                         c,
-                        '\r' | '\n' | '\t' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+                        '\r' | '\n'
+                            | '\t'
+                            | '\u{000b}'
+                            | '\u{000c}'
+                            | '\u{0085}'
+                            | '\u{2028}'
+                            | '\u{2029}'
                     ) {
-                        if self.prompt.text.chars().next_back().is_some_and(|last| !last.is_whitespace()) {
+                        if self
+                            .prompt
+                            .text
+                            .chars()
+                            .next_back()
+                            .is_some_and(|last| !last.is_whitespace())
+                        {
                             self.prompt.text.push(' ');
                         }
                     } else if !c.is_control() {

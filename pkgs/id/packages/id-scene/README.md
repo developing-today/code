@@ -26,17 +26,33 @@ pick_tile = |pixel| match Viewport.fit({ width: 8, height: 6 }, { width: 640, he
 }
 ```
 
-| Module | Contract |
-| --- | --- |
-| `Viewport` | Fit a logical canvas into the surface using the largest whole-number scale. Pass the returned fit unchanged to `project` and `pick`. Ignore margin clicks. Downscaling returns `TooSmall`. |
-| `Camera` | Call `follow(extent, window, target)` on each axis. Intervals are half-open. Use `tiles` to bound draw loops and `clip` to intersect dirty regions. |
-| `Grid` | Coordinates start at the top left, increasing right and down. `at` and `index` map row-major offsets. `step` can stop or wrap at an edge. |
-| `StepClock` | Call `advance(period, budget, carry, elapsed)` for stateless steps, or `create(now, period, budget)` + `pause` / `resume` / `step_next_tick` / `advance_play` / `encode_json` / `decode_json` for pause-aware play vs single-step sessions. |
-| `Animation` | `sample(frames, duration, mode, elapsed)` uses total elapsed time from the start of the clip. Frames are zero-based. Ping-pong playback visits each endpoint once per reversal. |
+| Module      | Contract                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Viewport`  | Fit a logical canvas into the surface using the largest whole-number scale (`fit`, `project`, `pick`, `bounds`, `contains_pixel`, `cell_rect`, `has_letterbox`, `clamp_pixel`) or fractional scaling (`contain`, `pick_contained`, `project_contained`, `contain_bounds`, `contains_contained_pixel`, `has_contain_letterbox`). Ignore margin clicks. Downscaling in `fit` returns `TooSmall`; `bounds` / `contain_bounds` return `Overflow` on `U64` overflow; `clamp_pixel` returns `EmptyCanvas` on a zero-sized canvas.            |
+| `Camera`    | Call `follow(extent, window, target)` on each axis. Intervals are half-open. Use `tiles` to bound draw loops, `clip` to intersect dirty regions, `pad` / `shift` / `union` to adjust or combine spans, `width` / `is_empty` / `center` / `contains` / `overlaps` / `clamp_point` (`EmptySpan`) for span checks, and `to_local` / `from_local` (returning `Invisible` outside the span) to rebase coordinates.                                                                                                                          |
+| `Grid`      | Coordinates start at the top left, increasing right and down. `cell_count`, `contains`, `is_on_edge`, `clamp` (`Empty`), `at`, and `index` validate and map row-major offsets; `opposite`, `turn_right`, and `turn_left` rotate cardinal directions. `neighbors`, `step`, `step_by`, `advance_axis`, `cardinal_distance`, `axis_distance`, `step_toward`, `toward_positive`, `obstacle_distance`, `obstacle_route`, and `obstacle_layer` cover movement, distance, and budgeted BFS pathing on `Stop` or `Wrap` edges.                 |
+| `StepClock` | Call `advance(period, budget, carry, elapsed)` or cursor-based `start_at` / `observe` for stateless steps (`has_dropped`, `due_ticks`), or `create(now, period, budget)` + `pause` / `resume` / `step_next_tick` / `advance_play` / `is_paused` / `is_playing` / `next_tick_assisted` / `last_mode_label` / `total_ticks` / `play_ticks` / `time_until_next_tick` / `elapsed_since` (`TimeWentBackwards`) / `with_period` (`ZeroPeriod`) / `with_budget` / `encode_json` / `decode_json` for pause-aware play vs single-step sessions. |
+| `Animation` | `sample(frames, duration, mode, elapsed)` and variable-duration `sample_timed(durations, mode, elapsed)` use total elapsed time from the start of the clip (`total_duration`, `timed_total`, `frame_remaining`, `timed_frame_remaining`, `is_finished`, `cycle_count`, `progress_thousandths`). Frames are zero-based. Ping-pong playback visits each endpoint once per reversal.                                                                                                                                                      |
 
 All quantities use U64. Durations and elapsed values must share a unit.
 For deterministic replay, record the accepted simulation steps or drive playback
 from a shared tick sequence. Rendering frequency remains a host choice.
 
+## Exported Types
+
+- **`Viewport`**: `Size`, `Point`, `Fit`, `Rect`, `Contain`.
+- **`Camera`**: `Span`.
+- **`Grid`**: `Board`, `Cell`, `Direction`, `Edges`, `Route`, `RouteVisit`.
+- **`StepClock`**: `Batch`, `StepMode`, `ClockState`, `Cursor`, `Observation`.
+- **`Animation`**: `Mode`, `Sample`, `TimedMode`.
+
 Run `roc test packages/id-scene/tests/package.roc` from `pkgs/id` with the
 repository compiler on the remote runner.
+
+Viewport.contain fits a logical surface at a fractional scale when integer
+scaling would waste space or refuse a smaller display. The non-limiting
+extent is floored to whole pixels; if an extent would disappear, it returns
+TooSmall instead. Pointer picking excludes letterbox margins and maps to
+the first logical cell covered by each pixel, so some cells are not
+individually selectable when the display is smaller than the canvas.
+Each extent is bounded to U32 (larger values return `ExtentTooLarge`); use `Viewport.pick_contained` to map pixels on a `Contain` result. Existing whole-number scaling is unchanged.

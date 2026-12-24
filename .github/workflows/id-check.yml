@@ -73,11 +73,14 @@ permissions:
 
 # Scheduled runs are keyed by run_id (#12658): the nightly full-tier run
 # is the backstop verdict for main, and a manual dispatch must never
-# cancel it silently. Manual dispatch runs share a per-ref group, so a
-# newer dispatch on that ref supersedes the older one.
+# cancel it silently. Manual dispatch runs share a per-ref group. On a
+# branch, a newer dispatch supersedes the older one. On main it waits: the
+# full check takes hours, so when each dispatch cancelled the one before
+# it, few dispatched runs on main reached a verdict (#21916). GitHub
+# keeps only the newest waiting run, so they do not pile up.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && github.run_id || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # Runs the flake-drift guard on every event and prints the basic check
@@ -300,14 +303,52 @@ jobs:
             exit 2
           fi
           .github/scripts/check-id-source-snapshot.sh verify "$GITHUB_WORKSPACE" "$RUNNER_TEMP/id-source-manifest.txt" "$src"
+      # Fail before the sandbox tries to download missing tarballs in every
+      # web-dependent check. Compare in a temp directory to leave sources intact.
+      - name: Verify offline Bun dependencies against both lockfiles
+        run: |
+          set -euo pipefail
+          generator=$(nix build --no-link --print-out-paths --impure --expr '
+            let id = builtins.getFlake ("git+file://" + toString ./. + "?dir=pkgs/id&shallow=1");
+            in id.inputs.bun2nix.packages.${builtins.currentSystem}.default')
+          output=$(mktemp -d)
+          cd pkgs/id
+          for dir in web e2e; do
+            "$generator/bin/bun2nix" --lock-file "$dir/bun.lock" --output-file "$output/$dir.nix"
+            if ! diff -u "$dir/bun.nix" "$output/$dir.nix"; then
+              echo "::error file=pkgs/id/$dir/bun.nix::Regenerate offline packages from pkgs/id/$dir/bun.lock with the pinned bun2nix."
+              exit 1
+            fi
+          done
+
+      - name: Verify Cargo workspace manifest before full compilation
+        run: |
+          set -euo pipefail
+          cargo_json="$(nix develop ./pkgs/id --command cargo verify-project --frozen --manifest-path pkgs/id/Cargo.toml)"
+          printf '%s\n' "$cargo_json"
+          printf '%s\n' "$cargo_json" | python3 -c '
+          import json
+          import sys
+
+          expected = {"success": "true"}
+          # nix develop runs pkgs/id shellHook before the command, so its
+          # welcome banner precedes cargo verify-project JSON on stdout.
+          lines = [line for line in sys.stdin.read().splitlines() if line.startswith("{")]
+          if not lines:
+              raise SystemExit("cargo verify-project produced no JSON object")
+          actual = json.loads(lines[-1])
+          if actual != expected:
+              raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
+          '
+
       # Watchdog + log capture (#12658, mirroring id-e2e-nightly.yml's
       # #1372 shape): heartbeat every 5 minutes naming the phase,
       # output tee'd to flake-check.log (uploaded below even when the
-      # job is cancelled), step timeout 330 < job timeout 360 so the
-      # always() upload still runs and an overrun concludes as a named
+      # job is cancelled), step timeout 350 < job timeout 360 so the
+      # always() upload still has time to run and an overrun concludes as a named
       # failure of this step, not a silent job cancellation.
       - name: Run full nix flake check
-        timeout-minutes: 330
+        timeout-minutes: 350
         run: |
           set -uo pipefail
           set +e
@@ -382,7 +423,8 @@ jobs:
         working-directory: pkgs/id/e2e
         run: |
           bun install --frozen-lockfile
-          bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
+          # Keep Playwright's CDN download on Node's TLS implementation.
+          node ./node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Exercise Meeting Planner browser and CLI
         working-directory: pkgs/id/e2e
         run: bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts

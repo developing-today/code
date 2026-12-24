@@ -102,6 +102,7 @@ fn output(
                 header::CONTENT_DISPOSITION,
                 "attachment; filename=\"discussion.idgraph\"",
             )
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .header("x-id-graph-selection", selection)
             .header("x-id-discussion-area", encoded);
         if let Some(id) = cursor {
@@ -236,6 +237,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pack.headers()[header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(
+            pack.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"discussion.idgraph\""
+        );
+        assert_eq!(pack.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(
             pack.headers()["x-id-discussion-before"].to_str().unwrap(),
             group.to_hex()

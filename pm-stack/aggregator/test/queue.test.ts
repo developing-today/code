@@ -135,6 +135,8 @@ describe("projectQueueSnapshot", () => {
     expect(pilot?.oldestQueuedAgeMs).toBe(30 * 60_000);
     expect(pilot?.terminalEvents24h).toBe(7);
     expect(pilot?.terminalEvents7d).toBe(42);
+    expect(pilot?.failedEvents24h).toBe(0);
+    expect(pilot?.failedEvents7d).toBe(0);
     const code = snap.queues.find((q) => q.queue === "code");
     expect(code?.oldestQueuedAgeMs).toBeNull();
     expect(snap.tasks).toHaveLength(3);
@@ -156,6 +158,13 @@ describe("projectQueueSnapshot", () => {
     expect(snap.stale).toBe(true);
     expect(snap.queues).toEqual([]);
     expect(snap.tasks).toEqual([]);
+  });
+  test("projects failed terminal event windows from broker health", () => {
+    const rows = JSON.parse(
+      '[{"queue":"repo-health-code-pilot","failed_events_24h":2,"failed_events_7d":8}]',
+    ) as BrokerHealthRow[];
+    const snap = projectQueueSnapshot(rows, [], NOW, NOW);
+    expect(snap.queues[0]).toMatchObject({ failedEvents24h: 2, failedEvents7d: 8 });
   });
 });
 
@@ -305,6 +314,15 @@ describe("queuePanelHtml (#9921)", () => {
     expect(html).toContain("#8580");
     expect(html).toContain("any-d");
     expect(html).toContain("2026-11-14T15:00:00.000Z"); // source timestamp
+  });
+  test("fresh snapshot renders failed terminal events for reliability tracking", () => {
+    const rows = JSON.parse(
+      '[{"queue":"repo-health-code-pilot","failed_events_24h":2,"failed_events_7d":8}]',
+    ) as BrokerHealthRow[];
+    const snapshot = projectQueueSnapshot(rows, [], NOW, NOW);
+    const html = queuePanelHtml(snapshot);
+    expect(html).toContain("Failed events 24h / 7d");
+    expect(html).toContain("2 / 8");
   });
   test("fresh snapshot renders recent task_history transitions", () => {
     const html = queuePanelHtml({

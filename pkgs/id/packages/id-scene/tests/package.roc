@@ -1,1 +1,1 @@
-package [Consumer] { scene: "../package.roc" }
+package [Consumer, ContainConsumer, AnimationDurationConsumer] { scene: "../package.roc" }

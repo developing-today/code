@@ -7,6 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"github.com/developing-today/code/pkgs/mcpx/internal/schemaval"
 )
@@ -24,18 +27,17 @@ type toolSchemas struct {
 	hash   string
 	input  *schemaval.Schema
 	output *schemaval.Schema
-	// required names the inputSchema's required top-level properties,
-	// parsed from the raw schema at compile time. validateToolArgs uses
-	// it to tell an omitted optional property apart from a required one
-	// sent as explicit null.
+	// required names inputSchema properties required at the root, including
+	// those collected from allOf branches and local $ref targets. It lets
+	// validateToolArgs distinguish omitted optional properties from nulls.
 	required map[string]bool
 }
 
 // InvalidParamsError is a CallTool argument set that failed validation
 // against the tool's inputSchema. It carries the JSON-RPC Invalid Params
-// code (-32602): the caller sent something wrong, which is a protocol
-// error, never a tool failure — surfaces that translate generic call
-// errors into isError results must pass it through (see RPCCode).
+// code (-32602), so a surface can tell it from a tool that ran and failed.
+// What a host is sent depends on its revision: internal/mcpserver answers
+// with the protocol error before 2025-11-25 and an isError result from it.
 type InvalidParamsError struct {
 	Tool string
 	Err  error
@@ -49,7 +51,7 @@ func (e *InvalidParamsError) Unwrap() error { return e.Err }
 
 // RPCCode is the JSON-RPC error code this failure stands for. The
 // gateway's invoke path checks for it (an interface assertion, so no
-// import cycle) and relays the error as a protocol error.
+// import cycle).
 func (e *InvalidParamsError) RPCCode() int { return codeInvalidParams }
 
 // schemaHash keys the compiled-validator cache: a re-list recompiles
@@ -151,19 +153,65 @@ func (c *Client) validateToolArgs(ctx context.Context, name string, argsJSON jso
 	return nil
 }
 
-// requiredProps extracts the top-level required property names from a
-// raw inputSchema. A schema whose required list does not parse simply
-// yields none; Compile has already judged the schema itself.
+// requiredProps collects required property names from the root schema,
+// its allOf branches, and fragment-only local $ref targets. A schema whose
+// required list does not parse simply yields none; Compile has judged the schema.
 func requiredProps(raw json.RawMessage) map[string]bool {
-	var doc struct {
-		Required []string `json:"required"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil || len(doc.Required) == 0 {
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
 		return nil
 	}
-	out := make(map[string]bool, len(doc.Required))
-	for _, name := range doc.Required {
-		out[name] = true
+	out := make(map[string]bool)
+	visitedRefs := make(map[string]bool)
+	var visit func(map[string]any)
+	visit = func(schema map[string]any) {
+		if required, ok := schema["required"].([]any); ok {
+			for _, item := range required {
+				if name, ok := item.(string); ok {
+					out[name] = true
+				}
+			}
+		}
+		if ref, ok := schema["$ref"].(string); ok && strings.HasPrefix(ref, "#") && !visitedRefs[ref] {
+			visitedRefs[ref] = true
+			fragment, err := url.PathUnescape(strings.TrimPrefix(ref, "#"))
+			var target any = root
+			if err != nil || (fragment != "" && !strings.HasPrefix(fragment, "/")) {
+				target = nil
+			} else if fragment != "" {
+				for _, part := range strings.Split(strings.TrimPrefix(fragment, "/"), "/") {
+					part = strings.ReplaceAll(strings.ReplaceAll(part, "~1", "/"), "~0", "~")
+					var ok bool
+					switch container := target.(type) {
+					case map[string]any:
+						target, ok = container[part]
+					case []any:
+						index, err := strconv.Atoi(part)
+						if err == nil && index >= 0 && strconv.Itoa(index) == part && index < len(container) {
+							target, ok = container[index], true
+						}
+					}
+					if !ok {
+						target = nil
+						break
+					}
+				}
+			}
+			if targetSchema, ok := target.(map[string]any); ok {
+				visit(targetSchema)
+			}
+		}
+		if allOf, ok := schema["allOf"].([]any); ok {
+			for _, item := range allOf {
+				if child, ok := item.(map[string]any); ok {
+					visit(child)
+				}
+			}
+		}
+	}
+	visit(root)
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

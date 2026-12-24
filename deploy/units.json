@@ -1,6 +1,6 @@
 {
   "schema": "deploy-units/v1",
-  "map_version": 1,
+  "map_version": 2,
   "defaults": {
     "unmapped_policy": "conservative",
     "unmapped_scope": "all",
@@ -80,19 +80,23 @@
   "units": [
     {
       "id": "agent-inbox",
-      "kind": "record-only",
-      "owner": "external",
-      "paths": ["pkgs/external-workers/**"],
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": [
+        "pm-stack/agent-inbox/**",
+        "pkgs/external-workers/agent-inbox-deploy.nix",
+        "pkgs/external-workers/agent-inbox-deploy.sh"
+      ],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
       "build": {
-        "tool": "wrangler-external",
+        "tool": "wrangler",
         "target": null,
         "remote_only": true
       },
@@ -101,12 +105,12 @@
         "registry": null
       },
       "artifact": {
-        "type": "record",
+        "type": "worker-version",
         "name": "agent-inbox",
         "identity": "sha256"
       },
       "destination": {
-        "class": "record-only",
+        "class": "cloudflare-worker",
         "environment": "production",
         "channel": null,
         "serialize_key": "agent-inbox/production"
@@ -121,7 +125,7 @@
         "legacy_ignore": ["v1.*"]
       },
       "migration": {
-        "status": "external-source",
+        "status": "source-preserved",
         "issue": 28196,
         "exclusion_reason": null
       },
@@ -368,7 +372,12 @@
       "depends_on": [],
       "uses_shared": [],
       "lockfiles": [],
-      "tooling": [],
+      "tooling": [
+        ".github/workflows/tofu-cloudflare.yml",
+        ".github/scripts/check-tofu-plan-safe.py",
+        "scripts/check_live_workers_drift.py",
+        "scripts/test_check_live_workers_drift.py"
+      ],
       "iac_inputs": ["infra/cloudflare/*.tf"],
       "build": {
         "tool": "tofu",
@@ -376,8 +385,8 @@
         "remote_only": true
       },
       "test": {
-        "suite": null,
-        "registry": null
+        "suite": "fleet-delivery.tofu-import",
+        "registry": ".github/test-suite-registry.json"
       },
       "artifact": {
         "type": "tofu-plan",
@@ -400,11 +409,11 @@
         "legacy_ignore": ["v1.*"]
       },
       "migration": {
-        "status": "not-started",
+        "status": "in-progress",
         "issue": 28198,
         "exclusion_reason": null
       },
-      "workflows": [],
+      "workflows": [".github/workflows/tofu-cloudflare.yml"],
       "services_nix_target": null,
       "live_resources": [
         {
@@ -1216,6 +1225,63 @@
       ]
     },
     {
+      "id": "id-hosted-worker",
+      "kind": "worker",
+      "owner": "id",
+      "paths": ["pkgs/id/hosted-worker/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [".github/workflows/id-hosted-worker-deploy.yml", ".github/workflows/id-hosted-worker-tests.yml"],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": "pkgs/id/hosted-worker/wrangler.deploy.toml",
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "id-hosted-worker",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "id-hosted-worker/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "id-hosted-worker",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "not-started",
+        "issue": 28196,
+        "exclusion_reason": null
+      },
+      "workflows": [".github/workflows/id-hosted-worker-deploy.yml", ".github/workflows/id-hosted-worker-tests.yml"],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "id-hosted-worker",
+          "iac": "unmanaged"
+        }
+      ]
+    },
+    {
       "id": "id-launchpad",
       "kind": "android",
       "owner": "id",
@@ -1375,7 +1441,7 @@
       "live_resources": [
         {
           "type": "cf-worker",
-          "id": "id-mail",
+          "id": "mail",
           "iac": "unmanaged"
         }
       ]
@@ -1447,6 +1513,7 @@
       "paths": [
         "infra/github-backup/**",
         "infra/fleet-queue-backup/**",
+        "infra/fleet-converge/**",
         "infra/laptop-db-backup/**",
         "infra/turso-mesh-backup/**",
         "infra/worktree-janitor/**",
@@ -1713,6 +1780,63 @@
       "workflows": [],
       "services_nix_target": "laptop-agent",
       "live_resources": []
+    },
+    {
+      "id": "ledger-svc",
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": ["pm-stack/webhook-gateway/ledger-svc/**"],
+      "excludes": [],
+      "keep_ignored": [],
+      "mirror_files": [],
+      "depends_on": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
+      "lockfiles": [],
+      "tooling": [],
+      "iac_inputs": [],
+      "build": {
+        "tool": "wrangler",
+        "target": null,
+        "remote_only": true
+      },
+      "test": {
+        "suite": null,
+        "registry": null
+      },
+      "artifact": {
+        "type": "worker-version",
+        "name": "ledger-svc",
+        "identity": "sha256"
+      },
+      "destination": {
+        "class": "cloudflare-worker",
+        "environment": "production",
+        "channel": null,
+        "serialize_key": "ledger-svc/production"
+      },
+      "verify": {
+        "kind": "none",
+        "url": null,
+        "expect": null
+      },
+      "tags": {
+        "prefix": "ledger-svc",
+        "legacy_ignore": ["v1.*"]
+      },
+      "migration": {
+        "status": "source-preserved",
+        "issue": 28196,
+        "exclusion_reason": null
+      },
+      "workflows": [],
+      "services_nix_target": null,
+      "live_resources": [
+        {
+          "type": "cf-worker",
+          "id": "ledger-svc",
+          "iac": "unmanaged"
+        }
+      ]
     },
     {
       "id": "mcpx",
@@ -3321,19 +3445,23 @@
     },
     {
       "id": "webhook-gateway",
-      "kind": "record-only",
-      "owner": "external",
-      "paths": ["pkgs/external-workers/**"],
-      "excludes": [],
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": [
+        "pm-stack/webhook-gateway/**",
+        "pkgs/external-workers/webhook-gateway-deploy.nix",
+        "pkgs/external-workers/webhook-gateway-deploy.sh"
+      ],
+      "excludes": ["pm-stack/webhook-gateway/ledger-svc/**", "pm-stack/webhook-gateway/sink/**"],
       "keep_ignored": [],
       "mirror_files": [],
-      "depends_on": [],
-      "uses_shared": [],
+      "depends_on": ["ledger-svc", "webhook-gateway-sink"],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
       "build": {
-        "tool": "wrangler-external",
+        "tool": "wrangler",
         "target": null,
         "remote_only": true
       },
@@ -3342,12 +3470,12 @@
         "registry": null
       },
       "artifact": {
-        "type": "record",
+        "type": "worker-version",
         "name": "webhook-gateway",
         "identity": "sha256"
       },
       "destination": {
-        "class": "record-only",
+        "class": "cloudflare-worker",
         "environment": "production",
         "channel": null,
         "serialize_key": "webhook-gateway/production"
@@ -3362,7 +3490,7 @@
         "legacy_ignore": ["v1.*"]
       },
       "migration": {
-        "status": "external-source",
+        "status": "source-preserved",
         "issue": 28196,
         "exclusion_reason": null
       },
@@ -3378,19 +3506,23 @@
     },
     {
       "id": "webhook-gateway-sink",
-      "kind": "record-only",
-      "owner": "external",
-      "paths": ["pkgs/external-workers/**"],
+      "kind": "worker",
+      "owner": "pm-stack",
+      "paths": [
+        "pm-stack/webhook-gateway/sink/**",
+        "pkgs/external-workers/webhook-gateway-sink-deploy.nix",
+        "pkgs/external-workers/webhook-gateway-sink-deploy.sh"
+      ],
       "excludes": [],
       "keep_ignored": [],
       "mirror_files": [],
       "depends_on": [],
-      "uses_shared": [],
+      "uses_shared": ["pkgs.cf-wrangler"],
       "lockfiles": [],
       "tooling": [],
       "iac_inputs": [],
       "build": {
-        "tool": "wrangler-external",
+        "tool": "wrangler",
         "target": null,
         "remote_only": true
       },
@@ -3399,12 +3531,12 @@
         "registry": null
       },
       "artifact": {
-        "type": "record",
+        "type": "worker-version",
         "name": "webhook-gateway-sink",
         "identity": "sha256"
       },
       "destination": {
-        "class": "record-only",
+        "class": "cloudflare-worker",
         "environment": "production",
         "channel": null,
         "serialize_key": "webhook-gateway-sink/production"
@@ -3419,7 +3551,7 @@
         "legacy_ignore": ["v1.*"]
       },
       "migration": {
-        "status": "external-source",
+        "status": "source-preserved",
         "issue": 28196,
         "exclusion_reason": null
       },
@@ -3436,9 +3568,15 @@
   ],
   "exclusions": [
     {
-      "id": "id-hosted-worker",
-      "reason": "Local-only hosted data plane scaffold; not deployed.",
-      "paths": ["pkgs/id/hosted-worker/**"],
+      "id": "cold-store-reaper",
+      "reason": "Legacy live Cloudflare Worker (last modified 2026-10-25, no matching wrangler source; active replacement is cold-store-rehydrator). Review for retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "fleet-gh-cache",
+      "reason": "Legacy/external live Cloudflare Worker (last modified 2026-11-29, no in-repo wrangler source). Tracked in workers-migration-matrix.json for import or retirement (#28196).",
+      "paths": [],
       "review_by": "2027-03-01"
     },
     {
@@ -3454,6 +3592,18 @@
       "review_by": "2027-03-01"
     },
     {
+      "id": "message-bridge-cf11-drill-20261125-a1",
+      "reason": "CF-11 drill fixture snapshot preserved under doc/2026-12-15T13-23-21Z_record_worker-source-preservation-25907/; not a production service.",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "nix-cache",
+      "reason": "Legacy/external live Cloudflare Worker (last modified 2026-10-07, no in-repo wrangler source). Review for import or retirement (#28196).",
+      "paths": [],
+      "review_by": "2027-03-01"
+    },
+    {
       "id": "pm-console-edge-init",
       "reason": "Initialization helper wrangler config; not a standalone deployed Worker.",
       "paths": ["pm-stack/console/edge/init/**"],
@@ -3461,8 +3611,14 @@
     },
     {
       "id": "private-laptop-bridge-smoke",
-      "reason": "Smoke test fixture worker; not a production service.",
+      "reason": "Smoke test fixture worker (uses cloudflare-smoke-bootstrap and cloudflare-smoke-upload environments); not a production service.",
       "paths": ["pm-stack/private-laptop-bridge/**"],
+      "review_by": "2027-03-01"
+    },
+    {
+      "id": "queue-transport-alert",
+      "reason": "Retired live Cloudflare Worker leftover (last modified 2026-11-19, no in-repo source). Tracked in workers-migration-matrix.json for retirement (#28196).",
+      "paths": [],
       "review_by": "2027-03-01"
     },
     {

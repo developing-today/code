@@ -1049,14 +1049,54 @@ async function main(argv) {
   const apply = flags.has('--apply');
   const openPr = flags.has('--open-pr');
   const repoDir = openPr ? opt('--repo', path.dirname(path.dirname(configPath))) : null;
-  if (apply && openPr) assertCleanIndex(repoDir);
+  let openPrContext = null;
+  if (apply && openPr) {
+    assertCleanIndex(repoDir);
+    const date = new Date().toISOString().slice(0, 10);
+    const branch = catalogSyncBranch(date);
+    const gitCapture = (...a) => execFileSync('git', a, { cwd: repoDir, encoding: 'utf8' }).trim();
+    const run = (cmd) => execFileSync(cmd[0], cmd.slice(1), { cwd: repoDir, stdio: 'inherit' });
+    const originalBranch = gitCapture('branch', '--show-current');
+    let defaultBranch = 'main';
+    try {
+      defaultBranch = gitCapture('symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(
+        /^origin\//,
+        '',
+      );
+    } catch {}
+    let branchExists = false;
+    try {
+      gitCapture('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+      branchExists = true;
+    } catch {}
+    const bodyFile = path.join(fs.mkdtempSync(path.join('/tmp', 'catalog-sync-')), 'pr-body.md');
+    const commands = openPrCommands({ branch, branchExists, date, bodyFile });
+    run(commands[0]); // Select the dated branch before runSync reads the config.
+    assertNotDefaultBranch(gitCapture('branch', '--show-current'), defaultBranch);
+    openPrContext = { branch, branchExists, date, originalBranch, bodyFile, commands, repoDir };
+  }
 
-  const { report, configText, config } = await runSync({
-    configPath,
-    modelsDevSpec,
-    sourceDir,
-    runtimeConfigPath,
-  });
+  const restoreOpenPrBranch = () => {
+    if (!openPrContext) return;
+    const { branch, branchExists, originalBranch } = openPrContext;
+    const gitCapture = (...a) => execFileSync('git', a, { cwd: repoDir, encoding: 'utf8' }).trim();
+    if (gitCapture('branch', '--show-current') !== originalBranch) {
+      execFileSync('git', ['checkout', originalBranch], { cwd: repoDir, stdio: 'inherit' });
+    }
+    if (!branchExists) {
+      execFileSync('git', ['branch', '-d', branch], { cwd: repoDir, stdio: 'inherit' });
+    }
+    openPrContext = null;
+  };
+
+  let syncResult;
+  try {
+    syncResult = await runSync({ configPath, modelsDevSpec, sourceDir, runtimeConfigPath });
+  } catch (error) {
+    restoreOpenPrBranch();
+    throw error;
+  }
+  const { report, configText, config } = syncResult;
 
   if (!apply) {
     if (flags.has('--json')) console.log(JSON.stringify(report, null, 2));
@@ -1066,6 +1106,7 @@ async function main(argv) {
 
   if (report.totals.additions_validated === 0) {
     console.log('[catalog-sync] no validated additions — nothing to apply (silent run).');
+    restoreOpenPrBranch();
     return 0;
   }
   let modelsDev = null;
@@ -1085,34 +1126,24 @@ async function main(argv) {
       defineValue(applyReport.providers, pid, entry);
     }
   }
-  const { text, added } = applyAdditions(configText, config, applyReport, modelsDev);
-  assertCatalogOnly(configText, text, added);
+  let text;
+  let added;
+  let body;
+  try {
+    ({ text, added } = applyAdditions(configText, config, applyReport, modelsDev));
+    assertCatalogOnly(configText, text, added);
+    body = renderPrBody(applyReport, added);
+  } catch (error) {
+    restoreOpenPrBranch();
+    throw error;
+  }
   fs.writeFileSync(configPath, text);
-  const body = renderPrBody(applyReport, added);
   console.log(body);
   if (openPr) {
-    const date = new Date().toISOString().slice(0, 10);
-    const bodyFile = path.join(fs.mkdtempSync(path.join('/tmp', 'catalog-sync-')), 'pr-body.md');
-    fs.writeFileSync(bodyFile, body);
-    const run = (cmd) => execFileSync(cmd[0], cmd.slice(1), { cwd: repoDir, stdio: 'inherit' });
-    const gitCapture = (...a) => execFileSync('git', a, { cwd: repoDir, encoding: 'utf8' }).trim();
-    const branch = catalogSyncBranch(date);
-    let branchExists = false;
-    try {
-      gitCapture('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
-      branchExists = true;
-    } catch {}
-    let defaultBranch = 'main';
-    try {
-      defaultBranch = gitCapture('symbolic-ref', '--short', 'refs/remotes/origin/HEAD').replace(
-        /^origin\//,
-        '',
-      );
-    } catch {}
-    const commands = openPrCommands({ branch, branchExists, date, bodyFile });
-    run(commands[0]); // branch step: create or reuse chore/catalog-sync-<date>
-    assertNotDefaultBranch(gitCapture('branch', '--show-current'), defaultBranch);
-    for (const cmd of commands.slice(1)) run(cmd);
+    fs.writeFileSync(openPrContext.bodyFile, body);
+    for (const cmd of openPrContext.commands.slice(1)) {
+      execFileSync(cmd[0], cmd.slice(1), { cwd: openPrContext.repoDir, stdio: 'inherit' });
+    }
   }
   return 0;
 }
