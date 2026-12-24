@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run use-count/removal-visibility/setroles-gate/world-bench tests (#22349 #22342 #22320 #22002 lane-HE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_use_count_host_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_removal_visibility_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_setroles_executor_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_world_bench_plan.py' -v
+          python3 scripts/use_count_host_policy.py
+          python3 scripts/removal_visibility_policy.py
+          python3 scripts/setroles_executor_gate.py
+          python3 scripts/world_bench_plan.py
       - name: Run pg-stat-io/intervalprocessor/temporality/tablesample tests (#25799 #25790 #25776 #25752 lane-HH)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_io_dashboard.py' -v
