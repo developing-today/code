@@ -1,5 +1,7 @@
 import daily.Daily
 import replay.Overlay
+import json.JsonText
+import lib.RocText
 
 ## Daily Lexicon — daily seeded five-letter word & trivia sprint.
 ## Wraps id-daily-lexicon (duplicate-aware G/Y/. grading, daily state, replay
@@ -273,15 +275,6 @@ stdio_init = |seed| init(seed)
 # String & Helper Utilities
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    bytes = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(bytes) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 ascii_upper : Str -> Str
 ascii_upper = |s| {
     bytes = List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
@@ -293,7 +286,7 @@ ascii_upper = |s| {
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -310,19 +303,6 @@ record_cmd = |m, raw_cmd| {
     }
 }
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 parse_i64_token : Str -> Try(I64, [Invalid])
 parse_i64_token = |raw| {
     if raw == "" {
@@ -332,12 +312,12 @@ parse_i64_token = |raw| {
             Ok(s) => s
             Err(_) => ""
         }
-        match parse_canonical_u64(rest) {
+        match RocText.canonical_u64(rest) {
             Ok(mag) => Ok(0.I64 - U64.to_i64_wrap(mag))
             Err(_) => Err(Invalid)
         }
     } else {
-        match parse_canonical_u64(raw) {
+        match RocText.canonical_u64(raw) {
             Ok(mag) => Ok(U64.to_i64_wrap(mag))
             Err(_) => Err(Invalid)
         }
@@ -600,7 +580,7 @@ daily_replay_ok = |m| match m.mode {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = ascii_lower(Str.trim(raw))
+    cmd = RocText.lowercase(Str.trim(raw))
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -612,7 +592,7 @@ update = |m, _pid, raw| {
         if List.len(parts) != 2 {
             { ..m, notice: "Usage: seed <nonnegative integer>" }
         } else {
-            match parse_canonical_u64(arg) {
+            match RocText.canonical_u64(arg) {
                 Ok(n) => {
                     fresh = init(n)
                     { ..fresh, notice: "Loaded seed ${fresh.seed.to_str()} (daily #${fresh.day.to_str()})." }
@@ -628,7 +608,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else {
@@ -728,7 +708,7 @@ cmd_day = |m, arg, argc| {
     if argc != 2 {
         { ..m, notice: "Usage: day <nonnegative integer>" }
     } else {
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Err(_) => { ..m, notice: "Usage: day <nonnegative integer> (e.g. 'day 7')." }
             Ok(day) => {
                 ans = Daily.solution(day)
@@ -751,7 +731,7 @@ cmd_sprint = |m, arg, argc| {
     picked_res = if argc <= 1 or arg == "" {
         Ok((m.seed + m.round * 37 + m.games_played * 13) % n)
     } else if argc == 2 {
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(v) => Ok(v % n)
             Err(_) => Err(Invalid)
         }
@@ -776,7 +756,7 @@ cmd_sprint = |m, arg, argc| {
 
 cmd_guess : Model, Str -> Model
 cmd_guess = |m, raw_word| {
-    word = ascii_lower(Str.trim(raw_word))
+    word = RocText.lowercase(Str.trim(raw_word))
     if m.status != Playing {
         { ..m, notice: "Round finished! Type 'next', 'day <n>', 'sprint', or 'replay'." }
     } else if !is_five_lower_ascii(word) {
@@ -916,7 +896,7 @@ cmd_replay = |m, arg1, arg2, argc| {
                 }
             }
             "seek" => {
-                match parse_canonical_u64(arg2) {
+                match RocText.canonical_u64(arg2) {
                     Ok(tick) => {
                         ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, tick)
                         { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Seeked to tick ${Overlay.playhead_tick(ctrl).to_str()}/${dur.to_str()}." }
@@ -925,7 +905,7 @@ cmd_replay = |m, arg1, arg2, argc| {
                 }
             }
             "speed" => {
-                match parse_canonical_u64(arg2) {
+                match RocText.canonical_u64(arg2) {
                     Ok(spd) => {
                         ctrl = Overlay.set_speed_x100(m.replay_ctrl, spd)
                         { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Replay speed set to ${ctrl.speed_x100.to_str()}% (x100)." }
@@ -953,7 +933,7 @@ cmd_replay = |m, arg1, arg2, argc| {
                                 Ok(s) => s
                                 Err(_) => ""
                             }
-                            match parse_canonical_u64(num_s) {
+                            match RocText.canonical_u64(num_s) {
                                 Ok(n) => { ..m, inspect: "replay", replay_filter: LastN(n), notice: "Replay filter: last ${n.to_str()} attempts." }
                                 Err(_) => { ..m, inspect: "replay", notice: "Usage: replay filter all|wins|fails|last<n>" }
                             }
@@ -1263,37 +1243,15 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 # JSON Export (records)
 # ---------------------------------------------------------------------------
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     guess_count = List.len(m.rows)
     won_bool = m.status == Won
     verified = daily_replay_ok(m)
-    guesses_json = Str.join_with(List.map(m.rows, |r| json_quote(r.guess)), ",")
+    guesses_json = Str.join_with(List.map(m.rows, |r| JsonText.quote(r.guess)), ",")
     dist_json = Str.join_with(List.map(m.dist, |v| v.to_str()), ",")
     overlay_json = Overlay.encode_json(m.timeline)
-    answer_json = if m.status == Playing { "null" } else { json_quote(m.answer) }
+    answer_json = if m.status == Playing { "null" } else { JsonText.quote(m.answer) }
     outcome_str = status_slug(m.status)
     summary = "Daily Lexicon ${mode_slug(m.mode)} #${m.day.to_str()} ${outcome_str}, attempts ${guess_count.to_str()}/6, streak ${m.current_streak.to_str()}, score ${m.total_score.to_str()}"
     app_result = Str.join_with([
@@ -1301,20 +1259,20 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${m.total_score.to_str()}",
-        "\"outcome\":${json_quote(outcome_str)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(outcome_str)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     Str.join_with([
         "{\"app_id\":\"daily-lexicon\"",
         "\"seed\":${m.seed.to_str()}",
         "\"day\":${m.day.to_str()}",
-        "\"mode\":${json_quote(mode_slug(m.mode))}",
+        "\"mode\":${JsonText.quote(mode_slug(m.mode))}",
         "\"round\":${m.round.to_str()}",
         "\"hard_mode\":${if m.hard_mode { "true" } else { "false" }}",
         "\"clue_revealed\":${if m.clue_revealed { "true" } else { "false" }}",
         "\"attempts\":${guess_count.to_str()}",
         "\"won\":${if won_bool { "true" } else { "false" }}",
-        "\"status\":${json_quote(outcome_str)}",
+        "\"status\":${JsonText.quote(outcome_str)}",
         "\"answer\":${answer_json}",
         "\"streak\":${m.current_streak.to_str()}",
         "\"max_streak\":${m.max_streak.to_str()}",
@@ -1348,7 +1306,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["DL1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= max_seed or count > max_command_log {
                         init(0)

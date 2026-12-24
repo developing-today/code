@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import layout.Layout
+import lib.RocText
 
 ## Pure Embed-Only Recursive Layout Meta-App.
 ##
@@ -110,14 +111,14 @@ update = |model, _pid, raw_ev| {
     } else if Str.starts_with(clean, "assign:") {
         rest = drop_prefix_bytes(clean, 7)
         parts = split_char_bytes(Str.to_utf8(rest), 58)
-        slot_id = bytes_to_str(List.get(parts, 0) ?? [])
-        app_id = bytes_to_str(List.get(parts, 1) ?? [])
+        slot_id = RocText.text_of(List.get(parts, 0) ?? [])
+        app_id = RocText.text_of(List.get(parts, 1) ?? [])
         apply_assign(model, slot_id, app_id)
     } else if Str.starts_with(clean, "nest:") {
         rest = drop_prefix_bytes(clean, 5)
         parts = split_char_bytes(Str.to_utf8(rest), 58)
-        slot_id = bytes_to_str(List.get(parts, 0) ?? [])
-        preset_nm = bytes_to_str(List.get(parts, 1) ?? [])
+        slot_id = RocText.text_of(List.get(parts, 0) ?? [])
+        preset_nm = RocText.text_of(List.get(parts, 1) ?? [])
         apply_nest(model, slot_id, preset_nm)
     } else {
         cmd = Line.parse_line(clean)
@@ -161,7 +162,7 @@ update = |model, _pid, raw_ev| {
             }
             "page" => {
                 idx_str = Line.arg(cmd, 0) ?? "0"
-                idx = parse_u64_or(idx_str, 0)
+                idx = RocText.digits_u64_or(idx_str, 19, 0)
                 apply_page(model, idx)
             }
             "next_page" => apply_page(model, model.active_page + 1)
@@ -828,19 +829,13 @@ decode_sessions = |obj| match RocJson.get(obj, "sessions") {
 # --- Wasm32-safe helpers ---
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 drop_prefix_bytes : Str, U64 -> Str
 drop_prefix_bytes = |s, n| {
     bytes = Str.to_utf8(s)
     len = List.len(bytes)
-    if n >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: n, len: len - n })) }
+    if n >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: n, len: len - n })) }
 }
 
 split_char_bytes : List(U8), U8 -> List(List(U8))
@@ -860,44 +855,13 @@ split_char_loop = |bytes, delim, idx, len, cur, acc| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = List.get(bytes, idx) ?? 0
-        if b >= 48 and b <= 57 {
-            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-        } else {
-            fallback
-        }
-    }
-}
-
 parse_u32_or : Str, U32 -> U32
-parse_u32_or = |s, fallback| parse_u64_or(s, fallback.to_u64()).to_u32_wrap()
+parse_u32_or = |s, fallback| RocText.digits_u64_or(s, 19, fallback.to_u64()).to_u32_wrap()
 
 lowercase_ascii : Str -> Str
 lowercase_ascii = |s| {
     bytes = Str.to_utf8(s)
-    bytes_to_str(List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
+    RocText.text_of(List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 }
 
 # --- Inline expect tests ---

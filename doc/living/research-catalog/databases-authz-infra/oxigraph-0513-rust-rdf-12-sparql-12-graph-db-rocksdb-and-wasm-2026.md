@@ -26,14 +26,15 @@ Oxigraph (`oxigraph/oxigraph`, dual-licensed **MIT / Apache-2.0**) is a modular 
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Oxigraph (`0.5.13`, RDF/SPARQL) | Property Graphs (Memgraph / Neo4j / Spanner Graph / SurrealDB) | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Standards & interop | W3C RDF 1.1/1.2, SPARQL 1.1/1.2, JSON-LD, RDF Canonicalization | ISO GQL / Cypher / SurrealQL | Best-in-class semantic web, linked-data, and deterministic graph hashing (`oxrdfcanon`) |
-| Embeddability & Wasm | Native Rust crate + pure-Rust `wasm32` in-memory store (MIT/Apache-2.0) | Usually server-first or heavier runtimes | Runs identically in Rust backends, Python (`pyoxigraph`), and browser/edge Wasm |
-| Query optimizer maturity | Upstream warns SPARQL evaluation is "not optimized yet" | Mature cost-based/JIT property-graph planners | Not suited for heavy analytical multi-hop BI queries without careful indexing |
-| Build toolchain | RocksDB `10.7.5` requires C++20 compiler (Linux wheels need glibc 2.28+) | Varies | Use `default-features = false` for pure-Rust/Wasm/Nix fast builds when disk persistence is handled elsewhere |
+| Dimension                | Oxigraph (`0.5.13`, RDF/SPARQL)                                          | Property Graphs (Memgraph / Neo4j / Spanner Graph / SurrealDB) | Trade-Off                                                                                                    |
+| :----------------------- | :----------------------------------------------------------------------- | :------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| Standards & interop      | W3C RDF 1.1/1.2, SPARQL 1.1/1.2, JSON-LD, RDF Canonicalization           | ISO GQL / Cypher / SurrealQL                                   | Best-in-class semantic web, linked-data, and deterministic graph hashing (`oxrdfcanon`)                      |
+| Embeddability & Wasm     | Native Rust crate + pure-Rust `wasm32` in-memory store (MIT/Apache-2.0)  | Usually server-first or heavier runtimes                       | Runs identically in Rust backends, Python (`pyoxigraph`), and browser/edge Wasm                              |
+| Query optimizer maturity | Upstream warns SPARQL evaluation is "not optimized yet"                  | Mature cost-based/JIT property-graph planners                  | Not suited for heavy analytical multi-hop BI queries without careful indexing                                |
+| Build toolchain          | RocksDB `10.7.5` requires C++20 compiler (Linux wheels need glibc 2.28+) | Varies                                                         | Use `default-features = false` for pure-Rust/Wasm/Nix fast builds when disk persistence is handled elsewhere |
 
 ### Key Failure Modes
+
 - **Unoptimized Complex SPARQL Joins**: Upstream explicitly cautions that Oxigraph is under heavy development and SPARQL query evaluation has not been fully optimized yet ([GitHub](https://github.com/oxigraph/oxigraph)). Failing to run `Store::update_statistics()` / `oxigraph optimize` after bulk loads can cause poor join ordering.
 - **RocksDB C++20 Cross-Compilation Overhead**: Upgrading to RocksDB `10.7.5` raised compiler requirements to C++20 (and glibc 2.28 for Linux Python wheels), adding Nix/Android cross-build weight if the `rocksdb` feature is enabled ([CHANGELOG](https://github.com/oxigraph/oxigraph/blob/main/CHANGELOG.md)).
 - **Single-Node Scope**: Oxigraph is an embedded/single-node store, not a horizontally sharded distributed cluster (though SPARQL 1.1 Federated Query can fan out across endpoints).

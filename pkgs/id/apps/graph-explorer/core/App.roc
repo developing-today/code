@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
 
 ## Obsidian-style D5 Polar Radial Graph Explorer in pure Roc.
 ##
@@ -1386,9 +1387,9 @@ restore = |raw| {
             } else {
                 viewer = RocJson.get_string_or(doc, "viewer", "bob")
                 focus = RocJson.get_string_or(doc, "focus", "obj-root")
-                r_raw = json_u64_or(doc, "radius", 2)
+                r_raw = RocJson.get_number_u64_or(doc, "radius", 2)
                 radius = if r_raw >= 1 and r_raw <= 4 { r_raw } else { 2 }
-                b_raw = json_u64_or(doc, "budget", 50)
+                b_raw = RocJson.get_number_u64_or(doc, "budget", 50)
                 budget = if b_raw >= 1 and b_raw <= 2000 { b_raw } else { 50 }
                 vf = RocJson.get_string_or(doc, "verb_filter", "")
                 since = RocJson.get_string_or(doc, "since", "")
@@ -1421,7 +1422,7 @@ restore = |raw| {
                         uri_shape: RocJson.get_string_or(doc, "li_uri", ""),
                     },
                     last_error: RocJson.get_string_or(doc, "last_error", ""),
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: if List.is_empty(lines) { split_lines_str(f.tree_floor) } else { lines },
                 }
@@ -1543,18 +1544,6 @@ bytes_lt = |a, b, idx| {
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
 
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_array(v) {
@@ -1596,7 +1585,7 @@ add_unique_str : List(Str), Str -> List(Str)
 add_unique_str = |xs, s| if List.any(xs, |x| x == s) { xs } else { List.append(xs, s) }
 
 split_lines_str : Str -> List(Str)
-split_lines_str = |s| List.map(Line.split_newlines_bytes(Str.to_utf8(s)), bytes_to_str)
+split_lines_str = |s| List.map(Line.split_newlines_bytes(Str.to_utf8(s)), RocText.text_of)
 
 split_first_word : Str -> { first : Str, rest : Str }
 split_first_word = |s| {
@@ -1604,9 +1593,9 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = skip_non_sp(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_sp(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
@@ -1622,16 +1611,10 @@ lower_byte : U8 -> U8
 lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
 lower_ascii : Str -> Str
-lower_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), lower_byte))
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

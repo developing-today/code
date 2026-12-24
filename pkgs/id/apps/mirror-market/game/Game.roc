@@ -20,6 +20,7 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 Model : {
     seed : U64, difficulty : U64, north : List(U64), south : List(U64), goal : List(U64),
@@ -48,17 +49,11 @@ max_path = 600
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 Draw : { rng : U64, index : U64 }
 
 ## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- reflections ---------------------------------------------------------------
 
@@ -81,7 +76,7 @@ target_of = |north| {
 near : List(U64), List(U64) -> Bool
 near = |row, goal| {
     n = List.len(row)
-    List.any(indices(n), |i| List.any(indices(n), |j| j >= i and mirror_span(row, i, j) == goal))
+    List.any(RocList.indices(n), |i| List.any(RocList.indices(n), |j| j >= i and mirror_span(row, i, j) == goal))
 }
 
 ## ---- dealing --------------------------------------------------------------------
@@ -143,7 +138,7 @@ deal = |seed, difficulty|
     } else {
         n = if difficulty == 2 { 5 } else { 6 }
         k = if difficulty == 2 { 3 } else { 5 }
-        wares = shuffle(indices(n), seed * 3 + difficulty + 1, [])
+        wares = shuffle(RocList.indices(n), seed * 3 + difficulty + 1, [])
         faced = face(wares.row, 0, wares.rng, [])
         goal = target_of(faced.row)
         mixed = scramble(goal, goal, faced.rng, k, n, n)
@@ -178,7 +173,7 @@ picking : Model -> Bool
 picking = |m| m.pick < stalls(m)
 
 matching : Model -> U64
-matching = |m| List.count_if(indices(stalls(m)), |i| List.get(m.south, i) == List.get(m.goal, i))
+matching = |m| List.count_if(RocList.indices(stalls(m)), |i| List.get(m.south, i) == List.get(m.goal, i))
 
 ## ---- play -------------------------------------------------------------------------
 
@@ -222,7 +217,7 @@ undo = |m|
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -260,7 +255,7 @@ in_span = |m, i| picking(m) and ((i >= m.pick and i <= m.cursor) or (i >= m.curs
 
 marker_text : Model -> Str
 marker_text = |m| {
-    cells = List.map(indices(stalls(m)), |i|
+    cells = List.map(RocList.indices(stalls(m)), |i|
         if i == m.cursor { "  ^^" }
         else if picking(m) and i == m.pick { "  **" }
         else if in_span(m, i) { "  --" }
@@ -270,7 +265,7 @@ marker_text = |m| {
 
 match_text : Model -> Str
 match_text = |m| {
-    cells = List.map(indices(stalls(m)), |i| if List.get(m.south, i) == List.get(m.goal, i) { "  ok" } else { "  .." })
+    cells = List.map(RocList.indices(stalls(m)), |i| if List.get(m.south, i) == List.get(m.goal, i) { "  ok" } else { "  .." })
     "Match   ${Str.join_with(cells, "")}"
 }
 
@@ -353,17 +348,17 @@ expect {
 }
 expect start(1, 3).north == [1, 6, 5, 3, 8, 11] and start(1, 3).south == [10, 0, 8, 4, 2, 6]
 # Every dealt street is unsolved and at least two trades away.
-expect List.all(indices(seed_count), |s| {
+expect List.all(RocList.indices(seed_count), |s| {
     d = deal(s, 2)
     goal = target_of(d.north)
     d.south != goal and !near(d.south, goal) and d.par >= 3
 })
-expect List.all(indices(seed_count), |s| {
+expect List.all(RocList.indices(seed_count), |s| {
     d = deal(s, 3)
     goal = target_of(d.north)
     d.south != goal and !near(d.south, goal) and d.par == 5
 })
-expect List.count_if(indices(seed_count), |s| deal(s, 2).par == 4) == 5
+expect List.count_if(RocList.indices(seed_count), |s| deal(s, 2).par == 4) == 5
 expect {
     out = play(init(0), route_zero)
     out.phase == "won" and trades(out) == 3 and points(out) == 575 and restore(snapshot(out)) == out

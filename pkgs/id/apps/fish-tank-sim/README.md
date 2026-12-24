@@ -20,11 +20,11 @@ A new game starts paused on **Normal** (`difficulty = 2`, starting `dirt = 10`) 
 
 Declared in `app.toml` (`id = "fish-tank-sim"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/fish-tank-sim`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`):
 
-| Platform | Entrypoint | Build script | Output |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `bash program/build.sh` | `program/fish-tank-sim.wasm` |
-| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` | `web/fish-tank-sim-web.wasm` |
-| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` | `stdio/fish-tank-sim-stdio` |
+| Platform       | Entrypoint         | Build script            | Output                       |
+| -------------- | ------------------ | ----------------------- | ---------------------------- |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` | `program/fish-tank-sim.wasm` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/fish-tank-sim-web.wasm` |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/fish-tank-sim-stdio`  |
 
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text tank view. Run unit tests with:
 

@@ -3,6 +3,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocText
 import kit.Record
+import lib.RocList
 
 # River Crossing: hop over a road and a river to fill three home bays.
 #
@@ -63,9 +64,6 @@ seed_count = 90
 missing : U64
 missing = 99
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 ## ---- lanes ---------------------------------------------------------------------
 
 ## L is a log, T a turtle, C a car; ~ is water and . open road.
@@ -124,15 +122,12 @@ bay_at = |col| if col == 1 { 0 } else if col == 5 { 1 } else if col == 9 { 2 } e
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    lanes = List.fold(indices(6), { rng: s + 1, picks: [] }, |acc, _i| {
+    lanes = List.fold(RocList.indices(6), { rng: s + 1, picks: [] }, |acc, _i| {
         pick = sample(acc.rng, columns)
         { rng: pick.rng, picks: List.append(acc.picks, pick.index) }
     })
@@ -152,7 +147,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 respawn : Model -> Model
 respawn = |m| { ..m, x: start_x, y: start_y, best: start_y, clock: 0 }
@@ -256,7 +251,7 @@ square = |m, row, col|
     }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(start_y + 1), |row| Str.join_with(List.map(indices(columns), |col| square(m, row, col)), "")), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(start_y + 1), |row| Str.join_with(List.map(RocList.indices(columns), |col| square(m, row, col)), "")), "\n")
 
 view : Model -> Str
 view = |m| {

@@ -493,7 +493,7 @@ final class ViewerControls {
         reducedMotion.setChecked(startPrefs.reducedMotion);
         content.addView(reducedMotion);
 
-        new AlertDialog.Builder(host).setTitle("Sound & music").setView(scroll)
+        return new AlertDialog.Builder(host).setTitle("Sound & music").setView(scroll)
                 .setNeutralButton("Test chime", (dialog, which) -> {
                     AudioPreferences probe = AudioPreferences.normalize(
                             false, sfxBar.getProgress() > 0, musicBar.getProgress() > 0,

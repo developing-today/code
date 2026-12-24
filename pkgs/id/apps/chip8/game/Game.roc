@@ -586,7 +586,7 @@ restore = |text|
                     keys: raw_keys,
                     fb: raw_fb,
                     cycles: u64_field(doc, "cycles", 0),
-                    halted: bool_field(doc, "halted", Bool.False),
+                    halted: RocJson.get_bool_or(doc, "halted", Bool.False),
                     error: string_field(doc, "error"),
                     rng: u64_field(doc, "rng", 2685821657736338717),
                 }
@@ -734,13 +734,6 @@ array_field = |value, key|
     match RocJson.as_array(field(value, key)) {
         Ok(items) => items
         Err(_) => []
-    }
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |value, key, fallback|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => fallback
     }
 
 parse_u64 : RocJson, U64 -> U64

@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import lib.RocList
+import rng.Rng
 
 # Ant Colony: pheromone foraging on a 24 by 12 grid.
 #
@@ -112,13 +114,10 @@ offsets = [
     { dx: -1, dy: -1 },
 ]
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 init : U64 -> Model
 init = |seed| {
     start = seed % 2147483646 + 1
-    placed = List.fold(indices(source_count), { rng: start, food: [] }, |acc, _i| {
+    placed = List.fold(RocList.indices(source_count), { rng: start, food: [] }, |acc, _i| {
         a = sample(acc.rng, 10)
         b = sample(a.rng, 10)
         { rng: b.rng, food: List.append(acc.food, { x: 12 + a.index, y: 1 + b.index, left: food_per_source }) }
@@ -128,7 +127,7 @@ init = |seed| {
         rng: placed.rng,
         ticks: 0,
         stored: 0,
-        ants: List.map(indices(ant_count), |i| { x: nest_x, y: nest_y, heading: i % 8, carrying: Bool.False }),
+        ants: List.map(RocList.indices(ant_count), |i| { x: nest_x, y: nest_y, heading: i % 8, carrying: Bool.False }),
         food: placed.food,
         to_food: List.repeat(0, cell_count),
         to_home: List.repeat(0, cell_count),
@@ -139,13 +138,8 @@ init = |seed| {
 ## Park-Miller MINSTD with rejection, so every index is equally likely.
 sample : U64, U64 -> { rng : U64, index : U64 }
 sample = |rng, range| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % range) {
-        sample(next, range)
-    } else {
-        { rng: next, index: raw % range }
-    }
+    drawn = Rng.park_miller_draw(rng, range) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 over : Model -> Bool
@@ -181,7 +175,7 @@ update = |model, _pid, ev| {
 
 advance : Model, U64 -> Model
 advance = |model, count| {
-    ran = List.fold(indices(count), model, |m, _i| tick(m))
+    ran = List.fold(RocList.indices(count), model, |m, _i| tick(m))
     { ..ran, outcome: if over(ran) { "done" } else { "ticked" } }
 }
 
@@ -241,7 +235,7 @@ choices : Ant -> List(Move)
 choices = |ant| List.join(List.map([ant.heading, (ant.heading + 1) % 8, (ant.heading + 7) % 8], |h| neighbor(ant.x, ant.y, h)))
 
 food_index : List(Food), U64, U64 -> List(U64)
-food_index = |food, x, y| List.keep_if(indices(List.len(food)), |i| {
+food_index = |food, x, y| List.keep_if(RocList.indices(List.len(food)), |i| {
     f = List.get(food, i) ?? { x: 0, y: 0, left: 0 }
     f.x == x and f.y == y and f.left > 0
 })
@@ -311,7 +305,7 @@ pick : U64, List(Move), List(U64) -> { rng : U64, move : Move }
 pick = |rng, moves, weights| {
     total = List.fold(weights, 0, |acc, w| acc + w)
     drawn = sample(rng, total)
-    walked = List.fold(indices(List.len(moves)), { left: drawn.index, chosen: 0, found: Bool.False }, |acc, i| {
+    walked = List.fold(RocList.indices(List.len(moves)), { left: drawn.index, chosen: 0, found: Bool.False }, |acc, i| {
         w = List.get(weights, i) ?? 0
         if acc.found {
             acc
@@ -367,7 +361,7 @@ view : Model -> Str
 view = |model| {
     header = "Ant Colony  tick ${model.ticks.to_str()}  stored ${model.stored.to_str()}/${total_food.to_str()}  food left ${food_left(model).to_str()}"
     border = "+${Str.join_with(List.repeat("-", width), "")}+"
-    grid = List.map(indices(height), |y| "|${Str.join_with(List.map(indices(width), |x| cell_char(model, x, y)), "")}|")
+    grid = List.map(RocList.indices(height), |y| "|${Str.join_with(List.map(RocList.indices(width), |x| cell_char(model, x, y)), "")}|")
     lines = List.concat(List.concat([header, border], grid), [border, status(model), "N nest  * food  a ant  A ant with food  : food trail  . home trail", "tick | step 50 | reset"])
     Str.join_with(lines, "\n")
 }
@@ -420,7 +414,7 @@ restore = |text| {
     ticks = digits_any(List.get(words, 5) ?? "")
     shape = List.len(words) == 6 and List.get(words, 0) == Ok("ant-colony") and List.get(words, 1) == Ok("v1") and List.get(words, 2) == Ok("seed") and List.get(words, 4) == Ok("tick")
     if shape and seed.ok and ticks.ok and ticks.value <= tick_cap {
-        replayed = List.fold(indices(ticks.value), init(seed.value), |m, _i| tick(m))
+        replayed = List.fold(RocList.indices(ticks.value), init(seed.value), |m, _i| tick(m))
         if replayed.ticks == ticks.value { replayed } else { init(0) }
     } else {
         init(0)
@@ -484,7 +478,7 @@ expect hundred.ticks == 100 and hundred.stored == 7 and food_left(hundred) == 10
 expect List.first(hundred.ants) == Ok({ x: 7, y: 9, heading: 2, carrying: Bool.False })
 
 forty_two : Model
-forty_two = List.fold(indices(4), init(42), |m, _i| update(m, 1, "step 50"))
+forty_two = List.fold(RocList.indices(4), init(42), |m, _i| update(m, 1, "step 50"))
 expect forty_two.stored == 19 and food_left(forty_two) == 92 and carrying(forty_two) == 9
 expect List.first(forty_two.ants) == Ok({ x: 3, y: 6, heading: 4, carrying: Bool.True })
 
@@ -509,7 +503,7 @@ expect update(hundred, 1, "reset").ticks == 0 and update(hundred, 1, "reset").fo
 
 # Evaporation always reaches zero, and deposits stop at the cap.
 expect fade(1) == 0 and fade(1000) == 960 and fade(25) == 24
-expect List.get(List.fold(indices(60), List.repeat(0, 2), |t, _i| lay(t, 1)), 1) == Ok(trail_cap)
+expect List.get(List.fold(RocList.indices(60), List.repeat(0, 2), |t, _i| lay(t, 1)), 1) == Ok(trail_cap)
 
 expect Str.contains(view(seed0), "Ant Colony  tick 0  stored 0/120  food left 120")
 expect Str.contains(view(seed0), "|  N")

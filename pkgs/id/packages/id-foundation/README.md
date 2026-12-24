@@ -24,14 +24,19 @@ expect Duration.format(3661) == "1:01:01"
   six-digit input policy and sentinel contract.
 - **Ratio** compares two fractions exactly by Euclidean division, even where a
   cross product would overflow. `reduce` returns coprime terms, `nearest` rounds ties upward, `floor` /
-  `ceil` round down or up, `is_equal` checks exact equality, and `invert` flips
-  a fraction. A zero denominator returns `ZeroDenominator`.
+  `ceil` round down or up, `is_equal` checks exact equality, `invert` flips
+  a fraction, `is_zero` checks for a zero numerator, `is_whole` checks for
+  exact divisibility, and `min` / `max` select the smaller or larger fraction
+  without overflowing cross products (left wins ties). A zero denominator
+  returns `ZeroDenominator`.
 - **Duration** uses whole seconds. `parts` decomposes elapsed seconds into
   `{ hours, minutes, seconds }`, and `from_hms` validates minutes and seconds in
   0–59 with overflow checking (`InvalidDuration` / `Overflow`). `parse` requires
   unsigned hours and two digits each for minutes and seconds in 00–59, up to 26
   total bytes. Hours can exceed 23. Also exposes `is_zero`, `add_saturating`,
-  `sub_saturating`, `from_minutes` (`Overflow`), and `from_hours` (`Overflow`).
+  `sub_saturating`, `scale_saturating`, `diff`, `clamp`, `from_minutes`
+  (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`), and
+  `format_human` (concise unit suffixes such as `"0s"` or `"1h 2m 3s"`).
 - **Tokens** splits literal spaces via `words`, dropping empty runs. Quotes and
   tabs are ordinary characters. `arg` returns an empty string for missing
   arguments. `command` checks the raw UTF-8 byte budget before splitting and

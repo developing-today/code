@@ -1,6 +1,6 @@
 # Arc Sling
 
-A pure-Roc deterministic integer slingshot ballistics puzzle inspired by *Angry Birds* and *Scorched Earth*. Aim through seeded wind across **6 escalating destructible fortress stages**, trigger bridge-aware falling chain collapses, manage shot budgets and 3 shot types, earn 1–3 stars per stage, and inspect simultaneous prior failed arcs alongside winning arcs via `id-replay-overlay`.
+A pure-Roc deterministic integer slingshot ballistics puzzle inspired by _Angry Birds_ and _Scorched Earth_. Aim through seeded wind across **6 escalating destructible fortress stages**, trigger bridge-aware falling chain collapses, manage shot budgets and 3 shot types, earn 1–3 stars per stage, and inspect simultaneous prior failed arcs alongside winning arcs via `id-replay-overlay`.
 
 ## Shared Packages
 
@@ -19,14 +19,14 @@ Pure, zero-I/O, escape-free (`0x1B`-free), <= 78-column line-mode design support
 
 ## Stages (6 Escalating Fortresses)
 
-| Stage | Name | Wind Range | Shots | Heavy | Split | Par (3*/2*) | Targets |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Glass Outpost | -2..+2 | 4 | 1 | 1 | 1 / 2 | 1 |
-| 2 | Timber Watch | -3..+3 | 5 | 2 | 1 | 2 / 3 | 2 |
-| 3 | Twin Arches | -4..+4 | 5 | 2 | 2 | 2 / 3 | 2 |
-| 4 | Stone Bastion | -4..+4 | 6 | 2 | 2 | 2 / 4 | 2 |
-| 5 | Cascade Keep | -4..+4 | 6 | 3 | 2 | 3 / 4 | 3 |
-| 6 | Grand Citadel | -4..+4 | 7 | 3 | 3 | 3 / 5 | 3 |
+| Stage | Name          | Wind Range | Shots | Heavy | Split | Par (3*/2*) | Targets |
+| ----- | ------------- | ---------- | ----- | ----- | ----- | ----------- | ------- |
+| 1     | Glass Outpost | -2..+2     | 4     | 1     | 1     | 1 / 2       | 1       |
+| 2     | Timber Watch  | -3..+3     | 5     | 2     | 1     | 2 / 3       | 2       |
+| 3     | Twin Arches   | -4..+4     | 5     | 2     | 2     | 2 / 3       | 2       |
+| 4     | Stone Bastion | -4..+4     | 6     | 2     | 2     | 2 / 4       | 2       |
+| 5     | Cascade Keep  | -4..+4     | 6     | 3     | 2     | 3 / 4       | 3       |
+| 6     | Grand Citadel | -4..+4     | 7     | 3     | 3     | 3 / 5       | 3       |
 
 Every stage is verified at test time to start 100% structurally supported (grounded pillars, vertical stacks, and horizontal lintel spans anchored within 5 cells on both sides).
 
@@ -50,23 +50,23 @@ Every stage is verified at test time to start 100% structurally supported (groun
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `angle <5..85>` / `ang <n>` | Set launch angle (clamped to `5..85` deg) |
-| `power <10..100>` / `pow <n>` | Set launch power (clamped to `10..100`%) |
-| `up` / `u`, `down` / `d` | Adjust angle by `+5` / `-5` deg |
-| `right` / `+`, `left` / `-` | Adjust power by `+5` / `-5`% |
-| `preview` / `p` | Toggle trajectory preview dots (`.`) |
-| `stone` / `heavy` / `split` | Switch shot type (also `ammo <type>` / `shot <type>`) |
-| `fire` / `f` / `space` / `" "` | Launch projectile through seeded wind |
-| `next` / `n` | Advance to next stage after clearing current stage |
-| `retry` / `restart` | Retry current stage (retains prior replay ghost arcs) |
-| `reset` | Restart campaign from Stage 1 with current seed |
-| `seed <n>` | Start a fresh deterministic campaign with seed `n` |
-| `overlay` / `replays` | Toggle multi-replay overlay summary view |
-| `legend` / `l` | Toggle ASCII symbol legend |
-| `help` / `h` / `?` | Toggle command help |
-| `records` | Toggle canonical JSON export (`stdio_program` and `view`) |
+| Command                        | Effect                                                    |
+| ------------------------------ | --------------------------------------------------------- |
+| `angle <5..85>` / `ang <n>`    | Set launch angle (clamped to `5..85` deg)                 |
+| `power <10..100>` / `pow <n>`  | Set launch power (clamped to `10..100`%)                  |
+| `up` / `u`, `down` / `d`       | Adjust angle by `+5` / `-5` deg                           |
+| `right` / `+`, `left` / `-`    | Adjust power by `+5` / `-5`%                              |
+| `preview` / `p`                | Toggle trajectory preview dots (`.`)                      |
+| `stone` / `heavy` / `split`    | Switch shot type (also `ammo <type>` / `shot <type>`)     |
+| `fire` / `f` / `space` / `" "` | Launch projectile through seeded wind                     |
+| `next` / `n`                   | Advance to next stage after clearing current stage        |
+| `retry` / `restart`            | Retry current stage (retains prior replay ghost arcs)     |
+| `reset`                        | Restart campaign from Stage 1 with current seed           |
+| `seed <n>`                     | Start a fresh deterministic campaign with seed `n`        |
+| `overlay` / `replays`          | Toggle multi-replay overlay summary view                  |
+| `legend` / `l`                 | Toggle ASCII symbol legend                                |
+| `help` / `h` / `?`             | Toggle command help                                       |
+| `records`                      | Toggle canonical JSON export (`stdio_program` and `view`) |
 
 ## ASCII Symbols
 

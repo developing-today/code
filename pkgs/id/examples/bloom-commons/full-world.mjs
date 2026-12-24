@@ -2,6 +2,9 @@
 // node full-world.mjs
 // Run on demand, outside the normal deploy. Synthetic guests, in-memory
 // Miniflare storage, no network destination or production bindings.
+// Exercises the compiled `rules.wasm` guest built for Plaza guest ABI v1
+// (`../roc-world/ABI.md`, `../roc-world/platform.roc`: linear `memory` +
+// the 16 `plaza_*` exports, `plaza_abi_version() -> 1`).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";

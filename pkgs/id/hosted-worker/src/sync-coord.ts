@@ -226,6 +226,64 @@ export class SyncCoord {
     );
     return stale;
   }
+
+  /**
+   * Transition at most `limit` (clamped to 1..500) expired active sessions to
+   * `idle`, oldest first, to bound SQLite write-lock duration on large tenants.
+   */
+  expireStaleBatch(limit: number = DEFAULT_ACTIVE_LIST_LIMIT, nowMs: number = this.now()): number {
+    const bounded = Number.isInteger(limit)
+      ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
+      : DEFAULT_ACTIVE_LIST_LIMIT;
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT peer_id FROM sync_coord
+         WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?
+         ORDER BY updated_ms ASC, peer_id ASC
+         LIMIT ?`,
+        this.tenantId,
+        cutoff,
+        bounded,
+      )
+      .toArray();
+    if (rows.length === 0) return 0;
+    const placeholders = rows.map(() => "?").join(", ");
+    this.sql.exec(
+      `UPDATE sync_coord SET state = 'idle'
+       WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ? AND peer_id IN (${placeholders})`,
+      this.tenantId,
+      cutoff,
+      ...rows.map((row) => String(row.peer_id)),
+    );
+    return rows.length;
+  }
+
+  /** Single-query breakdown of live active, expired stale, and idle peer sessions. */
+  sessionCounts(nowMs: number = this.now()): { active: number; stale: number; idle: number; total: number } {
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT
+           COALESCE(SUM(CASE WHEN state = 'active' AND updated_ms > ? THEN 1 ELSE 0 END), 0) AS active_n,
+           COALESCE(SUM(CASE WHEN state = 'active' AND updated_ms <= ? THEN 1 ELSE 0 END), 0) AS stale_n,
+           COALESCE(SUM(CASE WHEN state = 'idle' THEN 1 ELSE 0 END), 0) AS idle_n,
+           COUNT(*) AS total_n
+         FROM sync_coord
+         WHERE tenant_id = ?`,
+        cutoff,
+        cutoff,
+        this.tenantId,
+      )
+      .toArray();
+    if (rows.length === 0) return { active: 0, stale: 0, idle: 0, total: 0 };
+    return {
+      active: Number(rows[0].active_n),
+      stale: Number(rows[0].stale_n),
+      idle: Number(rows[0].idle_n),
+      total: Number(rows[0].total_n),
+    };
+  }
 }
 
 function parseSyncCoordRow(row: Record<string, unknown>): SyncCoordRow {
