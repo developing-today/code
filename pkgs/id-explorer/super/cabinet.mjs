@@ -359,9 +359,17 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
       errors:{},error:null}
   }
   const signed=/^u-[a-f0-9]{64}$/.test(owner)
-  async function read(url,field,personal=false) {
+  async function read(url,field,personal=false,legacyURL=null) {
     if(!valid||typeof fetchImpl!=='function')throw Error('Unavailable')
     const response=await fetchImpl(url,{credentials:personal?'same-origin':'omit',cache:'no-store',mode:'same-origin',redirect:'error',signal})
+    // Older league Workers reject aroundViewer and limit. Fall back once,
+    // only on page one and only for this specific parameter rejection.
+    if(response.status===400&&legacyURL&&!signal?.aborted){
+      let failure
+      try{failure=await response.json()}catch{}
+      if(failure?.error==='Unexpected league parameters.'&&!signal?.aborted)
+        return read(legacyURL,field,personal)
+    }
     if(!response.ok)throw Error('HTTP '+response.status)
     const body=await response.json()
     if(!Array.isArray(body?.[field])||body.disabled||body.scope&&body.scope!==id)throw Error('Unavailable')
@@ -369,10 +377,10 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   }
   const encodedId=valid?encodeURIComponent(id):''
   const runsURL=valid?'/try/runs?appId='+encodedId+'&limit=50':''
-  const leagueQuery=valid?'scope='+encodedId+'&cohort=all&filter=global&trust=all&aroundViewer=1&includeOffline=1&limit='+size+
-    (startOffset>0?'&offset='+startOffset:''):''
+  const leagueBase='/try/league/api?scope='+encodedId+'&cohort=all&filter=global&trust=all&includeOffline=1'
+  const leagueURL=leagueBase+'&aroundViewer=1&limit='+size+(startOffset>0?'&offset='+startOffset:'')
   const [board,runs,mine,device]=await Promise.allSettled([
-    valid?read('/try/league/api?'+leagueQuery,'rows',signed):Promise.reject(Error('Unavailable')),
+    valid?read(leagueURL,'rows',signed,startOffset===0?leagueBase:null):Promise.reject(Error('Unavailable')),
     valid?read(runsURL,'items'):Promise.reject(Error('Unavailable')),
     valid&&signed?read(runsURL+'&mine=1','items',true):null,
     valid&&readLocal?Promise.resolve().then(()=>readLocal(id,owner)):[],

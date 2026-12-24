@@ -87,3 +87,33 @@ test('Transport oracle: public and private rankings are separate, trust tiers su
   assert.equal(offline.online,false)
   assert.deepEqual(offline.scores,[])
 })
+
+test('League compatibility oracle: retry only unsupported first-page parameters, retain tiers and permissions',async()=>{
+  const unsupported='Unexpected league parameters.'
+  for(const [status,error,offset,retry] of [
+    [400,unsupported,0,true],[400,unsupported,50,false],
+    [400,'Invalid scope.',0,false],[403,unsupported,0,false],[503,unsupported,0,false],
+  ]){
+    const calls=[]
+    const data=await fetchCabinetScores({id:appId},{owner,offset,fetchImpl:async(url,opts)=>{
+      const u=new URL(url,'https://id.test')
+      if(u.pathname!=='/try/league/api')return {ok:true,json:async()=>({items:[]})}
+      calls.push(u.searchParams)
+      assert.equal(opts.credentials,'same-origin')
+      assert.equal(u.searchParams.get('trust'),'all')
+      assert.equal(u.searchParams.get('scope'),appId)
+      assert.equal(u.searchParams.get('includeOffline'),'1')
+      if(calls.length===1)return {ok:false,status,json:async()=>({error})}
+      return {ok:true,json:async()=>({scope:appId,rows:[],offlineRows:[{displayName:'Fern',score:72}]})}
+    }})
+    assert.equal(calls.length,retry?2:1)
+    assert.ok(calls[0].has('limit')&&calls[0].has('aroundViewer'))
+    if(retry){
+      assert.deepEqual([...calls[1].keys()],['scope','cohort','filter','trust','includeOffline'])
+      assert.deepEqual(data.scores.map(row=>[row.player,row.score,row.tier]),[['Fern',72,'Offline']])
+      assert.equal(data.hasMore,false)
+      assert.equal(data.viewerRank,null)
+      assert.equal(data.error,null)
+    }else assert.equal(data.errors.leaderboard,'HTTP '+status)
+  }
+})
