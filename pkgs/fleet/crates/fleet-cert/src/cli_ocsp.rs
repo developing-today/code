@@ -72,8 +72,8 @@ pub(crate) fn resolve_issuer_record(
         let part = part.to_ascii_lowercase();
         candidates.retain(|r| r.partition == part);
     }
-    if let Some(leaf) = leaf {
-        if let Some(aki) = &leaf.aki {
+    if let Some(leaf) = leaf
+        && let Some(aki) = &leaf.aki {
             let aki_hex = crate::chain::hex_bytes(aki);
             let matched: Vec<&CertRecord> = candidates
                 .iter()
@@ -84,7 +84,6 @@ pub(crate) fn resolve_issuer_record(
                 candidates = matched;
             }
         }
-    }
     match candidates.len() {
         1 => Ok(candidates[0].clone()),
         0 => Err(CertError::usage(
@@ -210,7 +209,7 @@ pub(crate) fn ocsp_sign_cmd(rest: &[String], json_out: bool) -> Result<i32> {
                 )));
             }
             crate::ocsp::OcspSigner::Delegated {
-                cert,
+                cert: Box::new(cert),
                 key_file: "leaf.pk8".to_string(),
                 source: SignerSource {
                     key_dir: PathBuf::from(key_dir),

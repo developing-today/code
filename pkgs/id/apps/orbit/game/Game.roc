@@ -403,7 +403,7 @@ snapshot = |model| encode_or_crash(
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
         { key: "outcome", value: RocJson.String(model.outcome) },
-        { key: "folded", value: RocJson.Array(List.map(model.folded, |id| RocJson.String(id))) },
+        { key: "folded", value: RocJson.from_strings(model.folded) },
     ]),
 )
 

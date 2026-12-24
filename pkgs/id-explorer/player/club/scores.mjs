@@ -95,6 +95,30 @@ export function finalScores(id,r) {
   return scores?.every(validScore) ? scores : [];
 }
 
+// The hotel only receives a summary for this game and the active owner.
+// A personal score is never a league receipt. Keep partial runs watchable.
+export function cabinetHistoryRow(run, appId, owner) {
+  const header=run?.header, summary=run?.summary;
+  if (!owner || header?.appId!==appId || run.appId!==appId || header.runId!==run.runId ||
+      !/^[A-Za-z0-9_-]{8,128}$/.test(run.runId) ||
+      header.participants?.[0]?.playerId!==owner || !Array.isArray(run.frames) ||
+      run.frames.length<2 || !summary || summary.frameCount!==run.frames.length) return null;
+  const ended=summary.lifecycle==="ended";
+  const records=summary.records;
+  let score=null;
+  if (ended && records) {
+    try {
+      const points=finalScores(appId,records)[0];
+      if (validScore(points)) score=points;
+      // Personal practice scores can be ineligible for public verification.
+      else if (hasSoloBoard(appId) && soloFinished(appId,records) && validScore(records.score)) score=records.score;
+    } catch { /* An unrecognized record cannot supply points. */ }
+  }
+  return {runId:run.runId,appId,owner,startedAt:run.startedAt,endedAt:ended?summary.endedAt:null,
+    frameCount:run.frames.length,score,offline:!!run.offline,local:true,
+    replayable:!summary.truncated && run.frames[0]?.kind==="start"};
+}
+
 export function recordBest(book,id,r) {
   const scores = finalScores(id,r);
   if (!scores.length) return false;
@@ -742,6 +766,14 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   // Checkpoints refer to local slots, never names or public account IDs.
   return {
     style,sync,
+    openStandings() {
+      if (!services?.online) return false;
+      host.open=true;
+      if (verified) void loadVerified();
+      else void load(false);
+      publicPanel.scrollIntoView({block:"start"});
+      return true;
+    },
     seats:()=>[...book.order],
     restoreSeats(order) {
       if (!Array.isArray(order) || order.length!==4 || new Set(order).size!==4 ||

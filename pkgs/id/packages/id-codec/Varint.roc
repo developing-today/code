@@ -160,6 +160,41 @@ Varint := {}.{
     count_list : List(U8) -> Try(U64, Failure)
     count_list = |bytes| count_list_next(bytes, 0, 0)
 
+
+    ## Map a signed 64-bit integer to its canonical ZigZag unsigned representation.
+    zigzag_encode : I64 -> U64
+    zigzag_encode = |value| {
+        if value < 0 { I64.to_u64_wrap(-(value + 1)) * 2 + 1 }
+        else { I64.to_u64_wrap(value) * 2 }
+    }
+
+    ## Recover a signed 64-bit integer from its ZigZag unsigned representation.
+    zigzag_decode : U64 -> I64
+    zigzag_decode = |encoded| {
+        half = U64.to_i64_wrap(encoded / 2)
+        if encoded % 2 == 0 { half } else { -half - 1 }
+    }
+
+    ## Exact encoded byte length of `encode_bytes_framed(payload)` without allocating.
+    encoded_bytes_framed_len : List(U8) -> U64
+    encoded_bytes_framed_len = |payload| {
+        len = List.len(payload)
+        encoded_len(len) + len
+    }
+
+    ## Exact encoded byte length of `encode_str_framed(text)` without allocating a framed buffer.
+    encoded_str_framed_len : Str -> U64
+    encoded_str_framed_len = |text| {
+        len = List.len(Str.to_utf8(text))
+        encoded_len(len) + len
+    }
+
+    ## True when `bytes` decodes cleanly as a contiguous buffer of canonical unsigned varints.
+    is_valid_list : List(U8) -> Bool
+    is_valid_list = |bytes| match count_list(bytes) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
 }
 
 encoded_len_next : U64, U64 -> U64
@@ -294,3 +329,17 @@ expect match Varint.count_list(Varint.encode_list([0, 300, 16384])) {
     Err(_) => Bool.False
 }
 expect (match Varint.count_list([128]) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
+expect Varint.zigzag_encode(0) == 0
+expect Varint.zigzag_encode(-1) == 1
+expect Varint.zigzag_encode(1) == 2
+expect Varint.zigzag_encode(-2) == 3
+expect Varint.zigzag_decode(Varint.zigzag_encode(9223372036854775807)) == 9223372036854775807
+expect Varint.zigzag_decode(Varint.zigzag_encode(-9223372036854775808)) == -9223372036854775808
+expect Varint.encoded_bytes_framed_len([10, 20, 30]) == List.len(Varint.encode_bytes_framed([10, 20, 30]))
+expect Varint.encoded_bytes_framed_len([]) == 1
+expect Varint.encoded_str_framed_len("hello") == List.len(Varint.encode_str_framed("hello"))
+expect Varint.encoded_str_framed_len("") == 1
+expect Varint.is_valid_list([])
+expect Varint.is_valid_list(Varint.encode_list([0, 300, 16384]))
+expect !Varint.is_valid_list([128])
+expect !Varint.is_valid_list([128, 0])

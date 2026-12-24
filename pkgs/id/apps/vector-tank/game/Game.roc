@@ -584,8 +584,8 @@ records = |m| RocJson.encode_or(
         { key: "enemies", value: RocJson.Array(List.map(m.enemies, tank_json)) },
         { key: "shells", value: RocJson.Array(List.map(m.shells, |s| RocJson.Array([unum(s.id), num(s.x), num(s.y), unum(s.h), unum(s.owner), unum(s.life)]))) },
         { key: "blocks", value: RocJson.Array(List.map(m.blocks, |b| RocJson.Array([num(b.cx), num(b.cy), num(b.half)]))) },
-        { key: "screen", value: RocJson.Array(List.map(screen(m), |row| RocJson.String(row))) },
-        { key: "radar", value: RocJson.Array(List.map(radar(m), |row| RocJson.String(row))) },
+        { key: "screen", value: RocJson.from_strings(screen(m)) },
+        { key: "radar", value: RocJson.from_strings(radar(m)) },
         {
             key: "app_result",
             value: RocJson.Object([

@@ -193,6 +193,34 @@ Backoff := {}.{
             }
         }
     }
+
+    ## True when every scheduled retry uses the same delay (including immediate
+    ## policies and policies whose initial delay is already at or above ceiling).
+    is_fixed : Policy -> Bool
+    is_fixed = |policy| policy.initial == 0 or policy.initial >= policy.ceiling
+
+    ## Return the delay of the final scheduled attempt, or `Err(Exhausted)` when `retries == 0`.
+    last_delay : Policy -> Try(U64, [Exhausted])
+    last_delay = |policy| {
+        if policy.retries == 0 { Err(Exhausted) }
+        else { delay_for(policy, policy.retries - 1) }
+    }
+
+    ## Materialize up to 64 remaining retry delays starting at `used` in attempt order.
+    remaining_schedule : Policy, U64 -> Try(List(U64), [TooManyRetries])
+    remaining_schedule = |policy, used| {
+        rem = remaining(policy, used)
+        if rem > 64 { Err(TooManyRetries) }
+        else { Ok(build_schedule(policy.initial, policy.ceiling, policy.retries, used, List.with_capacity(rem))) }
+    }
+
+    ## Return the inclusive `[min, max]` range produced by `with_jitter(delay, _, max_jitter_pct)`.
+    jitter_bounds : U64, U64 -> { min : U64, max : U64 }
+    jitter_bounds = |delay, max_jitter_pct| {
+        pct = if max_jitter_pct > 100 { 100 } else { max_jitter_pct }
+        spread = (delay / 100) * pct + ((delay % 100) * pct) / 100
+        { min: delay - spread, max: delay }
+    }
 }
 
 sat_mul : U64, U64 -> U64
@@ -367,3 +395,27 @@ expect Backoff.with_decorrelated_jitter({ initial: 10, ceiling: 100, retries: 4 
 expect Backoff.with_decorrelated_jitter({ initial: 10, ceiling: 100, retries: 4 }, 50, 90) == 100
 expect Backoff.with_decorrelated_jitter({ initial: 10, ceiling: 100, retries: 4 }, 0, 20) == 30
 expect Backoff.with_decorrelated_jitter({ initial: 10, ceiling: 18446744073709551615, retries: 4 }, 18446744073709551615, 0) == 10
+expect Backoff.is_fixed(Backoff.none)
+expect Backoff.is_fixed(Backoff.fixed(25, 3))
+expect Backoff.is_fixed({ initial: 50, ceiling: 20, retries: 3 })
+expect !Backoff.is_fixed({ initial: 5, ceiling: 19, retries: 4 })
+expect Backoff.last_delay(Backoff.none) == Err(Exhausted)
+expect Backoff.last_delay({ initial: 5, ceiling: 19, retries: 4 }) == Ok(19)
+expect Backoff.last_delay({ initial: 5, ceiling: 100, retries: 2 }) == Ok(10)
+expect Backoff.remaining_schedule({ initial: 5, ceiling: 19, retries: 4 }, 1) == Ok([10, 19, 19])
+expect Backoff.remaining_schedule({ initial: 5, ceiling: 19, retries: 4 }, 4) == Ok([])
+expect Backoff.remaining_schedule({ initial: 5, ceiling: 19, retries: 100 }, 35) == Err(TooManyRetries)
+expect match Backoff.remaining_schedule({ initial: 5, ceiling: 19, retries: 100 }, 36) {
+    Ok(items) => List.len(items) == 64
+    Err(_) => Bool.False
+}
+expect {
+    b0 = Backoff.jitter_bounds(100, 0)
+    b20 = Backoff.jitter_bounds(100, 20)
+    b_clamped = Backoff.jitter_bounds(100, 150)
+    b_max = Backoff.jitter_bounds(18446744073709551615, 100)
+    b0.min == 100 and b0.max == 100
+        and b20.min == 80 and b20.max == 100
+        and b_clamped.min == 0 and b_clamped.max == 100
+        and b_max.min == 0 and b_max.max == 18446744073709551615
+}

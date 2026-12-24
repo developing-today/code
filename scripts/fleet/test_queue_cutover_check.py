@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import os
 import unittest
 from unittest.mock import patch
 
@@ -77,3 +78,18 @@ class TimerEvidence(unittest.TestCase):
             check.main(["d1", "unexpected"])
         self.assertEqual(err.exception.code, 2)
         call.assert_not_called()
+
+
+class MissingCredential(unittest.TestCase):
+    def test_missing_credential_names_the_secret(self):
+        # #30093: the failure must name which credential is absent.
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(SystemExit) as err:
+                check.main(["legacy"])
+        self.assertIn("CLOUDFLARE_API_TOKEN", str(err.exception))
+        self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
+        with patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "x"}, clear=True):
+            with self.assertRaises(SystemExit) as err:
+                check.main(["legacy"])
+        self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
+        self.assertNotIn("CLOUDFLARE_API_TOKEN,", str(err.exception))
