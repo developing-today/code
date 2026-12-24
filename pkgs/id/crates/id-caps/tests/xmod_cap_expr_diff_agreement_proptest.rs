@@ -7,8 +7,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::cap_agreement::{
-    SessionCapabilityAgreement, SilentNarrowingPolicy, diff_agreements,
-    evaluate_approval_policy,
+    SessionCapabilityAgreement, SilentNarrowingPolicy, diff_agreements, evaluate_approval_policy,
 };
 use id_caps::cap_diff;
 use id_caps::cap_expr::{

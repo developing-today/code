@@ -132,12 +132,12 @@ pub use worlds::{
 // `worlds` gates its world-hosting items behind `feature = "world-state"`; these
 // imports split the same way so the no-world build compiles (#13843).
 #[cfg(feature = "world-state")]
+pub use worlds::WORLDS_DIR;
+#[cfg(feature = "world-state")]
 use worlds::{
     OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, mail_sink, partition_create_refused,
     resolve_compiler,
 };
-#[cfg(feature = "world-state")]
-pub use worlds::WORLDS_DIR;
 use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
 
 /// Print a status line to stdout **without panicking** if stdout is gone.

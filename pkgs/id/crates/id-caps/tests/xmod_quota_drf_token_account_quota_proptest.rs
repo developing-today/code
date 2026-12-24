@@ -16,7 +16,8 @@ use proptest::prelude::*;
 
 fn mint_lease(grantor: &SigningKey, holder_pk: [u8; 32], ttl_ms: u64, nonce: u64) -> LeaseToken {
     let issuer_pk = grantor.verifying_key().to_bytes();
-    let lease_id = LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "pool", nonce);
+    let lease_id =
+        LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "pool", nonce);
     let grant = LeaseGrant {
         version: LEASE_WIRE_VERSION,
         lease_id,

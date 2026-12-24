@@ -17,8 +17,14 @@ fn empty_certified_used_caps_is_certified_pure() {
     );
     assert!(refused.is_err());
 
-    let uc = UsedCaps::new(BTreeSet::new(), false, BTreeSet::from(["main".to_owned()]), false, BTreeSet::new())
-        .unwrap();
+    let uc = UsedCaps::new(
+        BTreeSet::new(),
+        false,
+        BTreeSet::from(["main".to_owned()]),
+        false,
+        BTreeSet::new(),
+    )
+    .unwrap();
     assert!(uc.used().is_empty());
     assert!(!uc.certified());
     assert!(!uc.is_certified_pure());
@@ -32,8 +38,14 @@ fn empty_certified_used_caps_is_certified_pure() {
 
 #[test]
 fn uncertified_used_caps_is_never_certified_pure() {
-    let uc = UsedCaps::new(BTreeSet::new(), false, BTreeSet::from(["main".to_owned()]), false, BTreeSet::new())
-        .unwrap();
+    let uc = UsedCaps::new(
+        BTreeSet::new(),
+        false,
+        BTreeSet::from(["main".to_owned()]),
+        false,
+        BTreeSet::new(),
+    )
+    .unwrap();
     assert!(!uc.certified());
     assert!(!uc.is_certified_pure());
 

@@ -45,9 +45,7 @@ fn query_path_cap_attenuation_enforces_subset_non_empty_and_expiry() {
         expires_at: 500,
     };
 
-    let sub = cap
-        .attenuate(&[d1], 400)
-        .expect("valid subset attenuation");
+    let sub = cap.attenuate(&[d1], 400).expect("valid subset attenuation");
     assert_eq!(sub.query_digests, BTreeSet::from([d1]));
     assert_eq!(sub.expires_at, 400);
 
@@ -81,5 +79,8 @@ fn query_cap_error_classes_and_from_cap_conversion() {
     assert!(path.query_digests.contains(&single.query_digest));
     assert!(!PathIssueError::EmptyPathSet.to_string().is_empty());
     assert!(!ServeError::Expired.class().is_empty());
-    assert_ne!(ServeError::Expired.class(), ServeError::DigestMismatch.class());
+    assert_ne!(
+        ServeError::Expired.class(),
+        ServeError::DigestMismatch.class()
+    );
 }

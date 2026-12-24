@@ -6,9 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, ensure};
 use id_cli::publications::{Placement, Publication, Registry};
-use id_cli::publications_runtime::{
-    ListenerFactory, LiveListener, MountSink, PublicationManager,
-};
+use id_cli::publications_runtime::{ListenerFactory, LiveListener, MountSink, PublicationManager};
 
 struct FakeListener {
     addr: SocketAddr,
@@ -65,7 +63,13 @@ fn publication_manager_publishes_lists_and_unpublishes_path_mount() {
     let dir = tempfile::tempdir().unwrap();
     let reg_path = dir.path().join("publications.json");
     let sink = FakeMountSink::default();
-    let mut mgr = PublicationManager::new(Registry::default(), reg_path, Vec::new(), FakeFactory, sink.clone());
+    let mut mgr = PublicationManager::new(
+        Registry::default(),
+        reg_path,
+        Vec::new(),
+        FakeFactory,
+        sink.clone(),
+    );
     assert!(mgr.list().is_empty());
 
     let pub_item = Publication {
@@ -79,7 +83,11 @@ fn publication_manager_publishes_lists_and_unpublishes_path_mount() {
     assert!(warning.is_none());
     assert_eq!(mgr.list().len(), 1);
     assert_eq!(
-        sink.mounts.lock().unwrap().get("/custom-arena").map(String::as_str),
+        sink.mounts
+            .lock()
+            .unwrap()
+            .get("/custom-arena")
+            .map(String::as_str),
         Some("arena")
     );
 
@@ -93,7 +101,13 @@ fn publication_manager_publishes_lists_and_unpublishes_path_mount() {
 fn publication_manager_binds_listener_and_records_actual_addr() {
     let dir = tempfile::tempdir().unwrap();
     let reg_path = dir.path().join("publications.json");
-    let mut mgr = PublicationManager::new(Registry::default(), reg_path, Vec::new(), FakeFactory, FakeMountSink::default());
+    let mut mgr = PublicationManager::new(
+        Registry::default(),
+        reg_path,
+        Vec::new(),
+        FakeFactory,
+        FakeMountSink::default(),
+    );
 
     let placement = Placement::Listener {
         addr: "127.0.0.1:0".parse().unwrap(),
@@ -117,7 +131,13 @@ fn publication_manager_binds_listener_and_records_actual_addr() {
 fn publication_manager_restore_is_quiet_for_empty_registry() {
     let dir = tempfile::tempdir().unwrap();
     let reg_path = dir.path().join("publications.json");
-    let mut mgr = PublicationManager::new(Registry::default(), reg_path, Vec::new(), FakeFactory, FakeMountSink::default());
+    let mut mgr = PublicationManager::new(
+        Registry::default(),
+        reg_path,
+        Vec::new(),
+        FakeFactory,
+        FakeMountSink::default(),
+    );
     assert!(mgr.restore().unwrap().is_empty());
     assert!(mgr.list().is_empty());
 }

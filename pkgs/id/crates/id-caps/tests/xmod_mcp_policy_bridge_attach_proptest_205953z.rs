@@ -15,9 +15,7 @@ use id_caps::mcp_attach::{
 use id_caps::mcp_bridge::{
     BridgeSession, FORBIDDEN_TOOL_NAMES, ToolDefinition, v1_tool_definitions,
 };
-use id_caps::mcp_policy::{
-    CapabilityCeiling, PolicyOutcome, PolicySession, Quota, RoleGrant,
-};
+use id_caps::mcp_policy::{CapabilityCeiling, PolicyOutcome, PolicySession, Quota, RoleGrant};
 use id_caps::role_config::QuotaClass;
 use proptest::prelude::*;
 

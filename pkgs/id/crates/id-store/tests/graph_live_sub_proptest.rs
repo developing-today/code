@@ -99,9 +99,9 @@ fn drain_view(bridge: &mut GraphLiveSubBridge, sub_id: u64, out: &mut BTreeSet<T
             SubEvent::Stalled { .. } => {
                 bridge.grant_credits(sub_id, 16).unwrap();
             }
-            SubEvent::Heartbeat { .. }
-            | SubEvent::Resumed { .. }
-            | SubEvent::Terminated { .. } => break,
+            SubEvent::Heartbeat { .. } | SubEvent::Resumed { .. } | SubEvent::Terminated { .. } => {
+                break;
+            }
         }
     }
 }

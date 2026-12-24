@@ -2,9 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_caps::library_attach::{
-    AttachmentRegistry, EntityRecord, LibraryOffer, LibraryVersion,
-};
+use id_caps::library_attach::{AttachmentRegistry, EntityRecord, LibraryOffer, LibraryVersion};
 
 #[test]
 fn library_version_parse_and_reject_invalid() {

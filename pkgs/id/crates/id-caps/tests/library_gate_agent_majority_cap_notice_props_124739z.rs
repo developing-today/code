@@ -18,7 +18,9 @@ use id_caps::cap_notice::{
 };
 use id_caps::library_gate::{GateInputs, GateOutcome, GateSubreason, check_import};
 use id_caps::library_manifest::PlatformRequirement;
-use id_caps::library_resolution::{CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord};
+use id_caps::library_resolution::{
+    CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord,
+};
 use id_caps::role_config::RoleRegistry;
 use id_caps::work_surfaces::SurfaceActor;
 use id_caps::world_agents::AgentPresence;

@@ -1,16 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::query_ceiling::{
-    serve_within_ceiling, CeilingAttenuateError, CeilingQueryCap, CeilingServeError,
+    CeilingAttenuateError, CeilingQueryCap, CeilingServeError, serve_within_ceiling,
 };
 use id_core::freshness::{Frontier, InputFrontier, InputId};
 use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
 use id_core::graph::term::{Term, Triple};
-use id_core::signed_envelope::LogicalGraphId;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
+use id_core::signed_envelope::LogicalGraphId;
 
 fn graph(n: u8) -> LogicalGraphId {
     LogicalGraphId::new([n; 32])
@@ -59,7 +59,8 @@ fn ceiling_admits_at_or_below_frontier_and_refuses_above() {
     assert!(cap.admits(&frontier(10)));
     assert!(!cap.admits(&frontier(11)));
 
-    let page = serve_within_ceiling(&cap, &q, &snap, &frontier(10), &Profile::INITIAL, 500).unwrap();
+    let page =
+        serve_within_ceiling(&cap, &q, &snap, &frontier(10), &Profile::INITIAL, 500).unwrap();
     assert_eq!(page.rows.len(), 1);
     assert_eq!(
         serve_within_ceiling(&cap, &q, &snap, &frontier(11), &Profile::INITIAL, 500).unwrap_err(),
@@ -91,7 +92,8 @@ fn expired_ceiling_cap_refuses_with_expired_class() {
     let snap = snapshot();
     let q = query_for(7);
     let cap = CeilingQueryCap::issue(graph(7), &q, frontier(10), 1_000);
-    let err = serve_within_ceiling(&cap, &q, &snap, &frontier(5), &Profile::INITIAL, 1_000).unwrap_err();
+    let err =
+        serve_within_ceiling(&cap, &q, &snap, &frontier(5), &Profile::INITIAL, 1_000).unwrap_err();
     assert_eq!(err, CeilingServeError::Expired);
     assert_eq!(err.class(), "cap_expired");
 }

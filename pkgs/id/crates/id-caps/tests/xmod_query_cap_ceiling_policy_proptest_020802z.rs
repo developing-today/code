@@ -52,7 +52,12 @@ fn arb_origin() -> impl Strategy<Value = QueryOrigin> {
 }
 
 fn empty_query() -> Query {
-    Query { patterns: vec![], projection: vec![], limit: None, cursor: None }
+    Query {
+        patterns: vec![],
+        projection: vec![],
+        limit: None,
+        cursor: None,
+    }
 }
 
 fn rel_ceiling(seq: u64) -> FreshnessFrontier {

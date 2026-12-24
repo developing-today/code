@@ -16,9 +16,9 @@ use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::graph::journal::{
-    CheckpointTrustPolicy, JournalCheckpointPolicy, JournalEntry, JournalGenesis, JournalHighWater, JournalMode,
-    JournalPayload, JournalScope, OpenedJournalEntry, OpenedJournalGenesis, WriterSetSpec,
-    advance_chain_acc, expected_skip_target, genesis_chain_acc,
+    CheckpointTrustPolicy, JournalCheckpointPolicy, JournalEntry, JournalGenesis, JournalHighWater,
+    JournalMode, JournalPayload, JournalScope, OpenedJournalEntry, OpenedJournalGenesis,
+    WriterSetSpec, advance_chain_acc, expected_skip_target, genesis_chain_acc,
 };
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
@@ -54,7 +54,12 @@ fn make_genesis(writer: &SigningKey, witness: &SigningKey, tag: &str) -> OpenedJ
         initial_writer_set: WriterSetSpec { epoch: 0, writers },
         checkpoint_policy: policy,
     }
-    .sign(LogicalGraphId::new([1u8; 32]), "test/genesis", "owner", writer)
+    .sign(
+        LogicalGraphId::new([1u8; 32]),
+        "test/genesis",
+        "owner",
+        writer,
+    )
     .unwrap()
 }
 
@@ -72,9 +77,16 @@ fn make_entry(
         prev: vec![prev],
         skip_prev,
         writer_set_epoch: 0,
-        payload: JournalPayload::InlineCbor(encode_canonical(&Value::Text(label.to_owned())).unwrap()),
+        payload: JournalPayload::InlineCbor(
+            encode_canonical(&Value::Text(label.to_owned())).unwrap(),
+        ),
     }
-    .sign(LogicalGraphId::new([2u8; 32]), "test/entry", "writer", writer)
+    .sign(
+        LogicalGraphId::new([2u8; 32]),
+        "test/entry",
+        "writer",
+        writer,
+    )
     .unwrap()
 }
 
