@@ -411,7 +411,7 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
     use serde_json::Value;
 
-    use super::CentralRegistryClient;
+    use super::{CentralRegistryClient, CentralRegistryError};
     use crate::hosted_binding::{CeremonyError, HostedBindingService, RebindRecord};
 
     fn request(stream: &mut TcpStream) -> String {

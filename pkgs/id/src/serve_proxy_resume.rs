@@ -356,7 +356,7 @@ mod tests {
             let acknowledged = if frames.is_empty() { 0 } else { u64::from(ack_seed) % (frames.len() as u64 + 1) };
             let expected = frames.iter().skip(acknowledged as usize).cloned().collect::<Vec<_>>();
             let expected_bytes = expected.iter().map(|frame| frame.payload.len()).sum::<usize>() as u64;
-            prop_assert_eq!(replay.resume_stream(7, acknowledged).unwrap(), expected);
+            prop_assert_eq!(replay.resume_stream(7, acknowledged).unwrap(), expected.clone());
             prop_assert_eq!(replay.buffered_bytes(), expected_bytes);
             prop_assert_eq!(replay.buffered_frame_count(), expected.len());
         }

@@ -40,8 +40,8 @@ pub(super) async fn serve<T, F>(
 where
     F: Future<Output = Result<()>>,
 {
-    let mut attempted = 0;
-    let mut served = 0;
+    let mut attempted: usize = 0;
+    let mut served: usize = 0;
     let run = async {
         let pending = incoming
             .take(budget)

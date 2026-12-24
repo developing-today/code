@@ -913,7 +913,8 @@ mod tests {
         assert!(!broker.is_connected("device-1"));
 
         let mut device =
-            FakeDevice::with_journal_capacity("device-1", "worlds/abc", example_manifest(), 8);
+            FakeDevice::with_journal_capacity("device-1", "worlds/abc", example_manifest(), 8)
+                .unwrap();
         assert!(!device.is_connected());
         assert_eq!(device.failed_attempts(), 0);
         assert_eq!(device.journal_len(), 0);
