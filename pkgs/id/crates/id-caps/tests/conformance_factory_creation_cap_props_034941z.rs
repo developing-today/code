@@ -180,7 +180,7 @@ proptest! {
         prop_assert!(matches!(
             ledger.authorize(&cap, &req, expires_at),
             Err(CreationDenial::Expired { .. })
-        ));
+        ), "expected CreationDenial");
         prop_assert_eq!(ledger.used(&cap.grant), 0);
 
         // Consume full quota, then verify exhaustion event is recorded.

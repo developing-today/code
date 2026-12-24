@@ -87,7 +87,7 @@ proptest! {
         cap_name in "[a-z0-9_.-]{1,24}",
         include_unknown in any::<bool>(),
     ) {
-        let registry = &*PROVIDER_REGISTRY;
+        let registry = &PROVIDER_REGISTRY;
 
         // Empty pure profile is certified and pure.
         let empty = CapabilityProfile::empty_pure();

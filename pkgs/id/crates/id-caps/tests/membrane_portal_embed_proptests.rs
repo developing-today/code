@@ -216,14 +216,14 @@ proptest! {
         // Viewport-only (no channels).
         let vp = evaluate_embed(&host, &child, &[], &waived, &PROVIDER_REGISTRY);
         prop_assert_eq!(vp.kind, EmbedKind::ViewportOnly);
-        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }));
+        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }), "expected EmbedDisclosure");
         prop_assert!(vp.exfiltration_warnings.is_empty());
 
         // Data-coupled with one named channel.
         let channels = [EmbedChannel::new(&channel_name, direction)];
         let dc = evaluate_embed(&host, &child, &channels, &waived, &PROVIDER_REGISTRY);
         prop_assert_eq!(dc.kind, EmbedKind::DataCoupled);
-        prop_assert!(matches!(dc.disclosure, EmbedDisclosure::Union { .. }));
+        prop_assert!(matches!(dc.disclosure, EmbedDisclosure::Union { .. }), "expected EmbedDisclosure");
         prop_assert!(unannotated_names(&child, &PROVIDER_REGISTRY).contains(&unannotated_cap));
         prop_assert!(dc.unannotated.contains(&unannotated_cap));
 
@@ -239,19 +239,19 @@ proptest! {
         if !host_certified {
             prop_assert!(dc.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "host".to_owned(),
-            }));
+            }), "condition must hold");
         }
         if !child_certified {
             prop_assert!(dc.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "child".to_owned(),
-            }));
+            }), "condition must hold");
         }
         if !waive_unannotated {
             let mut expected = BTreeSet::new();
             expected.insert(unannotated_cap);
             prop_assert!(dc.refusals.contains(&EmbedRefusal::UnannotatedProviders {
                 names: expected,
-            }));
+            }), "condition must hold");
         }
     }
 }

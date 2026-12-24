@@ -121,12 +121,13 @@ proptest! {
         // Meet semilattice laws: commutativity, associativity, idempotence.
         prop_assert_eq!(p1.narrow(&p2), p2.narrow(&p1));
         prop_assert_eq!(p1.narrow(&p2).narrow(&p3), p1.narrow(&p2.narrow(&p3)));
-        prop_assert_eq!(p1.narrow(&p1), p1);
+        prop_assert_eq!(p1.narrow(&p1), p1.clone());
 
         let narrowed = p1.narrow(&p2);
         prop_assert!(narrowed.scope <= p1.scope && narrowed.scope <= p2.scope);
         prop_assert!(narrowed.mode <= p1.mode && narrowed.mode <= p2.mode);
-        prop_assert_eq!(narrowed.disclosure.as_str(), narrowed.default_disclosure().as_str());
+        let default_disclosure = narrowed.default_disclosure();
+        prop_assert_eq!(narrowed.disclosure.as_str(), default_disclosure.as_str());
 
         // Wire-name round-trips for scope and access mode.
         prop_assert_eq!(

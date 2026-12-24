@@ -173,7 +173,7 @@ proptest! {
 
         let mut c3 = Charter::default();
         c3.notice_ms = MAX_PERIOD_MS + extra_period;
-        prop_assert!(matches!(c3.validate(), Err(ConstitutionError::PeriodTooLong { .. })));
+        prop_assert!(matches!(c3.validate(), Err(ConstitutionError::PeriodTooLong { .. })), "expected ConstitutionError");
 
         let names: BTreeSet<&str> = OwnershipScope::ALL.iter().map(|s| s.as_str()).collect();
         prop_assert_eq!(names.len(), OwnershipScope::ALL.len());

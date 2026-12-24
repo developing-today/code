@@ -160,7 +160,7 @@ proptest! {
                     prop_assert_eq!(narrowed.expires_at, narrow_exp);
                 }
             } else {
-                prop_assert!(matches!(att, Err(PathAttenuateError::WidenedExpiry { .. })));
+                prop_assert!(matches!(att, Err(PathAttenuateError::WidenedExpiry { .. })), "expected PathAttenuateError");
             }
         }
     }

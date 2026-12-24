@@ -153,9 +153,9 @@ proptest! {
             source: ImportSource::Registry,
         };
         let cyc_rec = resolve_import(&cyc_reg, &cyc_req, None);
-        prop_assert!(matches!(cyc_rec.outcome, ResolutionOutcome::Refused(ResolutionRefusal::Cycle { .. })));
+        prop_assert!(matches!(cyc_rec.outcome, ResolutionOutcome::Refused(ResolutionRefusal::Cycle { .. })), "expected ResolutionOutcome");
         let cyc_verdict = check_import(&cyc_rec, &PROVIDER_REGISTRY, &uncert_inputs);
-        prop_assert!(matches!(cyc_verdict.outcome, GateOutcome::ResolutionRefused(ResolutionRefusal::Cycle { .. })));
+        prop_assert!(matches!(cyc_verdict.outcome, GateOutcome::ResolutionRefused(ResolutionRefusal::Cycle { .. })), "expected GateOutcome");
         prop_assert!(cyc_verdict.diagnostic.is_none());
 
         // Pin conflict between two manifests in closure is refused with ascending pins.

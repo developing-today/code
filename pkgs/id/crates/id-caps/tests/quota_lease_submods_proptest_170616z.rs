@@ -216,7 +216,7 @@ proptest! {
                 prop_assert!(matches!(
                     neg,
                     Err(LeasePolicyError::RequestedTtlBelowMin { .. })
-                ));
+                ), "expected LeasePolicyError");
             }
             Some(req) => {
                 let Ok(terms) = neg else {

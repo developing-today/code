@@ -180,7 +180,7 @@ proptest! {
         };
         let mut meter = EventMeter::new();
         for _ in 0..events_cap {
-            prop_assert!(matches!(meter.charge(&policy, "speaker", t0), Charge::Allowed));
+            prop_assert!(matches!(meter.charge(&policy, "speaker", t0), Charge::Charged { .. }), "expected Charged");
         }
         prop_assert!(matches!(
             meter.charge(&policy, "speaker", t0),
@@ -192,7 +192,7 @@ proptest! {
         prop_assert!(meter.exhausted(&policy, after_window).is_empty());
         prop_assert!(matches!(
             meter.charge(&policy, "speaker", after_window),
-            Charge::Allowed
+            Charge::Charged { .. }
         ));
     }
 }

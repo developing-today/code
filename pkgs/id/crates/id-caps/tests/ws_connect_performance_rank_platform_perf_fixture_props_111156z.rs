@@ -86,15 +86,15 @@ proptest! {
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": wss_url,
             "protocols": [proto.clone(), proto.clone()],
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": wss_url,
             "max_message_bytes": 0u32,
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": wss_url,
             "idle_timeout_ms": MIN_WS_IDLE_TIMEOUT_MS - 1,
-        })).is_err());
+        })).is_err(), "condition must hold");
 
         // Negotiated subprotocol check.
         prop_assert_eq!(check_negotiated_protocol(&[proto.clone()], None).unwrap(), None);
@@ -113,9 +113,9 @@ proptest! {
         .unwrap();
         prop_assert_eq!(net.protocol, NetProtocol::Tcp);
         prop_assert_eq!(net.port, port);
-        prop_assert!(net_entry_admits(&format!("{host}:{port}"), &net));
+        prop_assert!(net_entry_admits(&format!("{host}:{port}"), &net), "condition must hold");
         prop_assert!(!net_entry_admits(&host, &net));
-        prop_assert!(validate_net_connect(&serde_json::json!({ "host": host, "port": 0u32 })).is_err());
+        prop_assert!(validate_net_connect(&serde_json::json!({ "host": host, "port": 0u32 })).is_err(), "condition must hold");
 
         // ws.send requires exactly one of text or data.
         let sent = validate_ws_send(&serde_json::json!({
@@ -125,12 +125,12 @@ proptest! {
         .unwrap();
         prop_assert_eq!(sent.socket, socket_id);
         prop_assert_eq!(sent.payload, WsPayload::Text(payload_text));
-        prop_assert!(validate_ws_send(&serde_json::json!({ "socket": socket_id })).is_err());
+        prop_assert!(validate_ws_send(&serde_json::json!({ "socket": socket_id })).is_err(), "condition must hold");
         prop_assert!(validate_ws_send(&serde_json::json!({
             "socket": socket_id,
             "text": "a",
             "data": "YQ==",
-        })).is_err());
+        })).is_err(), "condition must hold");
 
         // net.send & close bounds.
         let (sock, data) = validate_net_send(&serde_json::json!({
@@ -144,7 +144,7 @@ proptest! {
         prop_assert!(validate_net_send(&serde_json::json!({
             "socket": socket_id,
             "data": overlong_b64,
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert_eq!(validate_ws_close(&serde_json::json!({ "socket": socket_id })).unwrap(), socket_id);
         prop_assert_eq!(validate_net_close(&serde_json::json!({ "socket": socket_id })).unwrap(), socket_id);
     }

@@ -11,7 +11,7 @@ use id_caps::library_attach::{
 use id_caps::preflight::{DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight};
 use id_caps::role_config::RoleRegistry;
 use id_caps::shared_review::{DecideError, OfferRefusal, SharedEditQueue, SharedOp};
-use id_caps::work_surfaces::{BoardDefinition, SurfaceActor, WorkSurfaces};
+use id_caps::work_surfaces::{BoardDefinition, ItemDraft, SurfaceActor, WorkSurfaces};
 use proptest::prelude::*;
 
 fn caps(names: &[&str]) -> BTreeSet<String> {
@@ -83,14 +83,17 @@ proptest! {
         reg.install_starters("owner", now);
         let _ = reg.grant("observer", AgentId([5; 32]), "owner", now);
 
-        let mut surfaces = WorkSurfaces::new("studio", "owner");
-        let _ = surfaces.define_board(BoardDefinition::new("work"), "owner", now);
+        let mut surfaces = WorkSurfaces::new("studio");
+        let _ = surfaces.define_board(BoardDefinition::starter("work"), "owner", now);
 
         let mut queue = SharedEditQueue::new(ttl);
-        let op = SharedOp::PostCard {
+        let op = SharedOp::Create {
             board: "work".to_owned(),
-            title: "t".to_owned(),
-            body: "b".to_owned(),
+            draft: ItemDraft {
+                title: "t".to_owned(),
+                description: "b".to_owned(),
+                ..Default::default()
+            },
         };
 
         // Human owner cannot offer into the agent review queue.
@@ -109,7 +112,7 @@ proptest! {
         // Denying a nonexistent request fails cleanly.
         prop_assert_eq!(
             queue.deny(999, "owner", now),
-            Err(DecideError::NotFound)
+            Err(DecideError::NotPending)
         );
     }
 

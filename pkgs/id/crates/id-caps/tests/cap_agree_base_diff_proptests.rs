@@ -200,7 +200,7 @@ proptest! {
         prop_assert!(matches!(
             evaluate_connect(None, &rel_v1, Some(&base_set)),
             ConnectVerdict::FirstConnect { .. }
-        ));
+        ), "condition must hold");
 
         // Same release + table short-circuits to SameReleaseAndTable.
         prop_assert_eq!(
@@ -286,7 +286,7 @@ proptest! {
         prop_assert!(matches!(
             tampered.verify_integrity(),
             Err(AgreementVerificationError::DigestMismatch { .. })
-        ));
+        ), "expected AgreementVerificationError");
         prop_assert_eq!(
             tampered.evaluate_against_baseline(None, &PROVIDER_REGISTRY),
             ConnectVerdict::Hold(uncomputable_diff())
@@ -301,7 +301,7 @@ proptest! {
         let cand_set: BTreeSet<&str> = cand_caps.iter().copied().collect();
         if base_set == cand_set {
             prop_assert!(diff.is_equivalent());
-            prop_assert!(matches!(decision, ApprovalDecision::AutoApproveEquivalent { .. }));
+            prop_assert!(matches!(decision, ApprovalDecision::AutoApproveEquivalent { .. }), "expected ApprovalDecision");
             prop_assert!(decision.is_auto_approved());
         } else if cand_set.is_subset(&base_set) {
             prop_assert!(diff.is_strictly_narrower_or_equal());
@@ -312,11 +312,11 @@ proptest! {
                     must_rebaseline: true,
                     ..
                 }
-            ));
+            ), "expected ApprovalDecision");
             prop_assert!(decision.is_auto_approved());
         } else {
             prop_assert!(diff.has_widening());
-            prop_assert!(matches!(decision, ApprovalDecision::RequireExplicitConsent { .. }));
+            prop_assert!(matches!(decision, ApprovalDecision::RequireExplicitConsent { .. }), "expected ApprovalDecision");
             prop_assert!(!decision.is_auto_approved());
         }
     }

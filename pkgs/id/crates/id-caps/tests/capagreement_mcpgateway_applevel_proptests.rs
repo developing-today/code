@@ -156,13 +156,13 @@ proptest! {
         prop_assert!(matches!(
             tampered.verify_integrity(),
             Err(AgreementVerificationError::DigestMismatch { .. })
-        ));
+        ), "expected AgreementVerificationError");
 
         // Approval policy must auto-approve equivalent valid agreements and
         // refuse tampered candidates with IntegrityInvalid.
         let policy = SilentNarrowingPolicy::default();
         let ok_decision = evaluate_approval_policy(&agreement, &agreement, None, None, None, &policy);
-        prop_assert!(matches!(ok_decision, ApprovalDecision::AutoApproveEquivalent { .. }));
+        prop_assert!(matches!(ok_decision, ApprovalDecision::AutoApproveEquivalent { .. }), "expected ApprovalDecision");
         prop_assert!(diff_agreements(&agreement, &agreement, None).is_equivalent());
 
         let bad_decision = evaluate_approval_policy(&agreement, &tampered, None, None, None, &policy);
@@ -171,7 +171,7 @@ proptest! {
                 prop_assert!(triggers.iter().any(|t| matches!(
                     t,
                     ConsentTrigger::IntegrityInvalid { side: "candidate" }
-                )));
+                )), "expected ConsentTrigger");
             }
             other => prop_assert!(false, "expected RequireExplicitConsent, got {other:?}"),
         }

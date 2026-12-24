@@ -299,7 +299,7 @@ proptest! {
                 a.cap_result.lines().filter(|l| l.starts_with("    Got")).count(),
                 canonical.len()
             );
-            prop_assert!(a.cap_result.contains("    Refused({ code : Str }),"));
+            prop_assert!(a.cap_result.contains("    Refused({ code : Str }),"), "condition must hold");
         }
     }
 

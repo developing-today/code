@@ -32,8 +32,8 @@ proptest! {
         prop_assert_eq!(embed.mode, CompositionMode::Embed);
         prop_assert!(embed.unified.is_none());
         prop_assert!(!embed.allow_direct_ipc);
-        prop_assert_eq!(embed.parent_effective, parent);
-        prop_assert_eq!(embed.child_effective, child);
+        prop_assert_eq!(embed.parent_effective, parent.clone());
+        prop_assert_eq!(embed.child_effective, child.clone());
 
         let cross_err = check_cross_boundary_call(
             CompositionMode::Embed,

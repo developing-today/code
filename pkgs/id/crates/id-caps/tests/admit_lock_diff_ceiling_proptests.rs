@@ -118,8 +118,8 @@ proptest! {
         let removed = diff_locks(&restricted, &empty);
         prop_assert_eq!(added.len(), 1);
         prop_assert_eq!(removed.len(), 1);
-        prop_assert!(matches!(added[0], LockChange::Added { verb: v, nodes: 1, depth: 1 } if v == verb));
-        prop_assert!(matches!(removed[0], LockChange::Removed { verb: v, nodes: 1, depth: 1 } if v == verb));
+        prop_assert!(matches!(added[0], LockChange::Added { verb: v, nodes: 1, depth: 1 } if v == verb), "expected LockChange");
+        prop_assert!(matches!(removed[0], LockChange::Removed { verb: v, nodes: 1, depth: 1 } if v == verb), "expected LockChange");
 
         // Over a probe without the role and a probe with the role:
         // empty -> restricted strictly Narrows; restricted -> empty strictly Widens.
@@ -161,7 +161,7 @@ proptest! {
         );
         prop_assert_eq!(findings.len(), 3);
         for f in &findings {
-            prop_assert!(matches!(f, CeilingAuditFinding::PurityLevelExceedsDeclaration { .. }));
+            prop_assert!(matches!(f, CeilingAuditFinding::PurityLevelExceedsDeclaration { .. }), "expected CeilingAuditFinding");
             prop_assert!(f.is_purity_finding());
         }
     }

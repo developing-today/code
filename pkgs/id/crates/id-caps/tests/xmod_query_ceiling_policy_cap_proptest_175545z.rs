@@ -11,6 +11,7 @@ use id_core::freshness::{Frontier as FreshnessFrontier, InputFrontier, InputId};
 use id_core::graph::query::{
     DisclosureProfile, GraphReadPolicy, Query, TermPattern, TriplePattern, Variable,
 };
+use id_core::graph::cursor::Frontier;
 use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
 
@@ -170,7 +171,7 @@ proptest! {
             return Ok(());
         };
         let graph = LogicalGraphId::new([graph_byte; 32]);
-        let cap = QueryCap::issue(graph, &query, exp1);
+        let cap = QueryCap::issue(graph, &query, Frontier([graph_byte; 32]), exp1);
         let path_cap = QueryPathCap::from_cap(&cap);
 
         prop_assert_eq!(cap.is_expired(now), now >= exp1);

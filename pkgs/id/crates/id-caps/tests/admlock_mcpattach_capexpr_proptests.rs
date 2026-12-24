@@ -240,7 +240,7 @@ proptest! {
         prop_assert!(matches!(
             validate_requirements_doc(&deep_doc),
             Err(CapExprParseError::DepthLimitExceeded { .. })
-        ));
+        ), "expected CapExprParseError");
 
         // Optional clauses > MAX_OPTIONAL_CLAUSES rejected.
         let too_many_opts: Vec<OptionalClause> = (0..(MAX_OPTIONAL_CLAUSES + extra_opt))
@@ -258,7 +258,7 @@ proptest! {
         prop_assert!(matches!(
             validate_requirements_doc(&opt_doc),
             Err(CapExprParseError::TooManyOptionalClauses { .. })
-        ));
+        ), "expected CapExprParseError");
 
         // Empty AllOf succeeds; empty AnyOf and Prefer fail closed with EmptyChoice.
         let offers = CapOfferSet::from_names(["kv.get"]);

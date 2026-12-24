@@ -111,7 +111,7 @@ proptest! {
         let ev_back: PresenceEvent =
             serde_json::from_str(&ev_json).map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(ev_back, ev);
-        prop_assert!(!NotPresent { agent_key }.to_string().is_empty());
+        prop_assert!(!NotPresent { agent_key }.to_string().is_empty(), "condition must hold");
     }
 
     #[test]

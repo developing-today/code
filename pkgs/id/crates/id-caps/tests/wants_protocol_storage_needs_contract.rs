@@ -482,7 +482,7 @@ proptest! {
         prop_assert!(matches!(
             parsed_days.as_ref().ok().and_then(|n| n.needs.get("j")).map(|n| &n.spec),
             Some(NeedSpec::DurableJournal { retention: Retention::Days(d), .. }) if *d == days
-        ));
+        ), "expected Some");
 
         let doc_compact = format!(
             "[storage.needs.j]\nkind = \"durable_journal\"\nscope = \"session\"\nordering = \"causal_dag\"\nmax_entry_bytes = 64\nretention = \"compact_after({entries})\"\n"
@@ -491,7 +491,7 @@ proptest! {
         prop_assert!(matches!(
             parsed_compact.as_ref().ok().and_then(|n| n.needs.get("j")).map(|n| &n.spec),
             Some(NeedSpec::DurableJournal { retention: Retention::CompactAfter(e), .. }) if *e == entries
-        ));
+        ), "expected Some");
     }
 
     #[test]
@@ -515,7 +515,7 @@ proptest! {
                 prop_assert!(matches!(
                     parsed.needs.get("blobs").map(|n| &n.spec),
                     Some(NeedSpec::BlobQuota { access: a, .. }) if *a == expected_access
-                ));
+                ), "expected Some");
             }
         } else {
             prop_assert_eq!(

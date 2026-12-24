@@ -288,7 +288,7 @@ proptest! {
             session
                 .tool_action("world.join", &json!({ "capability": "cap-prop" }))
                 .is_ok()
-        );
+        , "condition must hold");
 
         let mut args = json!({
             "program": "demo",

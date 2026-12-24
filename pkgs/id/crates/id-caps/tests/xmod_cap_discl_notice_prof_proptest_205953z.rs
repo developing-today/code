@@ -36,15 +36,15 @@ proptest! {
     fn prop_cap_name_and_typed_cap_profile_roundtrip(
         idx in 0..catalog_names().len().max(1),
     ) {
-        let names = catalog_names();
-        let Some(&name) = names.get(idx) else {
+        let names: Vec<String> = catalog_names().into_iter().collect();
+        let Some(name) = names.get(idx) else {
             return Ok(());
         };
-        let Ok(parsed) = CapName::parse(name) else {
+        let Ok(parsed) = CapName::parse(name.as_str()) else {
             prop_assert!(false, "catalog name should parse into CapName");
             return Ok(());
         };
-        prop_assert_eq!(parsed.as_str(), name);
+        prop_assert_eq!(parsed.as_str(), name.as_str());
 
         let toml_src = format!("schema_version = 1\nrequired = [\"{name}\"]\n");
         let Ok(profile) = TypedCapProfile::parse_toml(&toml_src) else {

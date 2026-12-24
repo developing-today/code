@@ -2,7 +2,9 @@
 //! JSON-RPC protocol negotiation, error handling, notification gating,
 //! and merged tool routing (Refs #20785, #4403).
 
-use id_caps::mcp_attach::{AttachOrigin, McpAttachRegistry, McpPublicationResolver, McpResolution};
+use id_caps::mcp_attach::{
+    AttachOrigin, McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy,
+};
 use id_caps::mcp_gateway::{
     ATTACH_TOOL, DETACH_TOOL, McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS,
     STATUS_TOOL, alias_for,
@@ -74,7 +76,7 @@ proptest! {
         admin_tools in any::<bool>(),
     ) {
         let mut gw = McpGateway::new(
-            McpAttachRegistry::new(),
+            McpAttachRegistry::new(RemovabilityPolicy::default()),
             Box::new(StaticResolver {
                 endpoint: "ep://1".to_owned(),
             }),
@@ -159,14 +161,14 @@ proptest! {
         let expected_alias = alias_for(&target);
         let expected_merged = format!("{expected_alias}_{tool_name}");
 
-        let mut registry = McpAttachRegistry::new();
+        let mut registry = McpAttachRegistry::new(RemovabilityPolicy::default());
         let resolver = StaticResolver {
             endpoint: "ep://demo".to_owned(),
         };
-        let _ = registry.stage_attach(&target, AttachOrigin::CliFlag, &resolver);
+        let _ = registry.attach([target.as_str()], AttachOrigin::Flag, &resolver);
 
         let mut gw = McpGateway::new(
-            McpAttachRegistry::new(),
+            McpAttachRegistry::new(RemovabilityPolicy::default()),
             Box::new(StaticResolver {
                 endpoint: "ep://demo".to_owned(),
             }),
@@ -181,7 +183,7 @@ proptest! {
         // Stage attach on the live gateway registry and tick.
         let _ = gw
             .registry_mut()
-            .stage_attach(&target, AttachOrigin::CliFlag, &resolver);
+            .attach([target.as_str()], AttachOrigin::Flag, &resolver);
         prop_assert!(gw.tick());
 
         // Notification is suppressed until client sends notifications/initialized.

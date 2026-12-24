@@ -56,13 +56,13 @@ proptest! {
         prop_assert!(StorageScopeKind::from_wire_name("invalid-scope").is_none());
         prop_assert!(StorageAccessMode::from_wire_name("invalid-mode").is_none());
 
-        let pol_a = StorageScopePolicy::new(kind_a, mode_a, None);
-        let pol_b = StorageScopePolicy::new(kind_b, mode_b, None);
+        let pol_a = StorageScopePolicy::new(kind_a, mode_a, None, None);
+        let pol_b = StorageScopePolicy::new(kind_b, mode_b, None, None);
         let narrowed = pol_a.narrow(&pol_b);
         prop_assert!(narrowed.scope <= pol_a.scope);
         prop_assert!(narrowed.scope <= pol_b.scope);
-        prop_assert!(narrowed.access <= pol_a.access);
-        prop_assert!(narrowed.access <= pol_b.access);
+        prop_assert!(narrowed.mode <= pol_a.mode);
+        prop_assert!(narrowed.mode <= pol_b.mode);
         prop_assert!(!pol_a.default_disclosure().is_empty());
 
         let d1 = pol_a.partition_digest(&world_id, &user_pk);

@@ -9,7 +9,7 @@ use ed25519_dalek::SigningKey;
 use id_caps::cap_expr::ParamVal;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::roc_world_platform_declaration;
-use id_caps::preflight::CapOfferSet;
+use id_caps::cap_expr::CapOfferSet;
 use id_caps::session_synth::manifest::{
     StorageAccessMode, StorageScopeKind, StorageScopePolicy,
 };

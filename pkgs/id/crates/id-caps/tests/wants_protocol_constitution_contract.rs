@@ -206,11 +206,11 @@ proptest! {
                 Authority::WorldAdmin => prop_assert!(matches!(
                     outcome,
                     Outcome::AwaitsAdmin | Outcome::NoticePending { .. } | Outcome::NotPassed
-                )),
+                ), "expected Outcome"),
                 Authority::Community => prop_assert!(matches!(
                     outcome,
                     Outcome::Effective { .. } | Outcome::NoticePending { .. } | Outcome::NotPassed
-                )),
+                ), "expected Outcome"),
             }
         }
     }
@@ -230,12 +230,12 @@ proptest! {
             eligible: 0,
             approve: 0,
             reject: 0,
-        }));
+        }), "condition must hold");
         prop_assert!(!t.met_by(Tally {
             eligible,
             approve: eligible.saturating_add(extra),
             reject: 0,
-        }));
+        }), "condition must hold");
     }
 
     #[test]

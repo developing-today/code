@@ -190,7 +190,7 @@ proptest! {
         // Empty channels => ViewportOnly, separate disclosure, no exfiltration warnings.
         let vp = evaluate_embed(&host, &child, &[], &none, &PROVIDER_REGISTRY);
         prop_assert_eq!(vp.kind, EmbedKind::ViewportOnly);
-        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }));
+        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }), "expected EmbedDisclosure");
         prop_assert!(vp.exfiltration_warnings.is_empty());
         prop_assert!(vp.admitted());
 
@@ -221,7 +221,7 @@ proptest! {
         if !waive {
             prop_assert!(eval_unann.refusals.iter().any(|r| {
                 matches!(r, EmbedRefusal::UnannotatedProviders { names } if names.contains(&unannotated_cap))
-            }));
+            }), "expected EmbedRefusal");
         }
         child_names.clear();
     }

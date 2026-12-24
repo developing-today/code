@@ -90,7 +90,7 @@ proptest! {
         let unconf = PolicyPosition::unconfirmed(obs_frontier.clone());
         let unconf_dec = decide("ns", &sab, &unconf, confirmed_at);
         if observed_mark < max_mark {
-            prop_assert!(matches!(unconf_dec, FreshnessDecision::Refuse(FreshnessRefusal::Behind { .. })));
+            prop_assert!(matches!(unconf_dec, FreshnessDecision::Refuse(FreshnessRefusal::Behind { .. })), "expected FreshnessDecision");
         } else {
             prop_assert_eq!(unconf_dec, FreshnessDecision::Refuse(FreshnessRefusal::NeverConfirmed));
         }
@@ -103,7 +103,7 @@ proptest! {
         let dec = ns_map.decide("ns", &conf, now);
 
         if observed_mark < max_mark {
-            prop_assert!(matches!(dec, FreshnessDecision::Refuse(FreshnessRefusal::Behind { .. })));
+            prop_assert!(matches!(dec, FreshnessDecision::Refuse(FreshnessRefusal::Behind { .. })), "expected FreshnessDecision");
         } else if delta > min_ttl {
             prop_assert_eq!(
                 dec,

@@ -85,7 +85,7 @@ proptest! {
             ("Authorization".to_owned(), secret_val),
         ];
         let filtered = filter_response_headers(
-            headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            headers.iter().map(|(k, v)| (k.as_str(), v.as_bytes())),
         );
         prop_assert_eq!(filtered.get(safe_name).map(String::as_str), Some(safe_val.as_str()));
         prop_assert!(!filtered.contains_key("set-cookie"));

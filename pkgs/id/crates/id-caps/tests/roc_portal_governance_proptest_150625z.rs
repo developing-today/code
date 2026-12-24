@@ -73,7 +73,7 @@ proptest! {
         if let Ok(Some(decls)) = composed {
             prop_assert_eq!(Some(&decls.cap_req), req_a.as_ref().ok());
             prop_assert_eq!(Some(&decls.cap_result), res_a.as_ref().ok());
-            prop_assert!(decls.cap_result.contains("Refused({ code : Str })"));
+            prop_assert!(decls.cap_result.contains("Refused({ code : Str })"), "condition must hold");
         } else {
             prop_assert!(false, "non-empty scalar declaration must produce Some(decls)");
         }

@@ -236,7 +236,7 @@ proptest! {
             prop_assert!(matches!(
                 outcome,
                 Ok(RetryOutcome::Edited { rejections: 0, .. })
-            ));
+            ), "expected RetryOutcome");
             let recovered = host.into_surfaces();
             prop_assert!(recovered.revision() > rev_before);
         }

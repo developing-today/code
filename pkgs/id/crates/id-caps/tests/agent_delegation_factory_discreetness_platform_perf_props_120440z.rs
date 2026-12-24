@@ -244,7 +244,7 @@ proptest! {
         prop_assert!(matches!(
             wrong_host,
             PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch { .. })
-        ));
+        ), "expected PerformanceBudgetStatus");
 
         // Sampling floor rejects undersampled evidence with InsufficientPerformanceSampling.
         let floor = PerformanceSamplingFloor {

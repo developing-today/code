@@ -81,7 +81,7 @@ proptest! {
         let serialized = caps.to_record_string(&subject);
         let (parsed_subject, parsed_caps) = UsedCaps::parse_record(&serialized).unwrap();
         prop_assert_eq!(parsed_subject, subject);
-        prop_assert_eq!(parsed_caps, caps);
+        prop_assert_eq!(parsed_caps, caps.clone());
 
         // Uncertified pairing reports under_declared and suppresses over_declared (None).
         let declared_empty = BTreeSet::new();

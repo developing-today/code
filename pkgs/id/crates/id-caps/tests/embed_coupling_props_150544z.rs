@@ -54,7 +54,7 @@ proptest! {
         let eval = evaluate_embed(&host, &child, &[], &BTreeSet::new(), &PROVIDER_REGISTRY);
 
         prop_assert_eq!(eval.kind, EmbedKind::ViewportOnly);
-        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }));
+        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }), "expected EmbedDisclosure");
         prop_assert!(eval.exfiltration_warnings.is_empty());
         prop_assert!(eval.unannotated.is_empty());
         prop_assert_eq!(eval.admitted(), host_cert && child_cert);
@@ -71,7 +71,7 @@ proptest! {
         let eval = evaluate_embed(&host, &child, &[ch], &BTreeSet::new(), &PROVIDER_REGISTRY);
 
         prop_assert_eq!(eval.kind, EmbedKind::DataCoupled);
-        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
+        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }), "expected EmbedDisclosure");
         prop_assert!(eval.admitted());
 
         if direction.carries_host_data() {
@@ -111,7 +111,7 @@ proptest! {
             prop_assert!(eval.refusals.iter().any(|r| matches!(
                 r,
                 EmbedRefusal::UnannotatedProviders { names } if names.contains(&unknown_cap)
-            )));
+            )), "expected EmbedRefusal");
         }
     }
 

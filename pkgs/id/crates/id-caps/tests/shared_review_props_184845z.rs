@@ -185,7 +185,7 @@ proptest! {
             prop_assert!(matches!(
                 queue.resolutions()[0].decision,
                 SharedDecision::Approved { executed: true, .. }
-            ));
+            ), "expected SharedDecision");
             let requesters = requesting_agents(queue.resolutions());
             prop_assert!(requesters.contains(&hex(3)));
         } else {

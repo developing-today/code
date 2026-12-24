@@ -51,7 +51,8 @@ proptest! {
             prop_assert!(false, "valid host entry must pass validate_http_fetch_entry");
             return Ok(());
         };
-        prop_assert_eq!(canon.as_str(), normalize_http_fetch_host(&host).as_str());
+        let normalized = normalize_http_fetch_host(&host);
+        prop_assert_eq!(canon.as_str(), normalized.as_str());
         // Canonicalization is idempotent.
         prop_assert_eq!(validate_http_fetch_entry(&canon).ok(), Some(canon.clone()));
 

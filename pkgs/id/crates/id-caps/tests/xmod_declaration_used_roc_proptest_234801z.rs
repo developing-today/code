@@ -124,7 +124,7 @@ proptest! {
             return Ok(());
         };
         prop_assert_eq!(parsed_subject, "world:test-subject");
-        prop_assert_eq!(parsed_record, record);
+        prop_assert_eq!(parsed_record, record.clone());
 
         let pairing = record.pair_with_declared(&declared);
         let expected_under: BTreeSet<String> = used.difference(&declared).cloned().collect();
@@ -166,7 +166,7 @@ proptest! {
 
         let mut decl = project_static(manifest);
         let key = SigningKey::from_bytes(&seed);
-        decl.provider_id = ProviderIdentity::from_verifying_key(&key.verifying_key());
+        decl.provider = ProviderIdentity::from_verifying_key(&key.verifying_key());
 
         let bytes_a = decl.canonical_bytes();
         let bytes_b = decl.canonical_bytes();
@@ -224,8 +224,8 @@ proptest! {
         } else {
             prop_assert_eq!(req_res.is_ok(), comp_res.is_ok());
             if let (Ok(req), Ok(res), Ok(Some(comp))) = (req_res, res_res, comp_res) {
-                prop_assert_eq!(comp.cap_req_module, req);
-                prop_assert_eq!(comp.cap_result_module, res);
+                prop_assert_eq!(comp.cap_req, req);
+                prop_assert_eq!(comp.cap_result, res);
             }
         }
     }

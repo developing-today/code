@@ -176,7 +176,7 @@ proptest! {
         prop_assert!(matches!(
             stale_res,
             Err(SurfaceError::Stale { seen: 0, current: 1, .. })
-        ));
+        ), "expected SurfaceError");
 
         // Claim with current version 1 succeeds.
         let Ok(claim) = ws.claim(&registry, &w1, "sprint", item_id, 1, start_time) else {

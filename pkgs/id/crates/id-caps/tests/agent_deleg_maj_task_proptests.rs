@@ -231,7 +231,7 @@ proptest! {
             return Ok(());
         };
         prop_assert_eq!(&assigned.assignee, &assignee);
-        prop_assert_eq!(assigned.claimant, None);
+        prop_assert!(assigned.claimant.is_none());
         prop_assert_eq!(delegation.events().len(), 1);
     }
 }

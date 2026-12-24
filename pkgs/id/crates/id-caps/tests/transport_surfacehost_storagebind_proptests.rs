@@ -230,13 +230,13 @@ proptest! {
                     report.outcomes.get("kv_main"),
                     Some(BindingOutcome::Shortfall(list))
                         if list.iter().any(|s| matches!(s, Shortfall::DurabilityBelowNeed { .. }))
-                ));
+                ), "expected Some");
             } else {
                 prop_assert!(matches!(
                     report.outcomes.get("kv_main"),
                     Some(BindingOutcome::Shortfall(list))
                         if list.iter().any(|s| matches!(s, Shortfall::CapacityExceeded { .. }))
-                ));
+                ), "expected Some");
             }
         }
     }

@@ -15,8 +15,8 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::world_caps::catalog::{CATALOG, CATALOG_ENTRIES, PRODUCTION_CATALOG_ENTRIES};
-use id_caps::world_caps::client::{
+use id_caps::world_caps::{CATALOG, CATALOG_ENTRIES, PRODUCTION_CATALOG_ENTRIES};
+use id_caps::world_caps::{
     CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME,
     MAX_CLIENT_FILE_READ_BYTES, MAX_CLIENT_NOTIFY_RESPONSE_BYTES,
 };

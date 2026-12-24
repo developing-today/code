@@ -22,8 +22,8 @@ fn arb_surface() -> impl Strategy<Value = BuiltinSurface> {
 proptest! {
     #[test]
     fn cap_expr_atom_depth_node_count_and_offer_set_invariants(
-        cap_a in "[a-z]{3,10}\.[a-z]{3,10}",
-        cap_b in "[a-z]{3,10}\.[a-z]{3,10}",
+        cap_a in r"[a-z]{3,10}\.[a-z]{3,10}",
+        cap_b in r"[a-z]{3,10}\.[a-z]{3,10}",
     ) {
         prop_assert_eq!(CAP_EXPR_SCHEMA_VERSION, 1);
         prop_assert!(MAX_EXPR_DEPTH >= 1);

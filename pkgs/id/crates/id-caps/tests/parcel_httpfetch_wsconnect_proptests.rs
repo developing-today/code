@@ -170,21 +170,21 @@ proptest! {
             validate_http_fetch_entry(&entry_with_port).ok(),
             Some(format!("{norm}:{custom_port}"))
         );
-        prop_assert!(validate_http_fetch_entry(&format!("*.{norm}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("https://{norm}")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("*.{norm}")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("https://{norm}")).is_err(), "condition must hold");
 
         // URL validation rejects non-http schemes and embedded credentials.
         let https_default = format!("https://{norm}/path");
         let https_custom = format!("https://{norm}:{custom_port}/path");
         prop_assert_eq!(validate_http_fetch_url(&https_default).ok(), Some(norm.clone()));
-        prop_assert!(validate_http_fetch_url(&format!("ftp://{norm}/file")).is_err());
-        prop_assert!(validate_http_fetch_url(&format!("https://user:pass@{norm}/")).is_err());
+        prop_assert!(validate_http_fetch_url(&format!("ftp://{norm}/file")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_url(&format!("https://user:pass@{norm}/")).is_err(), "condition must hold");
 
         // Bare host admits default port only, never custom port; explicit port admits custom port only.
         prop_assert!(http_fetch_entry_admits(&norm, &https_default));
         prop_assert!(!http_fetch_entry_admits(&norm, &https_custom));
-        prop_assert!(http_fetch_entry_admits(&format!("{norm}:{custom_port}"), &https_custom));
-        prop_assert!(!http_fetch_entry_admits(&format!("{norm}:{custom_port}"), &https_default));
+        prop_assert!(http_fetch_entry_admits(&format!("{norm}:{custom_port}"), &https_custom), "condition must hold");
+        prop_assert!(!http_fetch_entry_admits(&format!("{norm}:{custom_port}"), &https_default), "condition must hold");
 
         let src = HttpFetchSource {
             entry: norm.clone(),
@@ -213,7 +213,7 @@ proptest! {
         prop_assert_eq!(validate_ws_url(&format!("{wss_url}#frag")), None);
         prop_assert_eq!(validate_ws_url(&format!("https://{host}/sock")), None);
         prop_assert!(ws_entry_admits(&host, &wss_url));
-        prop_assert!(!ws_entry_admits(&format!("{host}:8443"), &wss_url));
+        prop_assert!(!ws_entry_admits(&format!("{host}:8443"), &wss_url), "condition must hold");
 
         let valid_args = json!({
             "url": wss_url,
@@ -233,15 +233,15 @@ proptest! {
         prop_assert!(validate_ws_connect(&json!({
             "url": format!("wss://{host}/sock"),
             "protocols": [proto_a.clone(), proto_a.clone()],
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_ws_connect(&json!({
             "url": format!("wss://{host}/sock"),
             "max_message_bytes": 0,
-        })).is_err());
+        })).is_err(), "condition must hold");
         prop_assert!(validate_ws_connect(&json!({
             "url": format!("wss://{host}/sock"),
             "idle_timeout_ms": MIN_WS_IDLE_TIMEOUT_MS - 1,
-        })).is_err());
+        })).is_err(), "condition must hold");
 
         // Negotiated subprotocol check.
         let offered = vec![proto_a.clone()];
@@ -250,7 +250,7 @@ proptest! {
         prop_assert!(check_negotiated_protocol(&offered, Some(&proto_b)).is_err());
 
         // net.connect requires non-zero port and explicit host:port allowlist entry.
-        prop_assert!(validate_net_connect(&json!({ "host": host.clone(), "port": 0 })).is_err());
+        prop_assert!(validate_net_connect(&json!({ "host": host.clone(), "port": 0 })).is_err(), "condition must hold");
         let net_res = validate_net_connect(&json!({
             "host": host.clone(),
             "port": u32::from(port),
@@ -259,7 +259,7 @@ proptest! {
         prop_assert!(net_res.is_ok());
         if let Ok(target) = net_res {
             prop_assert_eq!(target.protocol, NetProtocol::Tls);
-            prop_assert!(net_entry_admits(&format!("{host}:{port}"), &target));
+            prop_assert!(net_entry_admits(&format!("{host}:{port}"), &target), "condition must hold");
             prop_assert!(!net_entry_admits(&host, &target));
         }
     }

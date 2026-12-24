@@ -161,7 +161,7 @@ proptest! {
         if observed_ups >= required_ups {
             prop_assert!(status.meets_budget());
             prop_assert_eq!(
-                status,
+                status.clone(),
                 PerformanceBudgetStatus::MeetsBudget {
                     required_updates_per_second: required_ups,
                     observed_updates_per_second: observed_ups,
@@ -170,7 +170,7 @@ proptest! {
         } else {
             prop_assert!(!status.meets_budget());
             prop_assert_eq!(
-                status,
+                status.clone(),
                 PerformanceBudgetStatus::BelowBudget {
                     required_updates_per_second: required_ups,
                     observed_updates_per_second: observed_ups,

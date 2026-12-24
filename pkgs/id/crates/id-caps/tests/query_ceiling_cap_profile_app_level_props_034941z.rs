@@ -115,7 +115,7 @@ proptest! {
         prop_assert!(matches!(
             CapName::parse(&unknown),
             Err(CapProfileError::UnknownCapability { ref name }) if name == &unknown
-        ));
+        ), "expected CapProfileError");
 
         let profile = TypedCapProfile {
             schema_version: 1,

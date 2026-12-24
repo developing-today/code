@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use id_caps::cap_expr::{CapExpr, CapOfferSet, CapRequirementsDoc, OptionalClause, ParamVal};
-use id_caps::platform_declaration::{ContractVersion, PlatformDeclaration};
+use id_caps::declaration::ContractVersion;
+use id_caps::platform_declaration::PlatformDeclaration;
 use id_caps::session_synth::wire_serde::{
     CapExprToml, CapOfferSetWire, CapRequirementsToml, ContractVersionWire,
     PlatformDeclarationWire,
@@ -27,11 +28,11 @@ fn arb_params() -> impl Strategy<Value = BTreeMap<String, ParamVal>> {
 
 fn arb_cap_expr() -> impl Strategy<Value = CapExpr> {
     let leaf = ("[a-z][a-z0-9_\\.]{2,14}", arb_params())
-        .prop_map(|(cap, params)| CapExpr::Cap { cap, params });
+        .prop_map(|(cap, params)| CapExpr::Atom { cap, params });
     leaf.prop_recursive(3, 16, 4, |inner| {
         prop_oneof![
-            prop::collection::vec(inner.clone(), 0..=4).prop_map(CapExpr::All),
-            prop::collection::vec(inner, 0..=4).prop_map(CapExpr::Any),
+            prop::collection::vec(inner.clone(), 0..=4).prop_map(CapExpr::AllOf),
+            prop::collection::vec(inner, 0..=4).prop_map(CapExpr::AnyOf),
         ]
     })
 }

@@ -72,7 +72,8 @@ proptest! {
             let Ok(json) = serde_json::to_string(&carrier) else {
                 return Err(TestCaseError::fail("DeliveryCarrier JSON serialize failed"));
             };
-            prop_assert_eq!(json.as_str(), format!("\"{}\"", carrier.as_str()).as_str());
+            let expected_json = format!("\"{}\"", carrier.as_str());
+            prop_assert_eq!(json.as_str(), expected_json.as_str());
             let Ok(decoded) = serde_json::from_str::<DeliveryCarrier>(&json) else {
                 return Err(TestCaseError::fail("DeliveryCarrier JSON deserialize failed"));
             };

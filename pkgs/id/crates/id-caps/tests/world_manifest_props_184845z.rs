@@ -138,7 +138,7 @@ proptest! {
     fn fold_reported_ceiling_collapses_default_set_only(
         reverse in any::<bool>(),
     ) {
-        let mut defaults = default_ceiling_names();
+        let mut defaults: Vec<String> = default_ceiling_names().into_iter().collect();
         if reverse {
             defaults.reverse();
         }

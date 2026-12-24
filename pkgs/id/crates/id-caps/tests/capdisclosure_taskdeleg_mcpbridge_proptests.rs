@@ -138,7 +138,7 @@ proptest! {
         prop_assert!(matches!(
             s1.tool_action(&unknown_tool, &empty_args),
             Err(BridgeError::UnknownTool { .. })
-        ));
+        ), "expected BridgeError");
 
         // Mutating definitions terminates the session and rejects all further actions.
         let mut drifted = defs;
@@ -150,7 +150,7 @@ proptest! {
         prop_assert!(matches!(
             s1.verify_definitions(&drifted),
             Err(BridgeError::DefinitionChanged { .. })
-        ));
+        ), "expected BridgeError");
         prop_assert!(s1.is_terminated());
         prop_assert!(matches!(
             s1.tool_action("world.join", &empty_args),

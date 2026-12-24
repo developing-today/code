@@ -264,7 +264,7 @@ proptest! {
         let expected_reset = window_start.saturating_add(window_secs);
         match exhausted {
             Charge::Exhausted(notice) => {
-                prop_assert_eq!(notice.role, role);
+                prop_assert_eq!(notice.role, role.clone());
                 prop_assert_eq!(notice.used, events);
                 prop_assert_eq!(notice.limit, events);
                 prop_assert_eq!(notice.resets_at_secs, expected_reset);

@@ -94,6 +94,7 @@ proptest! {
             prop_assert_eq!(audit.outcome, "accepted");
         } else {
             let err = r2.unwrap_err();
+            let audit = audit_for_refusal(PORTAL_SEND_ACTION, &err, "world-a", "world-b", msg_bytes);
             prop_assert_eq!(
                 err,
                 PortalRefusal::MessageTooLarge {
@@ -101,7 +102,6 @@ proptest! {
                     max: MAX_PORTAL_MESSAGE_BYTES,
                 }
             );
-            let audit = audit_for_refusal(PORTAL_SEND_ACTION, &err, "world-a", "world-b", msg_bytes);
             prop_assert_eq!(audit.outcome, "refused");
         }
 

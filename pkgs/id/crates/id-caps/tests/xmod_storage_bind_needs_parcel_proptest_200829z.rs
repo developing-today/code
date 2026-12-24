@@ -48,7 +48,7 @@ proptest! {
         stores.insert(
             "kv-main".to_owned(),
             StorageStore {
-                backend: StoreBackend::Sqlite,
+                backend: StoreBackend::SqliteLitestream,
                 kinds: BTreeSet::from([NeedKind::KvScoped]),
                 max_bytes: Some(max_bytes),
                 durability: StoreDurability::SyncLocal,
@@ -134,7 +134,7 @@ proptest! {
             parent: None,
             rooms: BTreeSet::from([room_id.clone()]),
             policy: ParcelPolicy {
-                scopes: Some(WorldScopes::ENTER),
+                scopes: Some(WorldScopes::JOIN),
                 script_caps: None,
                 asset_classes: None,
                 banned,
@@ -150,21 +150,21 @@ proptest! {
         prop_assert_eq!(map.chain(&room_id).len(), 1);
 
         let world = WorldLayer {
-            scopes: WorldScopes::ENTER,
+            scopes: WorldScopes::JOIN,
             script_caps: BTreeSet::new(),
             banned: BTreeSet::new(),
         };
         let actor = ActorGrant {
             key: actor_key,
-            scopes: WorldScopes::ENTER,
-            widenings: Vec::new(),
+            scopes: WorldScopes::JOIN,
+            expiries_ms: Vec::new(),
         };
         let eff = effective_at(&map, &room_id, &world, &actor);
         if banned_in_parcel {
-            prop_assert!(!eff.allows(WorldScopes::ENTER, 1_000));
+            prop_assert!(!eff.allows(WorldScopes::JOIN, 1_000));
             prop_assert_ne!(eff.banned_by.as_deref(), Some(WORLD_DOMAIN));
         } else {
-            prop_assert!(eff.allows(WorldScopes::ENTER, 1_000));
+            prop_assert!(eff.allows(WorldScopes::JOIN, 1_000));
             prop_assert!(eff.banned_by.is_none());
         }
     }

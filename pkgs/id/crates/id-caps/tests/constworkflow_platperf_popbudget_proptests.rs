@@ -143,13 +143,13 @@ proptest! {
 
         let mut meter = EventMeter::new();
         for _ in 0..events {
-            prop_assert!(matches!(meter.charge(&policy, "participant", 1_000), Charge::Admitted { .. }));
+            prop_assert!(matches!(meter.charge(&policy, "participant", 1_000), Charge::Admitted { .. }), "condition must hold");
         }
         prop_assert!(matches!(meter.charge(&policy, "participant", 1_000), Charge::Exhausted(_)));
         // After window elapses, charging succeeds again
         prop_assert!(matches!(
             meter.charge(&policy, "participant", 1_000 + window_secs),
             Charge::Admitted { .. }
-        ));
+        ), "condition must hold");
     }
 }

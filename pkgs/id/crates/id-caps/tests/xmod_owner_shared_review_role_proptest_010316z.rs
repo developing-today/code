@@ -13,6 +13,7 @@
 //!   cursor invariants, and `requesting_agents` extraction.
 
 use id_caps::owner_review::{DEFAULT_REVIEW_TTL_SECS, ReviewQueue, short_key};
+use id_caps::agent_delegation::AgentId;
 use id_caps::role_config::{RoleRegistry, starter_roles};
 use id_caps::shared_review::{
     NOT_PERMITTED, SURFACE_ACT_CHARGE, SharedEditQueue, SpendCharger, requesting_agents,
@@ -93,13 +94,13 @@ proptest! {
         prop_assert!(reg.record(&first_role.name).is_some());
 
         let events_before = reg.events().len();
-        let grant_res = reg.grant(agent_key, &first_role.name, "owner", now + 1);
-        prop_assert!(grant_res.is_ok());
+        let grant_res = reg.grant(&first_role.name, AgentId(agent_key), "owner", now + 1);
+        prop_assert!(grant_res.decision.is_ok());
         prop_assert_eq!(reg.list_grants().len(), 1);
         prop_assert!(reg.events().len() > events_before);
 
-        let revoke_res = reg.revoke(&agent_key, &first_role.name, "owner", now + 2);
-        prop_assert!(revoke_res.is_ok());
+        let revoke_res = reg.revoke(&first_role.name, AgentId(agent_key), "owner", now + 2);
+        prop_assert!(revoke_res.decision.is_ok());
         prop_assert!(reg.list_grants().is_empty());
     }
 }

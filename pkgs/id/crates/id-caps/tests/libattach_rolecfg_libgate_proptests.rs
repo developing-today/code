@@ -84,7 +84,7 @@ proptest! {
         prop_assert!(matches!(
             reg.attach("stranger", &entity_id, offer_ok.clone()),
             Err(AttachRefusal::NotAuthorized { .. })
-        ));
+        ), "expected AttachRefusal");
 
         // Widening beyond held_caps fails exhaustively.
         let mut widened = BTreeSet::new();

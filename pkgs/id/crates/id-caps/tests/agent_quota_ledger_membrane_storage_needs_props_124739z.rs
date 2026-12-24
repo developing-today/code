@@ -176,7 +176,7 @@ proptest! {
         prop_assert!(matches!(
             storage_needs_from_app_toml(&bad_blob),
             Err(StorageNeedsError::ObjectExceedsTotal { ref need }) if need == "assets"
-        ));
+        ), "expected StorageNeedsError");
 
         let good_blob = format!(
             "[storage.needs.assets]\nkind = \"blob_quota\"\nscope = \"world\"\nmax_total_bytes = {max_total}\nmax_object_bytes = {max_total}\naccess = \"private_world\"\nrange_read = true\n"
@@ -193,7 +193,7 @@ proptest! {
             storage_needs_from_app_toml(&bad_loc),
             Err(StorageNeedsError::LocationField { ref need, ref field })
                 if need == "scratch" && field == loc_field
-        ));
+        ), "expected StorageNeedsError");
     }
 
     #[test]

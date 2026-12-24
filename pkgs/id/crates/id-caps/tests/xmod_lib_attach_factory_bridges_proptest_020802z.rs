@@ -17,12 +17,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::factory_discreetness::sense_key_projection;
-use id_caps::lease_policy::bridges::{
+use id_caps::lease_policy::{
     AGENT_DELEGATION_LEASE_SCOPE_DOMAIN, SESSION_AGREEMENT_LEASE_SCOPE_DOMAIN,
 };
 use id_caps::library_attach::{AttachmentRegistry, LibraryVersion};
 use id_caps::used_caps::UsedCaps;
-use id_caps::world_caps::purity::ImpurityKind;
+use id_caps::world_caps::ImpurityKind;
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 
@@ -74,7 +74,7 @@ proptest! {
         // 4 components or non-digit characters must fail closed.
         let four = format!("{major}.{minor}.{patch}.{extra}");
         prop_assert!(LibraryVersion::parse(&four).is_err());
-        prop_assert!(LibraryVersion::parse(&format!("v{major}.{minor}.{patch}")).is_err());
+        prop_assert!(LibraryVersion::parse(&format!("v{major}.{minor}.{patch}")).is_err(), "v-prefixed version must be refused");
     }
 
     /// `sense_key_projection` succeeds iff every impure capability in the partition

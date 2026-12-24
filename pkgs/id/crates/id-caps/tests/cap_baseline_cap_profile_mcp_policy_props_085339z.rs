@@ -16,8 +16,8 @@ proptest! {
     fn cap_baseline_establish_evaluate_and_store_roundtrip(
         world_id in "[a-z][a-z0-9_-]{1,18}",
         release_id in "[a-z0-9._-]{1,18}",
-        class_a in "[a-z]{3,10}\.[a-z]{3,10}",
-        class_b in "[a-z]{3,10}\.[a-z]{3,10}",
+        class_a in r"[a-z]{3,10}\.[a-z]{3,10}",
+        class_b in r"[a-z]{3,10}\.[a-z]{3,10}",
         table_ver in 1u32..100u32,
     ) {
         let mut initial = BTreeSet::new();

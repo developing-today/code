@@ -220,7 +220,7 @@ proptest! {
         );
         prop_assert_eq!(
             classify_performance_evidence(&decl, Some(&signed)),
-            PerformanceEvidenceStatus::Verified
+            Ok(PerformanceEvidenceStatus::Verified(&signed))
         );
     }
 }

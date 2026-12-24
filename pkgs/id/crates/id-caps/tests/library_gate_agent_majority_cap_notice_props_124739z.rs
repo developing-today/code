@@ -219,7 +219,7 @@ proptest! {
                     now + 6,
                 )
                 .is_ok()
-        );
+        , "condition must hold");
         let view = roster.view(store.profile());
         prop_assert_eq!(view.humans, 1);
         prop_assert_eq!(view.agents, 0);

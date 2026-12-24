@@ -100,7 +100,7 @@ proptest! {
         prop_assert!(matches!(
             tampered.verify_integrity(),
             Err(AgreementVerificationError::HashMismatch { .. })
-        ));
+        ), "expected AgreementVerificationError");
 
         // SessionCapInspection fails closed iff any invoked cap is absent from granted.
         let invocation_counts: BTreeMap<String, u64> = invoked_caps
@@ -118,7 +118,7 @@ proptest! {
             prop_assert!(matches!(
                 inspection.verify(),
                 Err(InspectionError::UngrantedInvocation { .. })
-            ));
+            ), "expected InspectionError");
         }
     }
 

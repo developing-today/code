@@ -72,7 +72,7 @@ proptest! {
         prop_assert!(Verb::ALL.contains(&verb));
         prop_assert_eq!(Verb::from_name(verb.name()), Some(verb));
         prop_assert_eq!(verb.to_string(), verb.name());
-        prop_assert!(!verb.scope().is_empty());
+        prop_assert!(verb.scope() != id_caps::world_scopes::WorldScopes::EMPTY);
 
         let Ok(json) = serde_json::to_string(&verb) else {
             return Err(TestCaseError::fail("Verb JSON serialize failed"));

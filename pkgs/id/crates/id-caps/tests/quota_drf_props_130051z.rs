@@ -140,7 +140,7 @@ proptest! {
         // Over-release must fail closed with zero mutation.
         let too_much = vec6(demand_a + 1, demand_b, 1, 1, 1, 1);
         let over = sched.release_allocation("t-alpha", too_much);
-        prop_assert!(matches!(over, Err(QuotaCapError::OverRelease { .. })));
+        prop_assert!(matches!(over, Err(QuotaCapError::OverRelease { .. })), "expected QuotaCapError");
         prop_assert_eq!(sched.tenant_allocated("t-alpha"), Some(demand));
         prop_assert!(sched.conservation_invariant_holds());
 
@@ -235,7 +235,7 @@ proptest! {
         // Regression must fail closed.
         if initial_epoch > 0 {
             let reg = sched.advance_fence_epoch(&lease_id, initial_epoch - 1);
-            prop_assert!(matches!(reg, Err(QuotaCapError::FenceEpochRegression { .. })));
+            prop_assert!(matches!(reg, Err(QuotaCapError::FenceEpochRegression { .. })), "expected QuotaCapError");
         }
 
         // Advancing fence epoch reclaims all held capacity.

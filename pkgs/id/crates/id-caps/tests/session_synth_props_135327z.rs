@@ -138,12 +138,12 @@ proptest! {
         }
 
         // Strictest storage override clamps scope to per-world-user and mode to ro.
-        let override_policy = StorageScopePolicy {
-            scope: StorageScopeKind::PerWorldUser,
-            mode: StorageAccessMode::Ro,
-            max_bytes: Some(bytes_a.min(bytes_b) as u64),
-            max_files: None,
-        };
+        let override_policy = StorageScopePolicy::new(
+            StorageScopeKind::PerWorldUser,
+            StorageAccessMode::Ro,
+            Some(bytes_a.min(bytes_b) as u64),
+            None,
+        );
         let clamped = intersect_offer_sets(&a, &b, Some(&override_policy), &PROVIDER_REGISTRY);
         prop_assert!(clamped.is_ok());
         if let Ok(out) = clamped {

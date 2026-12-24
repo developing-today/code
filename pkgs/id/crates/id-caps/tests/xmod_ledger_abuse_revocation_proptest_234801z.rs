@@ -184,7 +184,7 @@ proptest! {
             prop_assert!(matches!(
                 decision,
                 FreshnessDecision::Refuse(FreshnessRefusal::Behind { .. })
-            ));
+            ), "expected FreshnessDecision");
         }
 
         // When frontier is satisfied but `confirmed_at > now`, refusal must be `ConfirmedInFuture`.
