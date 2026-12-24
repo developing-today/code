@@ -10,7 +10,12 @@ Multi-platform Roc photo & media feed (`roc-world`, `roc-web-wasm`, `roc-stdio`,
 
 ## Platforms and verification
 
-`app.toml` declares `route = "/instagram"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/instagram-web.wasm"`, `purity = "impure"`, and `permissions = ["media.put"]`.
+Declared in `app.toml` and `core/App.roc`:
+
+- **Identity & genres:** `id = "instagram"`, `name = "Photo Feed"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
+- **Program & web interface:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/instagram"`), `wasm_bundle = "web/instagram-web.wasm"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
+- **Purity, permissions & wants:** `purity = "impure"`, `permissions = ["media.put"]`; `core/App.roc` currently emits `wants = |_model| "{"v":1,"subscribe":["media"],"requests":[]}"` and defines 3 inline `expect` tests
 
 From this app's directory inside the pinned `pkgs/id` Nix development shell:
 

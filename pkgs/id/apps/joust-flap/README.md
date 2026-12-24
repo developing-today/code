@@ -10,7 +10,7 @@ Enemy flaps and turns come from one stream seeded by the run, so the same seed a
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/joust-flap` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/joust-flap-web.wasm"`.
+`app.toml` (`id = "joust-flap"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, web route `/joust-flap`) declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/joust-flap-web.wasm"`. In `game/Game.roc`, `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 150)` (`time.tick:150` while a run is active) and defines 27 `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

@@ -16,10 +16,10 @@ Use `example` for the sample or `reset` to clear it. Saved inputs restore the la
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "floor-pack"`, `version = "0.1.0"`, web route `/floor-pack`):
+Declared in `app.toml` (`id = "floor-pack"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/floor-pack`):
 
-- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/floor-pack-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/floor-pack-web.wasm"`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface, execution & tests:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 27 inline `expect` checks)
 
 ## Build and test
 

@@ -22,9 +22,9 @@
 // tests compare this store's canonical shape against the semantics
 // the Rust proof of concept pins.
 
+import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
 import { bytesToHex } from "./ed25519.ts";
 import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
-import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
 
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index]);
@@ -224,6 +224,66 @@ export const EVENT_COUNT_SCHEMA: readonly string[] = [
      SELECT 1, (SELECT COUNT(*) FROM bridge_events) WHERE NOT EXISTS (SELECT 1 FROM bridge_event_count)`,
 ];
 
+/** Each author's highest position across stored events, fork proofs
+ * and the waiting pool, computed from the rows: the source the kept
+ * tops are built from, and what they must always equal. */
+const AUTHOR_TOP_ROWS = `SELECT a.author AS author, MAX(
+     COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = a.author), -1),
+     COALESCE((SELECT MAX(seq) FROM bridge_forks f WHERE f.author = a.author), -1),
+     COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = a.author), -1)) AS top
+   FROM (SELECT author FROM bridge_events UNION SELECT author FROM bridge_forks
+         UNION SELECT author FROM bridge_waiting) a`;
+
+/** One author's top recomputed after a row of theirs left: the row
+ * goes when nothing of theirs is left. */
+function authorTopRecompute(author: string): string {
+  return `DELETE FROM bridge_author_tops WHERE author = ${author};
+     INSERT INTO bridge_author_tops (author, top)
+       SELECT author, top FROM (SELECT ${author} AS author, MAX(
+         COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = ${author}), -1),
+         COALESCE((SELECT MAX(seq) FROM bridge_forks f WHERE f.author = ${author}), -1),
+         COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = ${author}), -1)) AS top)
+        WHERE top >= 0`;
+}
+
+/** Kept per-author tops (#30211): a pull page reads one row per author
+ * from here instead of three index probes per author. Inserts raise an
+ * author's top; a delete recomputes that author's alone. INSERT OR
+ * REPLACE fires no delete trigger, but a replaced fork or waiting row
+ * has the same author and position as its replacement, so the top is
+ * unchanged. Not migrated: a store without its ready row builds it on
+ * the first pull. */
+export const AUTHOR_TOPS_SCHEMA: string[] = [
+  `CREATE TABLE IF NOT EXISTS bridge_author_tops (author TEXT PRIMARY KEY, top INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS bridge_author_tops_state (k TEXT PRIMARY KEY)`,
+  ...["events", "forks", "waiting"].flatMap((t) => [
+    `CREATE TRIGGER IF NOT EXISTS bridge_tops_${t}_ins AFTER INSERT ON bridge_${t} BEGIN
+       INSERT INTO bridge_author_tops (author, top) VALUES (NEW.author, NEW.seq)
+         ON CONFLICT (author) DO UPDATE SET top = MAX(top, excluded.top); END`,
+    `CREATE TRIGGER IF NOT EXISTS bridge_tops_${t}_del AFTER DELETE ON bridge_${t} BEGIN
+       ${authorTopRecompute("OLD.author")}; END`,
+  ]),
+];
+
+/** A counter bumped by every change to the rows `heads()` reads
+ * (chains, the waiting pool and proof ids), so a caller can tell the
+ * heads are unchanged without reading them (#30258). */
+const HEADS_VERSION_BUMP = `INSERT INTO bridge_heads_version (k, v) VALUES (1, 1)
+       ON CONFLICT (k) DO UPDATE SET v = v + 1`;
+
+// Its own table, not bridge_meta: it is local and never migrated, like
+// the other kept state, so an imported store starts counting afresh.
+export const HEADS_VERSION_SCHEMA: string[] = [
+  "CREATE TABLE IF NOT EXISTS bridge_heads_version (k INTEGER PRIMARY KEY CHECK (k = 1), v INTEGER NOT NULL)",
+  ...["chains", "waiting", "proof_ids"].flatMap((t) =>
+    ["INSERT", "UPDATE", "DELETE"].map(
+      (op) =>
+        `CREATE TRIGGER IF NOT EXISTS bridge_heads_version_${t}_${op.toLowerCase()} AFTER ${op} ON bridge_${t} BEGIN
+       ${HEADS_VERSION_BUMP}; END`,
+    ),
+  ),
+];
+
 /** The kept count, or a count of the rows where it is missing. */
 export const EVENT_COUNT_READ = `SELECT COALESCE((SELECT n FROM bridge_event_count WHERE k = 1),
   (SELECT COUNT(*) FROM bridge_events)) AS n`;
@@ -244,6 +304,10 @@ export const BRIDGE_SCHEMA: string[] = [
      PRIMARY KEY (author, seq))`,
   `CREATE TABLE IF NOT EXISTS bridge_proof_ids (
      id TEXT PRIMARY KEY, author TEXT NOT NULL)`,
+  // #30211: an author's proof headers are read on every pull page and
+  // range bucket that reaches the author; without this each read
+  // scanned every fork's proof ids.
+  `CREATE INDEX IF NOT EXISTS bridge_proof_ids_author ON bridge_proof_ids(author)`,
   `CREATE TABLE IF NOT EXISTS bridge_proof_headers (
      id TEXT PRIMARY KEY, bytes BLOB NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS bridge_waiting (
@@ -274,6 +338,8 @@ export const BRIDGE_SCHEMA: string[] = [
   // #22870 slice 2: consumer-group cursors live beside the log.
   ...CONSUMER_SCHEMA,
   ...RANGE_INDEX_SCHEMA,
+  ...AUTHOR_TOPS_SCHEMA,
+  ...HEADS_VERSION_SCHEMA,
 ];
 
 /** One entry of the log's commit order (#22870). */
@@ -367,8 +433,13 @@ function twoLowest(candidates: { id: string; bytes: Uint8Array }[]): {
   return { first: sorted[0], second: sorted[1] };
 }
 
+/** Named authors up to this many are read one key each by `heads`;
+ * locally, 1,024 keyed reads took a fifth of one 20,000-chain scan. */
+export const HEADS_BY_KEY_MAX = 4096;
+
 export class BridgeStore {
   private offsetsBackfilled = false;
+  private authorTopsReady = false;
 
   constructor(
     private sql: SqlStorageLike,
@@ -550,6 +621,20 @@ export class BridgeStore {
       const chain = this.chainOf(list[0]);
       return [{ author: list[0], next_seq: chain.next_seq, head: chain.head }];
     }
+    // Named authors are read by key (#30246): a batch push's or a
+    // resume's few authors were answered by reading every chain. Only
+    // a list about as large as the store reads them all at once.
+    if (authors !== undefined && authors.length <= HEADS_BY_KEY_MAX) {
+      const seen = new Map<string, ChainState>();
+      return authors.map((author) => {
+        let chain = seen.get(author);
+        if (chain === undefined) {
+          chain = this.chainOf(author);
+          seen.set(author, chain);
+        }
+        return { author, next_seq: chain.next_seq, head: chain.head };
+      });
+    }
     const byAuthor = this.allChains();
     return list.map((author) => {
       const chain = byAuthor.get(author);
@@ -569,23 +654,45 @@ export class BridgeStore {
     return map;
   }
 
+  /** The heads version (#30258): it changes whenever `heads()` could,
+   * and is null on a store that has not changed since it gained the
+   * counter, where nothing can be told from it. */
+  headsVersion(): string | null {
+    const rows = this.sql.exec("SELECT v FROM bridge_heads_version WHERE k = 1").toArray();
+    return rows.length === 0 ? null : String(rows[0].v);
+  }
+
   /** Open fork reports, reconstructed from the tenant DB's fork proof rows.
-   * No branch is selected: the report names both signed event IDs. */
-  conflictReports(): ConflictReport[] {
-    return this.sql
-      .exec("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
-      .toArray()
-      .map((row) => {
-        const author = String(row.author);
-        const seq = Number(row.seq);
-        const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
-        return {
-          id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`,
-          author,
-          seq,
-          event_ids,
-        };
-      });
+   * No branch is selected: the report names both signed event IDs.
+   * Given authors, only theirs, each read by the fork key (#30230). */
+  conflictReports(authors?: readonly string[]): ConflictReport[] {
+    const rows =
+      authors === undefined
+        ? this.sql.exec("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq").toArray()
+        : [...new Set(authors)]
+            .sort()
+            .flatMap((author) =>
+              this.sql
+                .exec("SELECT author, seq, first_id, second_id FROM bridge_forks WHERE author = ? ORDER BY seq", author)
+                .toArray(),
+            );
+    return rows.map((row) => {
+      const author = String(row.author);
+      const seq = Number(row.seq);
+      const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
+      return {
+        id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`,
+        author,
+        seq,
+        event_ids,
+      };
+    });
+  }
+
+  /** Whether any author has an applied event: the custody surface's
+   * accepted test, read as one row instead of every chain (#30230). */
+  hasAppliedChain(): boolean {
+    return this.sql.exec("SELECT 1 AS x FROM bridge_chains WHERE next_seq > 0 LIMIT 1").toArray().length > 0;
   }
 
   /** Waiting event ids in arrival order: the order a replay must
@@ -763,6 +870,34 @@ export class BridgeStore {
       }));
   }
 
+  /** The range index's buckets with entries whose author is within
+   * `from`..`to` (inclusive, null for no bound), in key order: what a
+   * flight's compared ranges reach (#30222). */
+  rangeBucketsWithin(from: string | null, to: string | null): RangeBucket[] {
+    const where = ["count != 0"];
+    const binds: string[] = [];
+    if (from !== null) {
+      where.push("author >= ?");
+      binds.push(from);
+    }
+    if (to !== null) {
+      where.push("author <= ?");
+      binds.push(to);
+    }
+    return this.sql
+      .exec(
+        `SELECT author, bucket, count, fa, fb, fc, fd FROM bridge_range_buckets WHERE ${where.join(" AND ")} ORDER BY author, bucket`,
+        ...binds,
+      )
+      .toArray()
+      .map((r) => ({
+        author: String(r.author),
+        bucket: Number(r.bucket),
+        count: Number(r.count),
+        fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)],
+      }));
+  }
+
   /** The buckets where the index differs from a recomputation over
    * the sync set, by `author/bucket`: empty when the index is right. */
   checkRangeIndex(): string[] {
@@ -786,19 +921,7 @@ export class BridgeStore {
    * whole sync set. */
   eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): { events: HeldEvent[]; more: boolean } {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
-    // Every stored event and fork has a chain row (refreshAuthor), so
-    // chains and the waiting pool name every author with an entry.
-    const tops = this.sql
-      .exec(
-        `SELECT a.author AS author, MAX(
-           COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = a.author), -1),
-           COALESCE((SELECT MAX(seq) FROM bridge_forks f WHERE f.author = a.author), -1),
-           COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = a.author), -1)) AS top
-         FROM (SELECT author FROM bridge_chains UNION SELECT author FROM bridge_waiting) a
-         ORDER BY a.author`,
-      )
-      .toArray()
-      .map((r) => ({ author: String(r.author), top: Number(r.top) }));
+    const tops = this.authorTops();
     const events: HeldEvent[] = [];
     for (let i = 0; i < tops.length; i++) {
       const { author, top } = tops[i]!;
@@ -844,6 +967,44 @@ export class BridgeStore {
       }
     }
     return { events, more: false };
+  }
+
+  /** Each author with something stored, forked or waiting, and their
+   * highest position, in author order: the kept tops, built from the
+   * rows first if this store has none yet. */
+  authorTops(): { author: string; top: number }[] {
+    if (!this.authorTopsReady) {
+      if (this.sql.exec("SELECT 1 AS x FROM bridge_author_tops_state WHERE k = 'ready'").toArray().length === 0) {
+        // Synchronous, so no write interleaves with the build.
+        this.sql.exec("DELETE FROM bridge_author_tops");
+        this.sql.exec(
+          `INSERT INTO bridge_author_tops (author, top) SELECT author, top FROM (${AUTHOR_TOP_ROWS}) WHERE top >= 0`,
+        );
+        this.sql.exec("INSERT OR IGNORE INTO bridge_author_tops_state (k) VALUES ('ready')");
+      }
+      this.authorTopsReady = true;
+    }
+    return this.sql
+      .exec("SELECT author, top FROM bridge_author_tops ORDER BY author")
+      .toArray()
+      .map((r) => ({ author: String(r.author), top: Number(r.top) }));
+  }
+
+  /** The authors whose kept top differs from a recomputation over the
+   * rows, by `author:kept:want`: empty when the kept tops are right. */
+  checkAuthorTops(): string[] {
+    const want = new Map(
+      this.sql
+        .exec(`SELECT author, top FROM (${AUTHOR_TOP_ROWS}) WHERE top >= 0`)
+        .toArray()
+        .map((r) => [String(r.author), Number(r.top)]),
+    );
+    const kept = new Map(this.authorTops().map((t) => [t.author, t.top]));
+    const bad: string[] = [];
+    for (const author of new Set([...want.keys(), ...kept.keys()])) {
+      if (want.get(author) !== kept.get(author)) bad.push(`${author}:${kept.get(author)}:${want.get(author)}`);
+    }
+    return bad.sort();
   }
 
   /** Every proof header (an author's alone, given one) with the

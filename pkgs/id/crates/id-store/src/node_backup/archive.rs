@@ -308,6 +308,18 @@ fn media_type_for_path(rel: &str) -> &'static str {
     }
 }
 
+/// Blob-migration metadata sidecars (#30278): the mutable head
+/// `hash.metadata` plus immutable snapshots
+/// `hash.metadata.<snapshot-digest hex>` (see `sidecar_snapshot`).
+/// These carry no collected extension, so without this check a node
+/// backup silently drops them and a restore cannot return them.
+fn is_sidecar_snapshot_filename(name: &str) -> bool {
+    name == "hash.metadata"
+        || name.strip_prefix("hash.metadata.").is_some_and(|digest| {
+            !digest.is_empty() && digest.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+}
+
 fn collect_world_files(
     dir: &Path,
     rel_prefix: &str,
@@ -401,6 +413,7 @@ fn collect_backup_inputs(
             } else if has_ext_ci(&name, "json")
                 || has_ext_ci(&name, "jsonl")
                 || has_ext_ci(&name, "toml")
+                || is_sidecar_snapshot_filename(&name)
             {
                 if name == NODE_BACKUP_MANIFEST_ENTRY {
                     continue;

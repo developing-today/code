@@ -132,7 +132,9 @@ roll = |model|
                 }
             },
         )
-        held = if fresh none_held else model.held
+        # Holding only matters between rolls, so the third roll lets go of the
+        # dice. A save with dice held after it would not load.
+        held = if fresh or model.rolls == 2 none_held else model.held
         { seed: model.seed, rng: result.rng, dice: result.dice, held: held, rolls: model.rolls + 1, scores: model.scores }
     }
 
@@ -306,12 +308,6 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Ok(text) => text
     Err(_) => crash "yacht attempted to encode an invalid or oversized JSON value"
 }
-
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
 
 ## A non-negative integer field; 255 when absent or not a U64.
 
@@ -505,6 +501,13 @@ expect score_of(9, [1, 3, 4, 2, 6]) == 30 and score_of(9, [1, 2, 3, 5, 6]) == 0
 expect score_of(10, [2, 3, 4, 5, 6]) == 40 and score_of(10, [1, 2, 3, 4, 6]) == 0
 expect score_of(11, [6, 6, 6, 6, 6]) == 50 and score_of(11, [6, 6, 6, 6, 5]) == 0
 expect score_of(12, [6, 6, 6, 6, 5]) == 29
+
+# The third roll keeps the held dice but lets go of them, so the turn can be
+# saved and loaded at any point.
+expect {
+    third = run(7, ["roll", "1", "3", "roll", "roll"])
+    third.rolls == 3 and List.all(third.held, |h| !h) and restore(snapshot(third)) == third
+}
 
 # Rolls come from the seed, held dice stay put, and a turn has three rolls.
 expect run(7, ["roll"]).dice== [4, 1, 4, 2, 5]

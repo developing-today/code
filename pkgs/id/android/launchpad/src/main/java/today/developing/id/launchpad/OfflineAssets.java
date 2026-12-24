@@ -34,7 +34,7 @@ final class OfflineAssets {
     private static final Pattern VALID_ID = Pattern.compile(ID);
     private static final Pattern PAGE = Pattern.compile("\\?app=(" + ID + ")(?:&offline=1)?(?:&seed=[0-9]{1,16})?");
     private static final Pattern MODULE = Pattern.compile("apps/(" + ID + ")-web\\.wasm");
-    private static final Pattern SCRIPT = Pattern.compile("(?:club/)?[a-z0-9-]+\\.mjs");
+    private static final Pattern SCRIPT = Pattern.compile("(?:(?:club|touch)/)?[a-z0-9-]+\\.mjs");
 
     private OfflineAssets() {}
 

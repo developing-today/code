@@ -76,8 +76,8 @@ init = |_seed| { table: [], before: [], shape: Markdown, message: help, ok: Bool
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 2048 bytes per line. Enter help for an example.")
-    Multiline => fail(model, "Enter one row at a time, each after row and a space.")
+    TooLong => Commands.fail(model, "Use at most 2048 bytes per line. Enter help for an example.")
+    Multiline => Commands.fail(model, "Enter one row at a time, each after row and a space.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => {
@@ -86,9 +86,6 @@ update = |model, _pid, raw| match Commands.read(raw, limit) {
     }
     Submit(words) => apply(model, line_of(raw), words)
 }
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
 
 ## Replace the table, keeping the old one for undo.
 change : Model, List(List(Str)), Str -> Model
@@ -105,7 +102,7 @@ apply = |model, line, words| match words {
     ["sort", name, "desc"] => sorted(model, name, Bool.True)
     ["undo"] => {
         if model.before == model.table {
-            fail(model, "There is nothing to undo.")
+            Commands.fail(model, "There is nothing to undo.")
         } else {
             { ..model, table: model.before, before: model.table, ok: Bool.True, message: "Undid the last change. Enter undo again to redo it." }
         }
@@ -113,9 +110,9 @@ apply = |model, line, words| match words {
     ["clear"] => change(model, [], "Cleared the table. Enter undo to bring it back.")
     ["as", name] => match shape_of(name) {
         Ok(shape) => { ..model, shape, ok: Bool.True, message: "Showing the table as ${shape_title(shape)}." }
-        Err(_) => fail(model, "Choose as markdown, as csv or as tsv.")
+        Err(_) => Commands.fail(model, "Choose as markdown, as csv or as tsv.")
     }
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 shape_of : Str -> Try(Shape, [Unknown])
@@ -200,20 +197,20 @@ add_row = |model, text| {
     header_size = List.len(List.first(model.table) ?? [])
     count = List.len(model.table)
     match cells {
-        Err(Unclosed) => fail(model, "A quoted cell is never closed. Write a quote inside a quoted cell as two quotes, like \"say \"\"hi\"\"\".")
-        Err(StrayQuote(at)) => fail(model, "A quote at character ${(at + 1).to_str()} is inside an unquoted cell. Quote the whole cell, like \"5\"\" tall\".")
+        Err(Unclosed) => Commands.fail(model, "A quoted cell is never closed. Write a quote inside a quoted cell as two quotes, like \"say \"\"hi\"\"\".")
+        Err(StrayQuote(at)) => Commands.fail(model, "A quote at character ${(at + 1).to_str()} is inside an unquoted cell. Quote the whole cell, like \"5\"\" tall\".")
         Err(Separator) => { ..model, ok: Bool.True, message: "Skipped the Markdown separator row; it is written for you." }
         Ok(row) => {
             if trimmed == "" {
-                fail(model, "Enter row and the cells, like row North,100.")
+                Commands.fail(model, "Enter row and the cells, like row North,100.")
             } else if List.len(row) > max_columns {
-                fail(model, "A row can have at most 30 cells; this one has ${List.len(row).to_str()}.")
+                Commands.fail(model, "A row can have at most 30 cells; this one has ${List.len(row).to_str()}.")
             } else if count >= max_rows {
-                fail(model, "The table can have at most 200 rows.")
+                Commands.fail(model, "The table can have at most 200 rows.")
             } else if count == 0 {
                 change(model, [row], "Added the header with ${plural(List.len(row), "column")}. Add each data row the same way.")
             } else if List.len(row) != header_size {
-                fail(model, "This row has ${plural(List.len(row), "cell")} but the header has ${header_size.to_str()}. Leave a cell empty with two commas in a row, like a,,c.")
+                Commands.fail(model, "This row has ${plural(List.len(row), "cell")} but the header has ${header_size.to_str()}. Leave a cell empty with two commas in a row, like a,,c.")
             } else {
                 change(model, List.append(model.table, row), "Added row ${(count + 1).to_str()}.")
             }
@@ -461,7 +458,7 @@ transposed : Model -> Model
 transposed = |model| {
     width = List.len(List.first(model.table) ?? [])
     if List.is_empty(model.table) {
-        fail(model, "Add rows before transposing. ${help}")
+        Commands.fail(model, "Add rows before transposing. ${help}")
     } else {
         flipped = List.map_with_index(List.repeat(0, width), |_, c| List.map(model.table, |row| cell_at(row, c)))
         change(model, flipped, "Transposed ${plural(List.len(model.table), "row")} by ${plural(width, "column")} into ${plural(width, "row")} by ${plural(List.len(model.table), "column")}.")
@@ -473,17 +470,17 @@ pivot = |model, group_name, value_name, how| {
     body = List.drop_first(model.table, 1)
     header = List.first(model.table) ?? []
     if List.is_empty(body) {
-        fail(model, "Add a header and at least one data row before pivoting.")
+        Commands.fail(model, "Add a header and at least one data row before pivoting.")
     } else if how != "sum" and how != "count" and how != "min" and how != "max" {
-        fail(model, "Pivot with sum, count, min or max, like pivot region sales sum.")
+        Commands.fail(model, "Pivot with sum, count, min or max, like pivot region sales sum.")
     } else {
         match (column_of(model.table, group_name), column_of(model.table, value_name)) {
-            (Err(e), _) => fail(model, e)
-            (_, Err(e)) => fail(model, e)
+            (Err(e), _) => Commands.fail(model, e)
+            (_, Err(e)) => Commands.fail(model, e)
             (Ok(g), Ok(v)) => {
                 checked = check_values(body, v, how, cell_at(header, v), 0)
                 match checked {
-                    Err(e) => fail(model, e)
+                    Err(e) => Commands.fail(model, e)
                     Ok(_) => {
                         keys = List.fold(body, [], |acc, row| if List.contains(acc, cell_at(row, g)) { acc } else { List.append(acc, cell_at(row, g)) })
                         result = List.map(keys, |key| {
@@ -548,10 +545,10 @@ sorted : Model, Str, Bool -> Model
 sorted = |model, name, descending| {
     body = List.drop_first(model.table, 1)
     if List.is_empty(body) {
-        fail(model, "Add a header and at least one data row before sorting.")
+        Commands.fail(model, "Add a header and at least one data row before sorting.")
     } else {
         match column_of(model.table, name) {
-            Err(e) => fail(model, e)
+            Err(e) => Commands.fail(model, e)
             Ok(c) => {
                 by_number = numeric(body, c)
                 indexed = List.map_with_index(body, |row, i| { row, i })

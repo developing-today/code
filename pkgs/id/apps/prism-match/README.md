@@ -21,6 +21,12 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78-column) line-mode design support
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `prism-match` (`name = "Prism Match"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "match-3", "casual"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/prism-match` (`mode = "adapter"`, `wasm_bundle = "web/prism-match-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 36 inline `expect` checks.
+
 ## Tile Palette
 
 | ID  | Glyph | Prism   |

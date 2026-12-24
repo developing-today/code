@@ -886,7 +886,9 @@ step_dash = |m| {
         m
     }
     if base.dashes == 0 {
-        { ..base, overlay_mode: Bool.False, notice: "No dash charge! Touch * or B to recharge." }
+        # Recorded like any other command: it still closes the overlay, and a
+        # replay that missed it would open the overlay where play closed it.
+        record_history({ ..base, overlay_mode: Bool.False, notice: "No dash charge! Touch * or B to recharge." }, "dash")
     } else {
         room = get_room(base.room_id)
         next_tick = base.attempt_tick + 1
@@ -1497,6 +1499,13 @@ run_cmds = |start, cmds|
 # ---------------------------------------------------------------------------
 # Tests (oracles named explicitly)
 # ---------------------------------------------------------------------------
+
+# Oracle: a dash with no charge left is replayed too, so a save made after one
+# opens with the overlay where play left it.
+expect {
+    m = run_cmds(init(1766560007919), ["dash", "overlay", "dash", "overlay", "play", "tick"])
+    m.overlay_mode and restore(snapshot(m)) == m
+}
 
 # Oracle: all 12 rooms are valid 17x9 grids with closed outer walls, one '@', one 'E', and positive par.
 expect List.len(rooms) == total_rooms and List.all(rooms, |r| {

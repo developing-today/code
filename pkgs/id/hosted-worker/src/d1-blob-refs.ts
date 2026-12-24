@@ -234,6 +234,40 @@ export class D1BlobRefStore {
     return out;
   }
 
+  /** Check existence of multiple blob hashes in chunked `IN (...)` queries
+   *  without transferring size/owner/timestamp columns. */
+  async hasBatch(hashes: readonly string[], chunkSize = DEFAULT_BATCH_CHUNK_SIZE): Promise<Set<string>> {
+    if (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || chunkSize > DEFAULT_BATCH_CHUNK_SIZE) {
+      throw new Error(`batch chunk size must be a safe integer between 1 and ${DEFAULT_BATCH_CHUNK_SIZE}`);
+    }
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const hash of hashes) {
+      if (typeof hash !== "string" || !HASH.test(hash)) {
+        throw new Error("malformed blob reference: hash must be 64 lowercase hex characters");
+      }
+      if (!seen.has(hash)) {
+        seen.add(hash);
+        unique.push(hash);
+      }
+    }
+    const present = new Set<string>();
+    if (unique.length === 0) return present;
+
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const { results } = await this.db
+        .prepare(`SELECT hash FROM blob_refs WHERE hash IN (${placeholders})`)
+        .bind(...chunk)
+        .all<Record<string, unknown>>();
+      for (const row of results) {
+        present.add(String(row.hash));
+      }
+    }
+    return present;
+  }
+
   /** Remove a reference atomically in a single D1 round-trip. The R2
    * bytes are untouched: other tenants may reference the same content,
    * and reclamation is the GC's job. */
@@ -410,8 +444,8 @@ export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRe
     }
     byHash.set(ref.hash, ref);
   }
-  const before = new Map<string, BlobRef>();
-  for (const r of await record.list()) before.set(r.hash, r);
+  const uniqueHashes = [...byHash.keys()];
+  const before = await record.getBatch(uniqueHashes);
   const conflicts = index.filter((r) => {
     const held = before.get(r.hash);
     return held !== undefined && (held.size !== r.size || held.owner !== r.owner);
@@ -434,12 +468,12 @@ export async function rehomeBlobRefs(index: readonly BlobRef[], record: D1BlobRe
     missing.push(ref);
   }
   // When every serving-index ref is already present in `before` with matching
-  // size and owner, no write is needed and a second full-table `list()` scan is redundant.
+  // size and owner, no write is needed and a second batch read is redundant.
   if (missing.length === 0) {
     return { recorded: 0, present };
   }
   const batch = await record.recordBatch(missing);
-  const after = await record.list();
+  const after = [...(await record.getBatch(uniqueHashes)).values()];
   const plan = reconcileServingIndex(after, index);
   if (plan.drop.length > 0 || plan.fix.length > 0) {
     throw new BlobRefRehomeError(

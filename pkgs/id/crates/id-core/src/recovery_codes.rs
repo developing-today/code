@@ -119,7 +119,7 @@ impl RecoverySlot {
 struct RecoveryKeyInfo(RecoverySlot);
 
 impl RecoveryKeyInfo {
-    fn for_slot(slot: RecoverySlot) -> Self {
+    const fn for_slot(slot: RecoverySlot) -> Self {
         Self(slot)
     }
 

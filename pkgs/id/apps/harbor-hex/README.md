@@ -4,20 +4,20 @@ A pure route model for an original two-seat hex-channel connection game on a rad
 
 ## Manifest Summary (`app.toml`)
 
-- **App ID**: `harbor-hex` (`0.1.0`)
+- **App ID / Metadata**: `harbor-hex` (`name = "Harbor Hex"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`)
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/harbor-hex"`
-- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Supported Platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "text"`, `line_mode = true`
 - **Wasm Bundle**: `web/harbor-hex-web.wasm`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`)
 
 ## Layout
 
-- `game/Game.roc` / `game/main.roc`: Pure connection-game model implementing `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore`.
-- `program/main.roc`: Thin `roc-world` entry point exporting `Game.program`.
-- `stdio/main.roc`: Thin `roc-stdio` entry point supporting `records` / `state` inspection and `reset`.
-- `web/main.roc` (`web/build.sh`): Thin `roc-web-wasm` entry point.
+- `game/Game.roc` / `game/main.roc`: Pure connection-game model implementing `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore` (10 inline `expect` tests in `game/Game.roc`).
+- `program/main.roc`: Thin `roc-world` entry point exporting `Game.program` (no standalone `program/build.sh` is checked in yet).
+- `stdio/main.roc`: Thin `roc-stdio` entry point supporting `records` / `state` inspection and `reset` (no standalone `stdio/build.sh` is checked in yet).
+- `web/main.roc` (`web/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-web-wasm` entry point.
 
 ## Commands & Persistence
 

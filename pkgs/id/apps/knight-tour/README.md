@@ -25,7 +25,7 @@ From `app.toml`:
 - This solo game has no timer or network seats.
 - `records` emits JSON containing `visited`, `size`, and `app_result` (`app_id: "knight-tour"`, `result_kind: "completion"`, `players: ["rider"]`, `outcome: "in_progress" | "dead_end" | "tour_complete"`, and `summary`).
 - `snapshot` encodes the state as `K1<size>:<seed>:<moves>`, where `<moves>` is a concatenation of zero-padded 2-digit decimal flat cell indices (`row * size + col`, 0-based) for each move after the start square.
-- `restore` validates the `K1` prefix, board size (`5`, `6`, or `8`), `seed <= 100000`, replays every move, and verifies the canonical encoding; any invalid payload falls back to `init(0)` (seed `0` on an 8×8 board).
+- `restore` validates the `K1` prefix, board size (`5`, `6`, or `8`) and seed, replays every move, and verifies the canonical encoding; any invalid payload falls back to `init(0)` (seed `0` on an 8×8 board).
 
 ## Build and Test
 

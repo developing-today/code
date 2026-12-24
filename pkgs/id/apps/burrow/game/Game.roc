@@ -287,8 +287,8 @@ command = |model, text| {
 
 handle_json_cmd : Model, RocJson -> Model
 handle_json_cmd = |model, cmd| {
-    kind = string_field(cmd, "kind")
-    direction = string_field(cmd, "direction")
+    kind = RocJson.get_string_or(cmd, "kind", "")
+    direction = RocJson.get_string_or(cmd, "direction", "")
     if kind == "Dig" {
         dig(model, direction)
     } else if kind == "Walk" {
@@ -982,7 +982,7 @@ snapshot = |model| {
 
 parse_pos_list : RocJson, Str, U64, U64 -> List(Pos)
 parse_pos_list = |doc, key, w, h|
-    List.keep_if(List.map(array_field(doc, key), pos_item), |p| p.x < w and p.y < h)
+    List.keep_if(List.map(RocJson.get_array_or(doc, key, []), pos_item), |p| p.x < w and p.y < h)
 
 restore : Str -> Model
 restore = |text|
@@ -992,7 +992,7 @@ restore = |text|
         match RocJson.decode(text) {
             Err(_) => initial
             Ok(doc) =>
-                match RocJson.as_array(field(doc, "digger")) {
+                match RocJson.as_array(RocJson.get_or_null(doc, "digger")) {
                     Err(_) => initial
                     Ok(_) => {
                         v = number_field(doc, "v")
@@ -1009,7 +1009,7 @@ restore = |text|
 restore_v1 : RocJson -> Model
 restore_v1 = |doc| {
     digger = pos_of(doc, "digger")
-    raw_phase = string_field(doc, "phase")
+    raw_phase = RocJson.get_string_or(doc, "phase", "")
     phase = if raw_phase == "escaped" { "escaped" } else { "digging" }
     {
         ..initial,
@@ -1017,7 +1017,7 @@ restore_v1 = |doc| {
         soil: parse_pos_list(doc, "soil", stage1_width, stage1_height),
         cleared: clamp(number_field(doc, "cleared_count"), 0, 12),
         phase: phase,
-        outcome: string_field(doc, "outcome"),
+        outcome: RocJson.get_string_or(doc, "outcome", ""),
     }
 }
 
@@ -1028,9 +1028,9 @@ restore_v2 = |doc| {
     h = clamp(number_field(doc, "height"), 3, deep_height)
     digger = pos_of(doc, "digger")
     exit_p = pos_of_default(doc, "exit", { x: w - 1, y: h - 1 })
-    raw_facing = string_field(doc, "facing")
+    raw_facing = RocJson.get_string_or(doc, "facing", "")
     facing = if is_direction(raw_facing) { raw_facing } else { "E" }
-    raw_phase = string_field(doc, "phase")
+    raw_phase = RocJson.get_string_or(doc, "phase", "")
     phase = if raw_phase == "escaped" or raw_phase == "lost" { raw_phase } else { "digging" }
     {
         seed: number_field(doc, "seed"),
@@ -1044,17 +1044,17 @@ restore_v2 = |doc| {
         exit: { x: clamp(exit_p.x, 0, w - 1), y: clamp(exit_p.y, 0, h - 1) },
         required_clears: clamp(number_field(doc, "required_clears"), 1, w * h),
         cleared: clamp(number_field(doc, "cleared_count"), 0, w * h),
-        boulders: List.keep_if(List.map(array_field(doc, "boulders"), boulder_item), |b| b.x < w and b.y < h),
-        enemies: List.keep_if(List.map(array_field(doc, "enemies"), enemy_item), |e| e.x < w and e.y < h),
+        boulders: List.keep_if(List.map(RocJson.get_array_or(doc, "boulders", []), boulder_item), |b| b.x < w and b.y < h),
+        enemies: List.keep_if(List.map(RocJson.get_array_or(doc, "enemies", []), enemy_item), |e| e.x < w and e.y < h),
         gems: parse_pos_list(doc, "gems", w, h),
         gems_collected: number_field(doc, "gems_collected"),
         lives: clamp(number_field(doc, "lives"), 0, 9),
         score: number_field(doc, "score"),
         turn: number_field(doc, "turn"),
         action_count: number_field(doc, "action_count"),
-        action_log: string_field(doc, "action_log"),
+        action_log: RocJson.get_string_or(doc, "action_log", ""),
         phase: phase,
-        outcome: string_field(doc, "outcome"),
+        outcome: RocJson.get_string_or(doc, "outcome", ""),
     }
 }
 
@@ -1065,14 +1065,14 @@ clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
 boulder_item : RocJson -> Boulder
 boulder_item = |item| {
-    raw_s = string_field(item, "state")
+    raw_s = RocJson.get_string_or(item, "state", "")
     st = if raw_s == "wobble" or raw_s == "falling" { raw_s } else { "resting" }
     { x: number_field(item, "x"), y: number_field(item, "y"), state: st, fell: number_field(item, "fell") }
 }
 
 enemy_item : RocJson -> Enemy
 enemy_item = |item| {
-    raw_k = string_field(item, "kind")
+    raw_k = RocJson.get_string_or(item, "kind", "")
     k = if raw_k == "fygar" { "fygar" } else { "pooka" }
     {
         id: number_field(item, "id"),
@@ -1089,7 +1089,7 @@ pos_of = |doc, key| pos_of_default(doc, key, { x: 0, y: 1 })
 
 pos_of_default : RocJson, Str, Pos -> Pos
 pos_of_default = |doc, key, fallback|
-    match RocJson.as_array(field(doc, key)) {
+    match RocJson.as_array(RocJson.get_or_null(doc, key)) {
         Ok(items) => { x: item_number(items, 0), y: item_number(items, 1) }
         Err(_) => fallback
     }
@@ -1108,25 +1108,7 @@ item_number = |items, index|
         Err(_) => 0
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
-number_field = |value, key| number(field(value, key))
+number_field = |value, key| number(RocJson.get_or_null(value, key))
 
 number = |value|
     match RocJson.as_number(value) {

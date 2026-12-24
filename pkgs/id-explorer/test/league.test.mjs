@@ -211,3 +211,46 @@ test("solo boards isolate titles, enforce one ruleset and preserve the best",asy
   await ask(player,points(376),"game=yacht&difficulty=2",400);
   await ask(player,points(1000000),"game=trio-drop&difficulty=2",400);
 });
+
+test("oracle: action profile allows omitted avatar and name using real profile or portrait fallback while rejecting unknown avatars", async t => {
+  const db = catalogDb();
+  t.after(db.close);
+  const p1 = actor(91), p2 = actor(92);
+  const send = async (who, data, expected = 200) => {
+    const body = JSON.stringify(data);
+    const req = new Request(endpoint + "game=wake-rush&difficulty=2&stage=0&lap=0&control=all&sort=recent", {
+      method: "POST", body, headers: {
+        origin: "https://id.test", "content-type": "application/json",
+        "content-length": String(Buffer.byteLength(body)),
+      },
+    });
+    return read(leagueResponse(req, db, who, () => true), expected);
+  };
+  await send(p1, { action: "profile", name: "Pilot", avatar: "unknown" }, 400);
+  await send(p1, { action: "profile", name: "Pilot", avatar: null }, 400);
+  const created = await send(p1, { action: "profile", name: "Pilot" });
+  assert.equal(created.profile.name, "Pilot");
+  assert.match(created.profile.avatar, /^p2:/);
+  // Round-trip: echoing back the generated p2:/p3: portrait must succeed on legacy route.
+  const echoed = await send(p1, { action: "profile", name: "New", avatar: created.profile.avatar });
+  assert.equal(echoed.profile.name, "New");
+  assert.equal(echoed.profile.avatar, created.profile.avatar);
+  for (const bad of ["p2:bad", "p3:1100000060", "p3:000000000", "p3:00000000000", "", {}, 123, []]) {
+    await send(p1, { action: "profile", name: "Pilot", avatar: bad }, 400);
+  }
+  const preserved = await send(p1, { action: "profile" });
+  assert.deepEqual(preserved.profile, echoed.profile);
+  const autoNamed = await send(p2, { action: "profile" });
+  assert.equal(autoNamed.profile.id, p2.id);
+  assert.ok(autoNamed.profile.name.length >= 1 && autoNamed.profile.name.length <= 24);
+  assert.match(autoNamed.profile.avatar, /^p2:/);
+  await send(p1, { action: "profile", name: "Renamed", avatar: "frog" });
+  const keepLegacy = await send(p1, { action: "profile", name: "Renamed Again" });
+  assert.deepEqual(keepLegacy.profile, { id: p1.id, name: "Renamed Again", avatar: "frog" });
+  db.sql.exec("CREATE TABLE display_profiles (id TEXT PRIMARY KEY, alias TEXT, hue INTEGER)");
+  db.sql.exec("INSERT INTO display_profiles VALUES (?, 'RealAlias', 120)", actor(93).id);
+  const fromProfile = await send(actor(93), { action: "profile" });
+  assert.equal(fromProfile.profile.name, "RealAlias");
+  assert.match(fromProfile.profile.avatar, /^p2:/);
+});
+

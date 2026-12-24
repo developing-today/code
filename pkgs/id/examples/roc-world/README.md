@@ -76,7 +76,8 @@ for the wire contract and catalog (`time.now`, `time.tick`, `random.u64`,
 `players`, `players.list`, `chat.say`, `chat.history`, `records.read`,
 `schedule.at`, `schedule.cancel`, `world.info`, plus the nine exposed platform
 modules `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`,
-`Ui`, and `Line`).
+`Ui`, and `Line`; the sibling pure `package.roc` exposes all 13 shared modules
+by adding `RocList`, `RocApart`, `Viewer`, and `Pointer`).
 
 `schedule.at` asks for one fire of a named schedule at a unix-millisecond time
 (a time already past fires on the next wakeup; one more than 30 days ahead is refused).
@@ -97,6 +98,9 @@ first matching key. `get_digits_u64_or(value, key, max_digits, fallback)`
 reads a numeric field as 1 to `max_digits` ASCII digits (capped at 19 so
 the result always fits in `U64`), returning `fallback` for missing keys,
 non-numbers, signs, fractions, exponents, or overlong digit runs.
+`get_strings_or(value, key, fallback)` looks up a JSON array field and
+maps each item via `as_string_or(item, "")`, returning `fallback` when
+the key is missing or the member is not an array.
 
 The platform also exposes `RocGrid.roc` as `pf.RocGrid` for row-major byte
 grids. `new`, `in_bounds`, `index`, `get`, `set`, `count`, `neighbors4`, and

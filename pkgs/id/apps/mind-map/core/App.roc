@@ -10,7 +10,7 @@ import lib.RocText
 ##   (e.g., `U` and `V` both initially named `"Archive"` under root `"R"`).
 ## - Cycle-rejecting reparenting (`refused-cycle` on self or descendant cycles,
 ##   leaving the tree unchanged) and non-mutating positions.
-## - Persistent typed cross-links across reparent and rename operations.
+## - Persistent untyped cross-links (`{ from, to }`) across reparent and rename operations.
 ## - Indented outline + Semantic JSON v1 view and escape-free `roc-stdio` CLI.
 
 Node : {

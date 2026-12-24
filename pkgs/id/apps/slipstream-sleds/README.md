@@ -40,6 +40,8 @@ reset/rematch, replay, and snapshot bounds.
 
 Declared in `app.toml`:
 
+- Identity & genres: `id = "slipstream-sleds"`, `name = "Slipstream Sleds"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`
+- Program: `[program]` (`kind = "roc-world"`, `source = "program/"`)
 - Route: `/slipstream-sleds` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
@@ -49,7 +51,7 @@ Declared in `app.toml`:
 ## Build and test
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/slipstream-sleds/program/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/slipstream-sleds/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/stdio/build.sh

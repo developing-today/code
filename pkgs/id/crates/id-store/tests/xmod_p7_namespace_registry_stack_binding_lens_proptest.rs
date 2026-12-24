@@ -4,16 +4,14 @@
 
 use std::collections::BTreeSet;
 
-use id_core::id_shape::{ContentId, HashProfile};
 use id_core::graph::namespace_binding::LogicalObjectId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 use id_store::name_candidates::{ComparisonProfile, NamePath};
 use id_store::name_lens::{
     CandidateEvidence, InteractionAttestation, LENS_VERSION, Lens, LensEvidence, PresenceEvidence,
 };
-use id_store::namespace_registry::{
-    LeaseRecord, MAX_CONTEXT_LEN, MutationContext, MutationKind,
-};
+use id_store::namespace_registry::{LeaseRecord, MAX_CONTEXT_LEN, MutationContext, MutationKind};
 use id_store::namespace_stack::{
     NamespaceStackError, PinnedBuildEntry, PinnedBuildManifest, StackSource, StackTier,
 };

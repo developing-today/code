@@ -10,8 +10,11 @@ use id_store::vfs_snapshot::{OrphanClass, read_snapshot, snapshot_digest};
 use proptest::prelude::*;
 
 fn ident(min: usize, max: usize) -> impl Strategy<Value = String> {
-    proptest::collection::vec(prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')], min..=max)
-        .prop_map(|bytes| String::from_utf8(bytes).unwrap())
+    proptest::collection::vec(
+        prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')],
+        min..=max,
+    )
+    .prop_map(|bytes| String::from_utf8(bytes).unwrap())
 }
 
 proptest! {

@@ -1,5 +1,7 @@
 //! Exercise the same offline preflight command a terminal user runs.
 
+#![expect(clippy::unwrap_used)]
+
 use std::fs;
 use std::process::Command;
 

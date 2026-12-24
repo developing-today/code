@@ -17,3 +17,10 @@ From the second wave about one warhead in four is a MIRV (`V`). On row 5 it spli
 A wave ends when the sky is clear: each surviving city scores 100 and each unspent interceptor 5, then the silos are rebuilt and restocked with 10 each. Losing every city ends the game; surviving the fifth wave wins.
 
 Where each warhead starts, what it aims at, which ones split and where their children go all come from one stream seeded by the run, so the same seed and keys always replay the same game. The first key starts the beat, one every 200 ms; in the terminal, enter `tick` for one beat. Saves replay at most 8,000 inputs, beats included.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/missile-command/app.toml` (`id = "missile-command"`, `version = "0.1.0"`, `route = "/missile-command"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/missile-command-web.wasm"`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` emits `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 200)` for `time.tick:200`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `test-web.mjs`, and `game/Game.roc` (18 `expect` checks via `roc test pkgs/id/apps/missile-command/game/main.roc`)

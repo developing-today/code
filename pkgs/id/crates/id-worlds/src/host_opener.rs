@@ -291,4 +291,185 @@ mod tests {
         assert!(!opened.world().is_read_only());
         assert_eq!(opened.admin_token.as_deref(), Some("admin-secret"));
     }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+        use std::collections::{BTreeMap, BTreeSet};
+        use std::sync::Mutex;
+
+        struct MemoryOpener {
+            worlds: BTreeMap<String, (u64, bool)>,
+            partition: Option<String>,
+            durable: bool,
+            closed: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl WorldOpener for MemoryOpener {
+            fn open<'a>(&'a self, _name: &'a str, _create: bool) -> OpenFuture<'a> {
+                Box::pin(async { Ok(None) })
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                self.worlds.contains_key(name)
+            }
+
+            fn list(&self) -> Vec<String> {
+                self.worlds.keys().cloned().collect()
+            }
+
+            fn partition(&self) -> Option<&str> {
+                self.partition.as_deref()
+            }
+
+            fn durable(&self) -> bool {
+                self.durable
+            }
+
+            fn stored_bytes(&self, name: &str) -> Option<u64> {
+                self.worlds.get(name).map(|(bytes, _)| *bytes)
+            }
+
+            fn closed(&self, name: &str) {
+                self.closed.lock().unwrap().push(name.to_owned());
+            }
+
+            fn pinned(&self, name: &str) -> bool {
+                self.worlds.get(name).is_some_and(|(_, pinned)| *pinned)
+            }
+        }
+
+        fn world_name_strategy() -> impl Strategy<Value = String> {
+            "[a-z][a-z0-9-]{0,10}"
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            #[test]
+            fn prop_hosted_opener_filters_exists_list_and_stored_bytes_by_catalog_partition(
+                entries in prop::collection::btree_map(
+                    world_name_strategy(),
+                    (any::<u64>(), any::<bool>(), any::<bool>()),
+                    0..8,
+                ),
+                probe in world_name_strategy(),
+                partitioned in any::<bool>(),
+                durable in any::<bool>(),
+            ) {
+                let root = tempfile::tempdir().unwrap();
+                let host = Arc::new(HostLifecycle::open(root.path()).unwrap());
+                let mut storage_worlds = BTreeMap::new();
+                let mut admitted = BTreeSet::new();
+
+                for (name, (bytes, storage_pinned, is_admitted)) in &entries {
+                    storage_worlds.insert(name.clone(), (*bytes, *storage_pinned));
+                    if *is_admitted {
+                        host.admit_create(name).unwrap();
+                        admitted.insert(name.clone());
+                    }
+                }
+
+                let closed = Arc::new(Mutex::new(Vec::new()));
+                let partition = partitioned.then(|| "region-a".to_owned());
+                let opener = HostedOpener::new(
+                    MemoryOpener {
+                        worlds: storage_worlds.clone(),
+                        partition: partition.clone(),
+                        durable,
+                        closed,
+                    },
+                    host,
+                );
+
+                prop_assert_eq!(opener.partition(), partition.as_deref());
+                prop_assert_eq!(opener.durable(), durable);
+
+                // Admitted worlds have jurisdiction() == None, so they match iff storage partition is None.
+                let expected_visible: Vec<String> = if partitioned {
+                    Vec::new()
+                } else {
+                    admitted.iter().cloned().collect()
+                };
+                prop_assert_eq!(opener.list(), expected_visible);
+
+                for (name, (bytes, _)) in &storage_worlds {
+                    let should_match = !partitioned && admitted.contains(name);
+                    prop_assert_eq!(opener.exists(name), should_match);
+                    prop_assert_eq!(
+                        opener.stored_bytes(name),
+                        should_match.then_some(*bytes)
+                    );
+                }
+
+                if !storage_worlds.contains_key(&probe) {
+                    prop_assert!(!opener.exists(&probe));
+                    prop_assert_eq!(opener.stored_bytes(&probe), None);
+                }
+            }
+
+            #[test]
+            fn prop_hosted_opener_pinned_is_logical_or_gated_by_catalog_match(
+                name in world_name_strategy(),
+                admitted in any::<bool>(),
+                host_pinned in any::<bool>(),
+                storage_pinned in any::<bool>(),
+                partitioned in any::<bool>(),
+            ) {
+                let root = tempfile::tempdir().unwrap();
+                let host = Arc::new(HostLifecycle::open(root.path()).unwrap());
+                if admitted {
+                    host.admit_create(&name).unwrap();
+                    if host_pinned {
+                        host.set_pinned(&name, true).unwrap();
+                    }
+                }
+
+                let mut storage_worlds = BTreeMap::new();
+                storage_worlds.insert(name.clone(), (128, storage_pinned));
+                let opener = HostedOpener::new(
+                    MemoryOpener {
+                        worlds: storage_worlds,
+                        partition: partitioned.then(|| "region-a".to_owned()),
+                        durable: true,
+                        closed: Arc::new(Mutex::new(Vec::new())),
+                    },
+                    host,
+                );
+
+                let catalog_matches = admitted && !partitioned;
+                prop_assert_eq!(
+                    opener.pinned(&name),
+                    catalog_matches && (host_pinned || storage_pinned)
+                );
+            }
+
+            #[test]
+            fn prop_hosted_opener_closed_always_forwards_to_storage(
+                name in world_name_strategy(),
+                admitted in any::<bool>(),
+            ) {
+                let root = tempfile::tempdir().unwrap();
+                let host = Arc::new(HostLifecycle::open(root.path()).unwrap());
+                if admitted {
+                    host.admit_create(&name).unwrap();
+                }
+
+                let closed = Arc::new(Mutex::new(Vec::new()));
+                let opener = HostedOpener::new(
+                    MemoryOpener {
+                        worlds: BTreeMap::new(),
+                        partition: None,
+                        durable: false,
+                        closed: Arc::clone(&closed),
+                    },
+                    host,
+                );
+
+                opener.closed(&name);
+                let closed_names = closed.lock().unwrap();
+                prop_assert_eq!(closed_names.as_slice(), &[name]);
+            }
+        }
+    }
 }

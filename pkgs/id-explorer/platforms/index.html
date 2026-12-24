@@ -2,17 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
     <title>ID platforms</title>
     <link rel="stylesheet" href="./platform.css" />
     <script type="module" src="./platform.mjs"></script>
   </head>
   <body>
     <main>
-      <nav aria-label="Launchpad">
-        <a href="/try/store/">Back to Launchpad</a>
-      </nav>
-      <small id="target">Launchpad</small>
+      <header>
+        <nav aria-label="Launchpad">
+          <a href="/try/store/">Back to Launchpad</a>
+          <a href="/try/super/">Super</a>
+        </nav>
+        <small id="target">Launchpad</small>
+      </header>
       <h1 id="title">Opening platform…</h1>
       <p id="instructions"></p>
       <section id="stage" aria-label="Interactive example">

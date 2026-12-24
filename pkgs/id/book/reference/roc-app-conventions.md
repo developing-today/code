@@ -9,7 +9,8 @@ for a new app, so the checks, the roster and the playthroughs can find it
 without special cases. `python3 scripts/roc-kit.py new <dir> --template game` starts a
 seeded game already on `Rng`, `Tape`, `Record`, `Commands` and `Panel`. `--template tool`
 starts a calculator with the workspace kit's presets, history, comparison
-and export. [Shared Roc helpers](roc-shared-helpers.md) lists the
+and export. `--template board` starts a seeded board puzzle that reads clicks
+with `Pointer.read` and typed moves in a terminal. [Shared Roc helpers](roc-shared-helpers.md) lists the
 calls this page refers to.
 
 ## Directory layout
@@ -99,6 +100,11 @@ those commands from id-utility-kit instead of writing them again. A seated
 table game's view is `Panel.seated_table`, and a table or board game's
 terminal view is `Panel.table_text`.
 
+Read a mouse or touch release with `tap = Pointer.read(event)` from `lib`. Its
+`release` is true only for a pointer release whose `x` and `y` are both
+whole numbers, so a game tests `tap.release`, then its own rule for
+`tap.button` and `tap.is_click`, and uses `tap.x` and `tap.y` as the cell.
+
 ## Saves and records
 
 A seeded game saves as a tag, its seed and level, and the keys it accepted:
@@ -131,7 +137,23 @@ bash scripts/roc-check-apps.sh --jobs 4 --tests
 ```
 
 This runs `roc check` on every entrypoint and `roc test` on every app and
-shared package. `roc-test.sh` also refuses a change that pastes back one of
+shared package. Before merging a branch, the quick form checks only what it can
+break: the apps and packages it changed and every app or package that
+imports a changed package, however indirectly.
+
+```sh
+bash scripts/roc-check-apps.sh --jobs 4 --tests --changed origin/main
+```
+
+A change to a widely shared package, such as `examples/roc-world`, still
+reaches nearly every app. `roc-test.sh` also refuses a change that pastes back one of
 the shared helpers listed in [Shared Roc helpers](roc-shared-helpers.md).
 A warning fails the check, so name unused parameters with a leading
 underscore and never shadow a module-level name.
+
+A type declared with `:=`, and a `Try` whose error is such a type, has no
+`==`, so an `expect` cannot compare it with `== Ok(2)` or `== Err(Full)`.
+Match it instead, as in
+`expect match Stack.pop(s) { Ok(n) => n == 2  Err(_) => Bool.False }`, or
+compare its fields. Dispatch the `--changed origin/main` check above before
+merging a branch, so a break like this never reaches main.

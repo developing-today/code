@@ -1,4 +1,5 @@
 import lib.Line
+import lib.RocApart
 import roguelike.RunHistory
 import roguelike.Progression
 import rpg.Health
@@ -1170,6 +1171,12 @@ attack_boss = |m, scale_pct| match m.boss {
     _ => m
 }
 
+## Run a step as a function of its own (see RocApart). Copied into one
+## dispatcher, the commands and the enemies' turn made 5.2 MB of code in one
+## piece, and the browser needed over 1 GB of memory to compile it.
+apart : Model, (Model -> Model) -> Model
+apart = |m, step| RocApart.run(m.floor == 1, m, step)
+
 tick_enemies_and_boss : Model -> Model
 tick_enemies_and_boss = |m| {
     # 1. Tick player Health status effects (Regen, Poison, Buff, invuln frames).
@@ -1396,9 +1403,9 @@ try_step = |m, dx, dy| {
                         if with_trap.phase != "in_progress" {
                             with_trap
                         } else {
-                            with_chest = open_chest_if_here(with_trap)
-                            with_shrine = use_shrine_if_here(with_chest)
-                            check_ghost_echo(with_shrine)
+                            with_chest = apart(with_trap, open_chest_if_here)
+                            with_shrine = apart(with_chest, use_shrine_if_here)
+                            apart(with_shrine, check_ghost_echo)
                         }
                     }
                 }
@@ -1745,7 +1752,7 @@ advance_turn = |m| {
         push_frame(stepped)
     } else {
         with_npc = { ..stepped, npc: Npc.advance_to_tick(stepped.npc, stepped.total_ticks) }
-        ticked = tick_enemies_and_boss(with_npc)
+        ticked = apart(with_npc, tick_enemies_and_boss)
         push_frame(ticked)
     }
 }
@@ -1757,13 +1764,13 @@ update_core = |m, raw_line| {
     if line == "" {
         m
     } else if cmd.verb == "reset" or cmd.verb == "restart" or cmd.verb == "new" {
-        do_reset(m)
+        apart(m, do_reset)
     } else if cmd.verb == "class" {
-        do_class(m, cmd.arg)
+        apart(m, |x| do_class(x, cmd.arg))
     } else if cmd.verb == "heat" {
-        do_heat(m, cmd.arg)
+        apart(m, |x| do_heat(x, cmd.arg))
     } else if cmd.verb == "unlock" {
-        do_unlock(m, cmd.arg)
+        apart(m, |x| do_unlock(x, cmd.arg))
     } else if cmd.verb == "inv" or cmd.verb == "i" {
         { ..m, panel: Bag, notice: "Inventory (${Inventory.used_slots(m.inv).to_str()}/${m.inv.max_slots.to_str()} slots, ${Inventory.bag_weight(m.inv).to_str()}/${m.inv.max_weight.to_str()} wt)." }
     } else if cmd.verb == "map" {
@@ -1795,21 +1802,21 @@ update_core = |m, raw_line| {
     } else if cmd.verb == "x" or cmd.verb == "wait" {
         advance_turn({ ..m, panel: Map, notice: "You wait a turn." })
     } else if cmd.verb == "f" or cmd.verb == "skill" {
-        advance_turn(use_skill(m))
+        advance_turn(apart(m, use_skill))
     } else if cmd.verb == "z" {
-        advance_turn(use_consumable(m, "tonic"))
+        advance_turn(apart(m, |x| use_consumable(x, "tonic")))
     } else if cmd.verb == "use" {
-        advance_turn(use_consumable(m, cmd.arg))
+        advance_turn(apart(m, |x| use_consumable(x, cmd.arg)))
     } else if cmd.verb == "equip" {
-        do_equip(m, cmd.arg)
+        apart(m, |x| do_equip(x, cmd.arg))
     } else if cmd.verb == "unequip" {
-        do_unequip(m, cmd.arg)
+        apart(m, |x| do_unequip(x, cmd.arg))
     } else if cmd.verb == "drop" {
-        do_drop(m, cmd.arg)
+        apart(m, |x| do_drop(x, cmd.arg))
     } else if cmd.verb == "talk" {
-        do_talk(m)
+        apart(m, do_talk)
     } else if cmd.verb == "buy" {
-        do_buy(m, cmd.arg)
+        apart(m, |x| do_buy(x, cmd.arg))
     } else {
         { ..m, notice: "Unknown command '${cmd.verb}'. Try 'help'." }
     }

@@ -163,6 +163,15 @@ pub enum LeaseError {
     /// No live lease covers the scope at that epoch.
     #[error("no live lease covers the scope")]
     NotLeased,
+    /// The lease holder identifier is empty or whitespace-only.
+    #[error("lease holder must not be empty or whitespace-only")]
+    InvalidHolder,
+    /// Advancing the scope's fencing epoch would overflow `u64::MAX`.
+    #[error("lease fencing epoch overflow")]
+    EpochOverflow,
+    /// Allocating a new lease identifier would overflow `u64::MAX` or collide.
+    #[error("lease identifier space exhausted")]
+    IdExhausted,
 }
 
 /// What a cancel did. Both are success: cancel is idempotent.
@@ -217,6 +226,10 @@ impl LeaseTable {
         desired_ttl_ms: u64,
         now_ms: u64,
     ) -> Result<WireLease, LeaseError> {
+        let holder = holder.into();
+        if holder.trim().is_empty() {
+            return Err(LeaseError::InvalidHolder);
+        }
         if desired_ttl_ms == 0 {
             return Err(LeaseError::ZeroDuration);
         }
@@ -237,15 +250,21 @@ impl LeaseTable {
         if granted_ttl_ms == 0 {
             return Err(LeaseError::ZeroDuration);
         }
-        let epoch = self.epochs.entry((domain, scope)).or_insert(0);
-        *epoch = epoch.saturating_add(1);
-        let epoch = *epoch;
+        let current_epoch = self.epochs.get(&(domain, scope)).copied().unwrap_or(0);
+        let epoch = current_epoch
+            .checked_add(1)
+            .ok_or(LeaseError::EpochOverflow)?;
         let id = LeaseId(self.next_id);
-        self.next_id = self.next_id.saturating_add(1);
+        let next_id = self.next_id.checked_add(1).ok_or(LeaseError::IdExhausted)?;
+        if self.leases.contains_key(&id) {
+            return Err(LeaseError::IdExhausted);
+        }
+        self.epochs.insert((domain, scope), epoch);
+        self.next_id = next_id;
         let lease = WireLease {
             id,
             domain,
-            holder: holder.into(),
+            holder,
             scope,
             epoch,
             granted_ttl_ms,
@@ -746,5 +765,43 @@ mod tests {
             .grant(LeaseDomain::WriteEpoch, "bob", SCOPE, 1_000, 1_000)
             .unwrap();
         assert_eq!(next.epoch, first.epoch + 1);
+    }
+
+    #[test]
+    fn grant_rejects_blank_holder_without_mutating_epoch_or_id() {
+        let mut table = table();
+        assert_eq!(
+            table.grant(LeaseDomain::Capability, "", SCOPE, 1_000, 0),
+            Err(LeaseError::InvalidHolder)
+        );
+        assert_eq!(
+            table.grant(LeaseDomain::Capability, "   \t\n", SCOPE, 1_000, 0),
+            Err(LeaseError::InvalidHolder)
+        );
+        assert_eq!(table.next_id, 0);
+        assert!(table.epochs.is_empty());
+        assert!(table.leases.is_empty());
+    }
+
+    #[test]
+    fn grant_fails_closed_on_epoch_overflow_and_id_exhaustion() {
+        let mut table = table();
+        table
+            .epochs
+            .insert((LeaseDomain::WriteEpoch, SCOPE), u64::MAX);
+        assert_eq!(
+            table.grant(LeaseDomain::WriteEpoch, "alice", SCOPE, 1_000, 0),
+            Err(LeaseError::EpochOverflow)
+        );
+        assert_eq!(table.next_id, 0);
+        assert!(table.leases.is_empty());
+
+        table.next_id = u64::MAX;
+        assert_eq!(
+            table.grant(LeaseDomain::Capability, "alice", OTHER, 1_000, 0),
+            Err(LeaseError::IdExhausted)
+        );
+        assert!(!table.epochs.contains_key(&(LeaseDomain::Capability, OTHER)));
+        assert!(table.leases.is_empty());
     }
 }

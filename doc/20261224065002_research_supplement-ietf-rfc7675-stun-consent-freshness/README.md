@@ -1,6 +1,6 @@
 # IETF RFC 7675: STUN Usage for Consent Freshness
 
-- **Primary Source**: [IETF RFC 7675](https://www.rfc-editor.org/info/rfc7675/) -- *Session Traversal Utilities for NAT (STUN) Usage for Consent Freshness*, M. Perumal, D. Wing, R. Ravindranath, T. Reddy, M. Thomson (October 2015, Proposed Standard)
+- **Primary Source**: [IETF RFC 7675](https://www.rfc-editor.org/info/rfc7675/) -- _Session Traversal Utilities for NAT (STUN) Usage for Consent Freshness_, M. Perumal, D. Wing, R. Ravindranath, T. Reddy, M. Thomson (October 2015, Proposed Standard)
 - **Batch / Track**: `21513-b620` / Track B (`B820-B822`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

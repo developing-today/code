@@ -38,10 +38,14 @@ Deterministic Qix-style area-slicing arcade game in pure Roc across **5 escalati
 - **Snapshot format**: `SS1:<seed>:<count>:<tape>` — canonical versioned command replay. Malformed tokens fall back cleanly to `init(0)`.
 - **Records JSON**: Emits `"app_id":"stix-slice"`, `"stage"`, `"claimed_pct"`, `"score"`, `"lives"`, `"replay_overlay"` (`id.replay-overlay/v1`), and `"app_result"` with `"result_kind":"completion"`.
 
-## Supported Platforms
+## Supported Platforms and Manifest Contract
 
-Declared in [app.toml](app.toml) with `purity = "pure"` and `permissions = []`:
-`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`.
+Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Game.roc):
+
+- **Identity**: `id = "stix-slice"`, `name = "Stix Slice"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "replay-overlay"]`.
+- **Program & web adapter**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/stix-slice"`).
+- **Platforms**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/stix-slice-web.wasm"`.
+- **Capabilities**: `purity = "pure"`, `permissions = []`; `game/Game.roc` exports `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and defines 35 inline `expect` checks.
 
 ## Verification
 

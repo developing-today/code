@@ -43,6 +43,97 @@ impl Line {
         let nick = &prefix[..end];
         (!nick.is_empty()).then_some(nick)
     }
+
+    /// The `(user, host)` pair from a `nick!user@host` or `user@host` prefix.
+    ///
+    /// Returns `None` when the prefix is absent, has no `@`, or has an empty host.
+    #[must_use]
+    pub fn source_user_host(&self) -> Option<(&str, &str)> {
+        let prefix = self.prefix.as_deref()?;
+        let after_nick = prefix.split_once('!').map_or(prefix, |(_, rest)| rest);
+        let (user, host) = after_nick.split_once('@')?;
+        (!user.is_empty() && !host.is_empty()).then_some((user, host))
+    }
+
+    /// The final parameter on the line (the IRC trailing payload), if any.
+    #[must_use]
+    pub fn trailing(&self) -> Option<&str> {
+        self.params.last().map(String::as_str)
+    }
+
+    /// Look up one `IRCv3` message tag value by key.
+    #[must_use]
+    pub fn tag(&self, key: &str) -> Option<&str> {
+        self.tags.get(key).map(String::as_str)
+    }
+
+    /// Return `true` when `command` is a 3-digit ASCII IRC numeric reply (e.g. `"001"`).
+    #[must_use]
+    pub fn is_numeric(&self) -> bool {
+        self.command.len() == 3 && self.command.bytes().all(|b| b.is_ascii_digit())
+    }
+
+    /// Format this [`Line`] back into an RFC 1459 / `IRCv3` wire line ending in `\r\n`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LineError::NoCommand`] when `command` is empty,
+    /// [`LineError::ControlCharacter`] when any field contains NUL, CR, or LF
+    /// (outside escaped tag values), or [`LineError::TooLong`] when the wire
+    /// payload before `\r\n` exceeds [`MAX_LINE_BYTES`].
+    pub fn to_wire_line(&self) -> Result<String, LineError> {
+        if self.command.is_empty() {
+            return Err(LineError::NoCommand);
+        }
+        let has_ctl = |s: &str| s.contains(['\0', '\r', '\n']);
+        if has_ctl(&self.command)
+            || self.prefix.as_deref().is_some_and(has_ctl)
+            || self.params.iter().any(|p| has_ctl(p))
+            || self.tags.keys().any(|k| has_ctl(k))
+            || self.tags.values().any(|v| v.contains('\0'))
+        {
+            return Err(LineError::ControlCharacter);
+        }
+
+        let mut out = String::new();
+        if !self.tags.is_empty() {
+            out.push('@');
+            for (idx, (k, v)) in self.tags.iter().enumerate() {
+                if idx > 0 {
+                    out.push(';');
+                }
+                out.push_str(k);
+                if !v.is_empty() {
+                    out.push('=');
+                    out.push_str(&escape_tag_value(v));
+                }
+            }
+            out.push(' ');
+        }
+        if let Some(prefix) = &self.prefix
+            && !prefix.is_empty()
+        {
+            out.push(':');
+            out.push_str(prefix);
+            out.push(' ');
+        }
+        out.push_str(&self.command.to_ascii_uppercase());
+        let last_idx = self.params.len().saturating_sub(1);
+        for (idx, param) in self.params.iter().enumerate() {
+            out.push(' ');
+            let needs_colon = idx == last_idx
+                && (param.is_empty() || param.contains(' ') || param.starts_with(':'));
+            if needs_colon {
+                out.push(':');
+            }
+            out.push_str(param);
+        }
+        if out.len() > MAX_LINE_BYTES {
+            return Err(LineError::TooLong(out.len()));
+        }
+        out.push_str("\r\n");
+        Ok(out)
+    }
 }
 
 /// Why a line did not parse.
@@ -147,6 +238,24 @@ fn parse_tags(raw: &str) -> BTreeMap<String, String> {
     tags
 }
 
+/// Escape an `IRCv3` tag value: `;` becomes `\:`, space becomes `\s`,
+/// `\` becomes `\\`, CR becomes `\r`, and LF becomes `\n`.
+#[must_use]
+pub fn escape_tag_value(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            ';' => out.push_str("\\:"),
+            ' ' => out.push_str("\\s"),
+            '\\' => out.push_str("\\\\"),
+            '\r' => out.push_str("\\r"),
+            '\n' => out.push_str("\\n"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Unescape an `IRCv3` tag value: `\:` is `;`, `\s` a space, `\\` a
 /// backslash, `\r` and `\n` themselves; any other escaped character
 /// stands for itself and a lone trailing backslash is dropped.
@@ -241,6 +350,18 @@ impl Channel {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Return `true` when this is a server-local channel (`&...`).
+    #[must_use]
+    pub fn is_local(&self) -> bool {
+        self.0.starts_with('&')
+    }
+
+    /// Return `true` when this is a network-wide channel (`#...`).
+    #[must_use]
+    pub fn is_network(&self) -> bool {
+        self.0.starts_with('#')
+    }
 }
 
 impl fmt::Display for Channel {
@@ -279,5 +400,64 @@ impl Nick {
 impl fmt::Display for Nick {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_line_and_ircv3_tag_escaping_roundtrip() {
+        let mut tags = BTreeMap::new();
+        tags.insert("id".to_owned(), "msg;1 two\\three\nfour".to_owned());
+        tags.insert("flag".to_owned(), String::new());
+        let line = Line {
+            tags,
+            prefix: Some("alice!user@host.example".to_owned()),
+            command: "privmsg".to_owned(),
+            params: vec!["#general".to_owned(), "hello: world!".to_owned()],
+        };
+
+        assert_eq!(line.source_nick(), Some("alice"));
+        assert_eq!(line.source_user_host(), Some(("user", "host.example")));
+        assert_eq!(line.trailing(), Some("hello: world!"));
+        assert_eq!(line.tag("id"), Some("msg;1 two\\three\nfour"));
+        assert_eq!(line.tag("missing"), None);
+        assert!(!line.is_numeric());
+
+        let wire = line.to_wire_line().unwrap();
+        assert!(wire.ends_with("\r\n"));
+        let reparsed = parse(&wire).unwrap();
+        assert_eq!(reparsed.command, "PRIVMSG");
+        assert_eq!(reparsed.prefix, line.prefix);
+        assert_eq!(reparsed.params, line.params);
+        assert_eq!(reparsed.tags, line.tags);
+    }
+
+    #[test]
+    fn numeric_detection_wire_errors_and_channel_scope_helpers() {
+        let numeric = parse(":irc.example 001 alice :Welcome").unwrap();
+        assert!(numeric.is_numeric());
+        assert_eq!(numeric.source_user_host(), None);
+
+        let empty_cmd = Line::default();
+        assert_eq!(empty_cmd.to_wire_line(), Err(LineError::NoCommand));
+
+        let ctl = Line {
+            command: "PRIVMSG".to_owned(),
+            params: vec!["#room".to_owned(), "bad\nline".to_owned()],
+            ..Line::default()
+        };
+        assert_eq!(ctl.to_wire_line(), Err(LineError::ControlCharacter));
+
+        let net = Channel::new("#Rust").unwrap();
+        assert!(net.is_network());
+        assert!(!net.is_local());
+
+        let local = Channel::new("&Ops").unwrap();
+        assert!(local.is_local());
+        assert!(!local.is_network());
     }
 }

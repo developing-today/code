@@ -67,15 +67,15 @@ Worlds are long-lived, so the design gives them time:
 
 ## The shell contract's evolution
 
-Worlds are useless without shells, and the design separates the two with a contract. The prose record is `2026-10-25T05-54-40Z_reference_shell_contract` (2026-10-25), "The id shell contract, version 1", which the survey homes in the shells chapter. The normative form lives in `pkgs/id/contract/`: `shell-contract.v1.json` is contract `id-shell`, version 1, revision 15. The contract as recorded there:
+Worlds are useless without shells, and the design separates the two with a contract. The prose record is `2026-10-25T05-54-40Z_reference_shell_contract` (2026-10-25), "The id shell contract, version 1", which the survey homes in the shells chapter. The normative form lives in `pkgs/id/contract/`: `shell-contract.v1.json` is contract `id-shell`, version 1, currently at revision 30 (56 client frames, 47 server frames). The contract as recorded there:
 
-- ALPN protocol `/id-world/1`, with three transports: an iroh QUIC stream, a WebSocket at `/ws/world`, and SSH exec `id-world/1`.
-- Maximum frame size: 1 MiB.
+- ALPN protocol `/id-world/1`, with four transports: an iroh QUIC stream, a WebSocket at `/ws/world`, SSH exec `id-world/1`, and HTTPS sessions (`POST /id/session/{id}`, `GET /id/session/{id}/stream` SSE, `DELETE /id/session/{id}`, added in revision 18 / #18618).
+- Maximum frame size: 1 MiB (`1048576` bytes).
 - Session phases: opening, query, install, joined.
-- Six frame classes: event, ephemeral, query, control, admin, delegation.
-- A client/server frame vocabulary that includes join, records, documents, caps, invite, directory, `list_worlds`, `create_world`, isolation, cross-world and file-scope admin frames, and compile/install frames.
+- Seven frame classes: event, blob (added in revision 28), ephemeral, query, control, admin, delegation.
+- A client/server frame vocabulary that includes join, records, documents, blobs (`blob_put` / `blob_stored`), caps, invite, directory, `list_worlds`, `create_world`, isolation, cross-world and file-scope admin frames, and compile/install frames.
 
-The conformance side is `shell-suite.v1.json`, which names six shells — terminal, browser, native, hardware, tui and android — with each shell's presented and sent frame sets. Only the native shell declares a provider in the suite: `client.file.read`. Two golden session transcripts, `sessions/terminal.jsonl` (5 frames) and `sessions/native.jsonl` (7 frames), record join, snapshot, resize and view sequences, including scene and audio surface payloads, for the suite to check shells against.
+The conformance side is `shell-suite.v1.json`, which names six shells — terminal, browser, native, hardware, tui and android — with each shell's presented and sent frame sets. Only the native shell declares a provider in the suite: `client.file.read`. Seven golden session transcripts under `pkgs/id/contract/sessions/` — `terminal.jsonl` (5 frames), `browser.jsonl` (19 frames), `native.jsonl` (7 frames, including scene and audio surface payloads), `hardware.jsonl` (6 frames), `tui.jsonl` (11 frames), `tui-reconnect.jsonl` (5 frames), and `android.jsonl` (13 frames) — record the expected exchanges for the suite to check shells against.
 
 The design chapters for the shells themselves, and for the agents that join worlds through the MCP bridge, are [Design: shells and client surfaces](shells-surfaces.md) and [Design: agents in worlds and the MCP bridge](agents-mcp.md).
 
@@ -100,8 +100,8 @@ Compare a deprecated version with and without the optional sunset, a wrong-order
 
 Grounded in the code and contract surveys, not the design records:
 
-- Worlds run today. The default build of the `id` binary includes the world runtime (`default = [sandbox, world]` in the CLI survey's build table), with world join, administration, journal, dev, measure, replay and verify commands in the shipped CLI surface.
-- The shell contract exists as a machine-readable file at revision 15, with the four-shell conformance suite and two golden transcripts in `pkgs/id/contract/`. That is a shipped contract artifact, not only a design record.
+- Worlds run today. The default build of the `id` binary includes the world runtime (`default = ["world-state", "sandbox-exec"]` in `pkgs/id/Cargo.toml`, with `world` and `sandbox` retained as compatibility aliases), with world join, administration, journal, dev, measure, replay and verify commands in the shipped CLI surface.
+- The shell contract exists as a machine-readable file at revision 30, with the six-shell conformance suite (`shell-suite.v1.json`) and seven golden transcripts under `pkgs/id/contract/sessions/`. That is a shipped contract artifact, not only a design record.
 - The hosted runtime proof is a proof of concept, not a production path: `pkgs/id/worker-poc` runs one example world unmodified in a Cloudflare Worker isolate and proves journal equality against the native wasmtime host (acceptance boxes checked 2026-11-01, per the web survey). Nothing in `worker-poc` is a production path.
 - The authenticated read-only world host view is a distinct shipped HTTP surface, separate from guest join.
 - Still design only in the survey: recurring cross-world schedules as a general facility.

@@ -18,6 +18,7 @@
 ## 2. Anatomy of the May 2026 Cemu `v2.6` Supply-Chain Compromise
 
 Verified from [Cemu Issue #1911](https://github.com/cemu-project/Cemu/issues/1911) and [Datadog Security Labs](https://securitylabs.datadoghq.com/articles/backdoored-cemu-release-teampcp-supply-chain-campaign/):
+
 - **Attack Vector**: On **May 7–8, 2026**, GitHub account `MangelSpec` (no prior contributions to `cemu-project/Cemu`; attributed to **TeamPCP**, linked to the TanStack and Mistral supply-chain campaign) deleted the original `github-actions[bot]` Linux assets from the February 6, 2025 `v2.6` release and re-uploaded trojanized replacements:
   - `Cemu-2.6-x86_64.AppImage` (**19,897 downloads** before discovery)
   - `cemu-2.6-ubuntu-22.04-x64.zip` (an evasive variant using a sentinel file and two-stage execution gate)
@@ -31,6 +32,7 @@ Verified from [Cemu Issue #1911](https://github.com/cemu-project/Cemu/issues/191
 ## 3. Emulator Engineering & Security Comparison
 
 Alongside [Dolphin's 2026 buildbot security hardening](./dolphin-2603-to-2609-2026-triforce-arcade-mainline-android-vulkan-and-buildbot-security-2026.md) and [PICO-8's `0.2.7` untrusted cartridge patch](./pico-8-026-to-027-2024-2026-z8lua-preprocessor-removal-untrusted-cart-security-patch-p8scii-outlines-and-splore-prefetch-2026.md), the Cemu `v2.6` incident highlights two distinct threat surfaces for game/arcade platforms:
+
 1. **Runtime Sandbox Boundary**: Untrusted cartridges/ROMs executing inside a host VM (mitigated by Wasm/Roc capability sandboxing).
 2. **Release Artifact Mutability**: Trusted host binaries or prebuilt cartridges hosted on mutable release pages (mitigated only by **content-addressed digests**, Sigstore/SLSA attestations, or Nix from-source derivations pinned to git commit hashes).
 

@@ -18,6 +18,7 @@ Written in Rust by David Lattimore and moved to the [`wild-linker/wild`](https:/
 ## 2. 2026 Feature & Engineering Evolution
 
 Verified from [`wild-linker/wild` Releases](https://github.com/wild-linker/wild/releases/):
+
 - **May 23, 2026**: Repo moved to `wild-linker/wild`; added **linker-plugin LTO** (compatible with the Gold/GNU `ld`/`mold` plugin API), enabling release LTO builds without falling back to `lld`.
 - **August 3, 2026**:
   - **`libwild` In-Memory Linking**: Introduced a `FileSystem` abstraction (`#2267`) so host compilers/tools can embed `libwild` and link input/output files entirely in memory.
@@ -30,12 +31,12 @@ Verified from [`wild-linker/wild` Releases](https://github.com/wild-linker/wild/
 
 ## 3. Comparative Matrix: `Wild` vs. `mold` vs. `rust-lld`
 
-| Dimension | `Wild` (Oct 2026) | `mold` | `rust-lld` (Default in Rust `1.90+`) |
-| :--- | :--- | :--- | :--- |
-| **Implementation** | Rust (`wild` CLI + embeddable `libwild`) | C++ | C++ (LLVM) |
-| **Wasm Linking** | Enabled by default (Oct 2026; no Wasm DWARF yet) | No (ELF-focused) | Full production Wasm + DWARF (`wasm-ld`) |
-| **LTO & Linker Scripts** | Linker-plugin LTO + Linux kernel-module scripts | Linker-plugin LTO + solid ELF scripts | Full ThinLTO/FatLTO + mature scripts |
-| **Best Role** | Ultra-fast local Rust/Linux dev linking & future embedded compiler linking (`libwild`) | Proven fast Linux CI/dev ELF linker | Zero-config default for production release & cross/Wasm builds |
+| Dimension                | `Wild` (Oct 2026)                                                                      | `mold`                                | `rust-lld` (Default in Rust `1.90+`)                           |
+| :----------------------- | :------------------------------------------------------------------------------------- | :------------------------------------ | :------------------------------------------------------------- |
+| **Implementation**       | Rust (`wild` CLI + embeddable `libwild`)                                               | C++                                   | C++ (LLVM)                                                     |
+| **Wasm Linking**         | Enabled by default (Oct 2026; no Wasm DWARF yet)                                       | No (ELF-focused)                      | Full production Wasm + DWARF (`wasm-ld`)                       |
+| **LTO & Linker Scripts** | Linker-plugin LTO + Linux kernel-module scripts                                        | Linker-plugin LTO + solid ELF scripts | Full ThinLTO/FatLTO + mature scripts                           |
+| **Best Role**            | Ultra-fast local Rust/Linux dev linking & future embedded compiler linking (`libwild`) | Proven fast Linux CI/dev ELF linker   | Zero-config default for production release & cross/Wasm builds |
 
 ## 4. Failure Modes & Concrete Relevance to `developing-today/code`
 

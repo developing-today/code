@@ -10,6 +10,19 @@ The commissioning prompt sets a standing discipline for every completed concept:
 
 **Epistemic rule:** Every code claim below cites exact landed modules, symbols, and verified tests. Every forecast about routine-user expectations and failure modes at 3 months, 1 year, 2 years, and 5 years is **explicitly marked as speculation** (design projection, not production telemetry).
 
+## Aggregation-pass handoff
+
+Before closing each #18437 aggregation pass, append one dated entry to this record. Record the exact revision, the landed or verified outcomes, and limitations. If the pass produced no relevant evidence, say so; do not write a forecast as if the pass verified it.
+
+| Horizon  | What to record                                                            |
+| -------- | ------------------------------------------------------------------------- |
+| 3 months | What should still feel routine despite everyday use?                      |
+| 1 year   | What maintenance, recovery, or portability becomes expected?              |
+| 2 years  | What breaks at community scale or when maintainers rotate?                |
+| 5 years  | What should remain usable after the original service or hardware is gone? |
+
+For each horizon, separate current evidence from speculation. Check follow-ups against existing inventory entries, issues and merged changes before proposing anything new. Record the disposition (already covered, new, or no action) and link the canonical entry. Re-run the priority order for inventory or dependency changes and report what moved, what did not, and why; otherwise explicitly record **priority order unchanged**. Link the entry from the aggregation pass summary. If an earlier pass has no memo, leave the gap visible rather than inventing historical evidence.
+
 ## Pass 1 (2026-12-06): Phase 4 foundational contracts
 
 ### What actually landed in this pass

@@ -26,7 +26,7 @@ X and O) restores a new game.
 `genres = ["board", "strategy"]`) on `/connect-four` (`mode = "adapter"`) and
 declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/connect-four-web.wasm"`,
-`purity = "pure"`, `permissions = []`). All 40 `expect` tests live in `game/Game.roc`.
+`purity = "pure"`, `permissions = []`). `game/Game.roc` contains 40 `expect` tests and `stdio/main.roc` contains 7 `expect` tests (47 total).
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)

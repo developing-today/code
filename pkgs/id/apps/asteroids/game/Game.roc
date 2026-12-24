@@ -140,7 +140,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, ev|
     match RocJson.decode(ev) {
         Ok(event) =>
-            if string_field(event, "cap") == "time.tick" {
+            if RocJson.get_string_or(event, "cap", "") == "time.tick" {
                 if model.paused { model } else { tick(model) }
             } else {
                 handle_input(model, ev)
@@ -888,7 +888,7 @@ parse_ufo = |doc|
         Err(_) => inactive_ufo
         Ok(u) => {
             act = RocJson.get_bool_or(u, "active", Bool.False)
-            raw_k = string_field(u, "kind")
+            raw_k = RocJson.get_string_or(u, "kind", "")
             k = if raw_k == "small" { "small" } else { "large" }
             {
                 active: act,
@@ -951,19 +951,19 @@ restore = |text|
                     init(0)
                 } else {
                     fresh = init(0)
-                    raw_phase = string_field(doc, "phase")
+                    raw_phase = RocJson.get_string_or(doc, "phase", "")
                     phase = if raw_phase == "lost" { "lost" } else { "playing" }
-                    asts = List.fold(array_field(doc, "asteroids"), [], |acc, item|
+                    asts = List.fold(RocJson.get_array_or(doc, "asteroids", []), [], |acc, item|
                         match parse_ast(item) {
                             Ok(a) => List.append(acc, a)
                             Err(_) => acc
                         })
-                    shots = List.fold(List.take_first(array_field(doc, "shots"), 4), [], |acc, item|
+                    shots = List.fold(List.take_first(RocJson.get_array_or(doc, "shots", []), 4), [], |acc, item|
                         match parse_shot(item) {
                             Ok(s) => List.append(acc, s)
                             Err(_) => acc
                         })
-                    ufo_shots = List.fold(List.take_first(array_field(doc, "ufo_shots"), 3), [], |acc, item|
+                    ufo_shots = List.fold(List.take_first(RocJson.get_array_or(doc, "ufo_shots", []), 3), [], |acc, item|
                         match parse_shot(item) {
                             Ok(s) => List.append(acc, s)
                             Err(_) => acc
@@ -1025,24 +1025,6 @@ encode_or_crash = |value|
         Err(_) => crash "asteroids attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
-    }
-
 parse_u64 : RocJson, U64 -> U64
 parse_u64 = |val, fallback|
     match RocJson.as_number(val) {
@@ -1066,10 +1048,10 @@ parse_i64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 i64_field : RocJson, Str, I64 -> I64
-i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
+i64_field = |doc, key, fallback| parse_i64(RocJson.get_or_null(doc, key), fallback)
 
 # --- tests -----------------------------------------------------------------
 

@@ -19,7 +19,7 @@ Originating at AWS and accepted as a **CNCF Sandbox project in October 2025**, *
 ## 2. Architecture, Formal Verification & `v4.12` Capabilities
 
 - **Default-Deny, `forbid`-Overrides-`permit` Semantics**: Cedar policies are intentionally non-Turing-complete (no loops, bounded evaluation), guaranteeing fast, predictable microsecond latency and enabling automated reasoning via SMT solvers.
-- **`SymCert` (2026)**: A 2026 formal-verification milestone (`SymCert: Verifying SMT-based policy analyses`) mathematically proves the soundness of Cedar's SMT-based policy analysis engine ([cedar-awesome](https://github.com/cedar-policy/cedar-awesome)), letting teams prove invariants like *"no non-admin principal can ever invoke `deleteCluster`"* before deploying policy updates.
+- **`SymCert` (2026)**: A 2026 formal-verification milestone (`SymCert: Verifying SMT-based policy analyses`) mathematically proves the soundness of Cedar's SMT-based policy analysis engine ([cedar-awesome](https://github.com/cedar-policy/cedar-awesome)), letting teams prove invariants like _"no non-admin principal can ever invoke `deleteCluster`"_ before deploying policy updates.
 - **Engine Performance & Ergonomics (`v4.12.0`)**:
   - **Pre-Parsed `PolicySet` Handles**: Parse policies once (`PolicySet::from_str` / JSON EST) and reuse immutably across `is_authorized`, `is_authorized_batch`, and `is_authorized_partial`, eliminating repeated parsing overhead (the dominant per-call cost for static policies) ([cedar-py Releases](https://github.com/k9securityio/cedar-py/releases)).
   - **Template Linking**: Parameterized templates (`?principal`, `?resource`) can be batch-linked atomically using invariant `@id` annotations.
@@ -30,12 +30,12 @@ Originating at AWS and accepted as a **CNCF Sandbox project in October 2025**, *
 
 ## 3. Comparative Matrix: Cedar `v4.12` vs. OPA `v1.23` vs. SpiceDB `v1.56`
 
-| Dimension | Cedar `v4.12` | OPA `v1.23` (Rego) | SpiceDB `v1.56` (Zanzibar) |
-| :--- | :--- | :--- | :--- |
-| **Primary Paradigm** | Entity-based RBAC + ABAC | General-purpose policy-as-code (K8s admission, IaC, APIs) | Graph-based ReBAC (deep transitive relationships) |
-| **Runtime & Embedding** | Pure Rust core; native Rust, Wasm (`cedarling_wasm`), Android/Kotlin | Go server + Wasm compiled policies | Distributed Go service backed by Postgres/CockroachDB/Spanner |
-| **Formal Analysis** | First-class SMT verification (`SymCert` 2026) | Unit tests / partial eval (Turing-complete Datalog) | Schema validation + `zed` YAML assertions |
-| **Sweet Spot** | In-process app/edge/mobile authZ, **AI agent tool-call guardrails** | Kubernetes/Terraform/CI policy enforcement | Multi-tenant document/folder/team sharing hierarchies |
+| Dimension               | Cedar `v4.12`                                                        | OPA `v1.23` (Rego)                                        | SpiceDB `v1.56` (Zanzibar)                                    |
+| :---------------------- | :------------------------------------------------------------------- | :-------------------------------------------------------- | :------------------------------------------------------------ |
+| **Primary Paradigm**    | Entity-based RBAC + ABAC                                             | General-purpose policy-as-code (K8s admission, IaC, APIs) | Graph-based ReBAC (deep transitive relationships)             |
+| **Runtime & Embedding** | Pure Rust core; native Rust, Wasm (`cedarling_wasm`), Android/Kotlin | Go server + Wasm compiled policies                        | Distributed Go service backed by Postgres/CockroachDB/Spanner |
+| **Formal Analysis**     | First-class SMT verification (`SymCert` 2026)                        | Unit tests / partial eval (Turing-complete Datalog)       | Schema validation + `zed` YAML assertions                     |
+| **Sweet Spot**          | In-process app/edge/mobile authZ, **AI agent tool-call guardrails**  | Kubernetes/Terraform/CI policy enforcement                | Multi-tenant document/folder/team sharing hierarchies         |
 
 ## 4. Failure Modes & Design Trade-Offs
 

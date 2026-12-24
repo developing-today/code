@@ -27,8 +27,9 @@
 //!   [`FileOpError::InvalidName`], never trimmed at the store. Surfaces that
 //!   want to be forgiving trim before calling in.
 //! - **The archive namespace is reserved at the writer.** A name for which
-//!   `is_archive_tag_name` holds (`{stem}.archive.{digits}`, unsigned ASCII
-//!   digits that fit in u64, the [`archive_tag_timestamp`] rule readers share)
+//!   `is_archive_tag_name` holds (`{stem}.archive.{digits}` or the directory
+//!   form `.archive/{digits}/{tail}`, unsigned ASCII digits that fit in u64,
+//!   the [`archive_tag_timestamp`] rule readers share)
 //!   is refused with [`FileOpError::ReservedArchiveName`]. Non-numeric or
 //!   overflowing lookalikes such as `a.archive.notes` remain valid user files.
 //! - **Archive references are ownership.** `archive.rename` and
@@ -99,7 +100,7 @@ pub enum FileOpError {
 ///
 /// Clients use this to retry a `Put` while an upload is still being finalized.
 pub fn is_blob_missing_message(message: &str) -> bool {
-    message.contains("is not present in the store")
+    message.contains("is not present in the store") || message.contains("blob not found")
 }
 
 /// Result of [`FileOps::rename`].
@@ -191,11 +192,20 @@ async fn free_archive_name(store: &Store, name: &str, ts: u64) -> Result<String>
     }
 }
 
-/// The archive timestamp of `name` when it has the archive tag shape used by
-/// FileOps: `{stem}.archive.{ts}` with a non-empty stem and an unsigned
-/// decimal `ts` that fits in u64. Readers that classify archives must use this
-/// same rule so writer and reader never disagree on a name.
+/// The archive timestamp of `name` when it has one of the archive tag shapes
+/// used by FileOps: `{stem}.archive.{ts}` with a non-empty stem and an
+/// unsigned decimal `ts` that fits in u64, or the directory form
+/// `.archive/{ts}/{tail}` with a non-empty tail. Readers that classify
+/// archives must use this same rule so writer and reader never disagree on
+/// a name.
 pub fn archive_tag_timestamp(name: &str) -> Option<u64> {
+    if let Some(rest) = name.strip_prefix(".archive/") {
+        let (ts, tail) = rest.split_once('/')?;
+        if ts.is_empty() || tail.is_empty() || !ts.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        return ts.parse::<u64>().ok();
+    }
     let (file_name, suffix) = name.rsplit_once(".archive.")?;
     if file_name.is_empty() || suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -307,9 +317,9 @@ impl<'a> FileOps<'a> {
     ///
     /// A name is stored exactly as given, so any name that cannot be
     /// re-specified identically is refused rather than stored under a
-    /// look-alike: leading or trailing padding, empty components
-    /// (`a//b`, `a/`, `a\`), rooted names, drive prefixes, and `.`/`..`
-    /// components all fail with [`FileOpError::InvalidName`]. Forgiving
+    /// look-alike: leading or trailing padding, control characters, empty
+    /// components (`a//b`, `a/`, `a\`), rooted names, drive prefixes, and
+    /// `.`/`..` components all fail with [`FileOpError::InvalidName`]. Forgiving
     /// surfaces (CLI, REPL, web) trim user input before calling in.
     pub fn validate_name(name: &str) -> Result<(), FileOpError> {
         if name.trim().is_empty() {
@@ -319,6 +329,7 @@ impl<'a> FileOps<'a> {
         let has_windows_drive_prefix =
             bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
         if name != name.trim()
+            || name.chars().any(|c| c.is_control())
             || name.starts_with('/')
             || name.starts_with('\\')
             || has_windows_drive_prefix
@@ -971,6 +982,22 @@ mod archive_tag_shape_tests {
         );
         assert_eq!(archive_tag_timestamp("x.archive.+5"), None);
         assert_eq!(archive_tag_timestamp("x.archive.notes"), None);
+    }
+
+    #[test]
+    fn archive_tag_timestamp_directory_form() {
+        assert_eq!(
+            archive_tag_timestamp(".archive/1700000000/doc.txt"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(archive_tag_timestamp(".archive/007/doc.txt"), Some(7));
+        assert_eq!(archive_tag_timestamp(".archive/notes/doc.txt"), None);
+        assert_eq!(archive_tag_timestamp(".archive/1700000000"), None);
+        assert_eq!(archive_tag_timestamp(".archive//doc.txt"), None);
+        assert_eq!(
+            archive_tag_timestamp(".archive/18446744073709551616/doc.txt"),
+            None
+        );
     }
 
     #[test]

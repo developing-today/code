@@ -128,6 +128,14 @@ const courses = [
   ["windward","Windward","Sailboat racing through a buoy course. Trim your sail in shifting winds and beat your best time."],
   ["skyline-roll","Skyline Roll","Roll a ball along a twisting sky road, jump gaps and land cleanly on three elevated tracks."],
 ];
+// Runtime Store catalog seeds (zero duplicates, zero hidden by default):
+//   packaged.json (376: 375 pkgs/id/apps/*/app.toml + notes-wall)
+//     -> 14 everyday tools are added directly below; the other 362 enter via bundled.mjs
+//   + 13 web-native app seeds (10 direct below + garden, driftline, super in bundled.mjs)
+//   + 16 platform seeds (web-wasm below + 15 from platforms/listings.mjs in bundled.mjs)
+//   = 405 visible listings on /try/store/api (389 kind:"app" + 16 kind:"platform").
+// Store UI (#all-apps) displays entries().length (all visible listings, not packaged.json alone).
+// discoverCatalog() also appends POOL_FIXTURES (super-backroom-pool) when includeFixtures=true (the default: 406; 405 with includeFixtures=false).
 const seeds = [
   ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
   ...courses.map(([id,title,description])=>[id,title,description,"/try/live/races/?game="+id,"Arcade racers",["Canvas"],null]),
@@ -154,6 +162,7 @@ const seeds = [
   const entry = {
     ...meta,
     ...(hardcodedGenres && !meta.genres?.length ? { primaryGenre: hardcodedGenres[0], genres: [...hardcodedGenres] } : {}),
+    cabinetIcon: meta.cabinetIcon ?? `/try/store/cabinet-icons/${id}.svg`,
     id, namespace:"id", name:id, title, description, launch, audience, required,
     kind: id === "web-wasm" ? "platform" : "app", platforms:["Web"],
     optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
@@ -248,7 +257,7 @@ const RESULT_KIND_BY_ID = new Map([
     "citadel-race", "compass-flip", "connect-four", "coral-casino", "crest-tricks", "cribbage",
     "crown-crossing", "dockyard-dash", "domino-docks", "eights", "euchre-table", "farkle",
     "galley-rush", "gin-rummy", "glass-orchard", "go", "guildhall-frontier", "harbor-auction",
-    "hearts", "holdem", "ice-crown", "koi-koi", "lantern-boxes", "lantern-karts", "lantern-lanes",
+    "hearts", "hex-tactics", "holdem", "ice-crown", "koi-koi", "lantern-boxes", "lantern-karts", "lantern-lanes",
     "liars-dice", "light-trails", "loomdeep", "mancala", "mexican-train", "morris-mill", "oh-hell",
     "orchard-eights", "paddle-ball", "pairs-parlor", "pebble-sow", "pig-picnic", "pinochle",
     "poker-dice", "quarry-four", "reversi", "rummy-500", "shogi", "skat", "slipstream-sleds",
@@ -256,7 +265,7 @@ const RESULT_KIND_BY_ID = new Map([
     "twelve-bridges", "vault-dice",
   ].map(id => [id, "match"])),
   ...([
-    "anagram-arena", "asteroids", "bricks", "canasta", "chain-blobs", "craps", "defender-scroll",
+    "anagram-arena", "asteroids", "bricks", "canasta", "cart-runner", "chain-blobs", "craps", "defender-scroll",
     "fifteen-puzzle", "freecell", "futoshiki", "ghost-armada", "gravity-slalom", "hanabi",
     "heirloom-bazaar", "letter-lattice", "lunar-lander", "mastermind", "orb-merge", "orbit",
     "pacifism", "pinball-table", "prism-match", "rhythm-lanes", "rogue-fov-dungeon", "set-daily",
@@ -290,7 +299,7 @@ const HAS_SEED_IDS = new Set([
   "archivists-conspiracy", "artillery-wind", "asteroids", "atc-sequencing", "aurora-reach",
   "axiom-blocks", "backgammon", "basalt-borough", "bastion-turn", "berzerk-rooms", "binairo",
   "bloodline-ascent", "boids-flock", "bomber-arena", "brass-darts", "brass-lantern-if", "bricks",
-  "bridge", "bridge-builder", "bulls-and-cows", "burrow", "burrow-bell", "cage-sudoku", "canasta",
+  "bridge", "bridge-builder", "bulls-and-cows", "burrow", "burrow-bell", "cage-sudoku", "canasta", "cart-runner",
   "cave-copter", "cells", "centipede-trail", "chain-blobs", "checkers", "chess", "chip8",
   "chomper-maze", "cistern-keep", "citadel-race", "codenames", "colony", "comet-rally",
   "compass-flip", "connect-four", "coral-casino", "core-arena", "craps", "crest-tricks",
@@ -301,7 +310,7 @@ const HAS_SEED_IDS = new Set([
   "farkle", "faultline", "fifteen-puzzle", "fillomino", "fish-tank-sim", "fleet-five",
   "freecell", "futoshiki", "galley-rush", "gauntlet-crawl", "ghost-armada", "gilded-draw",
   "gin-rummy", "glimmer-otter", "gravity-slalom", "guildhall-frontier", "hanabi",
-  "harbor-auction", "hashi-bridges", "hearts", "heirloom-bazaar", "hex-minesweeper", "hitori",
+  "harbor-auction", "hashi-bridges", "hearts", "heirloom-bazaar", "hex-minesweeper", "hex-tactics", "hitori",
   "hnefatafl", "holdem", "honey-run", "horde-survival", "horde-vanguard", "ice-crown",
   "joust-flap", "kakuro", "kenken", "killer-sudoku", "knight-tour", "koi-koi", "kuromasu",
   "lantern-lanes", "lantern-logic", "lemming-rescue", "letter-lattice", "lexicon-ledger",
@@ -440,7 +449,7 @@ export const POOL_FIXTURES = [
     programKind: "fixture",
     primaryGenre: "arcade",
     genres: ["arcade", "simulation"],
-    cabinetIcon: genreFallbackIcon("arcade"),
+    cabinetIcon: "/try/store/cabinet-icons/super-backroom-pool.svg",
     worldOnly: false,
     platforms: ["Web"],
     supportedPlatforms: [],
@@ -479,7 +488,7 @@ function isConfinedRelativePath(raw) {
 }
 
 function isSafeWebPath(raw) {
-  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0]/.test(raw)) return false;
+  if (typeof raw !== "string" || !raw.startsWith("/") || /[\s?#\0\\]/.test(raw)) return false;
   return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
 }
 

@@ -68,6 +68,18 @@ class WasmSizeBudget(unittest.TestCase):
         self.assertEqual(len({row[0] for row in rows}), len(rows), "one row per app")
         self.assertGreater(ceiling, 0)
 
+    def test_reviewed_ceilings_use_measured_size_and_bounded_headroom(self):
+        # 10% above the measured bundle rounded up once to a 64 KiB page.
+        page = 64 * 1024
+        for line in OVERRIDES.read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            app, ceiling, _, label, size, *_ = line.split()
+            with self.subTest(app=app):
+                self.assertEqual(label, "measured")
+                pages = (int(size) * 11 + 10 * page - 1) // (10 * page)
+                self.assertEqual(int(ceiling), pages * page)
+
     def test_missing_bundle_and_bad_calls(self):
         self.assertEqual(run("tiny-app", str(self.dir / "none.wasm")).returncode, 1)
         self.assertEqual(run("tiny-app").returncode, 2)

@@ -254,6 +254,56 @@ impl TransferPlan {
             .filter(|entry| entry.state == EntryState::Pending)
             .count()
     }
+
+    /// Entries currently in [`EntryState::Copied`].
+    #[must_use]
+    pub fn copied_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state == EntryState::Copied)
+            .count()
+    }
+
+    /// Entries currently in [`EntryState::Verified`].
+    #[must_use]
+    pub fn verified_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state == EntryState::Verified)
+            .count()
+    }
+
+    /// Whether every planned entry has been copied (or verified).
+    #[must_use]
+    pub fn is_copy_complete(&self) -> bool {
+        self.pending_count() == 0
+    }
+
+    /// Total content bytes across all entries in this plan (saturating).
+    #[must_use]
+    pub fn total_bytes(&self) -> u64 {
+        self.entries
+            .iter()
+            .fold(0u64, |acc, entry| acc.saturating_add(entry.size))
+    }
+
+    /// Content bytes already copied or verified (saturating).
+    #[must_use]
+    pub fn completed_bytes(&self) -> u64 {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state != EntryState::Pending)
+            .fold(0u64, |acc, entry| acc.saturating_add(entry.size))
+    }
+
+    /// Content bytes still pending copy (saturating).
+    #[must_use]
+    pub fn remaining_bytes(&self) -> u64 {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state == EntryState::Pending)
+            .fold(0u64, |acc, entry| acc.saturating_add(entry.size))
+    }
 }
 
 /// The durable transfer record: the plan (with per-entry state) and
@@ -322,6 +372,26 @@ pub struct CleanupReport {
     /// Blob hashes retained because another store in the
     /// jurisdiction still reaches them, sorted.
     pub retained_shared: Vec<String>,
+}
+
+impl CleanupReport {
+    /// Number of entries deleted from the source bucket.
+    #[must_use]
+    pub fn deleted_count(&self) -> usize {
+        self.deleted.len()
+    }
+
+    /// Number of shared blobs retained in the source bucket.
+    #[must_use]
+    pub fn retained_shared_count(&self) -> usize {
+        self.retained_shared.len()
+    }
+
+    /// Whether every planned source entry was deleted with no shared blobs retained.
+    #[must_use]
+    pub fn is_fully_deleted(&self) -> bool {
+        self.retained_shared.is_empty()
+    }
 }
 
 /// What a resumed coordinator should do next, from the record's
@@ -1225,5 +1295,55 @@ mod tests {
             TransferPlan::from_export(&record, &unreferenced),
             Err(TransferError::UnreferencedBlob { .. })
         ));
+    }
+
+    #[test]
+    fn plan_byte_accounting_and_cleanup_report_helpers_track_lifecycle() {
+        let export = sample_export();
+        let source = seeded_source(&export);
+        let mut target = MemoryBucket::default();
+        let mut coord = coordinator(&export);
+
+        let total = coord.journal.plan.total_bytes();
+        assert!(total > 0);
+        assert!(!coord.journal.plan.is_copy_complete());
+        assert_eq!(coord.journal.plan.copied_count(), 0);
+        assert_eq!(coord.journal.plan.verified_count(), 0);
+        assert_eq!(coord.journal.plan.completed_bytes(), 0);
+        assert_eq!(coord.journal.plan.remaining_bytes(), total);
+
+        coord.copy_all(&source, &mut target).unwrap();
+        assert!(coord.journal.plan.is_copy_complete());
+        assert_eq!(
+            coord.journal.plan.copied_count(),
+            coord.journal.plan.entries.len()
+        );
+        assert_eq!(coord.journal.plan.verified_count(), 0);
+        assert_eq!(coord.journal.plan.completed_bytes(), total);
+        assert_eq!(coord.journal.plan.remaining_bytes(), 0);
+
+        coord.verify(&export, &target, false).unwrap();
+        assert_eq!(coord.journal.plan.copied_count(), 0);
+        assert_eq!(
+            coord.journal.plan.verified_count(),
+            coord.journal.plan.entries.len()
+        );
+        assert_eq!(coord.journal.plan.completed_bytes(), total);
+
+        coord.switch().unwrap();
+        let mut mutable_source = seeded_source(&export);
+        let report = coord
+            .cleanup(
+                &mut mutable_source,
+                &scan(1, &[]),
+                &CleanupProof {
+                    scan_version: 1,
+                    retention_satisfied: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(report.deleted_count(), coord.journal.plan.entries.len());
+        assert_eq!(report.retained_shared_count(), 0);
+        assert!(report.is_fully_deleted());
     }
 }

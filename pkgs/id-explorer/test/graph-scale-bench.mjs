@@ -633,6 +633,10 @@ try {
     });
     const r2 = makeDiskR2(join(rootTemp, "saves-r2"));
     const state = { id: "private-saves-v1-" + id, storage };
+    // One object stands in for the owner's saves, as for owners placed before
+    // sharding (#27758), so record that placement before the first request.
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
+    storage.sql.exec("INSERT OR REPLACE INTO save_placement VALUES(1,'legacy')");
     const store = {
       idFromName: (n) => n,
       get: () => ({ fetch: (u, init) => serveSaves(state, store, new Request(u, { ...init, duplex: "half" }), r2) }),

@@ -40,6 +40,9 @@ cp store/{index.html,store.mjs,collections.mjs,showcase.mjs,account.mjs,pairing-
 if [[ -d store/cabinet-icons ]]; then
   cp -r store/cabinet-icons "$dest/store/cabinet-icons"
 fi
+if [[ -d store/screenshots ]]; then
+  cp -r store/screenshots "$dest/store/screenshots"
+fi
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write
@@ -73,7 +76,8 @@ cp player/replays/{index.html,library.css,evidence.mjs,library.mjs} "$dest/playe
 cp src/replay-library.mjs "$dest/player/"
 node_modules/.bin/esbuild graph/remote.mjs --bundle --format=esm --outfile="$dest/player/replay-graph.mjs"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
-mkdir -p "$dest/player/club"
+mkdir -p "$dest/player/club" "$dest/player/touch"
+cp player/touch/*.mjs "$dest/player/touch/"
 cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,console,playhouse,scores,app-services,score-proof,competition,atlas,parlor,retro,flight,expedition,checker,garden,grid-canvas,classics,motion,profile,identity,pacifism,pair,peers,rhythm}.mjs "$dest/player/club/"
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
@@ -120,6 +124,8 @@ cp reach/wake-worker.mjs "$dest/reach/"
 node_modules/.bin/esbuild "$dest/reach/wake-worker.mjs" --bundle --format=esm --outfile="$stage/wake-validator.mjs"
 mv "$stage/wake-validator.mjs" "$dest/reach/wake-worker.mjs"
 node test/catalog-runtime.mjs "$dest"
+# Play each app: none may crash, lose its save, or be too heavy to compile.
+node test/play-catalog.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try
 mkdir -p built

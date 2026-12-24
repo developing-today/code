@@ -484,7 +484,7 @@ export function renderChecklist(surface,app,input,preserve=false,scope="local",h
   chooserPanel.append(node("summary","","Lists & local writers · "+r.replica),
     chooser("list","List",r.list,["todo",...r.list_names],input),
     chooser("as","Writer",r.replica,r.writers,input),
-    node("p","","Writers here are separate copies in this app. Sync merges their tasks on this device."),
+    node("p","","Writers here are separate copies in this app. Sync merges their tasks in the local cache."),
     button("sync","Sync all writers",()=>input("syncall")),
     node("p","","Use lowercase letters, digits, hyphens or underscores for list and writer names."));
   const nav = node("div","task-filters");

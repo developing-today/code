@@ -50,7 +50,7 @@ fn big(text: &str) -> BigInt {
 }
 
 /// Reference decimal normalization over `i128`.
-fn ref_decimal(coefficient: i128, exponent: i128) -> (i128, i128) {
+const fn ref_decimal(coefficient: i128, exponent: i128) -> (i128, i128) {
     if coefficient == 0 {
         return (0, 0);
     }

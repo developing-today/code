@@ -11,6 +11,9 @@ import pf.RocJson
 # Chat lines arrive from the server as `{"cap":"result","id":...}` events and
 # are routed by `RocCap.answered`, so the model stays correct when the journal
 # replays the session.
+#
+# Targets ../roc-world/platform.roc (Plaza Wasm32 guest ABI v1; see
+# ../roc-world/ABI.md).
 
 Model : {
 	cap : RocCap,

@@ -147,6 +147,10 @@ function fixture(t, bucket) {
     getAlarm:async ()=>alarm, setAlarm:async time=>{ alarm=time; }, deleteAlarm:async ()=>{ alarm=null; },
   });
   const state = {id:"private-saves-v1-"+id,storage};
+  // One object stands in for the owner's saves, as for owners placed before
+  // sharding (#27758), so record that placement before the first request.
+  storage.sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
+  storage.sql.exec("INSERT OR REPLACE INTO save_placement VALUES(1,'legacy')");
   const store = {
     idFromName:name=>name,
     get:tenant=>{

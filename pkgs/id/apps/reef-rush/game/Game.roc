@@ -272,17 +272,11 @@ budget = |difficulty| if difficulty == 1 { 72 } else if difficulty == 2 { 56 } e
 level_name : Model -> Str
 level_name = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## A seeded order for the four beds.
 bed_order : U64 -> List(U64)
 bed_order = |s| {
     dealt = List.fold([4, 3, 2, 1], { rng: s + 1, left: [0, 1, 2, 3], picked: [] }, |acc, span| {
-        pick = sample(acc.rng, span)
+        pick = Rng.park_miller_sample(acc.rng, span)
         chosen = List.get(acc.left, pick.index) ?? 0
         { rng: pick.rng, left: List.keep_if(acc.left, |b| b != chosen), picked: List.append(acc.picked, chosen) }
     })

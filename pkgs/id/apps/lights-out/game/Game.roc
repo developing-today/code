@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
@@ -218,9 +219,10 @@ coord = |text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        y = tap.y
         if !valid or x >= 5 or y >= 5 { model } else { apply_move(model, "press ${(y + 1).to_str()} ${(x + 1).to_str()}") }
     }
     Err(_) => model
@@ -258,7 +260,7 @@ wants = |_model| "{}"
 ## The public projection: the lights, the counts and par. The solving set
 ## is never included.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("lights-out") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -279,6 +281,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -286,7 +289,7 @@ records = |model| encode(
 ## Canonical complete state: seed and press count fix the deal and the
 ## history replays the moves. Lights, moves and won are kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -296,6 +299,7 @@ snapshot = |model| encode(
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay. Any move that does not apply, or a check field that
@@ -303,18 +307,18 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        count = number_field(doc, "count")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and count >= 3 and count <= 10
+        count = RocJson.get_number_u64_or(doc, "count", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and count >= 3 and count <= 10
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), count)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), count)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "lights") == light_rows(m.lights) and has_numeric_field(doc, "moves") and number_field(doc, "moves") == m.moves and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "lights", []) == light_rows(m.lights) and RocJson.has_number_u64(doc, "moves") and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -322,18 +326,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -343,9 +335,6 @@ solving_moves = |model| List.map(model.solution, |i| "press ${(i / 5 + 1).to_str
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## Pressing toggles the cell and its neighbours: five in the middle, four
 ## on an edge and three in a corner.
@@ -368,14 +357,14 @@ expect List.all(RocList.range(0, 16), |s| {
 ## Illegal moves leave the state unchanged.
 expect {
     g = deal(1, 5)
-    List.all(["press 0 1", "press 6 1", "press 1", "press 1 1 1", "press x 2", "dance", "new x", "new 1 11", "new 1 2", "reset", "par now", click("secondary", 0, 0), click("primary", 5, 0), "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
+    List.all(["press 0 1", "press 6 1", "press 1", "press 1 1 1", "press x 2", "dance", "new x", "new 1 11", "new 1 2", "reset", "par now", Pointer.click("secondary", 0, 0), Pointer.click("primary", 5, 0), "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
 }
 
 ## Presses by text and pointer, the par toggle and the counter.
 expect {
     g = deal(4, 7)
     a = update(g, 0, "press 2 3")
-    b = update(g, 0, click("primary", 2, 1))
+    b = update(g, 0, Pointer.click("primary", 2, 1))
     c = update(a, 0, "par")
     d = update(c, 0, "PAR")
     a.lights == press(g.lights, 7) and a == b and a.moves == 1 and c.moves == 1 and c.show_par and !d.show_par and Str.contains(view(c), "Par ${g.par.to_str()} presses") and !(Str.contains(view(a), "Par "))

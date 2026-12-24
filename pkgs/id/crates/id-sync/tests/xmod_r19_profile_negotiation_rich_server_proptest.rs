@@ -1,6 +1,8 @@
 //! Cross-module property-based tests for `profile_negotiation`, `rich_profile`,
 //! and `server_profile` (Refs #5808, #27689).
 
+#![expect(clippy::expect_used)]
+
 use ed25519_dalek::SigningKey;
 use id_sync::profile_negotiation::{
     InterestScope, NegotiatedSession, NegotiationConfig, ProfileSession, QosTier, SessionRole,

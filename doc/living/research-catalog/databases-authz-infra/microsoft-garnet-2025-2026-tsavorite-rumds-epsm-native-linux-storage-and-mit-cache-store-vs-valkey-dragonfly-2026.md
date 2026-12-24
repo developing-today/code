@@ -15,7 +15,7 @@
 
 ## Architecture: Tsavorite, RUMDS, EPSM, and DOL
 
-The peer-reviewed PVLDB paper (*Chandramouli, Zois, et al., PVLDB 19(2): 224–237, 2025*, [PDF](https://badrish.net/papers/garnet-vldb2026.pdf)) documents four architectural pillars that distinguish Garnet from traditional Redis forks:
+The peer-reviewed PVLDB paper (_Chandramouli, Zois, et al., PVLDB 19(2): 224–237, 2025_, [PDF](https://badrish.net/papers/garnet-vldb2026.pdf)) documents four architectural pillars that distinguish Garnet from traditional Redis forks:
 
 1. **Shared-Nothing Sessions over Shared-Everything Store**:
    - Garnet corrals all concurrency inside Tsavorite: multiple shared-nothing Garnet/Tsavorite sessions operate concurrently on a single shared-everything data store (hash index, in-memory hybrid log, and tiered SSD/cloud storage) per node.
@@ -35,16 +35,16 @@ The peer-reviewed PVLDB paper (*Chandramouli, Zois, et al., PVLDB 19(2): 224–2
 
 ## Comparison: Garnet vs. Valkey `9.2.2` vs. DragonflyDB `v2.1`
 
-| Dimension | Microsoft Garnet (`2025`–`2026`) | Valkey (`8.1`–`9.2.2`) | DragonflyDB (`v2.1`) |
-| :--- | :--- | :--- | :--- |
-| **License** | **MIT** (fully permissive OSI) | **BSD-3-Clause** (Linux Foundation) | **DSAL** (source-available, commercial cloud restrictions) |
-| **Runtime & Engine** | .NET (`net8.0`/`net10.0`) + Tsavorite hybrid log (RUMDS/EPSM) | C, multi-threaded I/O + forkless BGSAVE | C++20, shared-nothing per-core + `io_uring` |
-| **Larger-than-RAM Tiering** | **Native** (RAM → local SSD/NVMe → Azure Storage) | RAM-bound (no built-in SSD tiering) | RAM-primary (experimental/tiering secondary to memory density) |
-| **Server-Side Extensions** | **C# custom commands / transactions** (multi-threaded) | Lua / Valkey Functions / C modules | Lua (single-shard or locked cross-shard) |
-| **RESP Command Coverage** | **Partial** (core strings/objects/cluster solid; verify exotic modules/commands) | **Near-100% Redis drop-in** | High Redis coverage, some module gaps |
-| **Best Fit** | High-throughput MIT cache with >RAM SSD tiering or .NET/C# shops | Default open-source drop-in for Redis workloads & OpenBao `database/valkey` | Maximum single-node in-memory throughput where DSAL is acceptable |
+| Dimension                   | Microsoft Garnet (`2025`–`2026`)                                                 | Valkey (`8.1`–`9.2.2`)                                                      | DragonflyDB (`v2.1`)                                              |
+| :-------------------------- | :------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| **License**                 | **MIT** (fully permissive OSI)                                                   | **BSD-3-Clause** (Linux Foundation)                                         | **DSAL** (source-available, commercial cloud restrictions)        |
+| **Runtime & Engine**        | .NET (`net8.0`/`net10.0`) + Tsavorite hybrid log (RUMDS/EPSM)                    | C, multi-threaded I/O + forkless BGSAVE                                     | C++20, shared-nothing per-core + `io_uring`                       |
+| **Larger-than-RAM Tiering** | **Native** (RAM → local SSD/NVMe → Azure Storage)                                | RAM-bound (no built-in SSD tiering)                                         | RAM-primary (experimental/tiering secondary to memory density)    |
+| **Server-Side Extensions**  | **C# custom commands / transactions** (multi-threaded)                           | Lua / Valkey Functions / C modules                                          | Lua (single-shard or locked cross-shard)                          |
+| **RESP Command Coverage**   | **Partial** (core strings/objects/cluster solid; verify exotic modules/commands) | **Near-100% Redis drop-in**                                                 | High Redis coverage, some module gaps                             |
+| **Best Fit**                | High-throughput MIT cache with >RAM SSD tiering or .NET/C# shops                 | Default open-source drop-in for Redis workloads & OpenBao `database/valkey` | Maximum single-node in-memory throughput where DSAL is acceptable |
 
-*Cross-reference: See [Valkey 8.1 to 9.2.2](./valkey-81-to-922-2025-2026-forkless-bgsave-compressed-replication-btree-zsets-acl-roles-and-sentinel-cves-2026.md) and [DragonflyDB v2.1](./dragonflydb-v21-2025-2026-shared-nothing-io-uring-dsal-license-change-and-redbus-benchmarks-vs-valkey-2026.md) for full single-engine deep dives.*
+_Cross-reference: See [Valkey 8.1 to 9.2.2](./valkey-81-to-922-2025-2026-forkless-bgsave-compressed-replication-btree-zsets-acl-roles-and-sentinel-cves-2026.md) and [DragonflyDB v2.1](./dragonflydb-v21-2025-2026-shared-nothing-io-uring-dsal-license-change-and-redbus-benchmarks-vs-valkey-2026.md) for full single-engine deep dives._
 
 ## Decision Matrix & Caveats
 

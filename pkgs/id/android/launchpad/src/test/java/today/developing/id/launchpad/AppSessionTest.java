@@ -24,17 +24,17 @@ public class AppSessionTest {
         assertFalse(AppSession.CHECKING.signedIn);
     }
 
-    @Test public void onlyTheStableTailIsDisplayedAcrossProfileChanges() throws Exception {
+    @Test public void nicknameAndAvatarReplaceHexEvenForAccessibility() throws Exception {
         // Oracle: the last eight hex digits, including leading zeros, identify the active ID.
         Random random = new Random(714);
         for (int i = 0; i < 512; i++) {
             String tail = String.format(Locale.ROOT, "%08x", i == 0 ? 1 : random.nextInt());
             String id = "u-" + "f".repeat(56) + tail;
             AppSession active = AppSession.from(new JSONObject().put("id", id)
-                    .put("alias", "Observer " + i).put("color", i));
+                    .put("alias", "Observer " + i).put("name", "Night Owl").put("symbol", "🦉"));
             assertTrue(active.signedIn);
-            assertEquals("Account\n#" + tail, active.label);
-            assertTrue(active.description.contains("#" + tail));
+            assertEquals("🦉 Night Owl", active.label);
+            assertFalse(active.description.contains(tail));
             assertFalse(active.description.contains(id));
             assertFalse(active.description.contains("Observer"));
         }
@@ -108,7 +108,7 @@ public class AppSessionTest {
         assertFalse(active.isChecking());
         assertFalse(active.isUnverified());
         assertTrue(active.toString().contains("signedIn=true"));
-        assertTrue(active.toString().contains("#deadbeef"));
+        assertFalse(active.toString().contains("deadbeef"));
         assertFalse(active.toString().contains(validId));
     }
 }

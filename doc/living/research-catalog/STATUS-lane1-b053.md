@@ -8,14 +8,14 @@
 
 ## Completed in `lane1-b053`
 
-| Slug | Type | Status | Link |
-| --- | --- | --- | --- |
-| `uxn-varvara-16bit-virtual-machine-and-rom-ecosystem-2026` | Deep-dive (new) | `r2` | [Article](./games-and-engines/uxn-varvara-16bit-virtual-machine-and-rom-ecosystem-2026.md) |
-| `neo-geo-mvs-aes-and-capcom-cps1-cps2-arcade-hardware-architecture-2026` | Deep-dive (new) | `r2` | [Article](./games-and-engines/neo-geo-mvs-aes-and-capcom-cps1-cps2-arcade-hardware-architecture-2026.md) |
-| `defold-113-to-114-and-love-12-late-2026-refresh` | Deep-dive (refresh) | `r2` | [Article](./games-and-engines/defold-113-to-114-and-love-12-late-2026-refresh.md) |
-| `uxn-varvara-device-port-abi-and-64kb-rom-lessons-for-roc-arcade` | Starter | `r1` | [Starter](./games-and-engines/uxn-varvara-device-port-abi-and-64kb-rom-lessons-for-roc-arcade.md) |
-| `neo-geo-fix-layer-and-cps-sprite-budget-contracts-for-roc-arcade` | Starter | `r1` | [Starter](./games-and-engines/neo-geo-fix-layer-and-cps-sprite-budget-contracts-for-roc-arcade.md) |
-| `defold-114-editor-http-apis-and-generational-handles-for-roc-arcade` | Starter | `r1` | [Starter](./games-and-engines/defold-114-editor-http-apis-and-generational-handles-for-roc-arcade.md) |
+| Slug                                                                     | Type                | Status | Link                                                                                                     |
+| ------------------------------------------------------------------------ | ------------------- | ------ | -------------------------------------------------------------------------------------------------------- |
+| `uxn-varvara-16bit-virtual-machine-and-rom-ecosystem-2026`               | Deep-dive (new)     | `r2`   | [Article](./games-and-engines/uxn-varvara-16bit-virtual-machine-and-rom-ecosystem-2026.md)               |
+| `neo-geo-mvs-aes-and-capcom-cps1-cps2-arcade-hardware-architecture-2026` | Deep-dive (new)     | `r2`   | [Article](./games-and-engines/neo-geo-mvs-aes-and-capcom-cps1-cps2-arcade-hardware-architecture-2026.md) |
+| `defold-113-to-114-and-love-12-late-2026-refresh`                        | Deep-dive (refresh) | `r2`   | [Article](./games-and-engines/defold-113-to-114-and-love-12-late-2026-refresh.md)                        |
+| `uxn-varvara-device-port-abi-and-64kb-rom-lessons-for-roc-arcade`        | Starter             | `r1`   | [Starter](./games-and-engines/uxn-varvara-device-port-abi-and-64kb-rom-lessons-for-roc-arcade.md)        |
+| `neo-geo-fix-layer-and-cps-sprite-budget-contracts-for-roc-arcade`       | Starter             | `r1`   | [Starter](./games-and-engines/neo-geo-fix-layer-and-cps-sprite-budget-contracts-for-roc-arcade.md)       |
+| `defold-114-editor-http-apis-and-generational-handles-for-roc-arcade`    | Starter             | `r1`   | [Starter](./games-and-engines/defold-114-editor-http-apis-and-generational-handles-for-roc-arcade.md)    |
 
 ## Newly Queued Items for Lane 1 (`lane1-b054+`)
 

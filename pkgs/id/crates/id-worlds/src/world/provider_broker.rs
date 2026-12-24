@@ -583,6 +583,44 @@ impl ProviderBroker {
         inner.pending.len()
     }
 
+    /// How many in-flight requests are currently pending for one provider
+    /// name (against [`MAX_PROVIDER_IN_FLIGHT`]).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn pending_count_for_provider(&self, provider: &str) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner
+            .pending
+            .values()
+            .filter(|entry| entry.provider == provider)
+            .count()
+    }
+
+    /// Number of connected sessions currently advertising at least one
+    /// client-side provider offer.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn offered_session_count(&self) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.offers.len()
+    }
+
+    /// Number of terminal completions currently queued and awaiting
+    /// [`drain_completions`](Self::drain_completions).
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) fn queued_completion_count(&self) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.completions.len()
+    }
+
+    /// Configured per-request provider deadline for this broker.
+    #[allow(dead_code)]
+    #[must_use]
+    pub(crate) const fn deadline(&self) -> Duration {
+        self.deadline
+    }
+
     fn audit(&self, entry: &PendingEntry, outcome: &str, reason: Option<&str>) {
         let ctx = AuditCtx {
             provider: &entry.provider,
@@ -1341,5 +1379,112 @@ mod tests {
             !record.parameters.to_string().contains("notes/readme.txt"),
             "audit carries the args digest, never argument values: {record:?}"
         );
+    }
+
+    #[test]
+    fn observability_accessors_track_offers_pending_and_completions() {
+        let (broker, _audit) = broker();
+        assert_eq!(
+            broker.deadline(),
+            Duration::from_millis(DEFAULT_PROVIDER_DEADLINE_MS)
+        );
+        assert_eq!(broker.offered_session_count(), 0);
+        assert_eq!(broker.pending_count(), 0);
+        assert_eq!(broker.pending_count_for_provider("client.file.read"), 0);
+        assert_eq!(broker.queued_completion_count(), 0);
+
+        let adapter = FakeAdapter {
+            session: SESSION_A,
+            behaviour: FakeBehaviour::Ok(b"payload".to_vec()),
+        };
+        adapter.offer(&broker);
+        assert_eq!(broker.offered_session_count(), 1);
+
+        let frame = begin_ok(&broker);
+        assert_eq!(broker.pending_count(), 1);
+        assert_eq!(broker.pending_count_for_provider(TEST_MANIFEST.name), 1);
+        assert_eq!(broker.pending_count_for_provider("client.other"), 0);
+        assert_eq!(broker.queued_completion_count(), 0);
+
+        adapter.handle(&broker, &frame).expect("reply handled");
+        assert_eq!(broker.pending_count(), 0);
+        assert_eq!(broker.pending_count_for_provider(TEST_MANIFEST.name), 0);
+        assert_eq!(broker.queued_completion_count(), 1);
+
+        let _ = drain_one(&broker);
+        assert_eq!(broker.queued_completion_count(), 0);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_stable_refusal_code_preserves_valid_and_sanitizes_invalid(
+            valid in "[a-z][a-z0-9_]{0,63}",
+            extra in 1usize..=32,
+            bad_prefix in prop_oneof![Just('0'), Just('_'), Just('A'), Just('/'), Just(' ')],
+        ) {
+            prop_assert_eq!(stable_refusal_code(&valid), valid);
+            prop_assert_eq!(stable_refusal_code(""), "provider_refused");
+
+            let oversized = "a".repeat(64 + extra);
+            prop_assert_eq!(stable_refusal_code(&oversized), "provider_refused");
+
+            let bad_start = format!("{bad_prefix}abc");
+            prop_assert_eq!(stable_refusal_code(&bad_start), "provider_refused");
+            prop_assert_eq!(stable_refusal_code("has-dash"), "provider_refused");
+            prop_assert_eq!(stable_refusal_code("/etc/passwd"), "provider_refused");
+        }
+
+        #[test]
+        fn prop_args_digest_is_deterministic_64_lowercase_hex(
+            key in "[a-z_]{1,16}",
+            val in "[a-zA-Z0-9 _.-]{0,64}",
+            num in any::<i64>(),
+        ) {
+            let v1 = serde_json::json!({ key.clone(): val.clone(), "n": num });
+            let v2 = serde_json::json!({ "n": num, key: val });
+            let d1 = args_digest(&v1);
+            let d2 = args_digest(&v2);
+            prop_assert_eq!(&d1, &d2);
+            prop_assert_eq!(d1.len(), 64);
+            prop_assert!(d1.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        }
+
+        #[test]
+        fn prop_mint_nonce_produces_distinct_32_hex_strings(
+            _seed in 0u32..64,
+        ) {
+            let a = mint_nonce();
+            let b = mint_nonce();
+            prop_assert_eq!(a.len(), 32);
+            prop_assert_eq!(b.len(), 32);
+            prop_assert!(a.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
+            prop_assert!(b.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
+            prop_assert_ne!(a, b);
+        }
+
+        #[test]
+        fn prop_broker_idle_state_and_session_offer_cleanup_are_consistent(
+            world_id in "[a-z0-9_-]{1,24}",
+            session_id in 1u64..10_000u64,
+            providers in prop::collection::vec(r"[a-z]{1,8}\.[a-z]{1,8}", 0..=8),
+        ) {
+            let broker = ProviderBroker::new(world_id, WorldAuditLog::new());
+            prop_assert_eq!(broker.pending_count(), 0);
+            prop_assert!(broker.next_deadline().is_none());
+
+            broker.register_offer(SessionId::new(session_id), providers);
+            prop_assert_eq!(broker.pending_count(), 0);
+
+            broker.remove_session(SessionId::new(session_id));
+            prop_assert_eq!(broker.pending_count(), 0);
+            prop_assert!(broker.drain_completions().is_empty());
+        }
     }
 }

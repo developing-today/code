@@ -16,12 +16,12 @@
 
 ## 2. Comparison: `rndk` / `cargo-rapk` vs. `cargo-ndk 4.1.2` + Gradle
 
-| Dimension | `rndk 0.25.1` + `cargo-rapk` | `cargo-ndk 4.1.2` + Gradle (`Exec`) |
-| :--- | :--- | :--- |
-| **Workflow** | Pure Rust (`cargo rapk run --target aarch64-linux-android --lib`), zero Gradle JVM startup | `cargo ndk` invoked by Gradle `Exec` writing `app/build/rustJniLibs/<variant>/` |
-| **Maturity & Stability** | Rapidly evolving (37 releases, 13 breaking; ~151 downloads/mo on [Lib.rs](https://lib.rs/crates/rndk)) | Production standard across Rust Android apps & F-Droid (`rs.ruffle`) |
-| **Play Store / Kotlin / Jetpack** | Limited to native-activity / minimal-Java APKs; manual AAB/Play/Jetpack wiring | Full Kotlin/Compose, Jetpack Benchmark, R8, AAB & Play Console 16 KB tooling |
-| **Best Fit** | Fast pure-Rust demos, ROC Arcade standalone Android test APKs, F-Droid native Rust apps | Production `id` Android app with Kotlin UI, Play Store AABs & Feb 1, 2027 16 KB compliance |
+| Dimension                         | `rndk 0.25.1` + `cargo-rapk`                                                                           | `cargo-ndk 4.1.2` + Gradle (`Exec`)                                                        |
+| :-------------------------------- | :----------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- |
+| **Workflow**                      | Pure Rust (`cargo rapk run --target aarch64-linux-android --lib`), zero Gradle JVM startup             | `cargo ndk` invoked by Gradle `Exec` writing `app/build/rustJniLibs/<variant>/`            |
+| **Maturity & Stability**          | Rapidly evolving (37 releases, 13 breaking; ~151 downloads/mo on [Lib.rs](https://lib.rs/crates/rndk)) | Production standard across Rust Android apps & F-Droid (`rs.ruffle`)                       |
+| **Play Store / Kotlin / Jetpack** | Limited to native-activity / minimal-Java APKs; manual AAB/Play/Jetpack wiring                         | Full Kotlin/Compose, Jetpack Benchmark, R8, AAB & Play Console 16 KB tooling               |
+| **Best Fit**                      | Fast pure-Rust demos, ROC Arcade standalone Android test APKs, F-Droid native Rust apps                | Production `id` Android app with Kotlin UI, Play Store AABs & Feb 1, 2027 16 KB compliance |
 
 ## 3. Concrete Relevance to `developing-today/code`
 

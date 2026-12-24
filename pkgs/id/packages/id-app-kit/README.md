@@ -38,7 +38,9 @@ is their whole `update`: it reports `TooLong` and `Multiline` on the model's
 `ok` and `message`, shows `help_message` for `Help`, and calls `reset(0)`,
 `example(model)` or `apply(model, words)` for the rest.
 `Commands.dispatch_rows` does the same for apps that list results in
-`extra_lines`, and clears them on those answers.
+`extra_lines`, and clears them on those answers. Use `Commands.succeed(model, message)`
+and `Commands.fail(model, message)` to update a model's `ok` flag and
+`message` without repeating record-update boilerplate.
 
 Apps that take events from a host rather than typed lines use
 `Commands.route_event(model, pid, event, { json, line })`: it counts the
@@ -63,7 +65,10 @@ message, the table rows, the last 12 journal lines and a status bar with the
 viewport size (80x24 when a size is 0), with New match and Help actions.
 `Panel.table_text(status, rows, message)` is the terminal view of a table or
 board game: the status line, each row indented by two spaces, then the last
-message.
+message. `Panel.journal_append(journal, line, limit)` sanitizes an entry
+with `Line.format_line` and retains only the last `limit` lines, and
+`Panel.journal_read(doc, limit)` reads and sanitizes the `"journal"` array
+from a `RocJson` document under the same limit (returning `[]` when absent).
 
 On failure, set `ok` to false, put the correction in `message` and retain
 the previous result in `lines`. The semantic panel and `Panel.text` show the

@@ -532,7 +532,7 @@ class DrivePatchToolsTests(unittest.TestCase):
             "--- /dev/null\n"
             "+++ b/pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/Bar.java\n"
             "@@ -0,0 +1,2 @@\n"
-            "+Set<String> s = Set.of(\"a\");\n"
+            '+Set<String> s = Set.of("a");\n'
             "+if (x instanceof Bar b) return true;\n"
         )
         lp_errs = dpt.audit_patch_bytes(java_lp.encode("utf-8"), "bar.patch")

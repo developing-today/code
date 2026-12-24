@@ -17,8 +17,47 @@
 //!   `WorldLimitArgs` trait the binary crate implements for its CLI
 //!   argument struct. Since step 1 of the split (#4403) `world_limits`
 //!   lives in the `id-caps` crate together with `world_caps` and
-//!   `world_manifest`; `id-caps` depends on this crate (for
-//!   `json_unique`), never the reverse.
+//!   `world_manifest`; `id-caps` depends on this crate for shared leaf
+//!   primitives (`abuse`, `canonical_cbor`, `freshness`, `graph`,
+//!   `id_shape`, `jini_lease`, `json_unique`, `presentation_policy`, and
+//!   `signed_envelope`), never the reverse.
+//!
+//! ## Module map
+//!
+//! - **Identity, URIs, namespaces, and bundles**: [`content_id`],
+//!   [`id_namespace`], [`id_uri`], [`id_uri_format`], [`id_uri_parse`],
+//!   [`id_uri_v2`], [`idbundle`], [`idbundle_v2`], [`location_ref`],
+//!   [`namespace_definition`], [`petname_skeleton`], [`vfs_location`],
+//!   [`world_definition`], and [`world_key_status`].
+//! - **Cryptography, custody, auth, and recovery**: [`cose_key_thumbprint`],
+//!   [`custody`], [`effect_recovery`], [`existence_receipt`], [`hash_profile`],
+//!   [`hex`], [`iroh_hash`], [`key_envelope`], [`login_binding`], [`memo_trust`],
+//!   [`oidc_login`], [`opaque_login`], [`recovery_codes`], [`seed_phrase`],
+//!   [`setup_ceremony`], and [`setup_statement`].
+//! - **Access, leases, safety, and policy boundaries**: [`access`],
+//!   [`admission_gate`], [`block_list`], [`boundary`], [`boundary_surfaces`],
+//!   [`cap_area`], [`deprecation_notice`], [`holders`], [`ip_evidence`],
+//!   [`lease`], [`lease_bridge`], [`lease_delegation`], [`lease_map`],
+//!   [`lease_signed`], [`membership`], [`pcap_redaction`], [`private_holders`],
+//!   [`rejection`], [`residency`], [`residency_inventory`], [`sanctions`],
+//!   [`sanctions_store`], [`threat_feed`], and [`threat_feed_state`].
+//! - **Graph, data structures, encoding, and persistence**: [`append_list`],
+//!   [`append_list_client`], [`array_address`], [`array_order`],
+//!   [`array_shorthand`], [`cbor_time`], [`durable_write`], [`frames`],
+//!   [`fresh_host_import`], [`game_persistence`], [`gtfs_schedule`],
+//!   [`migration_control`], [`numeric_order`], [`numeric_value`],
+//!   [`portable_graph`], [`schema_lens`], [`social_object`], [`stream_record`],
+//!   [`text`], [`time`], [`triples`], [`tuple`], and [`typed_value`].
+//! - **Discovery, networking, and sync**: [`connectivity`], [`discovery`],
+//!   [`discovery_search`], [`interest_plan`], [`intranet`], [`port`],
+//!   [`swarm`], [`swarm_fetch`], [`sync_history`], [`sync_method`],
+//!   [`transport_advertisement`], and [`waiting`].
+//! - **Presentation and localization**: [`layout`], [`localization`],
+//!   [`localization_bundle`], [`presentation_asset`], [`presentation_fallback`],
+//!   [`presentation_filter`], and [`wearable_checklist`].
+//! - **Feature- and test-gated modules**: `petname`, `screen_codec`, and
+//!   `world_presentation` (feature `world-state`); `qr` (feature `qr`); and
+//!   `test_forgeries` (`cfg(any(test, feature = "test-utils"))`).
 
 pub mod abuse;
 pub mod access;
@@ -86,6 +125,7 @@ pub mod numeric_order;
 pub mod numeric_value;
 pub mod oidc_login;
 pub mod opaque_login;
+pub mod partial_replication;
 pub mod pcap_redaction;
 pub mod port;
 pub mod portable_graph;
@@ -109,6 +149,7 @@ pub mod social_object;
 pub mod stream_record;
 pub mod swarm;
 pub mod swarm_fetch;
+pub mod sync_history;
 pub mod sync_method;
 pub mod text;
 pub mod threat_feed;

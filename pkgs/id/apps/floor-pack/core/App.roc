@@ -50,9 +50,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "Use 0 for no extra material or 10 for 10% extra. Round the extra percent to a whole number. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
@@ -90,7 +87,7 @@ example : Model -> Model
 example = |model| apply(model, ["floor", "15", "12", "20", "36.50", "10"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "preset" => handle_preset(model, words)
     "presets" => handle_presets(model, words)
     "history" => handle_history(model, words)
@@ -104,12 +101,12 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    length_ft = Portions.amount(arg(words, 1), 2)
-    width_ft = Portions.amount(arg(words, 2), 2)
-    coverage = Portions.amount(arg(words, 3), 2)
-    price = Portions.amount(arg(words, 4), 2)
-    extra = Portions.amount(arg(words, 5), 0)
-    if arg(words, 0) != "floor" or List.len(words) != 6 {
+    length_ft = Portions.amount(Commands.arg(words, 1), 2)
+    width_ft = Portions.amount(Commands.arg(words, 2), 2)
+    coverage = Portions.amount(Commands.arg(words, 3), 2)
+    price = Portions.amount(Commands.arg(words, 4), 2)
+    extra = Portions.amount(Commands.arg(words, 5), 0)
+    if Commands.arg(words, 0) != "floor" or List.len(words) != 6 {
         { ..model, ok: Bool.False, extra_lines: [], message: help }
     } else if length_ft == 0 or length_ft > 99999 or width_ft == 0 or width_ft > 99999 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Enter each dimension from 0.01 to 999.99 feet." }
@@ -140,12 +137,12 @@ apply_workspace_snapshot = |model, workspace, msg| {
         { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
     } else {
         words = Str.split_on(workspace.active.input, " ")
-        length_ft = Portions.amount(arg(words, 1), 2)
-        width_ft = Portions.amount(arg(words, 2), 2)
-        coverage = Portions.amount(arg(words, 3), 2)
-        price = Portions.amount(arg(words, 4), 2)
-        extra = Portions.amount(arg(words, 5), 0)
-        if arg(words, 0) == "floor" and List.len(words) == 6 and length_ft != 0 and length_ft <= 99999 and width_ft != 0 and width_ft <= 99999 and coverage != 0 and coverage <= 999999 and price <= 999999 and extra <= 100 {
+        length_ft = Portions.amount(Commands.arg(words, 1), 2)
+        width_ft = Portions.amount(Commands.arg(words, 2), 2)
+        coverage = Portions.amount(Commands.arg(words, 3), 2)
+        price = Portions.amount(Commands.arg(words, 4), 2)
+        extra = Portions.amount(Commands.arg(words, 5), 0)
+        if Commands.arg(words, 0) == "floor" and List.len(words) == 6 and length_ft != 0 and length_ft <= 99999 and width_ft != 0 and width_ft <= 99999 and coverage != 0 and coverage <= 999999 and price <= 999999 and extra <= 100 {
             { ..model, length_ft, width_ft, coverage, price, extra, workspace, ok: Bool.True, extra_lines: [], message: msg }
         } else {
             { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
@@ -177,19 +174,16 @@ handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspac
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 hundredths : U64 -> Str
 hundredths = |n| {
     units = n / 100
-    "${units.to_str()}.${pair(n % 100)}"
+    "${units.to_str()}.${RocText.zero_pad(n % 100, 2)}"
 }
 
 area_text : U64 -> Str
 area_text = |n| {
     base = hundredths(n / 100)
-    if n % 100 == 0 { base } else { "${base}${pair(n % 100)}" }
+    if n % 100 == 0 { base } else { "${base}${RocText.zero_pad(n % 100, 2)}" }
 }
 
 calc_lines : Model -> List(Str)
@@ -288,8 +282,8 @@ expect {
     cmp = update(m4, 1, "compare")
     cleared = update(m4, 1, "history clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 floor 15.00 12.00 20.00 36.50 10")
-        and Str.contains(arg(lines(h), 1), "#1 floor 10.00 10.00 20.00 30.00 0")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 floor 15.00 12.00 20.00 36.50 10")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 floor 10.00 10.00 20.00 30.00 0")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Different inputs"))
         and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]

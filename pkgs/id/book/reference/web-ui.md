@@ -13,7 +13,7 @@ The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crate
 
 Serving defaults, from the CLI: `--web` is off by default, `--port` defaults to `3000`, `--bind` defaults to `127.0.0.1`. The repeatable `--web-listen <IP:PORT>` flag replaces the `web_bindings` list from the embedded `defaults.json`; see [Configuration and environment](configuration.md). Multiple listeners can each be an Explorer listener, a program listener (`program:<world>`), or a document target.
 
-## Authentication and the security layer (WEB-15)
+## Authentication and the security layer
 
 Every router is wrapped by `security::protect` in `crates/id-web/src/security.rs`. Four controls apply to every route, in this order:
 
@@ -22,7 +22,7 @@ Every router is wrapped by `security::protect` in `crates/id-web/src/security.rs
 3. **Origin check.** Any request carrying an `Origin` header must be same-origin: scheme, host and port must match, with no default-port expansion. The scheme counts as `https` only when the operator declared a TLS-terminating proxy via `--web-cookie-secure`.
 4. **Token gate.** When a token is configured (`--web-token`, or the environment variable `ID_WEB_TOKEN`), it is accepted in three forms: the cookie `id_token`, an `Authorization: Bearer` header, or a `?token=` query parameter. The query form sets the cookie and then redirects to the clean path with the parameter removed. When no token is configured, this gate is open; `id serve` prints a warning at startup when a web listener is bound without `--web-token`.
 
-Older documentation presents the web UI as an unauthenticated local tool and never mentions this layer. That is disagreement WEB-15: the Host allow-list, the Origin check and the token gate apply to every route in the code, and this chapter documents the code.
+`WEB.md` now documents this security layer (`security.rs`: Host allow-list, Origin check, and token gate), resolving former disagreement WEB-15.
 
 Body limits: a router-wide default body limit applies. `/api/talk/discussions` caps request bodies at 16 KiB (`DefaultBodyLimit::max(16 * 1024)`), `/api/upload` overrides the default with a route-scoped limit sized so that a file of exactly the maximum image size plus its multipart envelope fits, and `POST /api/blobs/upload` disables the router body limit (`DefaultBodyLimit::disable()`) so raw or `multipart/form-data` payloads stream into the store in bounded memory.
 
@@ -47,7 +47,7 @@ Full HTML pages in the main router:
 | GET       | `/view/{*name}`                           | Read-only view of a file by name.                                                                                                                                                                                                                                                                                                                                  |
 | GET, HEAD | `/blob/{hash}`                            | Streaming blob bytes with safe `Content-Type`, `ETag`, `If-None-Match` (`304`), `If-Range`, and single/multi-part RFC 9110 `Range: bytes=...` (`206 Partial Content`, `multipart/byteranges`, `416 Range Not Satisfiable`; `HEAD` omits the body).                                                                                                                 |
 
-### Correct route spellings (WEB-1)
+### Route spellings
 
 The editor and view routes take a **name**, not a hash, and the name is a wildcard segment:
 
@@ -55,7 +55,7 @@ The editor and view routes take a **name**, not a hash, and the name is a wildca
 - View: `/view/{*name}`
 - Hash entry point: `/hash/{hash}`
 
-`WEB.md` documents `GET /edit/{hash}` and `GET /file/{name}`. Neither route exists in the code. That is disagreement WEB-1; the spellings above are the routes `routes.rs` registers.
+`WEB.md` now matches these `routes.rs` spellings (resolving former disagreement WEB-1, when `WEB.md` listed `GET /edit/{hash}` and `GET /file/{name}`).
 
 ## HTTP API and partials
 
@@ -158,6 +158,32 @@ Two additional sub-routers are merged into `create_router_inner` (`routes.rs`):
    - `GET /api/registry/counters`
 2. **Default `id` Layout View and unified multi-platform APIs (`default_home::default_home_routes()`):** 205 route registrations in total — 43 under `crates/id-web/src/default_home/` (`stream_ui`, `graph`, `surface`, `compute`, `protocols`) plus 162 under `crates/id-web/src/default_home_routes/` (`apps_*`, `caps_preflight`, `hosting_console`, `hosting_pool`, `layout_caps`, `persistence_backup`, `viewers_*`) — covering `GET /default-home`, the global stream, persistent host `SessionPool`, compatibility gateways (`/native`, `/embed`, `/compat/{gopher,gemini}`), capability preflight, backup/restore, and multi-app viewer/protocol helper endpoints.
 
+### Instance persistence and `IDBUNDLE/2` backup routes
+
+The `persistence_backup` sub-router (`crates/id-web/src/default_home_routes/persistence_backup/`) exposes 16 route paths (17 method bindings) backed by ACID-persisted `NS_PERSISTENCE_BACKUP` state in `DefaultHomeStore` (in-memory only under `--ephemeral`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/instances` | List registered game and utility instances; optional `?summary=1` adds autosave/replay counts and `latest_checkpoint_seq`. |
+| POST | `/api/instances` | Register an instance (`instance_id`, `app_id`, optional `world_id`, `policy`, `pin_reason`, `keep_latest_checkpoints`, `write_lease_epoch`). |
+| GET | `/api/instances/{id}` | Fetch one instance's metadata and active persistence policy. |
+| POST | `/api/instances/{id}/policy` | Transition an instance's persistence policy (`policy`, mandatory `reason`, optional `allow_demotion`, `keep_latest_checkpoints`). |
+| POST | `/api/instances/{id}/autosave` | Store an epoch-fenced auto-save checkpoint (`tick`, `write_lease_epoch`, `state`, optional `seq`, `schema_version`, `milestone`; body limit `MAX_AUTOSAVE_PAYLOAD_BYTES + 256 KiB`). |
+| GET | `/api/instances/{id}/autosave/latest` | Fetch the latest verified auto-save checkpoint. |
+| GET | `/api/instances/{id}/autosaves` | List retained auto-save checkpoints for the instance. |
+| POST | `/api/instances/{id}/replay/frame` | Append a deterministic replay frame (`tick`, `actor`, `action`, optional `seq`, `post_state_blake3`, `keyframe_state`, `initial_state`, `initial_state_blake3`, `seal_segment`, `initial_seed`, `keyframe_interval`; body limit `MAX_AUTOSAVE_PAYLOAD_BYTES + 256 KiB`). |
+| GET | `/api/instances/{id}/replay` | Fetch the instance's replay tape metadata and frames. |
+| GET | `/api/instances/{id}/replay/verify` | Verify the full replay tape (header, frames, keyframes, and segment roots). |
+| GET | `/api/instances/{id}/replay/seek` | Plan a deterministic seek using `?seq=N` or `?tick=T`. |
+| POST | `/api/backup/create` | Create an online `IDBUNDLE/2` backup archive (optional JSON body `backup_id`) and store it in the backup catalog. |
+| GET | `/api/backup/list` | List verified backups held in the online backup catalog. |
+| GET | `/api/backup/{backup_id}/download` | Download raw verified archive bytes with `Content-Type: application/vnd.id.bundle.v2` (`IDBUNDLE_V2_MEDIA_TYPE`). |
+| DELETE | `/api/backup/{backup_id}` | Remove a backup archive from the online backup catalog. |
+| POST | `/api/backup/verify` | Verify a raw `IDBUNDLE/2` archive upload (`MAX_BACKUP_HTTP_BYTES = 16 MiB`); optional `?store=1` persists the verified archive in the catalog. |
+| POST | `/api/backup/restore` | Verify and restore a raw `IDBUNDLE/2` archive upload (`MAX_BACKUP_HTTP_BYTES = 16 MiB`); optional `?no_auto_pin=1` converts imported `PinnedPermanent` instances to `AutoSaved`. |
+
+Limits enforced by `persistence_backup`: `MAX_AUTOSAVE_PAYLOAD_BYTES` (16 MiB), `MAX_BACKUP_HTTP_BYTES` (16 MiB), `MAX_STORED_BACKUPS` (32 archives), and `MAX_TOTAL_BACKUP_CATALOG_BYTES` (64 MiB total catalog footprint; returns `507 Insufficient Storage` when exceeded).
+
 ## Runs, sessions and app presentation
 
 This surface is merged into the main router whenever the running executable can be found (`runs::RunsConfig::current_exe`), which is the case for a served binary. `POST /v1/runs` runs one subcommand of this binary with argv parity, for loopback clients by default (#10392 §6.1, #14224); the session and presentation routes are merged into the same sub-router (`runs.rs`, `sessions.rs`, `presentation.rs`). As a **library/config surface** (`crates/id-web/src/runs.rs`, `remote_access.rs`), `RunsConfig` also accepts optional fail-closed credentialed remote access via `remote_access: Option<Arc<RemoteAccessPolicy>>` (helper `with_remote_access`) and `remote_replay: Arc<ReplayCache>` using the dedicated `x-id-remote-proof` header (`id/remote-access/v1`, distinct from `Authorization: Bearer`); CLI flag wiring remains deferred on #21543. Because `v1` proofs are coarse-scope bearer credentials (not per-request HTTP-bound), non-loopback deployments must terminate TLS/mTLS in front of `id serve`.
@@ -234,7 +260,7 @@ CSS is built with the Tailwind v4 CLI from `src/input.css` to `dist/styles.css`.
 
 Serving: `web/dist` is embedded into the binary at compile time with `rust-embed` (`#[folder = "../../web/dist"]`, struct `Assets`) and served at `/assets/{*path}`. The checkout's `web/dist` contains only a tracked `.gitkeep`; the assets are a build product, not source.
 
-### Asset naming and cache contract (WEB-4)
+### Asset naming and cache contract
 
 The cache contract is derived from the emitted file name:
 
@@ -244,7 +270,7 @@ The cache contract is derived from the emitted file name:
 | `styles.<8 lower-hex>.css`             | `public, max-age=31536000, immutable` |
 | Everything else                        | `no-cache`                            |
 
-`WEB.md` names the assets `main.css` and `main.js`. The build never emits either name. That is disagreement WEB-4; the hashed names above are what `assets.rs` recognises.
+`WEB.md` now matches these hashed `assets.rs` names (resolving former disagreement WEB-4, when `WEB.md` named `main.css` and `main.js`).
 
 ## Worked example
 

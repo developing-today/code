@@ -19,10 +19,9 @@ fn valid_relation() -> impl Strategy<Value = String> {
 }
 
 fn valid_path_segment() -> impl Strategy<Value = String> {
-    "[a-zA-Z0-9._\\-]{1,16}"
-        .prop_filter("dot segments are rejected by PathRef::new", |s| {
-            s != "." && s != ".."
-        })
+    "[a-zA-Z0-9._\\-]{1,16}".prop_filter("dot segments are rejected by PathRef::new", |s| {
+        s != "." && s != ".."
+    })
 }
 
 proptest! {

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
@@ -465,12 +466,13 @@ tile_at = |faces, x, y| List.fold(RocList.range(0, tile_count), no_tile, |best, 
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click
         if !valid {
             model
         } else if button == "primary" {
-            i = tile_at(model.faces, number_field(event, "x"), number_field(event, "y"))
+            i = tile_at(model.faces, tap.x, tap.y)
             if i == no_tile { model } else { apply_move(model, "select ${(i + 1).to_str()}") }
         } else if button == "secondary" {
             apply_move(model, "deselect")
@@ -555,7 +557,7 @@ records = |model| {
         { key: "free", value: RocJson.Bool(is_free(model.faces, i)) },
     ])
     outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("mahjong-solitaire") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -579,6 +581,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -588,7 +591,7 @@ records = |model| {
 ## the moves; the tiles left, selection, shuffles and end flags are kept as
 ## checks. Faces are not stored, so covered faces stay out of saves too.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -599,6 +602,7 @@ snapshot = |model| encode(
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "lost", value: RocJson.Bool(model.lost) },
     ]),
+    "{}",
 )
 
 ## Re-deal the seed and replay. Any move that does not apply, or a check
@@ -606,17 +610,17 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"))
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
             left = List.len(List.keep_if(m.faces, |f| f != gone))
-            consistent = replayed.ok and has_numeric_field(doc, "left") and number_field(doc, "left") == left and number_field(doc, "selected") == m.selected and has_numeric_field(doc, "shuffles") and number_field(doc, "shuffles") == m.shuffles and bool_field(doc, "won") == m.won and bool_field(doc, "lost") == m.lost
+            consistent = replayed.ok and RocJson.has_number_u64(doc, "left") and RocJson.get_number_u64_or(doc, "left", 0) == left and RocJson.get_number_u64_or(doc, "selected", 0) == m.selected and RocJson.has_number_u64(doc, "shuffles") and RocJson.get_number_u64_or(doc, "shuffles", 0) == m.shuffles and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost
             if consistent { m } else { init(0) }
         }
     }
@@ -624,18 +628,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -648,9 +640,6 @@ plan_moves = |seed| match arrange(List.repeat(0, tile_count), full_pairs, deal_s
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## The first item that passes, or the fallback.
 first_where : List(U64), U64, (U64 -> Bool) -> U64
@@ -751,10 +740,10 @@ expect {
 }
 expect {
     g = deal(3)
-    top = update(g, 0, click("primary", 13, 7))
-    corner = update(g, 0, click("primary", 2, 15))
-    away = update(top, 0, click("secondary", 0, 0))
-    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, click("primary", 0, 0)) == g and update(g, 0, click("middle", 13, 7)) == g
+    top = update(g, 0, Pointer.click("primary", 13, 7))
+    corner = update(g, 0, Pointer.click("primary", 2, 15))
+    away = update(top, 0, Pointer.click("secondary", 0, 0))
+    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, Pointer.click("primary", 0, 0)) == g and update(g, 0, Pointer.click("middle", 13, 7)) == g
 }
 
 ## Undo takes back the last removal.

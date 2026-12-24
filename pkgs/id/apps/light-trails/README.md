@@ -33,7 +33,6 @@ rider not in the race) restores a new game.
 ```sh
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
@@ -48,7 +47,7 @@ Declared in `app.toml` (`id = "light-trails"`, `version = "0.1.0"`):
 - **Surface**: `text` (`line_mode = false`)
 - **Capabilities**: `purity = "impure"`, `permissions = ["time.tick"]`
 
-Build and test commands:
+Build and test commands (all 28 inline `expect` tests live in `game/Game.roc` and run via `roc test game/main.roc`):
 
 ```sh
 roc test game/main.roc

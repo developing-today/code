@@ -84,12 +84,6 @@ track = 5
 open_edge : U64
 open_edge = 6
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## Division that drops the fraction toward zero for either sign.
 cut : I64, I64 -> I64
 cut = |a, d| if a < 0 { 0 - ((0 - a) / d) } else { a / d }
@@ -130,11 +124,11 @@ wander : Walk -> Walk
 wander = |w|
     if w.x >= columns - 2 { w }
     else {
-        run = sample(w.rng, 3)
+        run = Rng.park_miller_sample(w.rng, 3)
         ran = stride({ ..w, rng: run.rng }, run.index + 2)
         if ran.x >= columns - 2 { ran }
         else {
-            turn = sample(ran.rng, 7)
+            turn = Rng.park_miller_sample(ran.rng, 7)
             wander(climb({ ..ran, rng: turn.rng }, turn.index.to_i64_wrap() - 3))
         }
     }
@@ -157,7 +151,7 @@ rim_one = |difficulty, acc, q|
     if (List.get(acc.kind, q) ?? 1) != hole { acc }
     else if edges(difficulty) == 0 { { ..acc, kind: List.set(acc.kind, q, rim) ?? acc.kind } }
     else if edges(difficulty) == 1 {
-        r = sample(acc.rng, 2)
+        r = Rng.park_miller_sample(acc.rng, 2)
         { rng: r.rng, kind: List.set(acc.kind, q, if r.index == 0 { rim } else { open_edge }) ?? acc.kind }
     } else { { ..acc, kind: List.set(acc.kind, q, open_edge) ?? acc.kind } }
 
