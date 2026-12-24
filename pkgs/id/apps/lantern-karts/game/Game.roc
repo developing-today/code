@@ -127,6 +127,7 @@ race = |m, a, b|
         m
     } else {
         {
+            ..m,
             a: move(m.a, m.b, a),
             b: move(m.b, m.a, b),
             tape: List.append(List.append(m.tape, a), b),
