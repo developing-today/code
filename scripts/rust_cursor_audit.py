@@ -78,8 +78,13 @@ def _extract_argument(text: str, start: int) -> str:
 
 def scan_source(text: str, path: str = "<memory>") -> dict:
     """Scan one Rust source file; return counts and candidate sites."""
-    counts = {"empty": 0, "zero-filled": 0, "reference": 0,
-              "seek-to-end": 0, "candidate": 0}
+    counts = {
+        "empty": 0,
+        "zero-filled": 0,
+        "reference": 0,
+        "seek-to-end": 0,
+        "candidate": 0,
+    }
     candidates = []
     lines = text.splitlines()
     for match in CURSOR_NEW.finditer(text):
@@ -89,22 +94,29 @@ def scan_source(text: str, path: str = "<memory>") -> dict:
             counts[kind] += 1
             continue
         line_no = text.count("\n", 0, match.start()) + 1
-        window = "\n".join(lines[line_no - 1:line_no + 5])
+        window = "\n".join(lines[line_no - 1 : line_no + 5])
         if SEEK_TO_END.search(window):
             counts["seek-to-end"] += 1
         else:
             counts["candidate"] += 1
-            candidates.append({
-                "path": path,
-                "line": line_no,
-                "argument": " ".join(arg.split())[:80],
-            })
+            candidates.append(
+                {
+                    "path": path,
+                    "line": line_no,
+                    "argument": " ".join(arg.split())[:80],
+                }
+            )
     return {"counts": counts, "candidates": candidates}
 
 
 def scan_paths(roots: list[str]) -> dict:
-    totals = {"empty": 0, "zero-filled": 0, "reference": 0,
-              "seek-to-end": 0, "candidate": 0}
+    totals = {
+        "empty": 0,
+        "zero-filled": 0,
+        "reference": 0,
+        "seek-to-end": 0,
+        "candidate": 0,
+    }
     candidates: list[dict] = []
     files = 0
     for root in roots:
@@ -131,14 +143,18 @@ def main(argv: list[str]) -> int:
         "rust_cursor_audit: files={files} empty={empty} "
         "zero_filled={zero} reference={ref} seek_to_end={seek} "
         "candidates={cand}".format(
-            files=result["files"], empty=c["empty"],
-            zero=c["zero-filled"], ref=c["reference"],
-            seek=c["seek-to-end"], cand=c["candidate"],
+            files=result["files"],
+            empty=c["empty"],
+            zero=c["zero-filled"],
+            ref=c["reference"],
+            seek=c["seek-to-end"],
+            cand=c["candidate"],
         )
     )
     for site in result["candidates"][:20]:
-        print(f"  candidate {site['path']}:{site['line']} "
-              f"Cursor::new({site['argument']})")
+        print(
+            f"  candidate {site['path']}:{site['line']} Cursor::new({site['argument']})"
+        )
     return 0
 
 

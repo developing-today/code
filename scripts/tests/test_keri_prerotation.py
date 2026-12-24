@@ -37,19 +37,22 @@ class KeriPrerotationTest(unittest.TestCase):
         gap = kp.KeyState("id:demo", 2, s1.next_digest, kp.key_digest(b"d"))
         with self.assertRaises(kp.KeriError):
             kp.verify_chain([s0, gap])
-        other = kp.KeyState("id:other", 1, s0.next_digest,
-                            kp.key_digest(b"key-c"))
+        other = kp.KeyState("id:other", 1, s0.next_digest, kp.key_digest(b"key-c"))
         with self.assertRaises(kp.KeriError):
             kp.verify_chain([s0, other])
 
     def test_threshold_shares_accepted_sorted(self):
         self.assertEqual(
-            kp.check_threshold([(3, b"c"), (1, b"a")], threshold=2, total=3),
-            (1, 3))
+            kp.check_threshold([(3, b"c"), (1, b"a")], threshold=2, total=3), (1, 3)
+        )
 
     def test_threshold_duplicates_short_and_out_of_range_refused(self):
-        for shares in ([(1, b"a"), (1, b"b")], [(1, b"a")],
-                       [(4, b"d"), (1, b"a")], [(1, b""), (2, b"b")]):
+        for shares in (
+            [(1, b"a"), (1, b"b")],
+            [(1, b"a")],
+            [(4, b"d"), (1, b"a")],
+            [(1, b""), (2, b"b")],
+        ):
             with self.assertRaises(kp.KeriError):
                 kp.check_threshold(shares, threshold=2, total=3)
         with self.assertRaises(kp.KeriError):

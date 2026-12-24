@@ -17,7 +17,7 @@
 
 Within the modular **`p2panda` (`v0.8.3`, Dec 2026)** Rust workspace ([p2panda GitHub](https://github.com/p2panda/p2panda)), two crates solve critical local-first primitives without requiring global DHTs or rendezvous servers:
 
-1. **`p2panda-discovery` (`0.7.1`, Oct 19, 2026; workspace actively unifying `Rng` in Dec 2026)**: Implements **confidential topic and node discovery** by combining **Private Set Intersection / Private Equality Testing (`psi_hash::PsiHashDiscoveryProtocol`)**—inspired by Willow—with an ambient, parallelizable **Random Walk (`random_walk::RandomWalker`)** peer-sampling strategy inspired by IPv8 ([p2panda-discovery docs.rs](https://docs.rs/p2panda-discovery)). Peers only learn topics they *already* share, in linear time over salted/hashed secret topic IDs, over direct authenticated E2EE connections.
+1. **`p2panda-discovery` (`0.7.1`, Oct 19, 2026; workspace actively unifying `Rng` in Dec 2026)**: Implements **confidential topic and node discovery** by combining **Private Set Intersection / Private Equality Testing (`psi_hash::PsiHashDiscoveryProtocol`)**—inspired by Willow—with an ambient, parallelizable **Random Walk (`random_walk::RandomWalker`)** peer-sampling strategy inspired by IPv8 ([p2panda-discovery docs.rs](https://docs.rs/p2panda-discovery)). Peers only learn topics they _already_ share, in linear time over salted/hashed secret topic IDs, over direct authenticated E2EE connections.
 2. **`p2panda-blobs` (`v0.7.1`–`v0.8.3`, Dec 2026)**: A lightweight (~449 SLoC, `blake3` + `bao` verified streaming) networked blob store for importing, exporting, and streaming large files with in-memory and filesystem persistence ([p2panda-blobs crates.io](https://crates.io/crates/p2panda-blobs), [p2panda GitHub](https://github.com/p2panda/p2panda)).
 3. **Production Integration (`p2panda-net`)**: Composes `p2panda-discovery` with an `iroh` Endpoint (QUIC, TLS 1.3, QAD, relay fallback), Erlang-style `Supervisor` actor trees, disabled-by-default mDNS (to prevent LAN metadata leakage), and node allow-lists ([p2panda-net docs.rs](https://docs.rs/p2panda-net)).
 
@@ -38,12 +38,12 @@ Per the primary crate documentation ([p2panda-discovery docs.rs](https://docs.rs
 
 ## Design Trade-Offs
 
-| Dimension | `p2panda-discovery` (PSI-Hash + Random Walk) | Mainline DHT / Rendezvous Server | `iroh` Pkarr / DNS Discovery |
-| --- | --- | --- | --- |
-| Topic Confidentiality | High (only shared high-entropy topics revealed) | Low (topic hashes visible to DHT nodes) | Node-ID lookup only (no topic PSI) |
-| Central / Global Infra | None (bootstrap peers + local address book) | Public DHT swarm or rendezvous server | DNS / Pkarr relay |
-| Latency to First Peer | Higher (ambient random-walk convergence) | Medium (O(log N) DHT hops) | Low (direct DNS/relay lookup) |
-| Low-Entropy Topic Safety | **Unsafe** (salted hash vulnerable to dictionary attack if topic isn't random) | Unsafe | N/A |
+| Dimension                | `p2panda-discovery` (PSI-Hash + Random Walk)                                   | Mainline DHT / Rendezvous Server        | `iroh` Pkarr / DNS Discovery       |
+| ------------------------ | ------------------------------------------------------------------------------ | --------------------------------------- | ---------------------------------- |
+| Topic Confidentiality    | High (only shared high-entropy topics revealed)                                | Low (topic hashes visible to DHT nodes) | Node-ID lookup only (no topic PSI) |
+| Central / Global Infra   | None (bootstrap peers + local address book)                                    | Public DHT swarm or rendezvous server   | DNS / Pkarr relay                  |
+| Latency to First Peer    | Higher (ambient random-walk convergence)                                       | Medium (O(log N) DHT hops)              | Low (direct DNS/relay lookup)      |
+| Low-Entropy Topic Safety | **Unsafe** (salted hash vulnerable to dictionary attack if topic isn't random) | Unsafe                                  | N/A                                |
 
 ## Failure Modes & Mitigations
 
@@ -55,7 +55,7 @@ Per the primary crate documentation ([p2panda-discovery docs.rs](https://docs.rs
 ## Relevance to `developing-today/code` (`id`, `Super`, `Fleet`)
 
 - **Confidential Group/Document Discovery in `id`**: Adopting `p2panda-discovery`'s `PsiHashDiscoveryProtocol` pattern over `id`'s existing `iroh` E2EE connections lets peers discover shared private document/space IDs without leaking unrelated workspaces to mutual contacts or relays.
-- **Blob Layer Selection**: For `id` and `Fleet`, **`iroh-blobs 0.105`** remains the stronger primary blob engine (richer `CrashConsistency`, `Store::from_client`, `irpc 1.0`, tag GC), while `p2panda-discovery` is cleanly composable *independently* as a standalone crate without buying into the full `p2panda` stack.
+- **Blob Layer Selection**: For `id` and `Fleet`, **`iroh-blobs 0.105`** remains the stronger primary blob engine (richer `CrashConsistency`, `Store::from_client`, `irpc 1.0`, tag GC), while `p2panda-discovery` is cleanly composable _independently_ as a standalone crate without buying into the full `p2panda` stack.
 - **Android Privacy Default**: Mirror `p2panda-net`'s policy of **disabling mDNS by default** until the user explicitly grants Android 17's `ACCESS_LOCAL_NETWORK` permission.
 
 ## Epistemic Classification

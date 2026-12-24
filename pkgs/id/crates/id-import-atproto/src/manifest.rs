@@ -102,7 +102,8 @@ impl ProvenanceManifest {
                 .iter()
                 .find(|r| r.collection == record.collection && r.rkey == record.rkey)
             {
-                Some(existing) if existing.deleted == record.deleted && existing.cid == record.cid => {}
+                Some(existing)
+                    if existing.deleted == record.deleted && existing.cid == record.cid => {}
                 _ => changes.push(record.clone()),
             }
         }

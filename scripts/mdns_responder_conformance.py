@@ -8,6 +8,7 @@ Pure-core checks for the responder rules named in the issue:
 - conflict rate brake: at most 15 conflicts per 10 s window, after
   which probing backs off instead of storming the link.
 """
+
 from __future__ import annotations
 
 import ipaddress
@@ -49,8 +50,7 @@ class ConflictBrake:
 
     def record_conflict(self, now_s: float) -> bool:
         """Record a conflict; return True if probing may continue."""
-        self._events = [t for t in self._events
-                        if now_s - t < CONFLICT_WINDOW_S]
+        self._events = [t for t in self._events if now_s - t < CONFLICT_WINDOW_S]
         self._events.append(now_s)
         return len(self._events) <= CONFLICT_LIMIT
 
@@ -61,8 +61,10 @@ class ConflictBrake:
 
 def main() -> int:
     ok, _ = accept_packet("169.254.1.2", 255)
-    print("mdns_responder_conformance self-check:",
-          "ok" if ok and probe_schedule() == [0, 250, 500] else "FAIL")
+    print(
+        "mdns_responder_conformance self-check:",
+        "ok" if ok and probe_schedule() == [0, 250, 500] else "FAIL",
+    )
     return 0 if ok else 1
 
 

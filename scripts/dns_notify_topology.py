@@ -129,7 +129,9 @@ def validate_zone(servers: list[Server]) -> list[str]:
                 findings.append(f"{server.name}: also-notify lists itself")
                 continue
             if resolved in seen_targets:
-                findings.append(f"{server.name}: duplicate also-notify target {target!r}")
+                findings.append(
+                    f"{server.name}: duplicate also-notify target {target!r}"
+                )
                 continue
             seen_targets.add(resolved)
             notified_by[resolved].add(key)
@@ -144,7 +146,9 @@ def validate_zone(servers: list[Server]) -> list[str]:
     for server in servers:
         key = _normalise(server.name)
         if server.stealth and not server.primaries:
-            findings.append(f"{server.name}: stealth server has no primaries to notify it")
+            findings.append(
+                f"{server.name}: stealth server has no primaries to notify it"
+            )
         if server.stealth:
             # A stealth secondary is invisible in the NS set, so the
             # only NOTIFY it can ever get is an explicit also-notify
@@ -161,9 +165,7 @@ def validate_zone(servers: list[Server]) -> list[str]:
                 )
         if not server.notify and not server.primaries:
             dependents = [
-                s.name
-                for s in servers
-                if key in {resolve(p) for p in s.primaries}
+                s.name for s in servers if key in {resolve(p) for p in s.primaries}
             ]
             if dependents:
                 findings.append(
@@ -192,7 +194,9 @@ def main() -> int:
     findings = validate_zone(demo)
     for finding in findings:
         print(finding)
-    print("dns-notify-topology: ok" if not findings else "dns-notify-topology: findings")
+    print(
+        "dns-notify-topology: ok" if not findings else "dns-notify-topology: findings"
+    )
     return 0 if not findings else 1
 
 

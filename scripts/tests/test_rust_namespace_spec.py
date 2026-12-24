@@ -1,4 +1,5 @@
 """Rust namespace resolution spec tests (#27465)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -27,26 +28,22 @@ class SimultaneousBindingsTest(unittest.TestCase):
         scope = mod.Scope()
         scope.declare("trace", "macro_bang", origin="macro_rules")
         scope.declare("trace", "macro_attr", origin="proc-macro")
-        self.assertEqual(scope.lookup("trace", "macro_bang"),
-                         "macro_rules")
-        self.assertEqual(scope.lookup("trace", "macro_attr"),
-                         "proc-macro")
+        self.assertEqual(scope.lookup("trace", "macro_bang"), "macro_rules")
+        self.assertEqual(scope.lookup("trace", "macro_attr"), "proc-macro")
         self.assertIsNone(scope.lookup("trace", "value"))
 
     def test_lifetime_and_label_distinct(self):
         scope = mod.Scope()
         scope.declare("'a", "lifetime")
         scope.declare("a", "label")
-        self.assertEqual(sorted(scope.bound_namespaces("a")),
-                         ["label", "lifetime"])
+        self.assertEqual(sorted(scope.bound_namespaces("a")), ["label", "lifetime"])
         self.assertIsNone(scope.lookup("a", "type"))
 
 
 class ImportTest(unittest.TestCase):
     def test_multi_namespace_use_import(self):
         scope = mod.Scope()
-        scope.use_import("Serialize", ["type", "macro_attr"],
-                         origin="serde")
+        scope.use_import("Serialize", ["type", "macro_attr"], origin="serde")
         self.assertEqual(scope.lookup("Serialize", "type"), "serde")
         self.assertEqual(scope.lookup("Serialize", "macro_attr"), "serde")
         self.assertIsNone(scope.lookup("Serialize", "value"))
@@ -67,9 +64,15 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(parent.lookup("x", "value"), "outer")
 
     def test_check_program_collects_errors(self):
-        errors = mod.check_program([
-            ("A", "type"), ("A", "value"), ("A", "type"),
-            ("m", "macro_bang"), ("m", "macro_attr")])
+        errors = mod.check_program(
+            [
+                ("A", "type"),
+                ("A", "value"),
+                ("A", "type"),
+                ("m", "macro_bang"),
+                ("m", "macro_attr"),
+            ]
+        )
         self.assertEqual(len(errors), 1)
         self.assertIn("#27465", errors[0])
 

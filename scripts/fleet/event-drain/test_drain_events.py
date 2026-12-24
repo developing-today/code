@@ -720,17 +720,27 @@ class DetectorRetryTests(unittest.TestCase):
             runtime = Path(tmp) / "runtime"
             runtime.write_text(
                 'curl() { printf "%s" "$REPLY_JSON"; }\n'
-                'log() { :; }\nsilent() { echo silent; }\nwake() { echo wake; }\n'
+                "log() { :; }\nsilent() { echo silent; }\nwake() { echo wake; }\n"
             )
             state = Path(tmp) / "hooks/state/event-drain-due-kinds"
 
             def poll(kind, dry="0"):
-                rows = [[{"type": "text", "value": "drain-due:" + kind}]] if kind else []
+                rows = (
+                    [[{"type": "text", "value": "drain-due:" + kind}]] if kind else []
+                )
                 reply = {"results": [{"response": {"result": {"rows": rows}}}]}
-                env = dict(os.environ, HOME=tmp, HATCH_HOOK_RUNTIME=str(runtime),
-                           TURSO_QUEUE_URL="https://fixture.invalid", TURSO_QUEUE_TOKEN="fixture",
-                           HATCH_HOOK_DRY_RUN=dry, REPLY_JSON=json.dumps(reply))
-                return subprocess.check_output(["bash", str(detector)], env=env, text=True).strip()
+                env = dict(
+                    os.environ,
+                    HOME=tmp,
+                    HATCH_HOOK_RUNTIME=str(runtime),
+                    TURSO_QUEUE_URL="https://fixture.invalid",
+                    TURSO_QUEUE_TOKEN="fixture",
+                    HATCH_HOOK_DRY_RUN=dry,
+                    REPLY_JSON=json.dumps(reply),
+                )
+                return subprocess.check_output(
+                    ["bash", str(detector)], env=env, text=True
+                ).strip()
 
             self.assertEqual(poll("pr_open"), "wake")
             self.assertEqual(poll("pr_open"), "silent")

@@ -66,8 +66,8 @@ def contract_findings(self_levels, envelope_levels):
     findings = []
     if rank(envelope_purity) < rank(self_purity):
         findings.append(
-            f"envelope {envelope_purity} claims purer than "
-            f"self {self_purity}")
+            f"envelope {envelope_purity} claims purer than self {self_purity}"
+        )
     if self_purity == TOP and envelope_purity != TOP:
         findings.append("unscoped_impure self inside a scoped envelope")
     return findings
@@ -83,8 +83,7 @@ def validate_provider_map(provider_levels, required=()):
             findings.append(f"provider {provider!r} has no purity level")
     for provider, level in sorted(provider_levels.items()):
         if level not in _RANK:
-            findings.append(
-                f"provider {provider!r} maps to unknown level {level!r}")
+            findings.append(f"provider {provider!r} maps to unknown level {level!r}")
     return findings
 
 

@@ -20,34 +20,48 @@ class TargetAllocatorCheckTest(unittest.TestCase):
         self.assertTrue(check_deployment(spec)["ok"])
 
     def test_shard_relabel_with_allocator_flagged(self):
-        spec = {"replicas": 3, "target_allocator": TA,
-                "receiver": {"config": {"scrape_configs": [
-                    {"relabel_configs": [
-                        {"replacement": "$SHARD"}]}]}}}
+        spec = {
+            "replicas": 3,
+            "target_allocator": TA,
+            "receiver": {
+                "config": {
+                    "scrape_configs": [{"relabel_configs": [{"replacement": "$SHARD"}]}]
+                }
+            },
+        }
         self.assertFalse(check_deployment(spec)["ok"])
 
     def test_unknown_strategy_flagged(self):
-        spec = {"replicas": 2, "receiver": {},
-                "target_allocator": {"enabled": True,
-                                     "allocation_strategy": "random"}}
+        spec = {
+            "replicas": 2,
+            "receiver": {},
+            "target_allocator": {"enabled": True, "allocation_strategy": "random"},
+        }
         self.assertFalse(check_deployment(spec)["ok"])
 
     def test_stateful_processor_needs_consistent_hash(self):
-        spec = {"replicas": 3, "target_allocator": TA, "receiver": {},
-                "processors": ["cumulativetodelta"]}
+        spec = {
+            "replicas": 3,
+            "target_allocator": TA,
+            "receiver": {},
+            "processors": ["cumulativetodelta"],
+        }
         self.assertFalse(check_deployment(spec)["ok"])
         spec["consistent_hash_gateway"] = True
         self.assertTrue(check_deployment(spec)["ok"])
 
     def test_stateless_processors_fine(self):
-        spec = {"replicas": 3, "target_allocator": TA, "receiver": {},
-                "processors": ["batch", "memorylimiter"]}
+        spec = {
+            "replicas": 3,
+            "target_allocator": TA,
+            "receiver": {},
+            "processors": ["batch", "memorylimiter"],
+        }
         self.assertTrue(check_deployment(spec)["ok"])
 
     def test_bad_replicas_refused(self):
         for bad in (0, -1, "3", True):
-            self.assertFalse(
-                check_deployment({"replicas": bad})["ok"], bad)
+            self.assertFalse(check_deployment({"replicas": bad})["ok"], bad)
 
 
 if __name__ == "__main__":

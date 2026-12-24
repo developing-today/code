@@ -11,6 +11,7 @@ named in the issue:
   ``pg_restore`` of per-database custom-format dumps (roles and
   tablespaces must exist first).
 """
+
 from __future__ import annotations
 
 import shlex
@@ -41,12 +42,13 @@ def validate_runbook(steps: list[str]) -> list[str]:
             scopes = [f for f in SCOPE_FLAGS if f in toks]
             if len(scopes) > 1:
                 errors.append(
-                    f"step {i}: pg_dumpall scope flags {scopes} are "
-                    "mutually exclusive")
+                    f"step {i}: pg_dumpall scope flags {scopes} are mutually exclusive"
+                )
             if scopes and "--no-role-passwords" not in toks:
                 errors.append(
                     f"step {i}: pg_dumpall {scopes[0]} without "
-                    "--no-role-passwords leaks role password hashes")
+                    "--no-role-passwords leaks role password hashes"
+                )
             if scopes and globals_dump_at is None:
                 globals_dump_at = i
         elif prog == "psql" and globals_replay_at is None:
@@ -56,16 +58,18 @@ def validate_runbook(steps: list[str]) -> list[str]:
 
     if first_restore_at is not None:
         if globals_dump_at is None:
-            errors.append("pg_restore present but no pg_dumpall globals/"
-                          "roles/tablespaces dump in runbook")
+            errors.append(
+                "pg_restore present but no pg_dumpall globals/"
+                "roles/tablespaces dump in runbook"
+            )
         elif globals_replay_at is None:
-            errors.append("globals dump is never replayed (psql) before "
-                          "pg_restore")
+            errors.append("globals dump is never replayed (psql) before pg_restore")
         elif globals_replay_at > first_restore_at:
             errors.append(
                 "plain-SQL globals replay must precede pg_restore "
                 f"(replay step {globals_replay_at} after restore "
-                f"step {first_restore_at})")
+                f"step {first_restore_at})"
+            )
     return errors
 
 

@@ -10,8 +10,10 @@ TOTAL = dict.fromkeys(orv.COST_VECTORS, 100)
 
 class OwnerReportV2Test(unittest.TestCase):
     def test_cells_below_k_suppressed_and_named(self):
-        cells = [orv.Cell(("linux", "full"), 40, 12.0),
-                 orv.Cell(("wasm", "lite"), 3, 1.0)]
+        cells = [
+            orv.Cell(("linux", "full"), 40, 12.0),
+            orv.Cell(("wasm", "lite"), 3, 1.0),
+        ]
         published, suppressed = orv.suppress_cells(cells, k=5)
         self.assertEqual([c.key for c in published], [("linux", "full")])
         self.assertEqual(suppressed, (("wasm", "lite"),))
@@ -26,8 +28,11 @@ class OwnerReportV2Test(unittest.TestCase):
             orv.suppress_cells(cells, k=5)
 
     def test_shortfall_histogram_distinct_participants(self):
-        records = [("p1", "net.connect", 2), ("p2", "net.connect", 3),
-                   ("p1", "net.connect", 1)]
+        records = [
+            ("p1", "net.connect", 2),
+            ("p2", "net.connect", 3),
+            ("p1", "net.connect", 1),
+        ]
         out = orv.shortfall_histogram(records, min_participants=2)
         self.assertEqual(out, {"net.connect": (2, 6)})
 
@@ -46,8 +51,7 @@ class OwnerReportV2Test(unittest.TestCase):
             orv.attribute_costs(TOTAL, {"a": a, "b": bad})
 
     def test_otlp_label_guard(self):
-        self.assertEqual(orv.check_otlp_labels({"tier": ["full", "lite"]}),
-                         {"tier": 2})
+        self.assertEqual(orv.check_otlp_labels({"tier": ["full", "lite"]}), {"tier": 2})
         with self.assertRaises(orv.OwnerReportError):
             orv.check_otlp_labels({"world_id": ["w1"]})
         with self.assertRaises(orv.OwnerReportError):

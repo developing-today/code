@@ -3,21 +3,23 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from otel_groupbytrace_guard import (alert_state, check_config,
-                                    parse_duration, recommend_emit_mode)
+from otel_groupbytrace_guard import (
+    alert_state,
+    check_config,
+    parse_duration,
+    recommend_emit_mode,
+)
 
 
 def cfg(**proc):
-    base = {"wait_duration": "10s", "num_traces": 10000,
-            "emit_mode": "trace"}
+    base = {"wait_duration": "10s", "num_traces": 10000, "emit_mode": "trace"}
     base.update(proc)
     return {"processors": {"groupbytrace": base}}
 
 
 class GroupByTraceGuardTest(unittest.TestCase):
     def test_good_config_ok(self):
-        self.assertTrue(check_config(
-            cfg(), tail_sampling_downstream=True)["ok"])
+        self.assertTrue(check_config(cfg(), tail_sampling_downstream=True)["ok"])
 
     def test_missing_processor_flagged(self):
         self.assertFalse(check_config({"processors": {}})["ok"])
@@ -32,14 +34,13 @@ class GroupByTraceGuardTest(unittest.TestCase):
             self.assertFalse(check_config(cfg(num_traces=bad))["ok"], bad)
 
     def test_memory_headroom_estimate(self):
-        result = check_config(cfg(num_traces=100000),
-                              memory_limit_bytes=1024 * 1024)
+        result = check_config(cfg(num_traces=100000), memory_limit_bytes=1024 * 1024)
         self.assertFalse(result["ok"])
 
     def test_service_emit_with_tail_sampling_flagged(self):
-        self.assertFalse(check_config(
-            cfg(emit_mode="service"),
-            tail_sampling_downstream=True)["ok"])
+        self.assertFalse(
+            check_config(cfg(emit_mode="service"), tail_sampling_downstream=True)["ok"]
+        )
         self.assertTrue(check_config(cfg(emit_mode="service"))["ok"])
 
     def test_unknown_emit_mode_flagged(self):
@@ -56,8 +57,9 @@ class GroupByTraceGuardTest(unittest.TestCase):
         self.assertEqual(parse_duration("250ms"), 0.25)
         self.assertIsNone(parse_duration("soon"))
         self.assertEqual(recommend_emit_mode(4.0), "service")
-        self.assertEqual(recommend_emit_mode(
-            4.0, tail_sampling_downstream=True), "trace")
+        self.assertEqual(
+            recommend_emit_mode(4.0, tail_sampling_downstream=True), "trace"
+        )
         self.assertEqual(recommend_emit_mode(1.0), "trace")
 
 

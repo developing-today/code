@@ -14,9 +14,10 @@
 
 ## Executive Summary
 
-On **November 7, 2026**, the IETF published **`RFC 10069`: *Managing Multiple Paths for a QUIC Connection*** (finalizing `draft-ietf-quic-multipath-21`, March 17, 2026) as a Proposed Standard, followed on December 1, 2026 by `draft-huitema-quic-qlog-multipath` for structured multipath diagnostics ([RFC 10069](https://www.rfc-editor.org/info/rfc10069/), [RFC 10069 History](https://datatracker.ietf.org/doc/rfc10069/history/), [qlog Multipath Draft](https://datatracker.ietf.org/doc/draft-huitema-quic-qlog-multipath/)). Unlike RFC 9000 connection migration—which switches a single active path—RFC 10069 enables **simultaneous multi-path usage** over one QUIC connection via explicit monotonic path IDs and per-path packet number spaces.
+On **November 7, 2026**, the IETF published **`RFC 10069`: _Managing Multiple Paths for a QUIC Connection_** (finalizing `draft-ietf-quic-multipath-21`, March 17, 2026) as a Proposed Standard, followed on December 1, 2026 by `draft-huitema-quic-qlog-multipath` for structured multipath diagnostics ([RFC 10069](https://www.rfc-editor.org/info/rfc10069/), [RFC 10069 History](https://datatracker.ietf.org/doc/rfc10069/history/), [qlog Multipath Draft](https://datatracker.ietf.org/doc/draft-huitema-quic-qlog-multipath/)). Unlike RFC 9000 connection migration—which switches a single active path—RFC 10069 enables **simultaneous multi-path usage** over one QUIC connection via explicit monotonic path IDs and per-path packet number spaces.
 
 In the Rust ecosystem, multipath support diverged cleanly across three stacks in 2026:
+
 1. **`noq` (n0's fork of `quinn`, powering `iroh >= 0.96`)**: Implements QUIC Multipath, QUIC Address Discovery (QAD), and QUIC NAT Traversal (QNT) on top of `noq-proto` (sans-IO), interoperability-tested against `picoquic` ([noq Announcement](https://www.iroh.computer/blog/noq-announcement), [noq Repository](https://github.com/zakura-core/iroh-quinn)).
 2. **`quinn` (`0.11` / `quinn-udp 0.6.3`)**: Remains the battle-tested single-path Rust QUIC baseline (used by `h3` and Hickory DNS) without merging full multipath into mainline `0.11` ([Quinn vs TQUIC](https://faun.dev/toolbox/quinn-vs-tquic/)).
 3. **`TQUIC` (Tencent)**: Ships integrated IETF QUIC v1 + HTTP/3 + Multipath QUIC with pluggable CUBIC/BBR/BBRv3/COPA congestion controllers and formal Ivy conformance checking ([Quinn vs TQUIC](https://faun.dev/toolbox/quinn-vs-tquic/)).
@@ -33,11 +34,11 @@ In the Rust ecosystem, multipath support diverged cleanly across three stacks in
 
 ## Design Trade-Offs Across Rust QUIC Stacks
 
-| Stack | Multipath (`RFC 10069`) | NAT / P2P Extensions | HTTP/3 & Ecosystem | Best Fit |
-| --- | --- | --- | --- | --- |
-| **`noq` (`noq-proto`)** | Yes (interop-tested vs. `picoquic`) | QAD + QNT + Iroh relay-as-path | Powers `iroh 1.x` | P2P direct + relay simultaneous paths (`id`, `Fleet`) |
-| **`quinn` (`0.11`)** | No (single-path migration only) | Standard RFC 9000/9221 | Broadest Rust ecosystem (`h3`, Hickory) | Standard client/server HTTP/3 & DNS-over-QUIC |
-| **`TQUIC`** | Yes | No QAD/QNT | Built-in HTTP/3 + BBRv3/COPA | High-throughput edge/CDN HTTP/3 & mobile WAN aggregation |
+| Stack                   | Multipath (`RFC 10069`)             | NAT / P2P Extensions           | HTTP/3 & Ecosystem                      | Best Fit                                                 |
+| ----------------------- | ----------------------------------- | ------------------------------ | --------------------------------------- | -------------------------------------------------------- |
+| **`noq` (`noq-proto`)** | Yes (interop-tested vs. `picoquic`) | QAD + QNT + Iroh relay-as-path | Powers `iroh 1.x`                       | P2P direct + relay simultaneous paths (`id`, `Fleet`)    |
+| **`quinn` (`0.11`)**    | No (single-path migration only)     | Standard RFC 9000/9221         | Broadest Rust ecosystem (`h3`, Hickory) | Standard client/server HTTP/3 & DNS-over-QUIC            |
+| **`TQUIC`**             | Yes                                 | No QAD/QNT                     | Built-in HTTP/3 + BBRv3/COPA            | High-throughput edge/CDN HTTP/3 & mobile WAN aggregation |
 
 ## Failure Modes & Mitigations
 

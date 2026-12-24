@@ -1,4 +1,5 @@
 """SHA-2 padding/IV and HKDF conformance tests (#27413)."""
+
 import hashlib
 import importlib.util
 import sys
@@ -39,15 +40,12 @@ class Sha2HkdfVectorsTest(unittest.TestCase):
 
     def test_distinct_ivs(self):
         self.assertEqual(mod.check_initial_values(), [])
-        self.assertNotEqual(mod.INITIAL_VALUES["sha224"],
-                            mod.INITIAL_VALUES["sha256"])
-        self.assertNotEqual(mod.INITIAL_VALUES["sha384"],
-                            mod.INITIAL_VALUES["sha512"])
+        self.assertNotEqual(mod.INITIAL_VALUES["sha224"], mod.INITIAL_VALUES["sha256"])
+        self.assertNotEqual(mod.INITIAL_VALUES["sha384"], mod.INITIAL_VALUES["sha512"])
 
     def test_abc_digests(self):
         self.assertEqual(mod.check_abc_digests(), [])
-        self.assertEqual(
-            hashlib.sha224(b"abc").hexdigest(), mod.ABC_DIGESTS["sha224"])
+        self.assertEqual(hashlib.sha224(b"abc").hexdigest(), mod.ABC_DIGESTS["sha224"])
 
     def test_hkdf_rfc5869_case1(self):
         self.assertEqual(mod.check_hkdf_case1(), [])

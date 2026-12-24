@@ -20,17 +20,17 @@ applied. What remains is the delegation flip and its post-flip
 applies — plus one hazard (DNSSEC, §4) and one prerequisite (the
 Porkbun API allowlist, §5) that gate it.
 
-| Piece | State (verified 2026-12-24) |
-| --- | --- |
-| Cloudflare zones | Both exist (created 2026-12-14), both `pending`, never activated. Assigned nameservers for **both**: `eva.ns.cloudflare.com`, `robert.ns.cloudflare.com`. |
-| Zone IDs | developing.today `8c2b73848a55fdda0291aabb9fd5d4f5`; developing-today.com `6b678e8383852b0c872e87539eea2f2c`; account `234b866b99ce2b142d7963d8d139cbfa`. |
-| Records in zones | developing.today: 6. developing-today.com: 20. Both match `infra/cloudflare` on main exactly (MX, SPF, GitHub Pages CNAMEs, challenge TXTs, proxied AAAA `100::` placeholders). |
-| Redirect rulesets | Live. .today: 1 catch-all rule. .com: 5 rules. |
-| Zone settings | `ssl = full`, `always_use_https = off`, `automatic_https_rewrites = off` on both — as the code declares. |
-| IaC drift | **None.** Authoritative plan via `.github/workflows/tofu-cloudflare.yml`, run [51589809200](https://github.com/developing-today/code/actions/runs/51589809200) (mode=plan, production, remote R2 state), verdict `safe`: **37 no-op, 1 create, 0 destructive**. The single outstanding change is `cloudflare_r2_custom_domain.pki_primary`. Evidence: `supplements/tofu/tofu-plan-existing-root-summary.md`. |
-| State backend | `fleet-tofu-state` R2 bucket (created 2026-12-23); `infra/cloudflare/versions.tf` uses the S3-compatible backend on main. |
-| R2 | Bucket `pki-artifacts` exists (created 2026-12-24T05:15Z). Custom domains attached: **none** — the R2 custom domain cannot attach until the zone is active (§7). |
-| Registrar delegation | Still Porkbun on both domains: `curitiba` / `fortaleza` / `maceio` / `salvador.ns.porkbun.com`. Delegation NS TTL is 21600 (6 h) on both. |
+| Piece                | State (verified 2026-12-24)                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Cloudflare zones     | Both exist (created 2026-12-14), both `pending`, never activated. Assigned nameservers for **both**: `eva.ns.cloudflare.com`, `robert.ns.cloudflare.com`.                                                                                                                                                                                                                                                    |
+| Zone IDs             | developing.today `8c2b73848a55fdda0291aabb9fd5d4f5`; developing-today.com `6b678e8383852b0c872e87539eea2f2c`; account `234b866b99ce2b142d7963d8d139cbfa`.                                                                                                                                                                                                                                                    |
+| Records in zones     | developing.today: 6. developing-today.com: 20. Both match `infra/cloudflare` on main exactly (MX, SPF, GitHub Pages CNAMEs, challenge TXTs, proxied AAAA `100::` placeholders).                                                                                                                                                                                                                              |
+| Redirect rulesets    | Live. .today: 1 catch-all rule. .com: 5 rules.                                                                                                                                                                                                                                                                                                                                                               |
+| Zone settings        | `ssl = full`, `always_use_https = off`, `automatic_https_rewrites = off` on both — as the code declares.                                                                                                                                                                                                                                                                                                     |
+| IaC drift            | **None.** Authoritative plan via `.github/workflows/tofu-cloudflare.yml`, run [51589809200](https://github.com/developing-today/code/actions/runs/51589809200) (mode=plan, production, remote R2 state), verdict `safe`: **37 no-op, 1 create, 0 destructive**. The single outstanding change is `cloudflare_r2_custom_domain.pki_primary`. Evidence: `supplements/tofu/tofu-plan-existing-root-summary.md`. |
+| State backend        | `fleet-tofu-state` R2 bucket (created 2026-12-23); `infra/cloudflare/versions.tf` uses the S3-compatible backend on main.                                                                                                                                                                                                                                                                                    |
+| R2                   | Bucket `pki-artifacts` exists (created 2026-12-24T05:15Z). Custom domains attached: **none** — the R2 custom domain cannot attach until the zone is active (§7).                                                                                                                                                                                                                                             |
+| Registrar delegation | Still Porkbun on both domains: `curitiba` / `fortaleza` / `maceio` / `salvador.ns.porkbun.com`. Delegation NS TTL is 21600 (6 h) on both.                                                                                                                                                                                                                                                                    |
 
 ## 2. Authoritative inventory — live Porkbun side
 
@@ -40,13 +40,13 @@ trusted. Raw: `supplements/inventory/doh-live-inventory.json`.
 
 ### Both domains (identical shape)
 
-| Record | Value | TTL |
-| --- | --- | --- |
-| MX | `10 monday.mxrouting.net`, `20 monday-relay.mxrouting.net` | 600 |
-| TXT (SPF) | `v=spf1 include:mxlogin.com -all` | 600 |
-| Apex A | Porkbun forwarder pool `207.207.210.23` / `.36` / `.50`, via wildcard ALIAS → `uixie.porkbun.com` | — |
-| DMARC (`_dmarc`) | **does not exist** | — |
-| DKIM | **no records found** on either domain | — |
+| Record           | Value                                                                                             | TTL |
+| ---------------- | ------------------------------------------------------------------------------------------------- | --- |
+| MX               | `10 monday.mxrouting.net`, `20 monday-relay.mxrouting.net`                                        | 600 |
+| TXT (SPF)        | `v=spf1 include:mxlogin.com -all`                                                                 | 600 |
+| Apex A           | Porkbun forwarder pool `207.207.210.23` / `.36` / `.50`, via wildcard ALIAS → `uixie.porkbun.com` | —   |
+| DMARC (`_dmarc`) | **does not exist**                                                                                | —   |
+| DKIM             | **no records found** on either domain                                                             | —   |
 
 Mail authentication today is **SPF only**. MXroute is the mail host;
 there is no DKIM signing record and no DMARC policy to preserve —
@@ -56,14 +56,14 @@ parity requirement.
 
 ### developing-today.com — real hosts under the wildcard
 
-| Host | Record | Target |
-| --- | --- | --- |
-| `news` | CNAME | `dt.smol.pub` |
-| `static` | CNAME | `developing-today.github.io` |
-| `zettel` | CNAME | `developing-today.github.io` |
-| `archive.zulip` | CNAME | `developing-today.github.io` |
-| `pki` | CNAME | `developing-today.github.io` |
-| `zettel` TXT | GitHub Pages challenge | `cc887eecc305202ad8c44465de9d1a` |
+| Host                | Record                 | Target                           |
+| ------------------- | ---------------------- | -------------------------------- |
+| `news`              | CNAME                  | `dt.smol.pub`                    |
+| `static`            | CNAME                  | `developing-today.github.io`     |
+| `zettel`            | CNAME                  | `developing-today.github.io`     |
+| `archive.zulip`     | CNAME                  | `developing-today.github.io`     |
+| `pki`               | CNAME                  | `developing-today.github.io`     |
+| `zettel` TXT        | GitHub Pages challenge | `cc887eecc305202ad8c44465de9d1a` |
 | `archive.zulip` TXT | GitHub Pages challenge | `cc748fb6c3246405abb50cbdc1fa9b` |
 
 Every other host on both domains — `www`, `mail`, `autoconfig`,
@@ -168,7 +168,7 @@ resource exists in any Porkbun provider** — so the pair is:
   `updateNs`, then `getNs` poll-verification; strict CLI, named
   errors, credentials from the environment only). One variable is
   the whole switch: `-var target=cloudflare` flips, `-var
-  target=porkbun` rolls back. State is local; the Porkbun zone
+target=porkbun` rolls back. State is local; the Porkbun zone
   contents are never touched by this root.
 - `cloudflare-gate/` — reads both zones and **fails its apply**
   until both report `status = "active"`. Every post-flip apply
@@ -375,14 +375,14 @@ From the 2026-12-14 PKI decision record — expected, not surprises:
 
 ## 10. Risks and open items
 
-| # | Item | Handling |
-| --- | --- | --- |
-| 1 | Porkbun API key allow-listed to security.cab only (§5) | Blocks switcher automation only; Drew-side one-minute fix, UI fallback in the runbook. |
-| 2 | DNSSEC DS on developing.today (§4) | Multi-signer rollover in the runbook; the flip does not proceed without phases 0.4–0.6. |
-| 3 | No DKIM / DMARC exists to preserve | Noted in §2 so nobody "fixes" it mid-flip; optional post-flip DMARC add is Drew's call in phase 3. |
-| 4 | Cloudflare Access policies possibly bound to workers.dev hostnames | Phase 2 follow-up check (§8); additive domains are inert until used. |
-| 5 | Zone plan limits | Ruleset sizes after amendments (1 and 6 rules) are within the zones' current plan entitlements as observed live. |
-| 6 | `~/tools/bin/tofu` on this seat is a broken dispatcher stub (same defect as the git/cargo stubs) | Scratch plans ran on a downloaded OpenTofu 1.13.12 matching the workflow pin; production plans/applies run through the GitHub workflow regardless. |
+| #   | Item                                                                                             | Handling                                                                                                                                           |
+| --- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Porkbun API key allow-listed to security.cab only (§5)                                           | Blocks switcher automation only; Drew-side one-minute fix, UI fallback in the runbook.                                                             |
+| 2   | DNSSEC DS on developing.today (§4)                                                               | Multi-signer rollover in the runbook; the flip does not proceed without phases 0.4–0.6.                                                            |
+| 3   | No DKIM / DMARC exists to preserve                                                               | Noted in §2 so nobody "fixes" it mid-flip; optional post-flip DMARC add is Drew's call in phase 3.                                                 |
+| 4   | Cloudflare Access policies possibly bound to workers.dev hostnames                               | Phase 2 follow-up check (§8); additive domains are inert until used.                                                                               |
+| 5   | Zone plan limits                                                                                 | Ruleset sizes after amendments (1 and 6 rules) are within the zones' current plan entitlements as observed live.                                   |
+| 6   | `~/tools/bin/tofu` on this seat is a broken dispatcher stub (same defect as the git/cargo stubs) | Scratch plans ran on a downloaded OpenTofu 1.13.12 matching the workflow pin; production plans/applies run through the GitHub workflow regardless. |
 
 ## 11. Evidence index
 

@@ -24,8 +24,11 @@ class QuotaCapTest(unittest.TestCase):
             qc.attenuate(ROOT, "world:a", (50, 50, 10, 10, 50, 5), 2001)
 
     def test_malformed_limits_refused(self):
-        for bad in ((1, 2, 3), (100, -1, 100, 10, 50, 20),
-                    (100, True, 100, 10, 50, 20)):
+        for bad in (
+            (1, 2, 3),
+            (100, -1, 100, 10, 50, 20),
+            (100, True, 100, 10, 50, 20),
+        ):
             with self.assertRaises(qc.QuotaCapError):
                 qc.root_cap("hub", bad, 2000)
 
@@ -38,8 +41,8 @@ class QuotaCapTest(unittest.TestCase):
 
     def test_dominant_share_is_max_fraction(self):
         self.assertEqual(
-            qc.dominant_share((50, 10, 0, 5, 0, 0),
-                              (100, 100, 100, 10, 50, 20)), 0.5)
+            qc.dominant_share((50, 10, 0, 5, 0, 0), (100, 100, 100, 10, 50, 20)), 0.5
+        )
         with self.assertRaises(qc.QuotaCapError):
             qc.dominant_share((1, 0, 0, 0, 0, 0), (0, 100, 100, 10, 50, 20))
 

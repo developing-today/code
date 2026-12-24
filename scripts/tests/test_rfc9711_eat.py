@@ -21,8 +21,9 @@ EVIDENCE = {
 
 class ClaimKeyTests(unittest.TestCase):
     def test_valid_evidence_claims_pass(self):
-        self.assertEqual(mod.validate_claims(dict(EVIDENCE), mod.EVIDENCE_PROFILE),
-                         EVIDENCE)
+        self.assertEqual(
+            mod.validate_claims(dict(EVIDENCE), mod.EVIDENCE_PROFILE), EVIDENCE
+        )
 
     def test_non_integer_keys_rejected_including_bool(self):
         for bad_key in ("nonce", 10.0, True, None):
@@ -41,12 +42,12 @@ class ClaimKeyTests(unittest.TestCase):
 
     def test_claim_types_and_ranges(self):
         for mutate in (
-            {10: b"short"},            # nonce below 8 octets
+            {10: b"short"},  # nonce below 8 octets
             {10: "not-bytes"},
-            {18: 9},                   # unregistered dbgstat
-            {30: 99},                  # unregistered intuse
-            {6: True},                 # bool is not an integer claim
-            {4: 1_600_000_000},        # exp before iat
+            {18: 9},  # unregistered dbgstat
+            {30: 99},  # unregistered intuse
+            {6: True},  # bool is not an integer claim
+            {4: 1_600_000_000},  # exp before iat
         ):
             claims = dict(EVIDENCE)
             claims.update(mutate)

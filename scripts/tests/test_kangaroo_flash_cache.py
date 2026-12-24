@@ -1,4 +1,5 @@
 """Kangaroo flash-cache model tests (#27146)."""
+
 import importlib.util
 import sys
 import unittest
@@ -10,9 +11,14 @@ mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
-GOOD = mod.Layout(flash_bytes=1_000_000, klog_bytes=50_000,
-                  klog_partitioned_index=True, kset_bloom_filters=True,
-                  collision_threshold=8, write_amp_budget=2.0)
+GOOD = mod.Layout(
+    flash_bytes=1_000_000,
+    klog_bytes=50_000,
+    klog_partitioned_index=True,
+    kset_bloom_filters=True,
+    collision_threshold=8,
+    write_amp_budget=2.0,
+)
 
 
 class KangarooTest(unittest.TestCase):
@@ -31,8 +37,7 @@ class KangarooTest(unittest.TestCase):
 
     def test_threshold_below_two_flagged(self):
         bad = mod.Layout(1_000_000, 50_000, True, True, 1, 2.0)
-        self.assertTrue(any("collision_threshold" in v
-                            for v in mod.check_layout(bad)))
+        self.assertTrue(any("collision_threshold" in v for v in mod.check_layout(bad)))
 
     def test_admission_tiny_vs_large_vs_full(self):
         self.assertEqual(mod.admit(100, 1024, 0.5), "klog")
@@ -46,8 +51,7 @@ class KangarooTest(unittest.TestCase):
 
     def test_write_amp_budget(self):
         self.assertEqual(mod.write_amplification(100, 100, 50), 1.5)
-        self.assertEqual(
-            mod.check_write_amp_budget(GOOD, 100, 100, 50), [])
+        self.assertEqual(mod.check_write_amp_budget(GOOD, 100, 100, 50), [])
         self.assertTrue(mod.check_write_amp_budget(GOOD, 100, 100, 150))
 
 

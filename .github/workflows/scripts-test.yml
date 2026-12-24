@@ -38,6 +38,26 @@ jobs:
           python3 scripts/otel_k8sattributes_node_filter_lint.py
           python3 scripts/pg_visibility_map_check.py
           python3 scripts/cargo_virtual_workspace_resolver_lint.py
+      - name: Run macro-fragment/ISA-compat/OAuth-PKCE/probe-shutdown tests (#27415 #27411 #27358 #27367 lane-FD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_macro_fragment_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_isa_compat_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_oauth_pkce_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_probe_shutdown_lint.py' -v
+          python3 scripts/macro_fragment_audit.py
+          python3 scripts/rust_isa_compat_check.py
+          python3 scripts/oauth_pkce_policy.py
+          python3 scripts/k8s_probe_shutdown_lint.py
+      - name: Run cargo cross-target/build-rs/cooldown/profile tests (#26558 #26536 #26528 #26502 lane-FC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_cross_target_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_build_rs_rerun_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_cooldown_lint_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_profile_template.py' -v
+          python3 scripts/cargo_cross_target_policy.py
+          python3 scripts/cargo_build_rs_rerun_audit.py
+          python3 scripts/cargo_cooldown_lint_policy.py
+          python3 scripts/cargo_profile_template.py
       - name: Run owner-report/l10n-bundle/keri-prerotation/quota-cap tests (#22039 #22030 #22025 #22027 lane-EJ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_owner_report_v2.py' -v
@@ -849,7 +869,6 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_transport_suitability.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_specialization_manifest.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_deprecation_lifecycle.py' -v
-
 
       - name: Run linkset/qname-minimisation/EAT/error-reporting tests (#27037 #27039 #27036 #27004 lane-DE)
         run: |

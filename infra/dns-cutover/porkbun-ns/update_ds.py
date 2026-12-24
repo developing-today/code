@@ -152,14 +152,11 @@ def main(argv: list[str] | None = None) -> int:
         targets = matching(records, args.keytag)
         if not targets:
             print(
-                f"{args.domain}: no DS record with keyTag {args.keytag}; "
-                "already absent"
+                f"{args.domain}: no DS record with keyTag {args.keytag}; already absent"
             )
             return 0
         for rid, rec in targets:
-            res = api(
-                f"/dns/deleteDnssecRecord/{args.domain}/{rid}", key, secret
-            )
+            res = api(f"/dns/deleteDnssecRecord/{args.domain}/{rid}", key, secret)
             if res.get("status") != "SUCCESS":
                 print(
                     f"deleteDnssecRecord failed for {describe(rid, rec)}: "
@@ -173,8 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             records = get_records(args.domain, key, secret)
             if records is not None and not matching(records, args.keytag):
                 print(
-                    f"verified: no DS record with keyTag {args.keytag} "
-                    f"on {args.domain}"
+                    f"verified: no DS record with keyTag {args.keytag} on {args.domain}"
                 )
                 return 0
             time.sleep(20)

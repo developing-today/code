@@ -12,8 +12,14 @@ capacity.  Signing and hub scheduling stay with the umbrella.
 
 from dataclasses import dataclass
 
-VECTORS = ("cpu_fuel", "peak_memory", "storage_bytes",
-           "journal_append_rate", "blob_egress", "query_fanout")
+VECTORS = (
+    "cpu_fuel",
+    "peak_memory",
+    "storage_bytes",
+    "journal_append_rate",
+    "blob_egress",
+    "query_fanout",
+)
 
 
 class QuotaCapError(ValueError):
@@ -23,16 +29,15 @@ class QuotaCapError(ValueError):
 @dataclass(frozen=True)
 class QuotaCap:
     holder: str
-    limits: tuple        # 6 non-negative ints, VECTORS order
-    expires_at: int      # lease expiry, epoch seconds
-    parent: str = ""     # holder of the delegating cap, "" at root
+    limits: tuple  # 6 non-negative ints, VECTORS order
+    expires_at: int  # lease expiry, epoch seconds
+    parent: str = ""  # holder of the delegating cap, "" at root
 
 
 def _check_limits(limits):
     if len(limits) != len(VECTORS):
         raise QuotaCapError("limits must span exactly the 6 vectors")
-    if any(not isinstance(v, int) or isinstance(v, bool) or v < 0
-           for v in limits):
+    if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in limits):
         raise QuotaCapError("limits must be non-negative integers")
     return tuple(limits)
 
@@ -50,8 +55,7 @@ def attenuate(parent, holder, limits, expires_at):
         raise QuotaCapError("delegation needs a distinct holder")
     for name, child, cap in zip(VECTORS, limits, parent.limits):
         if child > cap:
-            raise QuotaCapError(
-                f"delegation widens {name}: {child} > parent {cap}")
+            raise QuotaCapError(f"delegation widens {name}: {child} > parent {cap}")
     if expires_at > parent.expires_at:
         raise QuotaCapError("child lease outlives parent lease")
     return QuotaCap(holder, limits, int(expires_at), parent.holder)
@@ -104,8 +108,7 @@ def _demo():
     root = root_cap("hub", (100, 100, 100, 10, 50, 20), 2000)
     child = attenuate(root, "world:a", (50, 100, 10, 10, 50, 5), 1500)
     assert verify_chain([root, child]).holder == "world:a"
-    assert dominant_share((50, 0, 0, 0, 0, 0),
-                          (100, 100, 100, 10, 50, 20)) == 0.5
+    assert dominant_share((50, 0, 0, 0, 0, 0), (100, 100, 100, 10, 50, 20)) == 0.5
     print("quota_cap ok")
 
 

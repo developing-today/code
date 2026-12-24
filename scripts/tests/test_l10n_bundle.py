@@ -14,10 +14,12 @@ class L10nBundleTest(unittest.TestCase):
         self.assertIs(lb.validate_bundle(b), b)
 
     def test_validate_bundle_refuses_bad_locale_format_empty(self):
-        for bad in (lb.Bundle("a", "FR_fr", "ftl", {"bye": "x"}),
-                    lb.Bundle("a", "fr", "po", {"bye": "x"}),
-                    lb.Bundle("a", "fr", "ftl", {}),
-                    lb.Bundle("", "fr", "ftl", {"bye": "x"})):
+        for bad in (
+            lb.Bundle("a", "FR_fr", "ftl", {"bye": "x"}),
+            lb.Bundle("a", "fr", "po", {"bye": "x"}),
+            lb.Bundle("a", "fr", "ftl", {}),
+            lb.Bundle("", "fr", "ftl", {"bye": "x"}),
+        ):
             with self.assertRaises(lb.L10nError):
                 lb.validate_bundle(bad)
 
@@ -34,8 +36,9 @@ class L10nBundleTest(unittest.TestCase):
             lb.check_placeholder_parity(SOURCE, bad)
 
     def test_fallback_chain_truncates(self):
-        self.assertEqual(lb.locale_fallback_chain("zh-Hant-TW"),
-                         ("zh-Hant-TW", "zh-Hant", "zh"))
+        self.assertEqual(
+            lb.locale_fallback_chain("zh-Hant-TW"), ("zh-Hant-TW", "zh-Hant", "zh")
+        )
         self.assertEqual(lb.locale_fallback_chain("fr"), ("fr",))
 
     def test_resolve_attributes_per_message(self):
