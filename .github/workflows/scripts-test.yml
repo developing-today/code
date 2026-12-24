@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-isready/otlphttp/dns-sd/mime tests (#27373 #27372 #27366 #27363 lane-FR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_isready_probe_contract.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_otlphttp_migration_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_sd_txt_parser.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mime_rfc2045_compliance.py' -v
+          python3 scripts/pg_isready_probe_contract.py
+          python3 scripts/otel_otlphttp_migration_audit.py
+          python3 scripts/dns_sd_txt_parser.py
+          python3 scripts/mime_rfc2045_compliance.py
       - name: Run rust-diagnostic/pg-aios/cargo-build-dir/queue-status tests (#26553 #26535 #27085 #22381 lane-FV)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_diagnostic_do_not_recommend_audit.py' -v
