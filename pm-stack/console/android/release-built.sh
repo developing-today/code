@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
-# release-built.sh — sign the newest build GitHub made of the app, on
-# this machine, and release it.
+# release-built.sh — sign the newest unsigned build GitHub made, or
+# publish a signed build GitHub could not release, then serve it here.
 #
 # GitHub builds the app on every change to it (the pm-console android
-# workflow) but does not hold the app's signing key, so what it builds
-# is unsigned and nothing is released there. The key is on this machine
-# and stays on it. pm-console-android-release.timer runs this script,
-# which takes the newest unsigned build made on main, signs it here
-# (sign.sh), releases it (release.sh) and puts it where the console
-# serves the app from. Nothing of the key goes anywhere: what leaves is
-# the signed APK, which is public.
+# workflow). It usually signs and releases the APK there. The key also
+# remains on this machine as a fallback: pm-console-android-release.timer
+# runs this script, which signs the newest unsigned build here, or verifies
+# and publishes a signed artifact when GitHub could not publish its
+# release. It puts the APK where the console serves it. The key never
+# leaves this machine; the signed APK is public.
 #
-# When the newest build is already released it asks GitHub one question
-# and does nothing. If GitHub's environment is one day given the key,
-# the workflow signs and releases by itself and this finds nothing to do.
+# When the newest build is already released, this records it and does
+# nothing. When GitHub could not release a signed artifact, the host
+# retries through release.sh using its Fleet credentials.
 #
 # Usage: bash release-built.sh
 #
@@ -98,14 +97,15 @@ fi
 
 artifacts="$(gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" | python3 -c 'import json, sys
 print(" ".join(a["name"] for a in json.load(sys.stdin).get("artifacts", []) if not a.get("expired")))')"
+signed_by_github=false
 case " $artifacts " in
 *" pm-console-apk "*)
-  # GitHub held the key for this one: it signed and released it itself.
-  printf '%s\n' "$run" >"$state/released-run"
-  echo "release-built: run $run was signed and released by GitHub; nothing to do here"
-  exit 0
+  signed_by_github=true
+  artifact_name=pm-console-apk
   ;;
-*" pm-console-apk-unsigned "*) ;;
+*" pm-console-apk-unsigned "*)
+  artifact_name=pm-console-apk-unsigned
+  ;;
 *)
   echo "release-built: run $run kept no build to sign (its artifacts: ${artifacts:-none}); waiting for the next build"
   exit 0
@@ -115,7 +115,7 @@ esac
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/in"
-gh run download "$run" --repo "$repo" --name pm-console-apk-unsigned --dir "$work/in"
+gh run download "$run" --repo "$repo" --name "$artifact_name" --dir "$work/in"
 mapfile -t apks < <(find "$work/in" -type f -name '*.apk')
 if [ "${#apks[@]}" -ne 1 ]; then
   echo "release-built: run $run holds ${#apks[@]} APKs, not one; nothing is signed" >&2
@@ -130,19 +130,42 @@ if [ -z "$version" ]; then
 fi
 name="$(sed -n 1p "$version")"
 code="$(sed -n 2p "$version")"
+if ! printf '%s' "$code" | grep -Eq '^[1-9][0-9]{0,9}$'; then
+  echo "release-built: run $run has an invalid version code; nothing is released" >&2
+  exit 1
+fi
 
-sign=(bash "$here/sign.sh" "${apks[0]}" "$work/pm-console.apk")
-if command -v apksigner >/dev/null 2>&1; then
-  "${sign[@]}"
+if [ "$signed_by_github" = true ]; then
+  # GitHub can upload the signed artifact and then fail to publish the
+  # release when its token lacks contents:write. Verify the artifact
+  # before the host retries publication with its own Fleet credentials.
+  if command -v apksigner >/dev/null 2>&1; then
+    verify_output="$(apksigner verify --print-certs "${apks[0]}")"
+  else
+    verify_output="$(nix --extra-experimental-features "nix-command flakes" shell nixpkgs#apksigner -c apksigner verify --print-certs "${apks[0]}")"
+  fi
+  got="$(printf '%s\n' "$verify_output" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
+  want="$(tr -d '[:space:]' <"$here/signing-fingerprint.txt")"
+  if [ "$got" != "$want" ]; then
+    echo "release-built: signed artifact has certificate $got, not the certificate the site lists ($want)" >&2
+    exit 1
+  fi
+  apk="${apks[0]}"
 else
-  nix --extra-experimental-features "nix-command flakes" shell nixpkgs#apksigner -c "${sign[@]}"
+  sign=(bash "$here/sign.sh" "${apks[0]}" "$work/pm-console.apk")
+  if command -v apksigner >/dev/null 2>&1; then
+    "${sign[@]}"
+  else
+    nix --extra-experimental-features "nix-command flakes" shell nixpkgs#apksigner -c "${sign[@]}"
+  fi
+  apk="$work/pm-console.apk"
 fi
 
 VERSION_NAME="$name" VERSION_CODE="$code" GITHUB_SHA="$sha" GITHUB_REPOSITORY="$repo" GITHUB_RUN_ID="$run" \
-  PM_SIGNED_HERE=1 bash "$here/release.sh" "$work/pm-console.apk"
+  PM_SIGNED_HERE=1 bash "$here/release.sh" "$apk"
 
 # Released: the console serves the same file, and this run is done with.
-install -D -m 644 "$work/pm-console.apk" "$serve.new"
+install -D -m 644 "$apk" "$serve.new"
 mv -f "$serve.new" "$serve"
 printf '%s\n' "$run" >"$state/released-run"
 echo "release-built: $name (code $code), built by run $run, is signed, released and served"

@@ -190,9 +190,11 @@ jobs:
 
       # The other half (pm-stack/console/android/release-built.sh): on
       # the machine that holds the key, which of GitHub's builds is
-      # signed (this repository's own, on main, the newest), that
-      # nothing is released or served unless it carries the certificate
-      # the site lists, and that a failure leaves everything as it was.
+      # signed (this repository's own, on main, the newest), that a
+      # signed GitHub artifact whose release failed is verified and
+      # published by the host, that no APK is served unless it carries
+      # the certificate the site lists, and that a failure leaves
+      # everything as it was.
       - name: Test the Android app's sign-and-release script
         run: bash pm-stack/console/android/release-built.test.sh
 
