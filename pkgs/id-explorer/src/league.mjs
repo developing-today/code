@@ -1274,27 +1274,41 @@ async function generalizedStandings(query, env, viewer, opts) {
       });
     }
 
-    if (tableExists(query, "wake_verified") && trustFilter !== "audited" && trustFilter !== "step_assisted" && trustFilter !== "offline") {
-      const hasProofs = tableExists(query, "wake_proofs");
-      const hasIssuer = Boolean(env?.RUN_ISSUER);
-      const joinSql = hasProofs ? " LEFT JOIN wake_proofs wp ON wp.artifact=wake_verified.artifact AND wp.id=wake_verified.id" : "";
-      const selectCols = hasProofs
-        ? "wake_verified.id, wake_verified.rules, wake_verified.build, wake_verified.difficulty, wake_verified.stage, wake_verified.lap, wake_verified.score, wake_verified.frames, wake_verified.posted, wake_verified.artifact, wp.evidence, wp.issuer, wp.receipt"
-        : "wake_verified.id, wake_verified.rules, wake_verified.build, wake_verified.difficulty, wake_verified.stage, wake_verified.lap, wake_verified.score, wake_verified.frames, wake_verified.posted, wake_verified.artifact";
+    if (
+      tableExists(query, "wake_verified") &&
+      tableExists(query, "wake_proofs") &&
+      typeof env?.RUN_ISSUER === "string" &&
+      env.RUN_ISSUER.length > 0 &&
+      trustFilter !== "self_reported" &&
+      trustFilter !== "audited" &&
+      trustFilter !== "step_assisted" &&
+      trustFilter !== "offline"
+    ) {
+      const joinSql = " INNER JOIN wake_proofs wp ON wp.artifact=wake_verified.artifact AND wp.id=wake_verified.id";
+      const selectCols = "wake_verified.id, wake_verified.rules, wake_verified.build, wake_verified.difficulty, wake_verified.stage, wake_verified.lap, wake_verified.score, wake_verified.frames, wake_verified.posted, wake_verified.artifact, wp.evidence, wp.issuer, wp.receipt";
       const wakeVerifiedRows = queryWakeCohort("wake_verified", selectCols, joinSql);
       if (wakeVerifiedRows.length) legacyUsed = true;
       for (const r of wakeVerifiedRows) {
-        if (hasIssuer && r.issuer && r.issuer !== env.RUN_ISSUER) continue;
+        if (r.issuer !== env.RUN_ISSUER) continue;
         if (!allowRow(r.id, r.artifact) || (r.evidence && !allowRow(r.id, r.evidence))) continue;
+        const posted = typeof r.posted === "number" && Number.isFinite(r.posted) && r.posted >= 0 ? r.posted : -Infinity;
+        if (optoutWatermarks.size > 0) {
+          const cutoff = optoutWatermarks.get(r.id);
+          if (cutoff !== undefined && !(posted > cutoff)) continue;
+        }
         const score = validFiniteScore(r.score);
         if (score === null) continue;
-        let receipt = null;
-        if (typeof r.receipt === "string" && r.receipt) {
-          try { receipt = JSON.parse(r.receipt); } catch { receipt = null; }
+        let receipt;
+        if (typeof r.receipt !== "string" || !r.receipt) continue;
+        try {
+          receipt = JSON.parse(r.receipt);
+          if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)) continue;
+        } catch {
+          continue;
         }
         const rowCohort = `${r.difficulty}:${r.stage}:${r.lap}`;
         if (opts.windowed) {
-          if (!receipt || (opts.build && receipt.buildSha256 !== opts.build) ||
+          if ((opts.build && receipt.buildSha256 !== opts.build) ||
               (opts.revision && receipt.revision !== opts.revision) || !Number.isSafeInteger(receipt.receivedAt) ||
               (opts.since !== null && receipt.receivedAt < opts.since) ||
               (opts.until !== null && receipt.receivedAt > opts.until)) continue;
@@ -1313,13 +1327,11 @@ async function generalizedStandings(query, env, viewer, opts) {
           cohort: rowCohort,
           badge: "replay",
           ...(Number.isSafeInteger(r.frames) && r.frames > 0 ? { frames: r.frames } : {}),
-          ...(receipt ? { receipt } : {}),
+          receipt,
           ...(safeRunId ? { runId: safeRunId } : {}),
           updatedAt: normUpdatedAt(r.posted),
         };
-        const key = receipt && typeof receipt === "object"
-          ? replayKey(row.playerId, receipt, rowCohort)
-          : JSON.stringify([row.playerId, r.rules, r.build, rowCohort]);
+        const key = replayKey(row.playerId, receipt, rowCohort);
         const prev = verifiedMap.get(key);
         if (betterReplay(row, prev)) verifiedMap.set(key, row);
       }
@@ -1374,28 +1386,25 @@ async function generalizedStandings(query, env, viewer, opts) {
       mode === "continuous" ? [] : allStepAssistedRows,
       includeOffline ? (mode === "continuous" ? allOfflinePlainRows : allOfflineRows) : [],
     ]);
-    // For wake-rush global rank (`trust=all`), deduplicate per player keeping best score (verified wins ties).
-    if (scope === "wake-rush" && fullRows.length > 1) {
-      const bestByPlayer = new Map();
-      for (const row of fullRows) {
-        const prev = bestByPlayer.get(row.playerId);
-        if (!prev) {
-          bestByPlayer.set(row.playerId, row);
-        } else if (row.score > prev.score) {
-          bestByPlayer.set(row.playerId, row);
-        } else if (row.score === prev.score) {
-          const rt = trustRankOf(row.trust), pt = trustRankOf(prev.trust);
-          if (rt < pt || (rt === pt && compareLeaderboardRows(row, prev) < 0)) {
-            bestByPlayer.set(row.playerId, row);
-          }
-        }
+  }
+
+  // For wake-rush, deduplicate per player across trust tiers and cohorts:
+  // higher trust wins first (so a self-reported run never demotes a verified player
+  // below lower-scoring verified players), breaking ties by compareLeaderboardRows.
+  if (scope === "wake-rush" && fullRows.length > 1) {
+    const bestByPlayer = new Map();
+    for (const row of fullRows) {
+      const prev = bestByPlayer.get(row.playerId);
+      if (!prev || compareLeaderboardRows(row, prev) < 0) {
+        bestByPlayer.set(row.playerId, row);
       }
-      if (bestByPlayer.size < fullRows.length) {
-        fullRows = assignCompetitionRanks(
-          [...bestByPlayer.values()].sort(compareLeaderboardRows),
-          { groupByTrust: true },
-        );
-      }
+    }
+    if (bestByPlayer.size < fullRows.length) {
+      const groupByTrust = trustFilter !== "verified_tier" && trustFilter !== "verified" && trustFilter !== "audited";
+      fullRows = assignCompetitionRanks(
+        [...bestByPlayer.values()].sort(compareLeaderboardRows),
+        { groupByTrust },
+      );
     }
   }
 

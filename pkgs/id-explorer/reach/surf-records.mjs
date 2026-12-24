@@ -255,6 +255,7 @@ export function installWakeRecords() {
         };
         let hasProfile = !!boardState.profile;
         let profileRetried = false;
+        let profileRecoveryFailed = false;
         if (!hasProfile) {
           try {
             await ensureProfile(firstBoard);
@@ -285,7 +286,8 @@ export function installWakeRecords() {
           const recoverProfile = async (board) => {
             profileRetried = true;
             try {
-              await ensureProfile(board);
+              // Omit name so recovery never overwrites a player's existing custom League name.
+              await wakeRequest(board, { action: "profile" }, undefined, false);
               hasProfile = true;
               return { ok: true };
             } catch (profErr) {
@@ -294,6 +296,7 @@ export function installWakeRecords() {
                 rejectRun("Run couldn't be ranked · cached locally");
                 return { ok: false, done: true };
               }
+              profileRecoveryFailed = true;
               remaining.push(item);
               return { ok: false, done: true };
             }
@@ -308,22 +311,25 @@ export function installWakeRecords() {
               if (error.status === 401) { signedOut = true; remaining.push(item); continue; }
               if (error.status === 403) { rejectRun("Run couldn't be ranked · cached locally"); continue; }
               if (error.status === 409) {
-                if (!profileRetried) {
-                  const rec = await recoverProfile(b);
-                  if (!rec.ok) continue;
-                  try {
-                    await postReplay();
-                    uploaded = true;
-                    syncedAny = true;
-                  } catch (retryErr) {
-                    if (retryErr.status === 401) { signedOut = true; remaining.push(item); continue; }
-                    if (retryErr.status === 403 || retryErr.status === 409) { rejectRun("Run couldn't be ranked · cached locally"); continue; }
-                    if (![400, 404, 413, 422, 503].includes(retryErr.status)) { remaining.push(item); continue; }
+                if (!/storage limit/i.test(error?.message || "")) {
+                  if (!profileRetried) {
+                    const rec = await recoverProfile(b);
+                    if (!rec.ok) continue;
+                    try {
+                      await postReplay();
+                      uploaded = true;
+                      syncedAny = true;
+                    } catch (retryErr) {
+                      if (retryErr.status === 401) { signedOut = true; remaining.push(item); continue; }
+                      if (retryErr.status === 403) { rejectRun("Run couldn't be ranked · cached locally"); continue; }
+                      if (![400, 404, 409, 413, 422, 503].includes(retryErr.status)) { remaining.push(item); continue; }
+                    }
+                  } else if (profileRecoveryFailed) {
+                    remaining.push(item);
+                    continue;
                   }
-                } else {
-                  rejectRun("Run couldn't be ranked · cached locally");
-                  continue;
                 }
+                // Replay storage-limit 409 (or post-recovery 409) falls through to postResult so the score still ranks.
               } else if (![400, 404, 413, 422, 503].includes(error.status)) {
                 remaining.push(item);
                 continue;
@@ -366,6 +372,9 @@ export function installWakeRecords() {
                     remaining.push(item);
                     continue;
                   }
+                } else if (profileRecoveryFailed) {
+                  remaining.push(item);
+                  continue;
                 } else {
                   rejectRun("Run couldn't be ranked · cached locally");
                   continue;
