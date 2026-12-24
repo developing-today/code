@@ -1,4 +1,7 @@
 //! Fixture only: placement proposals for one object; no real operation is sent.
+//!
+//! Pure native Rust placement-policy unit fixture; invokes no Wasm guest ABI
+//! exports (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 const OBJECT_BYTES: u64 = 4096;
 const REGIONS: usize = 4;
