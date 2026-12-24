@@ -12,6 +12,7 @@
 ## Scope & Hypothesis
 
 Evaluate two concrete Ink & Switch patterns for `developing-today/code`:
+
 1. **ROC Arcade / Collaborative Game Authoring**: Prototype a self-hosted Automerge sync server + browser Webviewer preview workflow inspired by Backstitch so contributors can branch scene/level assets and share instant playable branch links while still committing milestones to Git.
 2. **`id` Wire Hygiene**: Evaluate `bijou64` (`crates.io`, dual MIT/Apache-2.0) for canonical integer encoding in signed `id` sync envelopes and capability tokens so non-canonical varint malleability is impossible by construction.
 

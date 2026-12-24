@@ -34,12 +34,12 @@ By late 2026, OHTTP has moved into mainstream production across Apple, Google, M
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Oblivious HTTP (`RFC 9458`) | Onion Routing (Tor / Veilid) | Standard HTTPS |
-| --- | --- | --- | --- |
-| **Latency & Cost** | Low (1 extra HTTP hop + HPKE) | High (3+ hops, circuit setup) | Baseline |
-| **Threat Model** | Non-colluding Relay + Gateway (two independent operators) | Resists single/multi-node collusion | Origin sees client IP |
-| **Streaming Support** | Chunked OHTTP (incremental encapsulation) | Full TCP/stream tunneling | Native |
-| **Metadata Leak Risks** | Initial DNS/key-config lookup can leak client IP if not fetched via relay; app-level auth tokens re-link requests | Traffic timing correlation | Full IP + TLS fingerprint |
+| Dimension               | Oblivious HTTP (`RFC 9458`)                                                                                       | Onion Routing (Tor / Veilid)        | Standard HTTPS            |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------- |
+| **Latency & Cost**      | Low (1 extra HTTP hop + HPKE)                                                                                     | High (3+ hops, circuit setup)       | Baseline                  |
+| **Threat Model**        | Non-colluding Relay + Gateway (two independent operators)                                                         | Resists single/multi-node collusion | Origin sees client IP     |
+| **Streaming Support**   | Chunked OHTTP (incremental encapsulation)                                                                         | Full TCP/stream tunneling           | Native                    |
+| **Metadata Leak Risks** | Initial DNS/key-config lookup can leak client IP if not fetched via relay; app-level auth tokens re-link requests | Traffic timing correlation          | Full IP + TLS fingerprint |
 
 - **Key Failure Modes**:
   1. **Accidental Re-Linkability**: Including a persistent user ID, cookie, or API key inside the inner OHTTP request defeats unlinkability — pair OHTTP with **Privacy Pass (`RFC 9576`–`9578`)** when authentication or rate limiting is needed.

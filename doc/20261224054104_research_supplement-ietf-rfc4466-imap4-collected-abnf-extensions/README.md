@@ -1,6 +1,6 @@
 # IETF RFC 4466: Collected Extensions to IMAP4 ABNF
 
-- **Primary Source**: [IETF RFC 4466](https://www.rfc-editor.org/info/rfc4466/) -- *Collected Extensions to IMAP4 ABNF*, A. Melnikov, C. Daboo (April 2006, Proposed Standard; updates RFC 2088, RFC 2342, RFC 3501, RFC 3502, RFC 3516; updated by RFC 6237, RFC 7377)
+- **Primary Source**: [IETF RFC 4466](https://www.rfc-editor.org/info/rfc4466/) -- _Collected Extensions to IMAP4 ABNF_, A. Melnikov, C. Daboo (April 2006, Proposed Standard; updates RFC 2088, RFC 2342, RFC 3501, RFC 3502, RFC 3516; updated by RFC 6237, RFC 7377)
 - **Batch / Track**: `21513-b618` / Track E (`E817-E819`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

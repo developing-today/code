@@ -22,17 +22,17 @@ Each platform solved 60 Hz 2D composition with radically different hardware prim
 
 ## Hardware Architecture Comparison (Verified)
 
-| Subsystem | SNK Neo Geo MVS / AES | Capcom CPS-1 (incl. CPS Dash) | Capcom CPS-2 |
-| --- | --- | --- | --- |
-| **Main CPU** | Motorola 68000 | Motorola 68000 @ 10/12 MHz | Encrypted 68000 (DL-1525) @ 16 MHz |
-| **Sound CPU** | Zilog Z80 | Zilog Z80 @ 3.579 MHz | Zilog Z80 @ 8 MHz |
-| **Sound Chips** | Yamaha YM2610 + YM3016 DAC | YM2151 + OKI6295 (CPS Dash: QSound @ 4 MHz + Kabuki Z80) | DL-1425 Q1 QSound DSP16A @ 4 MHz |
-| **Video Controller** | Custom SNK LSPC ("Line Sprite Controller") | 2x CPS Super Chip | CPS-A / CPS-B @ 16 MHz |
-| **Resolution & Refresh** | 320x224 (NTSC) / 320x240 (PAL) | 384x224 @ **59.6294 Hz** | 384x224 active (512x262 overscan) |
-| **Sprite Budget** | **380 displayable sprites**, **96 sprites/scanline** | **256 sprites/scanline** (16x16) | **900 sprites on screen** |
-| **Background / HUD Layers** | No scrolling tilemaps (backgrounds built from sprites) + **Fix layer** | **3 hardware tilemaps** (512x512, 1024x1024, 2048x2048) | Multi-layer hardware tilemaps + row-scroll |
-| **Color / Palettes** | 256 palettes x 16 colors (Fix layer restricted to first 16 palettes) | 16-bit color (12-bit RGB + 4-bit brightness), 4,096 onscreen via 192x16 palettes | 16-bit color (12-bit RGB + 4-bit brightness) |
-| **Memory / ROM Ceilings** | Unbanked cart: 1 MB prog, 128 MB sprite ROM, 128 KB fix, 16 MB ADPCM, 64 KB Z80 | Multi-board ROM carts | 1,328 KB RAM; max 322 Mbit (40.25 MB) ROM |
+| Subsystem                   | SNK Neo Geo MVS / AES                                                           | Capcom CPS-1 (incl. CPS Dash)                                                    | Capcom CPS-2                                 |
+| --------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------- |
+| **Main CPU**                | Motorola 68000                                                                  | Motorola 68000 @ 10/12 MHz                                                       | Encrypted 68000 (DL-1525) @ 16 MHz           |
+| **Sound CPU**               | Zilog Z80                                                                       | Zilog Z80 @ 3.579 MHz                                                            | Zilog Z80 @ 8 MHz                            |
+| **Sound Chips**             | Yamaha YM2610 + YM3016 DAC                                                      | YM2151 + OKI6295 (CPS Dash: QSound @ 4 MHz + Kabuki Z80)                         | DL-1425 Q1 QSound DSP16A @ 4 MHz             |
+| **Video Controller**        | Custom SNK LSPC ("Line Sprite Controller")                                      | 2x CPS Super Chip                                                                | CPS-A / CPS-B @ 16 MHz                       |
+| **Resolution & Refresh**    | 320x224 (NTSC) / 320x240 (PAL)                                                  | 384x224 @ **59.6294 Hz**                                                         | 384x224 active (512x262 overscan)            |
+| **Sprite Budget**           | **380 displayable sprites**, **96 sprites/scanline**                            | **256 sprites/scanline** (16x16)                                                 | **900 sprites on screen**                    |
+| **Background / HUD Layers** | No scrolling tilemaps (backgrounds built from sprites) + **Fix layer**          | **3 hardware tilemaps** (512x512, 1024x1024, 2048x2048)                          | Multi-layer hardware tilemaps + row-scroll   |
+| **Color / Palettes**        | 256 palettes x 16 colors (Fix layer restricted to first 16 palettes)            | 16-bit color (12-bit RGB + 4-bit brightness), 4,096 onscreen via 192x16 palettes | 16-bit color (12-bit RGB + 4-bit brightness) |
+| **Memory / ROM Ceilings**   | Unbanked cart: 1 MB prog, 128 MB sprite ROM, 128 KB fix, 16 MB ADPCM, 64 KB Z80 | Multi-board ROM carts                                                            | 1,328 KB RAM; max 322 Mbit (40.25 MB) ROM    |
 
 ## Architectural Deep-Dive
 

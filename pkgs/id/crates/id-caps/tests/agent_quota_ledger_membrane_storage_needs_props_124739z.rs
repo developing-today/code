@@ -64,15 +64,17 @@ proptest! {
             prop_assert!(res.is_ok());
             prop_assert_eq!(ledger.spend_at(t0).tool_calls, charge1);
         } else {
-            let err = res.expect_err("over-budget charge must fail");
+            let Err(err) = res else {
+                return Err(TestCaseError::fail("over-budget charge succeeded"));
+            };
             prop_assert_eq!(err.axis.as_str(), "tool_calls");
             prop_assert_eq!(err.replenishes_at, Some(t0.saturating_add(period)));
             prop_assert_eq!(ledger.spend_at(t0).tool_calls, 0);
         }
 
         // Round-trip through serde and reopen before replenishment tick: spend is never reset.
-        let encoded = serde_json::to_string(&ledger).expect("ledger serializes");
-        let mut restored: AgentQuotaLedger = serde_json::from_str(&encoded).expect("ledger deserializes");
+        let encoded = serde_json::to_string(&ledger).map_err(|err| TestCaseError::fail(format!("expected: ledger serializes, got {err:?}")))?;
+        let mut restored: AgentQuotaLedger = serde_json::from_str(&encoded).map_err(|err| TestCaseError::fail(format!("expected: ledger deserializes, got {err:?}")))?;
         let before_tick = t0.saturating_add(dt % period);
         let expected_spend = ledger.spend_at(before_tick);
         restored.reopen("worker", class, before_tick);
@@ -91,18 +93,18 @@ proptest! {
 
         let mut stale = store
             .open(key, "world-x", "worker", class.clone(), t0)
-            .expect("first open succeeds");
+            .map_err(|err| TestCaseError::fail(format!("expected: first open succeeds, got {err:?}")))?;
         prop_assert!(store.is_checked_out(&key, "world-x"));
         prop_assert!(store.open(key, "world-x", "worker", class.clone(), t0).is_err());
 
-        stale.charge(t0, call_quota(1)).expect("charge within budget");
+        stale.charge(t0, call_quota(1)).map_err(|err| TestCaseError::fail(format!("expected: charge within budget, got {err:?}")))?;
         let _released = store.release(&key, "world-x");
         prop_assert!(!store.is_checked_out(&key, "world-x"));
 
         let mut current = store
             .open(key, "world-x", "worker", class, t0 + 1)
-            .expect("re-open after release succeeds");
-        current.charge(t0 + 1, call_quota(2)).expect("new holder charges");
+            .map_err(|err| TestCaseError::fail(format!("expected: re-open after release succeeds, got {err:?}")))?;
+        current.charge(t0 + 1, call_quota(2)).map_err(|err| TestCaseError::fail(format!("expected: new holder charges, got {err:?}")))?;
 
         // Stale handle close must be ignored and must not clear current checkout.
         prop_assert!(!store.close(stale));
@@ -131,10 +133,10 @@ proptest! {
 
         let mut chain = vec![root_a];
         for i in 0..depth {
-            let parent = *chain.last().expect("chain non-empty");
+            let parent = *chain.last().ok_or_else(|| TestCaseError::fail("empty delegation chain"))?;
             let child = m
                 .derive(parent, b, &format!("cap.alpha.{i}"))
-                .expect("derive from live parent");
+                .map_err(|err| TestCaseError::fail(format!("expected: derive from live parent, got {err:?}")))?;
             prop_assert_eq!(m.boundary(child), Some(b));
             chain.push(child);
         }
@@ -143,7 +145,7 @@ proptest! {
         prop_assert_eq!(live_before.len(), depth + 2);
 
         // Revoking root_a must revoke every handle in chain and leave root_b live.
-        let revoked = m.revoke(root_a).expect("revoke root_a");
+        let revoked = m.revoke(root_a).map_err(|err| TestCaseError::fail(format!("expected: revoke root_a, got {err:?}")))?;
         let expected_revoked: BTreeSet<HandleId> = chain.iter().copied().collect();
         prop_assert_eq!(revoked, expected_revoked);
 
@@ -181,7 +183,7 @@ proptest! {
         let good_blob = format!(
             "[storage.needs.assets]\nkind = \"blob_quota\"\nscope = \"world\"\nmax_total_bytes = {max_total}\nmax_object_bytes = {max_total}\naccess = \"private_world\"\nrange_read = true\n"
         );
-        let parsed = storage_needs_from_app_toml(&good_blob).expect("valid blob_quota parses");
+        let parsed = storage_needs_from_app_toml(&good_blob).map_err(|err| TestCaseError::fail(format!("expected: valid blob_quota parses, got {err:?}")))?;
         prop_assert!(!parsed.is_empty());
         prop_assert!(!parsed.is_ephemeral_only());
 

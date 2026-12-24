@@ -19,11 +19,13 @@ By late December 2026, Roc's Zig-based new compiler reached **424 automated nigh
 ## 2. Architecture & 2026 Evolution
 
 ### 2.1 Dual `ReleaseFast` vs. `ReleaseSafe` (`-safe`) Compiler Nightlies
+
 - **Threat Model**: Roc's core security pitch is that pure Roc applications/packages cannot perform arbitrary I/O—only the platform host exposes effects. However, a memory-safety bug (out-of-bounds read/write, integer overflow) inside a `ReleaseFast` Zig compiler binary could theoretically be triggered by adversarial pure Roc source to corrupt compiler memory and emit malicious effectful code.
 - **Mitigation**: Every nightly (e.g., `nightly-2026-12-22-a966966` and `nightly-2026-12-22-a966966-safe`) ships a `ReleaseSafe` build with Zig's bounds and integer-overflow checks enabled so a compiler bug **panics deterministically** rather than silently corrupting memory ([roc-lang/nightlies](https://github.com/roc-lang/nightlies/releases)). Crucially, `roc version` reports the exact same nightly identifier (`nightly-2026-12-22-a966966`), so apps pinned to a nightly run unchanged under `-safe`.
 - **Wasm Distribution**: Nightly assets include compressed WebAssembly artifacts (`echo.wasm.zst`) alongside macOS Apple Silicon, Linux, and Windows source/binary archives.
 
 ### 2.2 Six-Argument Erased-Callable Host ABI & Zig `0.16`/`0.17.0`
+
 - **Host ABI Shift**: Platform hosts regenerated against late-2026 nightly glue moved from the older four-argument erased-callable function pointer convention to the **six-argument erased-callable ABI**, requiring explicit non-null `out_desc` storage ([roc-lang/roc #10770](https://github.com/roc-lang/roc/issues/10770)).
 - **Zig `0.16` -> `0.17.0` Toolchain Context**: Zig `0.16` (early 2026) and `0.17.0` (October 1, 2026) deliver single-command cross-compilation across 40+ targets without Docker, explicit `std.Io` / async coroutines, and direct C ABI / `@cImport` interop—though pre-1.0 breaking changes require strict version pinning in platform repositories ([Zig 0.16 Review](https://blog.codercops.com/blog/zig-0-16-language-replacing-c-2026)).
 

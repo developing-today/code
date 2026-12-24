@@ -40,13 +40,13 @@ Varvara defines a fixed, memory-mapped **device bus** (accessed via `DEI` / `DEO
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Uxn / Varvara | WASM-4 | ROC Arcade Host (`#28437`) |
-| --- | --- | --- | --- |
-| **Instruction Set / Runtime** | Custom 32+8 opcode stack VM (Uxntal) | WebAssembly (`wasm32`) | Roc compiled to native/Wasm guest |
-| **Memory Footprint** | **64 KB RAM** + 512 B stacks + 256 B devices | **64 KB linear memory** | Fixed-budget deterministic state struct |
-| **I/O Boundary** | 16-byte memory-mapped device ports + event vectors (`DEI`/`DEO`) | Memory-mapped framebuffer + host imports | Pure-functional step + effect/command buffer |
-| **Portability & Longevity** | Extreme: trivial C/Rust/JS/FPGA re-implementation (including *Varvara FPGA*) | High: any Wasm runtime + `wasmi` handhelds | High if host ABI stays tiny and versioned |
-| **Authoring Ergonomics** | Low-level stack assembly (`Uxntal`); steep for complex game logic | Rust, Zig, C, AssemblyScript, Go, etc. | High-level pure-functional Roc with static types |
+| Dimension                     | Uxn / Varvara                                                                | WASM-4                                     | ROC Arcade Host (`#28437`)                       |
+| ----------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------ |
+| **Instruction Set / Runtime** | Custom 32+8 opcode stack VM (Uxntal)                                         | WebAssembly (`wasm32`)                     | Roc compiled to native/Wasm guest                |
+| **Memory Footprint**          | **64 KB RAM** + 512 B stacks + 256 B devices                                 | **64 KB linear memory**                    | Fixed-budget deterministic state struct          |
+| **I/O Boundary**              | 16-byte memory-mapped device ports + event vectors (`DEI`/`DEO`)             | Memory-mapped framebuffer + host imports   | Pure-functional step + effect/command buffer     |
+| **Portability & Longevity**   | Extreme: trivial C/Rust/JS/FPGA re-implementation (including _Varvara FPGA_) | High: any Wasm runtime + `wasmi` handhelds | High if host ABI stays tiny and versioned        |
+| **Authoring Ergonomics**      | Low-level stack assembly (`Uxntal`); steep for complex game logic            | Rust, Zig, C, AssemblyScript, Go, etc.     | High-level pure-functional Roc with static types |
 
 - **Strengths**: Zero external dependencies, sub-millisecond cold start, trivial deterministic state capture (~65 KB), and multi-decade archival survivability because anyone can re-implement the VM from a one-page spec.
 - **Limitations**: Uxntal's low-level stack discipline raises the barrier for multi-developer teams; complex physics or rich UI requires significant boilerplate; audio is limited to four simple sample channels without hardware DSP effects.
@@ -61,5 +61,5 @@ Varvara defines a fixed, memory-mapped **device bus** (accessed via `DEI` / `DEO
 
 1. [Uxntal Reference (XXIIVV Wiki)](https://wiki.xxiivv.com/site/uxntal.html) — 32 standard + 8 immediate opcodes, working/return stacks, 64 KB RAM, Varvara device-port architecture.
 2. [Hundred Rabbits Devlog (decadv)](https://rabbits.srht.site/decadv/) — Uxn/Varvara ecosystem design philosophy and ongoing ROM tooling.
-3. [All Analogue Pocket openFPGA Cores Guide (Time Extension)](https://www.timeextension.com/guides/all-analogue-pocket-openfpga-cores-and-where-to-download-them) — Confirmation of the *Varvara FPGA* core running Uxn/Varvara ROMs directly on Analogue Pocket hardware.
+3. [All Analogue Pocket openFPGA Cores Guide (Time Extension)](https://www.timeextension.com/guides/all-analogue-pocket-openfpga-cores-and-where-to-download-them) — Confirmation of the _Varvara FPGA_ core running Uxn/Varvara ROMs directly on Analogue Pocket hardware.
 4. [CCC Media Audio Archive](https://media.ccc.de/podcast-audio-only.xml) — Community coverage of Uxn/Varvara minimal-computing architecture and FPGA ports.

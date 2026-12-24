@@ -27,7 +27,12 @@ fn verb_strategy() -> impl Strategy<Value = Verb> {
     ]
 }
 
-fn sample_facts(agent: [u8; 32], role: Option<&str>, tag: Option<&str>, has_join: bool) -> AdmissionFacts {
+fn sample_facts(
+    agent: [u8; 32],
+    role: Option<&str>,
+    tag: Option<&str>,
+    has_join: bool,
+) -> AdmissionFacts {
     let mut roles = BTreeSet::new();
     if let Some(r) = role {
         roles.insert(r.to_owned());
@@ -42,7 +47,11 @@ fn sample_facts(agent: [u8; 32], role: Option<&str>, tag: Option<&str>, has_join
         roles,
         tags,
         members: BTreeSet::new(),
-        scopes: if has_join { Some(WorldScopes::JOIN) } else { None },
+        scopes: if has_join {
+            Some(WorldScopes::JOIN)
+        } else {
+            None
+        },
     }
 }
 

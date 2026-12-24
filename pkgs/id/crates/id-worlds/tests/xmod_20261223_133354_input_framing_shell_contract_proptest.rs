@@ -33,11 +33,14 @@ fn valid_token_strategy() -> impl Strategy<Value = Vec<u8>> {
         // Single printable ASCII
         (0x20_u8..=0x7e).prop_map(|b| vec![b]),
         // Multi-byte UTF-8 scalar
-        prop::char::ranges(std::borrow::Cow::Borrowed(&['\u{00a0}'..='\u{07ff}', '\u{2000}'..='\u{26ff}']))
-            .prop_map(|ch| {
-                let mut buf = [0_u8; 4];
-                ch.encode_utf8(&mut buf).as_bytes().to_vec()
-            }),
+        prop::char::ranges(std::borrow::Cow::Borrowed(&[
+            '\u{00a0}'..='\u{07ff}',
+            '\u{2000}'..='\u{26ff}'
+        ]))
+        .prop_map(|ch| {
+            let mut buf = [0_u8; 4];
+            ch.encode_utf8(&mut buf).as_bytes().to_vec()
+        }),
         // CSI sequence: ESC [ <0..4 param bytes in 0x30..=0x3f> <final in 0x40..=0x7e>
         (prop::collection::vec(0x30_u8..=0x3f, 0..4), 0x40_u8..=0x7e).prop_map(|(params, fin)| {
             let mut seq = Vec::with_capacity(params.len() + 3);

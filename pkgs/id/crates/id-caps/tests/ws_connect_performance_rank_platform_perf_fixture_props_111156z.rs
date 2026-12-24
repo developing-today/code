@@ -11,9 +11,7 @@ use id_caps::performance_rank::{
     PerformanceMeasurement, PerformanceRank, PetnameTrust, ShieldAction, classify, shield_action,
     shield_decision,
 };
-use id_caps::platform_performance_fixture::{
-    EcsWorkloadFixture, PerformanceFixtureError,
-};
+use id_caps::platform_performance_fixture::{EcsWorkloadFixture, PerformanceFixtureError};
 use id_caps::ws_connect::{
     DEFAULT_WS_CLIENT_MESSAGE_BYTES, DEFAULT_WS_IDLE_TIMEOUT_MS, MAX_NET_SEND_BYTES,
     MAX_WS_CLIENT_MESSAGE_BYTES, MAX_WS_IDLE_TIMEOUT_MS, MIN_WS_IDLE_TIMEOUT_MS, NetProtocol,

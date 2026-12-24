@@ -18,21 +18,23 @@ Sega's 1990s 3D arcade lineage—**Model 2** (1993), **Model 3** (1996–1999), 
 
 ## 2. Hardware Architecture & Contracts
 
-| Platform | Era | Main CPU | 3D Geometry / Rasterizer | Signature Arcade Contracts |
-| --- | --- | --- | --- | --- |
-| **Sega Model 2** (2A/2B/2C) | 1993–1998 | Intel i960-KB @ 25 MHz (+ 68000 @ 10 MHz audio) | Custom Fujitsu DSP + Lockheed Martin / GE texture-mapped rasterizer | Locked 60 Hz flat/texture-mapped 3D, Daytona USA cabinet link & lamp outputs, force-feedback wheel board |
-| **Sega Model 3** (Step 1.0–2.1) | 1996–1999 | IBM/Motorola PowerPC 603 @ 66–100 MHz (+ 2× 68000 @ 12 MHz) | Dual Lockheed Martin **Real3D PRO-1000** | Hardware trilinear filtering, specular/env-mapping, 60 Hz Virtua Fighter 3 / Daytona USA 2 / Sega Rally 2 |
-| **Sega NAOMI / NAOMI 2** | 1998–2009 | Hitachi **SH-4** (32-bit RISC) | NEC/VideoLogic **PowerVR2** (CLX2 tile-based deferred renderer) | Dreamcast-compatible architecture with doubled RAM, ROM carts / GD-ROM / NetDIMM, multiscreen & multiboard (F355, Airline Pilot), RFID/card readers |
+| Platform                        | Era       | Main CPU                                                    | 3D Geometry / Rasterizer                                            | Signature Arcade Contracts                                                                                                                          |
+| ------------------------------- | --------- | ----------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sega Model 2** (2A/2B/2C)     | 1993–1998 | Intel i960-KB @ 25 MHz (+ 68000 @ 10 MHz audio)             | Custom Fujitsu DSP + Lockheed Martin / GE texture-mapped rasterizer | Locked 60 Hz flat/texture-mapped 3D, Daytona USA cabinet link & lamp outputs, force-feedback wheel board                                            |
+| **Sega Model 3** (Step 1.0–2.1) | 1996–1999 | IBM/Motorola PowerPC 603 @ 66–100 MHz (+ 2× 68000 @ 12 MHz) | Dual Lockheed Martin **Real3D PRO-1000**                            | Hardware trilinear filtering, specular/env-mapping, 60 Hz Virtua Fighter 3 / Daytona USA 2 / Sega Rally 2                                           |
+| **Sega NAOMI / NAOMI 2**        | 1998–2009 | Hitachi **SH-4** (32-bit RISC)                              | NEC/VideoLogic **PowerVR2** (CLX2 tile-based deferred renderer)     | Dreamcast-compatible architecture with doubled RAM, ROM carts / GD-ROM / NetDIMM, multiscreen & multiboard (F355, Airline Pilot), RFID/card readers |
 
 ## 3. Modern Preservation State (Late 2026)
 
 ### 3.1 Supermodel `v0.4` (Model 1 + Model 2 + Model 3)
+
 - **Unified Model-Series Emulation**: Between October 30 and November 6, 2026 (latest `v0.4-20261218-git-1e71a77`), Supermodel bumped from `0.3a` to `v0.4` and added Sega Model 1 and Model 2 (2A/2B/2C, ~90 MAME romsets) alongside Model 3 ([trzy/Supermodel](https://github.com/trzy/supermodel), [OmniRetro](https://omniretro.com/en/emulators/supermodel-model-1-model-2-arcade-machine/)).
 - **Cabinet I/O & Netplay**: Ships built-in low-latency network play by default, widescreen hacks, Virtua Cop off-screen reload lightgun support, authentic Model 2 force-feedback steering wheel board emulation, and cabinet lamp outputs (e.g., Daytona USA). Integrated into RetroBat 8.4 (while Batocera 44 still defaults to SM2-Emu pending update).
 
 ### 3.2 Flycast `v2.5`–`v2.7` (Dreamcast, NAOMI, NAOMI 2, Atomiswave, SystemSP)
-- **`v2.7` (August 19, 2026)**: Added frame-rate detection and pacing, **NAOMI multiscreen** (*Airline Pilot*, *Sega Strike Fighter*, *Derby Owners Club*), improved modem emulation, DreamPicoPort/DreamPotato support, and Android Google Auto Backup for VMU/NVM ([Flycast Releases](https://github.com/flyinghead/flycast/releases)).
-- **`v2.6` (January 10, 2026)**: Added per-pixel rendering via OpenGL ES on mobile (fixing Mali GPU glitches), Battle Cable match-code server (*F355*, *Virtual-On Oratorio Tangram*), integer scaling + filter selection, and dropped iOS support.
+
+- **`v2.7` (August 19, 2026)**: Added frame-rate detection and pacing, **NAOMI multiscreen** (_Airline Pilot_, _Sega Strike Fighter_, _Derby Owners Club_), improved modem emulation, DreamPicoPort/DreamPotato support, and Android Google Auto Backup for VMU/NVM ([Flycast Releases](https://github.com/flyinghead/flycast/releases)).
+- **`v2.6` (January 10, 2026)**: Added per-pixel rendering via OpenGL ES on mobile (fixing Mali GPU glitches), Battle Cable match-code server (_F355_, _Virtual-On Oratorio Tangram_), integer scaling + filter selection, and dropped iOS support.
 - **`v2.5` (May 7, 2025) & Earlier**: Added **DCNet** (free VPN with 30 game servers), zero-latency GD-ROM arcade load times, GGPO rollback netplay (`v1.3`), Force Feedback (`v2.4`), RetroAchievements (`v2.4`), and RFID/hopper I/O (`v2.2`–`v2.3`).
 
 ## 4. Trade-Offs, Failure Modes & Preservation Gaps
@@ -44,7 +46,7 @@ Sega's 1990s 3D arcade lineage—**Model 2** (1993), **Model 3** (1996–1999), 
 ## 5. Cross-Platform, Wasm & Android Implications
 
 - **Android**: Flycast `v2.7` ships a 34.6 MB signed `.apk` with Vulkan/OpenGL ES per-pixel rendering, gamepad rumble, custom Adreno drivers, and Android Auto Backup for saves.
-- **Static Recompilation Trend**: Community native PC recompilation efforts (e.g., *Virtua Fighter* / *Virtua Fighter 3* recomp projects noted in late 2026) complement cycle/HLE emulation for zero-overhead 60+ Hz playback ([OmniRetro](https://omniretro.com/en/emulators/supermodel-model-1-model-2-arcade-machine/)).
+- **Static Recompilation Trend**: Community native PC recompilation efforts (e.g., _Virtua Fighter_ / _Virtua Fighter 3_ recomp projects noted in late 2026) complement cycle/HLE emulation for zero-overhead 60+ Hz playback ([OmniRetro](https://omniretro.com/en/emulators/supermodel-model-1-model-2-arcade-machine/)).
 
 ## 6. Concrete Relevance to `developing-today/code` (ROC Arcade `#28437`)
 

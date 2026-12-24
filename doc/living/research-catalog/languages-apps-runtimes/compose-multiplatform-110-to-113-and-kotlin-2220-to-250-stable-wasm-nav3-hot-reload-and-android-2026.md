@@ -14,7 +14,9 @@
   - [Slint `1.16`–`1.18`](./slint-116-to-118-2026-rust-declarative-ui-wgpu-30-vello-renderer-wasm-browser-decoders-and-android-insets-2026.md)
 
 ## 1. Executive Summary & 2025–2026 Release Arc
+
 Across 2025–2026, JetBrains pushed **Kotlin Multiplatform (KMP)** and **Compose Multiplatform (CMP)** from "Android-first with experimental ports" to full cross-platform maturity across Android, iOS, Desktop, and WebAssembly:
+
 - **Kotlin Compiler Milestones**:
   - **`Kotlin 2.2.20` (Sep 10, 2025)**: Promoted **Kotlin/Wasm to Beta** with improved JS exception handling, npm dependency management, built-in browser debugging, a shared `js`/`wasmJs` source set, Kotlin/Native stack canaries + smaller release binaries, and `Long` → JS `BigInt` ([Kotlin 2.2.20 Release](https://blog.jetbrains.com/kotlin/2025/09/kotlin-2-2-20-released/)).
   - **`Kotlin 2.3.20` (Mar 16, 2026)**: Added Gradle `9.3` compatibility, Build Tools API default for Kotlin/JVM, name-based destructuring declarations, and a new C/Objective-C interop mode for Kotlin/Native ([Kotlin 2.3.20 Release](https://blog.jetbrains.com/kotlin/2026/03/kotlin-2-3-20-released/)).
@@ -26,6 +28,7 @@ Across 2025–2026, JetBrains pushed **Kotlin Multiplatform (KMP)** and **Compos
   - **`1.13.0` (2026)**: Content-based sizing in SwiftUI/UIKit, **WebGL interoperability**, and faster desktop startup via **AppCDS or AOT**.
 
 ## 2. Architecture & Trade-Offs
+
 - **Shared UI Core over Skiko / Native Android**: On Android, CMP runs on standard Jetpack Compose; on iOS, Desktop, and Web (WasmGC), it renders through Skiko (Skia bindings) with increasing native platform bridges (iOS native text input, SwiftUI/UIKit content-based sizing, WebGL interop).
 - **Failure Modes & Constraints**:
   1. **WasmGC Browser Support & Bundle Weight**: Kotlin/Wasm targets WasmGC + Skiko Canvas/WebGL, producing heavier initial web payloads than DOM-native or Rust micro-Wasm apps and requiring WasmGC-capable browsers.
@@ -33,10 +36,12 @@ Across 2025–2026, JetBrains pushed **Kotlin Multiplatform (KMP)** and **Compos
   3. **Scroll & Input Parity**: As `CMP-9727` demonstrated, canvas-rendered web UIs must continually chase native browser scrolling, accessibility, and IME fidelity.
 
 ## 3. Concrete Relevance to Our Projects (`id-android`, `Super`, `Launchpad`)
+
 - **`id-android` Staying Native-First**: Because `id-android` already compiles a Rust JNI surface, adopting **Navigation 3**, unified `@Preview`, and **Compose Hot Reload** (bundled since CMP `1.10.0`) improves Android UI iteration speed immediately — and keeps the door open to share UI code with iOS/Desktop later without abandoning Jetpack Compose.
 - **Rust vs. Kotlin/Wasm Boundary**: Use Rust + `wasm32` (or `wgpu`) for compute/protocol/arcade cores, and treat Compose Multiplatform `1.13` + Kotlin `2.5` as the ergonomic UI shell option when targeting Android + iOS first.
 
 ## 4. Primary Citations
+
 - [Compose Multiplatform `1.10.0`: Unified `@Preview`, Navigation 3 & Stable Hot Reload (Jan 13, 2026)](https://blog.jetbrains.com/kotlin/2026/01/compose-multiplatform-1-10-0/)
 - [Compose Multiplatform `1.11.0` Is Now Available (May 15, 2026)](https://blog.jetbrains.com/kotlin/2026/05/compose-multiplatform-1-11-0/)
 - [Kotlin `2.2.20` Released (Sep 10, 2025) & `2.5.0` / CMP `1.13.0` Highlights](https://blog.jetbrains.com/kotlin/2025/09/kotlin-2-2-20-released/)

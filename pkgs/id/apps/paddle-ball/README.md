@@ -36,7 +36,7 @@ with `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, and
 
 - `roc-world` target: `program/main.roc` (`program/build.sh` -> `program/paddle-ball.wasm`)
 - `roc-web-wasm` target: `web/main.roc` (`web/build.sh` -> `web/paddle-ball-web.wasm`)
-- `roc-stdio` target: `stdio/main.roc` (note: `stdio/build.sh` is not yet present; see `EXPOSITION.md`)
+- `roc-stdio` target: `stdio/main.roc` (note: standalone `stdio/build.sh` is not checked in yet)
 
 ## Build and test
 

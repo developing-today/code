@@ -3,9 +3,7 @@
 //! Property-based tests for `role_config`, `portal`, and `cap_state`
 //! (`id-caps` audit batch `20261223-101210z`, Refs #4403, Refs #25105).
 
-use id_caps::cap_state::{
-    CAP_STATE_KIND, CAP_STATE_PARTICIPANT, CAP_STATE_VERSION, CapStateEvent,
-};
+use id_caps::cap_state::{CAP_STATE_KIND, CAP_STATE_PARTICIPANT, CAP_STATE_VERSION, CapStateEvent};
 use id_caps::portal::{
     MAX_PORTAL_MESSAGE_BYTES, PORTAL_RATE_LIMIT, PORTAL_RATE_WINDOW_MS, PortalGrants,
     PortalRateWindow, audit_for_send, check_portal_message,

@@ -9,9 +9,8 @@ use std::collections::BTreeMap;
 
 use id_caps::query_ceiling::{CeilingAttenuateError, CeilingQueryCap};
 use id_caps::specialization::{
-    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1,
-    SPECIALIZATION_SCHEMA_VERSION, SpecializationEntry, SpecializationKind,
-    SpecializationManifest,
+    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1, SPECIALIZATION_SCHEMA_VERSION,
+    SpecializationEntry, SpecializationKind, SpecializationManifest,
 };
 use id_caps::world_agents::{
     ConcurrencyCaps, EVENT_AGENT_JOIN, JoinRefusal, NotPresent, PresenceEvent, WorldAgents,

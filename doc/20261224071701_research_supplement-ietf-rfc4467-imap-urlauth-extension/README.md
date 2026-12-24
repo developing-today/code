@@ -1,6 +1,6 @@
 # IETF RFC 4467: IMAP URLAUTH Extension
 
-- **Primary Source**: [IETF RFC 4467](https://www.rfc-editor.org/info/rfc4467/) -- *Internet Message Access Protocol (IMAP) - URLAUTH Extension*, M. Crispin (May 2006, Proposed Standard; updated by RFC 5092 and RFC 5550)
+- **Primary Source**: [IETF RFC 4467](https://www.rfc-editor.org/info/rfc4467/) -- _Internet Message Access Protocol (IMAP) - URLAUTH Extension_, M. Crispin (May 2006, Proposed Standard; updated by RFC 5092 and RFC 5550)
 - **Batch / Track**: `21513-b621` / Track E (`E820-E822`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

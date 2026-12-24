@@ -4,13 +4,11 @@
 //! (`id-caps` audit batch `20261223-085339z`, Refs #4403, Refs #25105).
 
 use id_caps::query_ceiling::CeilingServeError;
-use id_caps::session_synth::manifest::{
-    StorageAccessMode, StorageScopeKind, StorageScopePolicy,
-};
+use id_caps::session_synth::manifest::{StorageAccessMode, StorageScopeKind, StorageScopePolicy};
+use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use id_caps::session_synth::wire_serde::{
     ApprovalDecisionWire, CapRequirementsToml, PlatformDeclarationWire,
 };
-use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use proptest::prelude::*;
 
 fn arb_scope_kind() -> impl Strategy<Value = StorageScopeKind> {
@@ -22,10 +20,7 @@ fn arb_scope_kind() -> impl Strategy<Value = StorageScopeKind> {
 }
 
 fn arb_access_mode() -> impl Strategy<Value = StorageAccessMode> {
-    prop_oneof![
-        Just(StorageAccessMode::Ro),
-        Just(StorageAccessMode::Rw),
-    ]
+    prop_oneof![Just(StorageAccessMode::Ro), Just(StorageAccessMode::Rw),]
 }
 
 fn arb_surface() -> impl Strategy<Value = BuiltinSurface> {

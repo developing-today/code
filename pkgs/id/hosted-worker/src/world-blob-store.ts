@@ -23,6 +23,8 @@ export interface WorldBlobCollectOptions {
   maxPages?: number;
   /** Optional abort signal checked between pages and before each R2 delete. */
   signal?: AbortSignal;
+  /** Max concurrent R2 deletes per wave (positive safe integer, default 1). */
+  deleteConcurrency?: number;
 }
 
 /** Structured telemetry returned by `collectWithReport`. */
@@ -331,6 +333,31 @@ export class WorldBlobStore {
   stats(): WorldBlobStoreStats {
     return { ...this.metrics };
   }
+  /** Count distinct live blobs referenced in this world via SQL index (no R2 list). */
+  liveBlobCount(): number {
+    const row = this.sql
+      .exec(
+        `SELECT COUNT(DISTINCT content_id) AS n FROM world_blob_reference
+         WHERE jurisdiction = ? AND world_name = ? AND tombstoned_at IS NULL`,
+        this.world.jurisdiction,
+        this.world.name,
+      )
+      .toArray()[0];
+    return Number(row?.n ?? 0);
+  }
+
+  /** Count blobs currently tracked in the GC candidate table for this world. */
+  pendingCandidateCount(): number {
+    const row = this.sql
+      .exec(
+        `SELECT COUNT(*) AS n FROM world_blob_gc_candidate
+         WHERE jurisdiction = ? AND world_name = ?`,
+        this.world.jurisdiction,
+        this.world.name,
+      )
+      .toArray()[0];
+    return Number(row?.n ?? 0);
+  }
 
   /** Two-pass, grace-fenced collection with optional delete/page bounds and abort support. */
   async collectWithReport(opts: WorldBlobCollectOptions = {}): Promise<WorldBlobCollectReport> {
@@ -347,6 +374,14 @@ export class WorldBlobStore {
       }
       if (opts.maxPages !== undefined && (!Number.isSafeInteger(opts.maxPages) || opts.maxPages < 1)) {
         throw new FailClosed(400, "invalid_gc_budget", "world blob GC maxPages must be a positive safe integer");
+      }
+      const deleteConcurrency = opts.deleteConcurrency ?? 1;
+      if (!Number.isSafeInteger(deleteConcurrency) || deleteConcurrency < 1) {
+        throw new FailClosed(
+          400,
+          "invalid_gc_budget",
+          "world blob GC deleteConcurrency must be a positive safe integer",
+        );
       }
       let marked = 0;
       let deleted = 0;
@@ -418,6 +453,7 @@ export class WorldBlobStore {
           .toArray()
           .map((row) => [String(row.content_id), String(row.candidate_at)] as const),
       );
+      const readyToDelete: string[] = [];
       for (const contentId of contentIds) {
         if (liveIds.has(contentId)) {
           live++;
@@ -453,26 +489,33 @@ export class WorldBlobStore {
           pendingGrace++;
           continue;
         }
+        if (opts.maxDeletes !== undefined && readyToDelete.length >= opts.maxDeletes) {
+          truncated = true;
+          continue;
+        }
+        readyToDelete.push(contentId);
+      }
+      // Exclusive lock + fresh live-reference snapshot above fence adds/removes
+      // within this world's DO. Execute R2 deletes in bounded concurrent waves
+      // and never delete by content id without its world prefix.
+      for (let i = 0; i < readyToDelete.length; i += deleteConcurrency) {
         if (opts.signal?.aborted) {
           aborted = true;
           truncated = true;
           break;
         }
-        if (opts.maxDeletes !== undefined && deleted >= opts.maxDeletes) {
-          truncated = true;
-          break;
+        const wave = readyToDelete.slice(i, i + deleteConcurrency);
+        await Promise.all(wave.map((cid) => this.bucket.delete(worldBlobObjectKey(this.world, cid))));
+        for (const cid of wave) {
+          this.sql.exec(
+            "DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?",
+            this.world.jurisdiction,
+            this.world.name,
+            cid,
+          );
+          candidates.delete(cid);
+          deleted++;
         }
-        // Exclusive lock + fresh live-reference snapshot above fence adds/removes
-        // within this world's DO. Never delete by content id without its world prefix.
-        await this.bucket.delete(worldBlobObjectKey(this.world, contentId));
-        this.sql.exec(
-          "DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?",
-          this.world.jurisdiction,
-          this.world.name,
-          contentId,
-        );
-        candidates.delete(contentId);
-        deleted++;
       }
       this.metrics.gcRuns++;
       this.metrics.gcMarked += marked;

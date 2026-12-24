@@ -12,6 +12,7 @@
 ## Scope & Hypothesis
 
 Combine two proven developer-experience patterns for the ROC Arcade platform (`doc/roc-arcade-program/`):
+
 1. **DragonRuby-Style Pure `tick` + Live Hot-Reload**: Preserve serialized cartridge `State` across live Roc recompiles so developers tweak physics/gameplay constants at 60 FPS without restarting a level.
 2. **HashLink-Style Dev/Release Split**: Pair fast dev reloads (interpreted/Wasm hot-swap) with AOT native/Wasm32 release bundles from a single CLI command.
 
