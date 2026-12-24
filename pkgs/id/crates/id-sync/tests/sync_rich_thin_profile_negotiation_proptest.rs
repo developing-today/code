@@ -283,6 +283,14 @@ proptest! {
         priority in any::<u8>(),
     ) {
         let (cli, srv) = negotiate_pair(WireProfile::Rich, [9u8; 16]);
+        // Production PrefetchHint::validate rejects duplicate ids
+        // (rich_profile.rs validate_unique_ids); dedupe the generated lists.
+        let mut rooms = rooms;
+        rooms.sort();
+        rooms.dedup();
+        let mut cabinets = cabinets;
+        cabinets.sort();
+        cabinets.dedup();
         let hint = PrefetchHint {
             room_ids: rooms,
             cabinet_ids: cabinets,

@@ -50,7 +50,7 @@ use b06_rejection_events::{ObservedGate, REASON_CLASSES, policy_digest, verify_c
 use b07_conflict_report::{ConflictStore, ObjectId, RetentionPolicy, VersionHeader};
 use b08_sync_scope::{Exclusion, ScopedRecord, SyncScopeConfig, plan_exchange};
 use b09_anti_entropy::{Replica, reconcile};
-use b31_peer_classes::GateEvidence;
+use b31_peer_classes::{GateEvidence, Operation, PeerClass, PeerPolicy};
 use b32_ingest_gate::{
     FreshnessWindow, IngressPath, SignerAuthorization, sign_envelope,
 };
@@ -229,7 +229,23 @@ proptest! {
             ));
         }
 
-        let plan = plan_exchange(&cfg, &local, &[], None, &GateEvidence::all_pass(), now);
+        // Production decide() denies crossing for a missing policy
+        // (UnknownPeer, b31:300); an in-force FullyTrusted policy with
+        // SendData configured is required for the shared records to cross.
+        let mut ops = BTreeSet::new();
+        ops.insert(Operation::SendData);
+        ops.insert(Operation::AcceptData);
+        let policy = PeerPolicy {
+            peer_id: "remote".to_owned(),
+            class: PeerClass::FullyTrusted,
+            operations: ops,
+            relay_granted: false,
+            scope: SHARED_SCOPE.to_owned(),
+            policy_version: 1,
+            valid_from: None,
+            expires_at: None,
+        };
+        let plan = plan_exchange(&cfg, &local, &[], Some(&policy), &GateEvidence::all_pass(), now);
         prop_assert_eq!(plan.push_content.len(), shared_count);
         for pushed in &plan.push_content {
             prop_assert!(pushed.starts_with("shared-"));
@@ -249,7 +265,7 @@ proptest! {
             .filter(|r| r.record_id.starts_with("shared-"))
             .cloned()
             .collect();
-        let after = plan_exchange(&cfg, &local, &remote_shared, None, &GateEvidence::all_pass(), now);
+        let after = plan_exchange(&cfg, &local, &remote_shared, Some(&policy), &GateEvidence::all_pass(), now);
         prop_assert!(!after.has_pending_transfer());
         prop_assert!(after.converged());
     }

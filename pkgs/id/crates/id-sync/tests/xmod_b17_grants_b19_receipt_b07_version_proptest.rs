@@ -25,7 +25,9 @@ proptest! {
         relay_seed in 61_u8..120,
         resp_seed in 121_u8..180,
         nonce in any::<[u8; 32]>(),
-        max_hops in 1_u32..=HOP_CEILING,
+        // A 1-grant chain needs initial_max_hops >= 2 (verify_chain
+        // refuses hop_index >= max_hops, b17:443).
+        max_hops in 2_u32..=HOP_CEILING,
         issued_at in 100_u64..1_000,
         ttl in 10_u64..500,
         grant_slack in 0_u64..500,
@@ -54,7 +56,8 @@ proptest! {
         let path = verify_chain(&query, std::slice::from_ref(&grant), issued_at).unwrap();
         prop_assert_eq!(path.relays.clone(), vec![relay_id]);
         prop_assert_eq!(path.holder, Some(resp_id));
-        prop_assert_eq!(path.remaining_hops, max_hops - 1);
+        // Production remaining_hops = max_hops - (depth + 1) (b17:462).
+        prop_assert_eq!(path.remaining_hops, max_hops - 2);
         prop_assert!(path.visits(&relay_id));
 
         // Widening grant expiry beyond query expiry must be rejected.

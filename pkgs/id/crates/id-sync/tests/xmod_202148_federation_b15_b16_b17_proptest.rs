@@ -207,9 +207,11 @@ proptest! {
             .allocate("child-ok", valid_child, now)
             .expect("valid child allocation succeeds");
         prop_assert_eq!(child_grant.vector.get(&Dimension::Hops).copied(), Some(parent_hops - 1));
+        // Allocation deducts the child's PeerSlots (1) plus the +1
+        // forward slot, so cap_slots - 2 remain.
         prop_assert_eq!(
             alloc.remaining().get(&Dimension::PeerSlots).copied(),
-            Some(cap_slots - 1)
+            Some(cap_slots - 2)
         );
     }
 
@@ -221,7 +223,9 @@ proptest! {
         child_seed in 151u8..=200u8,
         nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
-        max_hops in 1u32..=HOP_CEILING,
+        // A 1-grant chain needs initial_max_hops >= 2 (verify_chain
+        // refuses hop_index >= max_hops).
+        max_hops in 2u32..=HOP_CEILING,
         issued_at in 100u64..=10_000u64,
         sig_idx in 0usize..64usize,
         flip_mask in 1u8..=255u8,
@@ -273,10 +277,11 @@ proptest! {
             expires_at,
         );
         let path1 = verify_chain(&query, &[g1.clone()], issued_at).expect("1-hop chain verifies");
-        prop_assert_eq!(path1.remaining_hops, max_hops - 1);
+        // Production remaining_hops = max_hops - (depth + 1).
+        prop_assert_eq!(path1.remaining_hops, max_hops - 2);
         prop_assert_eq!(path1.holder, Some(relay_b_key.verifying_key().to_bytes()));
 
-        // Two-hop grant chain verifies iff max_hops >= 2, and fails when max_hops == 1.
+        // Two-hop grant chain verifies iff max_hops >= 3, and fails below that.
         let g2 = RelayGrant::issue(
             &relay_b_key,
             &query,
@@ -285,9 +290,9 @@ proptest! {
             expires_at,
         );
         let res2 = verify_chain(&query, &[g1, g2], issued_at);
-        if max_hops >= 2 {
-            let path2 = res2.expect("2-hop chain verifies when max_hops >= 2");
-            prop_assert_eq!(path2.remaining_hops, max_hops - 2);
+        if max_hops >= 3 {
+            let path2 = res2.expect("2-hop chain verifies when max_hops >= 3");
+            prop_assert_eq!(path2.remaining_hops, max_hops - 3);
             prop_assert_eq!(path2.holder, Some(child_key.verifying_key().to_bytes()));
         } else {
             prop_assert!(res2.is_err());
