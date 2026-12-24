@@ -203,7 +203,7 @@ mod tests {
         }
 
         let server = RegistryRef::parse("server:srv-01");
-        assert!(matches!(server, Ok(RegistryRef::Server(ref s) if s == "srv-01")));
+        assert_eq!(server.as_ref().unwrap(), &RegistryRef::Server("srv-01".to_owned()));
         if let Ok(r) = server {
             assert_eq!(r.kind(), "server");
             assert!(!r.is_builtin());
@@ -212,7 +212,7 @@ mod tests {
         }
 
         let handle = RegistryRef::parse("handle:org.example");
-        assert!(matches!(handle, Ok(RegistryRef::Handle(ref s) if s == "org.example")));
+        assert_eq!(handle.as_ref().unwrap(), &RegistryRef::Handle("org.example".to_owned()));
         if let Ok(r) = handle {
             assert_eq!(r.kind(), "handle");
             assert!(!r.is_builtin());
@@ -255,9 +255,9 @@ mod tests {
         assert!(custom.validate().is_ok());
         let resolved_custom = custom.resolved();
         assert!(!resolved_custom.is_default());
-        assert!(matches!(
-            resolved_custom.registry_ref(),
-            Ok(RegistryRef::Handle(ref s) if s == "prod-eu")
-        ));
+        assert_eq!(
+            resolved_custom.registry_ref().as_ref().unwrap(),
+            &RegistryRef::Handle("prod-eu".to_owned())
+        );
     }
 }
