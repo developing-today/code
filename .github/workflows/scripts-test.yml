@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-PH effort/s tranche 24 guards (#7297 #13262 #6285 #10974)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_unowned_pr_batch_completeness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_downtime_window_error_record_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hosted_world_multinode_session_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_gh_library_decision_guard.py' -v
+          python3 scripts/unowned_pr_batch_completeness_guard.py
+          python3 scripts/downtime_window_error_record_guard.py
+          python3 scripts/hosted_world_multinode_session_guard.py
+          python3 scripts/fleet_gh_library_decision_guard.py
+          echo LANE-PH-VERIFY-PASS
       - name: lane-PN CI tranche 17 guards (#29822 #28781 #30724 #30740)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_id_shard_cache_key_guard.py' -v
