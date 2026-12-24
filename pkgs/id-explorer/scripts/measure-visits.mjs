@@ -19,6 +19,9 @@ const c = new Catalog(db.sql, titles);
 const count = q => db.sql.exec(q).toArray()[0].n;
 db.transactionSync(() => db.sql.exec(`WITH RECURSIVE rows(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM rows WHERE n<${CAP - 1})
   INSERT INTO visits(id,actor,shard,seen) SELECT 'app-' || (n % ${titleCount}),printf('u-%064x',n + 1000000000),1,NULL FROM rows`));
+// Ten visits a second: a lease lasts 90 s, so about 900 leases are live at
+// once and older records can be recycled, as on a busy day.
+const STEP_MS = 100;
 let now = 1_000;
 const visit = i => {
   const { id } = actor(i);
@@ -40,7 +43,7 @@ visit(1); // invalidate the projection cache once before measuring it
 const projectionFirstMs = project();
 const started = performance.now();
 for (let i = 2; i < visitors + 2; i++) {
-  now += 1;
+  now += STEP_MS;
   const ms = visit(i);
   if (i - 2 < window) first.push(ms);
   else if (i >= visitors + 2 - window) last.push(ms);
@@ -53,7 +56,7 @@ const usersBefore = users();
 // The newest retired keys belong to the accounts recycled last.
 const retiredActors = db.sql.exec(`SELECT actor FROM visit_retired ORDER BY seq DESC LIMIT ${window}`).toArray().map(r => r.actor);
 const returning = retiredActors.map(id => {
-  now += 1;
+  now += STEP_MS;
   const i = parseInt(id.slice(2), 16);
   return visit(i);
 });
