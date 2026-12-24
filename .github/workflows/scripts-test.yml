@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run priority-shadow/distribution-degraded/pm-restart/atlas-zone tests (#9485 #9457 #8777 #6052 lane-KT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_priority_shadow_report_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_distribution_degraded_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_service_restart_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_ingestion_zone_guard.py' -v
+          python3 scripts/priority_shadow_report_guard.py
+          python3 scripts/distribution_degraded_guard.py
+          python3 scripts/pm_service_restart_guard.py
+          python3 scripts/atlas_ingestion_zone_guard.py
       - name: Run pm-core/serve-proxy/d1-turso/basement-cluster guard tests (#8570 #14918 #13458 #10697 lane-LE)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pm_core_consolidation_guard.py' -v
