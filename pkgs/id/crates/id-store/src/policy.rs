@@ -46,14 +46,14 @@ mod proptests {
 
     #[test]
     fn unit_variants_serialize_as_expected_json_strings() {
-        assert_eq!(serde_json::to_string(&History::Full).unwrap(), ""Full"");
+        assert_eq!(serde_json::to_string(&History::Full).unwrap(), "\"Full\"");
         assert_eq!(
             serde_json::to_string(&History::FromJoin).unwrap(),
-            ""FromJoin""
+            "\"FromJoin\""
         );
         assert_eq!(
             serde_json::to_string(&History::Causal).unwrap(),
-            ""Causal""
+            "\"Causal\""
         );
     }
 
@@ -72,7 +72,8 @@ mod proptests {
         fn prop_history_json_roundtrip_and_copy_eq(policy in arb_history()) {
             let copied = policy;
             prop_assert_eq!(copied, policy);
-            prop_assert!(!format!("{policy:?}").is_empty());
+            let rendered = format!("{policy:?}");
+            prop_assert!(!rendered.is_empty());
 
             let json = serde_json::to_string(&policy).unwrap();
             let decoded: History = serde_json::from_str(&json).unwrap();
@@ -81,7 +82,7 @@ mod proptests {
 
         #[test]
         fn prop_recent_json_object_shape_roundtrips(epochs in any::<u32>()) {
-            let expected_json = format!("{{"Recent":{epochs}}}");
+            let expected_json = format!("{{\"Recent\":{epochs}}}");
             let encoded = serde_json::to_string(&History::Recent(epochs)).unwrap();
             prop_assert_eq!(encoded.as_str(), expected_json.as_str());
 
@@ -106,10 +107,10 @@ mod proptests {
             neg in i64::MIN..0i64,
             over in (u64::from(u32::MAX) + 1)..=u64::MAX,
         ) {
-            let neg_json = format!("{{"Recent":{neg}}}");
+            let neg_json = format!("{{\"Recent\":{neg}}}");
             prop_assert!(serde_json::from_str::<History>(&neg_json).is_err());
 
-            let over_json = format!("{{"Recent":{over}}}");
+            let over_json = format!("{{\"Recent\":{over}}}");
             prop_assert!(serde_json::from_str::<History>(&over_json).is_err());
         }
 

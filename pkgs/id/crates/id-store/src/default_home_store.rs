@@ -3946,7 +3946,8 @@ mod proptests {
             tampered[idx] ^= 0x01;
             prop_assert!(matches!(
                 decode_verified_route_state_envelope(&tampered),
-                Err(DefaultHomeStoreError::CorruptBlob { .. })
+                Err(DefaultHomeStoreError::CorruptBlob { .. }),
+                "expected CorruptBlob"
             ));
         }
 

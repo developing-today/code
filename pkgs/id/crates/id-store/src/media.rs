@@ -953,7 +953,7 @@ mod proptests {
                 let next_len = u64::try_from(expected.len().saturating_add(frame.len())).unwrap();
                 let res = stream.push_frame(frame);
                 if next_len > ceiling {
-                    prop_assert!(matches!(res, Err(StreamError::Media(MediaError::Oversize { .. }))));
+                    prop_assert!(matches!(res, Err(StreamError::Media(MediaError::Oversize { .. }))), "expected Oversize");
                     prop_assert_eq!(stream.buffered_bytes(), expected.as_slice());
                     prop_assert_eq!(stream.credit(), remaining_credit);
                 } else if remaining_credit == 0 {

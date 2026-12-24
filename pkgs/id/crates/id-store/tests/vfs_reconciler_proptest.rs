@@ -71,10 +71,10 @@ proptest! {
         let effective_threshold = seal_threshold.max(1);
         if total >= effective_threshold {
             prop_assert_eq!(first.sealed, Some(records.last().unwrap().order()));
-            prop_assert_eq!(first.audit, AuditOutcome::Match);
+            prop_assert_eq!(first.audit.clone(), AuditOutcome::Match);
         } else {
             prop_assert_eq!(first.sealed, None);
-            prop_assert_eq!(first.audit, AuditOutcome::NoSealedManifest);
+            prop_assert_eq!(first.audit.clone(), AuditOutcome::NoSealedManifest);
         }
 
         // Second pass must be a strict no-op on folding and sealing.

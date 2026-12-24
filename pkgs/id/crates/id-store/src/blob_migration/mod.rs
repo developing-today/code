@@ -1050,7 +1050,7 @@ mod proptests {
             if key.as_slice() == plan_id.as_bytes().as_slice() {
                 prop_assert!(res.is_ok());
             } else {
-                prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })));
+                prop_assert!(matches!(res, Err(BlobMigrationStoreError::CorruptRecord { .. })), "expected CorruptRecord");
             }
         }
 
