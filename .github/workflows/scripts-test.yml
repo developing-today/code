@@ -35,6 +35,17 @@ jobs:
           python3 scripts/queue_claim_contention_fixture_guard.py
           python3 scripts/serve_proxy_later_slices_guard.py
           python3 scripts/interrupted_effect_authority_guard.py
+      - name: lane-PW priority/high tranche 34 guards (#18437 #3125 #6816 #6581)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_research_track_evidence_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_extract_restore_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_canonical_store_cold_restore_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_turso_migration_parity_guard.py' -v
+          python3 scripts/research_track_evidence_guard.py
+          python3 scripts/atlas_extract_restore_guard.py
+          python3 scripts/canonical_store_cold_restore_guard.py
+          python3 scripts/turso_migration_parity_guard.py
+          echo LANE-PW-VERIFY-PASS
       - name: lane-PS kind/bug tranche 44 guards (#28813 #26732 #22028 #16088)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_voice_worker_release_retry_guard.py' -v
