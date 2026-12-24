@@ -49,6 +49,7 @@ pub const MAX_WELCOME_BYTES: usize = 64 * MAX_FRAME_BYTES;
 
 /// One part of a welcome.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Chunk {
     /// This chunk's position, from 0.
     pub(super) index: u32,
@@ -257,5 +258,51 @@ impl Reassembly {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunk_cbor_round_trips_and_rejects_unknown_fields() {
+        let payload = b"welcome-chunk-bytes".to_vec();
+        let digest = Hash::digest(&payload);
+        let chunk = Chunk {
+            index: 0,
+            total: 1,
+            digest,
+            check: digest,
+            bytes: payload.clone(),
+        };
+
+        let encoded = encode_cbor(&chunk).unwrap();
+        let decoded: Chunk = decode_cbor(encoded.as_slice()).unwrap();
+        assert_eq!(decoded, chunk);
+
+        #[derive(Serialize)]
+        struct ChunkWithExtra {
+            index: u32,
+            total: u32,
+            digest: Hash,
+            check: Hash,
+            #[serde(with = "byte_string")]
+            bytes: Vec<u8>,
+            injected_flag: bool,
+        }
+
+        let forged = ChunkWithExtra {
+            index: 0,
+            total: 1,
+            digest,
+            check: digest,
+            bytes: payload,
+            injected_flag: true,
+        };
+        let forged_bytes = encode_cbor(&forged).unwrap();
+        let err = decode_cbor::<Chunk>(forged_bytes.as_slice()).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
     }
 }
