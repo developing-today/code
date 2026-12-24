@@ -13,3 +13,5 @@ wasm-tools strip file-explorer-web.wasm -o file-explorer-web.wasm.s
 mv file-explorer-web.wasm.s file-explorer-web.wasm
 wasm-tools validate file-explorer-web.wasm
 echo "Built file-explorer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget file-explorer file-explorer-web.wasm

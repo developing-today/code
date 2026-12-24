@@ -53,16 +53,30 @@ unchanged.
 
 ## State
 
-`snapshot` holds the seed and the move history, with the tiles left, the
-selection, the shuffle count and the end flags as checks; it stores no
-faces. `restore` re-deals the seed and replays the history, and restores a
-fresh seed-zero game if a move does not apply or a check disagrees.
-`records` lists every tile still on the layout with its place and whether
-it is free, and shows a face only when no tile covers it.
+`snapshot` encodes a JSON `version: 1` object with `version`, `seed`,
+`history`, `left`, `selected`, `shuffles`, `won`, and `lost`; it stores no
+faces. `restore` validates `version == 1` and numeric `seed`, re-deals and
+replays `history`, and checks `left`, `selected`, `shuffles`, `won`, and
+`lost` against the replayed state; otherwise it falls back to `init(0)`.
+
+`records` emits JSON containing `app_id` (`"mahjong-solitaire"`), `seed`,
+`tiles` (each remaining tile as `{ id, x, y, z, face, free }`, with `face`
+set to `"??"` while covered), `left`, `selected` (`0` when none), `has_pair`,
+`shuffles`, `can_undo`, `moves`, `won`, `lost`, and `app_result` (`app_id`,
+`result_kind: "completion"`, `players: ["player"]`, `outcome: "won" | "lost"
+| "in_progress"`, `summary`).
+
+## Manifest and capabilities
+
+In `app.toml`, `mahjong-solitaire` declares `route = "/mahjong-solitaire"`,
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface =
+"text"`, `line_mode = true`, `wasm_bundle = "web/mahjong-solitaire-web.wasm"`,
+`purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path):
+From the repository root (remote CI is the supported verification path;
+`game/Game.roc` contains 17 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/mahjong-solitaire/game/main.roc
@@ -72,4 +86,6 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/mahjong-solitaire/stdio/build.
 node pkgs/id/apps/mahjong-solitaire/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+The build scripts emit `program/mahjong-solitaire.wasm`,
+`web/mahjong-solitaire-web.wasm`, and `stdio/mahjong-solitaire-stdio`. All
+game rules live in `game/Game.roc`; the three entrypoints only expose it.

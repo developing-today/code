@@ -25,7 +25,7 @@ export const AUTO_CLOSE_MS = 1000
 export const AUTO_CLOSE_GATES = Object.freeze(['gate1w','gate1s','gate1e','gate2w','gate2s','gate2e'])
 const ROOM_RECTS = Object.freeze({
   arcade: Object.freeze({ name:'Arcade', x:-1460, y:220, w:1388, h:1620 }),
-  den: Object.freeze({ name:'Den', x:1900, y:220, w:1172, h:1080 }),
+  den: Object.freeze({ name:'Den', x:840, y:220, w:2232, h:1080 }),
 })
 
 export const CHAT_CHANNELS = Object.freeze({
@@ -1135,6 +1135,18 @@ export function atmosphere(api) {
       }
     }
   }
+  // A joystick push into the opening is as deliberate as the action key.
+  // Keep the regular fixture edit path (including alarm and server checks).
+  const serviceDoor=autoCloseObjects.find(o=>o.key==='breakroom')
+  let retryDoorAt=0
+  function approachDoor(input){
+    const o=serviceDoor,p=api.player
+    if(!o?.solid||!p||ms<retryDoorAt||Math.abs(p.y-o.y)>o.h/2-14)return
+    const dx=o.x-p.x
+    if(Math.abs(dx)>62||!(Math.sign(dx)*input?.x>=.2))return
+    retryDoorAt=ms+800
+    act(o)
+  }
   function stepAutoClose(){
     if(!autoCloseObjects.length)return
     const people=actorList()
@@ -1152,7 +1164,8 @@ export function atmosphere(api) {
         continue
       }
       if(isClosed)continue
-      const someoneInThreshold=people.some(p=>inside(p,o,12))
+      const someoneInThreshold=people.some(p=>inside(p,o,12)||
+        (key==='breakroom'&&Math.abs(p.y-o.y)<o.h/2&&Math.abs(p.x-o.x)<62))
       if(someoneInThreshold){
         openSince.delete(key)
         nextCloseAttemptAt.delete(key)
@@ -1200,18 +1213,38 @@ export function atmosphere(api) {
       if(!start || !Number.isFinite(start.t)) {
         // The authoritative room may have no prior kick after an offline visit.
         ball.b=ball.home
-        ball.path=ball.sig=null
+        ball.path=ball.sig=ball.prediction=null
+        ball.correction=null
         ball.goalTime=-1
         continue
       }
       const sig=[start.x,start.y,start.vx,start.vy,start.vz,start.z,start.t,start.mask].join(',')
       if(sig!==ball.sig) {
+        // The room replaces the kick timestamp with receipt time and may
+        // canonicalize the contact point (world.kick). Keep the local playhead
+        // only for the matching impulse. A tackle or rejection wins immediately.
+        const shot=ball.prediction
+        const echo=shot && start!==shot && ball.source===shot &&
+          shot.vx===start.vx && shot.vy===start.vy && shot.vz===start.vz &&
+          distance(shot,start)<=2 && Math.abs(shot.z-start.z)<=2
+        ball.correction=echo?{at:ms,delta:start.t-shot.t}:null
+        if(start!==shot) ball.prediction=null
+        ball.source=start
         ball.sig=sig
         ball.path=trajectory(start,api.objects)
-        ball.goalTime=-1
+        if(!echo) ball.goalTime=-1
       }
       const {frames,goal}=ball.path
-      const i=Math.floor((ms-start.t)/(tick*1000))
+      // Recover at 0.75–1.25x along the authoritative trajectory. Slewing
+      // time rather than coordinates preserves bounces and goal crossings.
+      let age=ms-start.t
+      if(ball.correction) {
+        const {at,delta}=ball.correction
+        const remaining=Math.max(0,Math.abs(delta)-Math.max(0,ms-at)*.25)
+        age+=Math.sign(delta)*remaining
+        if(!remaining)ball.correction=null
+      }
+      const i=Math.floor(age/(tick*1000))
       ball.b=frames[clamp(i,0,frames.length-1)]
       if(goal>=0) {
         const elapsed=(i-goal)*tick
@@ -1230,7 +1263,9 @@ export function atmosphere(api) {
     const angle=Math.atan2(y-api.player.y,x-api.player.x), speed=lob?480:620
     let mask=0
     dynamicKeys.forEach((k,i)=>{if(api.read(k,k!=='breakroom'&&i>=2)) mask|=1<<i})
-    api.write(ball.key,{x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask})
+    const shot={x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask}
+    if(api.write(ball.key,shot)===false)return true // consume the interaction, no new prediction
+    ball.prediction=shot
     a.sound('kick')
     return true
   }
@@ -1524,7 +1559,7 @@ export function atmosphere(api) {
     }
   }
   return {
-    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,kick,canKick,drunk,
+    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,approachDoor,kick,canKick,drunk,
     mute:a.mute,muted:a.muted,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
     roomLightLevel,alarmState,triggerAlarm,

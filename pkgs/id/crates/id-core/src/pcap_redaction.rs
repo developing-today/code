@@ -392,7 +392,7 @@ impl ReplayProfile {
         if !self.nan_canonicalization {
             gaps.push(ReplayGap::NanNotCanonicalized);
         }
-        if self.fuel_ceiling.is_none() {
+        if matches!(self.fuel_ceiling, None | Some(0)) {
             gaps.push(ReplayGap::NoFuelCeiling);
         }
         if self.source_date_epoch.is_none() {
@@ -599,5 +599,31 @@ mod tests {
         })
         .unwrap();
         assert_eq!(json["gap"], "fuel_ceiling_mismatch");
+    }
+
+    #[test]
+    fn zero_fuel_ceiling_is_reported_as_missing_fuel_ceiling() {
+        let zero_fuel = ReplayProfile {
+            nan_canonicalization: true,
+            fuel_ceiling: Some(0),
+            source_date_epoch: Some(1_700_000_000),
+        };
+        assert_eq!(zero_fuel.gaps(), vec![ReplayGap::NoFuelCeiling]);
+
+        let valid = ReplayProfile {
+            nan_canonicalization: true,
+            fuel_ceiling: Some(1_000_000),
+            source_date_epoch: Some(1_700_000_000),
+        };
+        assert!(
+            zero_fuel
+                .replay_gaps(&valid)
+                .contains(&ReplayGap::NoFuelCeiling)
+        );
+        assert!(
+            valid
+                .replay_gaps(&zero_fuel)
+                .contains(&ReplayGap::NoFuelCeiling)
+        );
     }
 }
