@@ -7,3 +7,15 @@ WASD moves you (`@`) one cell. The ghost starts with you in the top-left cell an
 V before play picks the level: Easy is 7 by 5 cells with one key and a ghost step every 3 beats, Normal 9 by 7 with two keys and a step every 2 beats, and Hard 11 by 9 with three keys and a step every beat. The maze is carved by a depth-first backtracker from the seed, so there is exactly one route between any two cells, and the same seed always gives the same maze, keys and ghost.
 
 A win scores 1000 plus 10 for every step the ghost still had to go; otherwise each key found is worth 100. Saves hold the seed, the level and every accepted input, beats included, at most 1200, and restore replays them.
+
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `maze-race` (web adapter route `/maze-race`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/maze-race-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 300)`, subscribing to `time.tick:300` after the first input while `m.phase == "in_progress"`.
+
+Build each target from `pkgs/id` using `bash apps/maze-race/program/build.sh`, `bash apps/maze-race/web/build.sh`, and `bash apps/maze-race/stdio/build.sh`.

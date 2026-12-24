@@ -112,7 +112,7 @@ def text_array(value):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("staging", type=Path)
     p.add_argument("output", type=Path)
     a = p.parse_args()

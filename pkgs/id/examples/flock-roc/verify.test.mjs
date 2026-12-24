@@ -1,3 +1,11 @@
+// Cross-host ABI v1 parity suite comparing the import-free `wasm32` guest
+// (`web/main.roc` compiled against `../roc-web-wasm/platform.roc` and driven
+// through `WebWasmApp` in `../roc-web-wasm/web/runtime.mjs` per
+// `../roc-web-wasm/ABI.md`: `web_abi_version() -> 1`, `web_init`, `web_update`,
+// `web_view`, `web_layout`, `web_records`, `web_snapshot`, `web_restore`,
+// `web_out_len`, participant-`0` host `resize` events, and non-trapping
+// invalid-snapshot recovery) against the native stdio host (`main.roc`
+// compiled against `../roc-stdio/platform.roc`; invoked by `verify.sh`).
 // Drive two compiled hosts with the same controls, including a mid-flight resume.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

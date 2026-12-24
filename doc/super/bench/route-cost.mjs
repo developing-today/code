@@ -1,9 +1,10 @@
 // From pkgs/id-explorer on Fleet run node ../../doc/super/bench/route-cost.mjs.
-// Mobile viewport on host CPU. Times exclude painting, input delivery and transport.
+// No arguments. Mobile viewport on host CPU. Times exclude painting, input delivery and transport.
 import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
 import {readFile} from 'node:fs/promises'
-const {chromium}=createRequire(resolve('package.json'))('playwright')
+if(process.argv.length!==2)throw Error('Unexpected argument: '+process.argv[2])
+const {chromium}=createRequire(resolve('package.json'))('playwright-core')
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN})
 try {
   const viewport={width:390,height:844}
@@ -27,19 +28,19 @@ try {
   const samples=120,warmups=10,copies=64
   const report={chromium:browser.version(),viewport,samples,warmups,copies,
     memory:'Approximate retained V8 heap per active request after GC sharing one warm world. Excludes temporary grids and native memory.'}
-  for(const name of ['receptionToShop','warehouse23040']){
+  for(const name of ['receptionToShop','warehouse23040','warehouse230400']){
     report[name]=await page.evaluate(async({name,samples,warmups})=>{
       const {floor,spawn}=await import('/floor.mjs')
       const {catalog,movement}=await import('/play.mjs')
-      const {warehouse}=await import('/tube.mjs')
+      const {warehouse,WAREHOUSE_W,WAREHOUSE_H}=await import('/tube.mjs')
       const {clickWalk}=await import('/walk.mjs')
-      const far=name==='warehouse23040'
-      const start=far?{x:1088*2e9,y:-896*2e9-112}:spawn
+      const far=name.startsWith('warehouse'),range=far?Number(name.slice(9)):0
+      const start=far?{x:WAREHOUSE_W*2e9,y:-WAREHOUSE_H*2e9-112}:spawn
       const p={...start},api={player:p,catalog:catalog([]),read:(_,v)=>v,local:(_,v)=>v,
-        validating:()=>false,sound(){},say:s=>{throw Error(s)}}
+        validating:()=>false,online:()=>true,sound(){},say:s=>{throw Error(s)}}
       Object.assign(api,floor(api))
       const tube=warehouse(api),input={x:0,y:0,fast:true}
-      const dest=far?{x:p.x+23040,y:p.y}:api.objects.find(o=>o.kind==='shop')
+      const dest=far?{x:p.x+range,y:p.y}:api.objects.find(o=>o.kind==='shop')
       const setup=[],worst=[]
       for(let i=-warmups;i<samples;i++){
         Object.assign(p,start)
@@ -49,7 +50,7 @@ try {
         if(!nav.go(dest))throw Error('Route refused')
         const init=performance.now()-t
         let max=0
-        for(let j=0;j<2100&&nav.active();j++){
+        for(let j=0;j<(range>23040?18000:2100)&&nav.active();j++){
           const before=performance.now()
           const controls=nav.steer(.05,input)
           max=Math.max(max,performance.now()-before)

@@ -10,7 +10,7 @@ const iroh = "i1.cairn."+"d".repeat(32)+"."+"f".repeat(64)+".2";
 test("oracle: an invite has a fixed protocol, game, nonce, and optional known relay index", () => {
   assert.equal(peerMode(local),"local");
   assert.equal(peerMode(iroh),"iroh");
-  for (const code of [null,{},1,[],local+".",iroh+"0",iroh+".",iroh.slice(0,-1)+"4",
+  for (const code of [null,{},1,[],local+".",iroh+"0",iroh+".",iroh.slice(0,-1)+"5",
     iroh.replace("cairn","/"),iroh.replace("ff","ZZ"),local.slice(0,-1),"x".repeat(500)]) {
     assert.equal(peerMode(code),null);
   }
@@ -29,7 +29,7 @@ test("oracle: a worker awaiting its WASM receives one start only after listener 
   const posts = [];
   globalThis.Worker = class {
     constructor(url,options) {
-      assert.equal(url.href,new URL("../player/club/iroh-worker.mjs",import.meta.url).href,
+      assert.equal(url.href,new URL("../player/club/iroh-worker.mjs?v=public1",import.meta.url).href,
         "Worker URL must be relative to the transport, even when the caller is under /try/realms/");
       assert.equal(options.type,"module");
       worker=this;

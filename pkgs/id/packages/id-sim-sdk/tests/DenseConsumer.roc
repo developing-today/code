@@ -468,3 +468,125 @@ expect List.all([-3, -1, 0, 2, 3, 4], |x|
         )
     )
 )
+
+expect {
+    sparse_source = DenseGrid.from_cells(3, 2, 6, [1.U64, 2, 3, 4, 5, 6]) ?? crash "valid grid"
+    sparse_edits = [{ x: 2, y: 0, value: 90.U64 }, { x: 1, y: 1, value: 80.U64 }]
+    match (DenseGrid.set_cells(sparse_source, sparse_edits, 2),
+        DenseGrid.set_cells(sparse_source, sparse_edits, 1),
+        DenseGrid.set_cells(sparse_source, [], 0)) {
+        (Ok(patched), Err(OverCellBudget), Ok(untouched)) =>
+            DenseGrid.values(patched) == [1, 2, 90, 4, 80, 6] and DenseGrid.values(untouched) == [1, 2, 3, 4, 5, 6]
+            and DenseGrid.values(sparse_source) == [1, 2, 3, 4, 5, 6]
+        _ => Bool.False
+    }
+}
+
+expect {
+    sparse_base = DenseGrid.filled(2, 2, 4, 0.U64) ?? crash "valid grid"
+    sparse_late = { x: 1, y: 1, value: 1.U64 }
+    sparse_early = { x: 0, y: 0, value: 2.U64 }
+    sparse_out = { x: 2, y: 1, value: 3.U64 }
+    match (DenseGrid.set_cells(sparse_base, [sparse_early, sparse_out], 2),
+        DenseGrid.set_cells(sparse_base, [sparse_late, sparse_early], 2),
+        DenseGrid.set_cells(sparse_base, [sparse_early, sparse_early], 2),
+        DenseGrid.set_cells(sparse_base, List.repeat(sparse_early, 257), 257)) {
+        (Err(Outside), Err(Unordered), Err(Unordered), Err(OverCellBudget)) =>
+            DenseGrid.values(sparse_base) == [0, 0, 0, 0]
+        _ => Bool.False
+    }
+}
+
+expect match (
+    DenseGrid.from_cells(3, 2, 6, [1.U8, 2, 3, 4, 5, 6]),
+    DenseGrid.from_cells(3, 2, 6, [0.U8, 2, 3, 4, 5, 7]),
+) {
+    (Ok(before_grid), Ok(after_grid)) => match DenseGrid.changed_cells(before_grid, after_grid, 2, |a, b| a == b) {
+        Ok(edits) => List.map(edits, |e| (e.x, e.y, e.value)) == [(0, 0, 0), (2, 1, 7)]
+            and match DenseGrid.set_cells(before_grid, edits, 2) {
+                Ok(patched) => DenseGrid.values(patched) == DenseGrid.values(after_grid)
+                Err(_) => Bool.False
+            }
+        Err(_) => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (
+    DenseGrid.filled(257, 1, 257, 0.U8),
+    DenseGrid.filled(257, 1, 257, 1.U8),
+    DenseGrid.filled(256, 1, 256, 1.U8),
+) {
+    (Ok(empty_grid), Ok(one_grid), Ok(other_shape)) => match (
+        DenseGrid.changed_cells(empty_grid, empty_grid, 0, |a, b| a == b),
+        DenseGrid.changed_cells(empty_grid, one_grid, 1000, |a, b| a == b),
+        DenseGrid.changed_cells(empty_grid, one_grid, 0, |a, b| a == b),
+        DenseGrid.changed_cells(empty_grid, other_shape, 1000, |a, b| a == b),
+    ) {
+        (Ok([]), Err(OverCellBudget), Err(OverCellBudget), Err(ShapeMismatch)) => Bool.True
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match (DenseGrid.filled(16, 16, 256, 0.U8), DenseGrid.filled(16, 16, 256, 1.U8)) {
+    (Ok(old_grid), Ok(new_grid)) => match DenseGrid.changed_cells(old_grid, new_grid, 256, |a, b| a == b) {
+        Ok(edits) => List.len(edits) == 256 and match DenseGrid.set_cells(old_grid, edits, 256) {
+            Ok(patched) => DenseGrid.values(patched) == DenseGrid.values(new_grid)
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+    _ => Bool.False
+}
+
+patch_oracle_case : U64 -> Bool
+patch_oracle_case = |mask| {
+    flags = List.map([1.U64, 2, 4, 8, 16, 32], |weight| (mask / weight) % 2 == 1)
+    old_cells = [10.U64, 20, 30, 40, 50, 60]
+    next_cells = List.map_with_index(old_cells, |cell, index|
+        if List.get(flags, index) ?? Bool.False { cell + 1 } else { cell })
+    oracle_coords = List.keep_if([
+        (0.U64, 0.U64, 0.U64), (1, 0, 1), (2, 0, 2),
+        (0, 1, 3), (1, 1, 4), (2, 1, 5),
+    ], |(_, _, index)| List.get(flags, index) ?? Bool.False)
+    expected = List.map(oracle_coords, |(x, y, index)| (x, y, List.get(next_cells, index) ?? 0))
+    cap = List.len(expected)
+    match (DenseGrid.from_cells(3, 2, 6, old_cells), DenseGrid.from_cells(3, 2, 6, next_cells)) {
+        (Ok(old_board), Ok(next_board)) => match DenseGrid.changed_cells(old_board, next_board, cap, |a, b| a == b) {
+            Err(_) => Bool.False
+            Ok(edits) => {
+                under_limit_refuses = if cap == 0 { Bool.True }
+                    else { match DenseGrid.changed_cells(old_board, next_board, cap - 1, |a, b| a == b) {
+                        Err(OverCellBudget) => Bool.True
+                        _ => Bool.False
+                    } }
+                match DenseGrid.set_cells(old_board, edits, cap) {
+                    Ok(applied) => List.map(edits, |e| (e.x, e.y, e.value)) == expected
+                        and DenseGrid.values(applied) == next_cells
+                        and DenseGrid.values(old_board) == old_cells and under_limit_refuses
+                    Err(_) => Bool.False
+                }
+            }
+        }
+        _ => Bool.False
+    }
+}
+
+expect List.all(List.map_with_index(List.repeat(Bool.True, 64), |_, i| i), patch_oracle_case)
+
+expect match (
+    DenseGrid.from_cells(3, 1, 3, [2.U64, 3, 8]),
+    DenseGrid.from_cells(3, 1, 3, [4.U64, 6, 10]),
+) {
+    (Ok(parity_before), Ok(parity_after)) =>
+        match DenseGrid.changed_cells(parity_before, parity_after, 1, |a, b| a % 2 == b % 2) {
+            Ok(edits) => match DenseGrid.set_cells(parity_before, edits, 1) {
+                Ok(applied) => List.map(edits, |e| (e.x, e.y, e.value)) == [(1, 0, 6)]
+                    and DenseGrid.values(applied) == [2, 6, 8]
+                Err(_) => Bool.False
+            }
+            Err(_) => Bool.False
+        }
+    _ => Bool.False
+}

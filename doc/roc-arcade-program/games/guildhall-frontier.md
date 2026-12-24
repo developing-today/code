@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `guildhall-frontier` |
-| **Title** | Guildhall Frontier |
-| **Status** | `branch-ci-gated` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Online multiplayer sandbox RPG; escrow-trade, auction-house, guilds, quest-DAG, chat; mmo |
-| **Catalog Issue(s)** | #28437, #28448 (Set 3 MMOs/virtual worlds), #28455 (Set 10 competitive/UGC) |
-| **Program Issue(s)** | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`) |
-| **Code Location** | `Branch `55089d57d0`: `pkgs/id/apps/guildhall-frontier/` (CI-gated awaiting Roc CI)` |
-| **Drive Provenance** | ROC Arcade Program Wave 4 (`4d1264a9`), `id-economy` + `id-social` + `id-rpg-core` shared kits. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                           |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| **Slug**               | `guildhall-frontier`                                                                            |
+| **Title**              | Guildhall Frontier                                                                              |
+| **Status**             | `branch-ci-gated`                                                                               |
+| **Type**               | `game`                                                                                          |
+| **Genre / Tags / Era** | Online multiplayer sandbox RPG; escrow-trade, auction-house, guilds, quest-DAG, chat; mmo       |
+| **Catalog Issue(s)**   | #28437, #28448 (Set 3 MMOs/virtual worlds), #28455 (Set 10 competitive/UGC)                     |
+| **Program Issue(s)**   | #28315 (Wave 4 featured title on `feat/roc-arcade-census-and-platform-upgrade`)                 |
+| **Code Location**      | `Branch `55089d57d0`: `pkgs/id/apps/guildhall-frontier/` (CI-gated awaiting Roc CI)`            |
+| **Drive Provenance**   | ROC Arcade Program Wave 4 (`4d1264a9`), `id-economy` + `id-social` + `id-rpg-core` shared kits. |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                    |
 
 ## Core Concept
 
@@ -47,11 +47,11 @@ Online multiplayer sandbox RPG showcasing safe atomic escrow trades, a multi-cur
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
+| Field          | Value / Target                                          |
+| -------------- | ------------------------------------------------------- |
 | Purity / perms | `impure` (`players`, `graph`, `graph.read`, `chat.say`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Route | `/guildhall-frontier` |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio`                |
+| Route          | `/guildhall-frontier`                                   |
 
 ## UX & Accessibility Rules
 

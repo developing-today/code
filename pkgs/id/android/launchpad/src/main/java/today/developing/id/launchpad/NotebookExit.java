@@ -19,10 +19,22 @@ final class NotebookExit {
         return ++generation;
     }
 
+    boolean isCurrentToken(long token) {
+        return checking && token > 0 && token == generation;
+    }
+
+    static boolean isCleanValue(String value) {
+        return "true".equals(value);
+    }
+
     Decision result(long token, String value) {
-        if (!checking || token <= 0 || token != generation) return Decision.IGNORE;
+        if (!isCurrentToken(token)) return Decision.IGNORE;
         checking = false;
-        return "true".equals(value) ? Decision.LEAVE : Decision.CONFIRM;
+        return isCleanValue(value) ? Decision.LEAVE : Decision.CONFIRM;
+    }
+
+    Decision timeout(long token) {
+        return result(token, null);
     }
 
     void cancel() {

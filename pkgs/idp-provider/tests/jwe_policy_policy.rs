@@ -5,7 +5,7 @@
 //! header are attacker-controlled, and `zip` decompression
 //! is disabled rather than capped.
 
-use idp_provider::jwe_policy::{evaluate, Finding, Problem};
+use idp_provider::jwe_policy::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn compliant() -> serde_json::Value {
@@ -81,9 +81,7 @@ fn unprotected_alg_is_flagged_even_when_protected_is_compliant() {
         evaluate(&jwe),
         vec![Finding {
             recipient: None,
-            problems: vec![Problem::UnprotectedSecurityParameter(
-                "alg".to_string()
-            )],
+            problems: vec![Problem::UnprotectedSecurityParameter("alg".to_string())],
         }],
     );
 }
@@ -113,9 +111,18 @@ fn recipients_are_reported_by_index() {
     assert_eq!(
         evaluate(&jwe),
         vec![
+            // Both per-recipient headers are unprotected. The second
+            // recipient must also keep its independent algorithm finding.
+            Finding {
+                recipient: Some(0),
+                problems: vec![Problem::UnprotectedSecurityParameter("alg".to_string())],
+            },
             Finding {
                 recipient: Some(1),
-                problems: vec![Problem::DeprecatedAlg("RSA1_5".to_string())],
+                problems: vec![
+                    Problem::UnprotectedSecurityParameter("alg".to_string()),
+                    Problem::DeprecatedAlg("RSA1_5".to_string()),
+                ],
             },
             Finding {
                 recipient: Some(2),

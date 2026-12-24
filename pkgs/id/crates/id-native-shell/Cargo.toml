@@ -24,7 +24,7 @@ license = "MIT OR Apache-2.0"
 # lockfile through bevy_text. It is read only on the paste chord.
 
 [dependencies]
-accesskit = "0.25"
+accesskit = "0.24"
 anyhow = "1"
 bevy = { version = "0.19", default-features = false, features = [
   "std",

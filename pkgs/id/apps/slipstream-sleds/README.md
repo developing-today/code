@@ -26,13 +26,25 @@ Draft on straights to build heat. A turn boost is available only with at
 least two heat. The board explains which section is active and shows pending
 choices; the touch controls wrap at 360 px.
 
-The versioned snapshot is an ASCII save capped at 100 bytes: a four-byte
-header plus two choices per round for at most 48 rounds (even repeated tied
-drafts advance on turns). The journal stores resolved
-action pairs; replay starts from the fixed initial state and re-applies those
-pairs. `records` publishes the current result as JSON with an `app_result`
-record. Named Roc expects cover simultaneous input order, drafting, turn
-boosting and passing, finish ties, reset/rematch, replay, and snapshot bounds.
+The versioned `S1` snapshot is an even-length ASCII save from 4 to 100 UTF-8
+bytes: a four-byte header (`S1` plus two pending-choice digits) plus two
+choices per round for at most 48 rounds (even repeated tied drafts advance on
+turns). The journal stores resolved action pairs; replay starts from the fixed
+initial state and re-applies those pairs, falling back to `init(0)` on
+malformed snapshots. `records` publishes the current result as JSON with an
+`app_result` record. Named Roc expects (`19` in `game/Game.roc`) cover
+simultaneous input order, drafting, turn boosting and passing, finish ties,
+reset/rematch, replay, and snapshot bounds.
+
+## Platforms and capabilities
+
+Declared in `app.toml`:
+
+- Route: `/slipstream-sleds` (`[interfaces.web]`, `mode = "adapter"`)
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- Surface & input: `default_surface = "text"`, `line_mode = true`
+- Web WASM bundle: `web/slipstream-sleds-web.wasm`
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
 
 ## Build and test
 

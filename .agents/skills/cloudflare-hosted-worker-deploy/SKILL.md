@@ -24,6 +24,7 @@ description: Declarative Cloudflare Workers deployment and verification workflow
 ## 4. Accurate Fail-Closed Smoke Checks
 
 When `FRONT_DOOR_CALLERS` and `MIGRATION_OPERATOR_TOKEN` are intentionally unset:
+
 - `GET https://id-hosted-worker.developing-today.workers.dev/v1/objects/smoke` → expect HTTP `503` with `front_door_auth_unconfigured` (or HTTP `401` once `FRONT_DOOR_CALLERS` is configured).
 - `GET https://id-hosted-worker.developing-today.workers.dev/v1/internal/migrations/status` → expect HTTP `503` with `migration_operator_disabled`.
 
