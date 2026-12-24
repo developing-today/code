@@ -178,7 +178,7 @@ proptest! {
             prop_assert!(limiter.check("share-a", "reader-1", &limits, start_ms).is_ok());
         }
         let refused = limiter.check("share-a", "reader-1", &limits, start_ms + 1);
-        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })));
+        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })), "expected Err");
 
         // After window elapses, request succeeds again.
         prop_assert!(

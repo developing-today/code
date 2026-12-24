@@ -76,7 +76,7 @@ proptest! {
         prop_assert!(matches!(
             denied_gate.decide(&relayed, at + 1),
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected Refuse");
         prop_assert_eq!(denied_gate.forwarded(), 0);
         prop_assert_eq!(denied_gate.dedupe_len(), 0);
 

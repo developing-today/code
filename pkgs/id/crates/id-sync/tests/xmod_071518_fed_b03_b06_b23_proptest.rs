@@ -71,7 +71,7 @@ proptest! {
             prop_assert!(matches!(
                 guard.admit(ev, early_now),
                 Err(ReplayError::NotYetValid { .. })
-            ));
+            ), "expected Err");
         }
 
         // First fresh admission succeeds.
@@ -126,7 +126,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev, late_now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]

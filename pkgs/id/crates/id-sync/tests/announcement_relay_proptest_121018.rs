@@ -98,7 +98,7 @@ proptest! {
     /// queries, fragments, and whitespace.
     #[test]
     fn relay_sinks_validation_and_normalization(
-        hosts in prop::collection::btree_set("[a-z0-9]{1,8}\.example\.com", 0..=4),
+        hosts in prop::collection::btree_set(r"[a-z0-9]{1,8}\.example\.com", 0..=4),
         trailing_slashes in 0usize..=3,
         use_https in any::<bool>(),
     ) {

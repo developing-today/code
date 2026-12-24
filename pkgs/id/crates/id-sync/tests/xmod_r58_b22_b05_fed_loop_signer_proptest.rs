@@ -77,7 +77,7 @@ proptest! {
         informer.set_inform_duplicates(false);
         prop_assert!(!informer.inform_duplicates());
         let quiet_dup = informer.arrive(&query, &[], true, issued_at + 4);
-        prop_assert!(matches!(quiet_dup, Arrival::Duplicate { completed: Some(o), notice: None } if o == outcome));
+        prop_assert!(matches!(quiet_dup, Arrival::Duplicate { completed: Some(o), notice: None } if o == outcome), "expected Duplicate");
 
         // A relay chain peer_a -> peer_b -> peer_a is detected as a Loop with verifiable evidence.
         let g1 = RelayGrant::issue(&peer_a_key, &query, None, peer_b_pub, issued_at + ttl);
@@ -118,7 +118,7 @@ proptest! {
 
         // Unbound key fails closed even with a cryptographically valid signature.
         let unbound = verify_bound_signature(&reg, &id_a, &pub_a, &preimage, &sig_a).unwrap_err();
-        prop_assert!(matches!(unbound, BindingError::UnboundKey { .. }));
+        prop_assert!(matches!(unbound, BindingError::UnboundKey { .. }), "expected UnboundKey");
         prop_assert!(unbound.is_identity_failure());
 
         // Bind pub_a -> id_a (idempotent on repeat, rejects rebinding to id_b).
@@ -127,7 +127,7 @@ proptest! {
         prop_assert!(matches!(
             reg.bind(&id_b, pub_a),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err");
         prop_assert_eq!(reg.len(), 1);
         prop_assert_eq!(reg.key_count_for(&id_a), 1);
         prop_assert_eq!(reg.distinct_identity_count(), 1);
@@ -140,7 +140,7 @@ proptest! {
         prop_assert_eq!(verified.key_fingerprint, fp_a);
 
         let mismatch = verify_bound_signature(&reg, &id_b, &pub_a, &preimage, &sig_a).unwrap_err();
-        prop_assert!(matches!(mismatch, BindingError::IdentityMismatch { .. }));
+        prop_assert!(matches!(mismatch, BindingError::IdentityMismatch { .. }), "expected IdentityMismatch");
         prop_assert!(mismatch.is_identity_failure());
 
         // Bad signature under bound key returns BadSignature (not an identity failure).

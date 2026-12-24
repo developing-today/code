@@ -91,7 +91,7 @@ proptest! {
         prop_assert!(matches!(
             issuer.retain_until(payload_digest(&content), "world.sync", now + 501, ctx_b),
             Err(ReceiptError::UnboundedRetention { cap }) if cap == now + 500
-        ));
+        ), "expected Err");
         let retained = issuer.retain_until(payload_digest(&content), "world.sync", now + 100, ctx_b).unwrap();
         let verified_ret = verify(&registry, &retained, now).unwrap();
 

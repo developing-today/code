@@ -103,7 +103,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(zero_event, now),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected Err");
         prop_assert_eq!(guard.ledger_len(), 0);
 
         let ev_a = PresentedEvent {
@@ -119,7 +119,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev_a, now),
             Err(ReplayError::Replay { first_seen_at, .. }) if first_seen_at == now
-        ));
+        ), "expected Err");
         let conflict = PresentedEvent {
             event_id: id_a,
             payload_digest: payload_b,
@@ -128,7 +128,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(conflict, now),
             Err(ReplayError::BindingConflict { first_seen_at, .. }) if first_seen_at == now
-        ));
+        ), "expected Err");
 
         // Regressed clock fails closed.
         let ev_b = PresentedEvent {
@@ -139,13 +139,13 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev_b, now - 1),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected Err");
 
         // Capacity=1 is saturated while ev_a is live.
         prop_assert!(matches!(
             guard.admit(ev_b, now),
             Err(ReplayError::LedgerSaturated { capacity: 1 })
-        ));
+        ), "expected Err");
 
         // Advancing past ev_a's freshness window prunes ev_a and admits a fresh ev_b.
         let later = now + max_age + 1;

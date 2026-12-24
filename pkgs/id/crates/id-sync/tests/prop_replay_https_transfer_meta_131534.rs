@@ -41,9 +41,9 @@ proptest! {
         prop_assert!(rendered.contains(&msg));
 
         let put_ok = expect_ok(MetaResponse::Put { success: flag });
-        prop_assert!(matches!(put_ok, Ok(MetaResponse::Put { success }) if success == flag));
+        prop_assert!(matches!(put_ok, Ok(MetaResponse::Put { success }) if success == flag), "expected Ok");
 
         let del_ok = expect_ok(MetaResponse::Delete { success: flag });
-        prop_assert!(matches!(del_ok, Ok(MetaResponse::Delete { success }) if success == flag));
+        prop_assert!(matches!(del_ok, Ok(MetaResponse::Delete { success }) if success == flag), "expected Ok");
     }
 }

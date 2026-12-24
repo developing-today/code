@@ -52,7 +52,7 @@ proptest! {
     ) {
         let lower = hex_lower(&raw);
         prop_assert!(is_friend_request_id(&lower));
-        prop_assert!(!is_friend_request_id(&format!("{lower}{extra}")));
+        prop_assert!(!is_friend_request_id(&format!("{lower}{extra}")), "expected match");
         prop_assert!(!is_friend_request_id(&lower[..31]));
 
         // If any byte has a hex letter a..f, uppercasing must fail.
@@ -178,6 +178,6 @@ proptest! {
         prop_assert_eq!(&receipt, &cloned);
         prop_assert_eq!(receipt.source_name.as_str(), source_name.as_str());
         prop_assert_eq!(receipt.dest_name.as_str(), dest_name.as_str());
-        prop_assert!(!format!("{receipt:?}").is_empty());
+        prop_assert!(!format!("{receipt:?}").is_empty(), "expected match");
     }
 }

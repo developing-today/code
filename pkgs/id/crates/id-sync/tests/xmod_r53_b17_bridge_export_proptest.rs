@@ -84,9 +84,9 @@ proptest! {
 
         let res = verify_chain(&query, &[g1, g2], 200);
         if max_hops < 2 {
-            prop_assert!(matches!(res, Err(ChainError::HopBudgetExceeded { .. })));
+            prop_assert!(matches!(res, Err(ChainError::HopBudgetExceeded { .. })), "expected Err");
         } else if g2_extends_expiry {
-            prop_assert!(matches!(res, Err(ChainError::ExpiryExtended { .. })));
+            prop_assert!(matches!(res, Err(ChainError::ExpiryExtended { .. })), "expected Err");
         } else {
             let path = res.expect("valid 2-hop chain verifies");
             prop_assert_eq!(path.depth(), 2);

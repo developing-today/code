@@ -239,7 +239,7 @@ proptest! {
 
     #[test]
     fn relay_sinks_validates_urls_and_normalizes_trailing_slashes(
-        hosts in prop::collection::hash_set("[a-z]{3,8}\.example", 0..5),
+        hosts in prop::collection::hash_set(r"[a-z]{3,8}\.example", 0..5),
         slashes in prop::collection::vec(0_usize..4, 5),
         https_flags in prop::collection::vec(any::<bool>(), 5),
     ) {

@@ -92,7 +92,7 @@ proptest! {
     #[test]
     fn route_for_enforces_relay_policy_and_disclosures(
         relay_required in any::<bool>(),
-        relay in prop::option::of("https://relay-[a-z0-9]{1,12}\.example"),
+        relay in prop::option::of(r"https://relay-[a-z0-9]{1,12}\.example"),
     ) {
         let mut config = ClientDiscoveryConfig::fresh_self_host();
         config.relay_required = relay_required;

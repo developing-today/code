@@ -177,7 +177,7 @@ proptest! {
         prop_assert!(matches!(
             empty_gate.decide(&relayed, at + 1),
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected Refuse");
 
         // Authorized frontier forwards once, preserving message_id and appending 1 hop.
         let mut frontier = AllowlistFrontier::new();

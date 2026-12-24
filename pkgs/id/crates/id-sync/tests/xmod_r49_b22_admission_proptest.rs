@@ -193,14 +193,14 @@ proptest! {
         let first = admission
             .admit(&mut store, &receipt, "tenant-r49", "http/pull", &wire, now_ms)
             .unwrap();
-        prop_assert!(matches!(first.pipeline, PipelineOutcome::Committed { .. }));
+        prop_assert!(matches!(first.pipeline, PipelineOutcome::Committed { .. }), "expected Committed");
         prop_assert_eq!(first.ingest.len(), 2);
-        prop_assert!(first.ingest.iter().all(|o| matches!(o, Ingest::Accepted { .. })));
+        prop_assert!(first.ingest.iter().all(|o| matches!(o, Ingest::Accepted { .. })), "expected Accepted");
 
         let replay = admission
             .admit(&mut store, &receipt, "tenant-r49", "http/pull", &wire, now_ms + 1)
             .unwrap();
-        prop_assert!(matches!(replay.pipeline, PipelineOutcome::AlreadyCommitted { .. }));
+        prop_assert!(matches!(replay.pipeline, PipelineOutcome::AlreadyCommitted { .. }), "expected AlreadyCommitted");
     }
 
     #[test]

@@ -46,7 +46,7 @@ proptest! {
         prop_assert!(matches!(
             reg.apply_revocation(inverted),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected Err");
 
         // Valid bounded revocation covers [t_effective, t_until).
         let rev = RevocationRecord {
@@ -68,7 +68,7 @@ proptest! {
 
         let prior_rec = reg.find_record("r-prior").unwrap();
         let suspect_rec = reg.find_record("r-suspect").unwrap();
-        prop_assert!(matches!(prior_rec.status, RecordStatus::Flagged { .. }));
+        prop_assert!(matches!(prior_rec.status, RecordStatus::Flagged { .. }), "expected Flagged");
         prop_assert_eq!(prior_rec.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert!(!suspect_rec.status.is_releasable());
 

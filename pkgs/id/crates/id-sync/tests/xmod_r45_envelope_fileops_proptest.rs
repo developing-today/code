@@ -85,11 +85,11 @@ proptest! {
         prop_assert!(matches!(FileOps::validate_name("   \t\n"), Err(FileOpError::EmptyName)));
 
         // Padded, rooted, traversal, and Windows drive prefix -> InvalidName
-        prop_assert!(matches!(FileOps::validate_name(&format!(" {clean}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("/{clean}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("{seg1}/../{seg2}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("{seg1}//{seg2}")), Err(FileOpError::InvalidName(_))));
-        prop_assert!(matches!(FileOps::validate_name(&format!("C:{seg1}")), Err(FileOpError::InvalidName(_))));
+        prop_assert!(matches!(FileOps::validate_name(&format!(" {clean}")), Err(FileOpError::InvalidName(_))), "expected Err");
+        prop_assert!(matches!(FileOps::validate_name(&format!("/{clean}")), Err(FileOpError::InvalidName(_))), "expected Err");
+        prop_assert!(matches!(FileOps::validate_name(&format!("{seg1}/../{seg2}")), Err(FileOpError::InvalidName(_))), "expected Err");
+        prop_assert!(matches!(FileOps::validate_name(&format!("{seg1}//{seg2}")), Err(FileOpError::InvalidName(_))), "expected Err");
+        prop_assert!(matches!(FileOps::validate_name(&format!("C:{seg1}")), Err(FileOpError::InvalidName(_))), "expected Err");
 
         // Archive namespace -> ReservedArchiveName
         let archive = format!("{clean}.archive.{ts}");

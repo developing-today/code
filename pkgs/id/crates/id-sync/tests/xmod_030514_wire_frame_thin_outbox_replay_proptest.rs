@@ -196,8 +196,8 @@ proptest! {
     ) {
         prop_assert!(replay::check_id(&valid_id).is_ok());
         prop_assert!(replay::check_id("").is_err());
-        prop_assert!(replay::check_id(&format!("../{bad_suffix}")).is_err());
-        prop_assert!(replay::check_id(&format!("{valid_id}/{bad_suffix}")).is_err());
+        prop_assert!(replay::check_id(&format!("../{bad_suffix}")).is_err(), "expected match");
+        prop_assert!(replay::check_id(&format!("{valid_id}/{bad_suffix}")).is_err(), "expected match");
         let _ = replay::check_id(&arbitrary);
         let _ = Outbox::check_target(&arbitrary);
     }

@@ -116,7 +116,7 @@ proptest! {
         let err = dir
             .upsert_ticket(other_ticket, "Hijack", occupancy, max_players, issued_at_ms)
             .unwrap_err();
-        prop_assert!(matches!(err, LanTicketError::SignerMismatch { .. }));
+        prop_assert!(matches!(err, LanTicketError::SignerMismatch { .. }), "expected SignerMismatch");
 
         // Eviction at expires_at removes the expired entry.
         prop_assert_eq!(dir.evict_expired(expires_at), 1);

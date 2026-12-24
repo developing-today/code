@@ -69,7 +69,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&vk1, &msg, &sig1, after),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected Err");
         prop_assert!(lineage.verify_at(&vk2, &msg, &sig2, after).is_ok());
     }
 

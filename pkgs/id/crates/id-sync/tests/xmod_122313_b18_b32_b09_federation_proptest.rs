@@ -128,7 +128,7 @@ proptest! {
         prop_assert!(matches!(
             PrivacyPolicy::new(m1),
             Err(PolicyError::ZeroRetention { .. })
-        ));
+        ), "expected Err");
 
         let high_ret = Disclose {
             recipients,
@@ -142,7 +142,7 @@ proptest! {
         prop_assert!(matches!(
             PrivacyPolicy::new(m2),
             Err(PolicyError::RetentionAboveCeiling { .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]

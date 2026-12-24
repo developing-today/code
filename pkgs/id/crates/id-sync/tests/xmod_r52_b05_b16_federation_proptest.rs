@@ -61,7 +61,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, "bob", &pk_a, &preimage, &sig_a),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err");
 
         // Tampered signature under bound key returns BadSignature.
         let mut bad_sig = sig_a;

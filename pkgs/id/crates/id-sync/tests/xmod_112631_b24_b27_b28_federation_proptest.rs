@@ -193,7 +193,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &wrong_wire),
             Err(ClaimError::SubjectMismatch { .. }),
-        ));
+        ), "expected Err");
 
         // Valid reply appends cleanly; all evidence has zero reputation delta.
         let valid_reply = EventBody {

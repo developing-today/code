@@ -88,7 +88,7 @@ proptest! {
         prop_assert!(matches!(
             reg.apply_revocation(inverted),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected Err");
 
         // Valid revocation covering admitted_at affects rec-1.
         let rev = RevocationRecord {
@@ -131,7 +131,7 @@ proptest! {
 
         let rec = reg.find_record("rec-1").unwrap();
         prop_assert!(rec.status.is_releasable());
-        prop_assert!(matches!(rec.status, RecordStatus::Revalidated { .. }));
+        prop_assert!(matches!(rec.status, RecordStatus::Revalidated { .. }), "expected Revalidated");
 
         let summary = reg.summary_at(admitted_at);
         prop_assert_eq!(summary.total_revocations, 1);
@@ -169,7 +169,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(zero_ev, now),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected Err");
 
         // Event further ahead than max_future_skew is NotYetValid.
         let future_ev = PresentedEvent {
@@ -180,7 +180,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(future_ev, now),
             Err(ReplayError::NotYetValid { .. })
-        ));
+        ), "expected Err");
 
         // Event older than max_age is Expired.
         let old_ev = PresentedEvent {
@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(old_ev, now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Err");
 
         // Fresh event admits cleanly and records fresh_until.
         let ev1 = PresentedEvent {
@@ -209,7 +209,7 @@ proptest! {
 
         // Exact replay is rejected with ReplayError::Replay.
         let replay_err = guard.admit(ev1, now).unwrap_err();
-        prop_assert!(matches!(replay_err, ReplayError::Replay { .. }));
+        prop_assert!(matches!(replay_err, ReplayError::Replay { .. }), "expected Replay");
         prop_assert!(!replay_err.is_capacity_or_clock_fault());
         prop_assert!(!replay_err.as_str().is_empty());
     }

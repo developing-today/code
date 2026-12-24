@@ -119,7 +119,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(malformed, now),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected Err");
 
         // First fresh admission succeeds.
         let ev_a = PresentedEvent {
@@ -179,7 +179,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev_a, later),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Err");
         let ev_b_later = PresentedEvent {
             event_id: id_b,
             payload_digest: digest_b,

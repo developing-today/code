@@ -76,7 +76,7 @@ proptest! {
             ],
         };
         prop_assert!(history.relisted());
-        prop_assert!(matches!(history.current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(history.current(), Some(HistoryState::Listed { .. })), "expected Some");
 
         let continuity = Continuity {
             links: vec![

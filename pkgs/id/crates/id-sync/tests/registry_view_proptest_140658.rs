@@ -80,7 +80,7 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
     #[test]
-    fn normalized_name_is_idempotent_and_collapses_whitespace(raw in "[\s\x20-\x7E\u{FF21}-\u{FF3A}]{0,48}") {
+    fn normalized_name_is_idempotent_and_collapses_whitespace(raw in r"[\s\x20-\x7E\u{FF21}-\u{FF3A}]{0,48}") {
         let once = normalized_name(&raw);
         let twice = normalized_name(&once);
         prop_assert_eq!(&once, &twice);

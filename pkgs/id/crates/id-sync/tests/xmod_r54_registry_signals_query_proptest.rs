@@ -135,9 +135,9 @@ proptest! {
             .expect("reg2 history present");
         prop_assert_eq!(r2_hist.relisted(), relist_reg2);
         if relist_reg2 {
-            prop_assert!(matches!(r2_hist.current(), Some(HistoryState::Listed { .. })));
+            prop_assert!(matches!(r2_hist.current(), Some(HistoryState::Listed { .. })), "expected Some");
         } else {
-            prop_assert!(matches!(r2_hist.current(), Some(HistoryState::Delisted { .. })));
+            prop_assert!(matches!(r2_hist.current(), Some(HistoryState::Delisted { .. })), "expected Some");
         }
     }
 
@@ -251,8 +251,8 @@ proptest! {
         prop_assert_eq!(rows[0].freshness(now).age, now.saturating_sub(issued_at + 5));
 
         prop_assert_eq!(rows[1].shown.announcement.announcement.world_id, w2_id);
-        prop_assert!(matches!(rows[1].attribution[0].1, Standing::Delisted { .. }));
-        prop_assert!(matches!(rows[1].attribution[1].1, Standing::Listed { .. }));
+        prop_assert!(matches!(rows[1].attribution[0].1, Standing::Delisted { .. }), "expected Delisted");
+        prop_assert!(matches!(rows[1].attribution[1].1, Standing::Listed { .. }), "expected Listed");
         prop_assert_eq!(rows[1].listed_by(), vec![r2.registry_key()]);
 
         // Occupancy filter selects only matching rows.

@@ -90,7 +90,7 @@ proptest! {
         // Retention exceeding cap must fail closed with UnboundedRetention.
         let over_until = issued_at.saturating_add(max_retention).saturating_add(extra_over_cap);
         let cap_err = issuer.retain_until([0x5Au8; 32], &scope, over_until, ctx.clone());
-        prop_assert!(matches!(cap_err, Err(ReceiptError::UnboundedRetention { .. })));
+        prop_assert!(matches!(cap_err, Err(ReceiptError::UnboundedRetention { .. })), "expected Err");
 
         // Retention at or before issued_at must fail closed with InvalidInterval.
         let invalid_err = issuer.retain_until([0x5Au8; 32], &scope, issued_at, ctx.clone());
@@ -311,7 +311,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &oversized_wire),
             Err(ClaimError::StatementTooLarge { .. })
-        ));
+        ), "expected Err");
     }
 }
 

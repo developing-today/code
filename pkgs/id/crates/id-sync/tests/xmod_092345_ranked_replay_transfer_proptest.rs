@@ -138,7 +138,7 @@ proptest! {
         let valid_id = hex_lower(&raw_id);
         prop_assert!(check_id(&valid_id).is_ok());
         prop_assert!(check_id(&valid_id[..63]).is_err());
-        prop_assert!(check_id(&format!("{valid_id}0")).is_err());
+        prop_assert!(check_id(&format!("{valid_id}0")).is_err(), "expected match");
 
         let upper_id = valid_id.to_uppercase();
         if upper_id != valid_id {
@@ -196,7 +196,7 @@ proptest! {
         prop_assert_eq!(receipt.dest, dest);
         prop_assert_eq!(receipt.already_present, already_present);
         prop_assert_eq!(receipt.replaced, replaced);
-        prop_assert!(format!("{receipt:?}").contains("TransferReceipt"));
+        prop_assert!(format!("{receipt:?}").contains("TransferReceipt"), "expected match");
 
         let mut flipped = receipt.clone();
         flipped.already_present = !flipped.already_present;

@@ -221,8 +221,8 @@ proptest! {
         // Early record is Flagged; during record is Quarantined.
         let early = reg.find_record("rec-early").expect("early exists");
         let during = reg.find_record("rec-during").expect("during exists");
-        prop_assert!(matches!(early.status, RecordStatus::Flagged { .. }));
-        prop_assert!(matches!(during.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(early.status, RecordStatus::Flagged { .. }), "expected Flagged");
+        prop_assert!(matches!(during.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
 
         // Witness covering early admission clears it.
         reg.revalidate(

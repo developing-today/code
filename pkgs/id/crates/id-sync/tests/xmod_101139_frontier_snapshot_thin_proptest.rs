@@ -50,7 +50,7 @@ proptest! {
         let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
         let frontier = GraphFrontier::new(SharedEventStore::new(store));
         prop_assert!(!frontier.is_authorized(&origin, &group));
-        prop_assert!(format!("{frontier:?}").contains("GraphFrontier"));
+        prop_assert!(format!("{frontier:?}").contains("GraphFrontier"), "expected match");
     }
 
     /// `SnapshotServing::serve_page` partitions a snapshot into exact,
@@ -171,7 +171,7 @@ proptest! {
                 &ThinMessage::UnsubscribeRoom { room_id: room_id.clone() },
             )
             .is_err()
-        );
+        , "expected match");
 
         // Oversized DisplayStrip fails validation.
         let strip = ThinMessage::DisplayStrip {

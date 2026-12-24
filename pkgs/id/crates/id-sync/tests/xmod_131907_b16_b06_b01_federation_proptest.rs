@@ -186,6 +186,6 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&vk1, &msg, &sig1, after_overlap),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected Err");
     }
 }

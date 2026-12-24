@@ -204,7 +204,7 @@ proptest! {
         if consume_amt <= initial {
             prop_assert!(res.is_ok());
         } else {
-            prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })));
+            prop_assert!(matches!(res, Err(ServerProfileError::WindowExhausted { .. })), "expected Err");
         }
         prop_assert_eq!(fc.total_granted(), fc.available_credit() + fc.total_consumed());
 
