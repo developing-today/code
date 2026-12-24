@@ -61,6 +61,64 @@ WorkspaceModes := {}.{
         _ => Err(NotWorkspace)
     }
 
+    ## `preset save|load|del <name>`. `first` says what to do before saving,
+    ## as in "Run a rent calculation", and `restore(model, workspace, message)`
+    ## re-runs a loaded preset.
+    preset = |model, words, first, restore| preset_with(model, words, first, restore, "Usage: preset save <name> | preset load <name> | preset del <name>")
+
+    ## `preset` with the app's own usage line for an unknown subcommand.
+    preset_with = |model, words, first, restore, usage| {
+        name = Str.join_with(List.drop_first(words, 2), " ")
+        match word(words, 1) {
+            "save" =>
+                if Str.is_empty(model.workspace.active.input) {
+                    { ..model, ok: Bool.False, message: "${first} before saving a preset." }
+                } else {
+                    match Workspace.save_preset(model.workspace, name, model.workspace.active.input, model.workspace.active.summary) {
+                        Err(_) => { ..model, ok: Bool.False, message: "Usage: preset save <name>" }
+                        Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Saved preset '${Str.trim(name)}'." }
+                    }
+                }
+            "load" =>
+                if Str.is_empty(Str.trim(name)) {
+                    { ..model, ok: Bool.False, message: "Usage: preset load <name>" }
+                } else {
+                    match Workspace.load_preset(model.workspace, name) {
+                        Err(_) => { ..model, ok: Bool.False, message: "Preset '${Str.trim(name)}' not found." }
+                        Ok(ws) => restore(model, ws, "Loaded preset '${Str.trim(name)}'.")
+                    }
+                }
+            "del" =>
+                if Str.is_empty(Str.trim(name)) {
+                    { ..model, ok: Bool.False, message: "Usage: preset del <name>" }
+                } else {
+                    match Workspace.delete_preset(model.workspace, name) {
+                        Err(_) => { ..model, ok: Bool.False, message: "Preset '${Str.trim(name)}' not found." }
+                        Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Deleted preset '${Str.trim(name)}'." }
+                    }
+                }
+            _ => { ..model, ok: Bool.False, message: usage }
+        }
+    }
+
+    ## `pin a` or `pin b`, with `first` as for `preset`.
+    pin = |model, words, first| {
+        slot = word(words, 1)
+        if List.len(words) != 2 or (slot != "a" and slot != "b") {
+            { ..model, ok: Bool.False, message: "Usage: pin a | pin b" }
+        } else {
+            match active_entry(model.workspace) {
+                Err(_) => { ..model, ok: Bool.False, message: "${first} before pinning slot ${slot}." }
+                Ok(entry) =>
+                    if slot == "a" {
+                        { ..model, workspace: Workspace.pin_slot_a(model.workspace, entry), ok: Bool.True, message: "Pinned slot A: ${entry.input}" }
+                    } else {
+                        { ..model, workspace: Workspace.pin_slot_b(model.workspace, entry), ok: Bool.True, message: "Pinned slot B: ${entry.input}" }
+                    }
+            }
+        }
+    }
+
     ## `history` and `history clear`.
     history = |model, words| {
         if List.len(words) == 1 {

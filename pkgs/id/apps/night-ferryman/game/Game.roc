@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import kit.Tape
 
 # Shore markers occupy rows 0 and 8. A ferry in the adjacent water
 # cell rides with the dock until the pilot rows away or drops anchor.
@@ -223,8 +224,7 @@ snapshot = |m| {
 }
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |acc, b| tick(queue(acc, RocText.text_of([b]))))
+play = |start, tape| Tape.play(start, tape, |acc, key| tick(queue(acc, key)))
 
 restore : Str -> Model
 restore = |text| {

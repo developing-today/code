@@ -149,3 +149,27 @@ test("an object written before the meter existed is seeded on its next start", a
   await second.fetch(routed("/v1/kv/k2", { method: "PUT", body: "more" }));
   assert.deepEqual(await usageOf(second), recount(sql));
 });
+
+test("a new KV key is checked against the key limit by the meter's count (#29945)", async () => {
+  const sql = fakeSql();
+  const userDo = open(sql);
+  assert.equal((await userDo.fetch(routed("/v1/kv/k0", { method: "PUT", body: "v" }))).status, 200);
+  // Fill up to the limit in one statement; the meter's triggers count it.
+  sql.db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 65535)
+               INSERT INTO kv (key, value) SELECT 'f' || i, 'v' FROM n`);
+  const statements: string[] = [];
+  const watched = {
+    ...sql,
+    exec(query: string, ...params: unknown[]) {
+      statements.push(query);
+      return sql.exec(query, ...params);
+    },
+  };
+  const again = open(watched as typeof sql);
+  const full = await again.fetch(routed("/v1/kv/one-more", { method: "PUT", body: "v" }));
+  assert.equal(full.status, 409);
+  assert.equal(((await full.json()) as { error: string }).error, "kv_key_limit");
+  assert.ok(!statements.some((q) => /COUNT\(\*\) AS n FROM kv/.test(q)), "no count of every key");
+  // An existing key still takes a new value.
+  assert.equal((await again.fetch(routed("/v1/kv/k0", { method: "PUT", body: "w" }))).status, 200);
+});

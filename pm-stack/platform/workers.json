@@ -53,7 +53,7 @@
       "workflow": "message-bridge-deploy.yml",
       "address": "https://bridge.security.cab",
       "next": "Build and test on main; stage the candidate at 0% with the current version at 100%; require /version to match the merge SHA and /healthz to match the candidate and token fingerprint; then promote and record the deployed commit. Roll back from Actions by version id.",
-      "lastDeployedCommit": "2a6d4f4ab510dd52416ad3f90cd1856391441ead"
+      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
     },
     {
       "name": "decision-events",
@@ -79,7 +79,7 @@
       "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
       "next": "Actions deploy uses staged versions; /version must match the merge SHA and /status must be healthy before recording. Heartbeat/mirror are live (GET /status, snapshotSeq advancing). Still needs a real push subscription and the dead-man's-switch drill (#14950).",
-      "lastDeployedCommit": "eed35733285343062d39842c4fffba93dd5ce952"
+      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
     },
     {
       "name": "mcpx",
@@ -286,7 +286,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
+      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
     },
     {
       "name": "fleet-git-rehost",
@@ -401,7 +401,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "ef2b3c1bc3cbab7eeccbf3c5deada4f1aad43be2"
+      "lastDeployedCommit": "8e7c8be76778a32e332c82e360bd69f19b5e78e9"
     },
     {
       "name": "cf-container-hello",

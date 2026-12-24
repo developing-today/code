@@ -2,6 +2,7 @@
 # A Bank win on six returns a Bank stake without profit.
 import lib.RocText
 import rng.Rng
+import kit.Tape
 
 Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
@@ -189,7 +190,7 @@ records = |m| {
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, RocText.text_of([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 seed_value : List(U8) -> U64
 seed_value = |bytes| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 11 }))) {

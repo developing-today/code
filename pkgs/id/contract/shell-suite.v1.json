@@ -69,7 +69,7 @@
         "presents": ["event", "module_info", "snapshot", "view"],
         "providers": [],
         "sends": ["info", "input", "join", "paste", "pointer", "resize"],
-        "workflow": ["join", "pointer"]
+        "workflow": ["join", "pointer", "resize", "paste"]
       }
     }
   ],

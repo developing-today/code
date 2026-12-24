@@ -57,6 +57,23 @@ Commands := {}.{
         Submit(words) => (steps.apply)(model, words)
     }
 
+    ## The `update` of a host-driven app: count the event and remember who
+    ## sent what in `events`, `last_participant` and `last_payload`; ignore
+    ## participant 0, the host itself; hand a JSON event to
+    ## `steps.json(model, doc)` and any other text to
+    ## `steps.line(model, text)`.
+    route_event = |model, pid, ev, steps| {
+        base = { ..model, events: model.events + 1, last_participant: pid, last_payload: ev }
+        if pid == host_participant {
+            base
+        } else {
+            match RocJson.decode(ev) {
+                Ok(doc) => (steps.json)(base, doc)
+                Err(_) => (steps.line)(base, ev)
+            }
+        }
+    }
+
     ## Original API for hosts that already supply a single line. The app
     ## owns help handling. Use read for arbitrary pasted input.
     parse : Str, U64 -> [TooLong, Reset, Example, Submit(List(Str))]
@@ -325,3 +342,6 @@ expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":[]}") == 
 
 seed_zero : U64
 seed_zero = 0
+
+host_participant : U64
+host_participant = 0

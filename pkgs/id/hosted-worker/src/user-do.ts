@@ -82,6 +82,7 @@ import {
   produceTwoSourceExport,
   produceExportSets,
   parseExportCursor,
+  citedContentHashes,
   EXPORT_PAGE_BYTES,
   EXPORT_PAGE_DEFAULT,
   EXPORT_PAGE_MAX,
@@ -422,6 +423,13 @@ const CAP_EXEMPT_PATHS: ReadonlySet<string> = new Set([
   "/v1/bridge/export/objects",
 ]);
 
+/** Largest pull body (#29872): the caller's per-author positions,
+ * about 90 bytes an author, so a store of some ten thousand authors
+ * still fits. */
+const PULL_BODY_MAX = 1024 * 1024;
+/** Largest heads list a pull answer carries in its header (#29872). */
+export const PULL_HEADS_HEADER_MAX = 64 * 1024;
+
 /** The paged export's blob read (#29830): cap-exempt like the rest of
  * export, matched by prefix. */
 const EXPORT_BLOB_PREFIX = "/v1/bridge/export/blob/";
@@ -490,6 +498,25 @@ export class UserDO {
       // reads it, so later exports read only the blobs objects cite.
       // A fact about immutable bytes; not migrated, relearned after.
       sql.exec("CREATE TABLE IF NOT EXISTS blob_content (hash TEXT PRIMARY KEY, blake3 TEXT NOT NULL)");
+      // #29950: a paged export page looks up only the blobs its objects
+      // cite, by BLAKE3, and the blobs whose BLAKE3 is not known yet,
+      // whose number triggers keep so a page need not look for them
+      // once there are none.
+      sql.exec("CREATE INDEX IF NOT EXISTS blob_content_by_blake3 ON blob_content(blake3)");
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS blob_content_unknown (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)",
+      );
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_ins AFTER INSERT ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n + NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_del AFTER DELETE ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n - NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_ins AFTER INSERT ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n - EXISTS (SELECT 1 FROM blobs b WHERE b.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_del AFTER DELETE ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n + EXISTS (SELECT 1 FROM blobs b WHERE b.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`INSERT INTO blob_content_unknown (k, n)
+        SELECT 1, (SELECT COUNT(*) FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash))
+         WHERE NOT EXISTS (SELECT 1 FROM blob_content_unknown)`);
       // The signed-object bridge (#3818): the chain-store mirror
       // (events, chains, fork proofs, waiting pool) in this same
       // per-user database. IF NOT EXISTS throughout, so an object
@@ -1668,6 +1695,38 @@ export class UserDO {
 
   /** The blobs' known BLAKE3 for export (#29830). A frozen or sealed
    * migration source learns nothing new, so its export stays a read. */
+  /** The blobs a paged export page needs (#29950): those whose known
+   * BLAKE3 one of its objects cites, and those whose BLAKE3 is not
+   * known yet, since any of them might be cited. Not every blob, and
+   * not the content index of every blob, on every page. */
+  private exportPageBlobs(page: readonly { id: string; bytes: Uint8Array }[]): { hash: string }[] {
+    const sql = this.state.storage.sql;
+    const cited = [...new Set(page.flatMap((event) => citedContentHashes(event.bytes, event.id)))];
+    const hashes = new Set<string>();
+    for (let i = 0; i < cited.length; i += 90) {
+      const chunk = cited.slice(i, i + 90);
+      const rows = sql
+        .exec(
+          `SELECT c.hash AS hash FROM blob_content c JOIN blobs b ON b.hash = c.hash
+            WHERE c.blake3 IN (${chunk.map(() => "?").join(", ")})`,
+          ...chunk,
+        )
+        .toArray();
+      for (const row of rows) hashes.add(String(row.hash));
+    }
+    const unknown = sql.exec("SELECT n FROM blob_content_unknown WHERE k = 1").toArray();
+    if (unknown.length === 0 || Number(unknown[0].n) > 0) {
+      for (const row of sql
+        .exec(
+          "SELECT b.hash AS hash FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash)",
+        )
+        .toArray()) {
+        hashes.add(String(row.hash));
+      }
+    }
+    return [...hashes].sort().map((hash) => ({ hash }));
+  }
+
   private blobContentIndex(): BlobContentIndex {
     const sql = this.state.storage.sql;
     return {
@@ -2300,8 +2359,8 @@ export class UserDO {
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
-        const rawBytes = await readBytesUpTo(req, 64 * 1024);
-        if (rawBytes === null) throw bodyTooLarge(64 * 1024);
+        const rawBytes = await readBytesUpTo(req, PULL_BODY_MAX);
+        if (rawBytes === null) throw bodyTooLarge(PULL_BODY_MAX);
         await this.bridgeProof(req, bindingId, irohHex, "pull", rawBytes);
         const store: SyncEventStore = this.eventLog().store;
         let positions = new Map<string, number>();
@@ -2374,17 +2433,22 @@ export class UserDO {
           batch.push(held.bytes);
           batchBytes += encodedEventBytes(held.bytes);
         }
-        return this.withNextNonce(
-          req,
-          new Response(encodeBatch(batch), {
-            status: 200,
-            headers: {
-              "content-type": "application/octet-stream",
-              "x-bridge-more": more ? "1" : "0",
-              "x-bridge-heads": JSON.stringify(await store.heads()),
-            },
-          }),
-        );
+        // The heads travel in a header while they are small. A store with
+        // many authors would pass what a response header may carry, so
+        // past PULL_HEADS_HEADER_MAX they are left out and marked, and
+        // the caller reads them from the heads leg (#29872).
+        // A caller that reads heads only from the last page says so
+        // (#29894), and a page with more then skips reading every
+        // author's chain.
+        const headsAtEnd = req.headers.get("x-bridge-heads-at-end") === "1";
+        const headers: Record<string, string> = {
+          "content-type": "application/octet-stream",
+          "x-bridge-more": more ? "1" : "0",
+        };
+        const heads = headsAtEnd && more ? null : JSON.stringify(await store.heads());
+        if (heads !== null && heads.length <= PULL_HEADS_HEADER_MAX) headers["x-bridge-heads"] = heads;
+        else headers["x-bridge-heads-omitted"] = "1";
+        return this.withNextNonce(req, new Response(encodeBatch(batch), { status: 200, headers }));
       }
       // A paged export (#29830 slice 2): the same objects as the export
       // below, a bounded page at a time in (author, seq) order, each
@@ -2418,12 +2482,9 @@ export class UserDO {
           bytes += event.bytes.length;
         }
         const more = page.length < read.length;
-        const blobRows = this.state.storage.sql
-          .exec("SELECT hash FROM blobs ORDER BY hash")
-          .toArray()
-          .map((r) => ({ hash: String(r.hash) }));
         const watermark = await log.store.appliedCount();
         try {
+          const blobRows = this.exportPageBlobs(page);
           const sets = await produceExportSets(
             page,
             blobRows,
@@ -2757,7 +2818,12 @@ export class UserDO {
             .toArray();
           const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
           if (prior.length === 0) {
-            const keyCount = Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
+            // The trigger-kept meter's count (#29945), not a count of
+            // every key on every new one.
+            const meter = readUsageMeter(this.state.storage.sql);
+            const keyCount =
+              meter?.kvCount ??
+              Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
             if (keyCount >= 65536) {
               throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
             }

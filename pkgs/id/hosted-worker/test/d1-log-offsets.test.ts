@@ -160,9 +160,12 @@ test("an entry written without an offset after the backfill takes the next live 
   // As if a writer without offsets (an older tenant script) had
   // appended seq 1 after the reservation.
   db.exec("DELETE FROM bridge_log_offsets WHERE seq = 1");
+  const unnumbered = () => Number((db.prepare("SELECT n FROM bridge_unnumbered").get() as { n: unknown }).n);
+  assert.equal(unnumbered(), 1, "the kept count sees the entry without an offset (#29940)");
   const fresh = new D1BridgeStore(fakeD1Wrap(db));
   assert.equal(await fresh.logOffsetsReady(), false);
   assert.equal(await fresh.backfillLogOffsets(), true);
+  assert.equal(unnumbered(), 0);
   assert.deepEqual(
     (await fresh.logOffsetsAfter(0)).map((r) => [r.offset, r.seq]),
     [
@@ -180,6 +183,8 @@ test("the D1 rehome keeps the Durable Object's offsets, and D1 numbers on", asyn
   const { store: target, db } = await d1Store();
   await rehomeEventLog(source, target, NOW + 10);
   assert.deepEqual(shape(await target.logOffsetsAfter(0)), shape(source.logOffsetsAfter(0)));
+  // Replacing the offsets wholesale keeps the kept count exact (#29940).
+  assert.equal(Number((db.prepare("SELECT n FROM bridge_unnumbered").get() as { n: unknown }).n), 0);
   assert.equal(await target.logHead(), source.logHead());
   assert.deepEqual(db.prepare("SELECT group_id FROM bridge_consumer_groups").all(), []);
   // Adoption again is harmless.
@@ -438,4 +443,26 @@ test("the D1 pull page matches the whole-set pull it replaced, page by page", as
       assert.equal(page.more, all.length > max);
     }
   }
+});
+
+test("readiness is one row read once the log is numbered (#29940)", async () => {
+  const a = await importIdKey(new Uint8Array(32).fill(86));
+  const { store, db } = await d1Store();
+  await store.ingestBatch(await chainOf(a, 3), NOW);
+  const queries: string[] = [];
+  const inner = fakeD1Wrap(db);
+  const watching: typeof inner = {
+    ...inner,
+    prepare(query: string) {
+      queries.push(query);
+      return inner.prepare(query);
+    },
+  };
+  const fresh = new D1BridgeStore(watching);
+  await fresh.ensureSchema();
+  queries.length = 0;
+  assert.equal(await fresh.logOffsetsReady(), true);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0], /bridge_unnumbered/);
+  assert.doesNotMatch(queries[0], /COUNT/);
 });
