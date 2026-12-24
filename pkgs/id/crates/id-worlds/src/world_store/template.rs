@@ -517,7 +517,7 @@ mod tests {
                 gaps: Vec::new(),
                 state_keys,
             };
-            prop_assert_eq!(world.clone(), world);
+            prop_assert_eq!(world.clone(), world.clone());
             prop_assert!(!format!("{world:?}").is_empty(), "debug rendering must be non-empty");
         }
     }

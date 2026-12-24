@@ -1479,10 +1479,10 @@ mod proptests {
             prop_assert_eq!(broker.pending_count(), 0);
             prop_assert!(broker.next_deadline().is_none());
 
-            broker.register_offer(session_id, providers);
+            broker.register_offer(SessionId::new(session_id), providers);
             prop_assert_eq!(broker.pending_count(), 0);
 
-            broker.remove_session(session_id);
+            broker.remove_session(SessionId::new(session_id));
             prop_assert_eq!(broker.pending_count(), 0);
             prop_assert!(broker.drain_completions().is_empty());
         }
