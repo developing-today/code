@@ -388,6 +388,25 @@ class Conformance(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dedicated fixture"):
             self.verify(data)
 
+    def test_reader_names_nonregular_input_and_accepts_regular_file_symlinks(self):
+        data, _ = self.record()
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            record = root / "evidence.json"
+            record.write_text(json.dumps(data), encoding="utf-8")
+            good = root / "linked evidence.json"
+            good.symlink_to(record)
+            self.assertEqual(read_record(good), data)
+            bad = root / "not a receipt"
+            bad.symlink_to(root, target_is_directory=True)
+            for path in (root, bad):
+                with self.subTest(path=path), redirect_stdout(StringIO()) as output, \
+                     redirect_stderr(StringIO()) as errors:
+                    self.assertEqual(main(["check", str(path)]), 2)
+                    self.assertEqual(output.getvalue(), "")
+                    self.assertEqual(errors.getvalue().strip(),
+                                     f"{str(path)!r}: conformance JSON evidence must be a regular file")
+
     def test_reader_and_writer_share_the_inclusive_byte_limit(self):
         data, _ = self.record()
         expected = json.dumps(data, indent=2) + "\n"
