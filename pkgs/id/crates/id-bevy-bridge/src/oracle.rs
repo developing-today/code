@@ -329,4 +329,26 @@ mod tests {
         let err = compare(&unmapped_diff, &base).err();
         assert_eq!(err.as_ref().map(Divergence::kind), Some("unmapped"));
     }
+
+    #[test]
+    fn serde_json_rejects_unknown_fields_on_oracle_types() {
+        assert!(
+            serde_json::from_str::<CanonicalPosition>(
+                r#"{"x_bits":0,"y_bits":0,"z_bits":0}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<CanonicalEntity>(
+                r#"{"mapped_at":1,"name":null,"position":null,"extra":true}"#
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<CanonicalState>(
+                r#"{"applied":null,"entities":{},"unmapped_world_state":0,"extra":1}"#
+            )
+            .is_err()
+        );
+    }
 }
