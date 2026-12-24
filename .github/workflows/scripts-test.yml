@@ -164,6 +164,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run server-switch-probe/conformance-completeness/typed-cap-version/three-pane-resize tests (#26243 #26124 #26114 #26048 lane-MT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_server_switch_probe_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_conformance_record_completeness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_cap_profile_version_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_three_pane_resize_guard.py' -v
+          python3 scripts/server_switch_probe_guard.py
+          python3 scripts/conformance_record_completeness_guard.py
+          python3 scripts/typed_cap_profile_version_guard.py
+          python3 scripts/three_pane_resize_guard.py
       - name: Run hkdf-domain/content-disposition/cargo-resolver3/jwt-alg tests (#23709 #23716 #24269 #24737 lane-MS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_hkdf_domain_separation_guard.py' -v
