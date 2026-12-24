@@ -9,8 +9,8 @@ script="$here/check-seat-scripts.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/tools" "$tmp/tracked" "$tmp/bin"
-cp "$here/init.sh" "$here/init-ensure.sh" "$tmp/tracked/"
-cp "$tmp/tracked/init.sh" "$tmp/tracked/init-ensure.sh" "$tmp/tools/"
+cp "$here/init.sh" "$here/init-ensure.sh" "$here/nix-keeper-check.py" "$tmp/tracked/"
+cp "$tmp/tracked/init.sh" "$tmp/tracked/init-ensure.sh" "$tmp/tracked/nix-keeper-check.py" "$tmp/tools/"
 expect_usage() {
   local label="$1"
   shift
@@ -26,9 +26,13 @@ expect_usage 'extra argument' "$tmp/tools" "$tmp/tracked" EXTRA-JUNK
 expect_usage 'empty tools dir' '' "$tmp/tracked"
 expect_usage 'empty tracked dir' "$tmp/tools" ''
 expect_usage 'option-like' --help "$tmp/tracked"
-# Good fixture: both files MATCH with real 64-char hashes, the #19390
+# Good fixture: all files MATCH with real 64-char hashes, the #19390
 # heal oracle passes, and the whole check exits 0.
-bash "$script" "$tmp/tools" "$tmp/tracked" >"$tmp/out" 2>&1
+if ! bash "$script" "$tmp/tools" "$tmp/tracked" >"$tmp/out" 2>&1; then
+  echo 'unexpected failure: good fixture' >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
 grep -Eq '^MATCH init\.sh [0-9a-f]{64}$' "$tmp/out"
 grep -Eq '^MATCH init-ensure\.sh [0-9a-f]{64}$' "$tmp/out"
 grep -q '^TEST PASS (#19390)' "$tmp/out"
@@ -61,7 +65,7 @@ fi
 mkdir -p "$tmp/decoy"
 printf 'decoy-init\n' >"$tmp/decoy/init.sh"
 printf 'decoy-ensure\n' >"$tmp/decoy/init-ensure.sh"
-cp "$tmp/decoy/init.sh" "$tmp/decoy/init-ensure.sh" "$tmp/tools/"
+cp "$tmp/decoy/init.sh" "$tmp/decoy/init-ensure.sh" "$here/nix-keeper-check.py" "$tmp/tools/"
 ln -s "$script" "$tmp/decoy/check-seat-scripts.sh"
 status=0
 bash "$tmp/decoy/check-seat-scripts.sh" "$tmp/tools" >"$tmp/out" 2>&1 || status=$?
@@ -71,7 +75,7 @@ if [[ $status -eq 0 ]]; then
   exit 1
 fi
 grep -q '^DRIFT init\.sh' "$tmp/out"
-if grep -q '^MATCH' "$tmp/out"; then
+if grep -Eq '^MATCH (init\.sh|init-ensure\.sh) ' "$tmp/out"; then
   echo 'unexpected MATCH against decoy tracked tree (#24009)' >&2
   cat "$tmp/out" >&2
   exit 1

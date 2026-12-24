@@ -39,7 +39,7 @@ async function open(context, url, allowPeer = false) {
   observations.set(page, log);
   page.on("pageerror", error => log.errors.push(error.name + ": " + error.message.slice(0, 150)));
   page.on("worker", worker => {
-    if (!allowPeer || !worker.url().endsWith("/player/club/iroh-worker.mjs"))
+    if (!allowPeer || !new URL(worker.url()).pathname.endsWith("/player/club/iroh-worker.mjs"))
       log.errors.push("Unexpected peer worker startup");
     log.workers++;
   });

@@ -291,6 +291,9 @@ export function openRegistration(sql,opts={}) {
   }
   function deleteActor(actor) {
     if(typeof actor!=='string'||!actor)return {deletedStops:0,deletedMeta:0}
+    // Explicit deletion also erases the journal inputs used by cold
+    // recovery. Normal guest cache eviction must still permit recovery.
+    sql.exec("DELETE FROM events WHERE actor=? AND kind IN ('freight','trip')",actor)
     return purge(actor)
   }
   // Expose advisory ceiling so callers/diagnostics can track shard readiness.
