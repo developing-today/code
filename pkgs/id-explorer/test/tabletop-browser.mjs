@@ -20,7 +20,7 @@ try{
     }
     return route.continue();
   });
-  const deck=page.locator("#surface .tabletop");
+  const deck=page.locator("#surface .puzzle-table");
   const cell=i=>deck.locator('[data-cell="'+i+'"]');
   const button=name=>deck.getByRole("button",{name,exact:true});
   const record=async()=>JSON.parse(await page.locator("#records").textContent());
@@ -52,6 +52,8 @@ try{
     const box=await deck.locator(".deck-grid").boundingBox();
     const {width,height}=page.viewportSize();
     assert.ok(box.width>=240 && box.x>=-1 && box.x+box.width<=width+1 && box.y>=-1 && box.y+box.height<=height+1,JSON.stringify(box));
+    const tools=await deck.locator(".deck-tools").boundingBox();
+    assert.ok(tools.x>=box.x+box.width-1 || tools.y>=box.y+box.height-1,JSON.stringify({box,tools}));
     assert.ok(await deck.evaluate(d=>d.scrollWidth<=d.clientWidth+2),"deck must not overflow");
   }
   for(const id of ["peg-solitaire","hashi-bridges","mirror-lasers","mahjong-solitaire","set-daily"]){

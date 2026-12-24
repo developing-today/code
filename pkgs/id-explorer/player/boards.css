@@ -890,10 +890,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
 }
 
 /* Table games share the player controls. Each board keeps its own geometry. */
-.table-game {
-  min-width: 0;
-}
-.tabletop .table-board {
+.puzzle-table .table-board {
   position: relative;
   gap: 0;
   padding: 0;
@@ -910,7 +907,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   stroke-linecap: round;
   pointer-events: none;
 }
-#surface .tabletop .table-board .puzzle-cell {
+#surface .puzzle-table .table-board .puzzle-cell {
   position: relative;
   z-index: 1;
   color: #d6f9ec;
@@ -922,32 +919,32 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   place-items: center;
   touch-action: none;
 }
-#surface .tabletop .table-board .table-hint {
+#surface .puzzle-table .table-board .table-hint {
   outline: 3px dashed #ffdb7a;
   outline-offset: -2px;
 }
-#surface .tabletop .table-board .deck-picked {
+#surface .puzzle-table .table-board .deck-picked {
   outline: 3px solid #ffda6a;
   outline-offset: 0;
   z-index: 3;
 }
-#surface .tabletop .table-board .puzzle-cell:focus-visible {
+#surface .puzzle-table .table-board .puzzle-cell:focus-visible {
   outline: 3px solid #8ee7ff;
   outline-offset: 1px;
   z-index: 4;
 }
-.tabletop .peg-field {
+.puzzle-table .peg-field {
   background: radial-gradient(ellipse at 50% 20%, #4e3932, #201b2d);
   border-color: #775745;
 }
-#surface .tabletop .peg-field [data-peg-state] {
+#surface .puzzle-table .peg-field [data-peg-state] {
   background: #181424;
   border-color: #957259;
   box-shadow:
     inset 0 1cqw 1.4cqw #090510,
     0 0.5cqw #eead7040;
 }
-#surface .tabletop .peg-field [data-peg-state="full"]::before {
+#surface .puzzle-table .peg-field [data-peg-state="full"]::before {
   content: "";
   width: 89%;
   aspect-ratio: 1;
@@ -956,14 +953,14 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   box-shadow: 0 0.6cqw 0.7cqw #0008;
   transform: translateY(-6%);
 }
-#surface .tabletop .peg-field .can-jump {
+#surface .puzzle-table .peg-field .can-jump {
   border-color: #98ffda;
 }
-#surface .tabletop .peg-field .peg-centre[data-peg-state="empty"]::before {
+#surface .puzzle-table .peg-field .peg-centre[data-peg-state="empty"]::before {
   content: "✦";
   color: #dcb372;
 }
-.tabletop .island-field {
+.puzzle-table .island-field {
   background: radial-gradient(ellipse at top, #164260, #091c35);
 }
 .island-sea {
@@ -973,22 +970,22 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   border-radius: 50%;
   background: #dafffe3d;
 }
-#surface .tabletop .island-field [data-degree] {
+#surface .puzzle-table .island-field [data-degree] {
   border: 1px solid #98d7ff;
   background: #275272;
   box-shadow:
     inset 0 -1cqw #10152559,
     0 1cqw 1cqw #0818296b;
 }
-#surface .tabletop .island-field [data-degree="full"] {
+#surface .puzzle-table .island-field [data-degree="full"] {
   color: #0a382f;
   background: #73f2b8;
 }
-#surface .tabletop .island-field [data-degree="over"] {
+#surface .puzzle-table .island-field [data-degree="over"] {
   color: #2e0e21;
   background: #ff8487;
 }
-.tabletop .laser-field {
+.puzzle-table .laser-field {
   background-color: #100f23;
   background-image:
     linear-gradient(#96a9e928 1px, transparent 1px), linear-gradient(90deg, #96a9e928 1px, transparent 1px);
@@ -1005,7 +1002,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   position: relative;
   z-index: 1;
 }
-#surface .tabletop .laser-field .puzzle-cell {
+#surface .puzzle-table .laser-field .puzzle-cell {
   border-radius: 24%;
   background: #343570;
   border: 2px solid #a799ff;
@@ -1025,7 +1022,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   color: #91ffdd;
   text-shadow: 0 0 12px #48f8c6;
 }
-.tabletop .tile-field {
+.puzzle-table .tile-field {
   display: block;
   aspect-ratio: auto;
   padding: 6px;
@@ -1053,7 +1050,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   padding: 4px;
   touch-action: pan-y;
 }
-#surface .tabletop .tile-field button[data-suit] {
+#surface .puzzle-table .tile-field button[data-suit] {
   width: 100%;
   border-radius: 14%;
   background: linear-gradient(135deg, #fffbdd, #f3cc97);
@@ -1066,7 +1063,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   aspect-ratio: auto;
   touch-action: pan-y;
 }
-#surface .tabletop .tile-field .tile-pile button[data-suit] {
+#surface .puzzle-table .tile-field .tile-pile button[data-suit] {
   position: absolute;
   box-sizing: border-box;
   font-size: 2.75cqw;
@@ -1077,35 +1074,35 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   min-height: 0;
   padding: 0;
 }
-#surface .tabletop .tile-field button:is([data-suit="s"], [data-suit="S"]) {
+#surface .puzzle-table .tile-field button:is([data-suit="s"], [data-suit="S"]) {
   color: #006049;
 }
-#surface .tabletop .tile-field button:is([data-suit="m"], [data-suit="F"]) {
+#surface .puzzle-table .tile-field button:is([data-suit="m"], [data-suit="F"]) {
   color: #a91944;
 }
-#surface .tabletop .tile-field button:is([data-suit="W"], [data-suit="D"]) {
+#surface .puzzle-table .tile-field button:is([data-suit="W"], [data-suit="D"]) {
   color: #562c78;
 }
-#surface .tabletop .tile-field .tile-pile button:disabled {
+#surface .puzzle-table .tile-field .tile-pile button:disabled {
   opacity: 1;
   filter: brightness(0.56);
 }
-#surface .tabletop .tile-field .tile-pile button.tile-mark {
+#surface .puzzle-table .tile-field .tile-pile button.tile-mark {
   outline: 2px solid #88ffe2;
   background: #ecff71;
   outline-offset: -2px;
 }
-#surface .tabletop .tile-tray .deck-picked,
-#surface .tabletop .tile-tray .table-hint {
+#surface .puzzle-table .tile-tray .deck-picked,
+#surface .puzzle-table .tile-tray .table-hint {
   background: #9effd6;
 }
-.tabletop .trio-field {
+.puzzle-table .trio-field {
   gap: 6px;
   padding: 7px;
   grid-template-rows: repeat(4, minmax(0, 1fr));
   aspect-ratio: 0.91;
 }
-#surface .tabletop .trio-field .puzzle-cell {
+#surface .puzzle-table .trio-field .puzzle-cell {
   width: 100%;
   height: 100%;
   background: #fffcf3;
@@ -1114,13 +1111,13 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   aspect-ratio: auto;
   touch-action: manipulation;
 }
-#surface .tabletop .trio-field [data-colour="green"] {
+#surface .puzzle-table .trio-field [data-colour="green"] {
   color: #087555;
 }
-#surface .tabletop .trio-field [data-colour="purple"] {
+#surface .puzzle-table .trio-field [data-colour="purple"] {
   color: #7234a9;
 }
-#surface .tabletop .trio-field .deck-picked {
+#surface .puzzle-table .trio-field .deck-picked {
   background-color: #ffe7ac;
 }
 .trio-field .card-letter {
@@ -1138,7 +1135,7 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   top: 4%;
 }
 @media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
-  .touch-puzzle.tabletop {
+  .touch-puzzle.puzzle-table {
     grid-template-columns: min(66dvh, 58%) minmax(0, 1fr);
   }
 }

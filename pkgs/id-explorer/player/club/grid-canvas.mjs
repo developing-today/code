@@ -1782,9 +1782,8 @@ function drawTabletop(root,id,r,send,state){
     node.textContent=text;
     return node;
   };
-  const stage=make("div","touch-puzzle puzzle-deck tabletop");
+  const stage=make("div","touch-puzzle puzzle-deck puzzle-table");
   stage.dataset.puzzle=id;
-  const game=make("div","table-game");
   const board=make("div","puzzle-grid deck-grid table-board");
   const tools=make("div","deck-tools");
   const status=make("strong","puzzle-status");
@@ -1792,7 +1791,7 @@ function drawTabletop(root,id,r,send,state){
   note.setAttribute("role","status");
   const actions=make("div","puzzle-actions");
   tools.append(status,note,actions,make("p","puzzle-guide",tabletopGuides.get(id)));
-  game.append(board);stage.append(game,tools);
+  stage.append(board,tools);
   const n=lasers?5:sets?3:7;
   board.style.setProperty("--side",n);
   const nodes=new Map();
@@ -1805,7 +1804,7 @@ function drawTabletop(root,id,r,send,state){
   function move(command,focus){
     state.frame=null;
     send(command);
-    const after=root.querySelector(".tabletop");
+    const after=root.querySelector(".puzzle-table");
     const cell=after?.querySelector('[data-cell="'+focus+'"]');
     (cell||after?.querySelector('[data-cell][tabindex="0"]')||root).focus({preventScroll:true});
   }
