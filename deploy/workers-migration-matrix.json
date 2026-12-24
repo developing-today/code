@@ -855,7 +855,7 @@
       "protected_environments": [],
       "health_url": "https://pm-dispatch-hosted.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "48f47f4b224a7fa4f303da153184121593115bc6",
+      "last_deployed_commit": "5b42ac1ba5942a078de79de7cbbc908b539b2265",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-do-post-health",
