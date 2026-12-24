@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run lane BT helper tests (#5065 #4921 #5715 #22117)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_bt_helpers.py' -v
       - name: Run Rust safety audit tests (#26482 #26478 #25959 #25883)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v
