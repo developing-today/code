@@ -31,6 +31,9 @@ jobs:
       - name: Run lane BT helper tests (#5065 #4921 #5715 #22117)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_bt_helpers.py' -v
+      - name: Run lane CD helper tests (#902 #1248 #1340 #1191)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cd_helpers.py' -v
       - name: Run installer symlink-anchor tests (#24251)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_install_units_symlink_anchor.py' -v
