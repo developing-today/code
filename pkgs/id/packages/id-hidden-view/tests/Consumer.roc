@@ -94,10 +94,10 @@ expect {
         HiddenView.all_face_down([["A"], [], ["K", "Q"]]) == [[FaceDown], [], [FaceDown, FaceDown]]
 }
 
-## Commitment framing (#26103): a toy hash (byte reversal) is enough to
+## Commitment framing (#26103): a toy hash (bytewise xor) is enough to
 ## prove the framing; production callers pass a real digest.
 toy_hash : List(U8) -> List(U8)
-toy_hash = |bytes| List.reverse(bytes)
+toy_hash = |bytes| List.map(bytes, |b| U8.bitwise_xor(b, 165))
 
 expect {
     commitment = HiddenView.commit([9, 9], [1, 2, 3], toy_hash)
