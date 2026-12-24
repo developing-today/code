@@ -31,6 +31,7 @@ pub const HISTORY_WAIT: Duration = Duration::from_secs(30);
 /// A joiner's request for group secrets. It names the secrets its held messages need and no key
 /// it does not need, and it names the requester, whose identity key the answer is sealed to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryRequest {
     pub(super) requester: VerifyingKey,
     /// The secrets asked for, by ID, sorted.
@@ -46,6 +47,7 @@ impl HistoryRequest {
 /// A member's answer: the secrets it holds among those asked for, sealed to the requester's
 /// identity key. Only the requester can open it, and only for the request it answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryAnswer {
     sealed: HpkeCiphertext,
 }
@@ -259,5 +261,27 @@ mod tests {
         let (_, held) = generated(2);
         let welcome = HistoryMode::Recent(RECENT_LARGE).welcome_bundle(&held);
         assert_eq!(welcome.len(), 2);
+    }
+
+    #[test]
+    fn history_wire_types_reject_unknown_fields() {
+        let requester = p2panda_core::SigningKey::from_bytes(&[7_u8; 32]).verifying_key();
+        let req = HistoryRequest::new(requester, Vec::new());
+
+        let mut value = serde_json::to_value(&req).unwrap();
+        let rt: HistoryRequest = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(rt, req);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("injected_bypass".to_owned(), serde_json::json!(true));
+        let req_err = serde_json::from_value::<HistoryRequest>(value).unwrap_err();
+        assert!(req_err.to_string().contains("unknown field"), "{req_err}");
+
+        let ans_err =
+            serde_json::from_str::<HistoryAnswer>(r#"{"injected_secret_override":true}"#)
+                .unwrap_err();
+        assert!(ans_err.to_string().contains("unknown field"), "{ans_err}");
     }
 }
