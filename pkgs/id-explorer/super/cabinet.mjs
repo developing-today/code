@@ -6,6 +6,7 @@ export function cabinetURL(game,origin){
   let url
   try{url=new URL(game.launch,origin)}catch{return null}
   if(url.origin!==origin||url.protocol!==new URL(origin).protocol||url.username||url.password||!url.pathname.startsWith('/try/'))return null
+  url.searchParams.set('return','super')
   if(game.id!=='irc'&&/^\/try\/(player|live|reach|haven|realms|flight|tables|crew|signal)\//.test(url.pathname))
     url.searchParams.set('cabinet','1')
   return url
@@ -279,7 +280,7 @@ const nameOf=row=>{
   return 'Player'
 }
 
-// Merge local replays with the account archive before ranking. Server
+// Merge cached offline plays with the Cloudflare archive before ranking. Server
 // replication of the same run must never increment a player's play count.
 export function personalPlays(id,owner,local=[],remote=[]){
   const rows=new Map()
@@ -298,11 +299,13 @@ export function personalPlays(id,owner,local=[],remote=[]){
   return [...rows.values()].sort((a,b)=>b.at-a.at)
 }
 
-export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,signal,owner=null,readLocal=null}={}){
+export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,offset=0,signal,owner=null,readLocal=null}={}){
   const id=String(game?.id||'').trim()
   const cached=id&&typeof local==='function'?local('cabinet.scores.'+id,null):null
-  const size=Math.max(1,Math.min(25,Math.floor(Number(limit)||10)))
+  const size=Math.max(1,Math.min(250,Math.floor(Number(limit)||10)))
+  const startOffset=Math.max(0,Math.floor(Number(offset)||0))
   const valid=/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id)&&!REPLAY_EXCLUDED_IDS.has(id)
+  const signed=/^u-[a-f0-9]{64}$/.test(owner)
   async function read(url,field,personal=false) {
     if(!valid||typeof fetchImpl!=='function')throw Error('Unavailable')
     const response=await fetchImpl(url,{credentials:personal?'same-origin':'omit',cache:'no-store',mode:'same-origin',redirect:'error',signal})
@@ -312,23 +315,52 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
     return body
   }
   const runsURL='/try/runs?appId='+encodeURIComponent(id)+'&limit=50'
+  const leagueQuery='scope='+encodeURIComponent(id)+'&cohort=all&filter=global&trust=all&aroundViewer=1&includeOffline=1'+
+    (startOffset>0?'&offset='+startOffset:'')
   const [board,runs,mine,device]=await Promise.allSettled([
-    read('/try/league/api?scope='+encodeURIComponent(id)+'&cohort=all&filter=global&trust=verified_tier&includeOffline=1','rows'),
+    read('/try/league/api?'+leagueQuery,'rows',signed),
     read(runsURL,'items'),
-    /^u-[a-f0-9]{64}$/.test(owner)?read(runsURL+'&mine=1','items',true):null,
+    signed?read(runsURL+'&mine=1','items',true):null,
     valid&&readLocal?Promise.resolve().then(()=>readLocal(id,owner)):[],
   ])
   const personal=personalPlays(id,owner,device.value??[],mine.value?.items??[])
   const sections=[['rows','Verified'],['selfReportedRows','Self-reported'],['stepAssistedRows','Step-assisted'],['offlineRows','Offline']]
+  const normalizeRow=(r,tier)=>({player:nameOf(r),score:r.score,rank:r.rank,tier:r.tier?tierOf(r.tier,tier):tier,
+    id:runKey(r.receipt?.runId)?r.receipt.runId:runKey(r.runId)?r.runId:null})
+  const tierOf=(raw,fallback)=>{
+    if(raw==='audited'||raw==='verified'||raw==='verified_tier')return 'Verified'
+    if(raw==='self_reported'||raw==='self-reported')return 'Self-reported'
+    if(raw==='step_assisted'||raw==='step-assisted')return 'Step-assisted'
+    if(raw==='offline')return 'Offline'
+    return fallback
+  }
   const scores=board.status==='fulfilled'?sections.flatMap(([field,tier])=>
     (Array.isArray(board.value[field])?board.value[field]:[]).filter(r=>Number.isFinite(r?.score)).slice(0,size)
-      .map(r=>({player:nameOf(r),score:r.score,rank:r.rank,tier,
-        id:runKey(r.receipt?.runId)?r.receipt.runId:null}))):cached?.scores??[]
+      .map(r=>normalizeRow(r,tier))):cached?.scores??[]
+  const boardValue=board.status==='fulfilled'?board.value:null
+  const totalPlayers=Number.isSafeInteger(boardValue?.totalPlayers)&&boardValue.totalPlayers>=0
+    ?boardValue.totalPlayers
+    :(Number.isSafeInteger(cached?.totalPlayers)?cached.totalPlayers:null)
+  const viewerRankRaw=boardValue?.viewerRank
+  const viewerRank=viewerRankRaw&&Number.isSafeInteger(viewerRankRaw.rank)&&viewerRankRaw.rank>0
+    ?{rank:viewerRankRaw.rank,
+      totalPlayers:Number.isSafeInteger(viewerRankRaw.totalPlayers)?viewerRankRaw.totalPlayers:(totalPlayers??viewerRankRaw.rank),
+      score:Number.isFinite(viewerRankRaw.score)?viewerRankRaw.score:null,
+      runId:runKey(viewerRankRaw.runId)?viewerRankRaw.runId:null,
+      trust:typeof viewerRankRaw.trust==='string'?viewerRankRaw.trust:null,
+      row:viewerRankRaw.row?normalizeRow(viewerRankRaw.row,tierOf(viewerRankRaw.trust,'Verified')):null}
+    :null
+  const viewerWindow=Array.isArray(boardValue?.viewerWindow)
+    ?boardValue.viewerWindow.filter(r=>Number.isFinite(r?.score)).map(r=>normalizeRow(r,tierOf(r.trust,'Verified')))
+    :[]
+  const hasMore=Boolean(boardValue?.hasMore)
+  const nextCursor=boardValue?.nextCursor??null
   const plays=(runs.value?.items??[]).filter(r=>r?.appId===id&&runKey(r.runId))
   const replays=runs.status==='fulfilled'?plays.filter(r=>r.endedAt!=null)
     .map(r=>({id:r.runId,player:nameOf(r),at:r.endedAt,score:r.score,replay:'server'})):cached?.replays??[]
   const errors={leaderboard:board.reason?.message,replays:runs.reason?.message,personal:mine.reason?.message||device.reason?.message}
   return {online:board.status==='fulfilled'||runs.status==='fulfilled',scores,replays,personal,
+    totalPlayers,viewerRank,viewerWindow,offset:startOffset,hasMore,nextCursor,
     publicPlays:plays.length,more:!!runs.value?.nextCursor,moreMine:!!mine.value?.nextCursor,
     errors,error:errors.leaderboard||errors.replays||null}
 }
@@ -364,15 +396,35 @@ export function cabinetBack(api,host=globalThis.window){
   const key=crypto.randomUUID()
   try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
   let popped=false
+  let pendingVisibility=null
+  const doc=host.document
+  const clearDeferred=()=>{
+    if(pendingVisibility&&doc?.removeEventListener){
+      doc.removeEventListener('visibilitychange',pendingVisibility)
+      pendingVisibility=null
+    }
+  }
   const back=()=>{
     if(history.state?.superCabinet===key)return
     popped=true
+    clearDeferred()
     api.close()
   }
   host.addEventListener('popstate',back)
   api.onClose(()=>{
     host.removeEventListener('popstate',back)
-    if(!popped&&history.state?.superCabinet===key&&!host.document?.hidden)history.back()
+    if(popped||history.state?.superCabinet!==key)return
+    if(doc?.hidden&&doc.addEventListener){
+      clearDeferred()
+      pendingVisibility=()=>{
+        if(doc.hidden)return
+        clearDeferred()
+        if(!popped&&history.state?.superCabinet===key)history.back()
+      }
+      doc.addEventListener('visibilitychange',pendingVisibility)
+    }else{
+      history.back()
+    }
   })
 }
 
@@ -423,15 +475,49 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   const nativeScores=!frame && (activeGame?.id==='rally' ? dialog.querySelector('.rally [data-ranks]') :
     activeGame?.id==='lanterns' ? dialog.querySelector('.lantern-game [data-board]') : null)
   const watchURL=nativeScores ? null : replayOverlayURL(activeGame)
+  let replaySheet=null
+  function closeReplaySheet(){
+    replaySheet?.remove()
+    replaySheet=null
+  }
+  function openReplaySheet(url,label='Replay'){
+    if(!url)return
+    closeReplaySheet()
+    const sheet=document.createElement('div')
+    sheet.className='cabinet-replay-sheet'
+    sheet.setAttribute('role','region')
+    sheet.setAttribute('aria-label',label)
+    const bar=document.createElement('div')
+    bar.className='cabinet-replay-bar'
+    const heading=document.createElement('strong')
+    heading.textContent=label
+    const closeBtn=document.createElement('button')
+    closeBtn.type='button'
+    closeBtn.className='cabinet-replay-close'
+    closeBtn.textContent='Close'
+    closeBtn.setAttribute('aria-label','Close replay and return to cabinet')
+    closeBtn.onclick=closeReplaySheet
+    bar.append(heading,closeBtn)
+    const view=document.createElement('iframe')
+    view.title=label
+    view.src=url
+    view.setAttribute('allow','fullscreen')
+    sheet.append(bar,view)
+    dialog.append(sheet)
+    replaySheet=sheet
+    closeBtn.focus?.({preventScroll:true})
+  }
   let watchLink=null
   if(watchURL){
     watchLink=document.createElement('a')
     watchLink.href=watchURL
-    watchLink.target='_blank'
-    watchLink.rel='noopener noreferrer'
     watchLink.className='cabinet-watch-runs'
     watchLink.textContent='Watch all runs'
     watchLink.setAttribute('aria-label','Watch all runs for '+String(activeGame?.title||activeGame?.id||'this game'))
+    watchLink.onclick=e=>{
+      e.preventDefault()
+      openReplaySheet(watchURL,'All runs · '+String(activeGame?.title||activeGame?.id||'game'))
+    }
   }
   const scoresBtn=document.createElement('button')
   scoresBtn.type='button'
@@ -483,10 +569,12 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     if(watchURL){
       const allRuns=document.createElement('a')
       allRuns.href=watchURL
-      allRuns.target='_blank'
-      allRuns.rel='noopener noreferrer'
       allRuns.className='cabinet-watch-runs cabinet-drawer-runs'
       allRuns.textContent='Watch all runs'
+      allRuns.onclick=e=>{
+        e.preventDefault()
+        openReplaySheet(watchURL,'All runs · '+String(activeGame?.title||activeGame?.id||'game'))
+      }
       tabs.append(allRuns)
     }
     drawer.append(tabs)
@@ -531,45 +619,61 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
             if(drawer){status.textContent='Recording unavailable. Refresh your plays.';drawer.append(status)}
           }
         }else if(watch){
-          item.href='/try/runs/'+row.id+'?format=html'
-          item.target='_blank'
-          item.rel='noopener noreferrer'
+          const runURL='/try/runs/'+row.id+'?format=html'
+          item.href=runURL
+          item.onclick=e=>{
+            e.preventDefault()
+            openReplaySheet(runURL,'Replay · '+row.player+(Number.isFinite(row.score)?' · '+row.score:''))
+          }
         }
         item.className='cabinet-score-row'
         const date=row.at?new Date(row.at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''
         item.textContent=(ranked?(row.rank??index+1)+'. ':'')+row.player+
           (Number.isFinite(row.score)?' · '+row.score:'')+
+          (row.tier?' · '+row.tier:'')+
           (date?' · '+date:'')+(row.finished===false?' · Partial':'')+(watch?' · Watch':'')
         drawer.append(item)
       }
     }
     if(drawerTab==='leaderboard'){
+      if(loaded.viewerRank){
+        const vr=loaded.viewerRank
+        const banner=document.createElement('p')
+        banner.className='cabinet-viewer-rank'
+        banner.setAttribute('role','status')
+        banner.textContent='You: #'+vr.rank.toLocaleString()+' of '+vr.totalPlayers.toLocaleString()+
+          (Number.isFinite(vr.score)?' · Score '+vr.score.toLocaleString():'')
+        drawer.append(banner)
+      }else if(Number.isSafeInteger(loaded.totalPlayers)&&loaded.totalPlayers>0){
+        const total=document.createElement('p')
+        total.className='cabinet-total-players'
+        total.textContent=loaded.totalPlayers.toLocaleString()+' ranked players on Cloudflare'
+        drawer.append(total)
+      }
       for(const tier of ['Verified','Self-reported','Step-assisted','Offline']){
         group(tier+' scores',loaded.scores.filter(r=>(r.tier||'Verified')===tier)
           .map(row=>({...row,replay:row.id?'server':''})),true)
       }
-      group('Your top scores · Private',top,true)
-      if(top.length&&historyClient()?.review){
-        const review=document.createElement('button')
-        review.type='button'
-        review.textContent='Review public score options'
-        review.onclick=()=>{
-          if(historyClient()?.review?.(activeGame.id,currentOwner()))tools(false)
+      if(Array.isArray(loaded.viewerWindow)&&loaded.viewerWindow.length){
+        const topIds=new Set(loaded.scores.map(r=>r.id||r.rank+':'+r.player))
+        const nearby=loaded.viewerWindow.filter(r=>!topIds.has(r.id||r.rank+':'+r.player))
+        if(nearby.length){
+          group('Around your rank',nearby.map(row=>({...row,replay:row.id?'server':''})),true)
         }
-        drawer.append(review)
       }
+      group('Your best scores',top,true)
       if(!loaded.scores.length&&!failure){
         const empty=document.createElement('p')
-        empty.textContent='No public scores yet. Personal plays stay private unless you publish.'
+        empty.textContent='No scores yet. Play a round to get ranked automatically.'
         drawer.append(empty)
       }
       if(!top.length)group('Your recent plays',mine.slice(0,3))
     }else if(drawerTab==='personal'){
-      group('Your plays · Private',mine)
+      group('Your recent plays',mine)
       if(!mine.length&&!failure){status.textContent='Play a round to start your history.';drawer.append(status)}
     }else{
       const own=mine.filter(r=>r.replay)
-      group('Your recordings · Private',own)
+      group('Your replays',own)
       group('Public replays',loaded.replays)
       if(!own.length&&!loaded.replays.length&&!failure){status.textContent='No recordings yet.';drawer.append(status)}
     }
@@ -662,6 +766,13 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       }catch{} // The return control remains available even if a frame navigates.
     },{once:true})
   }
+  const onCabinetMessage=e=>{
+    if(disposed||!frame)return
+    if(e.origin!==globalThis.location?.origin)return
+    if(e.source!==frame.contentWindow)return
+    if(e.data?.type==='id-cabinet-close')api.close()
+  }
+  if(frame&&globalThis.addEventListener)globalThis.addEventListener('message',onCabinetMessage)
   dialog.classList.add('game-view')
   dialog.classList.toggle('framed',!!frame)
   if(headerIcon)header.insertBefore(headerIcon,header.firstChild||exit)
@@ -676,6 +787,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   api.onClose(()=>{
     disposed=true
     request?.abort()
+    closeReplaySheet()
+    globalThis.removeEventListener?.('message',onCabinetMessage)
     globalThis.removeEventListener?.('online',refresh)
     menu.remove()
     dialog.classList.remove('tools-open')

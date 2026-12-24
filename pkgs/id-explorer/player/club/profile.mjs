@@ -33,11 +33,18 @@ export function identity(host,id) {
   host.append(card);
   let profileKey="guest",avatar,entry,previous,people,active=true,epoch=0;
   const hosted=document.body.hasAttribute("data-launchpad");
+  const params=new URLSearchParams(location.search);
+  const fromSuper=params.get("return")==="super" || window.parent!==window;
   if(hosted){
-    const back=el("a","← Launchpad");
+    const back=el("a",fromSuper?"← Super":"← Launchpad");
     back.className="player-launchpad";
-    back.href="/try/store/";
-    back.target="_blank";back.rel="noopener noreferrer";
+    back.href=fromSuper?"/try/super/":"/try/store/";
+    if(fromSuper && window.parent!==window){
+      back.onclick=e=>{
+        e.preventDefault();
+        window.parent.postMessage({type:"id-cabinet-close"},location.origin);
+      };
+    }
     host.append(back);
   }
   const remote=()=>hosted && document.body.hasAttribute("data-people");
@@ -81,15 +88,14 @@ export function identity(host,id) {
     }
     if(!account||row)write(profileKey,entry);
     show();
-    who.textContent=account?"Launchpad account":"Guest on this device";
+    who.textContent=account?"Launchpad account":"Guest (not signed in)";
     previous=read(profileKey+"/"+id);
     latest.textContent=typeof previous?.summary==="string"?"Last result here · "+previous.summary:"";
     save.textContent=account&&remote()?"Save public profile":"Apply";
-    notice.textContent=account&&remote()?"Your public name and color follow this ID.":"Local name and color. Invited players can see your name.";
+    notice.textContent=account&&remote()?"Your profile and linked accounts follow this ID on Cloudflare.":"Sign in to sync your profile across devices.";
     if(hosted){
-      const link=el("a",account?"Profile and colors":"Sign in with Launchpad");
-      link.href=account?"/try/community/?id="+account:"/try/store/?signin=1";
-      link.target="_blank";link.rel="noopener";
+      const link=el("a",account?"Profile & linked accounts":"Sign in with Launchpad");
+      link.href=account?"/try/community/?id="+account+(fromSuper?"&from=super":""):"/try/store/?signin=1";
       if(account&&remote())link.onclick=async e=>{
         e.preventDefault();
         const {inspectPerson}=await import("../../community/people.mjs");
@@ -98,7 +104,14 @@ export function identity(host,id) {
       who.append(" · ",link);
     }
   }
-  use(null);
+  entry={name:"Player",hue:null,code:0};
+  if(hosted){
+    badge.textContent="Checking profile…";
+    who.textContent="Checking your Launchpad profile…";
+    notice.textContent="";
+  }else{
+    use(null);
+  }
   async function refresh(){
     const attempt=++epoch;
     let account=null;
@@ -118,7 +131,7 @@ export function identity(host,id) {
     }catch{
       if(attempt===epoch){
         use(account);
-        notice.textContent="Profile check unavailable. You can still play locally.";
+        notice.textContent="Profile check unavailable. Cached profile shown; syncing resumes when online.";
       }
     }finally{if(attempt===epoch)active=true;}
   }
@@ -146,7 +159,7 @@ export function identity(host,id) {
       return;
     }
     entry={...entry,name,hue};
-    notice.textContent=write(profileKey,entry)?"Saved for every game in this browser.":"Available until you leave this page.";
+    notice.textContent=write(profileKey,entry)?"Cached locally.":"Available until you leave this page.";
     show();
   };
   window.addEventListener("id-profile-updated",e=>{

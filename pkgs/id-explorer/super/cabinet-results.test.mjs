@@ -43,21 +43,31 @@ test('Merge oracle: one play per run, local scores and offline replays survive a
   assert.deepEqual(personalPlays(appId,'local',[],[remote]),[])
 })
 
-test('Transport oracle: public and private rankings are separate, trust tiers survive and no raw account IDs render',async()=>{
+test('Transport oracle: public and private rankings are separate, trust tiers survive, viewerRank surfaces and no raw account IDs render',async()=>{
   const mine=cabinetHistoryRow(completed(90),appId,owner)
   const calls=[]
   const response=await fetchCabinetScores({id:appId},{owner,fetchImpl:async(url,options)=>{
-    const u=new URL(url,'https://id.test'), own=u.searchParams.has('mine')
+    const u=new URL(url,'https://id.test'), own=u.searchParams.has('mine'), league=u.pathname==='/try/league/api'
     calls.push(url)
-    assert.equal(options.credentials,own?'same-origin':'omit')
-    return {ok:true,json:async()=>u.pathname==='/try/league/api'?
-      {scope:appId,rows:[{displayName:'Night',score:65,rank:1}],selfReportedRows:[{name:other,score:8000,rank:1}],
+    assert.equal(options.credentials,(own||league)?'same-origin':'omit')
+    if(league){
+      assert.equal(u.searchParams.get('trust'),'all')
+      assert.equal(u.searchParams.get('aroundViewer'),'1')
+    }
+    return {ok:true,json:async()=>league?
+      {scope:appId,totalPlayers:10000,viewerRank:{rank:9420,totalPlayers:10000,score:90,trust:'verified'},
+        viewerWindow:[{displayName:'You',score:90,rank:9420,trust:'verified'}],
+        rows:[{displayName:'Night',score:65,rank:1}],selfReportedRows:[{name:other,score:8000,rank:1}],
         stepAssistedRows:[{score:45}],offlineRows:[{score:56}]}:
       {items:own?[{...mine,local:false}]:[{appId,runId:'public123',endedAt:35,score:65}]}}
   }})
   assert.equal(calls.length,3)
   assert.deepEqual(response.scores.map(r=>r.tier),['Verified','Self-reported','Step-assisted','Offline'])
   assert.equal(response.scores[0].player,'Night')
+  assert.equal(response.totalPlayers,10000)
+  assert.equal(response.viewerRank?.rank,9420)
+  assert.equal(response.viewerRank?.totalPlayers,10000)
+  assert.equal(response.viewerWindow.length,1)
   assert.equal(response.publicPlays,1)
   assert.equal(response.replays[0].id,'public123')
   assert.equal(response.personal[0].score,90)

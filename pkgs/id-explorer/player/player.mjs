@@ -288,9 +288,31 @@ const id = edition ? (midway.has(selected) || classics.has(selected) ? selected 
   aliases.get(queryId) || queryId;
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
+function isReturnToSuper() {
+  if (presentation.get("return") === "super") return true;
+  try {
+    const ref = new URL(document.referrer);
+    return ref.origin === location.origin && ref.pathname.startsWith("/try/super/");
+  } catch { return false; }
+}
+function isSuperCabinet() {
+  return window.parent !== window && (presentation.get("cabinet")==="1" || isReturnToSuper());
+}
+function navigatePlayer(url) {
+  if (immersive || isReturnToSuper() || isSuperCabinet()) location.replace(url);
+  else location.assign(url);
+}
+const POOL_EXCLUDED_RE = /^(?:super-)?(?:backroom-)?pool(?:-table)?$/;
+function isPoolApp(appId) {
+  if (typeof appId !== "string") return false;
+  const norm = appId.trim().toLowerCase().replace(/[\s_./\\:+]+/g, "-").replace(/^-+|-+$/g, "");
+  return POOL_EXCLUDED_RE.test(norm) || POOL_EXCLUDED_RE.test(norm.replace(/-/g, ""));
+}
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (isReturnToSuper()) url.searchParams.set("return", "super");
+  if (presentation.get("cabinet")==="1") url.searchParams.set("cabinet", "1");
   if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && (midway.has(id) || id==="pacifism")) url.searchParams.delete("seed");
@@ -454,15 +476,27 @@ function collectRunSettings() {
   return s;
 }
 
+function emitSyncState(state, { pending = 0, bytes, label } = {}) {
+  try {
+    const detail = { state, pending };
+    if (Number.isFinite(bytes)) detail.bytes = bytes;
+    if (label) detail.label = label;
+    window.dispatchEvent(new CustomEvent("id-sync-state", { detail }));
+  } catch {}
+}
+
 function automaticGameArchive() {
   return Boolean(isRunHosted() && (playable || boardGames.has(id) || meta?.category==="game") &&
-    !isNonGameUtility && document.body.hasAttribute("data-private-saves") && gameBackupEnabled());
+    !isNonGameUtility && (!document.body.hasAttribute("data-private-saves") || gameBackupEnabled()));
 }
 function activeRunConsent() {
   if (!isRunHosted() || document.body.hasAttribute("data-private-saves") && !gameBackupEnabled()) {
     return { privateArchive: false, publicGraph: false };
   }
-  return replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: automaticGameArchive() });
+  const publicEligible = !isPoolApp(id);
+  const auto = automaticGameArchive();
+  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, defaultPublic: auto && publicEligible });
+  return { privateArchive: Boolean(base?.privateArchive), publicGraph: Boolean(publicEligible && base?.privateArchive && base?.publicGraph !== false) };
 }
 
 async function persistLocalRun(finalized = false) {
@@ -505,28 +539,110 @@ function flushRunToServer({ keepalive = false } = {}) {
     if (!runSession) return;
     const bundle = runSession.exportBundle();
     if (!bundle.frames.length) return;
+    const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
+    const ended = runSession.lifecycle === "ended";
+    if (!pending.length && !ended) return;
+    if (navigator.onLine === false) {
+      const stats = await runStore?.stats?.().catch(() => null);
+      emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+      return;
+    }
+    emitSyncState("uploading", { pending: pending.length || 1, label: "Syncing to Cloudflare…" });
     if (!runStartedRemote) {
       const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
-      if (!startRes.ok) return;
+      if (!startRes.ok) {
+        const stats = await runStore?.stats?.().catch(() => null);
+        emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+        return;
+      }
       runStartedRemote = true;
     }
-    const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
-    if (!pending.length) return;
-    const res = await runSync.flushFrames(bundle.header.runId, pending, { keepalive });
-    if (res.ok) {
+    if (pending.length) {
+      const res = await runSync.flushFrames(bundle.header.runId, pending, { keepalive });
+      if (!res.ok) {
+        const stats = await runStore?.stats?.().catch(() => null);
+        emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+        return;
+      }
       runAckedSeq = pending.at(-1).seq;
-      if (runSession.lifecycle === "ended" && runStore) {
+    }
+    if (ended) {
+      let verifiedFlag = false;
+      let rankLabel = "Synced to Cloudflare";
+      if (!isPoolApp(bundle.header.appId) && !keepalive) {
+        const vr = await runSync.verifyRun(bundle.header.runId).catch(() => null);
+        if (vr?.ok && vr.data) {
+          verifiedFlag = Boolean(vr.data.verified);
+          if (Number.isSafeInteger(vr.data.rank) && Number.isSafeInteger(vr.data.totalPlayers)) {
+            rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+          }
+        }
+      }
+      if (runStore) {
         const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
         if (stored) {
           stored.synced = true;
+          if (verifiedFlag) stored.verified = true;
           await runStore.putRun(stored).catch(() => null);
           void replayPanel?.refreshRunList?.();
           void replayPanel?.refreshCacheMeter?.();
         }
       }
+      const stats = await runStore?.stats?.().catch(() => null);
+      emitSyncState("synced", { pending: stats?.unsyncedCount ?? 0, bytes: stats?.unsyncedBytes, label: rankLabel });
+    } else {
+      emitSyncState("synced", { pending: 0, label: "Synced to Cloudflare" });
     }
-  }).catch(() => null);
+  }).catch(async () => {
+    const stats = await runStore?.stats?.().catch(() => null);
+    emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+  });
   return runSyncPromise;
+}
+
+let queueFlushing = false;
+async function flushQueuedRuns() {
+  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false) return;
+  const owner = verifiedRunSyncOwner();
+  if (!owner) return;
+  const consent = activeRunConsent();
+  if (!consent.privateArchive) return;
+  queueFlushing = true;
+  try {
+    const all = await runStore.listRuns({ limit: 50 }).catch(() => []);
+    const pendingRuns = all.filter((r) => {
+      const p0 = r?.header?.participants?.[0]?.playerId;
+      if (p0 && p0 !== owner) return false;
+      const ended = r?.summary?.lifecycle === "ended";
+      return !r.synced || (ended && !r.verified && !isPoolApp(r.appId));
+    });
+    if (!pendingRuns.length) return;
+    emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
+    for (const row of pendingRuns) {
+      if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
+      const full = await runStore.getRun(row.runId).catch(() => null);
+      if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
+      if (full.header.runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
+      const up = await runSync.uploadBundle({
+        header: { ...full.header, consent: { privateArchive: true, publicGraph: !isPoolApp(full.appId) && consent.publicGraph } },
+        frames: full.frames,
+      }).catch(() => null);
+      if (!up?.ok) continue;
+      full.synced = true;
+      if (full.summary?.lifecycle === "ended" && !isPoolApp(full.appId)) {
+        const vr = await runSync.verifyRun(full.header.runId).catch(() => null);
+        if (vr?.ok && vr.data?.verified) full.verified = true;
+      }
+      await runStore.putRun(full).catch(() => null);
+    }
+    void replayPanel?.refreshRunList?.();
+    void replayPanel?.refreshCacheMeter?.();
+    const stats = await runStore.stats().catch(() => null);
+    const remaining = stats?.unsyncedCount ?? 0;
+    emitSyncState(remaining > 0 ? "queued" : "synced", { pending: remaining, bytes: stats?.unsyncedBytes, label: remaining > 0 ? `${remaining} queued offline` : "Synced to Cloudflare" });
+  } finally {
+    queueFlushing = false;
+  }
 }
 
 function startFreshRunSession({ seed = currentSeed, paused: initPaused = false, bootstrap = runBootstrap, payload = undefined } = {}) {
@@ -595,16 +711,27 @@ function archiveDetachedSession(prevSession, reason) {
         const pending = bundle.frames.filter((f) => f.seq > prevAcked);
         if (!pending.length) return;
         const fr = await runSync.flushFrames(bundle.header.runId, pending);
-        if (fr.ok && runStore) {
-          const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
-          if (stored) {
-            stored.synced = true;
-            await runStore.putRun(stored).catch(() => null);
-            void replayPanel?.refreshRunList?.();
-            void replayPanel?.refreshCacheMeter?.();
+        if (fr.ok) {
+          let verifiedFlag = false;
+          if (!isPoolApp(bundle.header.appId)) {
+            const vr = await runSync.verifyRun(bundle.header.runId).catch(() => null);
+            if (vr?.ok && vr.data?.verified) verifiedFlag = true;
           }
+          if (runStore) {
+            const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
+            if (stored) {
+              stored.synced = true;
+              if (verifiedFlag) stored.verified = true;
+              await runStore.putRun(stored).catch(() => null);
+              void replayPanel?.refreshRunList?.();
+              void replayPanel?.refreshCacheMeter?.();
+            }
+          }
+          emitSyncState("synced", { pending: 0, label: "Synced to Cloudflare" });
         }
-      }).catch(() => null);
+      }).catch(() => {
+        emitSyncState("queued", { pending: 1, label: "Queued offline — syncing when online" });
+      });
     }
   }
 }
@@ -615,6 +742,8 @@ async function finishAndArchiveRun(reason = "finished", { keepalive = false } = 
     try { runSession.end({ reason, seat: player }); } catch {}
   }
   await persistLocalRun(true);
+  if (edition) emitSyncState("offline", { pending: 0 });
+  else if (!verifiedRunSyncOwner()) emitSyncState("local-cache", { pending: 0, label: "Cached locally · sign in to sync" });
   await flushRunToServer({ keepalive });
 }
 
@@ -1292,7 +1421,7 @@ function input(text,repeating=false,computerSeat) {
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
-        location.assign(appLink(next));
+        navigatePlayer(appLink(next));
       }
     }
   },repeating);
@@ -1997,7 +2126,7 @@ function gameShelf(instantiate) {
   const choose = target=>{
     if (target===id) return dialog.close();
     if (edition) location.hash = target;
-    else location.assign(appLink(target));
+    else navigatePlayer(appLink(target));
   };
   picker.onchange = ()=>choose(picker.value);
   dialog.onclose=()=>{
@@ -2302,15 +2431,15 @@ async function chooseStorage() {
     notebookScope="/"+scope;
   }
   if (document.body.hasAttribute("data-private-saves") && recoveryOwner) {
-    const note="Saves use this ID’s private backup settings. The local copy stays on this device.";
+    const note="Runs and saves sync automatically to Cloudflare; the local copy is a fast cache and offline queue.";
     const explain=(selector,text)=>{
       const target=document.querySelector(selector);
       if (target) target.textContent=text;
     };
     explain("#manage-slots p","Choose A, B or C. Saving replaces only that slot. "+note);
     explain("#progress small",note+" Each save replaces the last for this version.");
-    explain("#copies p",note+" Files may include earlier edits or deleted items. Public posts stay separate.");
-    explain("#recovery p","Your session reopens on this device."+(device ? " Link a second ID before clearing app data to keep access to private backups." : ""));
+    explain("#copies p",note+" Files may include earlier edits or deleted items.");
+    explain("#recovery p","Your session caches locally and syncs when online."+(device ? " Link a second ID before clearing app data to keep access to your account." : ""));
   }
 }
 function capture() {
@@ -2358,8 +2487,13 @@ function watchOwner() {
         deviceSession=owner===recoveryOwner && await signedInDevice(recoveryOwner);
         if (deviceSession && !previous && !locked) {
           void flushRunToServer();
+          void flushQueuedRuns();
           void replayPanel?.refreshRunList?.();
         }
+      } else if (!locked && verifiedRunSyncOwner()) {
+        void flushRunToServer();
+        void flushQueuedRuns();
+        void replayPanel?.refreshRunList?.();
       }
     }).finally(()=>{ checking=null; });
   };
@@ -2567,12 +2701,21 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
-  if (document.body.dataset.directGame==="page") {
+  if (isSuperCabinet() && !edition) {
+    const back=document.createElement("button");
+    back.type="button";
+    back.id="leave-game";
+    back.setAttribute("aria-label","Back to Super");
+    back.textContent="←";
+    back.onclick=()=>window.parent.postMessage({ type: "id-cabinet-close" }, location.origin);
+    header.prepend(back);
+  } else if (document.body.dataset.directGame==="page") {
     if (!edition) {
       const back=document.createElement("a");
       back.id="leave-game";
-      back.href="/try/store/";
-      back.setAttribute("aria-label","Back to Launchpad");
+      const toSuper=isReturnToSuper();
+      back.href=toSuper?"/try/super/":"/try/store/";
+      back.setAttribute("aria-label",toSuper?"Back to Super":"Back to Launchpad");
       back.textContent="←";
       header.prepend(back);
     }
@@ -2594,7 +2737,7 @@ function cabinetTools() {
     const mark=document.createElement("span");
     mark.className="cabinet-offline";
     mark.textContent="* Offline";
-    mark.title="Temporary game on this device";
+    mark.title="Offline cached copy — syncs when online";
     header.append(mark);
   }
   function switchView(open) {
@@ -2637,7 +2780,7 @@ async function start() {
     document.body.classList.add("arcade-library");
     const main=document.querySelector("main");
     main.classList.add("game-gallery");
-    await gallery(main,{choose:key=>location.assign(appLink(key)),download:true});
+    await gallery(main,{choose:key=>navigatePlayer(appLink(key)),download:true});
     identity(main.querySelector(".shelf-top"),id);
     document.body.dataset.state="library";
     return;
@@ -2936,7 +3079,7 @@ async function start() {
         trail?.restart();
         const fresh=new URL(location.href);
         fresh.searchParams.delete("seed");
-        location.assign(fresh.href);
+        navigatePlayer(fresh.href);
       };
     }
   }
@@ -3052,7 +3195,7 @@ async function start() {
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
-  if (cabinet) $("status").textContent="* Offline · Temporary game · "+$("status").textContent;
+  if (cabinet) $("status").textContent="* Offline · Cached copy · "+$("status").textContent;
   runStore = createLocalRunStore();
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
@@ -3163,11 +3306,13 @@ async function start() {
   }
   document.body.dataset.state = "ready";
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
+    void flushQueuedRuns();
     // Keep ongoing games backed up before a WebView is evicted. The
     // existing owner, consent and sequence checks also cover this timer.
     setInterval(()=>{
-      if (!document.hidden && !locked && !replayActive && !pair?.live && runSession && !restoring) {
-        void flushRunToServer();
+      if (!document.hidden && !locked && !replayActive && !pair?.live && !restoring) {
+        if (runSession) void flushRunToServer();
+        void flushQueuedRuns();
       }
     },30000);
   }

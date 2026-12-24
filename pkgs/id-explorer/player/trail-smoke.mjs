@@ -216,7 +216,7 @@ try{
   assert.ok(await control("Watch saved").isDisabled());
   await control("Stop").click();
   await control("Save to device").click();
-  await status("Saved on this device");
+  await status("Cached locally");
   await control("Clear clip").click();
   assert.ok(await control("Review").isDisabled());
   phase="account isolation";
