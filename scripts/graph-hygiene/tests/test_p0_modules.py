@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import sys
 import unittest
+import unittest.mock
 from datetime import UTC, datetime
 from pathlib import Path
 
