@@ -1,3 +1,4 @@
+import {normalizeTable} from './backroom.mjs'
 import {boothTone,design,hallFloor,setting} from './events.mjs'
 
 // Fixed north. Locations are centres of footprints, not of the elevated sprite.
@@ -40,10 +41,19 @@ export function floor(api) {
   }
   const dynamic=(o,when)=>Object.defineProperty(o,'solid',{enumerable:true,get:when})
   function wall(x,y,u,v) {
-    place('wall',(x+u)/2,(y+v)/2,Math.abs(x-u)||20,Math.abs(y-v)||20)
+    return place('wall',(x+u)/2,(y+v)/2,Math.abs(x-u)||20,Math.abs(y-v)||20)
   }
   function shutter(key,x,y,w,h) {
-    dynamic(place('shutter',x,y,w,h,'',{key}),()=>api.read(key,false))
+    const door=place('shutter',x,y,w,h,'',{key})
+    dynamic(door,()=>api.read?.(key,false)??false)
+    // A closed service door is its own control. Once open, let taps walk
+    // through it and leave closing to the existing occupancy timer.
+    if(key==='breakroom'){
+      let prompt='Open door'
+      Object.defineProperty(door,'label',{
+        enumerable:true,get:()=>door.solid?prompt:'',set:value=>{prompt=value||'Open door'}
+      })
+    }
   }
   // Envelope, maintenance passage, open-ended south partition, den and locked office.
   wall(-1460,220,-1460,5336)
@@ -58,7 +68,7 @@ export function floor(api) {
   wall(72,780,840,780)
   wall(840,220,840,1840)
   wall(-1460,1840,-1180,1840)
-  wall(-348,1840,840,1840)
+  const atriumWall=wall(-348,1840,840,1840)
   shutter('arcade',-764,1840,832,20)
   place('button',-304,1880,32,24,'Shutter',{key:'arcade'})
   wall(-1460,2640,840,2640)
@@ -79,7 +89,11 @@ export function floor(api) {
   function lounge(x,y,tone='wine',kind='table',booth) {
     const first=objects.length
     couch(x,y-84,tone,'s')
-    place(kind,x,y,116,54,kind==='cards'?'Cards':'')
+    // A raised tabletop overhangs its supporting base. The shared floor
+    // model drives navigation, server validation and player collisions;
+    // allow even large feet (13px radius) right up to the visible edge.
+    const topW=116,topH=54,inset=13
+    place(kind,x,y,topW-2*inset,topH-2*inset,kind==='cards'?'Cards':'',{topW,topH,surfaceHeight:25})
     seat(x-84,y+72,tone,{facing:'e'})
     seat(x+84,y+72,tone,{facing:'w'})
     if(booth)for(const o of objects.slice(first)){
@@ -124,16 +138,17 @@ export function floor(api) {
   place('music',-1200,1910,176,58,'Compose')
   couch(-966,2030,'teal','s')
   couch(276,2080,'teal','s')
-  place('pool',538,1200,122,226,'Pool')
-  place('chess',550,1540,82,76,'Chess')
+  place('pool',538,1200,122,226,'Pool',{surfaceHeight:32})
+  place('chess',550,1540,82,76,'Chess',{surfaceHeight:25})
   seat(550,1468,'metal',{activity:'chess',facing:'s'})
   seat(550,1612,'metal',{activity:'chess',facing:'n'})
   place('crt',730,870,134,60,'Computer')
   seat(730,936,'metal',{activity:'crt',facing:'n'})
   place('shelf',726,1796,206,62)
-  place('shelf',792,1698,72,136)
+  place('shelf',792,1697,72,136)
   place('sink',552,1796,132,62,'Sink')
-  place('fridge',446,1788,76,78,'Fridge')
+  // paintY=1841 orders the fridge after the South wall cutaway extrusion (y=1840) so the lower handle stays unoccluded.
+  place('fridge',446,1788,76,78,'Fridge',{paintY:1841})
   seat(346,1662,'metal',{facing:'n'})
   seat(278,1662,'metal',{facing:'n'})
   let slot=0
@@ -182,7 +197,24 @@ export function floor(api) {
     place('button',l-48,b+44,32,24,'Pitch rails',{key:gateKey})
   })
 
-  function draw(c,x,y,w,h) {
+  // Extend the public tile grid behind the partition. This layer never
+  // exposes private fixtures, and repaints the raised face of the south wall.
+  const arcadeCover={...plans[0],right:plans[1].right}
+  function coverInterior(c,x,y,w,h,alpha){
+    c.save()
+    c.globalAlpha=alpha
+    c.beginPath();c.rect(-62,230,892,1600);c.clip()
+    draw(c,x,y,w,h,true)
+    for(const u of [28,260,566,766]){
+      if(u<x-w/2-80||u>x+w/2+80||y+h/2<1600||y-h/2>1760)continue
+      paint(c,{kind:'plant',size:1,x:u,y:1740,w:44,h:34})
+      paint(c,{kind:'plant',size:.65,x:u+42,y:1748,w:28,h:22})
+    }
+    paint(c,atriumWall)
+    c.restore()
+  }
+
+  function draw(c,x,y,w,h,cover=false) {
     const l=x-w/2,t=y-h/2,r=x+w/2,b=y+h/2
     const box=(u,v,a,d,col)=>{c.fillStyle=col;c.fillRect(u,v,a,d)}
     const visible=(u,v,a,d)=>u-a/2<r&&u+a/2>l&&v-d/2<b&&v+d/2>t
@@ -193,7 +225,7 @@ export function floor(api) {
       Den:['#191831','#262042',64,52]
     }
     c.save()
-    for(const area of plans) {
+    for(const area of cover?[arcadeCover]:plans) {
       const {left,top,right,bottom,name}=area
       if(left>=r||top>=b||right<=l||bottom<=t)continue
       const [a,z,dx,dy]=tile[name],boards=dy<=32
@@ -224,6 +256,7 @@ export function floor(api) {
       }
       c.restore()
     }
+    if(cover){c.restore();return}
     box(82,230,748,540,p.ink)
     box(2640,230,422,330,p.ink)
     // Inlaid carpets. Keep transit paths free of signage.
@@ -266,8 +299,9 @@ export function floor(api) {
     c.restore()
   }
 
+  let lastTable,table
   function paint(c,o) {
-    const {x,y,w,h,kind}=o
+    const {x,y,kind}=o,w=o.topW??o.w,h=o.topH??o.h
     const a=-w/2,b=-h/2
     if(kind==='cabinet'&&o.game) return api.cabinet(c,o)
     c.save()
@@ -316,6 +350,17 @@ export function floor(api) {
       }
       case 'rail': case 'gate': case 'shutter': {
         const e=kind==='shutter'?75:26, hue=kind==='gate'?p.gold:kind==='shutter'?p.rose:p.neon
+        if(o.key==='breakroom'){
+          // Visible from either approach, including a narrow camera that
+          // stops at the wall centre. The chevrons point into the doorway.
+          for(const side of [-1,1]){
+            for(let j=0;j<2;j++)for(let i=0;i<6;i++){
+              const u=side*(24+18*j+i*2)
+              rect(u,-2-i*2,4,4,o.solid?p.gold:p.mint)
+              rect(u,-2+i*2,4,4,o.solid?p.gold:p.mint)
+            }
+          }
+        }
         if(!o.solid){
           if(kind==='shutter'&&h>w){
             rect(a-2,b,w+4,h,'#100d2455')
@@ -424,12 +469,22 @@ export function floor(api) {
         counter(25)
         if(kind==='chess') {
           c.translate(0,-25)
-          const {board,flipped}=api.read('chess',{})
+          // Use the same snapshot as the open table. Validate once per shared edit.
+          const current=api.read('chess',null)
+          if(!table||current!==lastTable){
+            table=normalizeTable(current)
+            lastTable=current
+          }
+          const checkers=table.mode==='checkers'
+          const {board,flipped}=checkers?table.checkers:table.chess
           if(flipped)c.rotate(Math.PI)
           for(let i=0;i<8;i++)for(let j=0;j<8;j++){
             rect(i*8-32,j*8-32,8,8,(i+j)%2?p.pine:p.ivory)
-            const piece=board?.[j*8+i]??(j<2?'p':j>=6?'P':'.')
-            if(piece!=='.')oval(i*8-28,j*8-28,3,3,piece===piece.toLowerCase()?p.ink:p.gold)
+            const piece=board[j*8+i]
+            if(piece==='.')continue
+            const light=checkers?piece.toLowerCase()==='w':piece===piece.toUpperCase()
+            oval(i*8-28,j*8-28,3,3,light?p.gold:p.ink)
+            if(checkers&&piece===piece.toUpperCase())oval(i*8-28,j*8-28,1.5,1.5,light?p.ink:p.gold)
           }
         } else if(kind==='cards') {
           rect(a+6,b-19,w-12,h-12,p.teal)
@@ -548,5 +603,5 @@ export function floor(api) {
       }
     }
   }
-  return {objects,room,bounds,draw,paint,setPalette}
+  return {objects,room,bounds,draw,paint,coverInterior,setPalette}
 }

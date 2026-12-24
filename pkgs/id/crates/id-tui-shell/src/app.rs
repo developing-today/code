@@ -227,7 +227,11 @@ impl App {
                         if self.chat_offset > 0 {
                             let (width, _) = render::chat_dimensions(self.viewport);
                             let added = self.session.events().last().map_or(0, |event| {
-                                render::wrap_chat_line(&present::event_line(&self.session, event), width).len()
+                                render::wrap_chat_line(
+                                    &present::event_line(&self.session, event),
+                                    width,
+                                )
+                                .len()
                             });
                             self.chat_offset = self.chat_offset.saturating_add(added);
                             self.clamp_chat_offset();

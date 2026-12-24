@@ -1,6 +1,7 @@
 //! Closed Roc request declarations derived from registry metadata.
 //!
-//! First composer slice for #21984. The dated design record lives under
+//! Typed declarations and the pure-profile composition seam for #21984. The
+//! dated design record lives under
 //! `doc/2026-12-11T15-30-00Z_feature_typed_roc_requests/` in the repository.
 
 use std::collections::BTreeSet;
@@ -20,9 +21,12 @@ use crate::world_caps::{ArgumentSchema, ArgumentType, ProviderKind, PurityLevel}
 /// Unsupported declarations fail closed rather than receive untyped payloads.
 pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result<String> {
     let names = request_names(doc)?;
-    // An empty surface needs the pure platform's no-request ABI rather than a
-    // fabricated inhabited request tag. Keep that integration for the composer.
+    // An empty pure surface omits the capability module entirely rather than
+    // fabricating an inhabited request tag. Other empty declarations fail closed.
     if names.is_empty() {
+        if purity == PurityLevel::L1Pure {
+            return Ok(String::new());
+        }
         bail!("empty request surface requires the pure platform ABI");
     }
 
@@ -93,6 +97,12 @@ pub fn generate_cap_result(doc: &CapRequirementsDoc, purity: PurityLevel) -> Res
     // Use the same declaration, scope and purity admission as the request side.
     generate_cap_req(doc, purity)?;
     let names = request_names(doc)?;
+    if names.is_empty() {
+        if purity == PurityLevel::L1Pure {
+            return Ok(String::new());
+        }
+        bail!("empty result surface requires the pure platform ABI");
+    }
     let mut source =
         String::from("# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n");
     for name in names {
@@ -130,7 +140,10 @@ pub fn compose_capability_declarations(
     purity: PurityLevel,
 ) -> Result<Option<RocCapabilityDeclarations>> {
     if request_names(doc)?.is_empty() {
-        return Ok(None);
+        if purity == PurityLevel::L1Pure {
+            return Ok(None);
+        }
+        bail!("empty request surface requires the pure platform ABI");
     }
 
     // Build both before returning so callers cannot publish a request-only
@@ -231,10 +244,16 @@ mod tests {
     }
 
     #[test]
-    fn pure_profile_composition_omits_the_capability_pair() {
+    fn pure_empty_profile_emits_no_request_or_result_declarations() {
         // Oracle: platform-pure.roc omits RocCap and wants for an empty surface.
+        let empty = doc(&[]);
+        assert_eq!(generate_cap_req(&empty, PurityLevel::L1Pure).unwrap(), "");
         assert_eq!(
-            compose_capability_declarations(&doc(&[]), PurityLevel::L1Pure).unwrap(),
+            generate_cap_result(&empty, PurityLevel::L1Pure).unwrap(),
+            ""
+        );
+        assert_eq!(
+            compose_capability_declarations(&empty, PurityLevel::L1Pure).unwrap(),
             None
         );
     }

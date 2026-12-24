@@ -2,6 +2,7 @@ import cal.Anniversary
 import cal.DateSet
 import cal.Monthly
 import cal.Recurrence
+import cal.Weekly
 import cal.Yearly
 
 IcalSetConsumer := {}.{}
@@ -75,6 +76,33 @@ expect {
             Ok(dates) =>
                 !rrule.truncated and List.map(rrule.dates, key) == [20240131, 20240331, 20240531, 20240731]
                 and List.map(dates, key) == [20240229, 20240331, 20240731, 20240831]
+        }
+    }
+}
+
+# A two-week civil rule keeps its Monday anchor across December to January.
+# Explicit dates do not use COUNT, and an excluded occurrence is not replaced.
+expect {
+    start = civil(2023, 12, 29)
+    through = civil(2024, 2, 29)
+    rule : Weekly.Rule
+    rule = {
+        start, interval: 2,
+        weekdays: [Recurrence.Weekday.Friday, Recurrence.Weekday.Monday],
+        ending: Weekly.Ending.Count(5), excluded: [],
+    }
+    off_week = civil(2024, 1, 1)
+    duplicate = civil(2024, 1, 8)
+    clash = civil(2024, 1, 9)
+    tail = civil(2024, 2, 2)
+    additions = [tail, duplicate, off_week, clash, off_week]
+    exclusions = [start, civil(2024, 1, 12), clash]
+    match Weekly.preview(rule, start, through, 10) {
+        Err(_) => Bool.False
+        Ok(rrule) => match DateSet.compose(rrule.dates, additions, exclusions) {
+            Err(_) => Bool.False
+            Ok(dates) => !rrule.truncated and List.map(rrule.dates, key) == [20231229, 20240108, 20240112, 20240122, 20240126]
+                and List.map(dates, key) == [20240101, 20240108, 20240122, 20240126, 20240202]
         }
     }
 }

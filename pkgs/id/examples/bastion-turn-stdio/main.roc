@@ -1,3 +1,11 @@
+## Bastion Turn tactical puzzle — `roc-stdio` platform binding.
+##
+## Binds the 3-callback native (`x64musl`) line-oriented stdio contract in
+## `../roc-stdio/platform.roc` (`init : U64 -> Model`, `update : Model, Str -> Model`,
+## `view : Model -> Str`), driven by `../roc-stdio/host/src/stdio_host.zig`
+## (newline-delimited stdin/stdout and `0x1B`/C1 escape stripping).
+## Unlike the 8-callback `../roc-world/ABI.md` Plaza v1 `wasm32` contract,
+## `roc-stdio` omits `layout`, `records`, `wants`, `snapshot`, and `restore`.
 app [program] {
     pf: platform "../roc-stdio/platform.roc",
     rescue: "../../packages/id-bastion-turn/package.roc",
@@ -53,9 +61,10 @@ update = |model, input| match Str.trim(input) {
     "tidegate" => start(Bastion.Mission.Tidegate)
     "restart" => start(model.state.mission)
     "orders" => { ..model, reply: legal_orders(model.state) }
+    "hint" => { ..model, reply: hint(model.state) }
     "undo" => undo(model)
     "checkpoint" => { ..model, reply: checkpoint(model) }
-    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay/tidegate selects a map; orders previews safe choices; undo reverts the last turn; checkpoint and load resume a run." }
+    "help" => { ..model, reply: "n/e/s/w move; wait passes one turn; seal closes a valve under R; reach E after both valves. canal/relay/tidegate selects a map; orders previews safe choices; hint suggests one rescue order; undo reverts the last turn; checkpoint and load resume a run." }
     "quit" => { ..model, reply: "BYE bastion-turn" }
     "look" | "" => model
     command => if command == "load" or Str.starts_with(command, "load|") { restore(model, command) }
@@ -85,6 +94,17 @@ legal_orders : Bastion.State -> Str
 legal_orders = |state| match Bastion.legal(state) {
     [] => "ORDERS none"
     orders => Str.join_with(["ORDERS ", Str.join_with(List.map(orders, order_key), ", ")], "")
+}
+
+hint : Bastion.State -> Str
+hint = |state| match Bastion.route(state) {
+    Ok([]) => "HINT already evacuated"
+    Ok(steps) => match List.get(steps, 0) {
+        Ok(order) => Str.join_with(["HINT try ", order_key(order)], "")
+        Err(_) => "HINT unavailable"
+    }
+    Err(Bastion.RouteFailure.NoRoute) => "HINT no route within remaining turns"
+    Err(Bastion.RouteFailure.InvalidState) => "HINT unavailable"
 }
 
 parse_order : Str -> Try(Bastion.Order, Str)
