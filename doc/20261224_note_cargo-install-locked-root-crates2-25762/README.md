@@ -9,7 +9,7 @@ Refs #25762, #21513. Primary source: Cargo book, `cargo install`
   published `Cargo.lock` instead of re-resolving to the newest compatible
   versions. Without it, two installs a week apart can silently pick
   different transitive deps. It matters whenever the binary must be
-  reproducible or auditable (CI, fleet images); it can also *fail* the
+  reproducible or auditable (CI, fleet images); it can also _fail_ the
   install if the published lockfile references yanked/incompatible versions
   — that failure is the point: it surfaces drift instead of hiding it.
 - `--root <dir>`: install into `<dir>/bin` instead of `$CARGO_HOME`

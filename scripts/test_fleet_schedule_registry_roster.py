@@ -182,8 +182,6 @@ class OpenChamberScheduleRegistryTest(unittest.TestCase):
         )
 
 
-
-
 # --- GFM table structure validation (#29450) -------------------------------
 #
 # Every table in the registry must be contiguous (no stray blank lines
@@ -295,29 +293,22 @@ class RegistryTableStructureTest(unittest.TestCase):
         self.assertEqual(registry_table_errors(text), [])
 
     def test_column_count_mismatch_names_line_and_counts(self):
-        text = (
-            "## S (2 entries)\n\n"
-            "| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 |\n"
-        )
+        text = "## S (2 entries)\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 |\n"
         errors = registry_table_errors(text)
         self.assertTrue(
-            any("line 6" in e and "1 columns" in e and "expected 2" in e for e in errors),
+            any(
+                "line 6" in e and "1 columns" in e and "expected 2" in e for e in errors
+            ),
             errors,
         )
 
     def test_blank_line_split_is_rejected(self):
-        text = (
-            "## S (2 entries)\n\n"
-            "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n| 3 | 4 |\n"
-        )
+        text = "## S (2 entries)\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n| 3 | 4 |\n"
         errors = registry_table_errors(text)
         self.assertTrue(any("contiguous" in e for e in errors), errors)
 
     def test_heading_count_mismatch_is_rejected(self):
-        text = (
-            "## S (3 entries)\n\n"
-            "| a | b |\n| --- | --- |\n| 1 | 2 |\n"
-        )
+        text = "## S (3 entries)\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n"
         errors = registry_table_errors(text)
         self.assertTrue(
             any("states 3" in e and "1 data rows" in e for e in errors), errors
@@ -331,11 +322,9 @@ class RegistryTableStructureTest(unittest.TestCase):
         self.assertEqual(registry_table_errors(text), [])
 
     def test_escaped_pipe_does_not_split_a_cell(self):
-        text = (
-            "## S (1 entry)\n\n"
-            "| a | b |\n| --- | --- |\n| x \\| y | 2 |\n"
-        )
+        text = "## S (1 entry)\n\n| a | b |\n| --- | --- |\n| x \\| y | 2 |\n"
         self.assertEqual(registry_table_errors(text), [])
+
 
 if __name__ == "__main__":
     unittest.main()

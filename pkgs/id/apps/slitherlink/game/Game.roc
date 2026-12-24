@@ -668,9 +668,6 @@ solving_moves = |model| {
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## Every puzzle in the bank, under every transform, passes the check.
 expect List.all(bank, |p| List.all(RocList.range(0, 8), |t| build(0, 0, t, p).unique))
 
@@ -723,17 +720,17 @@ expect update(deal(1, 5), 0, "line h 2 3").edges == set_at(List.repeat(0, 60), 7
 expect update(deal(1, 5), 0, "Cross V 1 1").history == ["cross v 1 1"]
 expect {
     g = deal(1, 5)
-    a = update(g, 0, click("primary", 5, 2))
-    b = update(a, 0, click("primary", 5, 2))
-    c = update(b, 0, click("primary", 5, 2))
-    d = update(c, 0, click("secondary", 0, 1))
-    e = update(d, 0, click("secondary", 0, 1))
+    a = update(g, 0, Pointer.click("primary", 5, 2))
+    b = update(a, 0, Pointer.click("primary", 5, 2))
+    c = update(b, 0, Pointer.click("primary", 5, 2))
+    d = update(c, 0, Pointer.click("secondary", 0, 1))
+    e = update(d, 0, Pointer.click("secondary", 0, 1))
     a.history == ["line h 2 3"] and (state_of(b.edges, 7)) == 2 and c.edges == g.edges and d.history == ["line h 2 3", "cross h 2 3", "clear h 2 3", "cross v 1 1"] and e.edges == g.edges
 }
-expect update(deal(1, 5), 0, click("primary", 0, 0)) == deal(1, 5)
-expect update(deal(1, 5), 0, click("primary", 1, 1)) == deal(1, 5)
-expect update(deal(1, 5), 0, click("middle", 1, 0)) == deal(1, 5)
-expect update(deal(1, 5), 0, click("primary", 11, 0)) == deal(1, 5)
+expect update(deal(1, 5), 0, Pointer.click("primary", 0, 0)) == deal(1, 5)
+expect update(deal(1, 5), 0, Pointer.click("primary", 1, 1)) == deal(1, 5)
+expect update(deal(1, 5), 0, Pointer.click("middle", 1, 0)) == deal(1, 5)
+expect update(deal(1, 5), 0, Pointer.click("primary", 11, 0)) == deal(1, 5)
 
 ## Win detection, for every size, and no moves after the win.
 expect List.all([5, 7, 10], |size| {

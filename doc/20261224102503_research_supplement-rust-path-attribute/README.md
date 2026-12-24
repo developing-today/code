@@ -22,12 +22,12 @@ In the second example, a codebase can place module root files in subdirectories 
 
 The Rust Reference defines distinct relative-path resolution rules depending on whether `#[path]` is placed on a non-inline module (`mod name;`) or an inline module (`mod name { ... }`):
 
-| Declaration Form | Resolution Behavior |
-| --- | --- |
-| Non-inline `#[path = "x.rs"] mod a;` | Loads `x.rs` relative to the directory of the current source file; child modules inside `a` resolve relative to `x.rs`'s parent directory. |
-| Inline `#[path = "dir"] mod a { mod b; }` | Sets the base directory for child out-of-line modules (`b` resolves to `dir/b.rs` or `dir/b/mod.rs`) relative to the current directory. |
-| Nested inline `#[path]` modules | Each nested `#[path]` appends to the enclosing module's resolved directory path. |
-| Platform path separators | Forward slashes (`/`) are portable across Unix and Windows targets in `#[path]` string literals. |
+| Declaration Form                          | Resolution Behavior                                                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Non-inline `#[path = "x.rs"] mod a;`      | Loads `x.rs` relative to the directory of the current source file; child modules inside `a` resolve relative to `x.rs`'s parent directory. |
+| Inline `#[path = "dir"] mod a { mod b; }` | Sets the base directory for child out-of-line modules (`b` resolves to `dir/b.rs` or `dir/b/mod.rs`) relative to the current directory.    |
+| Nested inline `#[path]` modules           | Each nested `#[path]` appends to the enclosing module's resolved directory path.                                                           |
+| Platform path separators                  | Forward slashes (`/`) are portable across Unix and Windows targets in `#[path]` string literals.                                           |
 
 ## 3. Conditional Compilation Patterns
 

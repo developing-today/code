@@ -43,8 +43,9 @@ def cap_negative_ttl(soa_ttl, soa_minimum):
     return min(soa_ttl, soa_minimum)
 
 
-def synthesis_decision(*, validated, proof_complete, lookup_error=False,
-                       classification="nxdomain"):
+def synthesis_decision(
+    *, validated, proof_complete, lookup_error=False, classification="nxdomain"
+):
     """Decide whether a negative answer may be synthesized from cache.
 
     Any lookup error, unvalidated data, or incomplete NSEC/NSEC3 proof

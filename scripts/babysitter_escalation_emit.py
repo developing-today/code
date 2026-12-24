@@ -10,12 +10,20 @@ reason). Escalations below ladder step 2 are refused: the design
 emits only for step >= 2 / stuck / waiting-on-Drew cases, which the
 caller expresses by passing step >= 2.
 """
+
 import json
 from datetime import datetime
 
 SCHEMA = "babysitter-escalation:v1"
-VERDICTS = ("stalled", "waiting", "errored", "walled", "blocked",
-            "done-unreported", "finished-unverified")
+VERDICTS = (
+    "stalled",
+    "waiting",
+    "errored",
+    "walled",
+    "blocked",
+    "done-unreported",
+    "finished-unverified",
+)
 POOL_STATES = ("open", "walled", "unknown")
 
 
@@ -28,20 +36,44 @@ def _ts(value):
         raise ValueError(f"not ISO-8601: {value!r}") from None
 
 
-def build_record(*, session_id, location, verdict, first_seen_at,
-                 last_activity_at, pool, nudges_used_today,
-                 ladder_step_reached, action_taken, recommended_next,
-                 evidence, task_id=None, issue=None, pr=None,
-                 blocker_verbatim=None):
+def build_record(
+    *,
+    session_id,
+    location,
+    verdict,
+    first_seen_at,
+    last_activity_at,
+    pool,
+    nudges_used_today,
+    ladder_step_reached,
+    action_taken,
+    recommended_next,
+    evidence,
+    task_id=None,
+    issue=None,
+    pr=None,
+    blocker_verbatim=None,
+):
     if verdict not in VERDICTS:
         raise ValueError(f"verdict not in design vocabulary: {verdict!r}")
-    if not isinstance(ladder_step_reached, int) or isinstance(ladder_step_reached, bool) \
-            or not 2 <= ladder_step_reached <= 4:
+    if (
+        not isinstance(ladder_step_reached, int)
+        or isinstance(ladder_step_reached, bool)
+        or not 2 <= ladder_step_reached <= 4
+    ):
         raise ValueError("escalations emit only at ladder step 2..4")
-    if not isinstance(nudges_used_today, int) or isinstance(nudges_used_today, bool) \
-            or nudges_used_today < 0:
+    if (
+        not isinstance(nudges_used_today, int)
+        or isinstance(nudges_used_today, bool)
+        or nudges_used_today < 0
+    ):
         raise ValueError("nudges_used_today must be a non-negative int")
-    if not isinstance(pool, dict) or set(pool) != {"provider", "model", "used_percent", "state"}:
+    if not isinstance(pool, dict) or set(pool) != {
+        "provider",
+        "model",
+        "used_percent",
+        "state",
+    }:
         raise ValueError("pool must carry provider/model/used_percent/state")
     if pool["state"] not in POOL_STATES:
         raise ValueError(f"pool.state not in design vocabulary: {pool['state']!r}")
@@ -76,8 +108,9 @@ def render_report(record):
 def render_agent_note(record):
     bound = record["bound"]
     ref = bound.get("issue") or bound.get("task_id") or "unbound"
-    return (f"<!-- agent-note:v1 state=escalated ref={ref} -->\n\n"
-            + render_report(record))
+    return f"<!-- agent-note:v1 state=escalated ref={ref} -->\n\n" + render_report(
+        record
+    )
 
 
 def render_park_reason(record):

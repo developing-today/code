@@ -357,7 +357,7 @@ mod tests {
 
     fn area(ns: &str, path: &[&str], start: Option<i64>, end: Option<i64>) -> Area {
         Area {
-            namespace: ns.to_string(),
+            namespace: ns.to_owned(),
             path_prefix: path.iter().map(ToString::to_string).collect(),
             time: TimeRange { start, end },
         }
@@ -365,7 +365,7 @@ mod tests {
 
     fn point(ns: &str, path: &[&str], time: i64) -> AreaPoint {
         AreaPoint {
-            namespace: ns.to_string(),
+            namespace: ns.to_owned(),
             path: path.iter().map(ToString::to_string).collect(),
             time,
         }

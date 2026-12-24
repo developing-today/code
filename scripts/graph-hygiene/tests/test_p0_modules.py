@@ -20,7 +20,12 @@ if str(_ROOT) not in sys.path:
 
 from graph_hygiene.manifests import load_p0_p3_manifests
 from graph_hygiene.models import GraphSnapshot
-from graph_hygiene.p0_audit import plan_p0_3, plan_p0_4, plan_p0_7, verify_commit_on_main
+from graph_hygiene.p0_audit import (
+    plan_p0_3,
+    plan_p0_4,
+    plan_p0_7,
+    verify_commit_on_main,
+)
 from graph_hygiene.p0_blockers import plan_p0_2, plan_p0_5, plan_p0_6, plan_p0_blockers
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "sample_graph.json"
@@ -206,10 +211,17 @@ class TestVerifyCommitOnMainGitEnv(unittest.TestCase):
             calls.append(kwargs)
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
-        leaked = {name: "/decoy" for name in (
-            "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            "GIT_COMMON_DIR")}
+        leaked = {
+            name: "/decoy"
+            for name in (
+                "GIT_DIR",
+                "GIT_WORK_TREE",
+                "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                "GIT_COMMON_DIR",
+            )
+        }
         with unittest.mock.patch.dict(os.environ, {**leaked, "DD_KEEP": "1"}):
             ok, _ = verify_commit_on_main("/repo", "a" * 40, runner=runner)
         self.assertTrue(ok)
@@ -234,10 +246,14 @@ class TestVerifyCommitOnMainGitEnv(unittest.TestCase):
 
     def test_decoy_repo_commit_does_not_verify_against_real_repo(self) -> None:
         def git(repo, *args):
-            env = {k: v for k, v in os.environ.items()
-                   if not k.startswith("GIT_")}
-            subprocess.run(["git", "-C", str(repo), *args], check=True,
-                           capture_output=True, text=True, env=env)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            subprocess.run(
+                ["git", "-C", str(repo), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
+            )
 
         with tempfile.TemporaryDirectory() as td:
             real, decoy = Path(td) / "real", Path(td) / "decoy"
@@ -249,20 +265,20 @@ class TestVerifyCommitOnMainGitEnv(unittest.TestCase):
                 (repo / "f.txt").write_text(repo.name)
                 git(repo, "add", "f.txt")
                 git(repo, "commit", "-qm", repo.name)
-            env = {k: v for k, v in os.environ.items()
-                   if not k.startswith("GIT_")}
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
             decoy_sha = subprocess.run(
                 ["git", "-C", str(decoy), "rev-parse", "HEAD"],
-                check=True, capture_output=True, text=True, env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+                env=env,
             ).stdout.strip()
             # Sanity: the decoy commit verifies against the decoy itself.
             ok, _ = verify_commit_on_main(decoy, decoy_sha)
             self.assertTrue(ok)
             # Under a leaked GIT_DIR pointing at the decoy, the real-repo
             # proof must still judge the real repo and refuse.
-            with unittest.mock.patch.dict(
-                os.environ, {"GIT_DIR": str(decoy / ".git")}
-            ):
+            with unittest.mock.patch.dict(os.environ, {"GIT_DIR": str(decoy / ".git")}):
                 ok, _ = verify_commit_on_main(real, decoy_sha)
             self.assertFalse(ok)
 

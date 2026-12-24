@@ -265,6 +265,25 @@ export const AUTHOR_TOPS_SCHEMA: string[] = [
   ]),
 ];
 
+/** A counter bumped by every change to the rows `heads()` reads
+ * (chains, the waiting pool and proof ids), so a caller can tell the
+ * heads are unchanged without reading them (#30258). */
+const HEADS_VERSION_BUMP = `INSERT INTO bridge_heads_version (k, v) VALUES (1, 1)
+       ON CONFLICT (k) DO UPDATE SET v = v + 1`;
+
+// Its own table, not bridge_meta: it is local and never migrated, like
+// the other kept state, so an imported store starts counting afresh.
+export const HEADS_VERSION_SCHEMA: string[] = [
+  "CREATE TABLE IF NOT EXISTS bridge_heads_version (k INTEGER PRIMARY KEY CHECK (k = 1), v INTEGER NOT NULL)",
+  ...["chains", "waiting", "proof_ids"].flatMap((t) =>
+    ["INSERT", "UPDATE", "DELETE"].map(
+      (op) =>
+        `CREATE TRIGGER IF NOT EXISTS bridge_heads_version_${t}_${op.toLowerCase()} AFTER ${op} ON bridge_${t} BEGIN
+       ${HEADS_VERSION_BUMP}; END`,
+    ),
+  ),
+];
+
 /** The kept count, or a count of the rows where it is missing. */
 export const EVENT_COUNT_READ = `SELECT COALESCE((SELECT n FROM bridge_event_count WHERE k = 1),
   (SELECT COUNT(*) FROM bridge_events)) AS n`;
@@ -320,6 +339,7 @@ export const BRIDGE_SCHEMA: string[] = [
   ...CONSUMER_SCHEMA,
   ...RANGE_INDEX_SCHEMA,
   ...AUTHOR_TOPS_SCHEMA,
+  ...HEADS_VERSION_SCHEMA,
 ];
 
 /** One entry of the log's commit order (#22870). */
@@ -632,6 +652,14 @@ export class BridgeStore {
       });
     }
     return map;
+  }
+
+  /** The heads version (#30258): it changes whenever `heads()` could,
+   * and is null on a store that has not changed since it gained the
+   * counter, where nothing can be told from it. */
+  headsVersion(): string | null {
+    const rows = this.sql.exec("SELECT v FROM bridge_heads_version WHERE k = 1").toArray();
+    return rows.length === 0 ? null : String(rows[0].v);
   }
 
   /** Open fork reports, reconstructed from the tenant DB's fork proof rows.

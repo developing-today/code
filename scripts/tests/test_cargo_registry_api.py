@@ -15,8 +15,7 @@ class FramingTest(unittest.TestCase):
     def test_round_trip_little_endian(self):
         frame = mod.frame_publish(b'{"name":"x"}', b"CRATE")
         self.assertEqual(frame[:4], struct.pack("<I", 12))
-        self.assertEqual(mod.parse_publish_frame(frame),
-                         (b'{"name":"x"}', b"CRATE"))
+        self.assertEqual(mod.parse_publish_frame(frame), (b'{"name":"x"}', b"CRATE"))
 
     def test_big_endian_prefix_rejected_as_truncated(self):
         bad = struct.pack(">I", 2) + b"{}" + struct.pack(">I", 1) + b"c"
