@@ -1787,4 +1787,308 @@ test("Oracle: R5-M1 Iteration 2 hardening (consent validation, tampered bricks/r
   assert.equal(rlRow.frame_count, rlRally.frames.length);
 });
 
+test("Oracle: R5-M1 Iteration 3 regression (forged app_result scores stripped on non-scoreGame runs, GRAPH_BLOBS throw safe, D1 outage pending on /start and non-final/dup-final /frames, scoreGame rate limit pending)", async (t) => {
+  const { generateKeyPairSync, sign, verify } = await import("node:crypto");
+  const { canonicalRunJson } = await import("../../id/examples/roc-web-wasm/web/live-session.mjs");
+  const terminal = {
+    score: 30, lives: 0, bricks_left: 37,
+    app_result: { app_id: "bricks", outcome: "finished", players: ["player"], result_kind: "score", score: 30 },
+  };
+  const bytes = buildSyntheticRocWasmBytes(terminal);
+  const buildSha256 = sha256HexSync(bytes);
+  const release = {
+    module: new WebAssembly.Module(bytes),
+    buildSha256,
+    validatorSha256: buildSha256,
+    revision: "3".repeat(40),
+    abi: "id.roc-web-wasm/v1",
+  };
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const msg = (s) => Buffer.from("id.run.receipt/v1\n" + s);
+
+  const doDb = new DatabaseSync(":memory:");
+  const d1 = new DatabaseSync(":memory:");
+  t.after(() => { doDb.close(); d1.close(); });
+  for (const stmt of runsPublicSchemaSql) d1.exec(stmt);
+
+  const sql = {
+    exec(query, ...params) {
+      const stmt = doDb.prepare(query);
+      const bound = params.map((p) => (p instanceof ArrayBuffer ? new Uint8Array(p) : p));
+      if (/^\s*(SELECT|PRAGMA)/i.test(query) || /\bRETURNING\b/i.test(query)) {
+        return { toArray: () => stmt.all(...bound) };
+      }
+      stmt.run(...bound);
+      return { toArray: () => [] };
+    },
+  };
+  const state = {
+    id: { toString: () => "do-iter3-test" },
+    storage: {
+      sql,
+      async get() { return undefined; },
+      async put() {},
+      async getAlarm() { return null; },
+      async setAlarm() {},
+      async deleteAlarm() {},
+      transactionSync(fn) {
+        doDb.exec("BEGIN");
+        try { const out = fn(); doDb.exec("COMMIT"); return out; }
+        catch (err) { doDb.exec("ROLLBACK"); throw err; }
+      },
+    },
+  };
+  const owner = "u-" + "d".repeat(64);
+  let failD1Writes = false;
+  let throwGraphBlobs = false;
+  let graphBlobThrowCount = 0;
+  const verifyRateCounts = new Map();
+  const admit = (key, limit) => {
+    if (key.startsWith("runs-verify:")) {
+      const next = (verifyRateCounts.get(key) ?? 0) + 1;
+      verifyRateCounts.set(key, next);
+      return next <= limit;
+    }
+    return true;
+  };
+  const doEnv = {
+    RUN_VALIDATORS: { bricks: release },
+    RUN_ISSUER: origin,
+    GRAPH_BLOBS: null,
+  };
+  const env = {
+    RUN_VALIDATORS: { bricks: release },
+    RUN_ISSUER: origin,
+    get GRAPH_BLOBS() {
+      if (throwGraphBlobs) {
+        graphBlobThrowCount++;
+        throw new Error("Simulated GRAPH_BLOBS failure");
+      }
+      return null;
+    },
+    async signRunReceipt(text) {
+      return { algorithm: "Ed25519", keyId: "c".repeat(64), signature: sign(null, msg(text), privateKey).toString("hex") };
+    },
+    async verifyRunReceipt(text, sig) {
+      return verify(null, msg(text), publicKey, Buffer.from(sig.signature, "hex"));
+    },
+    async publishRunEvidence(object) {
+      return { id: sha256HexSync(canonicalRunJson(object)) };
+    },
+    GRAPH: {
+      async batch(stmts) { for (const st of stmts) await st.run(); },
+      prepare(query) {
+        const make = (args) => ({
+          async run() {
+            if (failD1Writes && /INSERT\s+INTO\s+runs_public/i.test(query)) {
+              throw new Error("Simulated D1 outage");
+            }
+            return d1.prepare(query).run(...args);
+          },
+          async all() { return { results: d1.prepare(query).all(...args) }; },
+          async first() { return d1.prepare(query).get(...args); },
+        });
+        return { ...make([]), bind: (...args) => make(args) };
+      },
+    },
+    STORE: {
+      idFromName: () => state.id,
+      get: () => ({ fetch: (url, init) => serveRuns(state, doEnv, new Request(url, init)) }),
+    },
+  };
+  doEnv.STORE = env.STORE;
+  const post = (p, body) =>
+    routeRuns(
+      new Request(origin + "/try/runs/" + p, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env,
+      { id: owner, guest: false },
+      admit,
+    );
+  const makeRallyRun = (runId, { tamper = false, forgedScore = false } = {}) => {
+    const s = new RunSession({
+      runId,
+      appId: "rally",
+      buildSha256: "rally-1",
+      seed: 42n,
+      settings: { hz: 60 },
+      guest: rallyGame,
+    });
+    s.start();
+    s.input({ direction: 1 });
+    s.tick({ interval: 16, mode: "play", now: s.header.startedAt + 16 });
+    s.end({ nowMs: s.header.startedAt + 32 });
+    const frames = structuredClone(s.frames);
+    if (tamper) frames.at(-1).stateHash = "b".repeat(64);
+    if (forgedScore) frames.at(-1).payload.app_result = { score: 100, metric: "points" };
+    const header = { ...s.header };
+    delete header.consent;
+    return { header, frames };
+  };
+  const makeUnregisteredRun = (runId) => {
+    const startedAt = 1700000000000;
+    const settings = { hz: 60 };
+    const header = {
+      format: "id.run/v1",
+      runId,
+      appId: "unregistered-toy",
+      appVersion: "1",
+      buildSha256: "a".repeat(64),
+      modeRoot: "player",
+      seed: "7",
+      settings,
+      settingsHash: hashSettingsSync(settings),
+      startedAt,
+      participants: [{ seat: 1, playerId: owner }],
+      offline: false,
+    };
+    const frames = [
+      { seq: 1, kind: "start", dtMs: 0, nowMs: startedAt, seat: 1, offline: false, payload: {} },
+      { seq: 2, kind: "input", dtMs: 16, nowMs: startedAt + 16, seat: 1, offline: false, payload: { tap: 1 } },
+      { seq: 3, kind: "end", dtMs: 16, nowMs: startedAt + 32, seat: 1, offline: false, payload: { app_result: { score: 100, metric: "points" } } },
+    ];
+    return { header, frames };
+  };
+  const makeBricksRun = async (runId) => {
+    const s = new RunSession({
+      runId,
+      appId: "bricks",
+      appVersion: "1",
+      seed: 3n,
+      settings: { appVersion: "1" },
+      buildSha256,
+      modeRoot: "player",
+      startedAt: 1000,
+      participants: [{ seat: 1, playerId: "local" }],
+      guest: await WebWasmApp.fromModule(release.module, 3n, { buildSha256 }),
+    });
+    s.start();
+    s.input("d", { nowMs: 2000 });
+    s.end({ nowMs: 2500 });
+    const bundle = s.exportBundle();
+    delete bundle.header.consent;
+    delete bundle.frames.at(-1).payload.app_result;
+    return bundle;
+  };
+
+  // 1a. Forged app_result.{score:100, metric:"points"} on tampered rally -> null in D1 runs_public & response, unranked
+  const forgedTamperedRally = makeRallyRun("iter3-forged-tamper-01", { tamper: true, forgedScore: true });
+  await ok(post("start", forgedTamperedRally.header));
+  const ftRes = await (await ok(post("iter3-forged-tamper-01/frames", { frames: forgedTamperedRally.frames }))).json();
+  assert.equal(ftRes.ok, true);
+  assert.equal(ftRes.verified, false);
+  assert.equal(ftRes.verificationStatus, "diverged");
+  assert.equal(ftRes.score, null);
+  const ftRow = d1.prepare("SELECT score, metric, status, replayed FROM runs_public WHERE run_id = ?").get("iter3-forged-tamper-01");
+  assert.equal(ftRow.score, null);
+  assert.equal(ftRow.metric, null);
+  assert.equal(ftRow.status, "ended");
+  assert.equal(ftRow.replayed, 0);
+
+  // 1b. Forged app_result on rate-limited rally -> null in D1 runs_public & response, unranked
+  verifyRateCounts.set("runs-verify:" + owner, 30);
+  const forgedRlRally = makeRallyRun("iter3-forged-rl-01", { forgedScore: true });
+  await ok(post("start", forgedRlRally.header));
+  const frlRes = await (await ok(post("iter3-forged-rl-01/frames", { frames: forgedRlRally.frames }))).json();
+  assert.equal(frlRes.ok, true);
+  assert.equal(frlRes.verified, false);
+  assert.equal(frlRes.verificationStatus, "rate_limited");
+  assert.equal(frlRes.score, null);
+  assert.equal(frlRes.syncState, "synced");
+  const frlRow = d1.prepare("SELECT score, metric, status, replayed FROM runs_public WHERE run_id = ?").get("iter3-forged-rl-01");
+  assert.equal(frlRow.score, null);
+  assert.equal(frlRow.metric, null);
+  assert.equal(frlRow.status, "ended");
+  assert.equal(frlRow.replayed, 0);
+  assert.deepEqual(await queryRunsPublicRank(env.GRAPH, { appId: "rally", settingsHash: forgedRlRally.header.settingsHash, score: 100 }), { rank: null, totalPlayers: 0 });
+  assert.equal(d1.prepare("SELECT COUNT(*) AS n FROM runs_public WHERE app_id = 'rally' AND score IS NOT NULL").get().n, 0);
+
+  // 4. Rate-limited scoreGame (bricks) -> syncState:'pending', stays out of runs_public
+  const rlBricks = await makeBricksRun("iter3-rl-bricks-01");
+  await ok(post("start", rlBricks.header));
+  const rlbRes = await (await ok(post("iter3-rl-bricks-01/frames", { frames: rlBricks.frames }))).json();
+  assert.equal(rlbRes.ok, true);
+  assert.equal(rlbRes.verified, false);
+  assert.equal(rlbRes.verificationStatus, "rate_limited");
+  assert.equal(rlbRes.score, null);
+  assert.equal(rlbRes.syncState, "pending");
+  assert.equal(d1.prepare("SELECT COUNT(*) AS n FROM runs_public WHERE run_id = ?").get("iter3-rl-bricks-01").n, 0);
+  verifyRateCounts.clear();
+
+  // 1c. Forged app_result on unregistered scoreless app -> null in DO mark_verified & D1 runs_public, unranked
+  const toy = makeUnregisteredRun("iter3-forged-toy-01");
+  await ok(post("start", toy.header));
+  const toyRes = await (await ok(post("iter3-forged-toy-01/frames", { frames: toy.frames }))).json();
+  assert.equal(toyRes.ok, true);
+  assert.equal(toyRes.verified, false);
+  assert.equal(toyRes.verificationStatus, "unverified_no_server_engine");
+  assert.equal(toyRes.score, null);
+  assert.equal(toyRes.run.score, null);
+  assert.equal(toyRes.run.metric, null);
+  const toyDoRow = doDb.prepare("SELECT score, metric FROM run_heads WHERE run_id = ?").get("iter3-forged-toy-01");
+  assert.equal(toyDoRow.score, null);
+  assert.equal(toyDoRow.metric, null);
+  const toyD1Row = d1.prepare("SELECT score, metric, status, replayed FROM runs_public WHERE run_id = ?").get("iter3-forged-toy-01");
+  assert.equal(toyD1Row.score, null);
+  assert.equal(toyD1Row.metric, null);
+  assert.deepEqual(await queryRunsPublicRank(env.GRAPH, { appId: "unregistered-toy", settingsHash: toy.header.settingsHash, score: 100 }), { rank: null, totalPlayers: 0 });
+  assert.equal(d1.prepare("SELECT COUNT(*) AS n FROM runs_public WHERE app_id = 'unregistered-toy' AND score IS NOT NULL").get().n, 0);
+
+  // 2. publishGraphRunAction throwing (env.GRAPH_BLOBS getter throws) during rally auto-verify AND manual /verify
+  throwGraphBlobs = true;
+  graphBlobThrowCount = 0;
+  const gbRally = makeRallyRun("iter3-graphblob-throw-01");
+  await ok(post("start", gbRally.header));
+  const gbEnd = await (await ok(post("iter3-graphblob-throw-01/frames", { frames: gbRally.frames }))).json();
+  assert.equal(gbEnd.ok, true);
+  assert.equal(gbEnd.verified, true);
+  assert.equal(gbEnd.run.replayed, true);
+  assert.equal(gbEnd.run.trust, "verified");
+  assert.equal(gbEnd.syncState, "synced");
+  assert.ok(graphBlobThrowCount >= 1, "expected publishGraphRunAction to hit throwing GRAPH_BLOBS getter during auto-verify");
+  const gbDoRow = doDb.prepare("SELECT replayed, trust FROM run_heads WHERE run_id = ?").get("iter3-graphblob-throw-01");
+  assert.equal(gbDoRow.replayed, 1);
+  assert.equal(gbDoRow.trust, "verified");
+
+  const throwsBeforeManual = graphBlobThrowCount;
+  const gbVerifyRes = await (await ok(post("iter3-graphblob-throw-01/verify", {}))).json();
+  assert.equal(gbVerifyRes.ok, true);
+  assert.equal(gbVerifyRes.verified, true);
+  assert.equal(gbVerifyRes.replayed, true);
+  assert.equal(gbVerifyRes.trust, "verified");
+  assert.ok(graphBlobThrowCount > throwsBeforeManual, "expected publishGraphRunAction to hit throwing GRAPH_BLOBS getter during manual /verify");
+  throwGraphBlobs = false;
+
+  // 3. Simulated D1 outage on syncPublicD1 during /start, non-final /frames, and duplicate final /frames
+  failD1Writes = true;
+  const outageRally = makeRallyRun("iter3-d1-outage-rally-01");
+  const outStart = await (await ok(post("start", outageRally.header))).json();
+  assert.equal(outStart.ok, true);
+  assert.equal(outStart.syncState, "pending");
+
+  const nonFinalFrames = outageRally.frames.slice(0, -1);
+  const outMid = await (await ok(post("iter3-d1-outage-rally-01/frames", { frames: nonFinalFrames }))).json();
+  assert.equal(outMid.ok, true);
+  assert.equal(outMid.syncState, "pending");
+
+  const finalFrame = outageRally.frames.slice(-1);
+  const outFinal = await (await ok(post("iter3-d1-outage-rally-01/frames", { frames: finalFrame }))).json();
+  assert.equal(outFinal.ok, true);
+  assert.equal(outFinal.verified, true);
+  assert.equal(outFinal.syncState, "pending");
+
+  const outDupFinal = await (await ok(post("iter3-d1-outage-rally-01/frames", { frames: finalFrame }))).json();
+  assert.equal(outDupFinal.ok, true);
+  assert.equal(outDupFinal.duplicate, true);
+  assert.equal(outDupFinal.syncState, "pending");
+
+  // Manual /verify intentionally keeps bestEffortSync: false so D1 outages surface loudly.
+  await assert.rejects(() => post("iter3-d1-outage-rally-01/verify", {}), /Simulated D1 outage/);
+  failD1Writes = false;
+});
+
+
 
