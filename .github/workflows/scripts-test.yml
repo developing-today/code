@@ -27,6 +27,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: lane-KR priority/low tranche 24 guards
         run: python3 scripts/storage_pool_layout_guard.py && python3 scripts/mcpx_embedding_surface_guard.py && python3 scripts/mcpx_docs_testing_strategy_guard.py && python3 scripts/egress_admission_guard.py && python3 -m unittest discover -s scripts/tests -p 'test_storage_pool_layout_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_mcpx_embedding_surface_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_mcpx_docs_testing_strategy_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_egress_admission_guard.py' -v && echo LANE-KR-VERIFY-PASS
+      - name: Run chord-replica/pg-amcheck/otel-memory-limiter/k8s-psa tests (#25579 #25577 #25576 #25575 lane-KX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_chord_replica_diversity_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_amcheck_sharelock_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_memory_limiter_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_psa_label_lint.py' -v
+          python3 scripts/chord_replica_diversity_check.py
+          python3 scripts/pg_amcheck_sharelock_guard.py
+          python3 scripts/otel_memory_limiter_lint.py
+          python3 scripts/k8s_psa_label_lint.py
       - name: Run id-pcap/bedside-enforcement/cron-conversion/feature-composition tests (#21453 #11756 #17079 #14056 lane-KP)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_id_pcap_replay_verifier.py' -v
