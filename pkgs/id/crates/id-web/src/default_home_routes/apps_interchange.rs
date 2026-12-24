@@ -849,3 +849,88 @@ mod tests {
         assert_eq!(connected_objects(&seeds, &events), expected);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn interchange_persisted_structs_reject_unknown_fields() {
+        let obj_err = serde_json::from_str::<InterchangeObject>(
+            r#"{
+                "id": "o1",
+                "namespace": "ns",
+                "title": "t",
+                "body": "b",
+                "owner": "alice",
+                "object_policy": {},
+                "revision": "r1",
+                "extra": 1
+            }"#,
+        )
+        .unwrap_err();
+        assert!(obj_err.to_string().contains("unknown field"));
+
+        let evt_err = serde_json::from_str::<InterchangeSignedEvent>(
+            r#"{"object_id": "o1", "refs": [], "extra": true}"#,
+        )
+        .unwrap_err();
+        assert!(evt_err.to_string().contains("unknown field"));
+
+        let state_err = InterchangeState::from_persisted_bytes(
+            br#"{"objects": {}, "signed_events": [], "restored": [], "rogue": 1}"#,
+        )
+        .unwrap_err();
+        assert!(state_err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn interchange_request_structs_reject_unknown_fields() {
+        let alias_ok: InterchangeAttachmentIn =
+            serde_json::from_str(r#"{"name": "a.txt", "data": "hello"}"#).unwrap();
+        assert_eq!(alias_ok.body, "hello");
+
+        let att_err = serde_json::from_str::<InterchangeAttachmentIn>(
+            r#"{"name": "a.txt", "body": "hello", "extra": 1}"#,
+        )
+        .unwrap_err();
+        assert!(att_err.to_string().contains("unknown field"));
+
+        let obj_req_err = serde_json::from_str::<InterchangeObjectPostReq>(
+            r#"{"id": "o1", "unexpected": true}"#,
+        )
+        .unwrap_err();
+        assert!(obj_req_err.to_string().contains("unknown field"));
+
+        let evt_req_err = serde_json::from_str::<InterchangeEventPostReq>(
+            r#"{"object_id": "o1", "unexpected": true}"#,
+        )
+        .unwrap_err();
+        assert!(evt_req_err.to_string().contains("unknown field"));
+
+        let exp_req_err = serde_json::from_str::<InterchangeExportReq>(
+            r#"{"out_dir": "out", "unexpected": true}"#,
+        )
+        .unwrap_err();
+        assert!(exp_req_err.to_string().contains("unknown field"));
+
+        let imp_req_err = serde_json::from_str::<InterchangeImportReq>(
+            r#"{"in_dir": "in", "unexpected": true}"#,
+        )
+        .unwrap_err();
+        assert!(imp_req_err.to_string().contains("unknown field"));
+
+        let nexp_err = serde_json::from_str::<NativeExportReq>(
+            r#"{"out_dir": "out", "unexpected": true}"#,
+        )
+        .unwrap_err();
+        assert!(nexp_err.to_string().contains("unknown field"));
+
+        let nimp_err = serde_json::from_str::<NativeImportReq>(
+            r#"{"archive": {}, "signature": "sig", "pubkey": "pk", "unexpected": true}"#,
+        )
+        .unwrap_err();
+        assert!(nimp_err.to_string().contains("unknown field"));
+    }
+}
