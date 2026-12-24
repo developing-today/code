@@ -2,7 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
-from io import BytesIO, StringIO
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -36,6 +36,13 @@ def completed(code=0, stdout="All (4) tests passed in 0.3 ms.\n"):
 
 
 class Conformance(unittest.TestCase):
+    def evidence_file(self, name, text):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / name
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
     def test_dedicated_external_must_be_listed_and_is_not_a_shared_guess(self):
         external = "scripts/roc-fixtures/portions/package.roc"
         own = "packages/id-portions/tests/package.roc"
@@ -163,12 +170,12 @@ class Conformance(unittest.TestCase):
 
     def test_check_cli_accepts_repeated_required_packages_without_running_tests(self):
         data, _ = self.record(None)
+        evidence = self.evidence_file("evidence.json", json.dumps(data))
         for required, status in [(["id-alpha", "id-gamma"], 0), (["id-alpha", "id-beta"], 2)]:
             flags = [flag for name in required for flag in ("--require-passed", name)]
             with (
                 self.subTest(required=required),
-                patch.object(sys, "argv", ["recorder", "check", "evidence.json", *flags]),
-                patch.object(Path, "open", return_value=BytesIO(json.dumps(data).encode("utf-8"))),
+                patch.object(sys, "argv", ["recorder", "check", evidence, *flags]),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -180,6 +187,7 @@ class Conformance(unittest.TestCase):
 
     def test_render_cli_requires_named_passes_before_printing_any_table(self):
         data, _ = self.record({"id-alpha"})
+        evidence = self.evidence_file("evidence.json", json.dumps(data))
         for required, expected, error in [
             ([], 0, ""),
             (["id-alpha"], 0, ""),
@@ -190,8 +198,7 @@ class Conformance(unittest.TestCase):
             flags = [flag for name in required for flag in ("--require-passed", name)]
             with (
                 self.subTest(required=required),
-                patch.object(sys, "argv", ["recorder", "render", "evidence.json", *flags]),
-                patch.object(Path, "open", return_value=BytesIO(json.dumps(data).encode("utf-8"))),
+                patch.object(sys, "argv", ["recorder", "render", evidence, *flags]),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", return_value=iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
@@ -216,10 +223,10 @@ class Conformance(unittest.TestCase):
         ]
         for action in ("check", "render"):
             for raw, diagnostic in invalid:
+                evidence = self.evidence_file("evidence.json", raw)
                 with (
                     self.subTest(action=action, diagnostic=diagnostic),
-                    patch.object(sys, "argv", ["recorder", action, "evidence.json"]),
-                    patch.object(Path, "open", return_value=BytesIO(raw.encode("utf-8"))),
+                    patch.object(sys, "argv", ["recorder", action, evidence]),
                     patch("roc_package_conformance.identity") as source,
                     redirect_stdout(StringIO()) as output,
                     redirect_stderr(StringIO()) as errors,
@@ -336,7 +343,8 @@ class Conformance(unittest.TestCase):
     def test_combine_cli_requires_final_union_pass_before_stdout(self):
         alpha, _ = self.record({"id-alpha"})
         gamma, _ = self.record({"id-gamma"})
-        records = {"alpha.json": alpha, "gamma.json": gamma}
+        records = [self.evidence_file(name, json.dumps(record))
+                   for name, record in (("alpha.json", alpha), ("gamma.json", gamma))]
         cases = [
             (["id-alpha", "id-gamma"], 0, ""),
             (["id-alpha", "id-beta"], 2, "recorded no-dedicated-fixture"),
@@ -347,8 +355,6 @@ class Conformance(unittest.TestCase):
             with (
                 self.subTest(required=required),
                 patch.object(sys, "argv", ["recorder", "combine", *records, *flags]),
-                patch.object(Path, "open", autospec=True,
-                             side_effect=lambda path, mode: BytesIO(json.dumps(records[path.name]).encode("utf-8"))),
                 patch("roc_package_conformance.identity", return_value=SOURCE),
                 patch("roc_package_conformance.base_rows", side_effect=lambda root: iter(ROWS)),
                 patch("roc_package_conformance.generate") as capture,
