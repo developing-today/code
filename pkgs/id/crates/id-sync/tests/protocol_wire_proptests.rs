@@ -94,7 +94,8 @@ proptest! {
         let encoded = postcard::to_allocvec(&req).expect("postcard encode succeeds");
         let decoded: MetaRequest =
             decode_meta_exact(&encoded).expect("decode_meta_exact succeeds on exact frame");
-        prop_assert_eq!(&decoded, &req);
+        // MetaRequest has no PartialEq; compare Debug form.
+        prop_assert_eq!(format!("{decoded:?}"), format!("{req:?}"));
 
         // Appending any non-empty trailing bytes must be refused.
         let mut with_trailing = encoded.clone();
@@ -114,7 +115,8 @@ proptest! {
         let encoded = postcard::to_allocvec(&req).expect("postcard encode succeeds");
         let decoded: MetaRequest =
             decode_meta_exact(&encoded).expect("decode_meta_exact succeeds on exact frame");
-        prop_assert_eq!(&decoded, &req);
+        // MetaRequest has no PartialEq; compare Debug form.
+        prop_assert_eq!(format!("{decoded:?}"), format!("{req:?}"));
 
         // Appending any non-empty trailing bytes must be refused.
         let mut with_trailing = encoded.clone();

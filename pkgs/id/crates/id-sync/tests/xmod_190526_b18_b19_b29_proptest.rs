@@ -248,7 +248,9 @@ proptest! {
         prop_assert!(ledger.is_empty());
         prop_assert_eq!(ledger.record(verified.clone()), Ok(()));
         prop_assert_eq!(ledger.len(), 1);
-        prop_assert_eq!(ledger.record(verified), Err(ReceiptError::DuplicateId(receipt_id)));
+        // Idempotent re-record of the identical receipt is Ok (b19
+        // record()); DuplicateId is only for same id, different receipt.
+        prop_assert_eq!(ledger.record(verified), Ok(()));
     }
 
     #[test]

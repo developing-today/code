@@ -37,10 +37,13 @@ proptest! {
         ttl in 1u64..5_000,
         peers in prop::collection::btree_map("[a-z0-9_-]{1,12}", any::<bool>(), 0..=8),
     ) {
-        let links: BTreeMap<String, LinkStatus> = peers
+        let mut links: BTreeMap<String, LinkStatus> = peers
             .into_iter()
             .map(|(p, ok)| (p, if ok { LinkStatus::Reachable } else { LinkStatus::Unreachable }))
             .collect();
+        // Production RouteObservation::decode rejects a self-link
+        // (peer == observer, b23 decode:213); drop any self-link.
+        links.remove(&observer);
         let obs = RouteObservation {
             observer,
             scope,

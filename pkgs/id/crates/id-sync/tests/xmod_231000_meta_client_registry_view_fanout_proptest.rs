@@ -168,9 +168,9 @@ proptest! {
             occupancy: Some(Occupancy::HasRoom),
         };
         let view = query(&[list], &filter, now);
-        prop_assert_eq!(view.entries.len(), 1);
+        prop_assert_eq!(view.rows.len(), 1);
 
-        let ids: Vec<String> = view.entries.iter().map(|e| e.short_id.clone()).collect();
+        let ids: Vec<String> = view.rows.iter().map(|e| e.short_id.clone()).collect();
         let collector = FanoutCollector::new("local-reg".to_owned(), ids.clone(), now, now + 500);
         let answer = collector.finish();
         prop_assert_eq!(answer.results, ids);

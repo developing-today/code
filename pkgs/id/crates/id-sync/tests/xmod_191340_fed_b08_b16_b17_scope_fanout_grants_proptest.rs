@@ -146,10 +146,12 @@ proptest! {
         ledger
             .record_use(&res_id, &spent_delta, now)
             .map_err(|e| TestCaseError::fail(format!("record_use failed: {e:?}")))?;
-        let final_spent = ledger
+        // Production ScopedLedger::close returns the REFUND (unused held
+        // amounts), not the spent total (b16 close:283).
+        let refund = ledger
             .close(&res_id)
             .map_err(|e| TestCaseError::fail(format!("close failed: {e:?}")))?;
-        prop_assert_eq!(final_spent.get(&Dimension::Work).copied(), Some(child_work));
+        prop_assert_eq!(refund.get(&Dimension::Work).copied(), Some(work_total - child_work));
         prop_assert_eq!(ledger.held(&q_scope, Dimension::Work), 0);
         prop_assert_eq!(ledger.spent(&q_scope, Dimension::Work), child_work);
     }

@@ -295,14 +295,8 @@ proptest! {
             rep_a.produce(&env, now + i as u64).unwrap();
         }
 
-        let ex = reconcile(
-            &mut rep_a,
-            &mut rep_b,
-            &scope_cfg,
-            None,
-            &GateEvidence::all_pass(),
-            now + 10,
-        );
+        // Production reconcile takes (first, second, config, now) (b09:517).
+        let ex = reconcile(&mut rep_a, &mut rep_b, &scope_cfg, now + 10);
 
         // Shared object converged symmetrically across both replicas.
         let inv_a = rep_a.inventory();

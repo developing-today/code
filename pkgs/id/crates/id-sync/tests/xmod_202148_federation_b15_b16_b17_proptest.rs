@@ -116,7 +116,7 @@ proptest! {
             Next::Ask(peer) => peer,
             Next::Stop(reason) => { prop_assert!(false, "unexpected stop {reason:?}"); String::new() },
         };
-        prop_assert_ne!(first, second);
+        prop_assert_ne!(first, second.clone());
         search.record_remote(&second, Answer::NotFound).expect("second remote answers");
         prop_assert_eq!(search.next(now), Ok(Next::Stop(StopReason::Exhausted)));
     }

@@ -87,7 +87,7 @@ proptest! {
                 }
             }
         }
-        prop_assert_eq!(collected, objects);
+        prop_assert_eq!(collected.clone(), objects);
 
         // Out-of-range resume position serves an empty completed page without panicking.
         let past_end = serving.serve_page(&ctx, &collected, (collected.len() as u64) + 50).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;

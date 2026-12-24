@@ -169,8 +169,10 @@ proptest! {
             Finish::Refused
         };
         prop_assert_eq!(persisted.finish, Some(expected_finish));
-        reopened.withdraw(&id).unwrap();
-        prop_assert!(reopened.entry(&id).is_none());
+        // Production withdraw only works on unattempted entries
+        // (envelope_outbox.rs:362-365): a finished entry stays.
+        prop_assert!(reopened.withdraw(&id).is_err());
+        prop_assert!(reopened.entry(&id).is_some());
     }
 
     /// `FrameV1` fails closed on reserved extension kind `0`, unsupported major versions,

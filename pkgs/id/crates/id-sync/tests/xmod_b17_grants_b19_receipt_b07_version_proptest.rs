@@ -15,6 +15,7 @@ use id_sync::federation::slices::b19_signed_receipt::{
     presence_response,
 };
 use id_sync::federation::slices::b20_request_identity::QueryBinding;
+use id_sync::federation::slices::b32_ingest_gate::payload_digest;
 use proptest::prelude::*;
 
 proptest! {
@@ -108,7 +109,9 @@ proptest! {
                 challenge,
                 response: resp,
             },
-            payload_digest: *blake3::hash(&content).as_bytes(),
+            // Production check_presence compares against b32
+            // payload_digest (SHA-256 of content), not blake3.
+            payload_digest: payload_digest(&content),
             signer: "peer-signer".to_owned(),
             signer_key,
             recipient_key,
@@ -146,10 +149,17 @@ proptest! {
         parents in prop::collection::vec(any::<[u8; 32]>(), 0..5),
         body in prop::collection::vec(any::<u8>(), 0..64),
     ) {
+        // Production encode canonicalizes parents (BTreeSet: sorted,
+        // deduped), so build the expected header the same way.
         let header = VersionHeader {
             object_id: obj_id,
             resolves,
-            parents: parents.clone(),
+            parents: {
+                let mut v = parents.clone();
+                v.sort();
+                v.dedup();
+                v
+            },
             body,
         };
         let encoded = header.encode();

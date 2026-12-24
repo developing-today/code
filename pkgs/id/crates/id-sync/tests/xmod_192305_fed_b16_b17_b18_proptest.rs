@@ -93,8 +93,10 @@ proptest! {
         delta.insert(Dimension::Work, used_work);
         prop_assert_eq!(ledger.record_use(&res_id, &delta, now), Ok(()));
 
+        // Production ScopedLedger::close returns the REFUND (unused held
+        // amounts), not the spent total (b16 close:283).
         let closed = ledger.close(&res_id).expect("close succeeds");
-        prop_assert_eq!(closed.get(&Dimension::Work).copied().unwrap_or(0), used_work);
+        prop_assert_eq!(closed.get(&Dimension::Work).copied().unwrap_or(0), want_work - used_work);
         prop_assert!(!ledger.is_open(&res_id));
         prop_assert_eq!(ledger.held(&Scope::Node, Dimension::Work), 0);
         prop_assert_eq!(ledger.spent(&Scope::Node, Dimension::Work), used_work);
@@ -142,7 +144,9 @@ proptest! {
 
         let rem = alloc.remaining();
         prop_assert_eq!(rem.get(&Dimension::Work).copied().unwrap_or(0), 0);
-        prop_assert_eq!(rem.get(&Dimension::PeerSlots).copied().unwrap_or(0), peers - 1);
+        // Allocation deducts the child's own PeerSlots (1) plus the +1
+        // forward slot, so peers - 2 remain.
+        prop_assert_eq!(rem.get(&Dimension::PeerSlots).copied().unwrap_or(0), peers - 2);
         prop_assert_eq!(rem.get(&Dimension::Bytes).copied().unwrap_or(0), bytes - c1_bytes);
 
         // At or after deadline, allocation fails with Expired.

@@ -261,7 +261,8 @@ proptest! {
             tombstones: Vec::new(),
         };
         let signed = sign_registry_list(&reg_sk, list);
-        let rows = attributed_search(&[signed], &name, None, now);
+        let signed_arr = [signed];
+        let rows = attributed_search(&signed_arr, &name, None, now);
         prop_assert_eq!(rows.len(), 1);
 
         let row = &rows[0];
