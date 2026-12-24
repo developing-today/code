@@ -23,7 +23,7 @@ Order set on 2026-12-24 from the live state of the open issues. It replaces the 
 
 1. **Make main believable.** `id` (#21916, #29429) and `mcpx` (#29470, #29501, #28540) are red, and fixes wait for runners. Every other verdict reads this signal.
 2. **Disk headroom on the laptop.** 70 GB of 3,371 GB is free (2.1%), against the watchdog's floor of 10% (#6797, #8988). A full disk stops the fleet.
-3. **Finish the queue's move to D1.** #22556 and its parts #14942 and #14987; #23208 records the live claim path refusing priority 15, which is the priority #22556 carries.
+3. **Finish the queue's move to D1.** Production claims reach D1 (#22556, #14942). Verify three scheduled snapshot refreshes and the replica drill (#14987). Four priority-15 tasks remain blocked after the December 14–16 rejections (#23208).
 4. **Test `id` before it merges.** The batched gate has run 6 batches and has none of the 10 consecutive green ones it needs (#12229); the smoke path is #27652.
 5. **Re-run the Phase 12 exit audit and tag `id/v0.12.0`** (#12231). The last audit had 8 of 9 criteria met, and the ninth has passed since. Needs item 1.
 

@@ -309,18 +309,28 @@ self_test() {
     return 1
   fi
   trap 'rm -rf "$tmp"' RETURN
+  local self_script
+  self_script="$(script_self_path)" || self_script=""
+  if [ -z "$self_script" ]; then
+    echo "release-gate self-test: cannot resolve script path" >&2
+    return 1
+  fi
   mkdir -p "$tmp/bin"
   cat >"$tmp/bin/gh" <<'FAKE_GH'
 #!/usr/bin/env bash
 set -euo pipefail
-endpoint="${2:-}"
+endpoint="${@: -1}"
 case "$endpoint" in
   */branches/main)
     printf '{"commit":{"sha":"%s"}}\n' "${RELEASE_GATE_FAKE_MAIN_SHA:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
     ;;
   */actions/workflows\?per_page=100)
+    if [ "${2:-}" != "--paginate" ] || [ "${3:-}" != "--slurp" ]; then
+      echo "workflow listing must paginate and slurp all pages" >&2
+      exit 8
+    fi
     cat <<'JSON'
-{"workflows":[{"id":1,"name":"nix ci"},{"id":2,"name":"id"},{"id":3,"name":"mcpx"},{"id":4,"name":"mcpx conformance"},{"id":5,"name":"mcpx nix build"},{"id":6,"name":"go modules build"},{"id":7,"name":"identity build"},{"id":8,"name":"map build"},{"id":9,"name":"id bench"},{"id":10,"name":"pm-console nightly"}]}
+[{"total_count":10,"workflows":[{"id":1,"name":"nix ci"}]},{"total_count":10,"workflows":[{"id":2,"name":"id"},{"id":3,"name":"mcpx"},{"id":4,"name":"mcpx conformance"},{"id":5,"name":"mcpx nix build"},{"id":6,"name":"go modules build"},{"id":7,"name":"identity build"},{"id":8,"name":"map build"},{"id":9,"name":"id bench"},{"id":10,"name":"pm-console nightly"}]}]
 JSON
     ;;
   */actions/workflows/*/runs\?*)
@@ -349,11 +359,18 @@ JSON
 esac
 FAKE_GH
   chmod +x "$tmp/bin/gh"
+  git init -q "$tmp/gate-repo" || {
+    echo "release-gate self-test: git init failed" >&2
+    return 1
+  }
 
   run_gate_case() {
     local fixture="$1" expected="$2" sha="${3:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" got=0
-    GH_FIXTURE="$fixture" GH_TOKEN=test GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
-      PATH="$tmp/bin:$PATH" bash "$0" "$sha" >"$tmp/output" 2>&1 || got=$?
+    (
+      cd "$tmp/gate-repo" &&
+        GH_FIXTURE="$fixture" GH_TOKEN=test GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
+          PATH="$tmp/bin:$PATH" bash "$self_script" "$sha"
+    ) >"$tmp/output" 2>&1 || got=$?
     if [ "$got" = "$expected" ]; then
       echo "ok: full gate fixture $fixture (exit $got)"
     else
@@ -744,10 +761,12 @@ if ! verdict_for_event "${GITHUB_EVENT_NAME:-push}" "$SHA" "$main_head"; then
 fi
 
 failures=0
-workflows_json="$(gh api "repos/$GH_REPO/actions/workflows?per_page=100")" ||
+workflows_pages_json="$(gh api --paginate --slurp "repos/$GH_REPO/actions/workflows?per_page=100")" ||
   die "could not list repository workflows"
+workflows_json="$(jq -c '[.[] | .workflows[]]' <<<"$workflows_pages_json")" ||
+  die "could not decode repository workflow pages"
 for wf in "${WATCHED_WORKFLOWS[@]}"; do
-  wid="$(jq -r --arg name "$wf" '.workflows[] | select(.name == $name) | .id' <<<"$workflows_json" | head -n 1)"
+  wid="$(jq -r --arg name "$wf" '.[] | select(.name == $name) | .id' <<<"$workflows_json" | head -n 1)"
   if [ -z "${wid:-}" ]; then
     verdict_fail "$wf: no workflow with that name (renamed? update release-gate.sh AND main-broken.yml together)"
     failures=$((failures + 1))
