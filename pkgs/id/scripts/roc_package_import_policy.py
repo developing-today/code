@@ -22,11 +22,10 @@ ZERO_DEPENDENCY_KIT = frozenset({
 })
 REQUIRED_ZERO_DEPENDENCY = frozenset({"id-sim-sdk"})
 ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)
-EXPOSES = re.compile(r"\bpackage\s*\[([^\]]*)\]")
 # Keep newlines so tokens hidden in comments/strings cannot become imports
 # and diagnostics can point to the exact offending line.
 NON_CODE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*')
-HEADER = re.compile(r"(?m)^\s*package\s+\[[^\]]*\]\s*\{([^}]*)\}")
+HEADER = re.compile(r"(?m)^\s*package\s+\[([^\]]*)\]\s*\{([^}]*)\}")
 IMPORT = re.compile(r'(?m)^[ \t]*import[ \t]+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|"")')
 ALIAS = re.compile(r"\b([a-zA-Z_]\w*)\s*:")
 NON_SOURCE = frozenset({"test", "tests", "dist", "target", "build"})
@@ -58,20 +57,19 @@ def inspect_packages(root):
             violations.append(f"{folder.name}/{manifest.name}: unsupported Roc package header")
             continue
         leading = source[:header.start(1)].splitlines()
+        # A module the manifest exposes is the package's own, even when it
+        # is generated and absent from a checkout (id-sprites' Gallery).
+        exposed = set(re.findall(r"[A-Z]\w*", header.group(1)))
         documented = folder.name in ZERO_DEPENDENCY_KIT or any(
             line.lstrip().startswith("#") and ZERO_DEPENDENCY.search(line) for line in leading
         )
         label = "zero-dependency" if documented else "unclassified"
         dependencies = []
-        aliases = ALIAS.findall(header.group(1))
-        if header.group(1).strip() and not aliases:
+        aliases = ALIAS.findall(header.group(2))
+        if header.group(2).strip() and not aliases:
             aliases = ["<unparsed package dependency>"]
         for alias in aliases:
             dependencies.append(f"{manifest.name}: package alias {alias}")
-        # A module the package itself exposes is in-package even when a build
-        # step generates its file (id-sprites' Gallery.roc comes from its gallery tools).
-        exposed = EXPOSES.search(code)
-        own_modules = set(re.findall(r"[A-Z]\w*", exposed.group(1))) if exposed else set()
         for path in sorted(folder.rglob("*.roc")):
             rel = path.relative_to(folder)
             if any(part.startswith(".") or part in NON_SOURCE for part in rel.parts[:-1]):
@@ -80,7 +78,7 @@ def inspect_packages(root):
             for match in IMPORT.finditer(code):
                 name = match.group(1)
                 if re.fullmatch(r"[A-Z]\w*", name) and (
-                    name in own_modules
+                    name in exposed
                     or (path.parent / (name + ".roc")).is_file()
                     or (folder / (name + ".roc")).is_file()
                 ):

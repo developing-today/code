@@ -276,7 +276,6 @@ outcomes = |count, sides| List.fold(List.repeat(0, count), 1, |acc, _x| {
     if acc > max_outcomes / sides { max_outcomes + 1 } else { acc * sides }
 })
 
-
 smaller : U64, U64 -> U64
 smaller = |a, b| if a < b { a } else { b }
 

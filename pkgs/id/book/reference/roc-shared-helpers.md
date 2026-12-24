@@ -1,0 +1,80 @@
+# Shared Roc helpers
+
+Every helper below used to be copied into dozens of apps. Call the shared
+function instead of writing it again. `scripts/roc_shared_helper_guard.py`
+runs in `roc-test.sh` and fails when an app pastes a known copy back in.
+`scripts/roc_helper_census.py` lists what is still copied.
+
+Paths in the alias column are written from an app package's `main.roc`, such
+as `apps/<app>/game/main.roc`.
+
+## Text, lists and numbers (`lib`)
+
+Alias: `lib: "../../../examples/roc-world/package.roc"`.
+
+| Need                                                  | Call                                                       |
+| ----------------------------------------------------- | ---------------------------------------------------------- |
+| Bytes to text, or `""` if not UTF-8                   | `RocText.text_of(bytes)`                                   |
+| Trim ASCII space, tab, CR and LF                      | `RocText.trim(text)`                                       |
+| ASCII lower or upper case                             | `RocText.lowercase(text)`, `RocText.uppercase(text)`       |
+| First space-separated word and the rest               | `RocText.split_first_word(text)`                           |
+| A number that must write back as the same text        | `RocText.canonical_u64(text)`                              |
+| One to `n` digits, or a fallback                      | `RocText.digits_u64_or(text, n, fallback)`                 |
+| Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)` |
+| The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`          |
+| Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                   |
+
+## JSON (`lib` and `json`)
+
+| Need                                 | Call                                                                        |
+| ------------------------------------ | --------------------------------------------------------------------------- |
+| Read a member with a fallback        | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
+| A member, or `Null`                  | `RocJson.get_or_null(value, key)`                                           |
+| An array of strings                  | `RocJson.from_strings(items)`                                               |
+| Encode, or a fallback when too large | `RocJson.encode_or(value, fallback)`                                        |
+| Quote a string as a JSON token       | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
+
+## Seeds, hashes and games
+
+| Need                                         | Call                                             | Alias                                                |
+| -------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------- |
+| Deal an unbiased index from a seed           | `Rng.park_miller_draw(state, count)`             | `rng: "../../../packages/id-rng/package.roc"`        |
+| Advance a xorshift state                     | `Rng.step(state)`                                | `rng`                                                |
+| SHA-256 as lowercase hex                     | `Sha256.hash_bytes(bytes)`                       | `hash: "../../../packages/id-hash/package.roc"`      |
+| Save, replay and report a seeded Midway game | `Tape.write`, `Tape.replay`, `Record.completion` | `kit: "../../../packages/id-midway-kit/package.roc"` |
+
+The book's [app development guide](../development/app-development.md) walks
+through the Midway kit.
+
+## Utility workspaces (`util`)
+
+Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
+
+| Need                                                           | Call                                                                              |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Save and restore a workspace on one line per record            | `Workspace.encode_lines(command, state)`, `Workspace.decode_lines(text, base)`    |
+| The `export`, `history`, `presets`, `undo` and `redo` commands | `WorkspaceCommands.export`, `history`, `presets`, `undo`, `redo`                  |
+| Whether a workspace is untouched, or holds one calculation     | `Workspace.is_pristine(state)`, `Workspace.is_single_calculation(state, command)` |
+
+`WorkspaceCommands` works on any model with `workspace`, `ok`, `message`
+and `extra_lines` fields. Undo and redo take the app's own
+`restore(model, workspace, message)` step.
+
+## Graph proposals (`graph`)
+
+A tool app's `id.workspace/v1` proposal: `Graph.workspace_proposal({ app_id,
+snapshot, persistence_hint, rev, pinned, presets })`, with
+`graph: "../../../packages/id-graph/package.roc"`.
+
+## Checks
+
+Dispatch these to a remote runner from `pkgs/id`, never a laptop:
+
+```sh
+bash scripts/roc-test.sh
+bash scripts/roc-check-apps.sh --tests
+```
+
+`roc-check-apps.sh` runs `roc check` on every app entrypoint and, with
+`--tests`, `roc test` on every app package. The nightly Roc game workflow
+runs it.
