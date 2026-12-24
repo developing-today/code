@@ -1,6 +1,6 @@
 # Mexican Train (mexican-train)
 
-Mexican Train dominoes on `roc-world`, `roc-web-wasm` and `roc-stdio`, with a double-twelve set for two to four seats. Each seat builds its own train from the centre double, anyone may play on the Mexican train, a seat that cannot play opens its train with a marker, and doubles must be covered before anything else is played. The pips left in a hand count against it, and the lowest total after the last round wins.
+Mexican Train dominoes on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with a double-twelve set for two to four seats. Each seat builds its own train from the centre double, anyone may play on the Mexican train, a seat that cannot play opens its train with a marker, and doubles must be covered before anything else is played. The pips left in a hand count against it, and the lowest total after the last round wins.
 
 The app is pure: it reads no clock and no random source. Each round's tiles are shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 
@@ -27,14 +27,14 @@ Every view is a projection for one viewer, picked with `as p1` to `as p4` or `as
 
 ## Commands
 
-| Command                            | Effect                                              |
-| ---------------------------------- | --------------------------------------------------- |
-| `as p1\|p2\|p3\|p4\|spectator`     | Choose the viewer                                   |
-| `play <tile> [mine\|mex\|p1..p4]`  | Play a tile on a train (your own by default)        |
-| `draw`                             | Draw from the boneyard when you have no play        |
-| `pass`                             | End a turn with no play and put out your marker     |
-| `new <seed> [players] [rounds]`    | Start a new match for 2 to 4 seats, 1 to 13 rounds  |
-| `help`, `quit`                     | Show the commands, or end the session               |
+| Command                           | Effect                                             |
+| --------------------------------- | -------------------------------------------------- |
+| `as p1\|p2\|p3\|p4\|spectator`    | Choose the viewer                                  |
+| `play <tile> [mine\|mex\|p1..p4]` | Play a tile on a train (your own by default)       |
+| `draw`                            | Draw from the boneyard when you have no play       |
+| `pass`                            | End a turn with no play and put out your marker    |
+| `new <seed> [players] [rounds]`   | Start a new match for 2 to 4 seats, 1 to 13 rounds |
+| `help`, `quit`                    | Show the commands, or end the session              |
 
 Tiles are written as two pips with a dash, either way round: `12-5` or `5-12`.
 

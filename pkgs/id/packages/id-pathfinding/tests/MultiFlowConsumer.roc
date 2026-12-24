@@ -156,3 +156,85 @@ expect {
         _ => Bool.False
     }
 }
+
+batch_flow_example : List(GridPath.Flow)
+batch_flow_example = [
+    { cell: { x: 1, y: 0 }, cost: 0, step: GridPath.Direction.AtGoal },
+    { cell: { x: 0, y: 0 }, cost: 2, step: GridPath.Direction.Toward({ x: 1, y: 0 }) },
+]
+
+expect match GridPath.routes_from_flow({ columns: 3, rows: 1 },
+    [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 2, y: 0 }, { x: 1, y: 0 }], 2, batch_flow_example) {
+    Ok([Ok(first_route), Err(GridPath.FlowRouteFailure.Outside),
+        Err(GridPath.FlowRouteFailure.Unreachable), Ok(goal_route)]) =>
+            first_route.cost == 2 and List.len(first_route.cells) == 2
+            and goal_route.cost == 0 and List.len(goal_route.cells) == 1
+    _ => Bool.False
+}
+
+expect match GridPath.routes_from_flow({ columns: 3, rows: 1 },
+    [{ x: 0, y: 0 }, { x: 1, y: 0 }], 1, batch_flow_example) {
+    Ok([Err(GridPath.FlowRouteFailure.SearchLimit), Ok(goal_route)]) => goal_route.cost == 0
+    _ => Bool.False
+}
+
+expect match (
+    GridPath.routes_from_flow({ columns: 3, rows: 1 }, [], 0, batch_flow_example),
+    GridPath.routes_from_flow({ columns: 3, rows: 1 }, List.repeat({ x: 0, y: 0 }, 17), 2, batch_flow_example),
+    GridPath.routes_from_flow({ columns: 3, rows: 1 }, [], 0,
+        List.concat(batch_flow_example, List.take_first(batch_flow_example, 1))),
+) {
+    (Ok([]), Err(GridPath.BatchRouteFailure.TooManyStarts),
+        Err(GridPath.BatchRouteFailure.Field(GridPath.FlowRouteFailure.InvalidField))) => Bool.True
+    _ => Bool.False
+}
+
+batch_matches_single : GridPath.Bounds, List(GridPath.Cell), List(GridPath.Flow), U64 -> Bool
+batch_matches_single = |grid, origins, field, limit|
+    match GridPath.routes_from_flow(grid, origins, limit, field) {
+        Err(_) => Bool.False
+        Ok(results) => List.len(results) == List.len(origins) and List.all(
+            List.map_with_index(origins, |origin, index|
+                match (GridPath.route_from_flow(grid, origin, limit, field), List.get(results, index)) {
+                    (Ok(single), Ok(Ok(batch))) =>
+                        single.cost == batch.cost and List.map(single.cells, |cell| (cell.x, cell.y))
+                            == List.map(batch.cells, |cell| (cell.x, cell.y))
+                    (Err(GridPath.FlowRouteFailure.Outside), Ok(Err(GridPath.FlowRouteFailure.Outside))) => Bool.True
+                    (Err(GridPath.FlowRouteFailure.Unreachable), Ok(Err(GridPath.FlowRouteFailure.Unreachable))) => Bool.True
+                    (Err(GridPath.FlowRouteFailure.SearchLimit), Ok(Err(GridPath.FlowRouteFailure.SearchLimit))) => Bool.True
+                    _ => Bool.False
+                }), |ok| ok)
+    }
+
+expect {
+    grid = { columns: 4, rows: 4 }
+    origins = List.concat(List.map_with_index(List.repeat(Bool.True, 15), |_, index|
+        { x: index % 4, y: index / 4 }), [{ x: 4, y: 0 }])
+    match GridPath.flow_to_any(grid, [{ x: 0, y: 0 }, { x: 3, y: 3 }], 16,
+        [3, 1, 0, 7, 1, 2, 0, 7, 0, 4, 1, 1, 5, 2, 0, 1]) {
+        Err(_) => Bool.False
+        Ok(field) => List.all([0.U64, 1, 2, 3, 16], |limit| batch_matches_single(grid, origins, field, limit))
+    }
+}
+
+## Reconstructing a cached route does not revalidate terrain after a change.
+expect {
+    corridor = { columns: 3, rows: 1 }
+    open_costs = [1.U64, 3, 2]
+    changed_costs = [1.U64, 0, 2]
+    match (GridPath.flow_to_any(corridor, [c(2)], 3, open_costs),
+        GridPath.flow_to_any(corridor, [c(2)], 3, changed_costs)) {
+        (Ok(cached), Ok(refreshed)) => match (
+            GridPath.route_from_flow(corridor, c(0), 3, cached),
+            GridPath.route_from_flow(corridor, c(0), 3, refreshed)) {
+            (Ok(old_route), Err(GridPath.FlowRouteFailure.Unreachable)) => match (
+                GridPath.route_cost(corridor, old_route.cells, open_costs),
+                GridPath.route_cost(corridor, old_route.cells, changed_costs)) {
+                (Ok(5), Err(GridPath.RouteCostFailure.Blocked)) => old_route.cost == 5
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}

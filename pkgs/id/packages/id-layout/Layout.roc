@@ -679,6 +679,41 @@ Layout := {}.{
     find_slot : List(ResolvedSlot), Str -> Try(ResolvedSlot, [NotFound])
     find_slot = |slots, slot_id| find_slot_loop(slots, slot_id, 0, List.len(slots))
 
+    ## Look up the first resolved slot matching `session_id`.
+    find_slot_by_session : List(ResolvedSlot), Str -> Try(ResolvedSlot, [NotFound])
+    find_slot_by_session = |slots, session_id| find_slot_by_session_loop(slots, session_id, 0, List.len(slots))
+
+    find_slot_by_session_loop : List(ResolvedSlot), Str, U64, U64 -> Try(ResolvedSlot, [NotFound])
+    find_slot_by_session_loop = |slots, session_id, idx, len| {
+        if idx >= len {
+            Err(NotFound)
+        } else {
+            match List.get(slots, idx) {
+                Ok(slot) =>
+                    if slot.session_id == session_id {
+                        Ok(slot)
+                    } else {
+                        find_slot_by_session_loop(slots, session_id, idx + 1, len)
+                    }
+                Err(_) => Err(NotFound)
+            }
+        }
+    }
+
+    ## Exact integer area of `rect` in `U64` (never overflows `U64`).
+    rect_area : Rect -> U64
+    rect_area = |rect| rect.width.to_u64() * rect.height.to_u64()
+
+    ## Half-open point-in-rectangle check without `U32` addition overflow.
+    rect_contains_point : Rect, U32, U32 -> Bool
+    rect_contains_point = |rect, x, y|
+        rect.width > 0.U32
+            and rect.height > 0.U32
+            and x >= rect.x
+            and x - rect.x < rect.width
+            and y >= rect.y
+            and y - rect.y < rect.height
+
     find_slot_loop : List(ResolvedSlot), Str, U64, U64 -> Try(ResolvedSlot, [NotFound])
     find_slot_loop = |slots, slot_id, idx, len| {
         if idx >= len {
@@ -765,17 +800,33 @@ Layout := {}.{
     active_slots : List(ResolvedSlot) -> List(ResolvedSlot)
     active_slots = |slots| List.keep_if(slots, |s| s.active)
 
-    ## Sum the integer area (`width * height` in `U64`) of all active slots.
+    ## Return the `slot_id` of every active (visible) slot in resolved order.
+    active_slot_ids : List(ResolvedSlot) -> List(Str)
+    active_slot_ids = |slots| List.map(active_slots(slots), |s| s.slot_id)
+
+    ## Return all `slot_id` strings in deterministic pre-order traversal.
+    slot_ids : LayoutNode -> List(Str)
+    slot_ids = |node| List.map(collect_slots(node), |s| s.slot_id)
+
+    ## Sum active slot areas, saturating if combined layouts exceed U64.
     total_active_area : List(ResolvedSlot) -> U64
-    total_active_area = |slots| {
-        List.fold(slots, 0.U64, |acc, s| {
-            if s.active {
-                acc + s.rect.width.to_u64() * s.rect.height.to_u64()
-            } else {
-                acc
-            }
-        })
+    total_active_area = |slots| match total_active_area_checked(slots) {
+        Ok(total) => total
+        Err(Overflow) => 18446744073709551615
     }
+
+    ## Return an explicit error when the exact area sum does not fit U64.
+    ## This is a sum of slots, not a geometric union.
+    total_active_area_checked : List(ResolvedSlot) -> Try(U64, [Overflow])
+    total_active_area_checked = |slots| List.fold_until(slots, Ok(0.U64), |prior, slot| match prior {
+        Err(reason) => Break(Err(reason))
+        Ok(sum) => if !slot.active { Continue(Ok(sum)) }
+            else {
+                area = slot.rect.width.to_u64() * slot.rect.height.to_u64()
+                if area > 18446744073709551615 - sum { Break(Err(Overflow)) }
+                else { Continue(Ok(sum + area)) }
+            }
+    })
 
     ## Collect every `LeafData` in deterministic pre-order traversal (including
     ## inactive tabs) so `SessionPool` can preserve all live sessions.
@@ -1860,4 +1911,36 @@ expect {
         Ok(_) => Bool.False
     }
     List.len(active) == 1 and Layout.total_active_area(slots) == 1840.U64 and found and missing
+}
+
+# Rect & slot query helpers: rect_area, rect_contains_point, slot_ids, active_slot_ids, find_slot_by_session
+expect {
+    r = { x: 10.U32, y: 20.U32, width: 30.U32, height: 40.U32 }
+    empty = { x: 10.U32, y: 20.U32, width: 0.U32, height: 40.U32 }
+    edge = { x: 4294967290.U32, y: 0.U32, width: 5.U32, height: 2.U32 }
+    Layout.rect_area(r) == 1200.U64
+        and Layout.rect_area(empty) == 0.U64
+        and Layout.rect_contains_point(r, 10.U32, 20.U32)
+        and Layout.rect_contains_point(r, 39.U32, 59.U32)
+        and !Layout.rect_contains_point(r, 40.U32, 20.U32)
+        and !Layout.rect_contains_point(r, 10.U32, 60.U32)
+        and !Layout.rect_contains_point(empty, 10.U32, 20.U32)
+        and Layout.rect_contains_point(edge, 4294967294.U32, 1.U32)
+        and !Layout.rect_contains_point(edge, 4294967295.U32, 1.U32)
+}
+
+expect {
+    slots = Layout.solve(Layout.preset_tabbed, { x: 0.U32, y: 0.U32, width: 80.U32, height: 24.U32 })
+    by_sess = match Layout.find_slot_by_session(slots, "sess_tab_2") {
+        Ok(s) => s.slot_id == "tab_2" and !s.active
+        Err(_) => Bool.False
+    }
+    missing = match Layout.find_slot_by_session(slots, "sess_none") {
+        Err(NotFound) => Bool.True
+        Ok(_) => Bool.False
+    }
+    Layout.slot_ids(Layout.preset_tabbed) == ["tab_1", "tab_2", "tab_3"]
+        and Layout.active_slot_ids(slots) == ["tab_1"]
+        and by_sess
+        and missing
 }

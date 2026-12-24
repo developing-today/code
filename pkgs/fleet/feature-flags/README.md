@@ -16,9 +16,9 @@ imports in `src/`.
   `neq`, `in`, `startsWith`, `endsWith`, and percentage rollouts). Rejects
   malformed flag keys, prototype-pollution keys (`__proto__`, `constructor`,
   prototype`), C0/DEL/C1 control characters (`[\u0000-\u001F\u007F-\u009F]`),
-  missing `defaultVariant`, mismatched variant value types, invalid rollout
-  percentages (`< 0`, `> 100`, `NaN`, sum `> 100` or `<= 0`), oversized `"in"`
-  lists (`MAX_IN_VALUES = 1024`), and duplicate rules.
+missing `defaultVariant`, mismatched variant value types, invalid rollout
+percentages (`< 0`, `> 100`, `NaN`, sum `> 100`or`<= 0`), oversized `"in"`
+lists (`MAX_IN_VALUES = 1024`), and duplicate rules.
 - **`src/evaluator.ts`** — Deterministic, fail-safe `evaluateFlag` and
   `evaluateBulk` returning OFREP-compliant results (`STATIC`, `DISABLED`,
   `TARGETING_MATCH`, `SPLIT`, `DEFAULT`, `ERROR`). Never throws on missing flags
@@ -60,15 +60,15 @@ identifiers (e.g. `user-0`, `user-1`, …) uniformly.
 ## Cloudflare Workers Usage
 
 ```ts
-import { createFlagStore, handleOfrepRequest } from './src/index.ts';
-import flagsConfig from './flags.json' with { type: 'json' };
+import { createFlagStore, handleOfrepRequest } from "./src/index.ts";
+import flagsConfig from "./flags.json" with { type: "json" };
 
 const store = createFlagStore(flagsConfig);
 
 export default {
   fetch(request: Request): Promise<Response> {
     return handleOfrepRequest(request, store, {
-      providerName: 'developing-today-ofrep',
+      providerName: "developing-today-ofrep",
       hashContextId: true,
       onEvaluate: (event) => {
         console.log(JSON.stringify(event));

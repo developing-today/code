@@ -233,3 +233,116 @@ expect match GridPath.flow_to({ columns: 3, rows: 0 }, line_goal, 3, [9, 2, 7]) 
     Err(GridPath.WeightedFailure.InvalidBounds) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    route_test_bounds = { columns: 2, rows: 2 }
+    a = { x: 0, y: 0 }
+    b = { x: 1, y: 0 }
+    c = { x: 1, y: 1 }
+    fees = [9.U64, 2, 0, 7]
+    match (
+        GridPath.route_cost(route_test_bounds, [a], fees),
+        GridPath.route_cost(route_test_bounds, [a, b, a, b, c], fees),
+        GridPath.route_cost(route_test_bounds, [a, c], fees),
+        GridPath.route_cost(route_test_bounds, [a, { x: 0, y: 1 }], fees),
+        GridPath.route_cost(route_test_bounds, [a, { x: 2, y: 0 }], fees),
+    ) {
+        (Ok(0), Ok(20), Err(GridPath.RouteCostFailure.NonCardinal), Err(GridPath.RouteCostFailure.Blocked),
+            Err(GridPath.RouteCostFailure.Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    GridPath.route_cost({ columns: 1, rows: 1 }, [], [1]),
+    GridPath.route_cost({ columns: 1, rows: 1 }, List.repeat({ x: 0, y: 0 }, 257), [1]),
+    GridPath.route_cost({ columns: 1, rows: 1 }, [{ x: 0, y: 0 }], [65536]),
+    GridPath.route_cost({ columns: 0, rows: 1 }, [{ x: 0, y: 0 }], []),
+) {
+    (Err(GridPath.RouteCostFailure.InvalidRouteLength), Err(GridPath.RouteCostFailure.InvalidRouteLength),
+        Err(GridPath.RouteCostFailure.InvalidCosts), Err(GridPath.RouteCostFailure.InvalidBounds)) => Bool.True
+    _ => Bool.False
+}
+
+reach_matches_point_search : List(U64), GridPath.Cell, U64 -> Bool
+reach_matches_point_search = |costs, origin_cell, ceiling| {
+    grid : GridPath.Bounds
+    grid = { columns: 3, rows: 3 }
+    destinations = List.map_with_index(List.repeat(Bool.True, 9), |_, i| at(i % 3, i / 3))
+    match GridPath.reachable(grid, origin_cell, ceiling, 9, costs) {
+        Err(_) => Bool.False
+        Ok(field) => {
+            agrees = List.all(destinations, |destination| {
+                entries = List.keep_if(field, |entry| entry.cell.x == destination.x and entry.cell.y == destination.y)
+                match GridPath.cheapest(grid, origin_cell, destination, 9, costs) {
+                    Ok(path) => if path.cost > ceiling { List.is_empty(entries) }
+                        else match entries {
+                            [entry] => entry.cost == path.cost
+                            _ => Bool.False
+                        }
+                    Err(GridPath.WeightedFailure.BlockedEndpoint) | Err(GridPath.WeightedFailure.Unreachable) =>
+                        List.is_empty(entries)
+                    _ => Bool.False
+                }
+            })
+            count = List.len(field)
+            count > 0 and agrees and match GridPath.reachable(grid, origin_cell, ceiling, count - 1, costs) {
+                Err(GridPath.WeightedFailure.SearchLimit) => Bool.True
+                _ => Bool.False
+            }
+        }
+    }
+}
+
+expect {
+    fee_cases = [
+        [1.U64, 1, 1, 1, 1, 1, 1, 1, 1],
+        [1.U64, 7, 2, 0, 0, 3, 1, 4, 2],
+        [5.U64, 0, 2, 0, 0, 3, 1, 4, 2],
+        [65_535.U64, 1, 0, 65_535, 8, 2, 3, 0, 1],
+    ]
+    List.all(fee_cases, |costs| List.all([at(0, 0), at(2, 2)], |origin_cell|
+        List.all([0.U64, 1, 2, 3, 7, 12, 65_534, 65_535, 65_536, 600_000], |ceiling|
+            reach_matches_point_search(costs, origin_cell, ceiling))))
+}
+
+# A maximal legal walk still prices every entry exactly, including at the
+# highest entry cost; a one-unit shortfall leaves the last cell out.
+expect {
+    bounds_at_cap = { columns: 256, rows: 1 }
+    at_cap = List.map_with_index(List.repeat(Bool.True, 256), |_, index| { x: index, y: 0.U64 })
+    costs_at_cap = List.repeat(65535.U64, 256)
+    match (
+        GridPath.route_cost(bounds_at_cap, at_cap, costs_at_cap),
+        GridPath.route_prefix(bounds_at_cap, at_cap, costs_at_cap, 16_711_425),
+        GridPath.route_prefix(bounds_at_cap, at_cap, costs_at_cap, 16_711_424),
+    ) {
+        (Ok(total), Ok(full), Ok(short)) =>
+            total == 16_711_425 and full.cost == total
+                and List.map(full.cells, |cell| cell.x) == List.map(at_cap, |cell| cell.x)
+                and List.all(full.cells, |cell| cell.y == 0)
+                and short.cost == 16_645_890
+                and List.map(short.cells, |cell| cell.x) == List.map(List.take_first(at_cap, 255), |cell| cell.x)
+                and List.all(short.cells, |cell| cell.y == 0)
+        _ => Bool.False
+    }
+}
+
+# Report one extra point needed for the next step, not all omitted steps.
+expect {
+    walk_bounds = { columns: 4, rows: 1 }
+    walk = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }]
+    match (
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 1], 8),
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 1], 12),
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 0], 0),
+    ) {
+        (Ok(partial), Ok(full), Err(GridPath.RouteCostFailure.Blocked)) => match (partial.stop, full.stop) {
+            (GridPath.WalkStop.NeedMore(1), GridPath.WalkStop.Fits) =>
+                partial.remaining == 6 and partial.affordable.cost == 2 and List.len(partial.affordable.cells) == 2
+                    and full.remaining == 2 and full.affordable.cost == 10 and List.len(full.affordable.cells) == 4
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}

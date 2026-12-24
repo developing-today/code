@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.JsonReader;
+import android.util.JsonToken;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -30,6 +31,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -42,6 +46,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -49,7 +55,8 @@ import javax.net.ssl.HttpsURLConnection;
 public final class PlayerActivity extends Activity {
     private static final String APP = "offlineApp";
     private static final String FULLSCREEN = "fullscreen";
-    private static volatile Set<String> bundledIds;
+    private static final AtomicBoolean REFRESHING = new AtomicBoolean(false);
+    private static volatile BundledCatalog bundledCatalog;
     private static final String TRAIL = "offlineTrail";
     private static final byte[] OFFLINE_CSS_BYTES = (
             "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
@@ -67,6 +74,16 @@ public final class PlayerActivity extends Activity {
         headers.put("Cache-Control", "no-store");
         ASSET_HEADERS = Collections.unmodifiableMap(headers);
     }
+
+    private static final class BundledCatalog {
+        final Set<String> ids;
+        final Map<String, String> digests;
+
+        BundledCatalog(Set<String> ids, Map<String, String> digests) {
+            this.ids = Collections.unmodifiableSet(ids);
+            this.digests = Collections.unmodifiableMap(digests);
+        }
+    }
     private final NotebookFiles files = new NotebookFiles(this);
     private final NotebookExit exit = new NotebookExit();
     private boolean leaving;
@@ -82,9 +99,12 @@ public final class PlayerActivity extends Activity {
 
     // The generated manifest is the allowlist. The network catalog, user uploads
     // and external links never become executable in the offline player.
-    private static Set<String> bundledIds(AssetManager assets) {
-        if (bundledIds != null) return bundledIds;
+    private static BundledCatalog loadBundledCatalog(AssetManager assets) {
+        BundledCatalog cached = bundledCatalog;
+        if (cached != null) return cached;
         Set<String> ids = new HashSet<>();
+        Map<String, String> digests = new TreeMap<>();
+        Set<String> poisonedDigests = new HashSet<>();
         String path = OfflineAssets.PATH;
         try (JsonReader json = new JsonReader(new InputStreamReader(
                 assets.open(path + "catalog.json"), StandardCharsets.UTF_8))) {
@@ -96,21 +116,89 @@ public final class PlayerActivity extends Activity {
             json.beginArray();
             while (json.hasNext()) {
                 json.beginObject();
+                boolean hasId = false;
+                boolean idValid = false;
+                String id = null;
+                boolean hasWasmSha256 = false;
+                boolean wasmSha256Conflict = false;
+                String wasmSha256 = null;
+                boolean hasSha256 = false;
+                boolean sha256Conflict = false;
+                String sha256 = null;
                 while (json.hasNext()) {
-                    if ("id".equals(json.nextName())) {
-                        String id = json.nextString();
-                        if (OfflineBundleStore.validId(id) &&
-                                (BuildConfig.PRIVATE_MODULES || modules.contains(id + "-web.wasm"))) ids.add(id);
-                    } else json.skipValue();
+                    String name = json.nextName();
+                    if ("id".equals(name)) {
+                        String value = readJsonStringOrSkip(json);
+                        if (!hasId) {
+                            hasId = true;
+                            id = value;
+                            idValid = value != null;
+                        } else if (value == null || !value.equals(id)) {
+                            idValid = false;
+                            id = null;
+                        }
+                    } else if ("wasmSha256".equals(name)) {
+                        String value = readJsonStringOrSkip(json);
+                        if (!hasWasmSha256) {
+                            hasWasmSha256 = true;
+                            wasmSha256 = value;
+                        } else if (value == null || !value.equals(wasmSha256)) {
+                            wasmSha256Conflict = true;
+                            wasmSha256 = null;
+                        }
+                    } else if ("sha256".equals(name)) {
+                        String value = readJsonStringOrSkip(json);
+                        if (!hasSha256) {
+                            hasSha256 = true;
+                            sha256 = value;
+                        } else if (value == null || !value.equals(sha256)) {
+                            sha256Conflict = true;
+                            sha256 = null;
+                        }
+                    } else {
+                        json.skipValue();
+                    }
                 }
                 json.endObject();
+                if (idValid && OfflineBundleStore.validId(id) &&
+                        (BuildConfig.PRIVATE_MODULES || modules.contains(id + "-web.wasm"))) {
+                    ids.add(id);
+                    String digest = hasWasmSha256
+                            ? (wasmSha256Conflict ? null : wasmSha256)
+                            : (sha256Conflict ? null : sha256);
+                    if (OfflineBundleDiff.isValidDigest(digest) && !poisonedDigests.contains(id)) {
+                        String existing = digests.get(id);
+                        if (existing == null) {
+                            digests.put(id, digest);
+                        } else if (!OfflineBundleDiff.digestsEqual(existing, digest)) {
+                            digests.remove(id);
+                            poisonedDigests.add(id);
+                        }
+                    }
+                }
             }
             json.endArray();
         } catch (IOException | IllegalStateException unavailable) {
             ids.clear();
+            digests.clear();
         }
-        bundledIds = Collections.unmodifiableSet(ids);
-        return bundledIds;
+        cached = new BundledCatalog(ids, digests);
+        bundledCatalog = cached;
+        return cached;
+    }
+
+    private static String readJsonStringOrSkip(JsonReader json) throws IOException {
+        if (json.peek() == JsonToken.STRING) return json.nextString();
+        json.skipValue();
+        return null;
+    }
+
+    private static Set<String> bundledIds(AssetManager assets) {
+        return loadBundledCatalog(assets).ids;
+    }
+
+    private static Map<String, String> bundledDigests(AssetManager assets) {
+        return loadBundledCatalog(assets).digests;
     }
 
     private static Set<String> catalog(Context context) {
@@ -166,11 +254,14 @@ public final class PlayerActivity extends Activity {
         progress.setMessage("Downloading offline app…");
         progress.setCancelable(false);
         progress.show();
+        final AssetManager assets = activity.getAssets();
+        final File filesDir = activity.getFilesDir();
         Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
             String problem = null;
             HttpsURLConnection request = null;
             try {
+                String expectedDigest = bundledDigests(assets).get(id);
                 URL url = OfflineBundleStore.downloadUrl(id);
                 request = (HttpsURLConnection) url.openConnection();
                 request.setInstanceFollowRedirects(false);
@@ -179,8 +270,13 @@ public final class PlayerActivity extends Activity {
                 request.setUseCaches(false);
                 request.setRequestProperty("Accept", "application/wasm");
                 if (request.getResponseCode() != 200) throw new IOException("Module download unavailable");
+                OfflineBundleStore store = new OfflineBundleStore(filesDir);
                 try (InputStream input = request.getInputStream()) {
-                    new OfflineBundleStore(activity.getFilesDir()).install(id, input);
+                    if (OfflineBundleDiff.isValidDigest(expectedDigest)) {
+                        store.installWithDigest(id, input, expectedDigest);
+                    } else {
+                        store.install(id, input);
+                    }
                 }
             } catch (IOException | RuntimeException unavailable) {
                 problem = "Could not download this offline app. Check your connection and try again.";
@@ -196,6 +292,104 @@ public final class PlayerActivity extends Activity {
                 else Toast.makeText(activity, result, Toast.LENGTH_LONG).show();
             });
         }, "launchpad-offline-module-download").start();
+    }
+
+    static void refreshInstalledOnReconnect(Context context) {
+        if (context == null || !BuildConfig.PRIVATE_MODULES) return;
+        if (!REFRESHING.compareAndSet(false, true)) return;
+        Context appContext = context.getApplicationContext();
+        if (appContext == null) appContext = context;
+        final AssetManager assets = appContext.getAssets();
+        final File filesDir = appContext.getFilesDir();
+        try {
+            new Thread(() -> {
+                try {
+                    OfflineBundleStore store = new OfflineBundleStore(filesDir);
+                    if (store.installedIds().isEmpty()) return;
+                    Set<String> allowedIds = bundledIds(assets);
+                    if (allowedIds.isEmpty()) return;
+                    String body = fetchCatalogJson();
+                    if (body == null) return;
+                    Map<String, String> remoteDigests = OfflineBundleRefresh.parseCatalogDigests(body);
+                    if (remoteDigests.isEmpty()) return;
+                    OfflineBundleRefresh.refreshInstalled(
+                            store, remoteDigests, allowedIds, PlayerActivity::openModuleStream);
+                } catch (IOException | RuntimeException unavailable) {
+                    // Keep previously valid installed modules untouched when reconnect refresh fails.
+                } finally {
+                    REFRESHING.set(false);
+                }
+            }, "launchpad-offline-bundle-refresh").start();
+        } catch (RuntimeException unavailable) {
+            REFRESHING.set(false);
+        }
+    }
+
+    private static String fetchCatalogJson() throws IOException {
+        HttpsURLConnection request = null;
+        try {
+            URL url = new URL(OfflineBundleRefresh.CATALOG_URL);
+            request = (HttpsURLConnection) url.openConnection();
+            request.setInstanceFollowRedirects(false);
+            request.setConnectTimeout(7500);
+            request.setReadTimeout(12000);
+            request.setUseCaches(false);
+            request.setRequestProperty("Accept", "application/json");
+            if (request.getResponseCode() != 200) return null;
+            long contentLength = request.getContentLengthLong();
+            if (contentLength > OfflineBundleRefresh.MAX_CATALOG_BYTES) return null;
+            try (InputStream input = request.getInputStream()) {
+                if (input == null) return null;
+                byte[] bytes = readBounded(input, OfflineBundleRefresh.MAX_CATALOG_BYTES);
+                return bytes == null ? null : new String(bytes, StandardCharsets.UTF_8);
+            }
+        } finally {
+            if (request != null) request.disconnect();
+        }
+    }
+
+    private static byte[] readBounded(InputStream input, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int total = 0;
+        int read;
+        while ((read = input.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) return null;
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static InputStream openModuleStream(String id) throws IOException {
+        HttpsURLConnection request = (HttpsURLConnection) OfflineBundleStore.downloadUrl(id).openConnection();
+        try {
+            request.setInstanceFollowRedirects(false);
+            request.setConnectTimeout(7500);
+            request.setReadTimeout(30000);
+            request.setUseCaches(false);
+            request.setRequestProperty("Accept", "application/wasm");
+            if (request.getResponseCode() != 200) {
+                throw new IOException("Module download unavailable");
+            }
+            InputStream raw = request.getInputStream();
+            if (raw == null) {
+                throw new IOException("Module download unavailable");
+            }
+            final HttpsURLConnection connection = request;
+            return new FilterInputStream(raw) {
+                @Override public void close() throws IOException {
+                    try {
+                        super.close();
+                    } finally {
+                        connection.disconnect();
+                    }
+                }
+            };
+        } catch (IOException | RuntimeException failure) {
+            request.disconnect();
+            throw failure;
+        }
     }
 
     @Override @SuppressLint("SetJavaScriptEnabled")
@@ -249,6 +443,8 @@ public final class PlayerActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDOffline/1 IDBuild/"
+                + BuildConfig.VERSION_CODE);
         settings.setMediaPlaybackRequiresUserGesture(false);
         player.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
@@ -284,7 +480,7 @@ public final class PlayerActivity extends Activity {
         return super.dispatchGenericMotionEvent(event);
     }
 
-    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // Fallback for API 26-32 (API 33+ dispatches via OnBackInvokedCallback with manifest opt-in).
     // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
@@ -385,10 +581,6 @@ public final class PlayerActivity extends Activity {
                             else if (which == 0 || which == 1) handoff(path, which == 0);
                         })
                 .setNegativeButton("Cancel", null).create();
-        menu.setOnDismissListener(dialog -> {
-            if (viewer != null) viewer.menuClosed();
-        });
-        if (viewer != null) viewer.menuOpened();
         menu.show();
     }
 
@@ -509,6 +701,11 @@ public final class PlayerActivity extends Activity {
         if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
         super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (viewer != null) viewer.focusChanged(focused);
     }
 
     @Override protected void onResume() {

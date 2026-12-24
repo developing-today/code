@@ -1,3 +1,9 @@
+## Pure starter app core implementing both the 8-function ABI v1 program record
+## (`App.program`: `init`, `update`, `view`, `layout`, `records`, `wants`,
+## `snapshot`, `restore` for `../../roc-world/ABI.md` and
+## `../../roc-web-wasm/ABI.md`, including non-trapping `restore` fallback and
+## UTF-8 byte-length bounds) and the 3-function `App.stdio_program` adapter for
+## `../../roc-stdio/platform.roc` (exposed by `main.roc`).
 import interaction.Validate
 import kit.Commands
 import kit.Panel

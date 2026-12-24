@@ -94,6 +94,18 @@ describe("board done policy (#1146)", () => {
     expect(html.indexOf("Done recently")).toBeLessThan(html.indexOf("Recent finish"));
   });
 
+  test("cards in a status column retain their board order", () => {
+    const board = [
+      card("First live card", "in-progress"),
+      card("Done card", "done"),
+      card("Second live card", "in-progress"),
+    ];
+    const html = renderBoardBody(board, new Map());
+
+    // Oracle: grouping by status must not reorder cards within a column.
+    expect(html.indexOf("First live card")).toBeLessThan(html.indexOf("Second live card"));
+  });
+
   test("both Done links preserve explicit saved-view filters", () => {
     const board = Array.from({ length: 101 }, (_, index) => card(`Done ${index}`, "done", iso(1 * DAY)));
     const viewParams = new URLSearchParams(

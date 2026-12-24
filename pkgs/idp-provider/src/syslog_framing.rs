@@ -186,8 +186,8 @@ impl FrameDecoder {
         if self.buffer[idx] != b' ' {
             return Err(FrameError::MissingSpace);
         }
-        let len_str = std::str::from_utf8(&self.buffer[..idx])
-            .map_err(|_| FrameError::BadLength)?;
+        let len_str =
+            std::str::from_utf8(&self.buffer[..idx]).map_err(|_| FrameError::BadLength)?;
         let declared: usize = len_str.parse().map_err(|_| FrameError::BadLength)?;
         if declared == 0 {
             return Err(FrameError::BadLength);

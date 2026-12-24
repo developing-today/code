@@ -3,6 +3,10 @@
 // (revision b9d8177). Inputs and after-states are literal copies of the vector;
 // nothing is derived from the guest. Exercises the actual guest wire interface,
 // including reopening a snapshot in a fresh instance after the first tick.
+// ABI reference: exercises `../roc-world/ABI.md` (import-free Wasm32 guest,
+// `plaza_abi_version() -> 1`, `plaza_alloc`/`plaza_free`, `plaza_init`,
+// `plaza_update`, `plaza_view`/`plaza_records`/`plaza_wants`,
+// `plaza_snapshot`/`plaza_restore`, `plaza_out_len`) against `./src/lib.rs`.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 

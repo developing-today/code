@@ -87,10 +87,9 @@ impl Directory {
             accounts.insert(founder.clone());
             founders.insert(*id, founder);
         }
-        let mut entries = Vec::new();
-        let mut sorted_accounts: Vec<&String> = accounts.iter().collect();
-        sorted_accounts.sort();
-        for id in sorted_accounts {
+        let mut entries = Vec::with_capacity(accounts.len().saturating_add(ordered.len()));
+        // `accounts` is a BTreeSet, so iteration is already sorted.
+        for id in &accounts {
             let account = &self.accounts[id.as_str()];
             if let Some(digest) = self.digests.get(id.as_str()) {
                 entries.push(DirectoryEntry::AccountSignedUp {
@@ -148,33 +147,30 @@ impl Directory {
             // Subject memberships reproduce subject ceilings; nested links
             // reproduce the paths levels flow through. Other accounts stay
             // out: the founder above already keeps an admin in place.
-            let mut memberships: Vec<(Member, Level)> = self
+            let founder_id = founders[id].as_str();
+            // `self.members` is a BTreeMap keyed by `(group_id, Member)`, so
+            // the range is already yielded in sorted `Member` order.
+            let memberships: Vec<(Member, Level)> = self
                 .members
                 .range(
                     (*id, Member::Account { id: String::new() })
                         ..=(*id, Member::Group { id: u64::MAX }),
                 )
-                .map(|((_, member), level)| (member.clone(), *level))
-                .filter(|(member, _)| match member {
+                .filter(|((_, member), _)| match member {
                     Member::Account { id } => subjects.contains(id),
                     Member::Group { .. } => true,
                 })
+                .map(|((_, member), level)| (member.clone(), *level))
                 .collect();
-            memberships.sort_by(|a, b| a.0.cmp(&b.0));
             for (member, level) in memberships {
+                let is_founder = matches!(
+                    &member,
+                    Member::Account { id: account_id } if account_id == founder_id
+                );
                 // The founder's admin comes from `GroupCreated` itself.
-                if member
-                    == (Member::Account {
-                        id: founders[id].clone(),
-                    })
-                    && level == Level::Admin
-                {
+                if is_founder && level == Level::Admin {
                     continue;
                 }
-                let is_founder = member
-                    == (Member::Account {
-                        id: founders[id].clone(),
-                    });
                 let entry = DirectoryEntry::MemberSet {
                     group: *id,
                     member,

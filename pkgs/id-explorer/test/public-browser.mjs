@@ -203,7 +203,7 @@ async function exercise(page, mf) {
     assert.equal(guest.actor.admin, false);
     assert.deepEqual(guest.namespaces, []);
     const listing = {namespace: clientHeaders["x-publisher"], name: "Visitor", version: "1",
-      kind: "app", description: "demo", platforms: ["Web"], topology: "local"};
+      kind: "app", description: "demo", platforms: ["Web"], topology: "local", primaryGenre: "utility"};
     const denied = await mf.dispatchFetch(home + "api", {
       method: "POST", headers: {...clientHeaders, origin, "content-type": "application/json"},
       body: JSON.stringify({op: "publish", listing, filename: "visitor.dat", base64: "YWJj"}),
@@ -214,6 +214,10 @@ async function exercise(page, mf) {
     await fakeGoogle(page);
     await page.goto(home);
     await page.locator("#title").waitFor();
+    // A fresh public profile starts with an authenticated device session.
+    // Exercise explicit sign-out before checking the anonymous experience.
+    await signedIn(true);
+    await page.click("#account");
     await signedIn(false);
     assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
     // The local table tool has no public composer or injected room client.
@@ -313,8 +317,9 @@ async function exercise(page, mf) {
     assert.equal(await page.isChecked("#auto-cloud"),true);
     const sheet = async ()=>JSON.parse(await page.textContent("#records")).values.A2;
     const editSheet = async value=>{
-      await page.fill("#command","set A2 "+value);
-      await page.press("#command","Enter");
+      await page.fill('#surface form[data-form="set_cell"] [name="cell"], #surface input[name="cell"]',"A2");
+      await page.fill('#surface form[data-form="set_cell"] [name="expr"], #surface input[name="expr"]',String(value));
+      await page.click('#surface button:has-text("Set Cell")');
       assert.equal(await sheet(),value);
     };
     const progress = async (op,action)=>{
@@ -489,6 +494,7 @@ async function exercise(page, mf) {
     await page.setViewportSize({width:360,height:800});
     for (const [id,room] of [["irc","chat"],["phpbb","forum"]]) {
       await page.goto(social+id);
+      if (room==="forum") await panel.locator(".write-topic").click();
       await panel.locator(".public-composer textarea").waitFor();
       const workspace = page.locator("details#local-workspace");
       assert.equal(await workspace.evaluate(node=>node.open),false);
@@ -535,6 +541,7 @@ async function exercise(page, mf) {
         page.waitForURL(url=>url.searchParams.get("room")==="other-room"),
         dialog.getByRole("button",{name:"Open room"}).click(),
       ]);
+      if (room==="forum") await panel.locator(".write-topic").click();
       await panel.getByLabel("Message to everyone in #other-room").waitFor();
       assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
       if (room==="forum") assert.equal(await panel.locator('input[aria-label="Topic title"]').inputValue(),"");
@@ -555,6 +562,7 @@ async function exercise(page, mf) {
       const parentId = await panel.locator("li").getAttribute("id");
       const permalink = await panel.getByText("Post link").getAttribute("href");
       assert.equal(new URL(permalink,origin).searchParams.get("thread"),parentId);
+      if(room==="forum" && !await panel.locator(".public-composer").isVisible())await panel.locator(".write-topic").click();
       await panel.locator(".public-composer textarea").fill("Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
       assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
@@ -711,6 +719,7 @@ async function exercise(page, mf) {
     try {
       await draftTab.goto(social+"phpbb");
       const room = draftTab.locator("[data-public-room][data-primary]");
+      await room.locator(".write-topic").click();
       await room.locator('input[aria-label="Topic title"]').fill("Private draft title");
       await room.locator(".public-composer textarea").fill("Unfinished topic");
       await room.getByText("Reply", {exact:true}).click();

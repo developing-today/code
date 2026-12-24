@@ -227,6 +227,7 @@ async fn harness() -> Harness {
             format!("google:{STRANGER_SUB}"),
         ],
         clients: vec![Client {
+            binding_ids: Default::default(),
             client_id: CLIENT_ID.to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec![RP_REDIRECT.to_string()],
