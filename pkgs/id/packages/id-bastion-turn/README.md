@@ -1,31 +1,64 @@
 # Bastion Turn rules
 
-A turn-based flood rescue puzzle on three 4-by-4 maps. Forecasts show which
-spaces will flood on the next turn. Move, wait out a pulse, or stand on an
-unsealed valve and seal it. Seal both valves then reach the marked exit
-before the time limit. Walls and flooded destinations refuse the command
-without changing your position or consuming a turn. Completing a rescue
-on the final allowed turn still counts.
+Pure zero-dependency Roc package (`package [Bastion]`) implementing a
+turn-based flood rescue puzzle on three 4-by-4 maps (cells `0..15` in
+row-major order). Forecasts show which spaces will flood on the next turn.
+Move, wait out a pulse, or stand on an unsealed valve and seal it. Seal both
+valves and reach the marked exit before the turn limit. Walls and flooded
+destinations refuse the command without changing your position or consuming a
+turn. Completing a rescue on the final allowed turn still counts.
 
-The rules use only a turn counter and explicit orders. The three layouts
-have different entry/exit points and flood corridors. This slice is the
-pure rules package and tests; no terminal, shared replay, or hosted game
-is provided yet.
+The rules use only a turn counter and explicit orders. This slice is the pure
+rules package and tests; no terminal, shared replay, or hosted game is
+provided yet.
 
-`Bastion.replay` reconstructs a mission from its accepted order list.
-It refuses a list longer than the mission limit or reports the first
-illegal order by its one-based position. There is no partial result
-on refusal. A completed evacuation and an accepted run that ends at
-the deadline are both replayable. This does not write a saved game or
-publish a score.
+## Missions
 
-Tidegate has paired flood cells and a 12-turn limit. After sealing the
-second valve, use the forecast to find an open route to the opposite exit.
+| Mission    | Entrance | Exit | Valves    | Walls         | Turn limit | 3-turn flood cycle (`turn % 3`: `0`, `1`, `2`) |
+| ---------- | -------- | ---- | --------- | ------------- | ---------- | ---------------------------------------------- |
+| `Canal`    | `0`      | `0`  | `4`, `6`  | `5, 9, 13`    | `14`       | `[2]`, `[1]`, `[]`                             |
+| `Relay`    | `12`     | `15` | `8`, `10` | `5, 9, 11`    | `13`       | `[14]`, `[13]`, `[]`                           |
+| `Tidegate` | `3`      | `12` | `7`, `10` | `2, 5, 8, 11` | `12`       | `[6, 13]`, `[9, 14]`, `[13]`                   |
 
-`Bastion.route(state)` returns one shortest accepted plan to evacuate,
-or reports no route within the remaining turns. It considers legal orders
-in their documented order and deduplicates by cell and sealed valves at
-each turn; later turns still count as distinct search layers. It visits
-at most 64 different active states per turn, returns an empty plan after
-evacuation, and never modifies the supplied practice state. This helper
-does not surface hints or submit scores on its own.
+## Public API (`Bastion`)
+
+- **Types**:
+  - `Mission` — `[Canal, Relay, Tidegate]`.
+  - `Direction` — `[North, East, South, West]`.
+  - `Order` — `[Step(Direction), Wait, Seal]`.
+  - `Phase` — `[Active, Evacuated, OutOfTime]`.
+  - `Failure` — `[Outside, Obstructed, Flooded, NoValve, Finished]`.
+  - `State` — `{ mission, cell, turn, first, second }`.
+  - `Layout` — `{ entrance, exit, firstValve, secondValve, walls, limit }`.
+  - `RouteFailure` — `[InvalidState, NoRoute]`.
+  - `ReplayFailure` — `[TooLong, Rejected({ ordinal, reason })]`.
+- `Bastion.layout : Mission -> Layout` — returns the static map configuration
+  and turn limit for a mission.
+- `Bastion.start : Mission -> State` — starts a mission at `layout.entrance`
+  with `turn: 0` and both valves unsealed (`first: False`, `second: False`).
+- `Bastion.phase : State -> Phase` — returns `Evacuated` when both valves are
+  sealed at `layout.exit`, else `OutOfTime` when `turn >= layout.limit`, else
+  `Active`.
+- `Bastion.flood : Mission, U64 -> List(U64)` — returns the flooded cell
+  indices for `mission` at `turn % 3`.
+- `Bastion.next_flood : State -> List(U64)` — forecasts the cells that will
+  flood on the upcoming turn (`(state.turn % 3) + 1`).
+- `Bastion.play : State, Order -> Try(State, Failure)` — validates and applies
+  one order on an `Active` state, checking bounds (`Outside`), walls
+  (`Obstructed`), unsealed valve presence (`NoValve`), next-turn flooding
+  (`Flooded`), and completion (`Finished`).
+- `Bastion.legal : State -> List(Order)` — returns all currently accepted
+  orders in stable display order (`North`, `East`, `South`, `West`, `Wait`,
+  `Seal`) without modifying the supplied state or consuming a turn.
+- `Bastion.route : State -> Try(List(Order), RouteFailure)` — returns one
+  shortest accepted plan to evacuate within the remaining turns, or
+  `InvalidState` / `NoRoute`. It explores orders in `legal` order, deduplicates
+  by cell and valve mask within each turn layer (up to 64 active states per
+  turn), returns an empty plan after evacuation, and never modifies the input
+  state. This helper does not surface hints or submit scores on its own.
+- `Bastion.replay : Mission, List(Order) -> Try(State, ReplayFailure)` —
+  reconstructs a mission from its accepted order list. Refuses lists longer
+  than the mission limit (`TooLong`) or reports the first illegal order by its
+  1-based `ordinal` (`Rejected`), with no partial result on refusal. Both a
+  completed evacuation and an accepted run ending at the deadline are
+  replayable. This does not write a saved game or publish a score.

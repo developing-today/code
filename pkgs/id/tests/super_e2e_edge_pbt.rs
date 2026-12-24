@@ -214,7 +214,10 @@ fn ec01_native_discovery_confirm_and_uninitialized_session_gates() {
 
     // Conflicting discovery flags rejected before server boot.
     let conflict = run_id_cli(tmp.path(), &["serve", "--gossip", "--no-gossip"], None);
-    assert_ne!(conflict.exit_code, 0, "serve --gossip --no-gossip must fail");
+    assert_ne!(
+        conflict.exit_code, 0,
+        "serve --gossip --no-gossip must fail"
+    );
     assert!(
         conflict.stderr.contains("cannot be used with") || conflict.stderr.contains("conflict"),
         "unexpected conflict stderr: {}",
@@ -429,14 +432,21 @@ async fn a2_01_all_real_app_manifests_reachable_via_http() {
             .await
             .unwrap();
         let status = resp.status().as_u16();
-        assert_eq!(status, 200, "manifest endpoint failed for app `{name}`: {status}");
+        assert_eq!(
+            status, 200,
+            "manifest endpoint failed for app `{name}`: {status}"
+        );
         let body: Value = resp.json().await.unwrap();
         assert_eq!(
             body.get("app").and_then(Value::as_str),
             Some(expected_id),
             "manifest for `{name}` must report matching app id, got {body}"
         );
-        assert_eq!(expected_id, name.as_str(), "app.toml id must match dir `{name}`");
+        assert_eq!(
+            expected_id,
+            name.as_str(),
+            "app.toml id must match dir `{name}`"
+        );
         assert_eq!(
             body.get("version").and_then(Value::as_str),
             Some(expected_version),
@@ -476,7 +486,10 @@ async fn a2_01_all_real_app_manifests_reachable_via_http() {
     tracker.record_assertion();
 
     let unknown = client
-        .get(format!("{}/v1/apps/__no_such_app_e2e__/manifest", srv.base_url()))
+        .get(format!(
+            "{}/v1/apps/__no_such_app_e2e__/manifest",
+            srv.base_url()
+        ))
         .send()
         .await
         .unwrap();
@@ -575,12 +588,20 @@ fn a2_10_thin_codec_golden_vectors_and_bounds() {
     .unwrap();
 
     for (name, bytes, expected_hex, expected_msg) in [
-        ("THIN_VEC_SUBSCRIBE", &subscribe, THIN_VEC_SUBSCRIBE, &subscribe_msg),
+        (
+            "THIN_VEC_SUBSCRIBE",
+            &subscribe,
+            THIN_VEC_SUBSCRIBE,
+            &subscribe_msg,
+        ),
         ("THIN_VEC_CONFIRM", &confirm, THIN_VEC_CONFIRM, &confirm_msg),
         ("THIN_VEC_HEAD", &head, THIN_VEC_HEAD, &head_msg),
         ("THIN_VEC_STRIP", &strip, THIN_VEC_STRIP, &strip_msg),
     ] {
-        assert!(bytes.len() <= THIN_MAX_FRAME_BYTES, "{name} exceeds max frame bytes");
+        assert!(
+            bytes.len() <= THIN_MAX_FRAME_BYTES,
+            "{name} exceeds max frame bytes"
+        );
         assert_eq!(to_hex_lower(bytes), expected_hex, "{name} hex mismatch");
         let (_, _, decoded) = decode_thin_frame(bytes).unwrap();
         assert_eq!(&decoded, expected_msg, "{name} decode mismatch");
@@ -647,7 +668,10 @@ fn a2_14_multi_server_non_destructive_isolation() {
     let mut tracker = OracleTracker::new("W2-A2-14-SERVER-ISOLATION", OracleId::OraWorldAuth);
     let srv_a = SuperIdServer::spawn(&[]);
     let srv_b = SuperIdServer::spawn(&[]);
-    assert_ne!(srv_a.node_id, srv_b.node_id, "servers must have distinct identities");
+    assert_ne!(
+        srv_a.node_id, srv_b.node_id,
+        "servers must have distinct identities"
+    );
     assert_ne!(srv_a.data_dir(), srv_b.data_dir());
     tracker.record_assertion();
 
@@ -673,7 +697,11 @@ fn a2_14_multi_server_non_destructive_isolation() {
         &["graph", "--store", store_b.to_str().unwrap(), "apply"],
         Some(br#"{"operations":[{"op":"node","namespace":"iso","name":"OnlyB"}]}"#),
     );
-    assert_eq!(mutate_b.exit_code, 0, "mutate_b failed: {}", mutate_b.stderr);
+    assert_eq!(
+        mutate_b.exit_code, 0,
+        "mutate_b failed: {}",
+        mutate_b.stderr
+    );
 
     let snap_a_after = run_id_cli(
         tmp.path(),
@@ -748,13 +776,24 @@ fn a2_16_sync_state_markers_and_graph_index_parity() {
         object: None,
     });
     let p1 = ir
-        .scan(&idx, &SingleGraphPolicy { graph: [9; 32], epoch: 1 }, None, 1)
+        .scan(
+            &idx,
+            &SingleGraphPolicy {
+                graph: [9; 32],
+                epoch: 1,
+            },
+            None,
+            1,
+        )
         .unwrap();
     let cursor = p1.next_cursor.clone().unwrap();
     let p2 = ir
         .scan(
             &idx,
-            &SingleGraphPolicy { graph: [9; 32], epoch: 1 },
+            &SingleGraphPolicy {
+                graph: [9; 32],
+                epoch: 1,
+            },
             Some(&cursor),
             10,
         )
@@ -762,7 +801,10 @@ fn a2_16_sync_state_markers_and_graph_index_parity() {
     assert_eq!(p1.rows.len() + p2.rows.len(), 2);
     let bumped = ir.scan(
         &idx,
-        &SingleGraphPolicy { graph: [9; 32], epoch: 2 },
+        &SingleGraphPolicy {
+            graph: [9; 32],
+            epoch: 2,
+        },
         Some(&cursor),
         10,
     );
@@ -898,7 +940,10 @@ fn a2_17_signed_tombstones_contract() {
     )
     .unwrap();
     assert!(set.apply(op_tomb, &trusted_ops).unwrap());
-    assert!(set.operator_tombstone_for(&op_bundle.manifest().content_hash).is_some());
+    assert!(
+        set.operator_tombstone_for(&op_bundle.manifest().content_hash)
+            .is_some()
+    );
     assert!(set.check_install_allowed(&op_bundle).is_err());
     tracker.record_assertion();
 
@@ -942,7 +987,15 @@ fn a2_18_remote_access_policy_and_replay_enforcement() {
 
     // Default None policy fails closed.
     assert_eq!(
-        gate_with_replay(false, false, None, None, RemoteScope::Runs, now, Some(&replay)),
+        gate_with_replay(
+            false,
+            false,
+            None,
+            None,
+            RemoteScope::Runs,
+            now,
+            Some(&replay)
+        ),
         GateDecision::Denied(RemoteDeny::NoPolicyConfigured)
     );
     tracker.record_assertion();
@@ -994,7 +1047,15 @@ fn a2_18_remote_access_policy_and_replay_enforcement() {
         now - 1,
     );
     assert_eq!(
-        gate_with_replay(false, false, Some(&policy), Some(&expired), RemoteScope::Runs, now, Some(&replay)),
+        gate_with_replay(
+            false,
+            false,
+            Some(&policy),
+            Some(&expired),
+            RemoteScope::Runs,
+            now,
+            Some(&replay)
+        ),
         GateDecision::Denied(RemoteDeny::ProofExpired)
     );
 
@@ -1007,7 +1068,15 @@ fn a2_18_remote_access_policy_and_replay_enforcement() {
         now + MAX_CLOCK_SKEW_SECS + 60,
     );
     assert_eq!(
-        gate_with_replay(false, false, Some(&policy), Some(&future), RemoteScope::Runs, now, Some(&replay)),
+        gate_with_replay(
+            false,
+            false,
+            Some(&policy),
+            Some(&future),
+            RemoteScope::Runs,
+            now,
+            Some(&replay)
+        ),
         GateDecision::Denied(RemoteDeny::ProofNotYetValid)
     );
 
@@ -1020,7 +1089,15 @@ fn a2_18_remote_access_policy_and_replay_enforcement() {
         now + 60,
     );
     assert_eq!(
-        gate_with_replay(false, false, Some(&policy), Some(&wrong_scope), RemoteScope::Runs, now, Some(&replay)),
+        gate_with_replay(
+            false,
+            false,
+            Some(&policy),
+            Some(&wrong_scope),
+            RemoteScope::Runs,
+            now,
+            Some(&replay)
+        ),
         GateDecision::Denied(RemoteDeny::ScopeNotGranted)
     );
 
@@ -1033,7 +1110,15 @@ fn a2_18_remote_access_policy_and_replay_enforcement() {
         now + 60,
     );
     assert_eq!(
-        gate_with_replay(false, false, Some(&policy), Some(&forged), RemoteScope::Runs, now, Some(&replay)),
+        gate_with_replay(
+            false,
+            false,
+            Some(&policy),
+            Some(&forged),
+            RemoteScope::Runs,
+            now,
+            Some(&replay)
+        ),
         GateDecision::Denied(RemoteDeny::BadSignature)
     );
 

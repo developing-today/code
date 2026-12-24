@@ -462,7 +462,10 @@ mod tests {
         assert!(msg.contains("preflight refused"), "{msg}");
         assert!(msg.contains(r#"Capability "clipboard.read""#), "{msg}");
         assert!(msg.contains("not offered by client platform"), "{msg}");
-        assert!(msg.contains("Choose a client platform that offers it."), "{msg}");
+        assert!(
+            msg.contains("Choose a client platform that offers it."),
+            "{msg}"
+        );
 
         // 2. Satisfied baseline (`Ui`) -> Start; widening to (`Ui`, `chat.say`) -> RequiresConsent;
         //    narrowing back (`Ui` from `Ui + chat.say`) -> auto-approved silently!

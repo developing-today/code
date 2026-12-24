@@ -165,7 +165,7 @@ test("oracle: every checked-in app.toml agrees 100% with roc-kit.py matrix acros
   assert.equal(byId.get("territory").runSupport.resultKind, "match");
   assert.equal(byId.get("default-view").runSupport.hasAppResult, false);
   assert.equal(byId.get("phpbb").runSupport.hasAppResult, false);
-  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "serve"]);
+  assert.deepEqual(byId.get("meeting-planner").hosts.stdio.cliCommands, ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]);
   assert.equal(byId.get("atlas-notes").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("meeting-planner").runSupport.hasSnapshotRestore, false);
   assert.equal(byId.get("bill-split").surface, "semantic");
@@ -285,7 +285,7 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
           listing: {
             namespace: actor.id, name, title: `Title ${name}`,
             description: "MBT release", platforms: ["Web"], version: `1.0.${step}`,
-            kind: "app", topology: "local",
+            kind: "app", topology: "local", primaryGenre: "arcade",
           },
           filename: "release.html",
           base64: "YWJj",
@@ -387,14 +387,14 @@ test("oracle (PBT): manifest() and discoverManifest() reject invalid/poisoned sh
   ]) {
     assert.throws(() => manifest({
       namespace: "g-test", description: "Pool", kind: "app",
-      platforms: ["Web"], version: "1", topology: "local",
+      platforms: ["Web"], version: "1", topology: "local", primaryGenre: "arcade",
       ...badPool,
     }), { status: 400 });
   }
 
   const stripped = manifest({
     namespace: "g-test", name: "pool-chemistry", description: "Pool Chem", kind: "app",
-    platforms: ["Web"], version: "1", topology: "local",
+    platforms: ["Web"], version: "1", topology: "local", primaryGenre: "simulation",
     leaderboardSupport: { excluded: true }, hosts: { forged: true },
   });
   assert.equal(stripped.leaderboardSupport, undefined);
@@ -606,6 +606,7 @@ test("oracle: mood filter chips, Store-to-Super deep links, replay links, and ra
     discovery.superDeepLink({ id: "sky-courier", namespace: "id", kind: "app", launch: "/try/haven/" }),
     "/try/super/?goto=sky-courier",
   );
+  assert.equal(discovery.superDeepLink({ ...calcTool, namespace: "id", launch: "/try/player/?app=bill-split" }), "");
   assert.equal(discovery.superDeepLink({ id: "super", namespace: "id", kind: "app", launch: "/try/super/" }), "");
   assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "");
   assert.equal(discovery.superDeepLink({ id: "web-wasm", namespace: "id", kind: "platform", launch: "/try/" }), "");

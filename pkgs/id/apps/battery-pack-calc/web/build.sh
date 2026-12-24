@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv battery-pack-calc-web.wasm.opt battery-pack-calc-web.wasm
 $WASM_TOOLS strip battery-pack-calc-web.wasm -o battery-pack-calc-web.wasm.stripped
 mv battery-pack-calc-web.wasm.stripped battery-pack-calc-web.wasm
 $WASM_TOOLS validate battery-pack-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget battery-pack-calc battery-pack-calc-web.wasm

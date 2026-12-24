@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocText
+import kit.Tape
 
 # A chain is the ordered list of fresh blooms since the last deposit.
 Model : {
@@ -194,15 +196,8 @@ wants = |m|
 snapshot : Model -> Str
 snapshot = |m| "H1${m.shift.to_str()}${m.pending}${m.tape}"
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, b| tick(queue(m, as_text([b]))))
+play = |start, tape| Tape.play(start, tape, |m, key| tick(queue(m, key)))
 
 restore : Str -> Model
 restore = |text| {
@@ -210,12 +205,12 @@ restore = |text| {
     if List.len(bytes) < 4 or List.len(bytes) > 52 {
         init(0)
     } else {
-        shift = match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 1 }))) {
+        shift = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 1 }))) {
             Ok(n) => n
             Err(_) => 0
         }
-        played = play(init(shift), as_text(List.drop_first(bytes, 4)))
-        m = queue(played, as_text(List.sublist(bytes, { start: 3, len: 1 })))
+        played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4)))
+        m = queue(played, RocText.text_of(List.sublist(bytes, { start: 3, len: 1 })))
         if snapshot(m) == text { m } else { init(0) }
     }
 }

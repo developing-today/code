@@ -305,3 +305,44 @@ expect {
         List.all([0.U64, 1, 2, 3, 7, 12, 65_534, 65_535, 65_536, 600_000], |ceiling|
             reach_matches_point_search(costs, origin_cell, ceiling))))
 }
+
+# A maximal legal walk still prices every entry exactly, including at the
+# highest entry cost; a one-unit shortfall leaves the last cell out.
+expect {
+    bounds_at_cap = { columns: 256, rows: 1 }
+    at_cap = List.map_with_index(List.repeat(Bool.True, 256), |_, index| { x: index, y: 0.U64 })
+    costs_at_cap = List.repeat(65535.U64, 256)
+    match (
+        GridPath.route_cost(bounds_at_cap, at_cap, costs_at_cap),
+        GridPath.route_prefix(bounds_at_cap, at_cap, costs_at_cap, 16_711_425),
+        GridPath.route_prefix(bounds_at_cap, at_cap, costs_at_cap, 16_711_424),
+    ) {
+        (Ok(total), Ok(full), Ok(short)) =>
+            total == 16_711_425 and full.cost == total
+                and List.map(full.cells, |cell| cell.x) == List.map(at_cap, |cell| cell.x)
+                and List.all(full.cells, |cell| cell.y == 0)
+                and short.cost == 16_645_890
+                and List.map(short.cells, |cell| cell.x) == List.map(List.take_first(at_cap, 255), |cell| cell.x)
+                and List.all(short.cells, |cell| cell.y == 0)
+        _ => Bool.False
+    }
+}
+
+# Report one extra point needed for the next step, not all omitted steps.
+expect {
+    walk_bounds = { columns: 4, rows: 1 }
+    walk = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }]
+    match (
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 1], 8),
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 1], 12),
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 0], 0),
+    ) {
+        (Ok(partial), Ok(full), Err(GridPath.RouteCostFailure.Blocked)) => match (partial.stop, full.stop) {
+            (GridPath.WalkStop.NeedMore(1), GridPath.WalkStop.Fits) =>
+                partial.remaining == 6 and partial.affordable.cost == 2 and List.len(partial.affordable.cells) == 2
+                    and full.remaining == 2 and full.affordable.cost == 10 and List.len(full.affordable.cells) == 4
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}

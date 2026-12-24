@@ -1,4 +1,7 @@
 import lib.RocCap
+import kit.Tape
+import lib.RocText
+import lib.RocList
 
 # Lemming Rescue: assign a few skills to a march of lemmings and save the
 # quota before time runs out.
@@ -115,15 +118,6 @@ levels = [
 
 hatches : List(U64)
 hatches = [61, 21, 41]
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 level_of : Model -> U64
 level_of = |m| m.seed % 3
@@ -277,7 +271,7 @@ step = |c, k| {
 tick : Model -> Model
 tick = |m| {
     beats = m.beats + 1
-    moved = List.fold(indices(List.len(m.lems)), { grid: m.grid, lems: m.lems, saved: m.saved, lost: m.lost }, |c, k| step(c, k))
+    moved = List.fold(RocList.indices(List.len(m.lems)), { grid: m.grid, lems: m.lems, saved: m.saved, lost: m.lost }, |c, k| step(c, k))
     fresh = { at: hatch(m), right: Bool.True, st: st_walk, fall: 0, float: Bool.False, bricks: 0 }
     lems = if List.len(moved.lems) < total and beats % 4 == 1 { List.append(moved.lems, fresh) } else { moved.lems }
     after = { ..m, beats: beats, grid: moved.grid, lems: lems, saved: moved.saved, lost: moved.lost, path: "${m.path}." }
@@ -289,12 +283,12 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 ## Picks the next (d) or previous (a) lemming still on the field.
 select : Model, Str -> Model
 select = |m, key| {
-    live = List.keep_if(indices(List.len(m.lems)), |i| active(lem_at(m.lems, i)))
+    live = List.keep_if(RocList.indices(List.len(m.lems)), |i| active(lem_at(m.lems, i)))
     found = if key == "d" { List.first(List.keep_if(live, |i| i > m.sel)) } else { List.last(List.keep_if(live, |i| i < m.sel)) }
     match found {
         Ok(i) => { ..m, sel: i }
@@ -385,7 +379,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| as_text(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.map(RocList.indices(cols), |col| square(m, row * cols + col)))), "\n")
 
 out : Model -> U64
 out = |m| List.len(List.keep_if(m.lems, active))
@@ -425,29 +419,19 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the field and the run.
 snapshot : Model -> Str
-snapshot = |m| "LR1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("LR1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("LR1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "LR1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -481,7 +465,7 @@ expect {
 expect play(init(2), "x.....").lems == [{ at: 45, right: Bool.True, st: st_walk, fall: 0, float: Bool.False, bricks: 0 }, { at: 41, right: Bool.True, st: st_walk, fall: 0, float: Bool.False, bricks: 0 }]
 expect {
     built = play(init(2), "x.....u....")
-    List.map(indices(4), |i| cell(built.grid, 66 + i)) == [brick, brick, brick, brick] and (lem_at(built.lems, 0)).at == 49 and built.skills == [2, 1, 2, 2]
+    List.map(RocList.indices(4), |i| cell(built.grid, 66 + i)) == [brick, brick, brick, brick] and (lem_at(built.lems, 0)).at == 49 and built.skills == [2, 1, 2, 2]
 }
 expect play(init(2), "x.gg").skills == [2, 2, 1, 2] and play(init(2), "x.gg").path == "x.g" and play(init(2), "x.ff").skills == [2, 2, 2, 1] and play(init(2), "x.ff").path == "x.f"
 expect {

@@ -113,6 +113,78 @@ Rle := {}.{
             }
     }
 
+    ## Return a canonical run window without expanding bytes. Validate
+    ## the entire source, including any suffix outside the window.
+    slice_runs : List(Run), U64, U64, U64 -> Try(List(Run), WindowFailure)
+    slice_runs = |runs, offset, length, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(WindowFailure.Malformed(reason))
+        Ok(total) => if offset > total { Err(WindowFailure.Outside) }
+            else if length > total - offset { Err(WindowFailure.Outside) }
+            else if length == 0 { Ok([]) }
+            else {
+                stop = offset + length
+                result = List.fold_until(runs, { at: 0.U64, clipped: [] }, |prior, run| {
+                    end = prior.at + run.count
+                    take_start = if prior.at > offset { prior.at } else { offset }
+                    take_end = if end < stop { end } else { stop }
+                    clipped = if take_end > take_start {
+                        List.append(prior.clipped, { value: run.value, count: take_end - take_start })
+                    } else { prior.clipped }
+                    next = { at: end, clipped }
+                    if end >= stop { Break(next) } else { Continue(next) }
+                })
+                match normalize(result.clipped, length) {
+                    Ok(canonical) => Ok(canonical)
+                    Err(reason) => Err(WindowFailure.Malformed(reason))
+                }
+            }
+    }
+
+    ## Read a single expanded byte without allocating an output list.
+    ## A malformed suffix is still refused even for the first byte.
+    byte_at : List(Run), U64, U64 -> Try(U8, WindowFailure)
+    byte_at = |runs, offset, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(WindowFailure.Malformed(reason))
+        Ok(total) => if offset >= total { Err(WindowFailure.Outside) }
+            else {
+                found = List.fold_until(runs, { remaining: offset, byte: Err(WindowFailure.Outside) }, |prior, run|
+                    if prior.remaining < run.count { Break({ ..prior, byte: Ok(run.value) }) }
+                    else { Continue({ ..prior, remaining: prior.remaining - run.count }) })
+                found.byte
+            }
+    }
+
+    ## Concatenate two RLE streams into a canonical run list without expanding
+    ## bytes, coalescing the boundary run when both sides meet on the same byte.
+    concat : List(Run), List(Run), U64 -> Try(List(Run), Failure)
+    concat = |left, right, max_bytes| normalize(List.concat(left, right), max_bytes)
+
+    ## Validate a run stream and report whether it is already canonical
+    ## (no adjacent equal byte values) without expanding or reallocating.
+    is_canonical : List(Run), U64 -> Try(Bool, Failure)
+    is_canonical = |runs, max_bytes| match summarize(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(info) => Ok(info.input_runs == info.canonical_runs)
+    }
+
+    ## Count occurrences of a target byte across a validated RLE stream
+    ## in O(runs) time without expanding bytes.
+    count_value : List(Run), U8, U64 -> Try(U64, Failure)
+    count_value = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.fold(runs, 0.U64, |total, run|
+            if run.value == target { total + run.count } else { total }
+        ))
+    }
+
+    ## True when every byte in a validated RLE stream equals `target`
+    ## (vacuously true for an empty stream), in O(runs) time without expanding.
+    all_equal : List(Run), U8, U64 -> Try(Bool, Failure)
+    all_equal = |runs, target, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.all(runs, |run| run.value == target))
+    }
+
     budget : U64 -> U64
     budget = |requested| if requested < 65536 { requested } else { 65536 }
 }
@@ -128,3 +200,47 @@ expect match Rle.decoded_len([{ value: 7, count: 5 }], 4) { Err(Rle.Failure.Over
 expect match Rle.decode([{ value: 7, count: 3 }, { value: 2, count: 1 }, { value: 9, count: 2 }], 64) { Ok([7, 7, 7, 2, 9, 9]) => Bool.True, _ => Bool.False }
 expect match Rle.decode([{ value: 4, count: 2 }, { value: 4, count: 1 }], 64) { Ok([4, 4, 4]) => Bool.True, _ => Bool.False }
 expect match Rle.decode([{ value: 1, count: 0 }], 64) { Err(Rle.Failure.EmptyRun) => Bool.True, _ => Bool.False }
+expect match Rle.concat([{ value: 7, count: 2 }], [{ value: 7, count: 3 }, { value: 2, count: 1 }], 64) {
+    Ok([{ value: 7, count: 5 }, { value: 2, count: 1 }]) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.concat([], [{ value: 9, count: 2 }], 64) {
+    Ok([{ value: 9, count: 2 }]) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.concat([{ value: 1, count: 4 }], [{ value: 2, count: 4 }], 6) {
+    Err(Rle.Failure.OverByteBudget) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.is_canonical([{ value: 7, count: 3 }, { value: 2, count: 1 }], 64) {
+    Ok(Bool.True) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.is_canonical([{ value: 7, count: 3 }, { value: 7, count: 1 }], 64) {
+    Ok(Bool.False) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.is_canonical([{ value: 7, count: 0 }], 64) {
+    Err(Rle.Failure.EmptyRun) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.count_value([{ value: 7, count: 3 }, { value: 2, count: 1 }, { value: 7, count: 2 }], 7, 64) {
+    Ok(5) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.count_value([{ value: 7, count: 3 }], 9, 64) {
+    Ok(0) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.all_equal([], 0, 64) {
+    Ok(Bool.True) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.all_equal([{ value: 5, count: 2 }, { value: 5, count: 3 }], 5, 64) {
+    Ok(Bool.True) => Bool.True
+    _ => Bool.False
+}
+expect match Rle.all_equal([{ value: 5, count: 2 }, { value: 6, count: 1 }], 5, 64) {
+    Ok(Bool.False) => Bool.True
+    _ => Bool.False
+}

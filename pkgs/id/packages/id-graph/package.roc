@@ -1,1 +1,1 @@
-package [Graph, RunGraph] { lib: "../../examples/roc-world/package.roc" }
+package [Graph, RunGraph, Backup] { lib: "../../examples/roc-world/package.roc", hash: "../id-hash/package.roc" }

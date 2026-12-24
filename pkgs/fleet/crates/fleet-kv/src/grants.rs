@@ -251,6 +251,9 @@ pub fn admit(
     directory: &dyn GroupDirectory,
     request: &GrantRequest,
 ) -> Result<Grant> {
+    if request.requester.trim().is_empty() {
+        return Err(GrantError::Malformed("malformed_requester"));
+    }
     if !valid_name(&request.group_id) {
         return Err(GrantError::Malformed("malformed_group"));
     }
@@ -373,6 +376,9 @@ pub fn write(
     intent: &Intent,
     sleep: &mut dyn FnMut(Duration),
 ) -> Result<Receipt> {
+    if definition.namespace != intent.address.namespace || definition.registry_id != REGISTRY_ID {
+        return Err(GrantError::Malformed("namespace_definition_mismatch"));
+    }
     let placement = place(
         primary,
         group_id,
@@ -693,5 +699,55 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(refused.code(), "group_db_unprovisioned");
+    }
+
+    #[test]
+    fn central_grants_admit_rejects_blank_requester() {
+        let (primary, _, _) = setup();
+        for requester in ["", "   "] {
+            let refused = admit(
+                &primary,
+                &Directory,
+                &request(requester, "build", &[GrantOp::Read]),
+            )
+            .unwrap_err();
+            assert_eq!(refused.code(), "malformed_requester");
+        }
+        assert!(grants(&primary, "repo-code").unwrap().is_empty());
+    }
+
+    #[test]
+    fn central_grants_write_rejects_mismatched_namespace_definition() {
+        let (primary, databases, mut wrong_registry) = setup();
+        admit(
+            &primary,
+            &Directory,
+            &request("drew", "build", &[GrantOp::Write]),
+        )
+        .unwrap();
+        let mut other_ns = Namespace::shared("status", "fleet-status");
+        other_ns.blob_threshold = 1024;
+        let refused = write(
+            &primary,
+            &databases,
+            Some("repo-code"),
+            &other_ns,
+            &intent("build", "oversized", Op::Set(vec![0; 16]), "1"),
+            &mut no_sleep(),
+        )
+        .unwrap_err();
+        assert_eq!(refused.code(), "namespace_definition_mismatch");
+
+        wrong_registry.registry_id = "other-registry".into();
+        let refused_registry = write(
+            &primary,
+            &databases,
+            Some("repo-code"),
+            &wrong_registry,
+            &intent("build", "oversized", Op::Set(vec![0; 4]), "2"),
+            &mut no_sleep(),
+        )
+        .unwrap_err();
+        assert_eq!(refused_registry.code(), "namespace_definition_mismatch");
     }
 }

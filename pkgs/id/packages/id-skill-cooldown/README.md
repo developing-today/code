@@ -26,3 +26,19 @@ Use `Roster.spend_batch` for an action that consumes several charges at
 once. It accepts up to 16 ability IDs in order, including repeated IDs
 for multiple charges on one ability. If any spend fails, no replacement
 roster is returned. An empty batch is a no-op.
+
+## Exported API
+
+- **`Cooldown`**
+  - Types: `State := { capacity : U64, delay : U64, ready : U64, remaining : U64 }`,
+    `Failure := [BadState, NoCharge]`, `ForecastFailure := [BadState, AboveCapacity]`.
+  - Functions: `start`, `spend`, `spend_many` (spends `count` ready charges atomically; `0` is a valid no-op on a valid state), `ticks_until`, `ticks_until_full` (ticks remaining until all charges are recovered; `0` when already full), `charge_progress_bps` (recovery progress of the active charge in basis points `[0, 10000]`; `10000` when full), `advance`, `reset`, and read-only queries `can_spend`, `is_full`, `is_empty`, and `missing_charges`.
+- **`Roster`**
+  - Types: `Spec := { id : Str, capacity : U64, delay : U64 }`,
+    `Slot := { id : Str, charge : Cooldown.State }`,
+    `State := { slots : List(Slot) }`,
+    `Failure := [TooMany, BadSpec, DuplicateId, UnknownAbility, NoCharge]`,
+    `ForecastFailure := [UnknownAbility, DuplicateId, BadState, AboveCapacity]`.
+  - Functions: `start`, `status`, `ticks_until`, `spend`, `spend_batch`,
+    `advance`, and read-only queries `ability_count`, `has_ability`, `can_spend`,
+    `ready_ids`, and `all_full`.
