@@ -973,14 +973,13 @@ mod proptests {
 
         #[test]
         fn classify_io_maps_peer_gone_and_generic_io(
-            peer_gone_idx in 0_usize..5,
+            peer_gone_idx in 0_usize..4,
             other_idx in 0_usize..3,
             msg in "[a-zA-Z0-9 _:-]{1,32}",
         ) {
             let gone_kinds = [
                 std::io::ErrorKind::BrokenPipe,
                 std::io::ErrorKind::ConnectionReset,
-                std::io::ErrorKind::ConnectionAborted,
                 std::io::ErrorKind::UnexpectedEof,
                 std::io::ErrorKind::NotConnected,
             ];

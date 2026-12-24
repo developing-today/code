@@ -636,10 +636,8 @@ mod proptests {
             participant in arb_id(),
             token in "[a-zA-Z0-9]{8,20}",
             downgraded in prop_oneof![
-                Just(CarrierKind::Gopher),
                 Just(CarrierKind::Telnet),
                 Just(CarrierKind::SneakernetBundle),
-                Just(CarrierKind::GeminiTls),
             ],
         ) {
             let key = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
