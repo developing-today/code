@@ -67,9 +67,11 @@ import {
   RangeParty,
   type RangeEntry,
   type RangeParams,
+  type RangeResponder,
   DEFAULT_RANGE_PARAMS,
   ENTRY_CHARGE,
 } from "./range.ts";
+import { IndexedRangeParty, type RangeIndexSource } from "./range-index.ts";
 
 export const TAG = {
   challenge: 0x01,
@@ -424,6 +426,9 @@ export interface SyncEventStore {
    * than one `heldEvent` each. Optional: a store without it is asked
    * id by id (#29742). */
   heldIds?(ids: readonly string[]): Awaitable<Set<string>>;
+  /** The store's range index, built first if it has none yet; a store
+   * without one answers range flights from `syncEntries` (#29782). */
+  rangeIndex?(): Awaitable<RangeIndexSource>;
   /** The events among `ids` this store holds, with their bytes, in
    * fewer round trips than one `heldEvent` each. Optional (#29745). */
   heldEventsById?(ids: readonly string[]): Awaitable<Map<string, HeldEvent>>;
@@ -560,7 +565,7 @@ export class BridgeSessionServer {
    * whole set on every flight cost O(n log n) per round. Other writers'
    * events reach the next session, as they would have if they had
    * landed a moment later. Not snapshotted: a resumed session rebuilds. */
-  private rangeParty: RangeParty | null = null;
+  private rangeParty: RangeResponder | null = null;
   private spent = 0;
   private closed = false;
   private tokenIssued = false;
@@ -765,7 +770,12 @@ export class BridgeSessionServer {
       this.send(frame(TAG.range, frameFlight([{ upper: null, mode: { t: "skip" } }], this.params.frameBudget)[0]));
       return;
     }
-    this.rangeParty ??= new RangeParty(await this.events.syncEntries());
+    // A store with a range index answers from it (#29782), so the
+    // session never holds the whole sync set; one without it builds
+    // the set in memory as before.
+    this.rangeParty ??= this.events.rangeIndex
+      ? new IndexedRangeParty(await this.events.rangeIndex())
+      : new RangeParty(await this.events.syncEntries());
     const reply = this.rangeParty.respond(flight, this.params, this.learned);
     for (const wire of frameFlight(reply, this.params.frameBudget)) {
       this.send(frame(TAG.range, wire));

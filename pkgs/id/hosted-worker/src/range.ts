@@ -186,6 +186,13 @@ export function checkBounds(entries: RangeEntry[]): void {
 
 // ----- the party -----------------------------------------------------
 
+/** What answers range flights: a `RangeParty`, or the store-backed
+ * `IndexedRangeParty` (range-index.ts, #29782). */
+export interface RangeResponder {
+  fullRange(): RangeEntry;
+  respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[];
+}
+
 export class RangeParty {
   private keys: SyncKey[] = [];
   private keyRaw: Uint8Array[] = [];
@@ -569,9 +576,9 @@ export interface SimResult {
  * sets, through the same frames as the wire, each side with its own
  * params. `a` opens. */
 export function simulateExchange(
-  a: RangeParty,
+  a: RangeResponder,
   pa: RangeParams,
-  b: RangeParty,
+  b: RangeResponder,
   pb: RangeParams,
   maxFlights = 64,
 ): SimResult {

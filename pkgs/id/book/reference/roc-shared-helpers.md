@@ -59,15 +59,17 @@ through the Midway kit.
 
 Alias: `util: "../../../packages/id-utility-kit/package.roc"`.
 
-| Need                                                                        | Call                                                                              |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Save and restore a workspace on one line per record                         | `Workspace.encode_lines(command, state)`, `Workspace.decode_lines(text, base)`    |
-| The `export`, `history`, `presets`, `undo` and `redo` commands              | `WorkspaceCommands.export`, `history`, `presets`, `undo`, `redo`                  |
-| `preset save`, `load` and `del`                                             | `WorkspaceCommands.preset(model, words, current, summary, restore)`               |
-| The same commands, plus `pin` and `compare`, answered in one `message` line | `WorkspaceLine.apply(model, words, app_id, hooks)`                                |
-| The same commands for apps that switch a view `mode`                        | `WorkspaceModes.apply(model, words, hooks)`                                       |
-| A pinned slot as one line                                                   | `Workspace.format_slot(label, slot)`                                              |
-| Whether a workspace is untouched, or holds one calculation                  | `Workspace.is_pristine(state)`, `Workspace.is_single_calculation(state, command)` |
+| Need                                                                        | Call                                                                                               |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Save and restore a workspace on one line per record                         | `Workspace.encode_lines(command, state)`, `Workspace.decode_lines(text, base)`                     |
+| The `export`, `history`, `presets`, `undo` and `redo` commands              | `WorkspaceCommands.export`, `history`, `presets`, `undo`, `redo`                                   |
+| `preset save`, `load` and `del`                                             | `WorkspaceCommands.preset(model, words, current, summary, restore)`                                |
+| The same commands, plus `pin` and `compare`, answered in one `message` line | `WorkspaceLine.apply(model, words, app_id, hooks)`                                                 |
+| The same commands for apps that switch a view `mode`                        | `WorkspaceModes.apply(model, words, hooks)`                                                        |
+| The same commands for apps that show a `workspace_view`                     | `WorkspaceView.apply(model, words, hooks)`                                                         |
+| `pin a`/`pin b` and `compare`, listed in `extra_lines`                      | `WorkspaceCommands.pin(model, words, current, summary)`, `WorkspaceCommands.compare(model, words)` |
+| A pinned slot as one line                                                   | `Workspace.format_slot(label, slot)`                                                               |
+| Whether a workspace is untouched, or holds one calculation                  | `Workspace.is_pristine(state)`, `Workspace.is_single_calculation(state, command)`                  |
 
 `WorkspaceCommands` works on any model with `workspace`, `ok`, `message`
 and `extra_lines` fields. Undo and redo take the app's own
