@@ -95,7 +95,7 @@ pub enum MigrationPhase {
 impl MigrationPhase {
     /// Terminal phases admit no further transitions.
     pub fn is_terminal(self) -> bool {
-        matches!(self, MigrationPhase::Switched | MigrationPhase::Aborted)
+        matches!(self, Self::Switched | Self::Aborted)
     }
 }
 
@@ -171,7 +171,7 @@ pub enum WriteDecision {
 impl WriteDecision {
     /// Whether the write may proceed.
     pub fn is_allowed(&self) -> bool {
-        matches!(self, WriteDecision::Allowed)
+        matches!(self, Self::Allowed)
     }
 }
 
@@ -198,12 +198,7 @@ impl Lease {
     /// Return the migration operator lease in the unified relative-time wire
     /// form. The durable migration record keeps its absolute deadline for
     /// recovery and CAS; only this boundary value crosses machines.
-    pub fn wire_form(
-        &self,
-        migration_id: &MigrationId,
-        account: &str,
-        now_ms: u64,
-    ) -> WireLease {
+    pub fn wire_form(&self, migration_id: &MigrationId, account: &str, now_ms: u64) -> WireLease {
         let mut scope_hasher = blake3::Hasher::new();
         scope_hasher.update(b"id/migration-operator-lease/scope/v1\0");
         scope_hasher.update(&(account.len() as u64).to_be_bytes());
@@ -1088,9 +1083,11 @@ mod tests {
         assert_eq!(first.granted_ttl_ms, original.expires_at_ms - 2_500);
         assert_eq!(first.epoch, original.fencing_token);
         assert_eq!(first.holder, original.holder);
-        assert!(!serde_json::to_string(&first)
-            .unwrap()
-            .contains("expires_at_ms"));
+        assert!(
+            !serde_json::to_string(&first)
+                .unwrap()
+                .contains("expires_at_ms")
+        );
 
         let new_lease = rec
             .acquire_lease(rec.version(), "op-b", 1_000 + TTL, TTL)
@@ -1099,7 +1096,10 @@ mod tests {
         assert!(second.epoch > first.epoch);
         assert_eq!(second.granted_ttl_ms, TTL);
         assert_eq!(first.scope, second.scope);
-        assert_ne!(first.scope, original.wire_form(&rec.id, "acct-2", 2_500).scope);
+        assert_ne!(
+            first.scope,
+            original.wire_form(&rec.id, "acct-2", 2_500).scope
+        );
         assert_eq!(rec.lease().unwrap().expires_at_ms, 1_000 + 2 * TTL);
     }
 

@@ -20,7 +20,8 @@ const PLACEMENT_PUT_SQL: &str = "INSERT INTO placement_sessions \
     ON CONFLICT(handle) DO UPDATE SET \
     record = excluded.record, state = excluded.state, \
     surface = excluded.surface, submitted_by = excluded.submitted_by, \
-    run_id = excluded.run_id, updated_at = excluded.updated_at";
+    run_id = excluded.run_id, updated_at = excluded.updated_at \
+    WHERE excluded.updated_at >= placement_sessions.updated_at";
 
 const PLACEMENT_SYNC_SQL: &str = "INSERT OR IGNORE INTO placement_sessions \
     (handle, record, state, surface, submitted_by, run_id, created_at, updated_at) \
@@ -36,6 +37,24 @@ const PLACEMENT_SYNC_MAX: usize = 500;
 /// The record must be an object carrying a non-empty `fp_` handle
 /// and created_at/updated_at stamps — the client always writes all
 /// three; anything else is a caller bug, not data to store.
+fn opt_string_field<'a>(rec: &'a Value, field: &str) -> Result<Option<&'a str>, String> {
+    match rec.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => Err(format!("record.{field} must be a string or null")),
+    }
+}
+
+fn opt_i64_field(rec: &Value, field: &str) -> Result<Option<i64>, String> {
+    match rec.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| format!("record.{field} must be an integer or null")),
+    }
+}
+
 fn session_row(rec: &Value) -> Result<Vec<Arg>, String> {
     if !rec.is_object() {
         return Err("record must be a JSON object".to_string());
@@ -43,7 +62,9 @@ fn session_row(rec: &Value) -> Result<Vec<Arg>, String> {
     let handle = rec
         .get("handle")
         .and_then(|h| h.as_str())
-        .filter(|h| h.starts_with("fp_") && h.len() > 3)
+        .filter(|h| {
+            h.starts_with("fp_") && h.len() > 3 && !h.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        })
         .ok_or_else(|| "record.handle must be an fp_ session handle".to_string())?;
     let created_at = rec
         .get("created_at")
@@ -55,16 +76,20 @@ fn session_row(rec: &Value) -> Result<Vec<Arg>, String> {
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "record.updated_at is required".to_string())?;
+    if updated_at < created_at {
+        return Err("record.updated_at must not precede record.created_at".to_string());
+    }
+    let state = opt_string_field(rec, "state")?;
+    let surface = opt_string_field(rec, "surface")?;
+    let submitted_by = opt_string_field(rec, "submitted_by")?;
+    let run_id = opt_i64_field(rec, "run_id")?;
     Ok(vec![
         Arg::Text(handle.to_string()),
         Arg::Text(rec.to_string()),
-        arg_str(rec.get("state").and_then(|v| v.as_str())),
-        arg_str(rec.get("surface").and_then(|v| v.as_str())),
-        arg_str(rec.get("submitted_by").and_then(|v| v.as_str())),
-        rec.get("run_id")
-            .and_then(|v| v.as_i64())
-            .map(Arg::Int)
-            .unwrap_or(Arg::Null),
+        arg_str(state),
+        arg_str(surface),
+        arg_str(submitted_by),
+        run_id.map(Arg::Int).unwrap_or(Arg::Null),
         Arg::Text(created_at.to_string()),
         Arg::Text(updated_at.to_string()),
     ])
@@ -166,10 +191,18 @@ pub(crate) fn verb_placement_sync(t: &TursoBackend, req: &Value) -> Value {
     // Validate every row before any write: a malformed record fails
     // the batch whole, and the client (best-effort) retries the
     // sweep on a later backend contact.
+    let mut seen_handles = std::collections::HashSet::with_capacity(records.len());
     let mut stmts: Vec<(&str, Vec<Arg>)> = Vec::with_capacity(records.len());
     for rec in records {
         match session_row(rec) {
-            Ok(args) => stmts.push((PLACEMENT_SYNC_SQL, args)),
+            Ok(args) => {
+                if let Some(Arg::Text(handle)) = args.first() {
+                    if !seen_handles.insert(handle.clone()) {
+                        return fail(2, format!("duplicate handle in sync batch: {handle}"));
+                    }
+                }
+                stmts.push((PLACEMENT_SYNC_SQL, args));
+            }
             Err(e) => return fail(2, e),
         }
     }
@@ -398,6 +431,42 @@ mod tests {
         let out = verb_placement_sync(
             &backend(url),
             &json!({"records": [sample_record("fp_a", "2026-11-23T08:05:00Z"), {"no": "handle"}]}),
+        );
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(captured.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn placement_put_sql_guards_against_stale_updated_at_rollback() {
+        assert!(
+            PLACEMENT_PUT_SQL
+                .contains("WHERE excluded.updated_at >= placement_sessions.updated_at")
+        );
+    }
+
+    #[test]
+    fn session_row_rejects_inverted_timestamps_control_handles_and_bad_scalar_types() {
+        let mut inverted = sample_record("fp_abc123", "2026-11-23T07:59:59Z");
+        assert!(session_row(&inverted).is_err());
+
+        inverted["updated_at"] = json!("2026-11-23T08:05:00Z");
+        inverted["handle"] = json!("fp_bad handle");
+        assert!(session_row(&inverted).is_err());
+
+        let mut bad_run_id = sample_record("fp_abc123", "2026-11-23T08:05:00Z");
+        bad_run_id["run_id"] = json!("not-an-int");
+        assert!(session_row(&bad_run_id).is_err());
+    }
+
+    #[test]
+    fn placement_sync_rejects_duplicate_handles_within_same_batch() {
+        let (url, captured) = stub_pipeline(vec![]);
+        let out = verb_placement_sync(
+            &backend(url),
+            &json!({"records": [
+                sample_record("fp_dup", "2026-11-23T08:05:00Z"),
+                sample_record("fp_dup", "2026-11-23T08:06:00Z"),
+            ]}),
         );
         assert_eq!(out["ok"], false, "{out}");
         assert!(captured.lock().unwrap().is_empty());

@@ -9,12 +9,10 @@ on:
 permissions:
   contents: read
 
-# Same concurrency contract as research-workflow.yml: push-to-main runs
-# are keyed by run_id so every merged tree gets its own completed run;
-# pull-request runs share a per-ref group so a new push supersedes the
-# stale one.
+# Runs only on nightly schedule and workflow_dispatch (no push/PR trigger),
+# so a per-ref concurrency group supersedes overlapping runs on the same ref.
 concurrency:
-  group: scripts-test-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: scripts-test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +28,151 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run lane BT helper tests (#5065 #4921 #5715 #22117)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_bt_helpers.py' -v
+      - name: Run lane CD helper tests (#902 #1248 #1340 #1191)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cd_helpers.py' -v
+      - name: Run installer symlink-anchor tests (#24251)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_install_units_symlink_anchor.py' -v
+      - name: Run Rust refactor audit tests (#27038 #27064 #27091)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_refactor_audit.py' -v
+          python3 scripts/rust_refactor_audit.py . | grep '^count '
+      - name: Run sensitivity/person-name/private-RNG audit tests (#13506 #13507 #26099)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_sensitivity_ladder_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_person_name_identifier_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_private_rng_audit.py' -v
+          python3 scripts/sensitivity_ladder_audit.py . | grep '^count '
+          python3 scripts/person_name_identifier_audit.py . | grep '^count '
+          python3 scripts/private_rng_audit.py pkgs/id/apps | grep '^count '
+      - name: Run card/tape/RocJson/workspace audit tests (#26157 #29534 #29561 #29671 lane-CL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cl_audits.py' -v
+          python3 scripts/card_shuffle_audit.py pkgs/id/apps | grep '^count '
+          python3 scripts/midway_tape_audit.py pkgs/id/apps | grep '^count '
+          python3 scripts/rocjson_helper_audit.py pkgs/id/apps | grep '^count '
+          python3 scripts/workspace_handler_audit.py pkgs/id/apps | grep '^count '
+      - name: Run cargo-info/levenshtein/SSAR/431 tests (#25941 #25940 #25938 #25937 lane-CA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_info_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_levenshtein_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_ssar_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_431.py' -v
+      - name: Run Rust safety audit tests (#26482 #26478 #25959 #25883)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v
+          python3 scripts/rust_safety_audit.py .
+      - name: Run macro/doctest/zpages hygiene tests (#27190 #27186 #27152)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_macro_debuginfo_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_doctest_hygiene_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_zpages_validator.py' -v
+      - name: Run RPIT/TLS/metadata/namespace audit tests (#26583 #26563 #27480 #27465 lane-BR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_rpit_capture_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9525_tls_identity.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_metadata_pairing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_namespace_spec.py' -v
+          python3 scripts/rust_rpit_capture_audit.py pkgs
+          python3 scripts/rfc9525_tls_identity.py pkgs
+      - name: Run build-profile/linker/TLS/PRW guardrail tests (#27449 #27431 #26581 #27478 lane-BX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_build_profile_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_linker_guardrail.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls13_floor_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_prw_exporter_lint.py' -v
+          python3 scripts/rustc_build_profile_audit.py .
+          python3 scripts/rustc_linker_guardrail.py .
+          python3 scripts/tls13_floor_audit.py .
+      - name: Run zlib/7694/cache-vary/memory-limiter tests (#25891 #26554 #26509 #26500 lane-CC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc1950_zlib.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc7694_accept_encoding.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_cache_vary_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_memory_limiter_lint.py' -v
+      - name: Run DPoP/JSONPath/json-seq/ACME tests (#25957 #25958 #25873 #25872 lane-CM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9449_dpop.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9535_jsonpath.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc7464_json_seq.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8737_acme_tls_alpn.py' -v
+      - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
+      - name: Run rustc release-flag audit (#27647)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_release_flag_audit.py' -v
+          python3 scripts/rustc_release_flag_audit.py .
+      - name: Run flake input audit (#8926)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_flake_input_audit.py' -v
+          python3 scripts/flake_input_audit.py flake.nix
+      - name: Run RFC/PKCS conformance helper tests (#27482 #27429 #27464 #27484)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc4493_cmac.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pkcs5_pbkdf2_bounds.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2183_content_disposition.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2387_multipart_related.py' -v
+      - name: Run Cargo/SenML/X.509/NSEC3 conformance helper tests (#27145 #27148 #27147 #27150)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_semver_req.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8428_senml.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8410_x509.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9276_nsec3.py' -v
+      - name: Run k8s/RFC conformance helper tests (#27446 #27467 #26582 #26481)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_label_selector.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_finalizer.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8746_typed_arrays.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc6902_json_patch.py' -v
+      - name: Run spec contract helper tests (#27485 #27479 #27448 #27447)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_asm_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_createuser_contract.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_dropdb_contract.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_prometheus_exporter_lint.py' -v
+      - name: Run RFC boundary conformance helper tests (#27330 #27318 #27286 #27063)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc5322_message.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3629_utf8.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3987_iri.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9090_cbor_oid.py' -v
+      - name: Run DNSSEC/RDAP/HKDF/Cargo-registry conformance helper tests (#27161 #27157 #27156 #27154)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8198_aggressive_dnssec.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9083_rdap.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8619_hkdf_oids.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_registry_api.py' -v
+      - name: Run ABNF/link/EKU/Lease conformance helper tests (#27189 #27149 #27087 #27151)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_abnf_case.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_link_attr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_x509_eku_document.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_lease.py' -v
+      - name: Run key-wrap/DNS/parameter conformance helper tests (#27451 #27466 #27445 #27430)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3394_aes_key_wrap.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2136_dns_update.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc1995_ixfr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2231_8187_params.py' -v
+      - name: Run Rust audit checker tests (#27331 #27319 #27287 #27241)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_check_overflow_profiles.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_pub_api_hygiene.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_deref_shadowing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_rust_api_style.py' -v
+          RC=0; python3 scripts/check_overflow_profiles.py . || RC=1
+          python3 scripts/check_pub_api_hygiene.py . || RC=1
+          python3 scripts/check_deref_shadowing.py . || RC=1
+          python3 scripts/check_rust_api_style.py . || RC=1
+          exit $RC
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
@@ -434,7 +577,7 @@ jobs:
           python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v
       - name: Run recovery import pipeline tests (#17718)
         run: |
-          for t in test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
+          for t in test_exact_flags.py test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
             test -f "scripts/recovery/$t"
             python3 -I -m unittest discover -s scripts/recovery -p "$t" -v
           done

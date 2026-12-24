@@ -29,12 +29,27 @@ ticks, the forty bricks, then the generator state and the seed. One that play
 could not leave (a paddle off the court, a score that does not match the
 broken bricks, or a ball off the court) restores a new game.
 
-## Build and test
+## Platforms, build, and test
+
+`app.toml` declares `id = "bricks"` (`version = "0.1.0"`, `primary_genre = "arcade"`,
+`genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`,
+`[interfaces.web] mode = "adapter"`, `route = "/bricks"`),
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+(`default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/bricks-web.wasm"`,
+`purity = "impure"`, `permissions = ["time.tick"]`). `game/Game.roc` emits
+`wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` and
+contains all 27 `expect` tests (`stdio/main.roc` is present; a standalone
+`stdio/build.sh` script is not checked in yet).
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (game/Game.roc via game/main.roc)
+roc test game/main.roc
+
+# roc-world module (program/bricks.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/bricks-web.wasm)
+bash web/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

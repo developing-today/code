@@ -22,6 +22,7 @@ categories = ["command-line-utilities", "network-programming"]
 resolver = "3"
 members = [
   "crates/id-core",
+  "crates/id-wire",
   "crates/id-pcap",
   "crates/id-config",
   "crates/id-caps",
@@ -471,6 +472,10 @@ incremental = true
 [profile.release]
 # Optimize for size and speed
 opt-level = 3
+# Explicit (#27331): release wraps on integer overflow while
+# tests panic; profile.ci-check inherits this, so release-shaped
+# tests wrap exactly like production.
+overflow-checks = false
 lto = "thin"
 codegen-units = 1
 strip = true

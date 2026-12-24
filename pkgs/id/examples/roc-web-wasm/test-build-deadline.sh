@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Exercise the actual catalog loop without a Roc installation.
+# ABI reference: exercises `./build-apps.sh` for `roc-web-wasm` modules
+# (`./platform.roc`, `./build-host.sh`: 14 `web_*` exports + linear `memory`,
+# `web_abi_version() -> 1`), distinct from `../roc-world/ABI.md` (`plaza_*`).
 set -euo pipefail
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
@@ -10,7 +13,7 @@ touch "$web/targets/wasm32/host.wasm"
 cp "$(dirname "$0")/build-apps.sh" "$web/"
 export ID_WEB_BUILD_SECONDS=1
 run() { bash "$web/build-apps.sh" sample; }
-cat > "$app/build.sh" <<'EOF'
+cat >"$app/build.sh" <<'EOF'
 if [[ ! -f tried ]]; then
   touch tried
   echo partial > sample-web.wasm
@@ -22,12 +25,12 @@ EOF
 run
 grep -qx clean "$web/web/apps/sample-web.wasm"
 rm "$web/web/apps/sample-web.wasm"
-echo 'echo attempt >> attempts; exit 3' > "$app/build.sh"
+echo 'echo attempt >> attempts; exit 3' >"$app/build.sh"
 if run; then exit 1; fi
-[[ $(wc -l < "$app/attempts") -eq 1 ]]
-echo 'echo attempt >> attempts; sleep 20' > "$app/build.sh"
+[[ $(wc -l <"$app/attempts") -eq 1 ]]
+echo 'echo attempt >> attempts; sleep 20' >"$app/build.sh"
 if run; then exit 1; fi
-[[ $(wc -l < "$app/attempts") -eq 3 ]]
+[[ $(wc -l <"$app/attempts") -eq 3 ]]
 [[ ! -e "$web/web/apps/sample-web.wasm" ]]
 if ID_WEB_BUILD_SECONDS=0 run; then exit 1; fi
 echo "Catalog deadline checks passed"

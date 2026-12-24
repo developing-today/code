@@ -995,6 +995,18 @@ pub fn census_of(root: &Path, file: &HostFile) -> Census {
     let mut census = Census::default();
     let snapshot_root = file.snapshot_root(root);
     for (name, record) in &file.worlds {
+        // A recorded name that is not a plain directory name must
+        // never reach a path join (#25201): census it as missing
+        // with zero bytes instead of reading outside `root`.
+        if validate_name(name).is_err() {
+            census.add(WorldCensus {
+                name: name.clone(),
+                state: record.state,
+                missing: true,
+                ..WorldCensus::default()
+            });
+            continue;
+        }
         let dir = root.join(name);
         let snapshots = usage(&snapshot_root, name);
         let mut row = WorldCensus {
@@ -1088,8 +1100,11 @@ pub fn archive_proposals(
 
 /// The bytes `root/name` holds on disk, counted as the census counts
 /// them (journal, modules and every other file), or `None` when the
-/// directory cannot be read.
+/// directory cannot be read. A `name` that is not a plain directory
+/// name (absolute, or carrying `..`/separators) is refused before
+/// the join (#25201), so it can never read outside `root`.
 pub fn world_disk_bytes(root: &Path, name: &str) -> Option<u64> {
+    validate_name(name).ok()?;
     let inv = inventory(&root.join(name), WalkLimits::default()).ok()?;
     Some(
         inv.journal
@@ -1845,8 +1860,12 @@ impl Supervisor {
         let mut failures = Vec::new();
         let mut recovered = supervisor.file.clone();
         for name in &live_names {
-            let torn_tail = journal_facts(&supervisor.root.join(name).join(JOURNAL_FILE))
-                .is_ok_and(|facts| facts.torn_tail);
+            // Recorded names reach this join straight from the host
+            // file; a non-plain name must not read outside the root
+            // (#25201). `replay_live` refuses it on its own path.
+            let torn_tail = validate_name(name).is_ok()
+                && journal_facts(&supervisor.root.join(name).join(JOURNAL_FILE))
+                    .is_ok_and(|facts| facts.torn_tail);
             let outcome = supervisor.replay_live(name).await;
             let record = match &outcome {
                 Ok(report) => RecoveryRecord::replayed(now_secs(), torn_tail, report),
@@ -3013,6 +3032,20 @@ mod tests {
     }
 
     #[test]
+    fn disk_bytes_refuses_names_that_escape_the_root() {
+        // Oracle (#25201): an absolute or `..` name must never reach
+        // the path join, so it reads as unreadable; a benign plain
+        // name still counts.
+        let root = data_root_with(&["w"]);
+        std::fs::write(root.path().join("w").join("blob.bin"), [7u8; 10]).unwrap();
+        assert!(world_disk_bytes(root.path(), "w").is_some());
+        assert_eq!(world_disk_bytes(root.path(), ".."), None);
+        assert_eq!(world_disk_bytes(root.path(), "../w"), None);
+        assert_eq!(world_disk_bytes(root.path(), "/etc"), None);
+        assert_eq!(world_disk_bytes(root.path(), "w/../w"), None);
+    }
+
+    #[test]
     fn a_world_over_its_disk_limit_does_not_wake() {
         // Oracle (#13748): over its disk limit a world wakes neither for a
         // client nor for an operator start; a live world that grows past
@@ -3180,6 +3213,12 @@ mod tests {
         assert!(broken.journal_error.unwrap().contains("empty"));
 
         assert!(inspect_world(root.path(), &file, "nobody").is_err());
+        // #25201: a recorded non-plain name is refused before the
+        // root join, even when the host file carries it.
+        file.worlds
+            .insert("../outside".to_owned(), WorldRecord::default());
+        assert!(inspect_world(root.path(), &file, "../outside").is_err());
+        assert!(inspect_world(root.path(), &file, "/etc").is_err());
         assert!(!HostFile::path_for(root.path()).exists());
     }
 
@@ -4218,5 +4257,107 @@ mod tests {
             4
         );
         assert!(!operations.handoffs_enabled());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn valid_jurisdiction_strategy() -> impl Strategy<Value = String> {
+        "[a-z0-9][a-z0-9-]{0,20}"
+    }
+
+    fn valid_world_strategy() -> impl Strategy<Value = String> {
+        "[a-z][a-z0-9_-]{0,16}"
+    }
+
+    proptest! {
+        #[test]
+        fn prop_lifecycle_state_and_wake_mode_roundtrip_serde_and_display(
+            idx in 0usize..3,
+            wake_operator in any::<bool>(),
+            bad_wake in "[a-z]{1,16}".prop_filter(
+                "not connect or operator",
+                |s| s != "connect" && s != "operator",
+            ),
+        ) {
+            let state = LifecycleState::ALL[idx];
+            let json = serde_json::to_string(&state).unwrap();
+            let decoded: LifecycleState = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, state);
+            prop_assert_eq!(json, format!("\"{state}\""));
+
+            let wake = if wake_operator {
+                WakeMode::Operator
+            } else {
+                WakeMode::Connect
+            };
+            let parsed: WakeMode = wake.to_string().parse().unwrap();
+            prop_assert_eq!(parsed, wake);
+            let wake_json = serde_json::to_string(&wake).unwrap();
+            let wake_decoded: WakeMode = serde_json::from_str(&wake_json).unwrap();
+            prop_assert_eq!(wake_decoded, wake);
+            prop_assert!(bad_wake.parse::<WakeMode>().is_err());
+        }
+
+        #[test]
+        fn prop_host_file_bind_jurisdiction_is_idempotent_and_refuses_reassignment(
+            world in valid_world_strategy(),
+            j1 in valid_jurisdiction_strategy(),
+            j2 in valid_jurisdiction_strategy(),
+        ) {
+            prop_assume!(j1 != j2);
+            let mut host = HostFile::empty(Path::new("/tmp/id-worlds-proptest-host"));
+            host.worlds.insert(world.clone(), WorldRecord::default());
+
+            prop_assert!(host.bind_jurisdiction(&world, &j1).is_ok());
+            prop_assert_eq!(host.worlds.get(&world).and_then(WorldRecord::jurisdiction), Some(j1.as_str()));
+            // Idempotent repeat succeeds.
+            prop_assert!(host.bind_jurisdiction(&world, &j1).is_ok());
+            // Reassignment to a different jurisdiction fails without mutation.
+            prop_assert!(host.bind_jurisdiction(&world, &j2).is_err());
+            prop_assert_eq!(host.worlds.get(&world).and_then(WorldRecord::jurisdiction), Some(j1.as_str()));
+            // Empty / invalid jurisdiction labels fail.
+            prop_assert!(host.bind_jurisdiction(&world, "").is_err());
+            prop_assert!(host.bind_jurisdiction(&world, "UPPER").is_err());
+        }
+
+        #[test]
+        fn prop_host_file_bind_region_enforces_same_jurisdiction_and_no_self_shard(
+            world in valid_world_strategy(),
+            shard_same in valid_world_strategy(),
+            shard_other in valid_world_strategy(),
+            region in "[a-z0-9_-]{1,32}",
+            j1 in valid_jurisdiction_strategy(),
+            j2 in valid_jurisdiction_strategy(),
+        ) {
+            prop_assume!(world != shard_same && world != shard_other && shard_same != shard_other);
+            prop_assume!(j1 != j2);
+
+            let mut host = HostFile::empty(Path::new("/tmp/id-worlds-proptest-region"));
+            host.worlds.insert(world.clone(), WorldRecord::default());
+            host.worlds.insert(shard_same.clone(), WorldRecord::default());
+            host.worlds.insert(shard_other.clone(), WorldRecord::default());
+            host.bind_jurisdiction(&world, &j1).unwrap();
+            host.bind_jurisdiction(&shard_same, &j1).unwrap();
+            host.bind_jurisdiction(&shard_other, &j2).unwrap();
+
+            // Self-shard, empty region, oversized region, and cross-jurisdiction shard fail.
+            prop_assert!(host.bind_region(&world, &region, &world).is_err());
+            prop_assert!(host.bind_region(&world, "", &shard_same).is_err());
+            prop_assert!(host.bind_region(&world, &"r".repeat(129), &shard_same).is_err());
+            prop_assert!(host.bind_region(&world, &region, &shard_other).is_err());
+
+            // Same-jurisdiction bind succeeds and is idempotent.
+            prop_assert!(host.bind_region(&world, &region, &shard_same).is_ok());
+            prop_assert!(host.bind_region(&world, &region, &shard_same).is_ok());
+            prop_assert_eq!(
+                host.worlds.get(&world).and_then(|r| r.region_shard(&region)),
+                Some(shard_same.as_str())
+            );
+        }
     }
 }
