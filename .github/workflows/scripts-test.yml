@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run selinuxmount-audit/quic-guard/otel-k8sattributes/ohttp-discovery tests (#26990 #26935 #26927 #26926 lane-JR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_selinuxmount_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quic_applicability_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sattributes_daemonset_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ohttp_discovery_checklist.py' -v
+          python3 scripts/k8s_selinuxmount_audit.py
+          python3 scripts/quic_applicability_guard.py
+          python3 scripts/otel_k8sattributes_daemonset_lint.py
+          python3 scripts/ohttp_discovery_checklist.py
       - name: Run event-drain/secrets-plane/fleet-surface/backup-mesh tests (#9570 #13948 #10389 #9093 lane-JK)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_event_pipeline_drain_policy.py' -v
