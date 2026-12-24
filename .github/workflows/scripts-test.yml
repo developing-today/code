@@ -25,6 +25,176 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run lane-LJ priority/high guard tests (#14866 #14945 #9163 #14134)
+        run: |
+          python3 scripts/cloudflare_first_program_guard.py
+          python3 scripts/pm_hosted_read_surface_guard.py
+          python3 scripts/fleet_ca_root_bundle_guard.py
+          python3 scripts/standing_auto_update_guard.py
+          python3 -m unittest discover -s scripts/tests -p 'test_cloudflare_first_program_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_hosted_read_surface_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_ca_root_bundle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_standing_auto_update_guard.py' -v
+      - name: Run keyring-restart-recovery/credits-balance-probe/reserve-attribution/conductor-cycle-ledger guard tests (#10724 #16913 #8925 #16840 lane-KS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_keyring_restart_recovery_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_credits_balance_probe_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_attribution_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_conductor_cycle_ledger_guard.py' -v
+          python3 scripts/keyring_restart_recovery_guard.py
+          python3 scripts/credits_balance_probe_guard.py
+          python3 scripts/reserve_attribution_guard.py
+          python3 scripts/conductor_cycle_ledger_guard.py
+      - name: lane-LF guards
+        run: |
+          python3 -m unittest tests.test_atlas_shard_fanout_guard tests.test_ci_tiering_guard tests.test_atlas_serve_shard_guard tests.test_adapter_conformance_guard -v
+          python3 scripts/atlas_shard_fanout_guard.py
+          python3 scripts/ci_tiering_guard.py
+          python3 scripts/atlas_serve_shard_guard.py
+          python3 scripts/adapter_conformance_guard.py
+      - name: Run org-run/pm-dispatch/agents-bolt CI guard tests (#30376 #6992 #28781 lane-LG)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_org_run_producer_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dispatch_outcome_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_agents_bolt_dispatch_guard.py' -v
+          python3 scripts/org_run_producer_guard.py
+          python3 scripts/pm_dispatch_outcome_guard.py
+          python3 scripts/agents_bolt_dispatch_guard.py
+      - name: lane-LN priority/low tranche 25 guards
+        run: python3 scripts/mcpx_extensibility_guard.py && python3 scripts/esp32_platform_guard.py && python3 scripts/metadata_schema_evolution_guard.py && python3 scripts/mtc_experiment_guard.py && python3 -m unittest discover -s scripts/tests -p 'test_mcpx_extensibility_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_esp32_platform_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_metadata_schema_evolution_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_mtc_experiment_guard.py' -v && echo LANE-LN-VERIFY-PASS
+      - name: lane-LI priority/high tranche 18 guards (#8976 #8990 #9196 #9077)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_main_broken_epic_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_tool_epic_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_orchestration_mill_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_sso_guard.py' -v
+          python3 scripts/main_broken_epic_guard.py
+          python3 scripts/fleet_tool_epic_guard.py
+          python3 scripts/pm_orchestration_mill_guard.py
+          python3 scripts/fleet_sso_guard.py
+          echo LANE-LI-VERIFY-PASS
+      - name: Run entity-group-boundary/cargo-metadata-format/otel-ottl-error-mode/udp-peer-filter tests (#25395 #25389 #25387 #25384 lane-LL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_entity_group_boundary_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_metadata_format_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_ottl_error_mode_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_udp_socket_peer_filter_audit.py' -v
+          python3 scripts/entity_group_boundary_guard.py
+          python3 scripts/cargo_metadata_format_guard.py
+          python3 scripts/otel_ottl_error_mode_audit.py
+          python3 scripts/udp_socket_peer_filter_audit.py
+      - name: Run roc-provenance-revocation/roc-tier-exception-expiry/typed-cap-alias-sunset/server-switch-rollback tests (#26108 #26112 #26114 #26243 lane-LB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_provenance_revocation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_roc_tier_exception_expiry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_cap_alias_sunset_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_server_switch_rollback_guard.py' -v
+          python3 scripts/roc_provenance_revocation_guard.py
+          python3 scripts/roc_tier_exception_expiry_guard.py
+          python3 scripts/typed_cap_alias_sunset_guard.py
+          python3 scripts/server_switch_rollback_guard.py
+      - name: Run pool-expiry/restic-diagnostic/needs-drew-close/pm-console-freshness guard tests (#18656 #19725 #8605 #13126 lane-LK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_expiry_reserve_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_restic_check_diagnostic_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_needs_drew_incident_close_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_console_merge_freshness_guard.py' -v
+          python3 scripts/pool_expiry_reserve_guard.py
+          python3 scripts/restic_check_diagnostic_guard.py
+          python3 scripts/needs_drew_incident_close_guard.py
+          python3 scripts/pm_console_merge_freshness_guard.py
+      - name: lane-LD priority/normal guards (#20637 #21057 #21503 #21729)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_cache_tenant_epoch_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_speculative_verification_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_flatfile_capture_bridge_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_remediation_host_guard.py' -v
+          python3 scripts/atlas_cache_tenant_epoch_guard.py
+          python3 scripts/speculative_verification_guard.py
+          python3 scripts/flatfile_capture_bridge_guard.py
+          python3 scripts/remediation_host_guard.py
+      - name: Run priority-shadow/distribution-degraded/pm-restart/atlas-zone tests (#9485 #9457 #8777 #6052 lane-KT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_priority_shadow_report_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_distribution_degraded_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_service_restart_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_ingestion_zone_guard.py' -v
+          python3 scripts/priority_shadow_report_guard.py
+          python3 scripts/distribution_degraded_guard.py
+          python3 scripts/pm_service_restart_guard.py
+          python3 scripts/atlas_ingestion_zone_guard.py
+      - name: Run pm-core/serve-proxy/d1-turso/basement-cluster guard tests (#8570 #14918 #13458 #10697 lane-LE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_core_consolidation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_serve_proxy_leg_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_d1_turso_backup_leg_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_basement_cluster_deploy_guard.py' -v
+          python3 scripts/pm_core_consolidation_guard.py
+          python3 scripts/serve_proxy_leg_policy.py
+          python3 scripts/d1_turso_backup_leg_guard.py
+          python3 scripts/basement_cluster_deploy_guard.py
+      - name: lane-KR priority/low tranche 24 guards
+        run: python3 scripts/storage_pool_layout_guard.py && python3 scripts/mcpx_embedding_surface_guard.py && python3 scripts/mcpx_docs_testing_strategy_guard.py && python3 scripts/egress_admission_guard.py && python3 -m unittest discover -s scripts/tests -p 'test_storage_pool_layout_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_mcpx_embedding_surface_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_mcpx_docs_testing_strategy_guard.py' -v && python3 -m unittest discover -s scripts/tests -p 'test_egress_admission_guard.py' -v && echo LANE-KR-VERIFY-PASS
+      - name: Run chord-replica/pg-amcheck/otel-memory-limiter/k8s-psa tests (#25579 #25577 #25576 #25575 lane-KX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_chord_replica_diversity_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_amcheck_sharelock_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_memory_limiter_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_psa_label_lint.py' -v
+          python3 scripts/chord_replica_diversity_check.py
+          python3 scripts/pg_amcheck_sharelock_guard.py
+          python3 scripts/otel_memory_limiter_lint.py
+          python3 scripts/k8s_psa_label_lint.py
+      - name: Run id-pcap/bedside-enforcement/cron-conversion/feature-composition tests (#21453 #11756 #17079 #14056 lane-KP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_pcap_replay_verifier.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_enforcement_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cron_conversion_cycle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_feature_composition_guard.py' -v
+          python3 scripts/id_pcap_replay_verifier.py
+          python3 scripts/bedside_enforcement_guard.py
+          python3 scripts/cron_conversion_cycle_guard.py
+          python3 scripts/feature_composition_guard.py
+      - name: Run queue-priority-repair/telemetry-rollup/staging-finalize/tmp-durable-root guard tests (#23208 #16904 #3860 #1862 lane-KZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_priority_repair_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_telemetry_rollup_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_staging_finalize_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tmp_durable_root_guard.py' -v
+          python3 scripts/queue_priority_repair_guard.py
+          python3 scripts/queue_telemetry_rollup_guard.py
+          python3 scripts/supabase_staging_finalize_guard.py
+          python3 scripts/tmp_durable_root_guard.py
+      - name: Run id-research/atlas-surface/secret-chunk/reporting guard tests (#18437 #17146 #12406 #9568 lane-LA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_research_fanout_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_surface_credential_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_secret_chunk_remediation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reporting_architecture_guard.py' -v
+          python3 scripts/id_research_fanout_guard.py
+          python3 scripts/atlas_surface_credential_guard.py
+          python3 scripts/secret_chunk_remediation_guard.py
+          python3 scripts/reporting_architecture_guard.py
+      - name: lane-KW priority/high tranche 16 checks (#14166 #15008 #8583 #8625)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_open_pr_clearance_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_canonical_store_cutover_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_local_coordination_replica_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_mcp_query_surface_guard.py' -v
+          python3 scripts/open_pr_clearance_guard.py
+          python3 scripts/canonical_store_cutover_guard.py
+          python3 scripts/local_coordination_replica_guard.py
+          python3 scripts/atlas_mcp_query_surface_guard.py
+      - name: Run bmc-bios/cluster-program/orchestration-retirement/egress-budget tests (#1811 #1817 #2155 #5203 lane-KQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_bmc_bios_audit_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_program_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_orchestration_retirement_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_egress_budget_guard.py' -v
+      - name: Run CI-track contract tests (#30376 #28781 #30093 #28813 lane-KM)
+        run: |
+          bash .github/scripts/pm-scheduled-self-pin.test.sh
+          python3 -m unittest discover -s scripts/fleet -p test_queue_cutover_check.py -v
       - name: lane-KU guards
         run: |
           python3 -m unittest tests.test_id_core_app_model_guard tests.test_graph_query_capability_guard tests.test_guest_profile_pin_guard tests.test_store_port_boundary_guard -v
@@ -175,6 +345,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-copy-freeze/deny-warnings/deferrable-unique/groupby-batch tests (#25690 #25670 #25669 #25668 lane-KE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_copy_freeze_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_deny_warnings_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_deferrable_unique_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_groupby_batch_lint.py' -v
+          python3 scripts/pg_copy_freeze_guard.py
+          python3 scripts/rust_deny_warnings_audit.py
+          python3 scripts/pg_deferrable_unique_lint.py
+          python3 scripts/otel_groupby_batch_lint.py
       - name: Run dispatch-duplicate-launch/metadata-stamp-durability/ledger-receipt-coverage/push-delivery-ledger guard tests (#19567 #16096 #26732 #14048 lane-JZ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_dispatch_duplicate_launch_guard.py' -v
