@@ -173,7 +173,7 @@ export async function owner() {
 }
 
 export async function privatePage(id, command, body, send=fetch) {
-  if (!account(id)) throw Error('Sign in for private backups')
+  if (!account(id)) throw Error('Sign in to sync with Cloudflare')
   const header = encodeURIComponent(JSON.stringify({...command,owner:id,kind:'app'}))
   const res = await send('/try/store/saves',{...options,signal:AbortSignal.timeout(12000),
     headers:{'content-type':'application/octet-stream','x-id-save':header},body})

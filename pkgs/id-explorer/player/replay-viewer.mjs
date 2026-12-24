@@ -471,11 +471,57 @@ export async function clearLocalCache({
   };
 }
 
-const POOL_EXCLUDED_RE = /^(?:super-)?(?:backroom-)?pool(?:-table)?$/;
-function isPoolExcludedId(appId) {
-  if (typeof appId !== "string") return false;
-  const norm = appId.trim().toLowerCase().replace(/[\s_./\\:+]+/g, "-").replace(/^-+|-+$/g, "");
-  return POOL_EXCLUDED_RE.test(norm) || POOL_EXCLUDED_RE.test(norm.replace(/-/g, ""));
+// Canonical backroom Pool exclusion mirrored from src/pool-id.mjs.
+const POOL_EXCLUDED_IDS = Object.freeze([
+  "pool",
+  "super-backroom-pool",
+  "backroom-pool",
+  "super-pool",
+  "pool-table",
+  "backroom-pool-table",
+  "super-pool-table",
+  "super-backroom-pool-table",
+]);
+const POOL_IDS = new Set(POOL_EXCLUDED_IDS);
+const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map((id) => id.replace(/-/g, "")));
+const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+const MAX_PERCENT_DECODE_ROUNDS = 16;
+
+function stripPoolInvisible(text) {
+  return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");
+}
+
+function normalizePoolInternal(value) {
+  if (typeof value !== "string") return { norm: "", residualPercent: false };
+  let text = stripPoolInvisible(value);
+  for (let i = 0; i < MAX_PERCENT_DECODE_ROUNDS && text.includes("%"); i++) {
+    try {
+      const decoded = decodeURIComponent(text);
+      if (decoded === text) break;
+      text = stripPoolInvisible(decoded);
+    } catch {
+      break;
+    }
+  }
+  const residualPercent = text.includes("%");
+  text = text.replace(POOL_SEP_RE, "-").replace(/^-+|-+$/g, "");
+  const norm = stripPoolInvisible(stripPoolInvisible(text.normalize("NFD")).normalize("NFKC"))
+    .trim()
+    .toLowerCase()
+    .replace(POOL_SEP_RE, "-")
+    .replace(/^-+|-+$/g, "");
+  return { norm, residualPercent };
+}
+
+export function isPoolExcludedId(value, opts = { failClosedPercent: true }) {
+  if (typeof value !== "string") return false;
+  const failClosedPercent = opts?.failClosedPercent !== false;
+  if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
+  const { norm, residualPercent } = normalizePoolInternal(value);
+  if (failClosedPercent && residualPercent) return true;
+  return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
 }
 
 // Score-eligible hosted runs sync automatically to Cloudflare (private archive +
@@ -490,15 +536,28 @@ function privateConsent(value, opts) {
   return normalizeRunConsent(value, opts);
 }
 
-export function readRunConsent({ storage = safeStorage(), prefix = "", defaultPrivate = false, defaultPublic = defaultPrivate } = {}) {
+export function readRunConsent({
+  storage = safeStorage(),
+  prefix = "",
+  defaultPrivate = false,
+  publicEligible = true,
+  defaultPublic = publicEligible,
+} = {}) {
+  const eligible = publicEligible !== false;
   try {
     const value = storage?.getItem(prefix + CONSENT_KEY);
-    if (value === null && defaultPrivate === true) {
-      return normalizeRunConsent({ privateArchive: true, publicGraph: defaultPublic !== false }, { publicEligible: defaultPublic !== false });
+    if (value == null) {
+      if (defaultPrivate === true) {
+        return normalizeRunConsent(
+          { privateArchive: true, publicGraph: defaultPublic !== false },
+          { publicEligible: eligible },
+        );
+      }
+      return normalizeRunConsent(null, { publicEligible: eligible });
     }
-    return normalizeRunConsent(JSON.parse(value ?? "null"), { publicEligible: defaultPublic !== false });
+    return normalizeRunConsent(JSON.parse(value), { publicEligible: eligible });
   } catch {
-    return normalizeRunConsent(null, { publicEligible: defaultPublic !== false });
+    return normalizeRunConsent(null, { publicEligible: eligible });
   }
 }
 
@@ -1243,7 +1302,7 @@ export function mountReplayPanel({
   // Sync toggle when hosted (enabled automatically for score-eligible apps)
   const consentRow = el(doc, "div", "replay-row");
   const publicEligible = !isPoolExcludedId(appId);
-  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, defaultPublic: defaultPrivate && publicEligible });
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: defaultPrivate && publicEligible });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";

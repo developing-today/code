@@ -38,6 +38,7 @@ import { RunSession } from "./live-session.mjs";
 import {
   createLocalRunStore,
   createRunSyncClient,
+  isPoolExcludedId,
   mountReplayPanel,
   readRunConsent,
 } from "./replay-viewer.mjs";
@@ -302,12 +303,7 @@ function navigatePlayer(url) {
   if (immersive || isReturnToSuper() || isSuperCabinet()) location.replace(url);
   else location.assign(url);
 }
-const POOL_EXCLUDED_RE = /^(?:super-)?(?:backroom-)?pool(?:-table)?$/;
-function isPoolApp(appId) {
-  if (typeof appId !== "string") return false;
-  const norm = appId.trim().toLowerCase().replace(/[\s_./\\:+]+/g, "-").replace(/^-+|-+$/g, "");
-  return POOL_EXCLUDED_RE.test(norm) || POOL_EXCLUDED_RE.test(norm.replace(/-/g, ""));
-}
+const isPoolApp = isPoolExcludedId;
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
@@ -454,6 +450,10 @@ const localCaps = new Set(["players","time.tick","layout.self","time.now","sched
 const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
 let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
+const syncedRunIds = new Set(), verifiedRunIds = new Set(), verifyDoneRunIds = new Set();
+const verifyBackoff = new Map();
+const MAX_VERIFY_ATTEMPTS = 3;
+let activeSyncRunId = null;
 let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
 let currentBuildSha256 = "unpinned", runBootstrap = [], lastRunOutcome = null, bootedFromSnapshot = false;
 
@@ -495,7 +495,7 @@ function activeRunConsent() {
   }
   const publicEligible = !isPoolApp(id);
   const auto = automaticGameArchive();
-  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, defaultPublic: auto && publicEligible });
+  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, publicEligible, defaultPublic: auto && publicEligible });
   return { privateArchive: Boolean(base?.privateArchive), publicGraph: Boolean(publicEligible && base?.privateArchive && base?.publicGraph !== false) };
 }
 
@@ -531,6 +531,20 @@ function verifiedRunSyncOwner() {
   return !locked && (!device || deviceSession) && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
 }
 
+function recordVerifyFailure(runId, prevAttempts = 0) {
+  const attempts = (Number.isInteger(prevAttempts) ? prevAttempts : 0) + 1;
+  const delay = 30_000 * (2 ** Math.min(attempts - 1, 4));
+  verifyBackoff.set(runId, { attempts, nextAt: Date.now() + delay });
+  return attempts;
+}
+function canRetryVerify(runId, storedAttempts = 0) {
+  if (verifiedRunIds.has(runId) || verifyDoneRunIds.has(runId)) return false;
+  const mem = verifyBackoff.get(runId);
+  const attempts = Math.max(Number.isInteger(storedAttempts) ? storedAttempts : 0, mem?.attempts ?? 0);
+  if (attempts >= MAX_VERIFY_ATTEMPTS) return false;
+  return Date.now() >= (mem?.nextAt ?? 0);
+}
+
 function flushRunToServer({ keepalive = false } = {}) {
   if (!runSync || !runSession || pair?.live || !isRunHosted() || !verifiedRunSyncOwner()) return Promise.resolve();
   const consent = activeRunConsent();
@@ -539,59 +553,96 @@ function flushRunToServer({ keepalive = false } = {}) {
     if (!runSession) return;
     const bundle = runSession.exportBundle();
     if (!bundle.frames.length) return;
+    const runId = bundle.header.runId;
     const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
     const ended = runSession.lifecycle === "ended";
-    if (!pending.length && !ended) return;
+    const pool = isPoolApp(bundle.header.appId);
+    const storedBefore = (ended && runStore) ? await runStore.getRun(runId).catch(() => null) : null;
+    const alreadySynced = syncedRunIds.has(runId) || storedBefore?.synced === true;
+    const needsVerify = ended && !pool && !keepalive && canRetryVerify(runId, storedBefore?.verifyAttempts ?? 0);
+    if (!pending.length && (!ended || (alreadySynced && !needsVerify))) return;
     if (navigator.onLine === false) {
       const stats = await runStore?.stats?.().catch(() => null);
       emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
       return;
     }
-    emitSyncState("uploading", { pending: pending.length || 1, label: "Syncing to Cloudflare…" });
-    if (!runStartedRemote) {
-      const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
-      if (!startRes.ok) {
-        const stats = await runStore?.stats?.().catch(() => null);
-        emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
-        return;
+    activeSyncRunId = runId;
+    try {
+      emitSyncState("uploading", { pending: pending.length || 1, label: "Syncing to Cloudflare…" });
+      if (!alreadySynced) {
+        if (!runStartedRemote) {
+          const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
+          if (!startRes.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          runStartedRemote = true;
+        }
+        if (pending.length) {
+          const res = await runSync.flushFrames(runId, pending, { keepalive });
+          if (!res.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          runAckedSeq = pending.at(-1).seq;
+        }
       }
-      runStartedRemote = true;
-    }
-    if (pending.length) {
-      const res = await runSync.flushFrames(bundle.header.runId, pending, { keepalive });
-      if (!res.ok) {
-        const stats = await runStore?.stats?.().catch(() => null);
-        emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
-        return;
-      }
-      runAckedSeq = pending.at(-1).seq;
-    }
-    if (ended) {
-      let verifiedFlag = false;
-      let rankLabel = "Synced to Cloudflare";
-      if (!isPoolApp(bundle.header.appId) && !keepalive) {
-        const vr = await runSync.verifyRun(bundle.header.runId).catch(() => null);
-        if (vr?.ok && vr.data) {
-          verifiedFlag = Boolean(vr.data.verified);
-          if (Number.isSafeInteger(vr.data.rank) && Number.isSafeInteger(vr.data.totalPlayers)) {
-            rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+      if (ended) {
+        syncedRunIds.add(runId);
+        let verifiedFlag = storedBefore?.verified === true || verifiedRunIds.has(runId);
+        let verifyDoneFlag = storedBefore?.verifyDone === true || verifyDoneRunIds.has(runId);
+        let verifyAttempts = storedBefore?.verifyAttempts ?? 0;
+        let verifyFailed = false;
+        let rankLabel = "Synced to Cloudflare";
+        if (needsVerify) {
+          const vr = await runSync.verifyRun(runId).catch(() => null);
+          if (vr?.ok && vr.data) {
+            verifyBackoff.delete(runId);
+            if (vr.data.verified === true) {
+              verifiedFlag = true;
+              verifyDoneFlag = true;
+              verifiedRunIds.add(runId);
+              verifyDoneRunIds.add(runId);
+            } else if (vr.data.verified === false) {
+              verifyDoneFlag = true;
+              verifyDoneRunIds.add(runId);
+            }
+            if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+              rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+            }
+          } else {
+            verifyFailed = true;
+            verifyAttempts = recordVerifyFailure(runId, verifyAttempts);
           }
         }
-      }
-      if (runStore) {
-        const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
-        if (stored) {
-          stored.synced = true;
-          if (verifiedFlag) stored.verified = true;
-          await runStore.putRun(stored).catch(() => null);
-          void replayPanel?.refreshRunList?.();
-          void replayPanel?.refreshCacheMeter?.();
+        if (runStore) {
+          const stored = await runStore.getRun(runId).catch(() => null);
+          if (stored) {
+            stored.synced = true;
+            if (verifiedFlag) stored.verified = true;
+            if (verifyDoneFlag) stored.verifyDone = true;
+            stored.verifyAttempts = verifyAttempts;
+            await runStore.putRun(stored).catch(() => null);
+            void replayPanel?.refreshRunList?.();
+            void replayPanel?.refreshCacheMeter?.();
+          }
         }
+        const stats = await runStore?.stats?.().catch(() => null);
+        if (verifyFailed) {
+          emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+        } else {
+          const rem = stats?.unsyncedCount ?? 0;
+          emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
+        }
+      } else {
+        const stats = await runStore?.stats?.().catch(() => null);
+        const rem = stats?.unsyncedCount ?? 0;
+        emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : "Synced to Cloudflare" });
       }
-      const stats = await runStore?.stats?.().catch(() => null);
-      emitSyncState("synced", { pending: stats?.unsyncedCount ?? 0, bytes: stats?.unsyncedBytes, label: rankLabel });
-    } else {
-      emitSyncState("synced", { pending: 0, label: "Synced to Cloudflare" });
+    } finally {
+      if (activeSyncRunId === runId) activeSyncRunId = null;
     }
   }).catch(async () => {
     const stats = await runStore?.stats?.().catch(() => null);
@@ -601,48 +652,93 @@ function flushRunToServer({ keepalive = false } = {}) {
 }
 
 let queueFlushing = false;
-async function flushQueuedRuns() {
-  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false) return;
+function flushQueuedRuns() {
+  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false) return Promise.resolve();
   const owner = verifiedRunSyncOwner();
-  if (!owner) return;
-  const consent = activeRunConsent();
-  if (!consent.privateArchive) return;
+  if (!owner) return Promise.resolve();
   queueFlushing = true;
-  try {
-    const all = await runStore.listRuns({ limit: 50 }).catch(() => []);
-    const pendingRuns = all.filter((r) => {
-      const p0 = r?.header?.participants?.[0]?.playerId;
-      if (p0 && p0 !== owner) return false;
-      const ended = r?.summary?.lifecycle === "ended";
-      return !r.synced || (ended && !r.verified && !isPoolApp(r.appId));
-    });
-    if (!pendingRuns.length) return;
-    emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
-    for (const row of pendingRuns) {
-      if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
-      const full = await runStore.getRun(row.runId).catch(() => null);
-      if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
-      if (full.header.runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
-      const up = await runSync.uploadBundle({
-        header: { ...full.header, consent: { privateArchive: true, publicGraph: !isPoolApp(full.appId) && consent.publicGraph } },
-        frames: full.frames,
-      }).catch(() => null);
-      if (!up?.ok) continue;
-      full.synced = true;
-      if (full.summary?.lifecycle === "ended" && !isPoolApp(full.appId)) {
-        const vr = await runSync.verifyRun(full.header.runId).catch(() => null);
-        if (vr?.ok && vr.data?.verified) full.verified = true;
+  runSyncPromise = runSyncPromise.then(async () => {
+    try {
+      if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) return;
+      const all = await runStore.listRuns({ limit: 50 }).catch(() => []);
+      const pendingRuns = all.filter((r) => {
+        const p0 = r?.header?.participants?.[0]?.playerId;
+        if (p0 !== owner) return false;
+        const savedConsent = r?.header?.consent ?? r?.consent;
+        if (savedConsent?.privateArchive !== true) return false;
+        const ended = r?.summary?.lifecycle === "ended";
+        if (!r.synced) return true;
+        return ended && !isPoolApp(r.appId) && canRetryVerify(r.runId, r.verifyAttempts ?? 0);
+      });
+      if (!pendingRuns.length) return;
+      emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
+      let verifyPending = 0;
+      for (const row of pendingRuns) {
+        if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
+        const full = await runStore.getRun(row.runId).catch(() => null);
+        if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
+        const runId = full.header.runId;
+        if (runId === activeSyncRunId) continue;
+        if (runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
+        const savedConsent = full.header.consent ?? full.consent;
+        if (savedConsent?.privateArchive !== true) continue;
+        const pool = isPoolApp(full.appId);
+        const runConsent = {
+          privateArchive: true,
+          publicGraph: !pool && savedConsent?.publicGraph !== false,
+        };
+        activeSyncRunId = runId;
+        try {
+          if (!full.synced) {
+            const up = await runSync.uploadBundle({
+              header: { ...full.header, consent: runConsent },
+              frames: full.frames,
+            }).catch(() => null);
+            if (!up?.ok) continue;
+            full.synced = true;
+            syncedRunIds.add(runId);
+          }
+          if (full.summary?.lifecycle === "ended" && !pool && canRetryVerify(runId, full.verifyAttempts ?? 0)) {
+            const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (vr?.ok && vr.data) {
+              verifyBackoff.delete(runId);
+              if (vr.data.verified === true) {
+                full.verified = true;
+                full.verifyDone = true;
+                verifiedRunIds.add(runId);
+                verifyDoneRunIds.add(runId);
+              } else if (vr.data.verified === false) {
+                full.verifyDone = true;
+                verifyDoneRunIds.add(runId);
+              }
+            } else {
+              verifyPending++;
+              full.verifyAttempts = recordVerifyFailure(runId, full.verifyAttempts ?? 0);
+            }
+          }
+          await runStore.putRun(full).catch(() => null);
+        } finally {
+          if (activeSyncRunId === runId) activeSyncRunId = null;
+        }
       }
-      await runStore.putRun(full).catch(() => null);
+      void replayPanel?.refreshRunList?.();
+      void replayPanel?.refreshCacheMeter?.();
+      const stats = await runStore.stats().catch(() => null);
+      const remaining = stats?.unsyncedCount ?? 0;
+      if (remaining > 0) {
+        emitSyncState("queued", { pending: remaining, bytes: stats?.unsyncedBytes, label: `${remaining} queued offline` });
+      } else if (verifyPending > 0) {
+        emitSyncState("queued", { pending: verifyPending, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+      } else {
+        emitSyncState("synced", { pending: 0, bytes: stats?.unsyncedBytes, label: "Synced to Cloudflare" });
+      }
+    } finally {
+      queueFlushing = false;
     }
-    void replayPanel?.refreshRunList?.();
-    void replayPanel?.refreshCacheMeter?.();
-    const stats = await runStore.stats().catch(() => null);
-    const remaining = stats?.unsyncedCount ?? 0;
-    emitSyncState(remaining > 0 ? "queued" : "synced", { pending: remaining, bytes: stats?.unsyncedBytes, label: remaining > 0 ? `${remaining} queued offline` : "Synced to Cloudflare" });
-  } finally {
+  }).catch(() => {
     queueFlushing = false;
-  }
+  });
+  return runSyncPromise;
 }
 
 function startFreshRunSession({ seed = currentSeed, paused: initPaused = false, bootstrap = runBootstrap, payload = undefined } = {}) {
@@ -699,38 +795,85 @@ function archiveDetachedSession(prevSession, reason) {
     }).catch(() => null);
   }
   if (runSync && isRunHosted() && verifiedRunSyncOwner() && bundle.frames.length) {
-    const consent = activeRunConsent();
-    if (consent.privateArchive) {
+    const savedConsent = bundle.header.consent;
+    if (savedConsent?.privateArchive === true) {
+      const pool = isPoolApp(bundle.header.appId);
+      const consent = {
+        privateArchive: true,
+        publicGraph: !pool && savedConsent?.publicGraph !== false,
+      };
       runSyncPromise = runSyncPromise.then(async () => {
-        let started = prevStarted;
-        if (!started) {
-          const sr = await runSync.startRun({ ...bundle.header, consent });
-          if (!sr.ok) return;
-          started = true;
+        if (navigator.onLine === false) {
+          const stats = await runStore?.stats?.().catch(() => null);
+          emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+          return;
         }
-        const pending = bundle.frames.filter((f) => f.seq > prevAcked);
-        if (!pending.length) return;
-        const fr = await runSync.flushFrames(bundle.header.runId, pending);
-        if (fr.ok) {
-          let verifiedFlag = false;
-          if (!isPoolApp(bundle.header.appId)) {
-            const vr = await runSync.verifyRun(bundle.header.runId).catch(() => null);
-            if (vr?.ok && vr.data?.verified) verifiedFlag = true;
+        const runId = bundle.header.runId;
+        activeSyncRunId = runId;
+        try {
+          let started = prevStarted;
+          if (!started) {
+            const sr = await runSync.startRun({ ...bundle.header, consent });
+            if (!sr.ok) {
+              const stats = await runStore?.stats?.().catch(() => null);
+              emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+              return;
+            }
+            started = true;
+          }
+          const pending = bundle.frames.filter((f) => f.seq > prevAcked);
+          if (!pending.length) return;
+          const fr = await runSync.flushFrames(runId, pending);
+          if (!fr.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          syncedRunIds.add(runId);
+          let verifiedFlag = false, verifyDoneFlag = false, verifyAttempts = 0, verifyFailed = false;
+          if (!pool && canRetryVerify(runId, 0)) {
+            const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (vr?.ok && vr.data) {
+              verifyBackoff.delete(runId);
+              if (vr.data.verified === true) {
+                verifiedFlag = true;
+                verifyDoneFlag = true;
+                verifiedRunIds.add(runId);
+                verifyDoneRunIds.add(runId);
+              } else if (vr.data.verified === false) {
+                verifyDoneFlag = true;
+                verifyDoneRunIds.add(runId);
+              }
+            } else {
+              verifyFailed = true;
+              verifyAttempts = recordVerifyFailure(runId, 0);
+            }
           }
           if (runStore) {
-            const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
+            const stored = await runStore.getRun(runId).catch(() => null);
             if (stored) {
               stored.synced = true;
               if (verifiedFlag) stored.verified = true;
+              if (verifyDoneFlag) stored.verifyDone = true;
+              stored.verifyAttempts = verifyAttempts;
               await runStore.putRun(stored).catch(() => null);
               void replayPanel?.refreshRunList?.();
               void replayPanel?.refreshCacheMeter?.();
             }
           }
-          emitSyncState("synced", { pending: 0, label: "Synced to Cloudflare" });
+          const stats = await runStore?.stats?.().catch(() => null);
+          if (verifyFailed) {
+            emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+          } else {
+            const rem = stats?.unsyncedCount ?? 0;
+            emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : "Synced to Cloudflare" });
+          }
+        } finally {
+          if (activeSyncRunId === runId) activeSyncRunId = null;
         }
-      }).catch(() => {
-        emitSyncState("queued", { pending: 1, label: "Queued offline — syncing when online" });
+      }).catch(async () => {
+        const stats = await runStore?.stats?.().catch(() => null);
+        emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
       });
     }
   }

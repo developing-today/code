@@ -34,7 +34,14 @@ export function identity(host,id) {
   let profileKey="guest",avatar,entry,previous,people,active=true,epoch=0;
   const hosted=document.body.hasAttribute("data-launchpad");
   const params=new URLSearchParams(location.search);
-  const fromSuper=params.get("return")==="super" || window.parent!==window;
+  const fromSuper=(()=>{
+    if(params.get("return")==="super")return true;
+    if(window.parent!==window && params.get("cabinet")==="1")return true;
+    try{
+      const ref=new URL(document.referrer);
+      return window.parent!==window && ref.origin===location.origin && ref.pathname.startsWith("/try/super/");
+    }catch{return false;}
+  })();
   if(hosted){
     const back=el("a",fromSuper?"← Super":"← Launchpad");
     back.className="player-launchpad";
@@ -92,7 +99,9 @@ export function identity(host,id) {
     previous=read(profileKey+"/"+id);
     latest.textContent=typeof previous?.summary==="string"?"Last result here · "+previous.summary:"";
     save.textContent=account&&remote()?"Save public profile":"Apply";
-    notice.textContent=account&&remote()?"Your profile and linked accounts follow this ID on Cloudflare.":"Sign in to sync your profile across devices.";
+    notice.textContent=account
+      ?(remote()?"Your profile and linked accounts follow this ID on Cloudflare.":"Signed in. Profile details sync when online.")
+      :"Sign in to sync your profile across devices.";
     if(hosted){
       const link=el("a",account?"Profile & linked accounts":"Sign in with Launchpad");
       link.href=account?"/try/community/?id="+account+(fromSuper?"&from=super":""):"/try/store/?signin=1";
@@ -114,24 +123,41 @@ export function identity(host,id) {
   }
   async function refresh(){
     const attempt=++epoch;
-    let account=null;
+    let account=null, signedOut=false;
     try {
       const res=await fetch("/try/player/profile",{cache:"no-store"});
-      if(!res.ok)throw Error();
+      if(res.status===401 || res.status===403){
+        signedOut=true;
+        if(attempt===epoch)use(null);
+        return;
+      }
+      if(!res.ok)throw Error("HTTP "+res.status);
       const data=await res.json();
       if(attempt!==epoch)return;
       account=personID(data.id)?data.id:null;
-      if(account && remote()){
+      if(!account){
+        signedOut=true;
+        use(null);
+        return;
+      }
+      if(remote()){
         people ??= await import("../../community/people.mjs");
         const info=await people.lookupPerson(account);
         if(attempt!==epoch)return;
-        if(info.viewer!==account){account=null;throw Error();}
+        if(info.viewer!==account){signedOut=true;use(null);return;}
         use(account,info.people[0]);
       }else use(account);
     }catch{
-      if(attempt===epoch){
-        use(account);
-        notice.textContent="Profile check unavailable. Cached profile shown; syncing resumes when online.";
+      if(attempt===epoch && !signedOut){
+        if(profileKey!=="guest"){
+          notice.textContent="Profile check unavailable. Showing last verified profile; syncing resumes when online.";
+        }else if(account){
+          use(account);
+          notice.textContent="Profile check unavailable. Showing last verified profile; syncing resumes when online.";
+        }else{
+          use(null);
+          notice.textContent="Profile check unavailable. Playing with cached profile; syncing resumes when online.";
+        }
       }
     }finally{if(attempt===epoch)active=true;}
   }

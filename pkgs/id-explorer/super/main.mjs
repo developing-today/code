@@ -132,23 +132,23 @@ export function createSuperBackHandler({
       dismissCompose?.()
       return true
     }
-    const replaySheet = dialog?.querySelector?.('.cabinet-replay-sheet')
-    if (replaySheet) {
-      const closeBtn = replaySheet.querySelector?.('.cabinet-replay-close')
-      if (closeBtn?.click) closeBtn.click()
-      else replaySheet.remove?.()
-      return true
-    }
-    const drawer = dialog?.querySelector?.('.cabinet-scores')
-    if (drawer) {
-      const scoresBtn = dialog?.querySelector?.('header button[aria-expanded="true"]')
-      if (scoresBtn?.click) scoresBtn.click()
-      else drawer.remove?.()
-      return true
-    }
     if (dialog?.open) {
+      const replaySheet = dialog.querySelector?.('.cabinet-replay-sheet')
+      if (replaySheet) {
+        const closeBtn = replaySheet.querySelector?.('.cabinet-replay-close')
+        if (closeBtn?.click) closeBtn.click()
+        else replaySheet.remove?.()
+        return true
+      }
+      const drawer = dialog.querySelector?.('.cabinet-scores')
+      if (drawer) {
+        const scoresBtn = dialog.querySelector?.('header .cabinet-scores-toggle[aria-expanded="true"]')
+        if (scoresBtn?.click) scoresBtn.click()
+        else drawer.remove?.()
+        return true
+      }
       if (exitBtn?.hidden || isRoomClosed() || isIdentityLocked()) return true
-      closeDialog?.()
+      try { closeDialog?.() } catch {}
       return true
     }
     return false
@@ -2118,16 +2118,19 @@ if (HAS_DOM) {
           })
           if(!res.ok)throw Error('HTTP '+res.status)
           const data=await res.json()
-          const links=Array.isArray(data?.links)?data.links:[]
-          const ids=Array.isArray(data?.ids)?data.ids:[]
+          if(!root.isConnected||account(scope)!==signed)return
+          if(!data||data.ok===false)throw Error('Unavailable')
+          const links=Array.isArray(data.links)?data.links:[]
+          const ids=Array.isArray(data.ids)?data.ids:Array.isArray(data.peers)?data.peers:[]
+          const others=links.length?links:ids.filter(item=>(typeof item==='string'?item:item?.peer||item?.id)!==scope)
           linkedBox.replaceChildren()
-          add(linkedBox,'h3','Linked accounts ('+(links.length||ids.length)+')')
-          if(!links.length&&ids.length<=1){
+          add(linkedBox,'h3',others.length?'Linked accounts ('+others.length+')':'Linked accounts')
+          if(!others.length){
             add(linkedBox,'p','No other accounts linked yet. Manage links and 6-digit codes from your full profile.')
           }else{
             const list=add(linkedBox,'ul','')
             list.className='profile-linked-list'
-            const rows=links.length?links:ids.map(item=>typeof item==='string'?{peer:item}:item)
+            const rows=others.map(item=>typeof item==='string'?{peer:item}:item)
             for(const row of rows){
               const li=add(list,'li','')
               const peer=String(row?.peer||row?.id||'')

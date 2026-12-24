@@ -57,8 +57,15 @@ test('Transport oracle: public and private rankings are separate, trust tiers su
     return {ok:true,json:async()=>league?
       {scope:appId,totalPlayers:10000,viewerRank:{rank:9420,totalPlayers:10000,score:90,trust:'verified'},
         viewerWindow:[{displayName:'You',score:90,rank:9420,trust:'verified'}],
-        rows:[{displayName:'Night',score:65,rank:1}],selfReportedRows:[{name:other,score:8000,rank:1}],
-        stepAssistedRows:[{score:45}],offlineRows:[{score:56}]}:
+        rows:[
+          {displayName:'Night',score:65,rank:1,trust:'verified'},
+          {name:other,score:8000,rank:1,trust:'self_reported'},
+          {score:45,trust:'step_assisted'},
+          {score:56,trust:'offline'},
+        ],
+        selfReportedRows:[{name:other,score:8000,rank:1,trust:'self_reported'}],
+        stepAssistedRows:[{score:45,trust:'step_assisted'}],
+        offlineRows:[{score:56,trust:'offline'}]}:
       {items:own?[{...mine,local:false}]:[{appId,runId:'public123',endedAt:35,score:65}]}}
   }})
   assert.equal(calls.length,3)

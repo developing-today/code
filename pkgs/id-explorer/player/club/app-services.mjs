@@ -207,19 +207,21 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       const keys=await readRunKeys(send).catch(()=>null);
       const supported=matchesRunIssuer(keys?.issuer,globalThis.location?.origin) &&
         Array.isArray(keys.keys) && keys.keys.length>0 && typeof canonicalRunJson==="function" && !!globalThis.crypto?.subtle;
+      const claimedVerified=board.rows.filter(r=>r?.trust==="verified" || r?.trust==="audited");
+      const rawCount=board.rows.length;
       const rows=[];
       if (supported) {
-        const checked=await Promise.all(board.rows.map(async row=>
+        const checked=await Promise.all(claimedVerified.map(async row=>
           row?.trust===(row?.receipt?.mode==="live"?"audited":"verified") && !row.adjusted && !row.nextTickAssisted &&
           (trust==="all" || trust==="verified_tier" || row.trust===trust) && (!build || row.receipt?.buildSha256===build) &&
           (!revision || row.receipt?.revision===revision) && !(row.receipt?.receivedAt<since || row.receipt?.receivedAt>until) &&
           row.score===row.receipt?.score && await matches(row.receipt,row.runId,row.playerId,keys)));
-        checked.forEach((ok,i)=>{ if (ok) rows.push(board.rows[i]); });
+        checked.forEach((ok,i)=>{ if (ok) rows.push(claimedVerified[i]); });
       }
       const selfReportedRows=Array.isArray(board.selfReportedRows) ? board.selfReportedRows : [];
       const stepAssistedRows=Array.isArray(board.stepAssistedRows) ? board.stepAssistedRows : [];
       const offlineRows=Array.isArray(board.offlineRows) ? board.offlineRows : [];
-      const totalPlayers=Number.isSafeInteger(board.totalPlayers) ? board.totalPlayers : null;
+      const totalPlayers=Number.isSafeInteger(board.totalPlayers) && board.totalPlayers>0 ? board.totalPlayers : null;
       const viewerRank=board.viewerRank && Number.isSafeInteger(board.viewerRank.rank) ? board.viewerRank : null;
       const viewerWindow=Array.isArray(board.viewerWindow) ? board.viewerWindow : [];
       const hasMore=Boolean(board.hasMore);
@@ -231,13 +233,14 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
         offlineRows,
         totalPlayers,
         offset:Number.isSafeInteger(board.offset) ? board.offset : safeOffset,
+        rawCount,
         hasMore,
         nextCursor,
         viewerRank,
         viewerWindow,
         viewer:board.viewer,
         supported,
-        hidden:board.rows.length-rows.length,
+        hidden:claimedVerified.length-rows.length,
       };
     },
     witness(session,viewer,report) {

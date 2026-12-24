@@ -529,7 +529,7 @@ export function boards(api,game,transcript) {
       clear.textContent='Confirm clear'
       clear.className='br-confirm'
       cancel.hidden=false
-      info.textContent='Clear local scores and pending uploads? Existing private backups and replays will remain.'
+      info.textContent='Clear local score cache and pending uploads? Existing Cloudflare records and replays will remain.'
       return
     }
     try {

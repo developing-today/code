@@ -299,12 +299,55 @@ export function personalPlays(id,owner,local=[],remote=[]){
   return [...rows.values()].sort((a,b)=>b.at-a.at)
 }
 
+function cabinetRowKey(r){
+  return r?.id||`${r?.tier||''}|${r?.rank??''}|${r?.player||''}|${r?.score??''}`
+}
+const safePosInt=n=>Number.isSafeInteger(n)&&n>0?n:null
+
+// Canonical backroom Pool exclusion mirrored from src/pool-id.mjs.
+const POOL_EXCLUDED_IDS=Object.freeze([
+  'pool','super-backroom-pool','backroom-pool','super-pool',
+  'pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table',
+])
+const POOL_IDS=new Set(POOL_EXCLUDED_IDS)
+const POOL_IDS_FLAT=new Set(POOL_EXCLUDED_IDS.map(id=>id.replace(/-/g,'')))
+const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g
+const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu
+const POOL_SEP_RE=/[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu
+const MAX_PERCENT_DECODE_ROUNDS=16
+function stripPoolInvisible(text){
+  return text.replace(POOL_FAST_STRIP_RE,'').replace(POOL_STRIP_RE,'')
+}
+function isPoolExcludedId(value,opts={failClosedPercent:true}){
+  if(typeof value!=='string')return false
+  const failClosedPercent=opts?.failClosedPercent!==false
+  if(typeof value.isWellFormed==='function'&&!value.isWellFormed())return true
+  let text=stripPoolInvisible(value)
+  for(let i=0;i<MAX_PERCENT_DECODE_ROUNDS&&text.includes('%');i++){
+    try{
+      const decoded=decodeURIComponent(text)
+      if(decoded===text)break
+      text=stripPoolInvisible(decoded)
+    }catch{break}
+  }
+  if(failClosedPercent&&text.includes('%'))return true
+  text=text.replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
+  const norm=stripPoolInvisible(stripPoolInvisible(text.normalize('NFD')).normalize('NFKC'))
+    .trim().toLowerCase().replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
+  return POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))
+}
+
 export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,offset=0,signal,owner=null,readLocal=null}={}){
   const id=String(game?.id||'').trim()
   const cached=id&&typeof local==='function'?local('cabinet.scores.'+id,null):null
   const size=Math.max(1,Math.min(250,Math.floor(Number(limit)||10)))
   const startOffset=Math.max(0,Math.floor(Number(offset)||0))
-  const valid=/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id)&&!REPLAY_EXCLUDED_IDS.has(id)
+  const valid=/^[a-z0-9][a-z0-9_-]{0,79}$/.test(id)&&!isPoolExcludedId(id)
+  if(isPoolExcludedId(id)){
+    return {online:false,scores:[],replays:[],personal:[],totalPlayers:null,viewerRank:null,viewerWindow:[],
+      offset:startOffset,rawCount:0,hasMore:false,nextCursor:null,publicPlays:0,more:false,moreMine:false,
+      errors:{},error:null}
+  }
   const signed=/^u-[a-f0-9]{64}$/.test(owner)
   async function read(url,field,personal=false) {
     if(!valid||typeof fetchImpl!=='function')throw Error('Unavailable')
@@ -314,19 +357,18 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
     if(!Array.isArray(body?.[field])||body.disabled||body.scope&&body.scope!==id)throw Error('Unavailable')
     return body
   }
-  const runsURL='/try/runs?appId='+encodeURIComponent(id)+'&limit=50'
-  const leagueQuery='scope='+encodeURIComponent(id)+'&cohort=all&filter=global&trust=all&aroundViewer=1&includeOffline=1'+
-    (startOffset>0?'&offset='+startOffset:'')
+  const encodedId=valid?encodeURIComponent(id):''
+  const runsURL=valid?'/try/runs?appId='+encodedId+'&limit=50':''
+  const leagueQuery=valid?'scope='+encodedId+'&cohort=all&filter=global&trust=all&aroundViewer=1&includeOffline=1&limit='+size+
+    (startOffset>0?'&offset='+startOffset:''):''
   const [board,runs,mine,device]=await Promise.allSettled([
-    read('/try/league/api?'+leagueQuery,'rows',signed),
-    read(runsURL,'items'),
-    signed?read(runsURL+'&mine=1','items',true):null,
+    valid?read('/try/league/api?'+leagueQuery,'rows',signed):Promise.reject(Error('Unavailable')),
+    valid?read(runsURL,'items'):Promise.reject(Error('Unavailable')),
+    valid&&signed?read(runsURL+'&mine=1','items',true):null,
     valid&&readLocal?Promise.resolve().then(()=>readLocal(id,owner)):[],
   ])
   const personal=personalPlays(id,owner,device.value??[],mine.value?.items??[])
   const sections=[['rows','Verified'],['selfReportedRows','Self-reported'],['stepAssistedRows','Step-assisted'],['offlineRows','Offline']]
-  const normalizeRow=(r,tier)=>({player:nameOf(r),score:r.score,rank:r.rank,tier:r.tier?tierOf(r.tier,tier):tier,
-    id:runKey(r.receipt?.runId)?r.receipt.runId:runKey(r.runId)?r.runId:null})
   const tierOf=(raw,fallback)=>{
     if(raw==='audited'||raw==='verified'||raw==='verified_tier')return 'Verified'
     if(raw==='self_reported'||raw==='self-reported')return 'Self-reported'
@@ -334,51 +376,76 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
     if(raw==='offline')return 'Offline'
     return fallback
   }
-  const scores=board.status==='fulfilled'?sections.flatMap(([field,tier])=>
-    (Array.isArray(board.value[field])?board.value[field]:[]).filter(r=>Number.isFinite(r?.score)).slice(0,size)
-      .map(r=>normalizeRow(r,tier))):cached?.scores??[]
+  const normalizeRow=(r,fallback)=>({player:nameOf(r),score:r.score,rank:r.rank,tier:tierOf(r.trust??r.tier,fallback),
+    id:runKey(r.receipt?.runId)?r.receipt.runId:runKey(r.runId)?r.runId:null})
   const boardValue=board.status==='fulfilled'?board.value:null
-  const totalPlayers=Number.isSafeInteger(boardValue?.totalPlayers)&&boardValue.totalPlayers>=0
-    ?boardValue.totalPlayers
-    :(Number.isSafeInteger(cached?.totalPlayers)?cached.totalPlayers:null)
+  let scores=cached?.scores??[]
+  if(boardValue){
+    const seen=new Set()
+    const bucketCount=new Map()
+    const out=[]
+    for(const [field,fallback] of sections){
+      const list=Array.isArray(boardValue[field])?boardValue[field]:[]
+      for(const r of list){
+        if(!Number.isFinite(r?.score))continue
+        const norm=normalizeRow(r,fallback)
+        const key=cabinetRowKey(norm)
+        if(seen.has(key))continue
+        const used=bucketCount.get(norm.tier)||0
+        if(used>=size)continue
+        seen.add(key)
+        bucketCount.set(norm.tier,used+1)
+        out.push(norm)
+      }
+    }
+    scores=out
+  }
+  const totalPlayers=safePosInt(boardValue?.totalPlayers)??safePosInt(cached?.totalPlayers)
   const viewerRankRaw=boardValue?.viewerRank
-  const viewerRank=viewerRankRaw&&Number.isSafeInteger(viewerRankRaw.rank)&&viewerRankRaw.rank>0
+  const viewerRank=viewerRankRaw&&safePosInt(viewerRankRaw.rank)
     ?{rank:viewerRankRaw.rank,
-      totalPlayers:Number.isSafeInteger(viewerRankRaw.totalPlayers)?viewerRankRaw.totalPlayers:(totalPlayers??viewerRankRaw.rank),
+      totalPlayers:safePosInt(viewerRankRaw.totalPlayers)??totalPlayers??viewerRankRaw.rank,
       score:Number.isFinite(viewerRankRaw.score)?viewerRankRaw.score:null,
       runId:runKey(viewerRankRaw.runId)?viewerRankRaw.runId:null,
       trust:typeof viewerRankRaw.trust==='string'?viewerRankRaw.trust:null,
-      row:viewerRankRaw.row?normalizeRow(viewerRankRaw.row,tierOf(viewerRankRaw.trust,'Verified')):null}
+      row:viewerRankRaw.row?normalizeRow(viewerRankRaw.row,tierOf(viewerRankRaw.row.trust??viewerRankRaw.trust,'Verified')):null}
     :null
-  const viewerWindow=Array.isArray(boardValue?.viewerWindow)
-    ?boardValue.viewerWindow.filter(r=>Number.isFinite(r?.score)).map(r=>normalizeRow(r,tierOf(r.trust,'Verified')))
-    :[]
+  const viewerWindow=[]
+  if(Array.isArray(boardValue?.viewerWindow)){
+    const winSeen=new Set()
+    for(const r of boardValue.viewerWindow){
+      if(!Number.isFinite(r?.score))continue
+      const norm=normalizeRow(r,tierOf(r.trust??r.tier,'Verified'))
+      const key=cabinetRowKey(norm)
+      if(winSeen.has(key))continue
+      winSeen.add(key)
+      viewerWindow.push(norm)
+    }
+  }
+  const rawCount=Array.isArray(boardValue?.rows)?boardValue.rows.length:0
   const hasMore=Boolean(boardValue?.hasMore)
   const nextCursor=boardValue?.nextCursor??null
+  const resolvedOffset=Number.isSafeInteger(boardValue?.offset)?boardValue.offset:startOffset
   const plays=(runs.value?.items??[]).filter(r=>r?.appId===id&&runKey(r.runId))
   const replays=runs.status==='fulfilled'?plays.filter(r=>r.endedAt!=null)
     .map(r=>({id:r.runId,player:nameOf(r),at:r.endedAt,score:r.score,replay:'server'})):cached?.replays??[]
   const errors={leaderboard:board.reason?.message,replays:runs.reason?.message,personal:mine.reason?.message||device.reason?.message}
   return {online:board.status==='fulfilled'||runs.status==='fulfilled',scores,replays,personal,
-    totalPlayers,viewerRank,viewerWindow,offset:startOffset,hasMore,nextCursor,
+    totalPlayers,viewerRank,viewerWindow,offset:resolvedOffset,rawCount,hasMore,nextCursor,
     publicPlays:plays.length,more:!!runs.value?.nextCursor,moreMine:!!mine.value?.nextCursor,
     errors,error:errors.leaderboard||errors.replays||null}
 }
-const REPLAY_EXCLUDED_IDS=new Set([
-  'pool','super-backroom-pool','backroom-pool','super-pool',
-  'pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table',
-])
 
 export function isReplayCapable(game){
   if(!game||typeof game!=='object')return false
-  const id=String(game.id||'').trim().toLowerCase()
-  if(!id||REPLAY_EXCLUDED_IDS.has(id))return false
+  const id=String(game.id||'').trim()
+  if(!id||isPoolExcludedId(id))return false
   if(game.leaderboardSupport?.excluded===true)return false
   return Boolean(
     game.hasReplayOverlay===true||
     game.verified===true||
     game.leaderboardSupport?.eligible===true||
-    id==='rally'
+    id.toLowerCase()==='rally'
   )
 }
 
@@ -390,19 +457,33 @@ export function replayOverlayURL(game){
 
 // Keep WebView Back inside this document. The cabinet owns exactly one
 // history entry. Closing via X releases it without reloading the hotel.
+const pendingDeferredBacks=new WeakMap()
+
 export function cabinetBack(api,host=globalThis.window){
   const history=host?.history
   if(!history?.pushState||!host.addEventListener)return
   const key=crypto.randomUUID()
-  try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
+  const doc=host.document
+  const prior=pendingDeferredBacks.get(host)
+  if(prior){
+    prior.clear()
+    pendingDeferredBacks.delete(host)
+    if(history.state?.superCabinet===prior.key&&typeof history.replaceState==='function'){
+      try{history.replaceState({...history.state,superCabinet:key},'')}catch{return}
+    }else{
+      try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
+    }
+  }else{
+    try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
+  }
   let popped=false
   let pendingVisibility=null
-  const doc=host.document
   const clearDeferred=()=>{
     if(pendingVisibility&&doc?.removeEventListener){
       doc.removeEventListener('visibilitychange',pendingVisibility)
       pendingVisibility=null
     }
+    if(pendingDeferredBacks.get(host)?.key===key)pendingDeferredBacks.delete(host)
   }
   const back=()=>{
     if(history.state?.superCabinet===key)return
@@ -421,6 +502,7 @@ export function cabinetBack(api,host=globalThis.window){
         clearDeferred()
         if(!popped&&history.state?.superCabinet===key)history.back()
       }
+      pendingDeferredBacks.set(host,{key,clear:clearDeferred})
       doc.addEventListener('visibilitychange',pendingVisibility)
     }else{
       history.back()
@@ -482,6 +564,14 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   function openReplaySheet(url,label='Replay'){
     if(!url)return
+    let safeHref=null
+    try{
+      const origin=globalThis.location?.origin
+      if(!origin||origin==='null')return
+      const parsed=new URL(url,origin)
+      if(parsed.origin!==origin||!parsed.pathname.startsWith('/try/'))return
+      safeHref=parsed.href
+    }catch{return}
     closeReplaySheet()
     const sheet=document.createElement('div')
     sheet.className='cabinet-replay-sheet'
@@ -500,7 +590,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     bar.append(heading,closeBtn)
     const view=document.createElement('iframe')
     view.title=label
-    view.src=url
+    view.src=safeHref
     view.setAttribute('allow','fullscreen')
     sheet.append(bar,view)
     dialog.append(sheet)
@@ -519,8 +609,10 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       openReplaySheet(watchURL,'All runs · '+String(activeGame?.title||activeGame?.id||'game'))
     }
   }
+  const hideScores=activeGame?.id==='irc'
   const scoresBtn=document.createElement('button')
   scoresBtn.type='button'
+  scoresBtn.className='cabinet-scores-toggle'
   scoresBtn.textContent='Scores'
   if(nativeScores){
     scoresBtn.setAttribute('aria-label',activeGame.id==='rally'?'View Rally scores':'View Lanterns records')
@@ -533,7 +625,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     scoresBtn.setAttribute('aria-expanded','false')
     scoresBtn.setAttribute('aria-label','Toggle leaderboard and replays')
   }
-  let drawer=null,drawerTab='leaderboard',loaded=null
+  let drawer=null,drawerTab='leaderboard',loaded=null,loadingMore=false
   const fullscreen=()=>document.fullscreenElement===document.documentElement
   const original=fullscreen()
   function update(){
@@ -641,10 +733,11 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
         const banner=document.createElement('p')
         banner.className='cabinet-viewer-rank'
         banner.setAttribute('role','status')
-        banner.textContent='You: #'+vr.rank.toLocaleString()+' of '+vr.totalPlayers.toLocaleString()+
+        const total=safePosInt(vr.totalPlayers)??safePosInt(loaded.totalPlayers)
+        banner.textContent='You: #'+vr.rank.toLocaleString()+(total?' of '+total.toLocaleString():'')+
           (Number.isFinite(vr.score)?' · Score '+vr.score.toLocaleString():'')
         drawer.append(banner)
-      }else if(Number.isSafeInteger(loaded.totalPlayers)&&loaded.totalPlayers>0){
+      }else if(safePosInt(loaded.totalPlayers)){
         const total=document.createElement('p')
         total.className='cabinet-total-players'
         total.textContent=loaded.totalPlayers.toLocaleString()+' ranked players on Cloudflare'
@@ -655,14 +748,23 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           .map(row=>({...row,replay:row.id?'server':''})),true)
       }
       if(Array.isArray(loaded.viewerWindow)&&loaded.viewerWindow.length){
-        const topIds=new Set(loaded.scores.map(r=>r.id||r.rank+':'+r.player))
-        const nearby=loaded.viewerWindow.filter(r=>!topIds.has(r.id||r.rank+':'+r.player))
+        const topKeys=new Set(loaded.scores.map(cabinetRowKey))
+        const nearby=loaded.viewerWindow.filter(r=>!topKeys.has(cabinetRowKey(r)))
         if(nearby.length){
           group('Around your rank',nearby.map(row=>({...row,replay:row.id?'server':''})),true)
         }
       }
+      if(loaded.hasMore){
+        const moreBtn=document.createElement('button')
+        moreBtn.type='button'
+        moreBtn.className='cabinet-load-more'
+        moreBtn.disabled=loadingMore
+        moreBtn.textContent=loadingMore?'Loading…':'Load more'
+        moreBtn.onclick=()=>{void loadMore()}
+        drawer.append(moreBtn)
+      }
       group('Your best scores',top,true)
-      if(!loaded.scores.length&&!failure){
+      if(!loaded.scores.length&&!loaded.viewerRank&&!failure){
         const empty=document.createElement('p')
         empty.textContent='No scores yet. Play a round to get ranked automatically.'
         drawer.append(empty)
@@ -684,21 +786,58 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   const currentOwner=()=>api.owner?.()==='guest'?'local':api.owner?.()
   let request
   async function refresh(){
-    if(disposed||!drawer)return
+    if(disposed||hideScores||!drawer)return
     request?.abort()
+    loadingMore=false
     const current=request=new AbortController()
     const owner=currentOwner()
     const readLocal=(app,who)=>historyClient()?.recent(app,who)??[]
     loaded=null
     renderDrawer()
     const stop=setTimeout(()=>current.abort(),10000)
-    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal})
+    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:0})
     clearTimeout(stop)
     if(disposed||!drawer||request!==current||owner!==currentOwner())return
     loaded=data
     renderDrawer()
   }
-  globalThis.addEventListener?.('online',refresh)
+  async function loadMore(){
+    if(disposed||hideScores||!drawer||!loaded?.hasMore||loadingMore)return
+    loadingMore=true
+    renderDrawer()
+    const current=request=new AbortController()
+    const owner=currentOwner()
+    const readLocal=(app,who)=>historyClient()?.recent(app,who)??[]
+    const nextOffset=(Number.isSafeInteger(loaded.offset)?loaded.offset:0)+(loaded.rawCount||50)
+    const stop=setTimeout(()=>current.abort(),10000)
+    const data=await fetchCabinetScores(activeGame,{local:api.local,signal:current.signal,owner,readLocal,limit:50,offset:nextOffset})
+    clearTimeout(stop)
+    if(disposed||!drawer||request!==current||owner!==currentOwner()){loadingMore=false;return}
+    const seen=new Set(loaded.scores.map(cabinetRowKey))
+    const merged=loaded.scores.slice()
+    for(const row of data.scores){
+      const key=cabinetRowKey(row)
+      if(seen.has(key))continue
+      seen.add(key)
+      merged.push(row)
+    }
+    loaded={
+      ...loaded,
+      scores:merged,
+      totalPlayers:safePosInt(data.totalPlayers)??loaded.totalPlayers,
+      viewerRank:data.viewerRank??loaded.viewerRank,
+      viewerWindow:data.viewerWindow?.length?data.viewerWindow:loaded.viewerWindow,
+      offset:data.offset,
+      rawCount:data.rawCount,
+      hasMore:data.hasMore,
+      nextCursor:data.nextCursor,
+      errors:data.errors,
+      error:data.error,
+    }
+    loadingMore=false
+    renderDrawer()
+  }
+  if(!hideScores)globalThis.addEventListener?.('online',refresh)
   scoresBtn.onclick=()=>{
     if(nativeScores){
       if(nativeScores.hidden)return
@@ -751,12 +890,14 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
           scoresBtn.textContent='Results'
           refresh()
         }
-        win.addEventListener('id-cabinet-finished',finished)
-        win.addEventListener('id-cabinet-ready',refresh)
-        api.onClose(()=>{
-          win.removeEventListener('id-cabinet-finished',finished)
-          win.removeEventListener('id-cabinet-ready',refresh)
-        })
+        if(!hideScores){
+          win.addEventListener('id-cabinet-finished',finished)
+          win.addEventListener('id-cabinet-ready',refresh)
+          api.onClose(()=>{
+            win.removeEventListener('id-cabinet-finished',finished)
+            win.removeEventListener('id-cabinet-ready',refresh)
+          })
+        }
         win.addEventListener('keydown',e=>{
           if(!disposed&&e.key==='Escape'&&!e.defaultPrevented&&!e.isComposing&&!document.fullscreenElement){
             e.preventDefault();api.close()
@@ -768,7 +909,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   const onCabinetMessage=e=>{
     if(disposed||!frame)return
-    if(e.origin!==globalThis.location?.origin)return
+    if(!e.origin||e.origin==='null'||e.origin!==globalThis.location?.origin)return
     if(e.source!==frame.contentWindow)return
     if(e.data?.type==='id-cabinet-close')api.close()
   }
@@ -777,7 +918,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   dialog.classList.toggle('framed',!!frame)
   if(headerIcon)header.insertBefore(headerIcon,header.firstChild||exit)
   if(watchLink)header.insertBefore(watchLink,exit)
-  header.insertBefore(scoresBtn,exit)
+  if(!hideScores)header.insertBefore(scoresBtn,exit)
   header.insertBefore(expand,exit)
   header.insertBefore(menu,exit)
   const oldLabel=exit.getAttribute('aria-label')

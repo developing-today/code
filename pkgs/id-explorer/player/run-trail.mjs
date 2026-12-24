@@ -279,7 +279,7 @@ export function mountTrail({id,after,source,scope,illustrate,suspend,device}){
     node(host,"p","Cache one replay clip locally for this ID and game build. Signed-in runs also sync automatically to Cloudflare. Clear clip leaves the cached replay intact.");
     const library=node(host,"div");
     library.className="row";
-    save=button(library,"Save to device",()=>libraryAction("save"));
+    save=button(library,"Cache locally",()=>libraryAction("save"));
     watch=button(library,"Watch saved",()=>libraryAction("watch"));
     erase=button(library,"Delete saved",()=>libraryAction("delete"));
     notice=node(host,"div");

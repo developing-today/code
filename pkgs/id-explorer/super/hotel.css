@@ -1031,7 +1031,9 @@ body:has(#compose:not([hidden])) .goto-banner {
   gap: 6px;
   margin-bottom: 12px;
 }
-.cabinet-score-tabs button {
+.cabinet-score-tabs :is(button, a) {
+  display: inline-flex;
+  align-items: center;
   min-height: 44px;
   padding-inline: 10px;
 }
