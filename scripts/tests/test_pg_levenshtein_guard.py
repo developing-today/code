@@ -1,11 +1,13 @@
 """Length-guarded levenshtein tests (#25940)."""
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "pg_levenshtein_guard.py"
 spec = importlib.util.spec_from_file_location("pg_levenshtein_guard", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
 

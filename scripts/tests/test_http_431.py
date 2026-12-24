@@ -1,11 +1,13 @@
 """HTTP 431 header-budget alignment tests (#25937)."""
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "http_431.py"
 spec = importlib.util.spec_from_file_location("http_431", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
 B = mod.HopBudget

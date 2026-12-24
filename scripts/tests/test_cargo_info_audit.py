@@ -1,11 +1,13 @@
 """Offline cargo info audit tests (#25941)."""
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "cargo_info_audit.py"
 spec = importlib.util.spec_from_file_location("cargo_info_audit", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
 

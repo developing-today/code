@@ -1,11 +1,13 @@
 """SelfSubjectAccessReview preflight tests (#25938)."""
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "k8s_ssar_preflight.py"
 spec = importlib.util.spec_from_file_location("k8s_ssar_preflight", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
 P = mod.RequiredPermission
