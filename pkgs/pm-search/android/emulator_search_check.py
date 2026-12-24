@@ -66,8 +66,12 @@ def main():
     time.sleep(1)
 
     xml = dump("ui-step2.xml")
+    # The Material theme renders button text all-caps and uiautomator
+    # reports the transformed text ("SEARCH"), so match loosely.
     button = center(
-        xml, lambda n: 'text="Search"' in n and "android.widget.Button" in n)
+        xml,
+        lambda n: "android.widget.Button" in n
+        and re.search(r'text="search"', n, re.IGNORECASE) is not None)
     if not button:
         print("Search button not found")
         return 1
