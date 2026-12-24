@@ -4182,7 +4182,7 @@
     },
     {
       "id": "deploy.flake-checks",
-      "paths": ["pkgs/deploy/**", "lib/default.nix"],
+      "paths": ["pkgs/deploy/**", "lib/default.nix", ".github/workflows/deploy-flake-checks.yml"],
       "invocation": "nix build .#checks.x86_64-linux.deploy-list .#checks.x86_64-linux.deploy-list-malformed",
       "venue": {
         "workflow": ".github/workflows/deploy-flake-checks.yml",
