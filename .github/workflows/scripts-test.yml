@@ -38,6 +38,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run ledger-surface/front-door/keyless-custody/atlas-provenance guard tests (#14968 #14944 #13710 #3125 lane-JW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ledger_surface_freshness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_front_door_route_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keyless_custody_login_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_provenance_registry_guard.py' -v
+          python3 scripts/ledger_surface_freshness_guard.py
+          python3 scripts/pm_front_door_route_guard.py
+          python3 scripts/keyless_custody_login_guard.py
+          python3 scripts/atlas_provenance_registry_guard.py
       - name: Run a11y-name-source/laptop-agent-argv/pm-git-sync-divergence/nix-keeper-watermark guard tests (#22028 #16088 #12520 #12752 lane-JU)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_a11y_name_source_guard.py' -v
