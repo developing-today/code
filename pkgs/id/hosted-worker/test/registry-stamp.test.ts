@@ -325,3 +325,59 @@ test("the row cache expires entries and evicts the oldest when full", async () =
   clock = 1000;
   assert.equal(cache.get("b", 1000), null);
 });
+
+test("a drop makes the object read its row again on the next stamped request", async () => {
+  const rows = { current: { ...ACTIVE } };
+  const registry = switchableRegistry(rows);
+  const { env, drop } = worldWithDrop(registry.db);
+  assert.equal((await worker.fetch(front("/v1/state"), env as never)).status, 200);
+  assert.equal((await worker.fetch(front("/v1/state"), env as never)).status, 200);
+  const before = registry.reads();
+  assert.equal((await drop()).status, 204);
+  assert.equal((await worker.fetch(front("/v1/state"), env as never)).status, 200);
+  // One front-door read and one object read after the drop.
+  assert.equal(registry.reads() - before, 2);
+});
+
+test("a client cannot reach the drop route through the front door", async () => {
+  const rows = { current: { ...ACTIVE } };
+  const { env } = world(switchableRegistry(rows).db);
+  const request = new Request("https://hosted.example/v1/registry/drop", {
+    method: "POST",
+    headers: { authorization: `Bearer ${CALLER_TOKEN}`, "x-hosted-registry-drop": "1" },
+  });
+  const response = await worker.fetch(request, env as never);
+  assert.notEqual(response.status, 204);
+});
+
+function worldWithDrop(tenancyDb: TenancyDatabase) {
+  const userDO = new UserDO(
+    {
+      id: { name: A },
+      storage: { sql: fakeSql() },
+      blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+    } as never,
+    { TENANCY_DB: tenancyDb } as never,
+  );
+  const ns = {
+    jurisdiction() {
+      return ns;
+    },
+    idFromName(name: string) {
+      return { name };
+    },
+    get() {
+      return { fetch: (r: Request) => userDO.fetch(r) };
+    },
+  };
+  return {
+    env: { USERS: ns, TENANCY_DB: tenancyDb, FRONT_DOOR_CALLERS: CALLERS },
+    drop: () =>
+      userDO.fetch(
+        new Request("https://user.internal/v1/registry/drop", {
+          method: "POST",
+          headers: { "x-hosted-registry-drop": "1" },
+        }),
+      ),
+  };
+}

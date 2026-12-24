@@ -35,7 +35,7 @@ import {
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
-import { HDR_REGISTRY_STAMP, RegistryStampCheck } from "./registry-stamp.ts";
+import { HDR_REGISTRY_DROP, HDR_REGISTRY_STAMP, REGISTRY_DROP_PATH, RegistryStampCheck } from "./registry-stamp.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
@@ -1844,6 +1844,14 @@ export class UserDO {
   private async handle(req: Request): Promise<Response> {
     await this.ready;
     try {
+      // #29625: a writer changed this binding's registry row; read it
+      // again on the next stamped request. Needs no routing context,
+      // because dropping a stamp can only cause one more central read.
+      if (req.headers.get(HDR_REGISTRY_DROP) === "1" && new URL(req.url).pathname === REGISTRY_DROP_PATH) {
+        if (req.method !== "POST") throw new FailClosed(405, "method_not_allowed", "registry drop requires POST");
+        this.registryStamps.drop();
+        return new Response(null, { status: 204 });
+      }
       const { bindingId, jurisdiction, clientSideEncryption } = this.guard(req);
       const url = new URL(req.url);
       const isMigration = url.pathname.startsWith("/v1/migration/");
