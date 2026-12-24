@@ -29,7 +29,10 @@ fn upgrade_program_carries_unchanged_without_migrator_and_migrates_with_one() {
     let out = upgrade_program(&mut prog, 2, None).unwrap();
     assert_eq!(out, UpgradeOutcome::CarriedUnchanged);
     assert_eq!(prog.version, 2);
-    assert_eq!(ProgramSnapshot::decode(&prog.snapshot).unwrap().state, b"old");
+    assert_eq!(
+        ProgramSnapshot::decode(&prog.snapshot).unwrap().state,
+        b"old"
+    );
 
     let mut prog2 = RunningProgram {
         version: 2,

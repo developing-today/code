@@ -14,7 +14,10 @@ fn rotation_constants_and_helpers_match_contract() {
     assert!(!is_rotation_kind("issuer.other"));
 
     let recovery_key = [9u8; 32];
-    assert_eq!(recovery_commitment(&recovery_key), Hash::digest(&recovery_key));
+    assert_eq!(
+        recovery_commitment(&recovery_key),
+        Hash::digest(&recovery_key)
+    );
 
     let target = Hash::digest(b"rot-1");
     let other = Hash::digest(b"rot-2");

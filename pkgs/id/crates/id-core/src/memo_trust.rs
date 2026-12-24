@@ -550,8 +550,14 @@ mod tests {
     fn trusted_builder_serves_listed_builders_and_ignores_strangers() {
         let ledger = TrustLedger::new();
         let good = MemoReceipt::sign(&key(1), result(1, 2));
-        let decision =
-            decide(&trusted(&[1], 0), &ledger, &SEED, &[1; 32], std::slice::from_ref(&good)).unwrap();
+        let decision = decide(
+            &trusted(&[1], 0),
+            &ledger,
+            &SEED,
+            &[1; 32],
+            std::slice::from_ref(&good),
+        )
+        .unwrap();
         assert_eq!(
             decision,
             MemoDecision::Serve {
@@ -651,8 +657,14 @@ mod tests {
         assert!(ledger.is_quarantined(&builder(2)));
         ledger.proof(&builder(2)).unwrap().verify().unwrap();
 
-        let decision =
-            decide(&trusted(&[2], 0), &ledger, &SEED, &[1; 32], std::slice::from_ref(&liar)).unwrap();
+        let decision = decide(
+            &trusted(&[2], 0),
+            &ledger,
+            &SEED,
+            &[1; 32],
+            std::slice::from_ref(&liar),
+        )
+        .unwrap();
         assert_eq!(
             decision,
             MemoDecision::Reconstruct {

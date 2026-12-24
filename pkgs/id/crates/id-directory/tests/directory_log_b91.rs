@@ -32,8 +32,11 @@ fn log_merge_is_commutative_and_idempotent() {
     let k2 = key(13);
     let mut left = Log::default();
     let mut right = Log::default();
-    left.append(&k1, account_entry(&k1, "alice")).expect("append left");
-    right.append(&k2, account_entry(&k2, "bob")).expect("append right");
+    left.append(&k1, account_entry(&k1, "alice"))
+        .expect("append left");
+    right
+        .append(&k2, account_entry(&k2, "bob"))
+        .expect("append right");
 
     let ab = merge(&left, &right);
     let ba = merge(&right, &left);

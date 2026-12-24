@@ -32,11 +32,7 @@ fn arb_outcome() -> impl Strategy<Value = CommitOutcome> {
 }
 
 fn arb_policy_token() -> impl Strategy<Value = String> {
-    prop_oneof![
-        Just(String::new()),
-        "[a-z0-9._:/-]{1,48}",
-        "\\PC{1,24}",
-    ]
+    prop_oneof![Just(String::new()), "[a-z0-9._:/-]{1,48}", "\\PC{1,24}",]
 }
 
 proptest! {
@@ -145,8 +141,14 @@ fn atomic_scope_order_and_required_capabilities() {
     assert!(AtomicScope::SingleRecord < AtomicScope::SingleNamespace);
     assert!(AtomicScope::SingleNamespace < AtomicScope::WholeDatabase);
     assert_eq!(AtomicScope::SingleRecord.required_capability(), None);
-    assert_eq!(AtomicScope::SingleNamespace.required_capability(), Some(TXN_MULTI_RECORD));
-    assert_eq!(AtomicScope::WholeDatabase.required_capability(), Some(TXN_WHOLE_DATABASE));
+    assert_eq!(
+        AtomicScope::SingleNamespace.required_capability(),
+        Some(TXN_MULTI_RECORD)
+    );
+    assert_eq!(
+        AtomicScope::WholeDatabase.required_capability(),
+        Some(TXN_WHOLE_DATABASE)
+    );
 
     let redb = redb_profile();
     let turso = turso_profile();

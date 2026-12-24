@@ -47,8 +47,16 @@ fn snapshot_policy_naming_due_and_pruning_rules() {
             bytes: 30,
         },
     ];
-    assert!(is_due(&policy, sets.last(), 3000 + MIN_SNAPSHOT_INTERVAL_SECS));
-    assert!(!is_due(&policy, sets.last(), 3000 + MIN_SNAPSHOT_INTERVAL_SECS - 1));
+    assert!(is_due(
+        &policy,
+        sets.last(),
+        3000 + MIN_SNAPSHOT_INTERVAL_SECS
+    ));
+    assert!(!is_due(
+        &policy,
+        sets.last(),
+        3000 + MIN_SNAPSHOT_INTERVAL_SECS - 1
+    ));
 
     let to_prune = prune_plan(&sets, &policy, 3100);
     assert_eq!(to_prune.len(), 1);

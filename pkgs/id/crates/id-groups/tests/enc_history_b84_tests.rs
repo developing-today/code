@@ -10,7 +10,10 @@ use id_groups::groups::History;
 
 #[test]
 fn history_mode_parses_and_displays_full_and_recent() {
-    assert_eq!(HistoryMode::from_str("full").expect("full"), HistoryMode::Full);
+    assert_eq!(
+        HistoryMode::from_str("full").expect("full"),
+        HistoryMode::Full
+    );
     assert_eq!(HistoryMode::Full.to_string(), "full");
 
     let recent = HistoryMode::from_str("recent:32").expect("recent:32");

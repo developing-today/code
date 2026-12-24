@@ -21,7 +21,10 @@ fn normalize_key_and_hex_to_array() {
     assert!(normalize_key("abcd").is_err());
     assert!(normalize_key(&"zz".repeat(32)).is_err());
 
-    assert_eq!(hex_to_array::<4>("deadbeef"), Some([0xde, 0xad, 0xbe, 0xef]));
+    assert_eq!(
+        hex_to_array::<4>("deadbeef"),
+        Some([0xde, 0xad, 0xbe, 0xef])
+    );
     assert_eq!(hex_to_array::<4>("dead"), None);
     assert_eq!(hex_to_array::<4>("nothex!!"), None);
 }

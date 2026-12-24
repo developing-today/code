@@ -51,7 +51,9 @@ fn negotiate_pair(
     let mut client = ProfileSession::new(SessionRole::Initiator, client_cfg, false).unwrap();
     let mut server = ProfileSession::new(SessionRole::Responder, server_cfg, false).unwrap();
 
-    let hello = client.start_hello([1u8; 32], Some([2u8; 32]), 1_000, nonce).unwrap();
+    let hello = client
+        .start_hello([1u8; 32], Some([2u8; 32]), 1_000, nonce)
+        .unwrap();
     let hello_bytes = hello.encode().unwrap();
     let (server_session, accept) = server
         .accept_hello_bytes(&hello_bytes, [2u8; 32], Some([1u8; 32]), 1_001)

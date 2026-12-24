@@ -2,10 +2,10 @@
 
 use id_worlds::world::ModuleProvenance;
 use id_worlds::world_compile::{
-    ADMIN_CACHE_AUTHOR, ActivationRefusal, COMPILE_TIMEOUT, CompileSpec,
-    FUNCTION_INTERFACE_DOMAIN, FunctionArtifact, FunctionBinding, FunctionInterface,
-    FunctionShape, MAX_COMPILE_FILE_BYTES, MAX_COMPILE_FILES, MAX_COMPILE_TOTAL_BYTES,
-    MAX_FUNCTION_SHAPE_BYTES, check_activation, check_imports, is_platform_dir, validate_spec,
+    ADMIN_CACHE_AUTHOR, ActivationRefusal, COMPILE_TIMEOUT, CompileSpec, FUNCTION_INTERFACE_DOMAIN,
+    FunctionArtifact, FunctionBinding, FunctionInterface, FunctionShape, MAX_COMPILE_FILE_BYTES,
+    MAX_COMPILE_FILES, MAX_COMPILE_TOTAL_BYTES, MAX_FUNCTION_SHAPE_BYTES, check_activation,
+    check_imports, is_platform_dir, validate_spec,
 };
 
 #[test]
@@ -25,7 +25,10 @@ fn compile_constants_and_platform_dir_check() {
 #[test]
 fn validate_spec_and_check_imports_enforce_constraints() {
     let valid = CompileSpec {
-        files: vec![("main.roc".to_owned(), "app [main] { pf: platform \"../platform/main.roc\" }\n".to_owned())],
+        files: vec![(
+            "main.roc".to_owned(),
+            "app [main] { pf: platform \"../platform/main.roc\" }\n".to_owned(),
+        )],
         seed: 7,
         native: false,
     };

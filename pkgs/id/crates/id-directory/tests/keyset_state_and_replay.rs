@@ -83,8 +83,14 @@ fn fold_tracks_devices_admin_rotation_and_idp_bindings() {
     assert_eq!(state.active_device_keys().len(), 1);
     assert!(!state.is_admin(&pub_hex(&admin1)));
     assert!(state.is_admin(&pub_hex(&admin2)));
-    assert_eq!(state.admin_keys.get(&pub_hex(&admin1)), Some(&AdminKeyState::Rotated));
-    assert_eq!(state.idp_bindings.get("idp:sub-1"), Some(&BindingState::Bound));
+    assert_eq!(
+        state.admin_keys.get(&pub_hex(&admin1)),
+        Some(&AdminKeyState::Rotated)
+    );
+    assert_eq!(
+        state.idp_bindings.get("idp:sub-1"),
+        Some(&BindingState::Bound)
+    );
     assert_eq!(state.state_hash().unwrap().len(), 64);
 }
 

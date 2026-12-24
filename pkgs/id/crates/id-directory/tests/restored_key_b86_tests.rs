@@ -30,7 +30,10 @@ fn mark_restored_writes_marker_and_settle_reports_pending_without_rotation() {
     assert_eq!(settle(&marker, None).unwrap(), RestoreStatus::NotRestored);
 
     mark_restored(&marker, &pub_hex).expect("mark restored");
-    assert_eq!(restored_key(&marker).unwrap().as_deref(), Some(pub_hex.as_str()));
+    assert_eq!(
+        restored_key(&marker).unwrap().as_deref(),
+        Some(pub_hex.as_str())
+    );
     assert!(rotation_pending(None, &pub_hex));
     assert_eq!(
         settle(&marker, None).unwrap(),
