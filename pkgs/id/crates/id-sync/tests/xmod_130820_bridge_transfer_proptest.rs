@@ -12,9 +12,9 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::bridge::{
-    BridgeDialer, BridgeError, BridgeLimits, TAG_ACK, TAG_AUTH, TAG_BATCH, TAG_CHALLENGE,
-    TAG_DONE, TAG_ERROR, TAG_HELLO, TAG_RANGE, TAG_RESUME, TAG_RESUMED, TAG_TOKEN, TAG_WANT,
-    TAG_WANT_END, auth_transcript, body_hash_hex, decode_batch, encode_batch,
+    BridgeDialer, BridgeError, BridgeLimits, TAG_ACK, TAG_AUTH, TAG_BATCH, TAG_CHALLENGE, TAG_DONE,
+    TAG_ERROR, TAG_HELLO, TAG_RANGE, TAG_RESUME, TAG_RESUMED, TAG_TOKEN, TAG_WANT, TAG_WANT_END,
+    auth_transcript, body_hash_hex, decode_batch, encode_batch,
 };
 use id_sync::transfer::TransferReceipt;
 use iroh_base::SecretKey;

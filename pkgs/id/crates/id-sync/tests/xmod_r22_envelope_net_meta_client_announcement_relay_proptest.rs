@@ -4,9 +4,7 @@
 //!
 //! Refs #1617, Refs #1761, Refs #4406, Refs #8794, Refs #10706, Refs #18843.
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use id_sync::envelope_net::{ENVELOPE_ALPN, Reply};
 use id_sync::meta_client::{MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT, expect_ok};
 use id_sync::protocol::MetaResponse;
@@ -16,10 +14,8 @@ fn arb_sink_outcome() -> impl Strategy<Value = SinkOutcome> {
     prop_oneof![
         Just(SinkOutcome::Accepted),
         Just(SinkOutcome::Stale),
-        (400u16..600u16, "[a-z0-9 ]{0,16}").prop_map(|(status, message)| SinkOutcome::Refused {
-            status,
-            message,
-        }),
+        (400u16..600u16, "[a-z0-9 ]{0,16}")
+            .prop_map(|(status, message)| SinkOutcome::Refused { status, message }),
         "[a-z0-9 ]{1,16}".prop_map(|error| SinkOutcome::Unreachable { error }),
     ]
 }

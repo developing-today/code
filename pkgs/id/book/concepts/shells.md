@@ -31,7 +31,7 @@ world pinned to one listener; publication mounts use it under a prefix.
 See the [web route reference](../reference/web-ui.md#world-bridge-http-routes)
 for the release lookup flow and its authorization requirements.
 
-The frontend renders in exactly three DaisyUI themes, all on `#000000`: `sneak` (the default, blue `#00aaff`), `arch` (green `#00ff00`) and `mech` (orange `#ff6600`), stored in the `localStorage` key `id-theme` and cycled with Alt+T. The older WEB.md manual describes only the file and editor face of this shell; it never mentions the world or gallery surfaces, and its route table covers less than half of the shipped router (survey disagreements WEB-2, WEB-3, WEB-15).
+The frontend renders in exactly three DaisyUI themes, all on `#000000`: `sneak` (the default, blue `#00aaff`), `arch` (green `#00ff00`) and `mech` (orange `#ff6600`), stored in the `localStorage` key `id-theme` and cycled with Alt+T. Survey disagreements WEB-2, WEB-3, and WEB-15 previously noted that `pkgs/id/WEB.md` described only the file and editor face and omitted the world, gallery, and newer router surfaces; resolved — `pkgs/id/WEB.md` now documents the world bridge (`/ws/world`, `/api/world/*`), the program gallery (`gallery.rs`, `/api/gallery/*`), run sessions (`sessions.rs`, `/v1/sessions/*`), and `security.rs` alongside the file and editor surface.
 
 ## The native shell: id-native-shell
 
