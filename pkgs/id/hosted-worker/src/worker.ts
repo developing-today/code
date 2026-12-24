@@ -24,6 +24,7 @@
 // is #13710), so control-plane writes beyond owner scope fail closed
 // inside the DO's own role check.
 
+import { parseTenantWorkerLimits, TENANT_WORKER_RETRY_AFTER_SECONDS } from "./tenant-worker-limits.ts";
 import {
   FailClosed,
   SUPPORTED_JURISDICTIONS,
@@ -103,6 +104,9 @@ interface Env extends CapabilitiesEnv {
   /** Workers for Platforms namespace containing one script per D1
    * tenant. The script name is derived only from the registry id. */
   TENANT_WORKERS?: TenantWorkerNamespaceLike;
+  /** Per-request limits for tenant Worker scripts, as JSON with
+   * `cpuMs` and `subRequests` (#30975). Unset means none. */
+  TENANT_WORKER_LIMITS?: string;
   /** Present only inside a tenant-specific WFP script; used to reject
    * a request routed with another tenant's registry id. */
   TENANT_DB_ID?: string;
@@ -697,7 +701,7 @@ const frontDoor = {
       const useTenantWorker =
         tenantDatabaseId !== null && activation !== null && activation.databaseId === tenantDatabaseId.toLowerCase();
       const stub = useTenantWorker
-        ? tenantWorkerStub(env.TENANT_WORKERS, tenantDatabaseId)
+        ? tenantWorkerStub(env.TENANT_WORKERS, tenantDatabaseId, parseTenantWorkerLimits(env.TENANT_WORKER_LIMITS))
         : userStub(env.USERS, bindingId, jurisdiction);
       const headers = new Headers(req.headers);
       headers.delete("x-binding-id");
@@ -760,7 +764,20 @@ const frontDoor = {
         body: heldBody ?? (hasBody ? (req.body ?? undefined) : undefined),
         duplex: "half",
       } as RequestInit);
-      const response = await stub.fetch(forwarded);
+      let response: Response;
+      try {
+        response = await stub.fetch(forwarded);
+      } catch (e) {
+        if (!useTenantWorker) throw e;
+        // #30975: a tenant script that threw, including one stopped
+        // by its CPU or subrequest limit, is answered by name.
+        console.error("tenant worker failed", e instanceof Error ? e.message : String(e));
+        return json(
+          { error: "tenant_worker_failed", message: "the tenant's Worker could not answer this request" },
+          503,
+          { "retry-after": String(TENANT_WORKER_RETRY_AFTER_SECONDS) },
+        );
+      }
       if (useTenantWorker && registryCacheable && !cachedRow && response.headers.get(HDR_REGISTRY_VERIFIED) === "1") {
         registryRows.set(bindingId, binding, stamp);
       }
