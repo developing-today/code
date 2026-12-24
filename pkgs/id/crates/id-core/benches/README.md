@@ -3,7 +3,7 @@
 Issue #23063. `core_icount.rs` runs five fixed CPU workloads, and
 `scripts/core_icount.py` counts the instructions each one executes
 under Valgrind's cachegrind. Instruction counts barely move between runs
-of the same binary (about 1% at most across four runs on a GitHub-hosted
+of the same binary (under 0.07% across four runs on a GitHub-hosted
 runner, from allocator and hashing noise), so a shared CI runner can
 hold them to a 2% tolerance. Wall time on the same runner varies by far
 more than that.

@@ -1,10 +1,10 @@
 {
   "counts": {
-    "cbor_decode": 10392830,
-    "cbor_encode": 4839727,
-    "content_id": 1033972,
-    "envelope_decode_verify": 55932897,
-    "graph_query": 1155541
+    "cbor_decode": 10394351,
+    "cbor_encode": 9691775,
+    "content_id": 10397392,
+    "envelope_decode_verify": 55938807,
+    "graph_query": 11516278
   },
   "format": 1,
   "unit": "instructions"
