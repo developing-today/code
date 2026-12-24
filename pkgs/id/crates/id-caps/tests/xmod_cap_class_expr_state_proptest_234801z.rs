@@ -18,12 +18,10 @@ use id_caps::cap_class::{
     CAP_CLASSES, CLASS_NONE, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class, resolve_cap_class,
 };
 use id_caps::cap_expr::{
-    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext,
-    OptionalClause, collect_referenced_caps, evaluate_requirements, validate_requirements_doc,
+    CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, OptionalClause,
+    collect_referenced_caps, evaluate_requirements, validate_requirements_doc,
 };
-use id_caps::cap_state::{
-    CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent,
-};
+use id_caps::cap_state::{CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent};
 use id_caps::world_caps::{PROVIDER_REGISTRY, default_ceiling_names};
 use proptest::prelude::*;
 
@@ -208,7 +206,11 @@ proptest! {
 fn cap_classes_table_contains_unique_ids_and_class_none() {
     let mut seen = BTreeSet::new();
     for entry in CAP_CLASSES {
-        assert!(seen.insert(entry.id), "duplicate cap class id: {}", entry.id);
+        assert!(
+            seen.insert(entry.id),
+            "duplicate cap class id: {}",
+            entry.id
+        );
     }
     assert!(seen.contains(CLASS_NONE));
 }

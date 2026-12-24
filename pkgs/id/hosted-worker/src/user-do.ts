@@ -165,18 +165,24 @@ export const HDR_IROH = "x-hosted-iroh-id";
  * the keying all its stored blobs already use. */
 export const HDR_CSE = "x-hosted-client-side-encryption";
 
-/** The R2 object key for a blob (spec §5.1 + §7). Plaintext
- * blobs are keyed by bare content hash, so identical bytes
- * dedupe across users. Client-encrypted blobs are scoped to the
- * owning binding, so they dedupe only per user: the service
- * never stores one user's ciphertext as another user's object,
- * and identical ciphertext uploaded by two users is two objects. */
+/** Bridge leg nonce chaining (#29731): the request asks for the
+ * next leg's nonce, the answer carries it and its expiry. */
+const HDR_WANT_NONCE = "x-id-want-nonce";
+const HDR_NEXT_NONCE = "x-id-next-nonce";
+const HDR_NEXT_NONCE_EXPIRES = "x-id-next-nonce-expires-at";
+
 /** Meta key prefix for a holder release that failed on delete and is
  * retried by the next holder sync (#29536). */
 const HOLDER_RELEASE_PENDING = "holder_release_pending:";
 /** Most plaintext hashes one holder sync call admits. */
 export const HOLDER_SYNC_PAGE = 500;
 
+/** The R2 object key for a blob (spec §5.1 + §7). Plaintext
+ * blobs are keyed by bare content hash, so identical bytes
+ * dedupe across users. Client-encrypted blobs are scoped to the
+ * owning binding, so they dedupe only per user: the service
+ * never stores one user's ciphertext as another user's object,
+ * and identical ciphertext uploaded by two users is two objects. */
 export function blobObjectKey(bindingId: string, hash: string, clientSideEncryption: boolean): string {
   return clientSideEncryption ? `cse/${bindingId}/${hash}` : hash;
 }
@@ -425,6 +431,12 @@ export class UserDO {
    * request, and always before anything reads or exports it. */
   private pendingRequests = 0;
   private requestFlush: ReturnType<typeof setTimeout> | null = null;
+  /** The request cap's current window, held in memory once read
+   * (#29625 follow-up). Admitting a request changes only this; the
+   * window rows are written with the request counter, at most once
+   * per REQUEST_FLUSH_MS, so a capped request pays no write on its own
+   * response path. An eviction can lose at most that much counting. */
+  private capWindow: { start: number; count: number; dirty: boolean } | null = null;
   /** Serializes mutating storage writes across async boundaries so concurrent
    * PUTs cannot race past USER_CEILING_BYTES. */
   private writeGate: Promise<void> = Promise.resolve();
@@ -530,13 +542,20 @@ export class UserDO {
    * it has admitted. A window that has run out (or a clock that
    * moved backwards past its start) reads as a fresh, empty one. */
   private requestWindow(windowMs: number, now: number): { start: number; count: number } {
-    const rawStart = this.meta("request_window_start_ms");
-    const start = rawStart === null ? Number.NaN : Number(rawStart);
-    const count = Number(this.meta("request_window_count") ?? "0");
+    if (this.capWindow === null) {
+      const rawStart = this.meta("request_window_start_ms");
+      const count = Number(this.meta("request_window_count") ?? "0");
+      this.capWindow = {
+        start: rawStart === null ? Number.NaN : Number(rawStart),
+        count: Number.isFinite(count) ? count : 0,
+        dirty: false,
+      };
+    }
+    const { start, count } = this.capWindow;
     if (!Number.isFinite(start) || now < start || now - start >= windowMs) {
       return { start: now, count: 0 };
     }
-    return { start, count: Number.isFinite(count) ? count : 0 };
+    return { start, count };
   }
 
   /** Admit one request against the cap, or refuse it with a
@@ -556,8 +575,8 @@ export class UserDO {
       );
     }
     if (persist) {
-      this.setMeta("request_window_start_ms", String(current.start));
-      this.setMeta("request_window_count", String(current.count + 1));
+      this.capWindow = { start: current.start, count: current.count + 1, dirty: true };
+      this.scheduleRequestFlush();
     }
   }
 
@@ -565,6 +584,10 @@ export class UserDO {
    * REQUEST_FLUSH_MS, off the request's own response path. */
   private countRequest() {
     this.pendingRequests++;
+    this.scheduleRequestFlush();
+  }
+
+  private scheduleRequestFlush() {
     if (this.requestFlush !== null) return;
     this.requestFlush = setTimeout(() => {
       this.requestFlush = null;
@@ -577,10 +600,17 @@ export class UserDO {
    * fenced keeps its snapshot as exported: the few requests counted
    * just before the freeze are dropped rather than written into it. */
   private flushRequests() {
-    if (this.pendingRequests === 0) return;
+    const window = this.capWindow?.dirty ? this.capWindow : null;
+    if (this.pendingRequests === 0 && window === null) return;
     const n = this.pendingRequests;
     this.pendingRequests = 0;
+    if (window !== null) window.dirty = false;
     if (this.sourceFence() !== null) return;
+    if (window !== null) {
+      this.setMeta("request_window_start_ms", String(window.start));
+      this.setMeta("request_window_count", String(window.count));
+    }
+    if (n === 0) return;
     this.state.storage.sql.exec(
       "INSERT INTO meta (key, value) VALUES ('requests', ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER)",
       String(n),
@@ -1234,8 +1264,23 @@ export class UserDO {
     identity: { bindingId: string; jurisdiction: string; clientSideEncryption: boolean },
   ): Promise<Response> {
     // Every migration step reads or freezes the state it exports, so
-    // the request counter is written first (#29625 follow-up).
+    // the request counter and cap window are written first (#29625
+    // follow-up), and the window is read again afterwards in case the
+    // step replaced it.
     this.flushRequests();
+    this.capWindow = null;
+    try {
+      return await this.migrationStep(req, url, identity);
+    } finally {
+      this.capWindow = null;
+    }
+  }
+
+  private async migrationStep(
+    req: Request,
+    url: URL,
+    identity: { bindingId: string; jurisdiction: string; clientSideEncryption: boolean },
+  ): Promise<Response> {
     if (req.headers.get(HDR_MIGRATION) !== "1") {
       throw new FailClosed(
         403,
@@ -1575,6 +1620,20 @@ export class UserDO {
       new BridgeRevocationRegistry(store).check(irohHex, [], Date.now(), bindingId);
     }
     return peer;
+  }
+
+  /** A client that will sign another bridge leg asks, with
+   * `x-id-want-nonce: 1`, for that leg's nonce in this leg's answer,
+   * so it needs no challenge round trip in between (#29731). The
+   * nonce is minted only after this leg's proof verified and the leg
+   * answered 200, and it replaces the live nonce exactly as a
+   * challenge would, so it is no weaker than one. */
+  private withNextNonce(req: Request, res: Response): Response {
+    if (req.headers.get(HDR_WANT_NONCE) !== "1" || res.status !== 200) return res;
+    const { nonce, expiresAt } = issueNonce(this.bridgeStore(), Date.now());
+    res.headers.set(HDR_NEXT_NONCE, nonce);
+    res.headers.set(HDR_NEXT_NONCE_EXPIRES, new Date(expiresAt).toISOString());
+    return res;
   }
 
   private meta(key: string): string | null {
@@ -2098,84 +2157,92 @@ export class UserDO {
       // names this binding, a monotonic sequence and a validity
       // window, and replaces the tenant's projection in one write.
       if (url.pathname === "/v1/bridge/b02-snapshot" && req.method === "POST") {
-        return await this.serializedWrite(async () => {
-          const irohHex = this.requireIroh(req);
-          const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
-          if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
-          await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
-          const snapshot = parseB02SnapshotWire(body);
-          await this.admitWrite("journal_append", body.byteLength);
-          this.commitPoint();
-          const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
-          return json({
-            installed: result.installed,
-            sequence: result.sequence,
-            records: snapshot.records.length,
-            expires_at_ms: snapshot.expiresAtMs,
-          });
-        });
+        return this.withNextNonce(
+          req,
+          await this.serializedWrite(async () => {
+            const irohHex = this.requireIroh(req);
+            const body = await readBytesUpTo(req, B02_SNAPSHOT_MAX_BYTES);
+            if (body === null) throw bodyTooLarge(B02_SNAPSHOT_MAX_BYTES);
+            await this.bridgeProof(req, bindingId, irohHex, "b02-snapshot", body);
+            const snapshot = parseB02SnapshotWire(body);
+            await this.admitWrite("journal_append", body.byteLength);
+            this.commitPoint();
+            const result = new BridgeRevocationRegistry(this.bridgeStore()).install(snapshot, bindingId, Date.now());
+            return json({
+              installed: result.installed,
+              sequence: result.sequence,
+              records: snapshot.records.length,
+              expires_at_ms: snapshot.expiresAtMs,
+            });
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/heads" && req.method === "GET") {
         const irohHex = this.requireIroh(req);
         await this.bridgeProof(req, bindingId, irohHex, "heads", new Uint8Array(0));
-        return json({ heads: await this.eventLog().store.heads() });
+        return this.withNextNonce(req, json({ heads: await this.eventLog().store.heads() }));
       }
       if (url.pathname === "/v1/bridge/push" && req.method === "POST") {
-        return await this.serializedWrite(async () => {
-          const irohHex = this.requireIroh(req);
-          const body = await readBytesUpTo(req, DEFAULT_BRIDGE_LIMITS.maxBatchBytes);
-          if (body === null) {
-            throw new FailClosed(
-              413,
-              "batch_too_large",
-              `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
-            );
-          }
-          const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
-          const store: SyncEventStore = this.eventLog().store;
-          const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
-          const receipt = mintVerifiedBridgeBatch(peer, body);
-          const admission = await admitHostedBridgeBatch({
-            journal: this.bridgeStore(),
-            eventStore: store,
-            receipt,
-            bindingId,
-            topic: "push",
-            wireBatch: body,
-            rawEvents,
-            nowMs: Date.now(),
-            currentTimeMs: () => Date.now(),
-            prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
-            outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
-            preflight: async (events) => {
-              // The storage ceiling is checked after strict whole-batch
-              // decode, still before prepare hooks or any retained write.
-              let newBytes = 0;
-              for (const event of events) {
-                if (!(await store.heldEvent(event.id))) newBytes += event.bytes.length;
-              }
-              await this.admitEventLogWrite(newBytes);
-            },
-            beforeCommit: () => this.commitPoint(),
-            afterCommit: (committed) => {
-              if (
-                committed.some(
-                  (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
-                )
-              ) {
-                this.commit();
-              }
-            },
-          });
-          const outcomes = admission.outcomes;
-          // Fork proofs remain stored as evidence and are returned as
-          // durable conflict reports; this path never selects a branch.
-          return json({
-            outcomes: outcomes.map(serializeOutcome),
-            heads: await store.heads(),
-            conflicts: await store.conflictReports(),
-          });
-        });
+        return this.withNextNonce(
+          req,
+          await this.serializedWrite(async () => {
+            const irohHex = this.requireIroh(req);
+            const body = await readBytesUpTo(req, DEFAULT_BRIDGE_LIMITS.maxBatchBytes);
+            if (body === null) {
+              throw new FailClosed(
+                413,
+                "batch_too_large",
+                `push body is larger than the ${DEFAULT_BRIDGE_LIMITS.maxBatchBytes}-byte batch bound`,
+              );
+            }
+            const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
+            const store: SyncEventStore = this.eventLog().store;
+            const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
+            const receipt = mintVerifiedBridgeBatch(peer, body);
+            const admission = await admitHostedBridgeBatch({
+              journal: this.bridgeStore(),
+              eventStore: store,
+              receipt,
+              bindingId,
+              topic: "push",
+              wireBatch: body,
+              rawEvents,
+              nowMs: Date.now(),
+              currentTimeMs: () => Date.now(),
+              prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
+              outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
+              preflight: async (events) => {
+                // The storage ceiling is checked after strict whole-batch
+                // decode, still before prepare hooks or any retained write.
+                let newBytes = 0;
+                const held = store.heldIds ? await store.heldIds(events.map((event) => event.id)) : null;
+                for (const event of events) {
+                  const isHeld = held ? held.has(event.id) : (await store.heldEvent(event.id)) !== null;
+                  if (!isHeld) newBytes += event.bytes.length;
+                }
+                await this.admitEventLogWrite(newBytes);
+              },
+              beforeCommit: () => this.commitPoint(),
+              afterCommit: (committed) => {
+                if (
+                  committed.some(
+                    (outcome) => outcome.kind === "accepted" || outcome.kind === "waiting" || outcome.kind === "fork",
+                  )
+                ) {
+                  this.commit();
+                }
+              },
+            });
+            const outcomes = admission.outcomes;
+            // Fork proofs remain stored as evidence and are returned as
+            // durable conflict reports; this path never selects a branch.
+            return json({
+              outcomes: outcomes.map(serializeOutcome),
+              heads: await store.heads(),
+              conflicts: await store.conflictReports(),
+            });
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/pull" && req.method === "POST") {
         const irohHex = this.requireIroh(req);
@@ -2249,14 +2316,17 @@ export class UserDO {
           batch.push(held.bytes);
           batchBytes += encodedEventBytes(held.bytes);
         }
-        return new Response(encodeBatch(batch), {
-          status: 200,
-          headers: {
-            "content-type": "application/octet-stream",
-            "x-bridge-more": more ? "1" : "0",
-            "x-bridge-heads": JSON.stringify(await store.heads()),
-          },
-        });
+        return this.withNextNonce(
+          req,
+          new Response(encodeBatch(batch), {
+            status: 200,
+            headers: {
+              "content-type": "application/octet-stream",
+              "x-bridge-more": more ? "1" : "0",
+              "x-bridge-heads": JSON.stringify(await store.heads()),
+            },
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/export" && req.method === "GET") {
         // §6 export production (slice 4b, #13157): the applied

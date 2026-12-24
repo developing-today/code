@@ -379,10 +379,7 @@ restore = |text| match RocJson.decode(text) {
 # --- Shared helpers --------------------------------------------------------
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {
