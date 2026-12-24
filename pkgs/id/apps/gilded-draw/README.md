@@ -22,7 +22,7 @@ All chips are fictional, local to the run and have no monetary value. There are 
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/gilded-draw` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gilded-draw-web.wasm"`.
+`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/gilded-draw` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gilded-draw-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 18 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

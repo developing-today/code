@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::mcp_policy::{
-    CapabilityCeiling, ParkEvent, QUOTA_PARK_EVENT, Quota, RateLimit,
-};
+use id_caps::mcp_policy::{CapabilityCeiling, ParkEvent, QUOTA_PARK_EVENT, Quota, RateLimit};
 
 #[test]
 fn quota_zero_and_default_match() {

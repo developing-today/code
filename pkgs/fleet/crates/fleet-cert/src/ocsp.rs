@@ -492,7 +492,9 @@ pub struct OcspSignRequest {
 /// The subject public key bytes (the BIT STRING payload) of a
 /// certificate — what CertID's issuerKeyHash and the responderID
 /// byKey hash are taken over (RFC 6960 §3.2: the public key,
-/// excluding tag, length and algorithm).
+/// excluding tag, length and algorithm). `x509_parser`'s BIT STRING
+/// `data` is the value after the unused-bits octet, so this is the
+/// key itself and never the DER of the whole SubjectPublicKeyInfo.
 pub fn public_key_bytes(cert_der: &[u8]) -> Result<Vec<u8>> {
     let (_, cert) = x509_parser::prelude::parse_x509_certificate(cert_der)
         .map_err(|e| CertError::manifest(format!("certificate parse failed: {e}")))?;
@@ -1054,7 +1056,12 @@ pub fn verify_response(
     match single.next_update {
         Some(next) => {
             detail.push_str(&format!(", nextUpdate {next}"));
-            if at > next {
+            if next < single.this_update {
+                // RFC 6960 §4.2.2.1: nextUpdate is when newer status
+                // will be available, so it cannot precede thisUpdate.
+                fresh = false;
+                detail.push_str(" — precedes thisUpdate (malformed window)");
+            } else if at > next {
                 fresh = false;
                 detail.push_str(" — EXPIRED at the verification time");
             }

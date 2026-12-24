@@ -18,7 +18,7 @@ All three hosts use one pure Roc game. Version 2 snapshots keep a bounded move h
 Declared in `app.toml` and `game/Game.roc`:
 
 - **Route:** `/cloud-cobbler`
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "screen"`, `line_mode = true`
 - **Web WASM bundle:** `web/cloud-cobbler-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)

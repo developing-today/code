@@ -1,6 +1,6 @@
 # Research Supplement: Davidson, Garcia-Molina, and Skeen (1985) -- Consistency in Partitioned Networks
 
-- **Primary source**: Susan B. Davidson, Hector Garcia-Molina, and Dale Skeen, "Consistency in Partitioned Networks", *ACM Computing Surveys*, Vol. 17, No. 3, pp. 341-370, September 1985.
+- **Primary source**: Susan B. Davidson, Hector Garcia-Molina, and Dale Skeen, "Consistency in Partitioned Networks", _ACM Computing Surveys_, Vol. 17, No. 3, pp. 341-370, September 1985.
 - **DOI**: `https://doi.org/10.1145/5505.5508`
 - **Track / Batch**: Track A (`A682-A684`) / `21513-b513`
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
@@ -15,7 +15,7 @@ The paper classifies all partition-handling strategies along two orthogonal axes
 
 1. **Pessimistic vs. Optimistic**:
    - **Pessimistic strategies** prevent inconsistencies from ever occurring by restricting operations during a partition (for example, allowing updates only in a single distinguished partition containing a primary copy or a majority quorum). Reconciliation on merge is trivial (catch-up log replay), at the cost of blocking writes in minority partitions.
-   - **Optimistic strategies** allow transactions to execute freely in *all* partitions to maximize availability, then detect and resolve conflicts when partitions reconnect (via transaction rollbacks, compensating transactions, or semantic merging).
+   - **Optimistic strategies** allow transactions to execute freely in _all_ partitions to maximize availability, then detect and resolve conflicts when partitions reconnect (via transaction rollbacks, compensating transactions, or semantic merging).
 2. **Syntactic vs. Semantic**:
    - **Syntactic strategies** treat transactions as opaque read/write sets (`R(x)`, `W(x)`) and enforce serializability without domain knowledge (e.g., primary-site locking, Gifford weighted voting, Davidson's optimistic precedence-graph cycle detection).
    - **Semantic strategies** exploit application-level properties (commutativity of increments/decrements, escrow/quota splitting, idempotent set unions, compensating actions) to permit safe concurrent updates across partitions that would look conflicting syntactically.
@@ -29,4 +29,4 @@ The paper classifies all partition-handling strategies along two orthogonal axes
 ## 4. Enduring Design Relevance
 
 - **Direct bridge to modern distributed systems**: Pessimistic syntactic maps to Raft/Paxos/Spanner; optimistic semantic maps to CRDTs, Dynamo-style vector-clock reconciliation, and offline-first sync engines.
-- **Explicit reconciliation cost**: Optimistic strategies defer coordination cost from *partition time* to *merge time*; if conflict rates are high or rollbacks trigger cascading aborts, optimistic availability collapses into unacceptable reconciliation overhead.
+- **Explicit reconciliation cost**: Optimistic strategies defer coordination cost from _partition time_ to _merge time_; if conflict rates are high or rollbacks trigger cascading aborts, optimistic availability collapses into unacceptable reconciliation overhead.

@@ -15,11 +15,13 @@ A **statement** is a component of a block expression in Rust. Although Rust is p
 ## 2. Declaration Statements
 
 ### 2.1 Item Declarations Inside Blocks
+
 - Syntactically identical to module-level item declarations (`fn`, `struct`, `enum`, `const`, `trait`, `impl`, `use`, `mod`).
 - Scope is restricted to the enclosing block; block-local items and their sub-items **do not** have canonical paths.
 - Block-local items do **not** implicitly capture the enclosing function's generic parameters, parameters, or local variables (e.g., an inner `fn` cannot reference an outer `let` binding).
 
 ### 2.2 `let` and `let ... else` Statements
+
 - Introduce variables via a pattern, optional type annotation, optional initializer expression, and optional `else` block.
 - Variables are visible from the point of declaration until the end of the enclosing block scope unless shadowed by a subsequent declaration.
 - **Refutability and divergence**:

@@ -10,14 +10,14 @@
 
 Rust's `..` and `..=` operators lower directly to six standard library range structs via compiler lang items:
 
-| Syntax | Expression Form | Legacy `std::ops` Type | Interval Semantics |
-| --- | --- | --- | --- |
-| `start..end` | `RangeExpr` | `std::ops::Range` | `start <= x < end` |
-| `start..` | `RangeFromExpr` | `std::ops::RangeFrom` | `start <= x` |
-| `..end` | `RangeToExpr` | `std::ops::RangeTo` | `x < end` |
-| `..` | `RangeFullExpr` | `std::ops::RangeFull` | Unbounded (`-`) |
-| `start..=end` | `RangeInclusiveExpr` | `std::ops::RangeInclusive` | `start <= x <= end` |
-| `..=end` | `RangeToInclusiveExpr` | `std::ops::RangeToInclusive` | `x <= end` |
+| Syntax        | Expression Form        | Legacy `std::ops` Type       | Interval Semantics  |
+| ------------- | ---------------------- | ---------------------------- | ------------------- |
+| `start..end`  | `RangeExpr`            | `std::ops::Range`            | `start <= x < end`  |
+| `start..`     | `RangeFromExpr`        | `std::ops::RangeFrom`        | `start <= x`        |
+| `..end`       | `RangeToExpr`          | `std::ops::RangeTo`          | `x < end`           |
+| `..`          | `RangeFullExpr`        | `std::ops::RangeFull`        | Unbounded (`-`)     |
+| `start..=end` | `RangeInclusiveExpr`   | `std::ops::RangeInclusive`   | `start <= x <= end` |
+| `..=end`      | `RangeToInclusiveExpr` | `std::ops::RangeToInclusive` | `x <= end`          |
 
 An inclusive range with no end bound (`start..=`) is a compile-time error.
 

@@ -20,7 +20,9 @@ struct MemAccess {
 
 impl WorldAccess for MemAccess {
     fn is_current_member(&self, world: &str, requester: &EndpointId) -> bool {
-        self.members.iter().any(|(w, m)| w == world && m == requester)
+        self.members
+            .iter()
+            .any(|(w, m)| w == world && m == requester)
     }
 
     fn worlds_referencing(&self, hash: &Hash) -> Vec<String> {
@@ -48,7 +50,13 @@ fn narrow_observe_blocks_observe_without_blocking_fetch() {
         refs: vec![(blob(1), "w1".to_owned())],
     };
     let policy = BlobPolicy::default().with_observe().narrow_observe("w1");
-    assert!(!decide(&access, &policy, &peer(1), &blob(1), Request::Observe));
+    assert!(!decide(
+        &access,
+        &policy,
+        &peer(1),
+        &blob(1),
+        Request::Observe
+    ));
     assert!(decide(&access, &policy, &peer(1), &blob(1), Request::Fetch));
 }
 
@@ -59,8 +67,20 @@ fn overlapping_non_narrowed_world_still_permits_observe() {
         refs: vec![(blob(2), "w1".to_owned()), (blob(2), "w2".to_owned())],
     };
     let policy = BlobPolicy::default().with_observe().narrow_observe("w1");
-    assert!(decide(&access, &policy, &peer(1), &blob(2), Request::Observe));
-    assert!(!decide(&access, &policy, &peer(2), &blob(2), Request::Observe));
+    assert!(decide(
+        &access,
+        &policy,
+        &peer(1),
+        &blob(2),
+        Request::Observe
+    ));
+    assert!(!decide(
+        &access,
+        &policy,
+        &peer(2),
+        &blob(2),
+        Request::Observe
+    ));
 }
 
 #[test]

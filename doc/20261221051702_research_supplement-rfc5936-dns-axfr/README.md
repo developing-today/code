@@ -3,7 +3,7 @@
 - **Batch**: `21513-b476` (`code-producer-seat`, Track E: `E631-E633`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - E. Lewis and A. Hoenes, Ed., *DNS Zone Transfer Protocol (AXFR)*, IETF RFC 5936, Standards Track, June 2010: https://www.rfc-editor.org/info/rfc5936/
+  - E. Lewis and A. Hoenes, Ed., _DNS Zone Transfer Protocol (AXFR)_, IETF RFC 5936, Standards Track, June 2010: https://www.rfc-editor.org/info/rfc5936/
   - DOI: https://doi.org/10.17487/RFC5936
 
 ## Overview

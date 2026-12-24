@@ -6,7 +6,7 @@ The [native CLI](#native-graph-in-the-main-id-binary) needs only the ID binary. 
 
 ## Native graph in the main ID binary
 
-`id graph` is part of the regular Rust binary. It has no Python runtime dependency. Use a trusted build of the project binary, since many systems have an unrelated command named `id`. Choose a private collection directory explicitly. The local host and this directory's Python tools use the same SQLite descriptors, content bucket and v1/v2 packs. Do not run concurrent maintenance on a collection.
+`id graph` is part of the regular Rust binary. It has no Python runtime dependency. Use a trusted build of the project binary, since many systems have an unrelated command named `id`. Choose a private collection directory explicitly. The local host and this directory's Python tools use the same SQLite descriptors, content bucket and v1/v2 packs. Do not run concurrent maintenance on a collection. Separate from `--store` portable SQLite collections, `id graph query-ir` executes `GraphQueryIR` or `GraphJoinIR` JSON specs directly against a persistent `redb` `GraphIndex` (`--index <PATH>`, optional `--query <PATH>` or stdin, `--allow-graph <HEX64>` / `--allow-all-graphs`, `--policy-epoch`, `--limit`, `--cursor`, `--sort-by`, `--sort-dir asc|desc`, `--max-intermediate-rows`, `--max-steps`, and `--low-disclosure`).
 
 ### One proposal, two hosts
 
@@ -117,7 +117,7 @@ Use `bind` to map variables to known IDs. The native store traverses a single fr
 | Pure Rust | `id_core::portable_graph` provides descriptor constructors, `plan::evaluate`, `syntax::parse`, `query::query` and `query::select` |
 | Native Rust host | `id::graph::GraphStore` opens one scope and exposes apply, query, selection, file and pack operations |
 | Pure Roc | [Graph.plan](../../packages/id-graph/README.md) emits proposals, including [Core Graph](../../apps/core-graph/README.md) public parent links |
-| Local app or script | JSON on stdin to `id graph eval`, `apply` or `query`. [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
+| Local app or script | JSON on stdin to `id graph eval`, `apply` or `query` (or `id graph query-ir --index <PATH>` against a persistent `redb` `GraphIndex`). [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
 | Other ID hosts | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant. |
 
 ### Query across collections
@@ -284,7 +284,7 @@ Omit `--content` on both ends to copy just the graph. Repeat with a fresh ticket
 | `--group HASH --events DIR` | Allow a direct reader or higher role in the sender's signed p2panda group. Use alongside `--peer` to require both checks, or in place of it to accept one qualifying member. |
 | `--relay` | Opt in on both ends to the N0 relay and public discovery. The default uses direct Iroh connections. |
 | `--timeout SECONDS` | Exchange timeout, default 120 seconds. |
-| `--max-bytes BYTES` | Receiver budget for requested bytes, default 64 MiB, subject to the 4 GiB pack and 1 GiB file limits. |
+| `--max-bytes BYTES` | Receiver budget for requested bytes, default 64 MiB, subject to the 4 GiB pack limit. |
 
 Names select signed assertions and their dependency closure. The area describes the names. Dependencies can contain data outside that area. Review the preview and pin it. Namespace selection rejects extra alias and property expansion. Shares via file and peer use the same selection logic. The peer protocol uses Iroh with ALPN `/id-graph/1`. This is an ID snapshot exchange, with no background replication or Willow wire service.
 
@@ -696,6 +696,6 @@ The generated templates follow TigerGraph’s [schema](https://jp.docs.tigergrap
 
 Collections containing properties or undirected links require v2 readers and use `id.graph-pack/v2`. All other packs retain `id.graph-pack/v1` byte for byte. Older readers reject v2, so upgrade them before sharing or opening an extended collection. Both formats start with the ASCII version marker and LF, a four-byte big-endian header length, then compact UTF-8 JSON with sorted keys and no duplicate keys. The header contains `objects` keyed by BLAKE3 content ID of the encoded descriptor and a Boolean `full`. Full packs append exact payloads in sorted hash order once each. This detects corruption, including trailing bytes, but does not prevent deliberate replacement of an unsigned collection.
 
-Limits are 8 MiB of header, 1 GiB per payload and 4 GiB total payload per full transfer. JSON and native record projection allow 1 MiB per input, 100,000 base triples per view, 32 JSON levels and 10,000 values per document. Larger files still transfer within pack limits. Search allows 10,000 documents and 32 MiB of text.
+Limits are 8 MiB of header and 4 GiB total payload per full transfer. A reference can describe a file of up to 2^53 − 1 bytes, the largest size every implementation reads exactly. JSON and native record projection allow 1 MiB per input, 100,000 base triples per view, 32 JSON levels and 10,000 values per document. Larger files still transfer within pack limits. Search allows 10,000 documents and 32 MiB of text.
 
 Remote verification commands are `python3 -m unittest discover -v` in this directory after installing requirements and `cargo test --locked -p id-core --bin id-graph-export` from `pkgs/id`. The tests use temporary collections, a real Atlas Notes SQLite projection with a stand-in service, and separate Rust signature and Python projection oracles.

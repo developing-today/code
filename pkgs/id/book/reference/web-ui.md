@@ -2,7 +2,7 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/routes.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/security.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-web/src/assets.rs, https://github.com/developing-today/code/blob/main/pkgs/id/web/package.json
 
-The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crates/id-web`) with a Bun + TypeScript frontend in `pkgs/id/web`. Across the core Explorer, world bridge, gallery, registry, and runs surfaces, the main router registers **85 distinct paths (95 method bindings)** — or **76 paths (86 bindings)** without the runs surface — before merging the Default `id` Layout View sub-router (`default_home_routes()`, 130 additional route registrations). A second, program-only router (`create_program_router`) has **21 paths (25 method bindings)**. Both are constructed in `crates/id-web/src/lib.rs` and `routes.rs`:
+The web UI is served by `id serve --web`. It lives in the `id-web` crate (`crates/id-web`) with a Bun + TypeScript frontend in `pkgs/id/web`. Across the core Explorer, world bridge, gallery, registry, and runs surfaces, the main router registers **85 distinct paths (95 method bindings)** — or **76 paths (86 bindings)** without the runs surface — before merging the Default `id` Layout View sub-router (`default_home_routes()`, 205 additional route registrations: 43 under `crates/id-web/src/default_home/` plus 162 under `crates/id-web/src/default_home_routes/`). A second, program-only router (`create_program_router`) has **21 paths (25 method bindings)**. Both are constructed in `crates/id-web/src/lib.rs` and `routes.rs`:
 
 | Constructor             | Surface                                                                                                                                                                               |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -156,7 +156,7 @@ Two additional sub-routers are merged into `create_router_inner` (`routes.rs`):
    - `GET /api/registry/worlds/{world}`
    - `GET /api/registry/lists`
    - `GET /api/registry/counters`
-2. **Default `id` Layout View and unified multi-platform APIs (`default_home::default_home_routes()`):** 130 route registrations under `crates/id-web/src/default_home_routes/` covering `GET /default-home`, the global stream, persistent host `SessionPool`, compatibility gateways (`/native`, `/embed`, `/compat/{gopher,gemini}`), capability preflight, backup/restore, and multi-app viewer/protocol helper endpoints.
+2. **Default `id` Layout View and unified multi-platform APIs (`default_home::default_home_routes()`):** 205 route registrations in total — 43 under `crates/id-web/src/default_home/` (`stream_ui`, `graph`, `surface`, `compute`, `protocols`) plus 162 under `crates/id-web/src/default_home_routes/` (`apps_*`, `caps_preflight`, `hosting_console`, `hosting_pool`, `layout_caps`, `persistence_backup`, `viewers_*`) — covering `GET /default-home`, the global stream, persistent host `SessionPool`, compatibility gateways (`/native`, `/embed`, `/compat/{gopher,gemini}`), capability preflight, backup/restore, and multi-app viewer/protocol helper endpoints.
 
 ## Runs, sessions and app presentation
 

@@ -27,7 +27,10 @@ fn admit_write_and_serving_side_enforce_at_most_one_writer() {
 
     // Pending
     assert_eq!(rec.serving_side(), Some(WriteSide::Source));
-    assert_eq!(rec.admit_write(WriteSide::Source, 0), WriteDecision::Allowed);
+    assert_eq!(
+        rec.admit_write(WriteSide::Source, 0),
+        WriteDecision::Allowed
+    );
     assert_eq!(
         rec.admit_write(WriteSide::Target, 0),
         WriteDecision::Denied(WriteDeny::NotServing)
@@ -70,5 +73,8 @@ fn admit_write_and_serving_side_enforce_at_most_one_writer() {
         rec.admit_write(WriteSide::Source, 2),
         WriteDecision::Denied(WriteDeny::NoLongerServing)
     );
-    assert_eq!(rec.admit_write(WriteSide::Target, 2), WriteDecision::Allowed);
+    assert_eq!(
+        rec.admit_write(WriteSide::Target, 2),
+        WriteDecision::Allowed
+    );
 }

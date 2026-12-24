@@ -1,7 +1,13 @@
 ## Schedule, replace and cancel keyed work with deterministic dispatch order.
 Agenda := {}.{
-    Job := { key : Str, due : U64, payload : Str }.{}
-    Batch := { ready : List(Job), pending : List(Job) }.{}
+    Job := { key : Str, due : U64, payload : Str }.{
+        is_eq : Job, Job -> Bool
+        is_eq = |a, b| a.key == b.key and a.due == b.due and a.payload == b.payload
+    }
+    Batch := { ready : List(Job), pending : List(Job) }.{
+        is_eq : Batch, Batch -> Bool
+        is_eq = |a, b| a.ready == b.ready and a.pending == b.pending
+    }
 
     ## A new job replaces any pending job under its key and moves to the back.
     schedule : List(Job), Job -> List(Job)
@@ -50,8 +56,8 @@ Agenda := {}.{
 
 expect Agenda.has_key([{ key: "sync", due: 10, payload: "p" }], "sync") == Bool.True
 expect Agenda.has_key([{ key: "sync", due: 10, payload: "p" }], "other") == Bool.False
-expect Agenda.find([{ key: "sync", due: 10, payload: "p" }], "sync") == Ok({ key: "sync", due: 10, payload: "p" })
-expect Agenda.find([], "sync") == Err(NotFound)
+expect (match Agenda.find([{ key: "sync", due: 10, payload: "p" }], "sync") { Ok(got__) => got__.key == "sync" and got__.due == 10 and got__.payload == "p", _ => Bool.False })
+expect (match Agenda.find([], "sync") { Err(NotFound) => Bool.True, _ => Bool.False })
 expect Agenda.due_count([{ key: "a", due: 5, payload: "" }, { key: "b", due: 12, payload: "" }], 5) == 1
 expect Agenda.next_delay([], 10) == Idle
 expect Agenda.next_delay([{ key: "a", due: 5, payload: "" }], 10) == ReadyNow

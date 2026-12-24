@@ -4,7 +4,7 @@
 - **Track / Cells**: Track F (`F568-F570`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - Kubernetes v1.36 Blog Post (*Fine-Grained Kubelet API Authorization Graduates to GA*, April 24, 2026): https://kubernetes.io/blog/2026/04/24/kubernetes-v1-36-fine-grained-kubelet-authorization-ga/
+  - Kubernetes v1.36 Blog Post (_Fine-Grained Kubelet API Authorization Graduates to GA_, April 24, 2026): https://kubernetes.io/blog/2026/04/24/kubernetes-v1-36-fine-grained-kubelet-authorization-ga/
 
 ## 1. Motivation and Graduation Timeline
 

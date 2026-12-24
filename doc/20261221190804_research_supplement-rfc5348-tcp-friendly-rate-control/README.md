@@ -22,6 +22,7 @@ X_Bps = -----------------------------------------------------------
 ```
 
 Where:
+
 - `s`: segment size in bytes (fixed or tracked mean packet size).
 - `R`: smoothed round-trip time (RTT) in seconds.
 - `p`: loss event rate (`0 < p <= 1.0`), measured by the receiver.

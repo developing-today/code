@@ -634,3 +634,48 @@ test("produceTwoSourceExport forwards concurrency options to produceExportSets",
   assert.equal(maxInFlight, 1);
   assert.deepEqual(result.watermarks, { events: { residency: "d1", watermark: 0 }, state: 7 });
 });
+
+test("an export reads an uncited blob once, then never again (#29830)", async () => {
+  const { doA, bucket, key } = await seedStore();
+  // A third blob that no object cites.
+  const uncited = new TextEncoder().encode("a blob nobody cites ".repeat(100));
+  const put = await doA.fetch(routed("/v1/blobs", null, { method: "PUT", body: uncited as BodyInit }));
+  assert.equal(put.status, 200);
+  const uncitedHash = ((await put.json()) as { hash: string }).hash;
+  const reads: string[] = [];
+  const get = bucket.get.bind(bucket);
+  bucket.get = async (k: string) => {
+    reads.push(k);
+    return get(k);
+  };
+  const first = (await (await callExport(doA, key)).json()) as ExportBody;
+  assert.equal(reads.filter((k) => k.includes(uncitedHash)).length, 1, "the first export learns the uncited blob");
+  reads.length = 0;
+  const second = (await (await callExport(doA, key)).json()) as ExportBody;
+  assert.equal(reads.filter((k) => k.includes(uncitedHash)).length, 0, "a later export does not read it");
+  assert.equal(reads.length, 2, "only the two cited blobs are read");
+  assert.deepEqual(second.objects, first.objects);
+  assert.deepEqual(second.blobs, first.blobs);
+  assert.equal(second.objects_digest, first.objects_digest);
+  assert.ok(!second.blobs.some((b) => b.hash === uncitedHash));
+});
+
+test("a cited blob whose bytes no longer match its recorded BLAKE3 fails the export (#29830)", async () => {
+  const { doA, sql, key, blobHashes } = await seedStore();
+  assert.equal((await callExport(doA, key)).status, 200);
+  // A record that names other content: the citation no longer
+  // resolves, and the export fails loudly rather than leave it out.
+  sql.exec("UPDATE blob_content SET blake3 = ? WHERE hash = ?", "00".repeat(32), blobHashes.alpha);
+  let res = await callExport(doA, key);
+  assert.equal(res.status, 502);
+  assert.match(((await res.json()) as { message: string }).message, /cites content/);
+  // A record that names content an object cites, on the wrong blob:
+  // reading it shows the bytes are not that content.
+  const betaContent = String(
+    sql.exec("SELECT blake3 FROM blob_content WHERE hash = ?", blobHashes.beta).toArray()[0].blake3,
+  );
+  sql.exec("UPDATE blob_content SET blake3 = ? WHERE hash = ?", betaContent, blobHashes.alpha);
+  res = await callExport(doA, key);
+  assert.equal(res.status, 502);
+  assert.match(((await res.json()) as { message: string }).message, /no longer has the BLAKE3/);
+});

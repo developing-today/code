@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b502` (`code-producer-seat`, Track I `I664-I666`)
 - **Primary Sources**:
-  - *The `rustc` Book -- Codegen Options (`no-vectorize-loops`, `no-vectorize-slp`)* ([doc.rust-lang.org](https://doc.rust-lang.org/rustc/codegen-options/index.html)).
+  - _The `rustc` Book -- Codegen Options (`no-vectorize-loops`, `no-vectorize-slp`)_ ([doc.rust-lang.org](https://doc.rust-lang.org/rustc/codegen-options/index.html)).
   - `rustc(1)` Manual Page ([Ubuntu Manpages](https://manpages.ubuntu.com/manpages/resolute/man1/rustc.1.html)).
 
 ## 1. Purpose and Distinction
@@ -37,5 +37,5 @@ Note that disabling auto-vectorization does **not** disable explicit SIMD intrin
 
 ## 4. References
 
-1. *The `rustc` Book -- Codegen Options*: https://doc.rust-lang.org/rustc/codegen-options/index.html
-2. *`rustc(1)` Manual Page*: https://manpages.ubuntu.com/manpages/resolute/man1/rustc.1.html
+1. _The `rustc` Book -- Codegen Options_: https://doc.rust-lang.org/rustc/codegen-options/index.html
+2. _`rustc(1)` Manual Page_: https://manpages.ubuntu.com/manpages/resolute/man1/rustc.1.html

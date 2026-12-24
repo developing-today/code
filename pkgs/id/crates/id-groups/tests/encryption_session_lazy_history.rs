@@ -60,8 +60,9 @@ impl MiniCast {
         let sessions = keys
             .into_iter()
             .map(|(key, (verifying, state))| {
-                let session = Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
-                    .expect("session init");
+                let session =
+                    Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
+                        .expect("session init");
                 (key, session)
             })
             .collect();
@@ -88,8 +89,18 @@ async fn lazy_history_fetch_unlocks_withheld_messages_and_refuses_non_members() 
         .expect("a")
         .create(&view_of(&[a]), &devices, &cast.rng)
         .expect("create");
-    let old1 = cast.sessions.get_mut(&a).expect("a").send(b"old-1", &cast.rng).expect("old1");
-    let old2 = cast.sessions.get_mut(&a).expect("a").send(b"old-2", &cast.rng).expect("old2");
+    let old1 = cast
+        .sessions
+        .get_mut(&a)
+        .expect("a")
+        .send(b"old-1", &cast.rng)
+        .expect("old1");
+    let old2 = cast
+        .sessions
+        .get_mut(&a)
+        .expect("a")
+        .send(b"old-2", &cast.rng)
+        .expect("old2");
 
     let join_msgs = cast
         .sessions
@@ -104,12 +115,25 @@ async fn lazy_history_fetch_unlocks_withheld_messages_and_refuses_non_members() 
         for m in &join_msgs {
             bob.process(m).expect("join");
         }
-        assert!(matches!(bob.process(&old1[0]).expect("w1").as_slice(), [Received::Withheld(_)]));
-        assert!(matches!(bob.process(&old2[0]).expect("w2").as_slice(), [Received::Withheld(_)]));
+        assert!(matches!(
+            bob.process(&old1[0]).expect("w1").as_slice(),
+            [Received::Withheld(_)]
+        ));
+        assert!(matches!(
+            bob.process(&old2[0]).expect("w2").as_slice(),
+            [Received::Withheld(_)]
+        ));
     }
 
-    let req = cast.sessions[&b].request_history().expect("request_history");
-    assert!(cast.sessions[&c].answer_history(&req).expect("c answer").is_none());
+    let req = cast.sessions[&b]
+        .request_history()
+        .expect("request_history");
+    assert!(
+        cast.sessions[&c]
+            .answer_history(&req)
+            .expect("c answer")
+            .is_none()
+    );
 
     let answer = cast.sessions[&a]
         .answer_history(&req)
@@ -120,7 +144,11 @@ async fn lazy_history_fetch_unlocks_withheld_messages_and_refuses_non_members() 
         .sessions
         .get_mut(&b)
         .expect("b")
-        .fetch_history(&bob_identity, |_| async move { Some(answer) }, Duration::from_secs(1))
+        .fetch_history(
+            &bob_identity,
+            |_| async move { Some(answer) },
+            Duration::from_secs(1),
+        )
         .await
         .expect("fetch_history");
     assert_eq!(

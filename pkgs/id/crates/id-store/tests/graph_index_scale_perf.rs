@@ -65,7 +65,14 @@ fn term_bytes(s: &str) -> Vec<u8> {
     Term::typed(1, s.as_bytes().to_vec()).to_bytes().unwrap()
 }
 
-fn make_triple(graph: [u8; 32], rec_id: u64, index: u32, s: &str, p: &str, o: &str) -> IndexedTriple {
+fn make_triple(
+    graph: [u8; 32],
+    rec_id: u64,
+    index: u32,
+    s: &str,
+    p: &str,
+    o: &str,
+) -> IndexedTriple {
     let mut record = [0u8; 32];
     record[..8].copy_from_slice(&rec_id.to_be_bytes());
     IndexedTriple {
@@ -350,15 +357,27 @@ fn bench_graph_index_ingest_rebuild_and_cross_graph_retraction_scan() {
         if iter == 0 {
             join_rows = total_this_run;
         } else {
-            assert_eq!(total_this_run, join_rows, "join iteration {iter} count drifted");
+            assert_eq!(
+                total_this_run, join_rows,
+                "join iteration {iter} count drifted"
+            );
         }
     }
     let join_ms = t_join.elapsed().as_secs_f64() * 1000.0;
 
     // Reference check: count matching (i, j, k) chains independently.
-    let links: Vec<_> = hot_triples.iter().filter(|t| t.predicate == term_bytes("edge:link")).collect();
-    let tags: Vec<_> = hot_triples.iter().filter(|t| t.predicate == term_bytes("edge:tag")).collect();
-    let refs: Vec<_> = hot_triples.iter().filter(|t| t.predicate == term_bytes("edge:ref")).collect();
+    let links: Vec<_> = hot_triples
+        .iter()
+        .filter(|t| t.predicate == term_bytes("edge:link"))
+        .collect();
+    let tags: Vec<_> = hot_triples
+        .iter()
+        .filter(|t| t.predicate == term_bytes("edge:tag"))
+        .collect();
+    let refs: Vec<_> = hot_triples
+        .iter()
+        .filter(|t| t.predicate == term_bytes("edge:ref"))
+        .collect();
     let mut ref_count = 0usize;
     for a in &links {
         for b in &tags {
@@ -382,22 +401,52 @@ fn bench_graph_index_ingest_rebuild_and_cross_graph_retraction_scan() {
 
 #[derive(Debug, Clone)]
 enum ModelOp {
-    Insert { graph_idx: usize, rec: u64, idx: u32, s: u8, p: u8, o: u8 },
-    RetractAssertion { graph_idx: usize, rec: u64, idx: u32, rrec: u64 },
-    RetractRecord { graph_idx: usize, rec: u64, rrec: u64 },
+    Insert {
+        graph_idx: usize,
+        rec: u64,
+        idx: u32,
+        s: u8,
+        p: u8,
+        o: u8,
+    },
+    RetractAssertion {
+        graph_idx: usize,
+        rec: u64,
+        idx: u32,
+        rrec: u64,
+    },
+    RetractRecord {
+        graph_idx: usize,
+        rec: u64,
+        rrec: u64,
+    },
 }
 
 fn op_strategy() -> impl Strategy<Value = ModelOp> {
     prop_oneof![
         (0..3usize, 1..6u64, 0..3u32, 0..4u8, 0..3u8, 0..4u8).prop_map(
-            |(graph_idx, rec, idx, s, p, o)| ModelOp::Insert { graph_idx, rec, idx, s, p, o }
+            |(graph_idx, rec, idx, s, p, o)| ModelOp::Insert {
+                graph_idx,
+                rec,
+                idx,
+                s,
+                p,
+                o
+            }
         ),
-        (0..3usize, 1..6u64, 0..3u32, 10..20u64).prop_map(
-            |(graph_idx, rec, idx, rrec)| ModelOp::RetractAssertion { graph_idx, rec, idx, rrec }
-        ),
-        (0..3usize, 1..6u64, 20..30u64).prop_map(
-            |(graph_idx, rec, rrec)| ModelOp::RetractRecord { graph_idx, rec, rrec }
-        ),
+        (0..3usize, 1..6u64, 0..3u32, 10..20u64).prop_map(|(graph_idx, rec, idx, rrec)| {
+            ModelOp::RetractAssertion {
+                graph_idx,
+                rec,
+                idx,
+                rrec,
+            }
+        }),
+        (0..3usize, 1..6u64, 20..30u64).prop_map(|(graph_idx, rec, rrec)| ModelOp::RetractRecord {
+            graph_idx,
+            rec,
+            rrec
+        }),
     ]
 }
 
@@ -685,29 +734,82 @@ fn test_unavailable_and_corrupt_diagnostics_preserved_without_precheck() {
     };
     let retr = RetractionEntry::whole_record(G_HOT, [1; 32], [2; 32]);
 
-    assert!(matches!(empty.append([t.clone()]), Err(IndexError::Unavailable("meta"))));
-    assert!(matches!(empty.commit_batch(IndexBatch::default(), IndexDurability::Immediate), Err(IndexError::Unavailable("meta"))));
-    assert!(matches!(empty.append_type_time([tt]), Err(IndexError::Unavailable("meta"))));
-    assert!(matches!(empty.append_author_seq([aseq]), Err(IndexError::Unavailable("meta"))));
-    assert!(matches!(empty.append_willow_3d([willow]), Err(IndexError::Unavailable("meta"))));
-    assert!(matches!(empty.retract_batch([retr]), Err(IndexError::Unavailable("meta"))));
+    assert!(matches!(
+        empty.append([t.clone()]),
+        Err(IndexError::Unavailable("meta"))
+    ));
+    assert!(matches!(
+        empty.commit_batch(IndexBatch::default(), IndexDurability::Immediate),
+        Err(IndexError::Unavailable("meta"))
+    ));
+    assert!(matches!(
+        empty.append_type_time([tt]),
+        Err(IndexError::Unavailable("meta"))
+    ));
+    assert!(matches!(
+        empty.append_author_seq([aseq]),
+        Err(IndexError::Unavailable("meta"))
+    ));
+    assert!(matches!(
+        empty.append_willow_3d([willow]),
+        Err(IndexError::Unavailable("meta"))
+    ));
+    assert!(matches!(
+        empty.retract_batch([retr]),
+        Err(IndexError::Unavailable("meta"))
+    ));
     // Also exercise secondary scan sanity on a valid DB.
     empty.rebuild_all(IndexBatch::default()).unwrap();
-    let tt_q = TypeTimeQuery { graph: G_HOT, type_tag: b"t".to_vec(), time_start: None, time_end: None, direction: ScanDirection::Asc, include_retracted: false };
-    let as_q = AuthorSeqQuery { graph: G_HOT, author_pk: [1; 32], seq_start: None, seq_end: None, direction: ScanDirection::Asc, include_retracted: false };
-    assert!(empty.scan_type_time(&tt_q, None, 10).unwrap().rows.is_empty());
-    assert!(empty.scan_author_seq(&as_q, None, 10).unwrap().rows.is_empty());
+    let tt_q = TypeTimeQuery {
+        graph: G_HOT,
+        type_tag: b"t".to_vec(),
+        time_start: None,
+        time_end: None,
+        direction: ScanDirection::Asc,
+        include_retracted: false,
+    };
+    let as_q = AuthorSeqQuery {
+        graph: G_HOT,
+        author_pk: [1; 32],
+        seq_start: None,
+        seq_end: None,
+        direction: ScanDirection::Asc,
+        include_retracted: false,
+    };
+    assert!(
+        empty
+            .scan_type_time(&tt_q, None, 10)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    assert!(
+        empty
+            .scan_author_seq(&as_q, None, 10)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
     drop(empty);
 
     let bad_path = scratch.path().join("bad-schema.redb");
     let db = Database::create(&bad_path).unwrap();
     let w = db.begin_write().unwrap();
-    w.open_table(META_TABLE).unwrap().insert("schema", 99_u64.to_be_bytes().as_slice()).unwrap();
+    w.open_table(META_TABLE)
+        .unwrap()
+        .insert("schema", 99_u64.to_be_bytes().as_slice())
+        .unwrap();
     w.commit().unwrap();
     drop(db);
     let bad = GraphIndex::open(&bad_path).unwrap();
-    assert!(matches!(bad.append([t]), Err(IndexError::UnsupportedSchema(99))));
-    assert!(matches!(bad.commit_batch(IndexBatch::default(), IndexDurability::Immediate), Err(IndexError::UnsupportedSchema(99))));
+    assert!(matches!(
+        bad.append([t]),
+        Err(IndexError::UnsupportedSchema(99))
+    ));
+    assert!(matches!(
+        bad.commit_batch(IndexBatch::default(), IndexDurability::Immediate),
+        Err(IndexError::UnsupportedSchema(99))
+    ));
 }
 
 /// Oracle: **reference** (exact in-memory `BTreeSet` and `GraphFrontier` model
@@ -775,14 +877,10 @@ fn leading_graph_escape_and_prefix_boundary_cases() {
                 rrec
             },
         ),
-        RetractionEntry::whole_record(
-            g_noise,
-            [0x99_u8; 32],
-            {
-                rrec[31] = 0xAD;
-                rrec
-            },
-        ),
+        RetractionEntry::whole_record(g_noise, [0x99_u8; 32], {
+            rrec[31] = 0xAD;
+            rrec
+        }),
     ];
 
     let is_hidden = |t: &IndexedTriple| {
@@ -872,10 +970,10 @@ fn leading_graph_escape_and_prefix_boundary_cases() {
         assert!(!more);
         let got: BTreeSet<Vec<u8>> = pairs.iter().map(|(_, r)| row_key(r, Order::Spo)).collect();
         assert_eq!(
-            got, want,
+            got,
+            want,
             "seek_after mismatch for probe {pi} (len={})",
             pfx.len()
         );
     }
 }
-

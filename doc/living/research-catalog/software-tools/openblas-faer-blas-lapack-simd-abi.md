@@ -22,12 +22,12 @@ Basic Linear Algebra Subprograms (BLAS) and LAPACK form the computational floor 
 
 ## 3. Design Trade-offs & ABI Boundaries
 
-| Dimension | OpenBLAS (C/Fortran `.so`/`.a`) | BLIS (`libblis`) | Apple Accelerate / NVPL BLAS | Rust `faer` (`faer-rs`) |
-| --- | --- | --- | --- | --- |
-| **ABI / Linking** | CBLAS + Fortran 77 ABI; `DYNAMIC_ARCH` adds `gotoblas` symbol | C native API + CBLAS/BLAS compat layer | Vendor-managed OS/SDK `.dylib`/`.so` (interface + core split in NVPL) | Pure Rust crate; zero C/Fortran FFI |
-| **Integer Width** | LP64 (32-bit `int`) default; ILP64 via `INTERFACE64=1` (`USE64BITINT`) + `SYMBOLSUFFIX=64_` | Configurable LP64/ILP64 | Explicit LP64 vs. ILP64 interface libs (e.g. `libnvpl_blas_ilp64_*`) | Rust `usize` indexing natively |
-| **Threading** | Internal pthreads or OpenMP; conflicts with outer Rayon/Tokio pools | Control-tree multithreading (OpenMP, pthreads, HPX) + per-call control | GCD (Accelerate) or `seq`/`gomp` interface selection (NVPL) | Integrates directly with Rayon (`Par::rayon(...)`) or single-threaded |
-| **Wasm / Android** | Heavy cross-compile; Android 16 KB ELF alignment required on `.so` | Smaller microkernel surface; still C cross-compile | Platform-locked (Apple / NVIDIA Arm) | Compiles to `wasm32` SIMD and Android via standard `cargo` + `no_std` |
+| Dimension          | OpenBLAS (C/Fortran `.so`/`.a`)                                                             | BLIS (`libblis`)                                                       | Apple Accelerate / NVPL BLAS                                          | Rust `faer` (`faer-rs`)                                               |
+| ------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| **ABI / Linking**  | CBLAS + Fortran 77 ABI; `DYNAMIC_ARCH` adds `gotoblas` symbol                               | C native API + CBLAS/BLAS compat layer                                 | Vendor-managed OS/SDK `.dylib`/`.so` (interface + core split in NVPL) | Pure Rust crate; zero C/Fortran FFI                                   |
+| **Integer Width**  | LP64 (32-bit `int`) default; ILP64 via `INTERFACE64=1` (`USE64BITINT`) + `SYMBOLSUFFIX=64_` | Configurable LP64/ILP64                                                | Explicit LP64 vs. ILP64 interface libs (e.g. `libnvpl_blas_ilp64_*`)  | Rust `usize` indexing natively                                        |
+| **Threading**      | Internal pthreads or OpenMP; conflicts with outer Rayon/Tokio pools                         | Control-tree multithreading (OpenMP, pthreads, HPX) + per-call control | GCD (Accelerate) or `seq`/`gomp` interface selection (NVPL)           | Integrates directly with Rayon (`Par::rayon(...)`) or single-threaded |
+| **Wasm / Android** | Heavy cross-compile; Android 16 KB ELF alignment required on `.so`                          | Smaller microkernel surface; still C cross-compile                     | Platform-locked (Apple / NVIDIA Arm)                                  | Compiles to `wasm32` SIMD and Android via standard `cargo` + `no_std` |
 
 ## 4. Failure Modes & Production Hazards
 
@@ -40,9 +40,9 @@ Basic Linear Algebra Subprograms (BLAS) and LAPACK form the computational floor 
 ## 5. Benchmarks, Performance & Current State
 
 - **Verified vs. Community-Reported Numbers:**
-  - *Community benchmarks (reported by `faer` author & users, non-standardized hardware):* On x86-64 desktop workloads, `faer` typically tracks within ~5% of OpenBLAS (and trails proprietary Intel MKL on Intel CPUs); on Apple M1, `faer` was reported ~21% faster than OpenBLAS, while Apple Accelerate (using hardware AMX) was >2x faster than default `faer` and ~23% faster than `faer`'s experimental AMX path ([r/rust faer 0.23](https://www.reddit.com/r/rust/comments/1nnrovi/faer_efficient_linear_algebra_library_for_rust/)).
-  - *Full-pivoting LU factorization (author benchmark, `n=1024` / `n=1536`):* `faer` reported 27.06 ms / 73.57 ms vs. MKL 186.33 ms / 605.71 ms and OpenBLAS 793.26 ms / 2.65 s due to blocked/parallelized pivoting strategies ([HN faer-rs thread](https://news.ycombinator.com/item?id=40143669)).
-  - *Small-matrix caveat (Verified):* Both OpenBLAS and `faer` optimize for medium/large matrices (>20x20); for small fixed-size 2D/3D transforms (games/UI), `nalgebra` or `glam` remain superior.
+  - _Community benchmarks (reported by `faer` author & users, non-standardized hardware):_ On x86-64 desktop workloads, `faer` typically tracks within ~5% of OpenBLAS (and trails proprietary Intel MKL on Intel CPUs); on Apple M1, `faer` was reported ~21% faster than OpenBLAS, while Apple Accelerate (using hardware AMX) was >2x faster than default `faer` and ~23% faster than `faer`'s experimental AMX path ([r/rust faer 0.23](https://www.reddit.com/r/rust/comments/1nnrovi/faer_efficient_linear_algebra_library_for_rust/)).
+  - _Full-pivoting LU factorization (author benchmark, `n=1024` / `n=1536`):_ `faer` reported 27.06 ms / 73.57 ms vs. MKL 186.33 ms / 605.71 ms and OpenBLAS 793.26 ms / 2.65 s due to blocked/parallelized pivoting strategies ([HN faer-rs thread](https://news.ycombinator.com/item?id=40143669)).
+  - _Small-matrix caveat (Verified):_ Both OpenBLAS and `faer` optimize for medium/large matrices (>20x20); for small fixed-size 2D/3D transforms (games/UI), `nalgebra` or `glam` remain superior.
 - **Pluggable Runtime Dispatch:** Ecosystems like NumPy (`blas-order`: MKL, Accelerate, OpenBLAS, FlexiBLAS, BLIS) and Nixpkgs (`blas`/`lapack` provider overrides) decouple build-time interfaces from runtime implementations ([NumPy BLAS/LAPACK Docs](https://numpy.org/doc/2.5/building/blas_lapack.html)).
 
 ## 6. Cross-Platform, Wasm & Android Implications

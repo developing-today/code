@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Cryptogram: a quote enciphered with a seeded monoalphabetic substitution in
 # which no letter stands for itself. The player reads each cipher letter as a
@@ -202,20 +203,12 @@ make_key = |seed| {
         shuffle_steps,
         { rng: start, perm: alphabet_indexes },
         |acc, i| {
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             { rng: next, perm: swap_at(acc.perm, i, next % (i + 1)) }
         },
     )
     List.fold(List.map_with_index(List.repeat(0, 26), |_zero, i| i), shuffled.perm, |perm, i|
         if byte_at(perm, i).to_u64() == i { swap_at(perm, i, (i + 1) % 26) } else { perm })
-}
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 quote_of : Model -> Quote

@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -301,7 +302,7 @@ parse_date = |text| {
 }
 
 two : U64 -> Str
-two = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+two = |n| RocText.zero_pad(n, 2)
 
 day_name : U64 -> Str
 day_name = |day| match weekday(day) {

@@ -12,10 +12,10 @@ Split DWARF reduces link times and peak linker RAM dramatically on large Rust wo
 
 ## 2. Supported Modes (`split` vs. `single`)
 
-| Mode | Output Artifacts | Linker & Build System Behavior |
-| --- | --- | --- |
-| `split` (default) | Separate `.o` object file + `.dwo` DWARF object file per codegen unit. | Linker reads only `.o` (minimal I/O and RAM); debuggers (`gdb`, `lldb`) resolve `.dwo` paths via `DW_AT_GNU_dwo_name` or a merged `.dwp` package. |
-| `single` | Single `.o` file containing both code sections and `.dwo`-formatted DWARF sections. | Simplifies build systems / remote execution caches (such as Bazel or Buck) that track one object output per compile action while still allowing the linker to ignore `.dwo` sections during linking. |
+| Mode              | Output Artifacts                                                                    | Linker & Build System Behavior                                                                                                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `split` (default) | Separate `.o` object file + `.dwo` DWARF object file per codegen unit.              | Linker reads only `.o` (minimal I/O and RAM); debuggers (`gdb`, `lldb`) resolve `.dwo` paths via `DW_AT_GNU_dwo_name` or a merged `.dwp` package.                                                    |
+| `single`          | Single `.o` file containing both code sections and `.dwo`-formatted DWARF sections. | Simplifies build systems / remote execution caches (such as Bazel or Buck) that track one object output per compile action while still allowing the linker to ignore `.dwo` sections during linking. |
 
 ## 3. Interaction with `-C split-debuginfo` and `llvm-dwp`
 

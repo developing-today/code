@@ -10,10 +10,10 @@
 
 Memory-safe Rust crates frequently link against C/C++ dependencies or FFI runtimes where memory-corruption mitigations remain critical. `rustc` exposes two target-family hardening codegen flags:
 
-| Flag | Accepted Values | Target Scope & Mechanism |
-| --- | --- | --- |
-| `-C relro-level` | `off`, `partial`, `full` | **ELF targets** (Linux, BSDs; no effect on `*-windows-msvc`). Controls Relocation Read-Only (RELRO) protection of dynamic linker sections and the Global Offset Table (GOT). |
-| `-C control-flow-guard` | `y`/`yes`/`on`/`true`/`checks` (or bare), `n`/`no`/`off`/`false` (default: `no`) | **Windows MSVC/CFG targets** (no effect on Linux ELF). Enables LLVM Windows Control Flow Guard (CFG) indirect-call target bitmap checks. |
+| Flag                    | Accepted Values                                                                  | Target Scope & Mechanism                                                                                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-C relro-level`        | `off`, `partial`, `full`                                                         | **ELF targets** (Linux, BSDs; no effect on `*-windows-msvc`). Controls Relocation Read-Only (RELRO) protection of dynamic linker sections and the Global Offset Table (GOT). |
+| `-C control-flow-guard` | `y`/`yes`/`on`/`true`/`checks` (or bare), `n`/`no`/`off`/`false` (default: `no`) | **Windows MSVC/CFG targets** (no effect on Linux ELF). Enables LLVM Windows Control Flow Guard (CFG) indirect-call target bitmap checks.                                     |
 
 ## 2. ELF RELRO Levels (`-C relro-level`)
 

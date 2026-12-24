@@ -13,6 +13,7 @@
 ## 1. Specification Summary
 
 **KEP-3329** introduces `.spec.podFailurePolicy` on `batch/v1` **Job** objects (graduated to **GA / stable in Kubernetes v1.31**). Prior to KEP-3329, all Pod failures incremented the Job's `.spec.backoffLimit` uniformly, causing two operational problems:
+
 1. Infrastructure disruptions (such as spot/preemptible node shutdowns or evictions) consumed retry budget and caused long-running batch or ML Jobs to fail prematurely.
 2. Deterministic software bugs (identifiable via specific non-zero exit codes or custom Pod conditions) wasted compute by retrying until `backoffLimit` was exhausted.
 

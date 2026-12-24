@@ -197,13 +197,19 @@ fn negation_inside_a_cycle_is_unstratified() {
                 head_predicate: t("p"),
                 head_subject: v("X"),
                 head_object: v("Y"),
-                body: vec![pos("parent", v("X"), v("Y")), lit("q", v("X"), v("Y"), true)],
+                body: vec![
+                    pos("parent", v("X"), v("Y")),
+                    lit("q", v("X"), v("Y"), true),
+                ],
             },
             Rule {
                 head_predicate: t("q"),
                 head_subject: v("X"),
                 head_object: v("Y"),
-                body: vec![pos("parent", v("X"), v("Y")), lit("p", v("X"), v("Y"), true)],
+                body: vec![
+                    pos("parent", v("X"), v("Y")),
+                    lit("p", v("X"), v("Y"), true),
+                ],
             },
         ],
     };

@@ -44,5 +44,5 @@ Incoming `collectd` JSON records are converted into `pmetric.ScopeMetrics` with 
 
 ## 5. References
 
-1. *opentelemetry-collector-contrib `receiver/collectdreceiver/collectd.go`*: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/collectdreceiver/collectd.go
-2. *Go Package Docs -- `collectdreceiver`*: https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/collectdreceiver
+1. _opentelemetry-collector-contrib `receiver/collectdreceiver/collectd.go`_: https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/collectdreceiver/collectd.go
+2. _Go Package Docs -- `collectdreceiver`_: https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/collectdreceiver

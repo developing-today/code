@@ -17,10 +17,10 @@ rustc -Z sanitizer=cfi -C lto -C codegen-units=1 \
       -Z sanitizer-cfi-canonical-jump-tables=no src/lib.rs
 ```
 
-| Value | LLVM Module Flag (`CFI Canonical Jump Tables`) | Behavior |
-| :--- | :--- | :--- |
-| `yes` / `on` / `true` (default) | `1` | Jump table entry is the canonical address of address-taken functions. Preserves C/Rust function pointer identity across modules in the same LTO unit. |
-| `no` / `off` / `false` | `0` | Real function body remains the canonical symbol address. Avoids symbol interposition / PLT / export issues when linking against non-CFI code or dynamic libraries, at the cost of breaking cross-module pointer equality between CFI and non-CFI references. |
+| Value                           | LLVM Module Flag (`CFI Canonical Jump Tables`) | Behavior                                                                                                                                                                                                                                                     |
+| :------------------------------ | :--------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `yes` / `on` / `true` (default) | `1`                                            | Jump table entry is the canonical address of address-taken functions. Preserves C/Rust function pointer identity across modules in the same LTO unit.                                                                                                        |
+| `no` / `off` / `false`          | `0`                                            | Real function body remains the canonical symbol address. Avoids symbol interposition / PLT / export issues when linking against non-CFI code or dynamic libraries, at the cost of breaking cross-module pointer equality between CFI and non-CFI references. |
 
 ## 3. Technical Mechanics and Trade-Offs
 

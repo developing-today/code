@@ -3,13 +3,14 @@
 - **Batch / Seat**: `21513-b452` (`code-producer-seat`)
 - **Cells**: `A601-A603` (Track A -- Classic CS & Systems Papers)
 - **Issues**: Refs #21513, Refs #18437, Refs #20785
-- **Primary Source**: C. A. R. Hoare, *An Axiomatic Basis for Computer Programming*, Communications of the ACM, Vol. 12, No. 10 (October 1969), pp. 576-580, [DOI 10.1145/363235.363259](https://doi.org/10.1145/363235.363259)
+- **Primary Source**: C. A. R. Hoare, _An Axiomatic Basis for Computer Programming_, Communications of the ACM, Vol. 12, No. 10 (October 1969), pp. 576-580, [DOI 10.1145/363235.363259](https://doi.org/10.1145/363235.363259)
 
 ## 1. Core Thesis & Hoare Triples
 
 Hoare applies the axiomatic method of formal logic to imperative programming languages so that program correctness can be proved deductively from language axioms and inference rules rather than inferred solely from test runs.
 
 The central notation is the **Hoare triple** `P { Q } R`:
+
 - If precondition `P` holds before executing program `Q`, then postcondition `R` holds upon normal termination of `Q` (partial correctness).
 - When no precondition is required, the triple is written `true { Q } R`.
 

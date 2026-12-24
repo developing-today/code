@@ -6,7 +6,16 @@ Each room displays two synchronized **7×5** planes side-by-side (or stacked whe
 - **ARENA** — physical objects (`@`, `O`, `F`, `#`) governed by the currently active rules.
 - **WORDS** — rule tokens read rightward or downward as `NOUN IS PROPERTY`. Shift any token into an adjacent blank `.` to rewrite room physics in real time.
 
-**Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`.
+## Manifest & Capabilities (`app.toml`)
+
+- **App ID / Version:** `axiom-blocks` (`0.1.0`)
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/axiom-blocks"`
+- **WASM bundle:** `web/axiom-blocks-web.wasm`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface / input:** `default_surface = "text"`, `line_mode = true`
+- **Purity & permissions (`app.toml`):** `purity = "pure"`, `permissions = ["graph", "graph.read"]`
+- **Runtime `wants` (`game/Game.roc`):** unconditionally emits `{"v":1,"subscribe":[],"requests":[]}` (graph triples are emitted as pure strings in `graph` view and `records` JSON without host capability requests).
 
 ## Controls
 
@@ -155,11 +164,13 @@ Canonical format: `AB1:<seed>:<view>:<history>`
 
 ## Verification
 
+`game/Game.roc` includes 34 `expect` tests covering all 8 puzzle rooms, rule scanning, undo/retry replay markers, `wants`, `records`, and `AB1:` snapshot/restore validation.
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/axiom-blocks/game/main.roc
-roc check pkgs/id/apps/axiom-blocks/program/main.roc
-roc check pkgs/id/apps/axiom-blocks/web/main.roc
-roc check pkgs/id/apps/axiom-blocks/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/axiom-blocks/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app axiom-blocks
 ```

@@ -6,6 +6,9 @@
 export const TENANT_D1_BINDING_NAME = "TENANT_DB";
 export const TENANT_D1_ID_BINDING_NAME = "TENANT_DB_ID";
 export const HDR_TENANT_DATABASE_ID = "x-tenant-database-id";
+/** The hosted worker script that owns shared Durable Object classes
+ * tenant scripts bind across scripts (wrangler.deploy.toml `name`). */
+export const HOSTED_WORKER_SCRIPT_NAME = "id-hosted-worker";
 const BLOBS_BINDING: Record<string, string> = {
   us: "BLOBS_US",
   eu: "BLOBS_EU",
@@ -43,5 +46,14 @@ export function tenantWorkerBindings(
     { type: "plain_text", name: TENANT_D1_ID_BINDING_NAME, text: normalizedDatabaseId },
     { type: "durable_object_namespace", name: "USERS", class_name: "UserDO" },
     { type: "r2_bucket", name: blobBinding, bucket_name: bucketName },
+    // #29536: the tenant's plaintext uploads share bare-hash keys with
+    // every other tenant in the jurisdiction, so they must admit and
+    // release holders in the hosted worker's own ledger.
+    {
+      type: "durable_object_namespace",
+      name: "BLOB_HOLDERS",
+      class_name: "BlobHolderDO",
+      script_name: HOSTED_WORKER_SCRIPT_NAME,
+    },
   ];
 }

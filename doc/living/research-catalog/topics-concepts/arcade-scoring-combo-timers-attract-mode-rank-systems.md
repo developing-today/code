@@ -10,21 +10,24 @@
 
 ## 1. Overview
 
-Great arcade games — from Golden Age cabinets (*Pac-Man*, *Galaga*, *Donkey Kong*) to 1990s–2000s shooting games (*Battle Garegga*, *DoDonPachi*, *Ikaruga*) — sustain decades of replayability through tight **risk-reward scoring loops**, **1-Credit Clear (1CC)** pacing, **dynamic difficulty adjustment ("rank")**, and self-explaining **attract modes**. For the **ROC Arcade Catalog (`#28437`)**, codifying these mechanics prevents shallow "survive until bored" loops and ensures every catalog game produces meaningful, verifiable `id-leaderboard-v1` competition.
+Great arcade games — from Golden Age cabinets (_Pac-Man_, _Galaga_, _Donkey Kong_) to 1990s–2000s shooting games (_Battle Garegga_, _DoDonPachi_, _Ikaruga_) — sustain decades of replayability through tight **risk-reward scoring loops**, **1-Credit Clear (1CC)** pacing, **dynamic difficulty adjustment ("rank")**, and self-explaining **attract modes**. For the **ROC Arcade Catalog (`#28437`)**, codifying these mechanics prevents shallow "survive until bored" loops and ensures every catalog game produces meaningful, verifiable `id-leaderboard-v1` competition.
 
 ## 2. Core Arcade Design Mechanics
 
 ### 2.1 Risk-Reward Scoring & Combo/Chain Timers
-- **Chaining with restraint**: In chain-based shmups (*DoDonPachi*, *Ikaruga*) and puzzle-action games, destroying enemies indiscriminately drops the chain between waves; optimal play requires **deliberately pacing kills** to bridge wave transitions ([Shmups Chaining Discussion](https://www.reddit.com/r/shmups/comments/mu8zds/do_you_know_any_shmups_that_actually_justify/)).
-- **Escalating pickup chains (Medals)**: In Raizing's *Battle Garegga*, collecting consecutive medals escalates their value (`100` → `200` → ... → `10,000`), while letting a single medal fall off-screen resets the chain — forcing aggressive screen-positioning risk ([Battle Garegga Strategy — Shmups Wiki](https://shmups.wiki/library/Battle_Garegga/Strategy)).
+
+- **Chaining with restraint**: In chain-based shmups (_DoDonPachi_, _Ikaruga_) and puzzle-action games, destroying enemies indiscriminately drops the chain between waves; optimal play requires **deliberately pacing kills** to bridge wave transitions ([Shmups Chaining Discussion](https://www.reddit.com/r/shmups/comments/mu8zds/do_you_know_any_shmups_that_actually_justify/)).
+- **Escalating pickup chains (Medals)**: In Raizing's _Battle Garegga_, collecting consecutive medals escalates their value (`100` → `200` → ... → `10,000`), while letting a single medal fall off-screen resets the chain — forcing aggressive screen-positioning risk ([Battle Garegga Strategy — Shmups Wiki](https://shmups.wiki/library/Battle_Garegga/Strategy)).
 - **Score-to-extend feedback loop**: Awarding extra lives ("extends") strictly at score thresholds (rather than fixed stage completions) fuses survival and scoring into one unified goal: players must take scoring risks to earn enough extends to survive late-stage difficulty spikes.
 
 ### 2.2 Dynamic Difficulty ("Rank") Systems
+
 - **Purpose**: Arcade operators needed 3–5 minute average credit times while still letting skilled players chase a 20–40 minute 1CC. Hidden **rank** counters scale enemy bullet speed, firing cadence, and aggression in response to survival time, weapon power-ups, shot rate, and stocked lives.
-- **The *Battle Garegga* extreme**: In *Battle Garegga*, rank rises from firing shots, collecting power-ups/options (each option adds ~0.5% rank), and surviving without dying, and drops on player death (clamped at 0%) ([Battle Garegga Strategy — Shmups Wiki](https://shmups.wiki/library/Battle_Garegga/Strategy), [Battle Garegga ST](https://shmups.system11.org/viewtopic.php?t=351)). High-level players intentionally limit shot power or perform **planned suicides** to suppress rank before impossible late bosses.
-- **Design lesson for ROC Arcade**: Hidden, punishing rank (like *Garegga*'s shot-rate penalty) confuses casual players unless **rank is made transparent** (e.g., an explicit HUD gauge or visible multiplier tied to danger level) or bounded so optimal play never requires intentional self-destruction.
+- **The _Battle Garegga_ extreme**: In _Battle Garegga_, rank rises from firing shots, collecting power-ups/options (each option adds ~0.5% rank), and surviving without dying, and drops on player death (clamped at 0%) ([Battle Garegga Strategy — Shmups Wiki](https://shmups.wiki/library/Battle_Garegga/Strategy), [Battle Garegga ST](https://shmups.system11.org/viewtopic.php?t=351)). High-level players intentionally limit shot power or perform **planned suicides** to suppress rank before impossible late bosses.
+- **Design lesson for ROC Arcade**: Hidden, punishing rank (like _Garegga_'s shot-rate penalty) confuses casual players unless **rank is made transparent** (e.g., an explicit HUD gauge or visible multiplier tied to danger level) or bounded so optimal play never requires intentional self-destruction.
 
 ### 2.3 Attract Mode as Zero-Text Onboarding
+
 - **Deterministic replay attract**: Classic cabinets cycle `Title → High-Score Table → 15–30s Demo Gameplay → Controls/Scoring Diagram` using **recorded input streams** fed into the exact same deterministic game loop (zero video files needed).
 - **Functional payoff**: In browser/Wasm arcades, deterministic input-driven attract modes cost `< 2 KiB` per demo, prove replay determinism automatically on every boot, and teach scoring mechanics visually before the player presses Start.
 
@@ -41,14 +44,14 @@ Great arcade games — from Golden Age cabinets (*Pac-Man*, *Galaga*, *Donkey Ko
 
 ## 5. Evidence Quality & Source Separation
 
-- **Verified facts**: *Battle Garegga*'s medal chain reset, option/power-up rank increments (~0.5% per option), rank floor at 0%, and suicide rank-control mechanics, as well as shmup chain-pacing constraints, are verified from Shmups Wiki and Shmups System11 strategy guides.
+- **Verified facts**: _Battle Garegga_'s medal chain reset, option/power-up rank increments (~0.5% per option), rank floor at 0%, and suicide rank-control mechanics, as well as shmup chain-pacing constraints, are verified from Shmups Wiki and Shmups System11 strategy guides.
 - **Design doctrine**: Recommendations on transparent rank gauges, hard boss timers, `u64` scores, and deterministic attract-mode demos are architectural guidance for ROC Arcade (`#28437`).
 
 ## 6. Related Entities for Recursive Discovery
 
 - [`id-leaderboard-v1.md`](../protocols-standards/id-leaderboard-v1.md) — Verified score submission and replay validation protocol.
 - [`id-run-v1.md`](../protocols-standards/id-run-v1.md) — Deterministic run envelope and input recording format.
-- **Caravan Mode (Hudson Soft *Star Soldier* series)** — 2-minute and 5-minute fixed-time score-attack arcade format ideal for mobile & web leaderboards.
+- **Caravan Mode (Hudson Soft _Star Soldier_ series)** — 2-minute and 5-minute fixed-time score-attack arcade format ideal for mobile & web leaderboards.
 
 ## Supplemental: Relevance to `developing-today/code`
 

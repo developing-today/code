@@ -39,6 +39,7 @@ ORDER BY pg_relation_size(s.indexrelid) DESC;
 ```
 
 **Critical caveats before dropping any index**:
+
 - **Unique / exclusion constraints**: An index with `idx_scan = 0` may still be enforcing `UNIQUE` or `PRIMARY KEY` integrity on writes.
 - **Read replicas**: `pg_stat_user_indexes` is local to each PostgreSQL instance; an index unused on the primary may be essential for reporting queries on a streaming standby.
 - **Statistics reset window**: Check `pg_stat_database.stats_reset` to ensure counters span a full business cycle (e.g., month-end jobs) before concluding an index is unused.

@@ -60,3 +60,12 @@ units are `mL`, `L`, `gal-us`, `cup-us`, and `fl-oz-us`.
 These last three are US customary volume, not imperial volumes or mass
 ounces. For example, `1 ft2 -> in2` returns `144 in2`, and
 `1 cup-us -> fl-oz-us` returns `8 fl-oz-us`.
+
+## Unit and rational helpers (`Conversion`)
+
+- `Conversion.is_length_unit(unit)` — `Bool.True` when a `Unit` measures length (otherwise mass).
+- `Conversion.same_dimension(a, b)` — `Bool.True` when two `Unit` values share the same physical dimension.
+- `Conversion.is_zero(r)` — `Bool.True` when `r.numerator == 0`.
+- `Conversion.is_negative(r)` — `Bool.True` when `r.numerator < 0`.
+- `Conversion.is_whole(r)` — `Bool.True` when `r.denominator == 1`.
+- `Conversion.trunc_whole(r)` — whole-unit integer part of `r` truncated toward zero (returns `0` if `r.denominator == 0`).

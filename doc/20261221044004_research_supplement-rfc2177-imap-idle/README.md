@@ -3,7 +3,7 @@
 - **Batch**: `21513-b475` (`offset-producer-seat`, Track C: `C631-C633`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - B. Leiba, *IMAP4 IDLE command*, IETF RFC 2177, Standards Track, June 1997: https://www.rfc-editor.org/info/rfc2177/
+  - B. Leiba, _IMAP4 IDLE command_, IETF RFC 2177, Standards Track, June 1997: https://www.rfc-editor.org/info/rfc2177/
   - DOI: https://doi.org/10.17487/RFC2177
 
 ## Overview

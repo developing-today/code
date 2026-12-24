@@ -22,29 +22,32 @@ For `developing-today/code` and the **ROC Arcade Catalog (`#28437`)**, studying 
 
 ## 2. Hardware Architecture Comparison
 
-| Subsystem | SNK Neo Geo MVS (1990) | Capcom CPS-2 (1993) | Architectural Implication |
-|---|---|---|---|
-| **Main CPU** | Motorola 68HC000 @ 12 MHz | Capcom DL-1525 (encrypted 68000) @ 16 MHz | Fixed-point 16/32-bit integer simulation; zero floating-point drift |
-| **Audio CPU** | Zilog Z80 @ 4 MHz | Zilog Z80 (Kabuki DL-030P / standard) @ 8 MHz | Isolated audio state machine fed by latch/command queues |
-| **Sound Hardware** | Yamaha YM2610 (4 FM + 3 SSG + 7 ADPCM channels) | DL-1425 Q1 QSound DSP16A @ 4 MHz (16-ch PCM + spatial pan) | Decoupled synthesis/DSP clock from video frame clock |
-| **Video Pipeline** | LSPC2-A2: 1 non-scrolling FIX layer + 380 sprites (96/scanline) | CPS-A & CPS-B @ 16 MHz: 3 scrolling tile layers + 900 sprites | Tile/sprite composition directly from ROM; strict per-scanline budgets |
-| **Active Resolution** | 320×224 (typically 304×224 visible) | 384×224 active (512×262 overscan, 262 scanlines) | Non-square arcade pixel aspect ratios require integer/aspect-aware scaling |
-| **Color Depth** | 16-bit palette entries (4,096 on-screen from 65,536) | 12-bit/4,096 colors on-screen from 24-bit palette; 4-bit/tile | Palette swapping drives character variants and hit-flash effects at zero VRAM cost |
-| **ROM Delivery** | Modular MVS cartridges (up to 716 Mbit via bank switching) | Modular A+B board pair (up to 322 Mbit / 40.25 MB ROM) | Operator-swappable games sharing a standardized JAMMA cabinet base |
+| Subsystem             | SNK Neo Geo MVS (1990)                                          | Capcom CPS-2 (1993)                                           | Architectural Implication                                                          |
+| --------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **Main CPU**          | Motorola 68HC000 @ 12 MHz                                       | Capcom DL-1525 (encrypted 68000) @ 16 MHz                     | Fixed-point 16/32-bit integer simulation; zero floating-point drift                |
+| **Audio CPU**         | Zilog Z80 @ 4 MHz                                               | Zilog Z80 (Kabuki DL-030P / standard) @ 8 MHz                 | Isolated audio state machine fed by latch/command queues                           |
+| **Sound Hardware**    | Yamaha YM2610 (4 FM + 3 SSG + 7 ADPCM channels)                 | DL-1425 Q1 QSound DSP16A @ 4 MHz (16-ch PCM + spatial pan)    | Decoupled synthesis/DSP clock from video frame clock                               |
+| **Video Pipeline**    | LSPC2-A2: 1 non-scrolling FIX layer + 380 sprites (96/scanline) | CPS-A & CPS-B @ 16 MHz: 3 scrolling tile layers + 900 sprites | Tile/sprite composition directly from ROM; strict per-scanline budgets             |
+| **Active Resolution** | 320×224 (typically 304×224 visible)                             | 384×224 active (512×262 overscan, 262 scanlines)              | Non-square arcade pixel aspect ratios require integer/aspect-aware scaling         |
+| **Color Depth**       | 16-bit palette entries (4,096 on-screen from 65,536)            | 12-bit/4,096 colors on-screen from 24-bit palette; 4-bit/tile | Palette swapping drives character variants and hit-flash effects at zero VRAM cost |
+| **ROM Delivery**      | Modular MVS cartridges (up to 716 Mbit via bank switching)      | Modular A+B board pair (up to 322 Mbit / 40.25 MB ROM)        | Operator-swappable games sharing a standardized JAMMA cabinet base                 |
 
-*Verified facts*: Neo Geo's 12 MHz 68HC000, non-scrolling FIX layer, 380 total sprites, 96 sprites per scanline limit, and YM2610 audio are documented in Rodrigo Copetti's [Neo Geo Architecture](https://www.copetti.org/writings/consoles/neogeo/) and [Wikipedia's Neo Geo hardware reference](https://en.wikipedia.org/wiki/Neo_Geo). CPS-2's 16 MHz DL-1525 encrypted 68000, 8 MHz Z80, 4 MHz DL-1425 QSound DSP16A, CPS-A/CPS-B @ 16 MHz, 384×224 active resolution, 900 sprites, 4096 on-screen colors, and 322 Mbit maximum ROM capacity are documented in the [Capcom CP System II specification](https://capcom.fandom.com/wiki/CP_System_II).
+_Verified facts_: Neo Geo's 12 MHz 68HC000, non-scrolling FIX layer, 380 total sprites, 96 sprites per scanline limit, and YM2610 audio are documented in Rodrigo Copetti's [Neo Geo Architecture](https://www.copetti.org/writings/consoles/neogeo/) and [Wikipedia's Neo Geo hardware reference](https://en.wikipedia.org/wiki/Neo_Geo). CPS-2's 16 MHz DL-1525 encrypted 68000, 8 MHz Z80, 4 MHz DL-1425 QSound DSP16A, CPS-A/CPS-B @ 16 MHz, 384×224 active resolution, 900 sprites, 4096 on-screen colors, and 322 Mbit maximum ROM capacity are documented in the [Capcom CP System II specification](https://capcom.fandom.com/wiki/CP_System_II).
 
 ## 3. Sprite-Only vs. Layered Tilemap Composition
 
 ### Neo Geo MVS: Everything Is a Sprite (Plus FIX)
+
 Unlike CPS-1/CPS-2 or the SNES, the Neo Geo has **no hardware scrolling background tilemaps**. It exposes only:
+
 1. **The FIX layer**: a single static, non-scrolling 40×32 grid of 8×8 tiles pinned on top for HUDs, credit counters, and score displays.
 2. **Up to 380 vertical sprite strips**: each sprite is 16 pixels wide and up to 512 pixels tall (32 stacked 16×16 tiles), with hardware horizontal/vertical shrinking (`LSPC2-A2`) and "sticky" chaining so adjacent strips move together as giant bosses or parallax backgrounds.
 
 Because every parallax layer consumes the same 96-sprites-per-scanline budget, Neo Geo developers engineered tight horizontal strip culling and chained background columns. Emulators and modern shaders must respect this scanline limit to avoid rendering artifacts or unintended slowdown differences.
 
 ### CPS-1 & CPS-2: Dedicated Scroll Planes + Row-Scroll
-Capcom's CPS-A and CPS-B custom ASICs provide three hardware scrolling background planes (8×8, 16×16, and 32×32 tile sizes) plus hardware row-scroll for pseudo-3D floor perspective (iconic in *Street Fighter II* stages) and up to 900 sprites on CPS-2. Separating HUD/scroll planes from foreground actors simplified parallax and stage effects at the cost of less flexible per-sprite scaling compared to Neo Geo's shrink tables.
+
+Capcom's CPS-A and CPS-B custom ASICs provide three hardware scrolling background planes (8×8, 16×16, and 32×32 tile sizes) plus hardware row-scroll for pseudo-3D floor perspective (iconic in _Street Fighter II_ stages) and up to 900 sprites on CPS-2. Separating HUD/scroll planes from foreground actors simplified parallax and stage effects at the cost of less flexible per-sprite scaling compared to Neo Geo's shrink tables.
 
 ## 4. Failure Modes & Preservation Hazards
 

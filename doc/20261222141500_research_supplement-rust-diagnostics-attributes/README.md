@@ -13,13 +13,13 @@ Rust diagnostic attributes control compiler lint levels, deprecation warnings, u
 
 The five lint check attributes -- `allow`, `expect`, `warn`, `deny`, and `forbid` -- accept `MetaListPaths` syntax listing one or more lint names or lint groups (with an optional trailing `reason = "..."` string):
 
-| Attribute | Effect on Lint Violation | Overridable in Inner Scopes? |
-| --- | --- | --- |
-| `#[allow(C)]` | Suppresses reporting for lint `C`. | Yes |
-| `#[expect(C)]` | Suppresses reporting when `C` fires; emits `unfulfilled_lint_expectations` if `C` never fires in scope. | Yes |
-| `#[warn(C)]` | Emits a compiler warning on violation of `C`. | Yes |
-| `#[deny(C)]` | Emits a compilation error on violation of `C`. | Yes (unless capped) |
-| `#[forbid(C)]` | Emits a compilation error and rejects inner `allow`, `expect`, or `warn` overrides for `C`. | No |
+| Attribute      | Effect on Lint Violation                                                                                | Overridable in Inner Scopes? |
+| -------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `#[allow(C)]`  | Suppresses reporting for lint `C`.                                                                      | Yes                          |
+| `#[expect(C)]` | Suppresses reporting when `C` fires; emits `unfulfilled_lint_expectations` if `C` never fires in scope. | Yes                          |
+| `#[warn(C)]`   | Emits a compiler warning on violation of `C`.                                                           | Yes                          |
+| `#[deny(C)]`   | Emits a compilation error on violation of `C`.                                                          | Yes (unless capped)          |
+| `#[forbid(C)]` | Emits a compilation error and rejects inner `allow`, `expect`, or `warn` overrides for `C`.             | No                           |
 
 ### Key Scoping and Group Semantics
 
@@ -60,4 +60,4 @@ The `#[diagnostic]` namespace provides non-binding compiler hints that improve e
 
 ## 7. Primary References
 
-- The Rust Reference, *Diagnostic attributes*: <https://doc.rust-lang.org/reference/attributes/diagnostics.html>
+- The Rust Reference, _Diagnostic attributes_: <https://doc.rust-lang.org/reference/attributes/diagnostics.html>

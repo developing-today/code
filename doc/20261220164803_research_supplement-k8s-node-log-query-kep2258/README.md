@@ -14,11 +14,11 @@ Led by **SIG Windows**, KEP-2258 adds a kubelet API capability for retrieving lo
 
 ### Feature Gate Graduation History
 
-| Stage | Kubernetes Release | Default (`NodeLogQuery`) | Notes |
-| --- | --- | --- | --- |
-| Alpha | `v1.27` | `false` | Initial kubelet query endpoint (`k/k#96120`) |
-| Beta | `v1.30` | `false` | Promoted to Beta (`k/k#123205`); Linux + Windows e2e coverage |
-| Stable (GA) | `v1.36` | `true` (locked) | Feature gate locked to `true` (`k/k#137544`) |
+| Stage       | Kubernetes Release | Default (`NodeLogQuery`) | Notes                                                         |
+| ----------- | ------------------ | ------------------------ | ------------------------------------------------------------- |
+| Alpha       | `v1.27`            | `false`                  | Initial kubelet query endpoint (`k/k#96120`)                  |
+| Beta        | `v1.30`            | `false`                  | Promoted to Beta (`k/k#123205`); Linux + Windows e2e coverage |
+| Stable (GA) | `v1.36`            | `true` (locked)          | Feature gate locked to `true` (`k/k#137544`)                  |
 
 Even after GA in v1.36, node log querying remains **explicitly opt-in per node** via kubelet configuration: both `enableSystemLogHandler` and `enableSystemLogQuery` must be set to `true`.
 

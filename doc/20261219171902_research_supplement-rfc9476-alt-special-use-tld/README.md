@@ -9,7 +9,7 @@
 
 ## 1. Specification Summary
 
-**RFC 9476** (*The `.alt` Special-Use Top-Level Domain*, Standards Track, September 2023) reserves the top-level label `alt` (`.alt`, short for "alternative") in the IANA **Special-Use Domain Name** registry established by RFC 6761. Its explicit purpose is to designate names that belong to **non-DNS / alternative naming contexts** and are **not** rooted in the global IANA-administered DNS hierarchy.
+**RFC 9476** (_The `.alt` Special-Use Top-Level Domain_, Standards Track, September 2023) reserves the top-level label `alt` (`.alt`, short for "alternative") in the IANA **Special-Use Domain Name** registry established by RFC 6761. Its explicit purpose is to designate names that belong to **non-DNS / alternative naming contexts** and are **not** rooted in the global IANA-administered DNS hierarchy.
 
 ## 2. Key Design Decisions and Resolver Semantics
 

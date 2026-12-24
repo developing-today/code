@@ -22,16 +22,19 @@
 ## 2. Architecture & Design Trade-offs
 
 ### Control Plane (LINSTOR) vs. Data Plane (DRBD 9)
+
 - **Strict Separation**: LINSTOR (`linstor-controller` + `linstor-satellite` agents) provisions LVM-thin / ZFS datasets, configures DRBD kernel resources, manages snapshots/S3 backup shipping, and exposes Kubernetes CSI + XCP-ng SMAPIv3 hooks. Crucially, **LINSTOR is never in the I/O data path**: if the LINSTOR controller crashes or restarts, existing DRBD volumes continue serving synchronous block I/O uninterrupted.
 - **Replication Protocols**:
   - **Protocol C (Synchronous)**: Write completes only after local disk and remote peer disks acknowledge—zero RPO, latency bound by RTT + NVMe flush.
   - **Protocol B (Semi-Synchronous)** / **Protocol A (Asynchronous)**: Lower write latency over WAN links at the cost of RPO exposure.
 
 ### DRBD 9.3 Innovations (Verified Upstream)
+
 - **Variable-Granularity Out-of-Sync Bitmaps**: For 25 years, DRBD mapped 1 bitmap bit strictly to 4,096 bytes (4 KiB). On multi-terabyte NVMe pools, 4 KiB bitmaps inflate metadata footprint and bitmap-scan overhead; DRBD 9.3 lets operators tune bitmap granularity per volume while still connecting peers with different bitmap block sizes.
 - **Resync Without Replication (Default in 9.3.x)**: Previously, during a degraded node resync, normal application writes replicated concurrently alongside background resync streams, causing write-amplification and tail-latency spikes on the active primary. DRBD 9.3's new default defers live replication to the resyncing peer and lets the background resync sweep absorb dirty blocks—reported by LINBIT to **speed up resync completion and reduce foreground I/O latency during recovery**.
 
 ### Trade-offs
+
 - **Out-of-Tree Kernel Module Friction**: DRBD 9.x requires compiling or loading an out-of-tree Linux kernel module (`drbd9`) matched to the exact host kernel version (unlike mainline Linux's ancient DRBD 8.4). On immutable OSes like Talos Linux, this requires Image Factory system extensions (`siderolabs/drbd`), whereas Ceph RBD/NVMe-oF uses in-tree kernel modules.
 - **Write-Path Simplicity vs. Object/File Generality**: DRBD excels at ultra-low-latency POSIX block I/O (PostgreSQL, etcd, KubeVirt VMs) with minimal CPU overhead, but lacks native multi-writer POSIX filesystems (RWX requires dual-primary + cluster FS or KubeVirt live-migration-only dual-primary) and native S3 object APIs.
 

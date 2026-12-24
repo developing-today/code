@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b515` / Track A (`A685-A687`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: Jim Gray, Pat Helland, Patrick O'Neil, and Dennis Shasha, "The Dangers of Replication and a Solution", *Proceedings of the 1996 ACM SIGMOD International Conference on Management of Data*, pp. 173-182, https://doi.org/10.1145/233269.233330
+- **Primary Source**: Jim Gray, Pat Helland, Patrick O'Neil, and Dennis Shasha, "The Dangers of Replication and a Solution", _Proceedings of the 1996 ACM SIGMOD International Conference on Management of Data_, pp. 173-182, https://doi.org/10.1145/233269.233330
 
 ## 1. Replication Taxonomy
 

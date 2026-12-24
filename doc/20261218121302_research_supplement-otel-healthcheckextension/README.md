@@ -3,7 +3,7 @@
 - **Batch**: `21513-b346` (`code-producer-seat`)
 - **Track / Cells**: Track G (`G457`-`G459`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *Health Check Extension (`healthcheckextension`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/healthcheckextension
+- **Primary Source**: OpenTelemetry Collector Contrib, _Health Check Extension (`healthcheckextension`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/healthcheckextension
 
 ## 1. Architecture, Default Endpoint, and Lifecycle States (G457)
 

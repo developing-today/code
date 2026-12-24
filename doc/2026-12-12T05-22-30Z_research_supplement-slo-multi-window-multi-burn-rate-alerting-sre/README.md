@@ -14,23 +14,24 @@ ticket directly to how fast a service is consuming its remaining SLO error budge
 
 ## 2. Evolution of SLO Alerting Strategies (`G58`)
 
-| Approach (SRE Workbook) | Mechanism | Limitation / Strength |
-| --- | --- | --- |
-| **1. Error Rate >= SLO Threshold** | Fires whenever short-window error rate exceeds `1 - SLO` | Extremely noisy; low precision on transient blips |
-| **2. Increased Alert Window** | Lengthens evaluation window to smooth noise | Slow reset time -- alert stays firing long after recovery |
-| **3. Incrementing Alert Duration** | Requires sustained threshold breach for `D` minutes | Misses severe short outages that burn budget quickly |
-| **4. Single Burn-Rate Alert** | Alerts when error budget consumption rate exceeds `N`x nominal | One fixed burn rate cannot catch both rapid outages and slow leaks |
-| **5. Multiple Burn-Rate Alerts** | Separate fast-burn (page) and slow-burn (ticket) rules | Improves detection across severities, but long windows still reset slowly |
-| **6. Multi-Window, Multi-Burn-Rate** | Pairs each long window with a shorter confirmation window (e.g., 1/12th length) | High precision, fast detection, and rapid reset once errors stop |
+| Approach (SRE Workbook)              | Mechanism                                                                       | Limitation / Strength                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **1. Error Rate >= SLO Threshold**   | Fires whenever short-window error rate exceeds `1 - SLO`                        | Extremely noisy; low precision on transient blips                         |
+| **2. Increased Alert Window**        | Lengthens evaluation window to smooth noise                                     | Slow reset time -- alert stays firing long after recovery                 |
+| **3. Incrementing Alert Duration**   | Requires sustained threshold breach for `D` minutes                             | Misses severe short outages that burn budget quickly                      |
+| **4. Single Burn-Rate Alert**        | Alerts when error budget consumption rate exceeds `N`x nominal                  | One fixed burn rate cannot catch both rapid outages and slow leaks        |
+| **5. Multiple Burn-Rate Alerts**     | Separate fast-burn (page) and slow-burn (ticket) rules                          | Improves detection across severities, but long windows still reset slowly |
+| **6. Multi-Window, Multi-Burn-Rate** | Pairs each long window with a shorter confirmation window (e.g., 1/12th length) | High precision, fast detection, and rapid reset once errors stop          |
 
 Primary reference:
+
 - Google SRE Workbook -- Alerting on SLOs: https://sre.google/workbook/alerting-on-slos/
 
 ## 3. Why Pairing Long & Short Windows Matters (`G59`)
 
 - **Fast Reset After Mitigation**: Without a short confirmation window, a 1-hour or
   6-hour burn-rate alert continues paging for hours after the root cause is already
-  fixed. Requiring *both* the long window and a short window (such as 5m + 1h for
+  fixed. Requiring _both_ the long window and a short window (such as 5m + 1h for
   high-severity pages, and 30m + 6h for medium-severity pages) clears the alert within
   minutes once the incident stops.
 - **Page vs. Ticket Separation**: Reserve immediate paging for fast burn rates that

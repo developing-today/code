@@ -10,38 +10,44 @@ usage() {
 
 binary_for() {
   case "$1" in
-    archivists-conspiracy-stdio) printf '%s\n' archivists-conspiracy ;;
-    axiom-blocks-stdio) printf '%s\n' axiom-blocks ;;
-    bastion-turn-stdio) printf '%s\n' bastion-turn ;;
-    brass-lantern-stdio) printf '%s\n' brass-lantern ;;
-    cage-sudoku-stdio) printf '%s\n' cage-sudoku ;;
-    chomper-maze-stdio) printf '%s\n' chomper-maze ;;
-    clockwork-courier-stdio) printf '%s\n' clockwork-courier ;;
-    daily-lexicon-stdio) printf '%s\n' daily-lexicon ;;
-    dragon-inn-stdio) printf '%s\n' dragon-inn ;;
-    ember-engine-stdio) printf '%s\n' ember-engine ;;
-    festival-flags-stdio) printf '%s\n' festival-flags ;;
-    lexicon-ledger-stdio) printf '%s\n' lexicon-ledger ;;
-    mml-midi-file) printf '%s\n' mml-midi ;;
-    orb-merge-stdio) printf '%s\n' orb-merge ;;
-    prism-match-stdio) printf '%s\n' prism-match ;;
-    star-sector-stdio) printf '%s\n' star-sector ;;
-    tetromino-stdio) printf '%s\n' tetromino-stdio ;;
-    tower-shift-stdio) printf '%s\n' tower-shift ;;
-    *) return 1 ;;
+  archivists-conspiracy-stdio) printf '%s\n' archivists-conspiracy ;;
+  axiom-blocks-stdio) printf '%s\n' axiom-blocks ;;
+  bastion-turn-stdio) printf '%s\n' bastion-turn ;;
+  brass-lantern-stdio) printf '%s\n' brass-lantern ;;
+  cage-sudoku-stdio) printf '%s\n' cage-sudoku ;;
+  chomper-maze-stdio) printf '%s\n' chomper-maze ;;
+  clockwork-courier-stdio) printf '%s\n' clockwork-courier ;;
+  daily-lexicon-stdio) printf '%s\n' daily-lexicon ;;
+  dragon-inn-stdio) printf '%s\n' dragon-inn ;;
+  ember-engine-stdio) printf '%s\n' ember-engine ;;
+  festival-flags-stdio) printf '%s\n' festival-flags ;;
+  lexicon-ledger-stdio) printf '%s\n' lexicon-ledger ;;
+  mml-midi-file) printf '%s\n' mml-midi ;;
+  orb-merge-stdio) printf '%s\n' orb-merge ;;
+  prism-match-stdio) printf '%s\n' prism-match ;;
+  star-sector-stdio) printf '%s\n' star-sector ;;
+  tetromino-stdio) printf '%s\n' tetromino-stdio ;;
+  tower-shift-stdio) printf '%s\n' tower-shift ;;
+  *) return 1 ;;
   esac
 }
 
-if (( $# == 0 )); then
+if (($# == 0)); then
   usage >&2
   exit 64
 fi
 
-if (( $# == 1 )); then
+if (($# == 1)); then
   case "$1" in
-    --help|-h) usage; exit 0 ;;
-    --list) printf '%s\n' "${apps[@]}"; exit 0 ;;
-    --all) set -- "${apps[@]}" ;;
+  --help | -h)
+    usage
+    exit 0
+    ;;
+  --list)
+    printf '%s\n' "${apps[@]}"
+    exit 0
+    ;;
+  --all) set -- "${apps[@]}" ;;
   esac
 fi
 
@@ -50,24 +56,24 @@ id_root="$(dirname "$script_path")/.."
 
 packages_for() {
   case "$1" in
-    archivists-conspiracy-stdio) printf '%s\n' id-archivists-conspiracy ;;
-    axiom-blocks-stdio) printf '%s\n' id-axiom-rules ;;
-    bastion-turn-stdio) printf '%s\n' id-bastion-turn ;;
-    brass-lantern-stdio) printf '%s\n' id-brass-lantern id-ui-widgets ;;
-    cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
-    chomper-maze-stdio) printf '%s\n' id-chomper-maze ;;
-    clockwork-courier-stdio) printf '%s\n' id-skill-cooldown ;;
-    daily-lexicon-stdio) printf '%s\n' id-daily-lexicon ;;
-    dragon-inn-stdio) printf '%s\n' id-dragon-inn id-ui-widgets ;;
-    ember-engine-stdio) printf '%s\n' id-ember-engine ;;
-    festival-flags-stdio) printf '%s\n' id-mastermind ;;
-    lexicon-ledger-stdio) printf '%s\n' id-lexicon-ledger ;;
-    mml-midi-file) printf '%s\n' id-audio-mml ;;
-    orb-merge-stdio) printf '%s\n' id-orb-merge ;;
-    prism-match-stdio) printf '%s\n' id-prism-match ;;
-    star-sector-stdio) printf '%s\n' id-star-sector id-ui-widgets ;;
-    tetromino-stdio) printf '%s\n' id-tetromino ;;
-    tower-shift-stdio) printf '%s\n' id-tower-shift ;;
+  archivists-conspiracy-stdio) printf '%s\n' id-archivists-conspiracy ;;
+  axiom-blocks-stdio) printf '%s\n' id-axiom-rules ;;
+  bastion-turn-stdio) printf '%s\n' id-bastion-turn ;;
+  brass-lantern-stdio) printf '%s\n' id-brass-lantern id-ui-widgets ;;
+  cage-sudoku-stdio) printf '%s\n' id-cage-sudoku ;;
+  chomper-maze-stdio) printf '%s\n' id-chomper-maze ;;
+  clockwork-courier-stdio) printf '%s\n' id-skill-cooldown ;;
+  daily-lexicon-stdio) printf '%s\n' id-daily-lexicon ;;
+  dragon-inn-stdio) printf '%s\n' id-dragon-inn id-ui-widgets ;;
+  ember-engine-stdio) printf '%s\n' id-ember-engine ;;
+  festival-flags-stdio) printf '%s\n' id-mastermind ;;
+  lexicon-ledger-stdio) printf '%s\n' id-lexicon-ledger ;;
+  mml-midi-file) printf '%s\n' id-audio-mml ;;
+  orb-merge-stdio) printf '%s\n' id-orb-merge ;;
+  prism-match-stdio) printf '%s\n' id-prism-match ;;
+  star-sector-stdio) printf '%s\n' id-star-sector id-ui-widgets ;;
+  tetromino-stdio) printf '%s\n' id-tetromino ;;
+  tower-shift-stdio) printf '%s\n' id-tower-shift ;;
   esac
 }
 
@@ -76,14 +82,14 @@ packages_for() {
 select_changed() (
   base="$(git -C "$id_root" rev-parse --verify --end-of-options "$1^{commit}")" || exit 64
   head="$(git -C "$id_root" rev-parse --verify --end-of-options "$2^{commit}")" || exit 64
-  if [[ "$3" == run && "$(git -C "$id_root" rev-parse HEAD)" != "$head" ]]; then
+  if [[ $3 == run && "$(git -C "$id_root" rev-parse HEAD)" != "$head" ]]; then
     printf '%s\n' 'The checked-out HEAD does not match the selected head.' >&2
     exit 64
   fi
-  if [[ "$3" == run ]]; then
+  if [[ $3 == run ]]; then
     # Ref identity is insufficient when the files used by a build have local edits.
     tracked_state="$(git -C "$id_root" status --porcelain=v1 --untracked-files=no --ignore-submodules=untracked)" || exit 1
-    if [[ -n "$tracked_state" ]]; then
+    if [[ -n $tracked_state ]]; then
       printf '%s\n' 'Tracked changes in the checkout; use a clean checkout for --changed.' >&2
       exit 64
     fi
@@ -94,21 +100,21 @@ select_changed() (
   declare -A wanted=()
   while IFS= read -r -d '' path; do
     case "$path" in
-      *.md|*.rst|*/.gitignore) continue ;;
-      pkgs/id/examples/roc-stdio/*|pkgs/id/examples/roc-toolchain.sh|pkgs/id/nix/roc*|\
-      pkgs/id/flake.nix|pkgs/id/flake.lock|pkgs/id-explorer/starter-tools.nix|\
-      pkgs/id-explorer/flake.nix|pkgs/id-explorer/flake.lock|pkgs/id/scripts/roc-native-smoke.sh)
-        for app in "${apps[@]}"; do wanted[$app]=yes; done
-        continue
-        ;;
+    *.md | *.rst | */.gitignore) continue ;;
+    pkgs/id/examples/roc-stdio/* | pkgs/id/examples/roc-toolchain.sh | pkgs/id/nix/roc* | \
+      pkgs/id/flake.nix | pkgs/id/flake.lock | pkgs/id-explorer/starter-tools.nix | \
+      pkgs/id-explorer/flake.nix | pkgs/id-explorer/flake.lock | pkgs/id/scripts/roc-native-smoke.sh)
+      for app in "${apps[@]}"; do wanted[$app]=yes; done
+      continue
+      ;;
     esac
     for app in "${apps[@]}"; do
-      if [[ "$path" == pkgs/id/examples/"$app"/* ]]; then
+      if [[ $path == pkgs/id/examples/"$app"/* ]]; then
         wanted[$app]=yes
         continue
       fi
       while IFS= read -r package; do
-        if [[ "$path" == pkgs/id/packages/"$package"/* ]]; then
+        if [[ $path == pkgs/id/packages/"$package"/* ]]; then
           wanted[$app]=yes
           break
         fi
@@ -122,19 +128,25 @@ select_changed() (
 )
 
 case "$1" in
-  --changed|--list-changed)
-    if (( $# != 3 )); then usage >&2; exit 64; fi
-    mode=list
-    if [[ "$1" == --changed ]]; then mode=run; fi
-    names="$(select_changed "$2" "$3" "$mode")" || exit $?
-    if [[ "$mode" == list ]]; then
-      if [[ -n "$names" ]]; then printf '%s\n' "$names"; fi
-      exit 0
-    fi
-    if [[ -z "$names" ]]; then printf '%s\n' ID_ROC_NATIVE_SMOKE_NO_CHANGES; exit 0; fi
-    mapfile -t changed_apps <<<"$names"
-    set -- "${changed_apps[@]}"
-    ;;
+--changed | --list-changed)
+  if (($# != 3)); then
+    usage >&2
+    exit 64
+  fi
+  mode=list
+  if [[ $1 == --changed ]]; then mode=run; fi
+  names="$(select_changed "$2" "$3" "$mode")" || exit $?
+  if [[ $mode == list ]]; then
+    if [[ -n $names ]]; then printf '%s\n' "$names"; fi
+    exit 0
+  fi
+  if [[ -z $names ]]; then
+    printf '%s\n' ID_ROC_NATIVE_SMOKE_NO_CHANGES
+    exit 0
+  fi
+  mapfile -t changed_apps <<<"$names"
+  set -- "${changed_apps[@]}"
+  ;;
 esac
 
 # Check every argument before building anything. Deduplicate but retain order.
@@ -164,7 +176,7 @@ for app in "${selected[@]}"; do
   fi
 done
 
-if (( ${#failures[@]} )); then
+if ((${#failures[@]})); then
   printf 'Failed native examples: %s\n' "${failures[*]}" >&2
   exit 1
 fi

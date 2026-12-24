@@ -264,7 +264,10 @@ pub enum IndexDurability {
 
 impl IndexDurability {
     pub(super) const fn as_redb(self) -> Durability {
-        match self { Self::Immediate => Durability::Immediate, Self::Eventual => Durability::None }
+        match self {
+            Self::Immediate => Durability::Immediate,
+            Self::Eventual => Durability::None,
+        }
     }
 }
 

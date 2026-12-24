@@ -9,6 +9,7 @@
 ## 1. Problem: Stale Static Volume Attachment Limits
 
 Traditionally, CSI drivers reported a static maximum volume attachment count (`CSINode.spec.drivers[*].allocatable.count`) only once at driver initialization. In cloud and multi-device environments, actual attachable slot capacity changes dynamically when:
+
 - Volumes are attached or detached outside Kubernetes control.
 - Network interfaces (ENIs) or specialized PCIe devices (GPUs, NICs) consume shared instance attachment slots.
 - Multiple CSI drivers share an underlying per-node attachment budget.

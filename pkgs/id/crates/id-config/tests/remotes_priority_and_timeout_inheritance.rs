@@ -85,17 +85,28 @@ fn remotes_sort_stably_by_priority_and_inherit_timeout_and_scope() {
     ];
 
     let resolved = doc.resolve().unwrap();
-    let ids: Vec<&str> = resolved.fanout.remotes.iter().map(|r| r.peer_id.as_str()).collect();
+    let ids: Vec<&str> = resolved
+        .fanout
+        .remotes
+        .iter()
+        .map(|r| r.peer_id.as_str())
+        .collect();
     assert_eq!(ids, vec!["p-default-t", "p-peer-t", "p-own", "p-clamped"]);
 
     assert_eq!(resolved.fanout.remotes[0].timeout_ms, Some(1800));
     assert_eq!(resolved.fanout.remotes[0].scope, None);
 
     assert_eq!(resolved.fanout.remotes[1].timeout_ms, Some(1200));
-    assert_eq!(resolved.fanout.remotes[1].scope.as_deref(), Some("inherited-scope"));
+    assert_eq!(
+        resolved.fanout.remotes[1].scope.as_deref(),
+        Some("inherited-scope")
+    );
 
     assert_eq!(resolved.fanout.remotes[2].timeout_ms, Some(600));
-    assert_eq!(resolved.fanout.remotes[2].scope.as_deref(), Some("remote-scope"));
+    assert_eq!(
+        resolved.fanout.remotes[2].scope.as_deref(),
+        Some("remote-scope")
+    );
 
     // Peer timeout 4000 is clamped to fanout.deadline_ms 2500.
     assert_eq!(resolved.fanout.remotes[3].timeout_ms, Some(2500));

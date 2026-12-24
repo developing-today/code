@@ -24,3 +24,15 @@ day. It refuses scenarios that cannot meet demand within the ceiling
 still runs dry. An empty series returns the smallest tank that can hold
 the starting contents, with a minimum capacity of one unit. The result
 describes only that dated input series and daily event order.
+
+## Exported API (`Catchment`)
+
+- **Types**:
+  - `Day := { inflow : U64, demand : U64 }`
+  - `Balance := { stored : U64, delivered : U64, spilled : U64, unmet : U64 }`
+  - `Failure := [InvalidArea, InvalidDepth, InvalidEfficiency, InvalidCapacity, InvalidVolume, TooManyDays]`
+  - `SizingFailure := [Invalid(Failure), CannotMeetDemand]`
+- **Functions**:
+  - `capture : U64, U64, U64, U64 -> Try(U64, Failure)` — computes floored tenths of a litre from area (tenths of m²), rainfall and excluded depth (tenths of mm), and efficiency (basis points).
+  - `simulate : U64, U64, List(Day) -> Try(List(Balance), Failure)` — simulates daily inflow, overflow spill, and demand delivery for up to 366 days.
+  - `minimum_capacity : U64, U64, List(Day) -> Try(U64, SizingFailure)` — finds the smallest positive capacity up to the ceiling that serves every supplied day.

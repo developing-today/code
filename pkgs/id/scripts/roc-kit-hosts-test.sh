@@ -2,7 +2,7 @@
 # Usage: bash scripts/roc-kit-hosts-test.sh (no arguments).
 # Build a generated app against the three real hosts on a Linux x86-64 runner.
 set -euo pipefail
-if (( $# )); then
+if (($#)); then
   printf 'Usage: roc-kit-hosts-test.sh (no arguments). Unexpected: %s\n' "$*" >&2
   exit 2
 fi
@@ -80,7 +80,7 @@ assert.equal(pad.records().ok, false);
 console.log("World and browser edit, undo, rejection and restore transcripts agree");
 JS
 
-printf 'set Café on Main Street\nset Another draft\nundo\n' | "$app/dist/field-notes" > "$app/transcript"
+printf 'set Café on Main Street\nset Another draft\nundo\n' | "$app/dist/field-notes" >"$app/transcript"
 # Oracle: the first draft appears exactly twice and the second once.
 [[ $(grep -Fxc "Café on Main Street" "$app/transcript") == 2 ]]
 [[ $(grep -Fxc "Another draft" "$app/transcript") == 1 ]]

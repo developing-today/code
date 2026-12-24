@@ -26,6 +26,7 @@ fn device_qr_roundtrip_and_revoke_scanned() {
     assert_eq!(parsed, qr);
     assert!(DeviceQr::parse("invalid-device-qr").is_err());
 
-    kf.revoke_scanned(&admin, &parsed, "decommissioned").unwrap();
+    kf.revoke_scanned(&admin, &parsed, "decommissioned")
+        .unwrap();
     assert!(!kf.state().unwrap().is_device(&dev2_hex));
 }

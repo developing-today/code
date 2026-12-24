@@ -2,8 +2,8 @@
 
 - **Track / Cells**: Track B (`B652-B654`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Allman, H. Balakrishnan, and S. Floyd, *Enhancing TCP's Loss Recovery Using Limited Transmit*, RFC 3042 (Standards Track, TSVWG), January 2001, <https://www.rfc-editor.org/info/rfc3042/> (DOI: `10.17487/RFC3042`)
-- **Related Standards**: RFC 793 (*Transmission Control Protocol*), RFC 2581/5681 (*TCP Congestion Control*), RFC 2582 (*NewReno*), RFC 2018 (*TCP SACK*)
+- **Primary Source**: M. Allman, H. Balakrishnan, and S. Floyd, _Enhancing TCP's Loss Recovery Using Limited Transmit_, RFC 3042 (Standards Track, TSVWG), January 2001, <https://www.rfc-editor.org/info/rfc3042/> (DOI: `10.17487/RFC3042`)
+- **Related Standards**: RFC 793 (_Transmission Control Protocol_), RFC 2581/5681 (_TCP Congestion Control_), RFC 2582 (_NewReno_), RFC 2018 (_TCP SACK_)
 
 ## 1. Problem Statement
 

@@ -48,7 +48,13 @@ fn reverse_of_requires_switched_and_serde_preserves_fencing_counter() {
     {
         let ver = restored.version();
         restored
-            .apply(tr, &TransitionId(format!("s-{idx}")), ver, 3, 30 + idx as u64)
+            .apply(
+                tr,
+                &TransitionId(format!("s-{idx}")),
+                ver,
+                3,
+                30 + idx as u64,
+            )
             .unwrap();
     }
     assert_eq!(restored.phase(), MigrationPhase::Switched);

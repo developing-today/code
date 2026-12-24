@@ -18,14 +18,14 @@ The toolchain pin is `pkgs/id/rust-toolchain.toml`:
 
 - channel: `1.99.1`
 - components: `rustfmt`, `clippy`, `rust-analyzer`, `llvm-tools`
-- profile: `default`
+- profile: `minimal`
 
 The file is read by rustup directly and by the flake through rust-overlay. Its own header states that deleting it breaks `nix develop` and `nix build`. The pin is not the minimum supported version: the root `Cargo.toml` declares `rust-version = "1.96"`. The pin states what the project builds with; `rust-version` states the oldest compiler the manifest accepts.
 
 ## Building with Cargo
 
 ```sh
-cargo build                        # default features: sandbox + world, no web UI
+cargo build                        # default features: world-state + sandbox-exec, no web UI
 cargo build --features web         # the web variant
 cargo build --release              # release profile, default features
 cargo build --release --features web
@@ -70,9 +70,9 @@ The root crate's `[features]` table in `pkgs/id/Cargo.toml` is the whole feature
 
 - A default build already has no web UI: `web` is opt-in and is not in `default`.
 - `cargo build --no-default-features` turns the root `world-state` and `sandbox-exec` features off. `id-worlds` remains an unconditional dependency and currently keeps its own state API compiled internally; the root facade and CLI do not surface that capability unless `world-state` is enabled. The `id world` help tree remains visible, but world commands fail with an explicit world-state-unavailable error. A build with `world-state` alone keeps journal/rendering commands and reports execution commands and `id match-audit` unavailable.
-- The Nix `id-lib` package sets `buildNoDefaultFeatures = true` and then re-adds the two legacy aliases with `buildFeatures = ["sandbox", "world"]`; those aliases resolve to `sandbox-exec` and `world-state`. The shipped lib build is therefore the default-feature build without `web` and without `ssh` — the same feature set as a plain `cargo build`.
+- The Nix `id-lib` package sets `buildNoDefaultFeatures = true` and reads `buildFeatures = variantsConfig.variant.lib.features` from `composition/variants.toml` (`["sandbox-exec", "world-state"]`). The shipped lib build is therefore the default-feature build without `web` and without `ssh` — the same feature set as a plain `cargo build`.
 
-The Nix `id-web` package, the flake's default package, builds with `buildFeatures = ["web", "sandbox", "ssh", "world"]`. Both packages install the same single binary as `bin/id`. See [Release and rollout](release-and-rollout.md).
+The Nix `id-web` package, the flake's default package, reads `buildFeatures = variantsConfig.variant.web.features` from `composition/variants.toml` (`["web", "sandbox-exec", "ssh", "world-state"]`). Both packages install the same single binary as `bin/id`. See [Release and rollout](release-and-rollout.md).
 
 ## Web assets
 
@@ -82,11 +82,12 @@ The web variant embeds the frontend at compile time, so the frontend is built fi
 cd web && bun install && bun run build
 ```
 
-The `web/package.json` build script is three steps:
+The `web/package.json` build script is four steps:
 
 | Script           | Command                                                                                                                              |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `build:js`       | `bun build src/main.ts --outdir=dist --minify --sourcemap=external --entry-naming=[name].[hash].js`                                  |
+| `build:sw`       | `bun build src/sw.ts --outdir=dist --minify --entry-naming=[name].js`                                                                |
 | `build:css`      | `node_modules/.bin/tailwindcss -i src/input.css -o dist/styles.css --minify`                                                         |
 | `build:manifest` | `bun run scripts/build-manifest.ts` — renames the stylesheet to its hashed name and writes the asset manifest the templates consume. |
 

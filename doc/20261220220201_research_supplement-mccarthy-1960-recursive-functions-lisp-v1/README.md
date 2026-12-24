@@ -3,7 +3,7 @@
 - **Batch / Track**: `21513-b461` / Track A (`A613-A615`)
 - **Tracking Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - John McCarthy, "Recursive Functions of Symbolic Expressions and Their Computation by Machine, Part I", *Communications of the ACM*, Vol. 3, Issue 4, April 1960 (MIT; Stanford archive PDF): https://www-formal.stanford.edu/jmc/recursive.pdf
+  - John McCarthy, "Recursive Functions of Symbolic Expressions and Their Computation by Machine, Part I", _Communications of the ACM_, Vol. 3, Issue 4, April 1960 (MIT; Stanford archive PDF): https://www-formal.stanford.edu/jmc/recursive.pdf
 
 ## 1. Historical Context and Motivation
 
