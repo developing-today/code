@@ -37,7 +37,7 @@ proptest! {
         prop_assert!(matches!(
             evaluate_connect(None, &rel1, Some(&initial_refs)),
             ConnectVerdict::FirstConnect { .. }
-        ));
+        ), "expected FirstConnect");
 
         let mut baseline = CapBaseline::establish(
             &world_id,
@@ -55,7 +55,7 @@ proptest! {
         prop_assert!(matches!(
             evaluate_connect(Some(&baseline), &rel2, Some(&narrower_refs)),
             ConnectVerdict::Proceed { narrowed: true, .. }
-        ));
+        ), "expected Proceed");
 
         let narrowed = baseline.narrow(
             &rel2,

@@ -146,7 +146,7 @@ proptest! {
             },
             now,
         );
-        prop_assert!(matches!(wrong_ns, Err(CreationDenial::WrongNamespace { .. })));
+        prop_assert!(matches!(wrong_ns, Err(CreationDenial::WrongNamespace { .. })), "expected Err");
 
         let wrong_act = ledger.authorize(
             &objects_only,

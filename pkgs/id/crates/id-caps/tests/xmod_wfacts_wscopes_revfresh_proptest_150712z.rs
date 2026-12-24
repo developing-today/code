@@ -191,7 +191,7 @@ proptest! {
             prop_assert!(matches!(
                 decision,
                 FreshnessDecision::Refuse(FreshnessRefusal::Behind { .. })
-            ));
+            ), "expected Refuse");
         } else if elapsed > max_age {
             prop_assert_eq!(
                 decision,

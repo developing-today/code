@@ -211,11 +211,11 @@ proptest! {
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": format!("wss://{host}/bad"),
             "max_message_bytes": 0,
-        })).is_err());
+        })).is_err(), "expected match");
         prop_assert!(validate_ws_connect(&serde_json::json!({
             "url": format!("wss://{host}/bad"),
             "idle_timeout_ms": MAX_WS_IDLE_TIMEOUT_MS + 1,
-        })).is_err());
+        })).is_err(), "expected match");
 
         // ws.send requires XOR of text or data.
         let send_text = validate_ws_send(&serde_json::json!({
@@ -227,7 +227,7 @@ proptest! {
             "socket": socket,
             "text": "a",
             "data": "YQ==",
-        })).is_err());
+        })).is_err(), "expected match");
         prop_assert_eq!(validate_ws_close(&serde_json::json!({ "socket": socket })).ok(), Some(socket));
 
         // net.connect, net.send, net.close consistency.
@@ -246,7 +246,7 @@ proptest! {
         prop_assert!(validate_net_connect(&serde_json::json!({
             "host": host,
             "port": 0,
-        })).is_err());
+        })).is_err(), "expected match");
 
         prop_assert_eq!(
             validate_net_send(&serde_json::json!({ "socket": socket, "data": "AQID" })).ok(),
@@ -256,7 +256,7 @@ proptest! {
         prop_assert!(validate_net_send(&serde_json::json!({
             "socket": socket,
             "data": too_big_b64,
-        })).is_err());
+        })).is_err(), "expected match");
         prop_assert_eq!(validate_net_close(&serde_json::json!({ "socket": socket })).ok(), Some(socket));
     }
 }

@@ -137,7 +137,7 @@ proptest! {
         prop_assert!(matches!(
             evaluate_connect(None, "rel-1", Some(&new_refs)),
             ConnectVerdict::FirstConnect { .. }
-        ));
+        ), "expected FirstConnect");
         prop_assert!(matches!(
             evaluate_connect(None, "rel-1", None),
             ConnectVerdict::Hold(_)
@@ -171,7 +171,7 @@ proptest! {
             prop_assert!(matches!(
                 verdict,
                 ConnectVerdict::Proceed { narrowed, .. } if narrowed == expected_narrowed
-            ));
+            ), "expected Proceed");
         } else {
             prop_assert!(matches!(verdict, ConnectVerdict::Hold(diff) if diff.triggers()));
         }
@@ -288,7 +288,7 @@ proptest! {
         prop_assert!(matches!(
             agreement_v1.evaluate_against_baseline(None, &PROVIDER_REGISTRY),
             ConnectVerdict::FirstConnect { .. }
-        ));
+        ), "expected FirstConnect");
 
         let mut store = BaselineStore::new();
         store.insert(CapBaseline::establish(
@@ -309,6 +309,6 @@ proptest! {
         // Reconnecting on a new release with identical or narrower grants proceeds without Hold.
         let agreement_v2 = make_agreement_for_caps(&world_id, "sha256:rel-v2", &["world.info"], seq + 1);
         let verdict_v2 = agreement_v2.evaluate_against_baseline(Some(stored), &PROVIDER_REGISTRY);
-        prop_assert!(matches!(verdict_v2, ConnectVerdict::Proceed { .. }));
+        prop_assert!(matches!(verdict_v2, ConnectVerdict::Proceed { .. }), "expected Proceed");
     }
 }

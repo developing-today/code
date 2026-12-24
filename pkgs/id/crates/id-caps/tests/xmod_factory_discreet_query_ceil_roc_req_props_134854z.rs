@@ -74,7 +74,7 @@ proptest! {
         // Certified scan using a capability missing from `declared` fails with UndeclaredUse.
         let used_world = make_scan(BTreeSet::from(["world.info".to_owned()]), true, false);
         let err = verify_factory_discreetness(&used_world, &BTreeSet::new());
-        prop_assert!(matches!(err, Err(DiscreetnessRefusal::UndeclaredUse { .. })));
+        prop_assert!(matches!(err, Err(DiscreetnessRefusal::UndeclaredUse { .. })), "expected Err");
 
         // Certified empty scan is always discreet and projects to an empty read-only sense key.
         let empty_scan = make_scan(BTreeSet::new(), true, false);
@@ -114,7 +114,7 @@ proptest! {
         // Attenuating to a strictly later expiry fails closed with LaterExpiry.
         let later = expires_at.saturating_add(later_delta);
         let err = cap.attenuate(later, ceiling);
-        prop_assert!(matches!(err, Err(CeilingAttenuateError::LaterExpiry { .. })));
+        prop_assert!(matches!(err, Err(CeilingAttenuateError::LaterExpiry { .. })), "expected Err");
     }
 
     #[test]

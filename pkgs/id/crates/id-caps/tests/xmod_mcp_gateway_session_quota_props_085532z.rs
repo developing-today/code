@@ -150,7 +150,7 @@ proptest! {
         prop_assert!(matches!(
             ExactShare::try_new(n1, 0, ResourceDimension::ComputeFuel),
             Err(QuotaCapError::ZeroPoolDimension { .. })
-        ));
+        ), "expected Err");
 
         // ExactShare ordering matches u128 cross-multiplication.
         let s1 = ExactShare::new(n1, d1).expect("nonzero denominator");
@@ -186,7 +186,7 @@ proptest! {
         prop_assert!(matches!(
             DrfScheduler::new(bad_pool),
             Err(QuotaCapError::ZeroPoolDimension { .. })
-        ));
+        ), "expected Err");
 
         // Valid pool satisfies conservation invariant immediately.
         let sched = DrfScheduler::new(pool).expect("all-nonzero pool succeeds");

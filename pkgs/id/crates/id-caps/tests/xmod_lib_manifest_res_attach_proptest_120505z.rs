@@ -166,7 +166,7 @@ proptest! {
         prop_assert!(matches!(
             cyclic.outcome,
             ResolutionOutcome::Refused(ResolutionRefusal::Cycle { .. })
-        ));
+        ), "expected Refused");
     }
 
     /// `AttachmentRegistry` enforces intersection-only capability composition,
@@ -222,7 +222,7 @@ proptest! {
             prop_assert!(snap.is_attached("ent-1", "blake3:reader1"));
             prop_assert!(registry.attachment("ent-1", "blake3:reader1").is_some());
         } else {
-            prop_assert!(matches!(res, Err(AttachRefusal::CapabilityWidening { .. })));
+            prop_assert!(matches!(res, Err(AttachRefusal::CapabilityWidening { .. })), "expected Err");
             let snap = registry.begin_tick();
             prop_assert!(!snap.is_attached("ent-1", "blake3:reader1"));
         }

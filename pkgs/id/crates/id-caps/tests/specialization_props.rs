@@ -334,7 +334,7 @@ proptest! {
         prop_assert!(matches!(
             validate_specializations(&m_div_contra, None, &PROVIDER_REGISTRY),
             Err(SpecializationError::EquivalenceContradiction { .. })
-        ));
+        ), "expected Err");
 
         let m_affects_contra = make_single_entry_manifest(
             EquivalenceMode::IdenticalRules,
@@ -345,7 +345,7 @@ proptest! {
         prop_assert!(matches!(
             validate_specializations(&m_affects_contra, None, &PROVIDER_REGISTRY),
             Err(SpecializationError::EquivalenceContradiction { .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]
@@ -458,7 +458,7 @@ proptest! {
         prop_assert!(mismatch.findings.iter().any(|f| matches!(
             f,
             ParityDriftFinding::PlatformMismatch { .. }
-        )));
+        )), "expected PlatformMismatch");
 
         // Epoch regression -> Blocking.
         let mut earlier = snap.clone();
@@ -468,7 +468,7 @@ proptest! {
         prop_assert!(regressed.findings.iter().any(|f| matches!(
             f,
             ParityDriftFinding::EpochRegression { .. }
-        )));
+        )), "expected EpochRegression");
 
         // Same-epoch equivocation -> Blocking.
         let mut equiv = snap.clone();
@@ -479,7 +479,7 @@ proptest! {
             prop_assert!(eq_report.findings.iter().any(|f| matches!(
                 f,
                 ParityDriftFinding::SameEpochDeclarationEquivocation { .. }
-            )));
+            )), "expected SameEpochDeclarationEquivocation");
         }
     }
 
@@ -532,7 +532,7 @@ proptest! {
                 broke_passing_preflight: true,
                 ..
             }
-        )));
+        )), "expected ActiveCapabilityDropped");
         prop_assert!(report.requires_blocking_action());
         prop_assert!(report.has_regressions());
 
@@ -540,12 +540,12 @@ proptest! {
             prop_assert!(report.findings.iter().any(|f| matches!(
                 f,
                 ParityDriftFinding::DivergenceSeverityEscalated { .. }
-            )));
+            )), "expected DivergenceSeverityEscalated");
         } else if after_div < before_div {
             prop_assert!(report.findings.iter().any(|f| matches!(
                 f,
                 ParityDriftFinding::DivergenceSeverityReduced { .. }
-            )));
+            )), "expected DivergenceSeverityReduced");
         }
 
         let max_sev = report
@@ -574,7 +574,7 @@ proptest! {
         prop_assert!(restored_report.findings.iter().any(|f| matches!(
             f,
             ParityDriftFinding::ActiveCapabilityRestored { .. }
-        )));
+        )), "expected ActiveCapabilityRestored");
     }
 
     #[test]

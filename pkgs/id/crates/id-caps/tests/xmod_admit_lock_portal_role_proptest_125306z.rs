@@ -85,11 +85,11 @@ proptest! {
         }
         let res = check_portal_message(&sender, &receiver, "world-a", "world-b", msg_bytes);
         if !sender_granted {
-            prop_assert!(matches!(res, Err(PortalRefusal::SenderNotGranted { .. })));
+            prop_assert!(matches!(res, Err(PortalRefusal::SenderNotGranted { .. })), "expected Err");
         } else if !receiver_granted {
-            prop_assert!(matches!(res, Err(PortalRefusal::PeerNotGranted { .. })));
+            prop_assert!(matches!(res, Err(PortalRefusal::PeerNotGranted { .. })), "expected Err");
         } else if msg_bytes > MAX_PORTAL_MESSAGE_BYTES {
-            prop_assert!(matches!(res, Err(PortalRefusal::MessageTooLarge { .. })));
+            prop_assert!(matches!(res, Err(PortalRefusal::MessageTooLarge { .. })), "expected Err");
         } else {
             prop_assert!(res.is_ok());
         }
@@ -101,7 +101,7 @@ proptest! {
             prop_assert!(matches!(
                 check_portal_message(&sender, &receiver, "world-a", "world-b", 16),
                 Err(PortalRefusal::SenderRevoked { .. })
-            ));
+            ), "expected Err");
         }
 
         // Rate window admits exactly PORTAL_RATE_LIMIT messages within one window,
@@ -114,7 +114,7 @@ proptest! {
         prop_assert!(matches!(
             win.admit(start_ms),
             Err(PortalRefusal::RateLimited { .. })
-        ));
+        ), "expected Err");
         prop_assert!(win.admit(start_ms + PORTAL_RATE_WINDOW_MS).is_ok());
     }
 

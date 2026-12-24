@@ -94,7 +94,7 @@ proptest! {
             // Releasing members down to lower_cap clears over_cap.
             let to_release = usize::try_from(cap - lower_cap).unwrap_or(0);
             for i in 0..to_release {
-                prop_assert!(pop.release("participant", &format!("agent-{i}")));
+                prop_assert!(pop.release("participant", &format!("agent-{i}")), "expected match");
             }
             prop_assert!(pop.over_cap(&store.profile().population).is_empty());
         }
@@ -314,7 +314,7 @@ proptest! {
             if let Some(delta) = work_delta {
                 prop_assert!(delta.stalled_items.contains(&item_id));
             }
-            prop_assert!(summary.to_text().contains(&format!("stalled #{item_id}")));
+            prop_assert!(summary.to_text().contains(&format!("stalled #{item_id}")), "expected match");
         }
     }
 }

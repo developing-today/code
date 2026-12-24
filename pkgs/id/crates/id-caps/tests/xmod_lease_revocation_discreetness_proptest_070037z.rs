@@ -110,7 +110,7 @@ proptest! {
             prop_assert!(matches!(
                 res,
                 Err(LeasePolicyError::RequestedTtlBelowMin { .. })
-            ));
+            ), "expected Err");
         } else {
             let Ok(terms) = res else {
                 prop_assert!(false, "valid ttl must negotiate cleanly");

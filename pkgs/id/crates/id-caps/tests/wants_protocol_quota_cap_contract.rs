@@ -682,13 +682,13 @@ proptest! {
         suffix in "[a-z0-9_-]{1,16}",
     ) {
         prop_assert!(is_valid_subscope(&parent, &parent));
-        prop_assert!(is_valid_subscope(&parent, &format!("{parent}/{suffix}")));
-        prop_assert!(is_valid_subscope(&parent, &format!("{parent}:{suffix}")));
+        prop_assert!(is_valid_subscope(&parent, &format!("{parent}/{suffix}")), "expected match");
+        prop_assert!(is_valid_subscope(&parent, &format!("{parent}:{suffix}")), "expected match");
         // Prefix-collision escape without '/' or ':' delimiter must fail.
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}{suffix}")));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}{suffix}")), "expected match");
         // Trailing delimiter with empty suffix must fail.
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}/")));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}:")));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}/")), "expected match");
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}:")), "expected match");
         prop_assert!(!is_valid_subscope("", &parent));
         prop_assert!(!is_valid_subscope(&parent, ""));
     }

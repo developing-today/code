@@ -61,8 +61,8 @@ proptest! {
 
         // Malformed strings are refused.
         prop_assert!(LibraryVersion::parse("").is_err());
-        prop_assert!(LibraryVersion::parse(&format!("{major}.{minor}.{patch}.1")).is_err());
-        prop_assert!(LibraryVersion::parse(&format!("v{major}.{minor}.{patch}")).is_err());
+        prop_assert!(LibraryVersion::parse(&format!("{major}.{minor}.{patch}.1")).is_err(), "expected match");
+        prop_assert!(LibraryVersion::parse(&format!("v{major}.{minor}.{patch}")).is_err(), "expected match");
     }
 
     #[test]
@@ -104,7 +104,7 @@ proptest! {
         prop_assert!(matches!(
             reg.attach("intruder", "ent-1", offer.clone()),
             Err(AttachRefusal::NotAuthorized { .. })
-        ));
+        ), "expected Err");
 
         let permitted: BTreeSet<String> = held_caps.intersection(&ceiling).cloned().collect();
         let fits = requirements.is_subset(&permitted);

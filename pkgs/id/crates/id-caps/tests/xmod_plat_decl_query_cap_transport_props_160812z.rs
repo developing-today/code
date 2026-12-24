@@ -138,7 +138,7 @@ proptest! {
             prop_assert_eq!(att.is_expired(now), now >= narrower);
             let res = serve(&att, &q, &snap, &Profile::INITIAL, now);
             if now >= narrower {
-                prop_assert!(matches!(res, Err(ServeError::Expired { .. })));
+                prop_assert!(matches!(res, Err(ServeError::Expired { .. })), "expected Err");
             } else {
                 let page = res.expect("valid non-expired cap must serve");
                 prop_assert_eq!(page.rows.len(), 1);

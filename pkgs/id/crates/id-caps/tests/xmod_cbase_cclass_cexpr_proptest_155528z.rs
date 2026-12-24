@@ -65,7 +65,7 @@ proptest! {
         prop_assert!(matches!(
             evaluate_connect(None, &rel1, Some(&wide_refs)),
             ConnectVerdict::FirstConnect { .. }
-        ));
+        ), "expected FirstConnect");
 
         let mut bl = CapBaseline::establish(
             &world,
@@ -83,7 +83,7 @@ proptest! {
         prop_assert!(matches!(
             evaluate_connect(Some(&bl), &rel2, Some(&narrow_refs)),
             ConnectVerdict::Proceed { narrowed: true, .. }
-        ));
+        ), "expected Proceed");
 
         prop_assert!(bl.narrow(
             &rel2,
@@ -160,7 +160,7 @@ proptest! {
         prop_assert!(matches!(
             evaluate_requirements(&doc, &denied_ctx),
             EvalOutcome::Unsatisfied { .. }
-        ));
+        ), "expected Unsatisfied");
 
         // Unsupported schema versions fail closed on TOML parse.
         let bad_toml = format!("schema_version = {bad_schema}\n[required]\ncap = \"time.now\"\n");

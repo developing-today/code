@@ -497,7 +497,7 @@ proptest! {
                 kind: RefusalKind::RateLimited,
                 ..
             })
-        ));
+        ), "expected Refused");
 
         // Exactly at window expiry: slides out and executes.
         let allowed = session.act(

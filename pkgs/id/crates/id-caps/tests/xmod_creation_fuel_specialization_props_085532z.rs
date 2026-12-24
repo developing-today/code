@@ -143,7 +143,7 @@ proptest! {
         }
         // Next request exceeds quota and records an exhaustion event.
         let denied = ledger.authorize(&narrowed, &req, now);
-        prop_assert!(matches!(denied, Err(CreationDenial::QuotaExhausted { .. })));
+        prop_assert!(matches!(denied, Err(CreationDenial::QuotaExhausted { .. })), "expected Err");
         prop_assert_eq!(ledger.used(&narrowed.grant), eff_quota);
         prop_assert!(!ledger.exhaustion_events().is_empty());
     }

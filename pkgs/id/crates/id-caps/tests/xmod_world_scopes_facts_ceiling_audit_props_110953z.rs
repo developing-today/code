@@ -158,7 +158,7 @@ proptest! {
 
         // Non-forward epoch must be refused.
         let stale = decoded.verify_and_validate(&platform, Some(epoch));
-        prop_assert!(matches!(stale, Err(WorldFactsRefusal::EpochNotForward { .. })));
+        prop_assert!(matches!(stale, Err(WorldFactsRefusal::EpochNotForward { .. })), "expected Err");
 
         // Flipping any bit in the signature fails closed.
         let mut tampered = wire;
@@ -239,7 +239,7 @@ proptest! {
             prop_assert!(matches!(
                 finding,
                 CeilingAuditFinding::PurityLevelExceedsDeclaration { .. }
-            ));
+            ), "expected PurityLevelExceedsDeclaration");
         }
     }
 
