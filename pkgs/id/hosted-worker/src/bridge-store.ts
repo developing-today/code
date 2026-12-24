@@ -625,6 +625,33 @@ export class BridgeStore {
     this.sql.exec("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')");
   }
 
+  /** The sync-set keys of one range-index bucket (#29782): each id
+   * once, as `syncEntries` lists it. */
+  bucketKeys(author: string, bucket: number): { author: string; seq: number; id: string }[] {
+    const from = bucket * 2 ** RANGE_BUCKET_SHIFT;
+    const to = from + 2 ** RANGE_BUCKET_SHIFT;
+    const byId = new Map<string, { author: string; seq: number; id: string }>();
+    const add = (seq: number, id: string) => {
+      if (!byId.has(id)) byId.set(id, { author, seq, id });
+    };
+    for (const table of ["bridge_events", "bridge_waiting"]) {
+      for (const r of this.sql
+        .exec(`SELECT seq, id FROM ${table} WHERE author = ? AND seq >= ? AND seq < ?`, author, from, to)
+        .toArray()) {
+        add(Number(r.seq), String(r.id));
+      }
+    }
+    for (const h of this.proofHeaders(author)) if (h.seq >= from && h.seq < to) add(h.seq, h.id);
+    return [...byId.values()];
+  }
+
+  /** The range index as `IndexedRangeParty` reads it, built first if
+   * the store has none yet. */
+  rangeIndex(): this {
+    if (!this.rangeIndexReady()) this.rebuildRangeIndex();
+    return this;
+  }
+
   /** The range index's buckets with entries, in key order. */
   rangeBuckets(): RangeBucket[] {
     return this.sql
