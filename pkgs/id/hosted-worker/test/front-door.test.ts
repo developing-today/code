@@ -1388,3 +1388,99 @@ test("GET /v1/capabilities does not expose caller directory entries or alter 503
   assert.equal(((await tenantScript.json()) as { error: string }).error, "tenant_worker_mismatch");
 });
 
+
+test("the registry and migration directory reads start together", async () => {
+  const started: string[] = [];
+  let registryAnswered = false;
+  const tenancyDb: TenancyDatabase = {
+    prepare(_query: string) {
+      return {
+        bind(bindingId: string) {
+          return {
+            async first<T extends Record<string, unknown>>(): Promise<T | null> {
+              started.push("registry");
+              // Answer only once the next turn has run: a front door
+              // that waited for this read before asking the directory
+              // would show the directory starting after it.
+              await new Promise((r) => setTimeout(r, 5));
+              registryAnswered = true;
+              return {
+                binding_id: bindingId,
+                binding_status: "active",
+                account_state: "active",
+                tenant_jurisdiction: "us",
+              } as unknown as T;
+            },
+          };
+        },
+      };
+    },
+  };
+  const projection = migrationProjection({
+    subject_key: "subject-1",
+    binding_id: A,
+    jurisdiction: "us",
+    jurisdiction_pending: null,
+    migration_id: null,
+    phase: "stable",
+    routing_epoch: 0,
+  });
+  const directory: HostedDirectoryDatabase = {
+    prepare(query: string) {
+      const inner = projection.prepare(query);
+      return {
+        bind(...values: Array<string | number | null>) {
+          const bound = inner.bind(...values);
+          return {
+            async first<T extends Record<string, unknown>>(): Promise<T | null> {
+              started.push(registryAnswered ? "directory-after" : "directory");
+              return await bound.first<T>();
+            },
+            all: bound.all,
+          };
+        },
+      };
+    },
+  } as HostedDirectoryDatabase;
+  const { env, calls } = makeEnv({}, tenancyDb);
+  const response = await worker.fetch(front("/v1/state"), { ...env, HOSTED_DIRECTORY: directory } as never);
+  assert.equal(response.status, 200);
+  assert.equal(calls.stub, 1);
+  assert.deepEqual(started.sort(), ["directory", "directory", "registry"]);
+});
+
+test("a refused registry read does not leave the directory read unhandled", async () => {
+  const rejections: unknown[] = [];
+  const onRejection = (e: unknown) => rejections.push(e);
+  process.on("unhandledRejection", onRejection);
+  try {
+    const { env, calls } = makeEnv(
+      {},
+      registryDb(() => null),
+    );
+    const failing: HostedDirectoryDatabase = {
+      prepare() {
+        return {
+          bind() {
+            return {
+              async first(): Promise<never> {
+                throw new Error("directory offline");
+              },
+              async all(): Promise<never> {
+                throw new Error("directory offline");
+              },
+            };
+          },
+        };
+      },
+    } as unknown as HostedDirectoryDatabase;
+    const response = await worker.fetch(front("/v1/state"), { ...env, HOSTED_DIRECTORY: failing } as never);
+    assert.equal(response.status, 403);
+    assert.equal(((await response.json()) as { error: string }).error, "registry_binding_missing");
+    assert.equal(calls.stub, 0);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(rejections, []);
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+});
