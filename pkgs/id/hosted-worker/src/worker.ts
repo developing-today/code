@@ -37,14 +37,21 @@ import {
   tenantWorkerStub,
 } from "./routing.ts";
 import { HDR_PUBLICATION_PUBLISHER, HDR_PUBLICATION_SWEEP } from "./public-plane-do.ts";
-import { authenticateFrontDoor, frontDoorCallersFromEnv, type FrontDoorCaller } from "./front-door-auth.ts";
+import { authenticateFrontDoor, cachedFrontDoorCallersFromEnv, type FrontDoorCaller } from "./front-door-auth.ts";
 import {
   mintWorldCallerContext,
   WORLD_CALLER_CONTEXT_HEADER,
   type WorldCallerContextConfig,
 } from "./world-caller-context.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
-import { HDR_REGISTRY_STAMP, registryStamp } from "./registry-stamp.ts";
+import {
+  HDR_REGISTRY_DROP,
+  HDR_REGISTRY_STAMP,
+  RegistryRowCache,
+  dropRegistryStamp,
+  registryCacheTtl,
+  registryStamp,
+} from "./registry-stamp.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
 import { workerMigrationPorts } from "./migration-coordinator.ts";
@@ -113,6 +120,9 @@ interface Env extends CapabilitiesEnv {
   MIGRATION_OPERATOR_TOKEN?: string;
   /** The central account/binding registry. Missing configuration fails closed. */
   TENANCY_DB?: TenancyDatabase;
+  /** #29625: how long, in ms, the front door may route a bodyless
+   * data-plane request on a cached registry row. Absent or 0 is off. */
+  REGISTRY_CACHE_TTL_MS?: string;
   /** Pinned binding-service key for signed central-registry rebind writes. */
   REBIND_SERVICE_PUBLIC_KEY?: string;
   /** Shared write token for the login service's verified initial account/binding records. */
@@ -393,7 +403,48 @@ async function worldSessionFetch(
   }
 }
 
-export default {
+/** Registry rows this isolate has routed on (#29625). */
+const registryRows = new RegistryRowCache();
+/** Requests being retried after a stale cached row: they read fresh. */
+const freshRegistryRead = new WeakSet<Request>();
+
+/** Data-plane routes, the only ones that may route on a cached row:
+ * every other branch reaches an object that does not verify a stamp. */
+function registryCacheableRoute(pathname: string): boolean {
+  if (pathname === "/v1/tenant" || pathname.startsWith("/v1/tenant/")) return false;
+  if (pathname === "/v1/publications" || pathname.startsWith("/v1/publications/")) return false;
+  if (pathname.startsWith("/v1/internal/")) return false;
+  return !isWorldSessionPath(pathname);
+}
+
+async function isRegistryStale(response: Response): Promise<boolean> {
+  if (response.status !== 409) return false;
+  try {
+    return ((await response.clone().json()) as { error?: unknown }).error === "registry_stale";
+  } catch {
+    return false;
+  }
+}
+
+/** After a rebind commits (#29625), forget this isolate's cached row
+ * and tell the binding's UserDO to verify its next request against the
+ * central row, so the new ID key takes effect at once rather than
+ * after the verify age. Only the jurisdiction the central tenant row
+ * names is called, so no object is created anywhere else. A failure
+ * here leaves the verify age as the bound; the rebind stands. */
+async function dropRegistryStampAfterRebind(env: Env, response: Response): Promise<void> {
+  try {
+    const bindingId = ((await response.clone().json()) as { binding_id?: unknown }).binding_id;
+    if (typeof bindingId !== "string") return;
+    registryRows.delete(bindingId);
+    const row = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+    await dropRegistryStamp(env.USERS, bindingId, row?.tenantJurisdiction);
+  } catch (e) {
+    console.error("registry stamp drop failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
+const frontDoor = {
   async fetch(req: Request, env: Env): Promise<Response> {
     try {
       if (env.TENANT_DB_ID !== undefined) return await tenantWorkerFetch(req, env);
@@ -411,7 +462,9 @@ export default {
         });
       }
       if (url.pathname.startsWith("/v1/internal/bindings/")) {
-        return await handleRebindRequest(req, env);
+        const response = await handleRebindRequest(req, env);
+        if (response.status === 200) await dropRegistryStampAfterRebind(env, response);
+        return response;
       }
       if (url.pathname.startsWith("/v1/internal/tenancy/")) {
         return await handleInitialBindingRequest(req, env);
@@ -433,13 +486,27 @@ export default {
       // routing input for everything below. The migration-operator
       // branch above is exempt: it carries its own dedicated
       // operator credential (MIGRATION_OPERATOR_TOKEN).
-      const caller = authenticateFrontDoor(req, frontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
+      const caller = authenticateFrontDoor(req, cachedFrontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
       const bindingId = caller.bindingId;
       // #29625: the central registry read and the migration directory
       // reads are independent, so all three start together and a
       // request pays one round trip, not two. Their results are still
       // checked in the same order: the registry refusals come first.
-      const registryRead = new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+      // A bodyless data-plane request may route on a cached row when
+      // the cache is on: the UserDO verifies the forwarded stamp, and
+      // a stale one is retried once below on a fresh read. Bodies are
+      // never replayed, so requests with one always read fresh.
+      const registryTtl = registryCacheTtl(env.REGISTRY_CACHE_TTL_MS);
+      const registryCacheable =
+        registryTtl > 0 &&
+        !env.HOSTED_DIRECTORY &&
+        (req.method === "GET" || req.method === "HEAD") &&
+        !freshRegistryRead.has(req) &&
+        registryCacheableRoute(url.pathname);
+      const cachedRow = registryCacheable ? registryRows.get(bindingId, registryTtl) : null;
+      const registryRead = cachedRow
+        ? Promise.resolve(cachedRow.binding)
+        : new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
       const directoryRead = env.HOSTED_DIRECTORY
         ? (async () => {
             const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY!);
@@ -631,14 +698,25 @@ export default {
       // from, for the UserDO to verify. Tenant Worker scripts cannot
       // read the central registry, so they get none.
       headers.delete(HDR_REGISTRY_STAMP);
-      if (!useTenantWorker) headers.set(HDR_REGISTRY_STAMP, await registryStamp(binding));
+      headers.delete(HDR_REGISTRY_DROP);
+      const stamp = useTenantWorker ? null : (cachedRow?.stamp ?? (await registryStamp(binding)));
+      if (stamp !== null) headers.set(HDR_REGISTRY_STAMP, stamp);
+      if (stamp !== null && registryCacheable && !cachedRow) registryRows.set(bindingId, binding, stamp);
       const forwarded = new Request(req.url, {
         method: req.method,
         headers,
         body: hasBody ? (req.body ?? undefined) : undefined,
         duplex: "half",
       } as RequestInit);
-      return await stub.fetch(forwarded);
+      const response = await stub.fetch(forwarded);
+      if (cachedRow && (await isRegistryStale(response))) {
+        // The cached row is stale: forget it and route once more on a
+        // fresh read. A retry that is refused again is answered as is.
+        registryRows.delete(bindingId);
+        freshRegistryRead.add(req);
+        return await frontDoor.fetch(req, env);
+      }
+      return response;
     } catch (e) {
       if (e instanceof FailClosed) return json({ error: e.code, message: e.message }, e.status);
       throw e;
@@ -697,3 +775,5 @@ export default {
     ).finally(() => background);
   },
 };
+
+export default frontDoor;

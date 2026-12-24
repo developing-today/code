@@ -128,7 +128,7 @@ async function copyBlobsBounded(
   from: Jurisdiction,
   to: Jurisdiction,
   cse: boolean,
-  blobs: readonly { hash: unknown; size: unknown }[],
+  blobs: readonly Readonly<Record<string, unknown>>[],
   concurrency: number,
   renewIntervalMs: number | null,
   setLease: (lease: MigrationLease) => void,
