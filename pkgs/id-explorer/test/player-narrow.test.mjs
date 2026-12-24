@@ -99,7 +99,8 @@ test("oracle: player and vault ship styles in player.css without runtime <style>
   }
   assert.doesNotMatch(playerHtml, /<style\b/i);
   assert.match(playerHtml, /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/)?player\.css["']/);
-  assert.match(starterTs, /superPage \? "style-src 'self' 'unsafe-inline'" : "style-src 'self'"/);
+  assert.doesNotMatch(starterTs, /style-src 'self' 'unsafe-inline'/);
+  assert.match(starterTs, /"style-src 'self'"/);
 
   const playerCssIdx = playerHtml.indexOf("player.css");
   const vaultCssIdx = playerHtml.indexOf("vault.css");

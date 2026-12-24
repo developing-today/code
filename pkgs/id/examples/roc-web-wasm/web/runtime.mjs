@@ -3,12 +3,19 @@
  *
  * Loads any import-free `.wasm` module compiled against
  * `pkgs/id/examples/roc-web-wasm/platform.roc` via `WebAssembly.instantiate`
- * with zero imports, drives its `web_*` ABI, and provides keyboard-to-terminal
- * encoding compatible with `Key.parse`.
+ * with zero imports, drives the `web_*` ABI v1 specified in `../ABI.md`, and
+ * provides keyboard-to-terminal encoding compatible with `Key.parse`.
  */
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+/** Coerce a viewport dimension to a non-negative integer BigInt for u64 ABI calls. */
+function toNonNegU64(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0n;
+  return BigInt(Math.trunc(n));
+}
 
 const REQUIRED_EXPORTS = [
   "memory",
@@ -167,16 +174,26 @@ export class WebWasmApp {
     if (bytes.length > 0) {
       new Uint8Array(this.ex.memory.buffer, ptr, bytes.length).set(bytes);
     }
+    let failed = false;
     try {
       return fn(ptr, bytes.length);
     } catch (err) {
+      failed = true;
       const crashMsg = this.lastError();
       if (crashMsg) {
         throw new Error(`roc-web-wasm guest crashed: ${crashMsg}`, { cause: err });
       }
       throw err;
     } finally {
-      this.ex.web_free(ptr, allocLen);
+      if (failed) {
+        try {
+          this.ex.web_free(ptr, allocLen);
+        } catch {
+          // Preserve the original guest crash diagnostic rather than masking it.
+        }
+      } else {
+        this.ex.web_free(ptr, allocLen);
+      }
     }
   }
 
@@ -220,14 +237,19 @@ export class WebWasmApp {
     this.update(0, JSON.stringify(eventObj));
   }
 
-  /** Current view string (either a Screen JSON v1 document or plain text). */
+  /**
+   * Current view string: a versioned JSON surface (`screen/1`, `text/1`,
+   * `semantic/1`, `semantic/2`, `form/1`, `widget/1`) or plain text.
+   */
   view() {
     return this._readOut(this.ex.web_view(this.model));
   }
 
   /** Viewport-aware view string. */
   layout(width, height) {
-    return this._readOut(this.ex.web_layout(this.model, BigInt(width), BigInt(height)));
+    return this._readOut(
+      this.ex.web_layout(this.model, toNonNegU64(width), toNonNegU64(height)),
+    );
   }
 
   /** Raw records JSON string. */
@@ -299,8 +321,10 @@ export function parseView(raw) {
         if (
           kind === "screen" &&
           version === 1 &&
-          typeof width === "number" &&
-          typeof height === "number" &&
+          Number.isInteger(width) &&
+          width >= 0 &&
+          Number.isInteger(height) &&
+          height >= 0 &&
           Array.isArray(rows)
         ) {
           const styles = own(doc, "styles");
@@ -326,7 +350,7 @@ export function parseView(raw) {
           return {
             kind: "text",
             version: 1,
-            width: typeof width === "number" ? width : 80,
+            width: Number.isInteger(width) && width > 0 ? width : 80,
             lines,
             text: lines.join("\n"),
           };
@@ -468,11 +492,14 @@ export function encodeKeyEvent(event) {
   ) {
     return null;
   }
-  if (Object.hasOwn(SPECIAL_KEYS, key)) {
-    return SPECIAL_KEYS[key];
+  if (key === "Tab" && event.shiftKey && !event.ctrlKey && !event.altKey) {
+    return "\x1b[Z";
   }
-  if (event.ctrlKey && !event.altKey) {
-    if (key.length === 1 && /^[a-z]$/i.test(key)) {
+  if (Object.hasOwn(SPECIAL_KEYS, key)) {
+    return event.ctrlKey || event.altKey ? null : SPECIAL_KEYS[key];
+  }
+  if (event.ctrlKey) {
+    if (!event.altKey && key.length === 1 && /^[a-z]$/i.test(key)) {
       return String.fromCharCode(key.toLowerCase().charCodeAt(0) - 96);
     }
     return null;

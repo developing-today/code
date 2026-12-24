@@ -1,0 +1,18 @@
+{
+  "created_on": "2026-10-25T22:14:46.65003Z",
+  "modified_on": "2026-10-25T22:15:15.411349Z",
+  "id": "cold-store-reaper",
+  "tag": "f39b3a62c0f94cbc97f5bab4573590a6",
+  "tags": null,
+  "deployment_id": "",
+  "tail_consumers": null,
+  "logpush": false,
+  "has_assets": false,
+  "has_modules": true,
+  "etag": "e7fd42bf377897aecb4d4567ed783ae5045e41fb7ad0194073f51e742c5dc912",
+  "handlers": ["fetch"],
+  "last_deployed_from": "api",
+  "compatibility_date": "2025-10-01",
+  "usage_model": "standard",
+  "routes": null
+}

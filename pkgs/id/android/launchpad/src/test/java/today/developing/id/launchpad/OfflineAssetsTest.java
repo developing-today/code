@@ -63,4 +63,32 @@ public class OfflineAssetsTest {
         assertEquals("try/player/player.css", OfflineAssets.resolve(ROOT + "player.css", false, null));
         assertEquals("application/octet-stream", OfflineAssets.mime(null));
     }
+
+    @Test public void mimeFailsClosedForUnknownExtensionsAndValidatesIds() {
+        assertEquals("text/html", OfflineAssets.mime("try/player/index.html"));
+        assertEquals("text/css", OfflineAssets.mime("try/player/player.css"));
+        assertEquals("application/json", OfflineAssets.mime("try/player/catalog.json"));
+        assertEquals("application/octet-stream", OfflineAssets.mime("try/player/unknown.txt"));
+        assertEquals("application/octet-stream", OfflineAssets.mime("try/player/icon.svg"));
+        assertEquals("application/octet-stream", OfflineAssets.mime(""));
+
+        assertTrue(OfflineAssets.isValidId("chess"));
+        assertTrue(OfflineAssets.isValidId("bill-split"));
+        assertTrue(OfflineAssets.isValidId("a".repeat(80)));
+        assertFalse(OfflineAssets.isValidId(null));
+        assertFalse(OfflineAssets.isValidId(""));
+        assertFalse(OfflineAssets.isValidId("-leading-dash"));
+        assertFalse(OfflineAssets.isValidId("Upper"));
+        assertFalse(OfflineAssets.isValidId("chess&room=1"));
+        assertFalse(OfflineAssets.isValidId("../chess"));
+        assertFalse(OfflineAssets.isValidId("a".repeat(81)));
+    }
+
+    @Test public void localOriginHelperMatchesOnlyAppAssetsOrigin() {
+        assertTrue(OfflineAssets.isLocalOrigin(OfflineAssets.page("chess")));
+        assertTrue(OfflineAssets.isLocalOrigin("https://appassets.androidplatform.net/try/community/target.mjs"));
+        assertFalse(OfflineAssets.isLocalOrigin("https://example.org/try/player/"));
+        assertFalse(OfflineAssets.isLocalOrigin(""));
+        assertFalse(OfflineAssets.isLocalOrigin(null));
+    }
 }

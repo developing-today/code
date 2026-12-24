@@ -1,6 +1,6 @@
 {
   "dependencies": {
-    "@simplewebauthn/server": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
     "@cloudflare/containers": "^0.3.7",
     "prosemirror-collab": "^1.3.1",
     "prosemirror-commands": "^1.7.2",
@@ -15,8 +15,9 @@
     "prosemirror-view": "^1.44.2"
   },
   "devDependencies": {
-    "@noble/hashes": "2.0.1",
-    "esbuild": "0.25.12",
+    "@noble/hashes": "2.5.1",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
     "wrangler": "^4.0.0"
   },
   "description": "id-explorer: the `id` web interface (pkgs/id, --features web) deployed as a Cloudflare Container behind a thin Worker on the fleet account.",

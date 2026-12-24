@@ -2,11 +2,14 @@
 
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
+use id_core::cap_area::{Area, TimeRange};
 use id_core::graph::delegation::{
-    DelegationError, Grant, MAX_NONCE_BYTES, Permission, Permissions, Scope,
+    DelegationError, Grant, GrantV2, MAX_NONCE_BYTES, NamespaceKind, Permission, Permissions, Scope,
 };
 use id_core::graph::space_binding::SpaceAddress;
 use id_core::graph::term::Term;
+use id_core::hash_profile::ProfileDispatch;
+use id_core::id_shape::HashProfile;
 
 fn sk(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -76,4 +79,161 @@ fn grant_sign_rejects_non_grantor_signing_key() {
     let g = sample_grant(&owner, &bob);
     assert!(g.sign("owner", &owner).is_ok());
     assert_eq!(g.sign("bob", &bob), Err(DelegationError::WrongSigner));
+}
+
+fn sample_grant_v2(
+    grantor: &SigningKey,
+    grantee: &SigningKey,
+    namespace_kind: NamespaceKind,
+    path_prefix: &[&str],
+    time: TimeRange,
+) -> GrantV2 {
+    GrantV2 {
+        grant: sample_grant(grantor, grantee),
+        namespace_kind,
+        area: Area {
+            namespace: "notes".to_owned(),
+            path_prefix: path_prefix.iter().map(|part| (*part).to_owned()).collect(),
+            time,
+        },
+    }
+}
+
+#[test]
+fn v2_grant_round_trips_canonical_area_and_signs_for_its_grantor() {
+    let owner = sk(20);
+    let bob = sk(21);
+    let grant = sample_grant_v2(
+        &owner,
+        &bob,
+        NamespaceKind::Communal,
+        &["docs", "private"],
+        TimeRange {
+            start: Some(1_100),
+            end: Some(1_900),
+        },
+    );
+
+    let payload = grant.payload_bytes().unwrap();
+    assert_eq!(GrantV2::from_payload(&payload).unwrap(), grant);
+    let signed = grant.sign("owner", &owner).unwrap();
+    assert_eq!(signed.payload, payload);
+    assert!(signed.id(HashProfile::RawBlake3_256).is_ok());
+    assert_eq!(
+        GrantV2::open(&signed, &ProfileDispatch::default()).unwrap(),
+        grant
+    );
+    assert_eq!(
+        grant.sign("wrong-key", &bob),
+        Err(DelegationError::WrongSigner)
+    );
+}
+
+#[test]
+fn v2_child_must_attenuate_namespace_area_time_permissions_and_scope() {
+    let owner = sk(30);
+    let bob = sk(31);
+    let carol = sk(32);
+    let mut parent = sample_grant_v2(
+        &owner,
+        &bob,
+        NamespaceKind::Owned,
+        &["docs"],
+        TimeRange {
+            start: Some(1_000),
+            end: Some(2_000),
+        },
+    );
+    parent.grant.permissions =
+        Permissions::of(&[Permission::Read, Permission::Append, Permission::Delegate]);
+    let parent_id = parent
+        .sign("owner", &owner)
+        .unwrap()
+        .id(HashProfile::RawBlake3_256)
+        .unwrap();
+    let mut child = sample_grant_v2(
+        &bob,
+        &carol,
+        NamespaceKind::Owned,
+        &["docs", "private"],
+        TimeRange {
+            start: Some(1_100),
+            end: Some(1_900),
+        },
+    );
+    child.grant.permissions = Permissions::of(&[Permission::Read]);
+    child.grant.predecessor = Some(parent_id);
+    // A sub-grant stays in the parent's space; sample_grant derives the
+    // space from its own grantor, so copy the parent's here.
+    child.grant.space = parent.grant.space.clone();
+    assert_eq!(child.validate_child(&parent, parent_id), Ok(()));
+
+    child.area.path_prefix = vec!["secrets".to_owned()];
+    assert_eq!(
+        child.validate_child(&parent, parent_id),
+        Err(DelegationError::ScopeExceeded)
+    );
+
+    child.area.path_prefix = vec!["docs".to_owned(), "private".to_owned()];
+    child.area.time = TimeRange {
+        start: Some(900),
+        end: Some(1_900),
+    };
+    assert_eq!(
+        child.validate_child(&parent, parent_id),
+        Err(DelegationError::ScopeExceeded)
+    );
+
+    child.area.time = TimeRange {
+        start: Some(1_100),
+        end: Some(1_900),
+    };
+    child.namespace_kind = NamespaceKind::Communal;
+    assert_eq!(
+        child.validate_child(&parent, parent_id),
+        Err(DelegationError::WrongSpace)
+    );
+}
+
+proptest::proptest! {
+    #[test]
+    fn v2_area_attenuation_accepts_generated_contained_children(
+        start in 1_000i64..=1_500,
+        end in 1_501i64..=2_000,
+        suffix in "[a-z]{1,8}",
+    ) {
+        let owner = sk(40);
+        let bob = sk(41);
+        let carol = sk(42);
+        let mut parent = sample_grant_v2(
+            &owner,
+            &bob,
+            NamespaceKind::Owned,
+            &["docs"],
+            TimeRange { start: Some(1_000), end: Some(2_000) },
+        );
+        parent.grant.permissions =
+            Permissions::of(&[Permission::Read, Permission::Delegate]);
+        let parent_id = parent
+            .sign("owner", &owner)
+            .unwrap()
+            .id(HashProfile::RawBlake3_256)
+            .unwrap();
+        let mut child = sample_grant_v2(
+            &bob,
+            &carol,
+            NamespaceKind::Owned,
+            &["docs", suffix.as_str()],
+            TimeRange { start: Some(start), end: Some(end) },
+        );
+        child.grant.permissions = Permissions::of(&[Permission::Read]);
+        child.grant.predecessor = Some(parent_id);
+        child.grant.space = parent.grant.space.clone();
+
+        // Oracle: component-wise Meadowcap containment plus a subset of
+        // signed permissions, scope, and grant lifetime.
+        proptest::prop_assert!(parent.area.contains(&child.area));
+        proptest::prop_assert!(parent.grant.permissions.covers(child.grant.permissions));
+        proptest::prop_assert_eq!(child.validate_child(&parent, parent_id), Ok(()));
+    }
 }

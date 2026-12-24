@@ -59,3 +59,4 @@ build-sh-test
 just-recipes-alias-admission
 doc
 signed-world-services-contract
+shell-conformance

@@ -184,7 +184,7 @@ test('oracle: music-jukebox.mjs • plant melody editor, Iroh-ID-signed id.super
 test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification, offline score fallback, and front-arcade richness+votes ranking',async()=>{
   const guiGame={id:'rally',title:'Rally',surface:'screen',launch:'/try/player/?app=rally',verified:true}
   const formGame={id:'habit-notes',title:'Habit Notes',surface:'semantic',launch:'/try/player/?app=habit-notes',verified:false}
-  const cliGame={id:'maze-text',title:'Maze CLI',surface:'text',launch:'/try/player/?app=maze-text',verified:false}
+  const cliGame={id:'maze-text',category:'game',title:'Maze CLI',surface:'text',launch:'/try/player/?app=maze-text',verified:false}
 
   const guiMeta=cabinetPreviewMeta(guiGame)
   const formMeta=cabinetPreviewMeta(formGame)
@@ -206,11 +206,17 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
   assert.equal(offline.scores[0].player,'Cached')
   assert.equal(offline.replays[0].id,'r1')
 
-  // Live /try/graph/api score & replay mapping.
+  // The graph feed rejects target + verb. Use the two supported read APIs.
   const live=await fetchCabinetScores(guiGame,{
     fetchImpl:async url=>{
-      assert.match(url,/\/try\/graph\/api\?feed=recent/)
-      return {ok:true,json:async()=>({items:[{actorName:'Alice',score:99,replayId:'rep-1'},{actorName:'Bob',score:75}]})}
+      const request=new URL(url,'https://id.test')
+      if(request.pathname==='/try/league/api'){
+        assert.equal(request.searchParams.get('scope'),guiGame.id)
+        return {ok:true,json:async()=>({rows:[{name:'Alice',score:99},{name:'Bob',score:75}]})}
+      }
+      assert.equal(request.pathname,'/try/runs')
+      assert.equal(request.searchParams.get('appId'),guiGame.id)
+      return {ok:true,json:async()=>({items:[{appId:guiGame.id,runId:'rep-123456',endedAt:1234}]})}
     },
   })
   assert.equal(live.online,true)
@@ -224,14 +230,14 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
     [
       cliGame,
       formGame,
-      {id:'unverified-gui',title:'Proto GUI',surface:'screen',launch:'/try/player/?app=unverified-gui',verified:false},
+      {id:'unverified-gui',category:'game',title:'Proto GUI',surface:'screen',launch:'/try/player/?app=unverified-gui',verified:false},
       guiGame,
     ],
     [
-      {actor:'a',game:'maze-text'},{actor:'a',game:'maze-text'},{actor:'a',game:'maze-text'},
+      {actor:'a',game:'maze-text'},{actor:'b',game:'unverified-gui'},
       {actor:'b',game:'unverified-gui'},{actor:'c',game:'unverified-gui'},{actor:'d',game:'unverified-gui'},
     ]
   )
-  assert.deepEqual(ranked.map(r=>r.id),['unverified-gui','rally','habit-notes','maze-text'])
-  assert.equal(ranked.find(r=>r.id==='maze-text').votes,1,'duplicate actor votes must be deduplicated')
+  assert.deepEqual(ranked.map(r=>r.id),['unverified-gui','rally'])
+  assert.equal(ranked.find(r=>r.id==='unverified-gui').votes,3,'duplicate actor votes must be deduplicated')
 })

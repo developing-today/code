@@ -1,3 +1,12 @@
+## Styled character-grid projection helper for Plaza ABI v1 worlds (`ABI.md`).
+##
+## `render_json` and `render_rows_json` emit the UTF-8 screen JSON document
+## returned by `plaza_view` and `plaza_layout`:
+## `{"kind":"screen","version":1,"width":<u64>,"height":<u64>,"rows":[...],"styles":[[...]]}`.
+##
+## Exposed by `platform.roc`, `platform-pure.roc`, `platform-no-caps.roc`,
+## and `package.roc`; mirrored for non-Roc guests in `../zig-sdk/src/screen.zig`
+## and `../rust-world/src/screen.rs`.
 import RocGrid
 Screen := {
     width : U64,
@@ -12,8 +21,16 @@ Screen := {
         cells: List.repeat({ ch: " ", fg: 0, bg: 0, bold: Bool.False }, width * height),
     }
 
+    ## Half-open integer range `[start, end)`. Returns `[]` when `end <= start`
+    ## instead of underflowing `U64`.
     range : U64, U64 -> List(U64)
-    range = |start, end| List.map_with_index(List.repeat(0, end - start), |_, i| start + i)
+    range = |start, end| {
+        if end <= start {
+            []
+        } else {
+            List.map_with_index(List.repeat(0, end - start), |_, i| start + i)
+        }
+    }
 
     ## Split text into one string per Unicode scalar value.
     chars : Str -> List(Str)
@@ -96,11 +113,20 @@ Screen := {
     }
 
     ## Fill the rectangle at (`x`, `y`) of size `w` by `h` with `ch` and `style`.
+    ## Parses the fill glyph once and writes one clipped row slice per row.
     fill : Screen, U64, U64, U64, U64, Str, { fg : U8, bg : U8, bold : Bool } -> Screen
     fill = |screen, x, y, w, h, ch, style| {
-        List.fold(range(0, h), screen, |acc, row| {
-            List.fold(range(0, w), acc, |inner, column| put_text(inner, x + column, y + row, ch, style))
-        })
+        if w == 0 or h == 0 or x >= screen.width or y >= screen.height {
+            screen
+        } else {
+            glyph = List.get(chars(ch), 0) ?? " "
+            avail_w = screen.width - x
+            avail_h = screen.height - y
+            draw_w = if w < avail_w { w } else { avail_w }
+            draw_h = if h < avail_h { h } else { avail_h }
+            row_cells = List.repeat({ ch: glyph, fg: style.fg, bg: style.bg, bold: style.bold }, draw_w)
+            List.fold(range(0, draw_h), screen, |acc, row| put_row(acc, y + row, x, row_cells))
+        }
     }
 
     ## A horizontal line of `ch` from (`x`, `y`), `w` cells wide.
@@ -396,6 +422,14 @@ Screen := {
     dimensions : Screen -> { width : U64, height : U64 }
     dimensions = |screen| { width: screen.width, height: screen.height }
 
+    ## True when (`x`, `y`) lies strictly inside the screen's cell grid.
+    in_bounds : Screen, U64, U64 -> Bool
+    in_bounds = |screen, x, y| x < screen.width and y < screen.height
+
+    ## Reset every cell to a default-styled space while preserving dimensions.
+    clear : Screen -> Screen
+    clear = |screen| new(screen.width, screen.height)
+
     cell_or : Screen, U64, U64, { ch : Str, fg : U8, bg : U8, bold : Bool } -> { ch : Str, fg : U8, bg : U8, bold : Bool }
     cell_or = |screen, x, y, fallback| {
         if x < screen.width and y < screen.height {
@@ -429,3 +463,12 @@ expect Screen.diff_cells(Screen.new(2, 1), Screen.new(2, 1)) == []
 expect Screen.diff_cells(Screen.new(3, 1), Screen.put_text(Screen.new(3, 1), 1, 0, "x", { fg: 0, bg: 0, bold: Bool.False })) == [{ x: 1, y: 0, ch: "x", fg: 0, bg: 0, bold: Bool.False }]
 expect Screen.diff_cells(Screen.put_text(Screen.new(2, 1), 0, 0, "ab", { fg: 0, bg: 0, bold: Bool.False }), Screen.new(2, 1)) == [{ x: 0, y: 0, ch: " ", fg: 0, bg: 0, bold: Bool.False }, { x: 1, y: 0, ch: " ", fg: 0, bg: 0, bold: Bool.False }]
 expect Screen.diff_cells(Screen.new(2, 1), Screen.put_text(Screen.new(2, 1), 0, 0, "a", { fg: 196, bg: 0, bold: Bool.True })) == [{ x: 0, y: 0, ch: "a", fg: 196, bg: 0, bold: Bool.True }]
+expect Screen.range(5, 2) == []
+expect Screen.range(3, 3) == []
+expect Screen.in_bounds(Screen.new(4, 2), 3, 1)
+expect !Screen.in_bounds(Screen.new(4, 2), 4, 1)
+expect !Screen.in_bounds(Screen.new(4, 2), 0, 2)
+expect Screen.render_plain(Screen.fill(Screen.new(4, 2), 1, 0, 2, 2, "#", { fg: 0, bg: 0, bold: Bool.False })) == " ## \n ## "
+expect Screen.render_plain(Screen.fill(Screen.new(3, 2), 2, 1, 5, 5, "XY", { fg: 0, bg: 0, bold: Bool.False })) == "   \n  X"
+expect Screen.render_plain(Screen.fill(Screen.new(3, 1), 0, 0, 2, 1, "", { fg: 0, bg: 0, bold: Bool.False })) == "   "
+expect Screen.render_plain(Screen.clear(Screen.put_text(Screen.new(3, 1), 0, 0, "abc", { fg: 0, bg: 0, bold: Bool.False }))) == "   "

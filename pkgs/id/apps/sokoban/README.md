@@ -23,6 +23,7 @@ solution for each.
 | stdio, text | `u`, `d`, `l`, `r` (or `up`, `down`, `left`, `right`); a run such as `uurd` steps in turn |
 | stdio, text | `undo` takes back the last step; `restart` lays the episode out again                     |
 | stdio, text | `episode <1-7>` switches episode; `new <seed>` starts over                                |
+| stdio, text | `trace` toggles `id.replay-overlay/v1` JSON; `graph` toggles ID-graph op export           |
 | web, world  | Click a cell next to the player to step there. Pointer `x` is the column and `y` the row. |
 
 A run applies whole or not at all. Illegal commands (a step into a wall, a
@@ -32,13 +33,21 @@ episode is cleared) leave the state unchanged. The view draws `#` walls,
 and warns when a crate is pressed into a corner off its goal, where it can
 never move again.
 
-## State
+## State and replay overlay export
 
+`app.toml` (`id = "sokoban"`, `version = "0.1.0"`, route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_model| "{}"` and contains 34 `expect` checks).
 `snapshot` holds the seed and the history of every step, undo, restart and
 episode change; `restore` replays it from the seed and restores a fresh
 seed-zero game if any command does not apply or the board disagrees.
-`records` shows the whole board, the counters, the deadlock flag and the
-best scores; Sokoban has no hidden information.
+`records` shows the whole board, the counters, the deadlock flag, the
+best scores, and adds:
+
+- `replay_trace`: `id.replay-overlay/v1` multi-attempt trace compatible with
+  `pkgs/id-explorer/player/replay-overlay.mjs` (splits attempts on `restart`
+  and `episode <k>`, recording `spawn`/`move`/`push`/`undo`/`deadlock`/`cleared`
+  frames and failure markers with `cause: "deadlock" | "restart" | "episode_change" | "in_progress"`).
+- `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`
+  wrapping the trace document, metadata properties, and `produced_by` link.
 
 ## Build and test
 

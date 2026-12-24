@@ -1,15 +1,82 @@
 # Faultline
 
-Reach three trapped miners (`M`) and guide them to the lift (`H`) on the 13 × 9 mine map. You start at the lift, marked `@`. Type one command per turn.
+A five-stage tectonic grid puzzle-strategy game on a 13 × 9 mine map. Reach all three trapped miners (`M`) and guide them back to the lift (`H`), starting at `@`. Read the aftershock forecast before committing a move, and place structural braces (`B`) to halt cascading chain collapses through fractured veins (`%`).
 
-| Input | Effect |
-| --- | --- |
-| `w` `a` `s` `d` | Move north, west, south, east respectively |
-| `x` | Wait one turn |
-| `reset` | Rewind this mine |
+## Controls
 
-The two fault lines are moving tunnels. Avoid both the boulder (`O`) and its next position (`+`). Wait for an opening before crossing. A wall (`#`) or map edge blocks a move without using a turn. The seed changes the timing.
+| Input           | Effect                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------- |
+| `w` `a` `s` `d` | Move or dig north, west, south, east                                                         |
+| `x`             | Wait one turn (advances faults and aftershock countdown)                                     |
+| `b`             | Place a brace/strut (`B`) at your current tile (costs 1 brace, 0 air, does not advance turn) |
+| `u`             | Undo the last brace placed (refunds 1 brace until locked in by an aftershock)                |
+| `n` / `next`    | Advance to the next stage after rescuing all three miners                                    |
+| `1` – `5`       | Jump directly to a campaign stage (keeps seed shift and cleared mask)                        |
+| `reset`         | Restart the current stage (keeps seed shift and cleared mask)                                |
+| `records`       | (`roc-stdio` wrapper only) Render the `Game.program.records` JSON instead of the board view  |
 
-Start with 74 air. Fresh ground (`:`), miners and air tanks take two air to excavate. A tank (`T`) restores 12 air once. Traversing an open tunnel (`.`) or waiting costs one. Earn 100 per miner and another 100 plus remaining air for returning all three. Reaching home on the last breath counts.
+## Campaign Stages
 
-The same pure Roc package powers world, browser and line play. There is no host clock. The F1 save contains a fault offset and a legal move stream bounded by the 98 available units of air. The module tests include a full seed-zero evacuation, collisions, depleted air, repeated visits and invalid replays.
+| Stage | Name          | Air | Braces (Par) | Quake Period | Fault Lanes       | Base Mag |
+| ----- | ------------- | --- | ------------ | ------------ | ----------------- | -------- |
+| 1     | Shallow Drift | 74  | 3 (1)        | 6 turns      | 2 (speed 1)       | 2        |
+| 2     | Twin Shear    | 82  | 4 (1)        | 5 turns      | 3 (speed 1)       | 2        |
+| 3     | Shatter Basin | 88  | 5 (2)        | 4 turns      | 3 (up to speed 2) | 3        |
+| 4     | Basalt Chasm  | 94  | 5 (2)        | 4 turns      | 4 (up to speed 2) | 3        |
+| 5     | Core Rupture  | 98  | 6 (3)        | 3 turns      | 4 (up to speed 2) | 3        |
+
+Each seed shifts fault starting positions and quake schedules deterministically (`shift = seed % 13`). Stage 1 preserves the classic perimeter layout and 40-turn evacuation path.
+
+## Mechanics
+
+- **Moving fault lanes**: Avoid both each boulder (`O`) and its next position (`+`). Solid basalt seams (`#`) and map edges block movement without spending a turn.
+- **Aftershock forecast**: The header and status line always preview the next quake countdown (`Q:<n>`), vector (`N^`, `E>`, `Sv`, `W<`), epicenter (`cXrY`), and magnitude. When `Q:1` (`QUAKE NEXT`), the board previews the epicenter (`*`), unbraced collapse wave (`~`), and braced tiles that will stop the wave (`=`).
+- **Chain collapses & bracing**: When a quake fires, the shockwave travels along its vector and branches across orthogonally adjacent fracture veins (`%`), turning unbraced cells into cave-in rubble (`R`, costing 3 air to re-dig). Caught on a collapsing tile? You lose 6 air (fatal if air ≤ 6) and 10 extra structural integrity. Placing a brace (`B`) halts propagation through that tile and blocks downstream collapse. Braces tested by an aftershock lock in and can no longer be undone with `u`.
+- **Air economy**: Solid ground (`:`), miners, and air tanks cost 2 air to excavate; open tunnels (`.`) and waiting cost 1; rubble (`R`) costs 3. Air tanks (`T`) restore 12 air once. Reaching `H` with all 3 miners on your last breath counts.
+- **Structural integrity & medals**: Integrity starts at `100%` and drops `5%` per newly collapsed cell (`+10%` per cave-in hit on the player). Rescued stages earn:
+  - **Gold**: `braces_used ≤ par_braces`, `integrity ≥ 85%`, and `0` cave-ins
+  - **Silver**: `braces_used ≤ par_braces + 1` and `integrity ≥ 60%`
+  - **Bronze**: any other valid rescue
+- **Scoring**: `100 × saved + 25 × blocked_waves + rescue_bonus (100 + air + integrity) + medal_bonus (Gold 150 / Silver 75 / Bronze 25)`.
+
+## Symbol Legend
+
+| Symbol    | Meaning                                            |
+| --------- | -------------------------------------------------- |
+| `@` / `!` | Player / player crushed                            |
+| `H`       | Lift (start and extraction point)                  |
+| `O` / `+` | Active fault boulder / next boulder position       |
+| `*`       | Imminent aftershock epicenter (`Q:1`)              |
+| `~` / `=` | Imminent unbraced quake path / braced intercept    |
+| `#`       | Solid basalt seam (impassable)                     |
+| `B`       | Placed structural brace / strut                    |
+| `R`       | Collapsed rubble (3 air to clear)                  |
+| `%`       | Fractured stress vein (propagates chain collapses) |
+| `M`       | Trapped miner                                      |
+| `T`       | Air tank (+12 air once)                            |
+| `.` / `:` | Open tunnel (1 air) / solid ground (2 air)         |
+
+## Records, Wants, and Snapshots
+
+- **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure, zero host clock or capability requests).
+- **`records`**: Emits JSON with `air`, `saved`, `turns`, `stage`, `stages_cleared`, `braces`, `braces_used`, `par_braces`, `integrity`, `blocked`, `collapses`, `medal` (`"Gold" | "Silver" | "Bronze" | "none"`), `quake_in`, `quake_vec` (`"<dir>@c<col>r<row>"`), and `app_result` (`app_id: "faultline"`, `result_kind: "completion"`, `players: ["guide"]`, `outcome` in `"in_progress" | "rescued" | "crushed" | "out_of_air"`, `score`, `summary`).
+- **Snapshots** (`max_path_bytes = 180`, path bytes limited to `w`, `a`, `s`, `d`, `x`, `b`, `u`):
+  - `F1<shift:2><path>` (`4..=184` bytes, `shift` `00..=12`): classic Stage 1 replay snapshot (used when `stage == 1` and `cleared == 0`).
+  - `F2<stage:1><shift:2><cleared:2><path>` (`7..=187` bytes, `stage` `1..=5`, `shift` `00..=12`, `cleared` bitmask `00..=31`): full multi-stage campaign replay snapshot.
+
+Unknown commands, invalid digits, out-of-range stage/shift/cleared values, and post-game tails are rejected cleanly back to `init(0)`.
+
+## Platforms, Build, and Verification
+
+Declared in `app.toml`:
+
+- **App ID / Route**: `faultline` (`version = "0.1.0"`, web adapter route `/faultline`, `wasm_bundle = "web/faultline-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` switches from stacked `view` to a side-by-side status panel at `width >= 76`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
+
+Build and test commands (from `pkgs/id/`):
+
+- `roc test apps/faultline/game/main.roc` — runs the 52 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, and F1/F2 round-trips.
+- `apps/faultline/program/build.sh` — builds the `roc-world` target.
+- `apps/faultline/web/build.sh` — builds `web/faultline-web.wasm`.
+- `apps/faultline/stdio/build.sh` — builds the `roc-stdio` binary.

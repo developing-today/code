@@ -69,4 +69,32 @@ public class LaunchpadAudioTest {
             assertEquals(0, s);
         }
     }
+
+    @Test public void synthesizeMusicFrameGuardsNonFiniteInputsNegativeIndexAndNullPhases() {
+        short[] frame = new short[256];
+        java.util.Arrays.fill(frame, (short) 123);
+        LaunchpadAudio.synthesizeMusicFrame(frame, 0L, "harbor", 0.5, Float.NaN, null);
+        for (short s : frame) {
+            assertEquals(0, s);
+        }
+
+        LaunchpadAudio.synthesizeMusicFrame(frame, -10_000L, null, Double.NaN, 0.25f, null);
+        int peak = 0;
+        for (short s : frame) {
+            assertTrue("sample out of bounds: " + s, s >= -32_000 && s <= 32_000);
+            peak = Math.max(peak, Math.abs(s));
+        }
+        assertTrue("negative start index with NaN intensity should render audible fallback", peak > 100);
+    }
+
+    @Test public void encodeWavHandlesNullPcmAndSynthesizeCueNormalizesCase() {
+        byte[] emptyWav = LaunchpadAudio.encodeWav(null);
+        assertEquals(44, emptyWav.length);
+        assertEquals("RIFF", new String(emptyWav, 0, 4, StandardCharsets.US_ASCII));
+        assertEquals("WAVE", new String(emptyWav, 8, 4, StandardCharsets.US_ASCII));
+
+        short[] lower = LaunchpadAudio.synthesizeCue("score");
+        short[] mixed = LaunchpadAudio.synthesizeCue("  SCORE  ");
+        assertArrayEquals(lower, mixed);
+    }
 }

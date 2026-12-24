@@ -3,6 +3,8 @@ id = "rent-affordability"
 name = "Rent Affordability"
 version = "0.1.0"
 description = "Monthly rent ceiling from income under a chosen percentage rule, upfront move-in cost and a savings timeline to reach it."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

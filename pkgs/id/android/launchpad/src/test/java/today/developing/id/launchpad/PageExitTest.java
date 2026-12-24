@@ -90,4 +90,65 @@ public class PageExitTest {
         editor.leave.run();
         assertEquals(0, editor.exits);
     }
+
+    @Test public void nullActionIsIgnoredAndStateHelpersTrackTransitions() {
+        Editor editor = new Editor();
+        assertFalse(editor.guard.isPending());
+        assertFalse(editor.guard.isConfirming());
+
+        editor.guard.leave(null);
+        assertEquals(0, editor.checks);
+        assertEquals(0, editor.prompts);
+        assertFalse(editor.guard.isPending());
+
+        editor.back();
+        assertTrue(editor.guard.isPending());
+        assertFalse(editor.guard.isConfirming());
+
+        editor.answer.accept("-1");
+        assertTrue(editor.guard.isPending());
+        assertTrue(editor.guard.isConfirming());
+
+        editor.stay.run();
+        assertFalse(editor.guard.isPending());
+        assertFalse(editor.guard.isConfirming());
+    }
+
+    @Test(expected = NullPointerException.class)
+    public void nullHostIsRejectedAtConstruction() {
+        new PageExit(null);
+    }
+
+    @Test public void generationAndIdleTrackLifecycleAndStatusCodesStayStrict() {
+        Editor editor = new Editor();
+        assertTrue(editor.guard.isIdle());
+        assertEquals(0, editor.guard.generation());
+
+        assertTrue(PageExit.isCleanResult("1"));
+        assertFalse(PageExit.isCleanResult("0"));
+        assertFalse(PageExit.isCleanResult(" 1 "));
+        assertFalse(PageExit.isCleanResult("\"1\""));
+        assertFalse(PageExit.isCleanResult(null));
+
+        assertTrue(PageExit.isPendingResult("0"));
+        assertFalse(PageExit.isPendingResult("1"));
+        assertFalse(PageExit.isPendingResult("-1"));
+        assertFalse(PageExit.isPendingResult(null));
+
+        editor.back();
+        int gen1 = editor.guard.generation();
+        assertEquals(1, gen1);
+        assertFalse(editor.guard.isIdle());
+
+        editor.answer.accept("-1");
+        assertFalse(editor.guard.isIdle());
+        editor.leave.run();
+        assertEquals(1, editor.exits);
+        assertTrue(editor.guard.isIdle());
+        assertEquals(gen1 + 1, editor.guard.generation());
+
+        // Duplicate confirm callback after finish is ignored.
+        editor.leave.run();
+        assertEquals(1, editor.exits);
+    }
 }

@@ -1,29 +1,109 @@
 # Pig Picnic
 
-Two people share one set of controls. Pack 30 points before your picnic rival. The die starts unrolled, shown as zero in text.
+A multi-round risk-reward dice game with hot-streak bonuses, combo hazards, exact target milestones, Golden Acorn shields, a turn-by-turn history ledger, and three selectable AI rival personalities. Play local 2-player hotseat or challenge `Cautious`, `Greedy`, or `Adaptive` AI.
 
-## Play
+## Rules & Scoring
 
-- Press `x` to roll. Two through six add that many treats to your basket. A one loses the entire basket and passes play to the other person.
-- Press `z` to pack a nonempty basket into your permanent score and pass play.
-- Use `reset` to restart the match with the same dice sequence.
+Matches are **best of 3 rounds** with escalating targets:
 
-When your score plus your basket reaches 30, the basket packs automatically and you win immediately. Roll 60 ends the picnic even if neither player reached 30. A one still empties the basket on that roll. Otherwise the active player packs it. The higher score wins, with equal scores recorded as a draw.
+- **Round 1:** Target `30` (36-roll cap)
+- **Round 2:** Target `35` (36-roll cap)
+- **Round 3:** Target `40` (36-roll cap)
 
-## Seed-zero route
+The loser of each round leads the next round for comeback tension. If a round reaches 36 rolls without a winner, the higher round score takes it (equal scores draw the round). If rounds are tied after Round 3, total match score plus **+2 per leftover Golden Acorn** breaks the tie.
 
-Send `xxxxzxxxzxzxxxx` one letter at a time.
+### Hot-Streak Bonuses
 
-| Player | Keys | Rolls | Packed total |
-| --- | --- | --- | --- |
-| P1 | `xxxxz` | 2, 5, 3, 5 | 15 |
-| P2 | `xxxz` | 5, 2, 6 | 13 |
-| P1 | `xz` | 4 | 19 |
-| P2 | `x` | 1 | 13 |
-| P1 | `xxx` | 2, 5, 4 | 30 |
+Consecutive safe rolls in a single turn build a streak bonus added directly to your active basket:
 
-P1 wins on roll 12. For a quick look at a lost basket, start at seed 2453 and press `x` twice.
+- Streaks 1–2: `+0` (calm / warm)
+- Streak 3: `+2` per roll (**HOT**)
+- Streak 4: `+3` per roll (**BLAZING**)
+- Streak 5+: `+4` per roll (**FEAST**)
 
-## Portability
+### Hazards & Live Odds
 
-This is local hotseat play. The game tracks whose turn it is, and both people can use the same device. There are no network seats or timers. Seed values repeat every 6,000 starting positions. P1 saves contain a version, seed and accepted commands. The 60-roll limit and one pack per successful roll bound the save to 126 bytes. Restore checks the replay against the original save and falls back to seed zero on malformed data.
+Every roll shows your exact hazard percentage (`16%`, `33%`, or `50%`):
+
+- **Hungry Pig (`1`):** Full bust — lose 100% of your basket and streak, and pass the turn.
+- **Ant Raid (double `2`s in one turn):** Combo hazard — lose half your basket (keep `basket / 2`), reset streak, and pass the turn.
+- **Wasp Buzz (`3` while on streak `4+`):** Fatigue hazard — lose half your basket (keep `basket / 2`), reset streak, and pass the turn.
+
+### Bonuses & Golden Acorns
+
+- **Picnic Basket Bonus:** Packing a basket of `12` or more treats earns **`+3` bonus points**.
+- **Exact Milestones (`10` and `20`):** Packing so your pre-bonus score lands **exactly** on `10` or `20` grants **`+3` points and `+1` Golden Acorn**.
+- **Exact Target Finish:** Landing **exactly** on the round target (`30`, `35`, or `40`) grants **`+5` match score and `+1` Golden Acorn**.
+- **Picnic Jackpot (double `6`s):** Adds **`+4` treats** to your basket and **`+1` Golden Acorn** immediately.
+- **Golden Acorn Shield (`a`):** Both players start each match with `1` Golden Acorn (carried across rounds). Spend `1` acorn on your turn while holding a nonempty basket to deflect the next hazard (`1`, Ant Raid, or Wasp Buzz), keeping your basket and streak intact.
+
+## Commands
+
+Case-insensitive; invalid commands are ignored without changing state.
+
+- `x` — Roll the picnic die (also starts the next round when between rounds)
+- `z` — Pack a nonempty basket, claim bonuses/milestones, and pass the turn
+- `a` — Spend `1` Golden Acorn to arm **Acorn Shield** for the current turn
+- `n` — Start the next round when `round_over`
+- `h` — Set rival mode to **Hotseat 2P** (default)
+- `c` — Set rival mode to **Cautious AI** (banks early at 10+, respects milestones, shields high hazards)
+- `g` — Set rival mode to **Greedy AI** (chases hot streaks to 20+, shields monster baskets)
+- `d` — Set rival mode to **Adaptive AI** (reads score deficit, round pressure, milestones, and hazard odds)
+- `reset` — Restart the match with the same seed and selected rival mode
+
+Switching to an AI rival while it is P2's turn immediately executes the AI's turn deterministically.
+
+## Seed-Zero 2-Round Route
+
+Send `xxxxzxxxzxnxxxxxzxxxzxxxzxxzxzx` one character at a time:
+
+| Round   | Player | Keys    | Outcome                                                                                       |
+| ------- | ------ | ------- | --------------------------------------------------------------------------------------------- |
+| R1 (30) | P1     | `xxxxz` | Rolls 2, 5, 3 (+2 HOT), 5 (+3 BLAZING) = 20; pack +3 Basket +3 exact M20 (+1 Acorn) -> **26** |
+| R1 (30) | P2     | `xxxz`  | Rolls 5, 2, 6 (+2 HOT) = 15; pack +3 Basket -> **18**                                         |
+| R1 (30) | P1     | `x`     | Rolls 4 -> **30 EXACT** (+5 match, +1 Acorn). P1 wins R1 (30–18)                              |
+| R2 (35) | —      | `n`     | Starts Round 2 (target 35, P2 leads)                                                          |
+| R2 (35) | P2     | `x`     | Rolls 1 -> Pig bust                                                                           |
+| R2 (35) | P1     | `xxxxz` | Rolls 2, 5, 4 (+2), 3 (+3) = 19; pack +3 Basket -> **22**                                     |
+| R2 (35) | P2     | `x`     | Rolls 1 -> Pig bust                                                                           |
+| R2 (35) | P1     | `xxz`   | Rolls 3, 2 = 5 -> **27**                                                                      |
+| R2 (35) | P2     | `x`     | Rolls 1 -> Pig bust                                                                           |
+| R2 (35) | P1     | `x`     | Rolls 1 -> Pig bust                                                                           |
+| R2 (35) | P2     | `xz`    | Rolls 6 -> **6**                                                                              |
+| R2 (35) | P1     | `xxz`   | Rolls 3, 2 = 5 -> **32**                                                                      |
+| R2 (35) | P2     | `xz`    | Rolls 3 -> **9**                                                                              |
+| R2 (35) | P1     | `x`     | Rolls 4 -> **36** (target reached). P1 wins R2 and match **2–0** on roll 23                   |
+
+For a quick Hungry Pig bust, start at seed `2453` and press `x` twice. To see **Acorn Shield** deflect that exact Pig, start at seed `2453` and send `xax`.
+
+## Strategy Notes
+
+- **Aim for exact `10` and `20`:** Packing early for an exact milestone gives `+3` immediate points plus an Acorn worth either a full hazard save or `+2` tiebreak points.
+- **Watch streak `4` and double `2`s:** Rolling a `2` doubles hazard odds to `33%` (Ant Raid); hitting streak `4` unlocks **BLAZING (+3/roll)** but adds Wasp Buzz (`3`), pushing odds to `33%` (or `50%` combined).
+- **Spend Acorn Shields offensively:** Arming a shield at `basket >= 12` lets you safely push past `33–50%` hazard odds to chase a `FEAST (+4/roll)` streak or double-six jackpot.
+- **Exploit rival styles:** `Cautious AI` leaves windows open for comebacks; `Greedy AI` gives up big busted baskets; `Adaptive AI` switches gears when ahead or facing match point.
+
+## Portability & Saves
+
+Seed values repeat every `6,000` starting states using a deterministic full-period LCG (`(61 * rng + 1723) % 6000`). `layout` adapts the ledger height automatically (`4` lines compact, `8` lines when terminal height >= `22`).
+
+Saves use the strict versioned `P2` format: `P2<seed+1000: 4 digits><canonical path>` (up to `246` bytes). `restore` validates the `P2` header, strict 4-digit seed range, and exact replay match against the saved text, falling back to `init(0)` on any legacy, malformed, or tampered save.
+
+## Platforms, Manifest, and Build
+
+Declared in `app.toml` (`id = "pig-picnic"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"` from `program/`, `[interfaces.web]` `mode = "adapter"` at route `/pig-picnic`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/pig-picnic-web.wasm"`, `purity = "pure"`, `permissions = []`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`).
+- **Host capability subscription (`wants`):** `game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` (no host subscriptions or requests).
+
+| Platform       | Entrypoint         | Build script            |
+| -------------- | ------------------ | ----------------------- |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   |
+
+All three build scripts delegate to `../../scripts/build-midway.sh`. Run unit tests from this app's directory with:
+
+```sh
+(source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
+```

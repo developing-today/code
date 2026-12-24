@@ -361,13 +361,18 @@ mod tests {
             future_tombstone,
         ];
         let plan = plan_drills(
-            &records, &worlds(&["gone", "present", "retry", "never"]),
-            NOW, &DrillCadence::default(),
+            &records,
+            &worlds(&["gone", "present", "retry", "never"]),
+            NOW,
+            &DrillCadence::default(),
         );
         assert_eq!(names(&plan.run_now), ["retry", "never"]);
-        assert_eq!(plan.run_now[0].reason, DueReason::RetryAfterFailure {
-            failed_at_secs: NOW - 2 * HOUR,
-        });
+        assert_eq!(
+            plan.run_now[0].reason,
+            DueReason::RetryAfterFailure {
+                failed_at_secs: NOW - 2 * HOUR,
+            }
+        );
         assert_eq!(plan.run_now[1].reason, DueReason::NeverDrilled);
         assert_eq!(names(&plan.upcoming), ["present"]);
         assert_eq!(plan.deleted, ["gone"]);

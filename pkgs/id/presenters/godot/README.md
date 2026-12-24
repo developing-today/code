@@ -8,7 +8,7 @@ the app bundle.
 ## Join a world
 
 Open the project in Godot 4.7.2 or later, run the main scene, and enter the
-world WebSocket URL and a join capability issued for that world. For example:
+world WebSocket URL, world name (default `lobby`), and a join capability issued for that world. For example:
 
 ```text
 wss://world.example/ws/world
@@ -16,14 +16,29 @@ wss://world.example/ws/world
 
 Use `wss://` when the presenter is served by HTTPS. The browser blocks insecure
 WebSocket connections from a secure page. Desktop can use `ws://` on a trusted
-local network. The capability is held only in the scene's input field and is
-not saved by this project.
+local network. The capability is held only in memory, cleared from the input
+field on connection, and not saved by this project. Web hosting must allow the
+Bearer-authenticated HTTP preflight as well as the WebSocket; a same-origin
+reverse proxy for `/api/world/current-release` and `/ws/world` avoids CORS.
 
-The presenter sends the contract's JSON `join` frame with the capability and
-then an initial `resize` frame, requests full text views, and polls the Godot `WebSocketPeer` once per frame,
-reads at most 32 pending packets in one frame, and displays each `view.data`
-frame. This baseline ignores binary view patches and does not send app input;
-those are later parity work.
+Before opening the socket, the presenter requests the selected world's
+`/api/world/current-release` with the capability as a Bearer credential. It
+requires a valid `active_module_hash` and binds the contract's JSON `join`
+frame to it via `expected_module_hash`. This binds the current module, not a
+signed publisher identity. The presenter sends the capability and world and
+then an initial `resize` frame (clamped to `width` `1..500` from
+`roundi(size.x / 8.0)` and `height` `1..200` from `roundi(size.y / 16.0)` in
+`main.gd`), requests full text views, and polls the Godot `WebSocketPeer` once
+per frame, reads at most 32 pending packets in one frame, and displays each
+`view.data` frame. Binary WebSocket frames are explicitly rejected with an
+error status (`Unexpected binary frame; this baseline requests JSON views`),
+while other text contract frames (`event`, `reply`, etc.) are ignored and this
+read-only baseline does not send app input; those are later parity work.
+
+For non-interactive smoke runs, `main.gd` also reads `window.__ID_GODOT_SMOKE`
+on web builds (deleting the property immediately when connecting) or
+`ID_GODOT_SMOKE=1` with `ID_WORLD_WS_URL`, `ID_WORLD_CAPABILITY`, and optional
+`ID_WORLD_NAME` (default `lobby`) on desktop builds.
 
 ## Reproducible paths
 
@@ -45,20 +60,19 @@ client. The Web export uses the single-threaded preset and does not require
 cross-origin isolation headers. The hosting page still needs a secure context
 to use `wss://` without mixed-content restrictions.
 
-The lane had neither `godot` nor `godot4` on `PATH`. Fleet run
-[#48684367382](https://github.com/dezren39/fleet/actions/runs/48684367382)
-downloaded and ran the official 4.7.2 binary: headless editor import completed
-the first filesystem scan without a script parse error. GitHub Actions was
-cancelled during post-command cleanup after the command output was captured.
-The runner lacks fontconfig, so Godot reported that system font support was
-disabled. Matching 4.7.2 export templates were not installed: Linux export needs
-`linux_debug.x86_64` and `linux_release.x86_64`; Web export needs
-`web_nothreads_debug.zip` and `web_nothreads_release.zip`. Both exports were
-attempted and reported those files missing. The matching
-`Godot_v4.7.2-stable_export_templates.tpz` archive is 1,281,349,702 bytes and
-was not downloaded. A live Sketch view remains unverified because the lane has
-no ordinary ID world host or join capability. The dated receipt records these
-results and the next connection-smoke step.
+The [slice-2 receipt](../../../../doc/2026-12-11_21847_godot-slice-2.md)
+records successful exports with the official 4.7.2 matching templates.
+The [slice-4 receipt](../../../../doc/2026-12-11_21847_godot-slice-4.md)
+tracks the actual desktop and browser initial-view integration against the
+merged disposable Sketch host. The repeatable remote command is:
+
+```sh
+bash scripts/godot-sketch-presenter-smoke.sh
+```
+
+Run that command from the repository root in the Fleet build image, not from
+this project directory. It builds and launches both exports; HTTP 200 for the
+Web export alone is not its oracle.
 
 ## Protocol references
 

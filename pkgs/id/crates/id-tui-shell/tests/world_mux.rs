@@ -713,13 +713,26 @@ async fn text_mode_emits_zero_esc_or_c1_and_handles_all_line_commands() {
 }
 
 #[test]
-fn app_catalog_discovers_all_218_apps_and_rejects_symlink_escapes_and_oversized_wasm() {
+fn app_catalog_discovers_repo_apps_and_rejects_symlink_escapes_and_oversized_wasm() {
+    // Lanes add apps every few hours, so pin the floor counted on
+    // 2026-12-17 instead of an exact total that each new app breaks.
     let catalog = AppCatalog::discover(repo_apps_root());
-    assert_eq!(catalog.len(), 218, "expected all 218 repo apps");
     let pure_count = catalog.entries().iter().filter(|e| e.is_pure).count();
     let impure_count = catalog.entries().iter().filter(|e| !e.is_pure).count();
-    assert_eq!(pure_count, 156);
-    assert_eq!(impure_count, 63);
+    assert_eq!(pure_count + impure_count, catalog.len());
+    assert!(
+        catalog.len() >= 260,
+        "expected at least 260 repo apps, found {}",
+        catalog.len()
+    );
+    assert!(
+        pure_count >= 197,
+        "expected at least 197 pure apps, found {pure_count}"
+    );
+    assert!(
+        impure_count >= 63,
+        "expected at least 63 impure apps, found {impure_count}"
+    );
 
     let ttt = catalog.get("tic-tac-toe").unwrap();
     assert!(ttt.wasm_path.is_some());

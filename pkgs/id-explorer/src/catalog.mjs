@@ -1,5 +1,7 @@
 // SQL and all mutations stay synchronous. The owning Durable Object wraps
 // each write or download in storage.transactionSync, including quota checks.
+import { DEFAULT_ALIASES } from "./default-aliases.mjs";
+
 const PERSONAL = /^u-[a-f0-9]{64}$/;
 const GROUP = /^g-[a-z0-9][a-z0-9-]{0,62}$/;
 const TTL = 90_000;
@@ -27,22 +29,94 @@ function personal(id) {
   return typeof id === "string" && PERSONAL.test(id);
 }
 
+// Lifetime users per title and the visit_order size, kept by triggers so a
+// first visit and a projection no longer count every lifetime row (#29589).
+// A store that cannot create triggers keeps counting the tables.
+// Lifetime users only ever grow. A visit record that leaves the table (it
+// is recycled at capacity) keeps its account-title key in visit_retired, so
+// the account is not counted a second time when it returns. Only the newest
+// RETIRED_KEYS keys are kept: an account retired before those is counted again.
+const RETIRED_KEYS = 1_000_000;
+const COUNT_TRIGGERS = ["visits_users_first", "visits_retire_delete", "visits_count_insert", "visits_count_delete",
+  "visit_order_count_insert", "visit_order_count_delete"];
+// The counters written before retired keys existed; such a store keeps them.
+const COUNTED_BEFORE_RETIRED = ["visits_users_insert", "visits_count_insert", "visits_count_delete",
+  "visit_order_count_insert", "visit_order_count_delete"];
+const RETIRED_TRIGGERS = ["visits_users_delete", "visits_users_insert"];
+function retireTriggers(rows) {
+  rows(`CREATE TABLE IF NOT EXISTS visit_retired (
+    seq INTEGER PRIMARY KEY, id TEXT NOT NULL, actor TEXT NOT NULL, UNIQUE(id, actor))`);
+  rows(`CREATE TRIGGER visits_users_first AFTER INSERT ON visits BEGIN
+    INSERT INTO visit_users(id, n) SELECT NEW.id, 1
+      WHERE NOT EXISTS (SELECT 1 FROM visit_retired WHERE id = NEW.id AND actor = NEW.actor)
+      ON CONFLICT(id) DO UPDATE SET n = n + 1;
+    DELETE FROM visit_retired WHERE id = NEW.id AND actor = NEW.actor;
+  END`);
+  rows(`CREATE TRIGGER visits_retire_delete AFTER DELETE ON visits BEGIN
+    INSERT OR IGNORE INTO visit_retired(id, actor) VALUES (OLD.id, OLD.actor);
+  END`);
+}
+function countedTables(rows) {
+  try {
+    rows("CREATE TABLE IF NOT EXISTS visit_users (id TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+    rows("CREATE TABLE IF NOT EXISTS table_counts (name TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+    const present = new Set(rows("SELECT name FROM sqlite_master WHERE type = 'trigger'").map(r => r.name));
+    if (COUNT_TRIGGERS.every(name => present.has(name))) return true;
+    if (COUNTED_BEFORE_RETIRED.every(name => present.has(name))) {
+      // Its counters already include records recycled earlier, so keep them.
+      // Accounts recycled before this upgrade count again if they return.
+      rows("DROP TRIGGER IF EXISTS visits_users_insert");
+      retireTriggers(rows);
+      return true;
+    }
+    for (const name of [...COUNT_TRIGGERS, ...RETIRED_TRIGGERS]) rows(`DROP TRIGGER IF EXISTS ${name}`);
+    rows("DROP TABLE IF EXISTS visit_retired");
+    retireTriggers(rows);
+    rows(`CREATE TRIGGER visits_count_insert AFTER INSERT ON visits BEGIN
+      INSERT INTO table_counts(name, n) VALUES ('visits', 1) ON CONFLICT(name) DO UPDATE SET n = n + 1;
+    END`);
+    rows(`CREATE TRIGGER visits_count_delete AFTER DELETE ON visits BEGIN
+      UPDATE table_counts SET n = n - 1 WHERE name = 'visits';
+    END`);
+    rows(`CREATE TRIGGER visit_order_count_insert AFTER INSERT ON visit_order BEGIN
+      INSERT INTO table_counts(name, n) VALUES ('visit_order', 1) ON CONFLICT(name) DO UPDATE SET n = n + 1;
+    END`);
+    rows(`CREATE TRIGGER visit_order_count_delete AFTER DELETE ON visit_order BEGIN
+      UPDATE table_counts SET n = n - 1 WHERE name = 'visit_order';
+    END`);
+    // Rows written before the triggers existed are counted once, here.
+    rows("DELETE FROM visit_users");
+    rows("DELETE FROM table_counts");
+    if (rows("SELECT 1 FROM visits LIMIT 1").length) {
+      rows("INSERT INTO visit_users(id, n) SELECT id, count(*) FROM visits GROUP BY id");
+      rows("INSERT INTO table_counts(name, n) SELECT 'visits', count(*) FROM visits");
+    }
+    if (rows("SELECT 1 FROM visit_order LIMIT 1").length) rows("INSERT INTO table_counts(name, n) SELECT 'visit_order', count(*) FROM visit_order");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function checkActor(actor) {
   requireValue(personal(actor?.id), "A personal identity is required.", 403);
 }
 
 export class Catalog {
   #sql;
+  #counted = false;
+  #retiredKeys;
 
-  constructor(sql, seeds) {
+  constructor(sql, seeds, { retiredKeys = RETIRED_KEYS } = {}) {
     this.#sql = sql;
+    this.#retiredKeys = retiredKeys;
     this.rows = (query, ...params) => sql.exec(query, ...params).toArray();
     this.one = (...args) => this.rows(...args)[0];
     this.seeds = new Map(seeds.map(seed => [seed.id, seed]));
     this.defaults = new Map(seeds.map(seed => [checkedName(seed.name), seed.id]));
     // Keep published app IDs and existing links stable. As with any other
     // bundled alias, an explicit admin assignment or removal wins.
-    for (const [id, alias] of [["irc", "chat"], ["phpbb", "forums"], ["obsidian", "vault"]]) {
+    for (const [id, alias] of DEFAULT_ALIASES) {
       if (this.seeds.get(id)?.namespace === "id" && !this.defaults.has(alias)) this.defaults.set(alias, id);
     }
     this.rows(`CREATE TABLE IF NOT EXISTS releases (
@@ -88,6 +162,7 @@ export class Catalog {
       id TEXT NOT NULL, actor TEXT NOT NULL, session TEXT NOT NULL,
       started INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS closed_visits ON visit_order(started) WHERE revision IS NULL");
+    this.#counted = countedTables(this.rows);
     this.rows(`CREATE TABLE IF NOT EXISTS release_history (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, namespace TEXT NOT NULL,
       name TEXT NOT NULL, version TEXT NOT NULL, manifest TEXT NOT NULL,
@@ -128,8 +203,8 @@ export class Catalog {
       .filter(row => admin || !hidden.has(row.id))
       .map(({ manifest, ...row }) => ({ ...JSON.parse(manifest), ...row, hidden:hidden.has(row.id) }));
     const counters = new Map(this.rows("SELECT * FROM counters").map(row => [row.id, row]));
-    const users = new Map(this.rows("SELECT id, count(*) AS n FROM visits GROUP BY id")
-      .map(row => [row.id, row.n]));
+    const users = new Map(this.rows(this.#counted ? "SELECT id, n FROM visit_users"
+      : "SELECT id, count(*) AS n FROM visits GROUP BY id").map(row => [row.id, row.n]));
     const live = new Map();
     let expires = Infinity;
     for (const { id, shard, n, oldest } of this.rows(
@@ -439,17 +514,49 @@ export class Catalog {
     if ((op === "ping" && revision !== 1) || Math.abs(now - started) > START_WINDOW) return false;
     if (current.session !== null && (started < current.started ||
         (started === current.started && session <= current.session))) return false;
-    if (current.session === null && this.one("SELECT count(*) AS n FROM visit_order").n >= MAX_VISITS) {
+    if (current.session === null && this.#visitOrderSize() >= MAX_VISITS) {
       // At capacity, recycle closed rows that can no longer admit a replay.
-      const evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
+      let evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
         SELECT rowid FROM visit_order WHERE revision IS NULL AND started < ? LIMIT 32
       ) RETURNING id`, now - START_WINDOW);
+      // A tab that closes without its leave keeps an open row. Once its lease
+      // has expired and its start is past the admission window, no ping or
+      // leave from that session can apply again, so recycle it too (#29589).
+      if (!evicted.length) evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
+        SELECT o.rowid FROM visit_order o WHERE o.started < ? AND NOT EXISTS (
+          SELECT 1 FROM visits v WHERE v.id = o.id AND v.actor = o.actor AND v.seen > ?) LIMIT 32
+      ) RETURNING id`, now - START_WINDOW, now - TTL);
       requireValue(evicted.length, "Visitor capacity reached.", 409);
     }
     this.rows(`INSERT INTO visit_order(id, actor, session, started, revision) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(id, actor) DO UPDATE SET session = excluded.session,
         started = excluded.started, revision = excluded.revision`, id, actor.id, session, started, next);
     return true;
+  }
+
+  #visitsSize() {
+    return this.#counted ? this.one("SELECT coalesce(sum(n), 0) AS n FROM table_counts WHERE name = 'visits'").n
+      : this.one("SELECT count(*) AS n FROM visits").n;
+  }
+
+  // At capacity, recycle the oldest visit records with no live lease so a
+  // new account is still recorded (#29589). Their lifetime users stay
+  // counted, and their keys move to visit_retired so a returning account is
+  // not counted twice. Only a directory full of live leases refuses a new visitor.
+  #admitVisitor(now) {
+    if (this.#visitsSize() < MAX_VISITS) return;
+    const recycled = this.#counted ? this.rows(`DELETE FROM visits WHERE rowid IN (
+      SELECT rowid FROM visits WHERE seen IS NULL OR seen <= ? LIMIT 32
+    ) RETURNING id`, now - TTL) : [];
+    requireValue(recycled.length, "Visitor capacity reached.", 409);
+    // Keys only ever get higher sequence numbers, so this keeps at most the
+    // newest retiredKeys keys with one indexed delete.
+    this.rows(`DELETE FROM visit_retired WHERE seq <= (SELECT max(seq) FROM visit_retired) - ?`, this.#retiredKeys);
+  }
+
+  #visitOrderSize() {
+    return this.#counted ? this.one("SELECT coalesce(sum(n), 0) AS n FROM table_counts WHERE name = 'visit_order'").n
+      : this.one("SELECT count(*) AS n FROM visit_order").n;
   }
 
   write(actor, command, now = Date.now()) {
@@ -575,8 +682,7 @@ export class Catalog {
       this.rows("UPDATE visits SET seen = ? WHERE id = ? AND actor = ?", now, id, actor.id);
       return result;
     }
-    if (current.shard === null) requireValue(this.one("SELECT count(*) AS n FROM visits").n < MAX_VISITS,
-      "Visitor capacity reached.", 409);
+    if (current.shard === null) this.#admitVisitor(now);
     shared.delete(this.#sql);
     this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
       ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen`, id, actor.id, shard, now);

@@ -221,4 +221,14 @@ public final class LaunchGraphTest {
             root.delete();
         }
     }
+
+    @Test public void nullInputsFailSafelyWithoutNullPointerExceptions() {
+        LaunchGraph empty = new LaunchGraph(null);
+        assertNotNull(empty.nodes.get(LaunchGraph.ROOT));
+        assertFalse(empty.search(null).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> empty.room(null));
+        assertThrows(IOException.class, () -> LaunchGraph.readPack(null));
+        assertThrows(IllegalArgumentException.class, () -> empty.resolve(null));
+        assertThrows(IllegalArgumentException.class, () -> empty.resolve(new LaunchGraph.Node("unknown:item", "App", "X")));
+    }
 }

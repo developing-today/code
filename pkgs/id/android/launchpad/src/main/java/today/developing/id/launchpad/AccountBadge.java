@@ -6,6 +6,7 @@ import android.widget.Button;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /** Activity-owned view of the WebView identity. A cookie alone cannot prove a live session. */
 final class AccountBadge {
@@ -14,6 +15,7 @@ final class AccountBadge {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private AppSession current = AppSession.CHECKING;
     private boolean resumed;
+    private boolean closed;
     private int generation;
     private String pending;
     private String lastSettledDescription;
@@ -32,10 +34,26 @@ final class AccountBadge {
     }
 
     void openAccount() {
+        if (host == null || closed) return;
         HostedActivity.openAccount(host, offerReturning(current, cookie()));
     }
 
+    static AppSession initialSessionForCookie(String cookie) {
+        if (cookie == null) return AppSession.UNVERIFIED;
+        return cookie.isEmpty() ? AppSession.GUEST : AppSession.CHECKING;
+    }
+
+    static boolean isSettled(AppSession session) {
+        return session != null && session != AppSession.CHECKING;
+    }
+
+    static String label(AppSession session) {
+        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+        return effective.label;
+    }
+
     void resume() {
+        if (closed) return;
         resumed = true;
         refresh();
     }
@@ -52,44 +70,62 @@ final class AccountBadge {
     }
 
     void refresh() {
-        if (!resumed) return;
+        if (!resumed || closed || host == null || io.isShutdown()) return;
         String cookie = cookie();
         if (cookie != null && cookie.equals(pending)) return;
         int request = ++generation;
         pending = null;
-        if (cookie == null || cookie.isEmpty()) {
-            show(cookie == null ? AppSession.UNVERIFIED : AppSession.GUEST);
+        AppSession initial = initialSessionForCookie(cookie);
+        if (isSettled(initial)) {
+            show(initial);
             return;
         }
         pending = cookie;
         show(AppSession.CHECKING);
-        io.execute(() -> {
-            AppSession result = AppSession.check(cookie);
-            host.runOnUiThread(() -> {
-                if (request != generation || host.isFinishing() || host.isDestroyed()) return;
-                pending = null;
-                if (!cookie.equals(cookie())) refresh();
-                else show(result);
+        try {
+            io.execute(() -> {
+                AppSession result = AppSession.check(cookie);
+                host.runOnUiThread(() -> {
+                    if (request != generation || host.isFinishing() || host.isDestroyed()) return;
+                    pending = null;
+                    if (!cookie.equals(cookie())) refresh();
+                    else show(result);
+                });
             });
-        });
+        } catch (RejectedExecutionException closed) {
+            pending = null;
+        }
     }
 
     static int announcementMode(AppSession session, String previousSettledDescription) {
-        return session != AppSession.CHECKING && !session.description.equals(previousSettledDescription)
+        if (session == null || session == AppSession.CHECKING || session.description == null) {
+            return View.ACCESSIBILITY_LIVE_REGION_NONE;
+        }
+        return !session.description.equals(previousSettledDescription)
                 ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE;
     }
 
+    static String contentDescription(AppSession session) {
+        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+        return effective.description + " Open app account";
+    }
+
     private void show(AppSession session) {
-        current = session;
+        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+        current = effective;
         // A cookie recheck can show Checking before reporting the same account.
         // Only a changed, settled description should speak automatically.
-        button.setAccessibilityLiveRegion(announcementMode(session, lastSettledDescription));
-        if (session != AppSession.CHECKING) lastSettledDescription = session.description;
-        button.setText(session.label);
-        button.setContentDescription(session.description + " Open app account");
+        int mode = announcementMode(effective, lastSettledDescription);
+        if (isSettled(effective)) lastSettledDescription = effective.description;
+        if (button != null) {
+            button.setAccessibilityLiveRegion(mode);
+            button.setText(label(effective));
+            button.setContentDescription(contentDescription(effective));
+        }
     }
 
     void close() {
+        closed = true;
         pause();
         io.shutdownNow();
     }
