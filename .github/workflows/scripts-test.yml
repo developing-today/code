@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run queue-priority-repair/telemetry-rollup/staging-finalize/tmp-durable-root guard tests (#23208 #16904 #3860 #1862 lane-KZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_priority_repair_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_telemetry_rollup_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_staging_finalize_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tmp_durable_root_guard.py' -v
+          python3 scripts/queue_priority_repair_guard.py
+          python3 scripts/queue_telemetry_rollup_guard.py
+          python3 scripts/supabase_staging_finalize_guard.py
+          python3 scripts/tmp_durable_root_guard.py
       - name: Run id-research/atlas-surface/secret-chunk/reporting guard tests (#18437 #17146 #12406 #9568 lane-LA)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_id_research_fanout_guard.py' -v
