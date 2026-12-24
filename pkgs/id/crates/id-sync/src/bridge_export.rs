@@ -217,8 +217,8 @@ pub async fn export_paged<H: BridgeHttp, B: BridgeHttp>(
             let page = client
                 .export_page(http, after.as_deref(), page_limit)
                 .await
-                .with_context(|| format!("read export page {}", pages + 1))?;
-            pages += 1;
+                .with_context(|| format!("read export page {}", pages.saturating_add(1)))?;
+            pages = pages.saturating_add(1);
             if *watermark.get_or_insert(page.watermark) != page.watermark {
                 moved = true;
                 break;
@@ -233,7 +233,7 @@ pub async fn export_paged<H: BridgeHttp, B: BridgeHttp>(
         if !moved && u64::try_from(objects.len()).is_ok_and(|n| n == watermark) {
             break (objects, watermark, pages);
         }
-        restarts += 1;
+        restarts = restarts.saturating_add(1);
         if restarts > EXPORT_RESTARTS {
             bail!("the hosted store kept changing during the export ({restarts} attempts)");
         }
