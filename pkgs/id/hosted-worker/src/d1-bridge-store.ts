@@ -29,6 +29,8 @@
 import { CONSUMER_SCHEMA } from "./log-consumers.ts";
 import {
   D1_RANGE_INDEX_SCHEMA,
+  EVENT_COUNT_READ,
+  EVENT_COUNT_SCHEMA,
   RANGE_REBUILD_AUTHORS,
   DEFAULT_WAITING_LIMITS,
   RANGE_BUCKET_SHIFT,
@@ -321,6 +323,7 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   // inside its own write, through this always-empty table: a row of 0
   // fails the CHECK and rolls the write back.
   `CREATE TABLE IF NOT EXISTS bridge_append_guard (ok INTEGER NOT NULL CONSTRAINT bridge_append_guard CHECK (ok = 1))`,
+  ...EVENT_COUNT_SCHEMA,
   // #29782 slice 3: the range index over the sync set. An empty store
   // has an exact (empty) index, so it is marked ready there, with any
   // stale buckets cleared in the same transaction.
@@ -795,8 +798,10 @@ export class D1BridgeStore {
     }));
   }
 
+  /** Stored events, from the trigger-kept count (#29927). */
   async appliedCount(): Promise<number> {
-    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM bridge_events").bind().first<{ n: unknown }>();
+    await this.ensureSchemaOnce();
+    const row = await this.db.prepare(EVENT_COUNT_READ).bind().first<{ n: unknown }>();
     return Number(row?.n ?? 0);
   }
 

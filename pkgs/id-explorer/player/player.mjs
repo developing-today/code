@@ -46,7 +46,7 @@ import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
-import { createGridCanvas, abyssPanelActions, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createGridCanvas, usesPuzzleDeck, abyssPanelActions, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -1811,7 +1811,7 @@ function paint(preserve = false, steering = false) {
       if (rhythmCanvas) surface.prepend(rhythmCanvas);
       $("graphics").hidden = false;
     } else if (gridCanvas) {
-      const preEl = id==="fifteen-puzzle" ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
+      const preEl = id==="fifteen-puzzle" || usesPuzzleDeck(id) ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
       if (id==="abyss-ledger") {
         const stairs=$("keys").querySelector('[data-key="stairs"]');
         if (stairs) stairs.textContent="To stairs";
@@ -3182,6 +3182,15 @@ if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  // The shell focuses the surface on launch and after a move. Let the
+  // interactive board receive the first key without a preliminary click.
+  if (usesPuzzleDeck(id)) {
+    const deck = surface.querySelector(".puzzle-deck");
+    if (deck) {
+      deck.onkeydown?.(e);
+      return;
+    }
+  }
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
