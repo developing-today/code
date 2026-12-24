@@ -66,7 +66,7 @@ export function parseOrderedListStart(raw: string | null): number {
  * long paragraph allocate and scan its full prefix just to test one char.
  */
 export function isAtVisualLineStart(parent: Node, parentOffset: number): boolean {
-  return parentOffset === 0 || parent.textBetween(parentOffset - 1, parentOffset) === "\n";
+  return parentOffset === 0 || parent.textBetween(parentOffset - 1, parentOffset, "", "\n") === "\n";
 }
 
 /**
