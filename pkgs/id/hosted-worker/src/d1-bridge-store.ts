@@ -29,6 +29,8 @@
 import { CONSUMER_SCHEMA } from "./log-consumers.ts";
 import {
   D1_RANGE_INDEX_SCHEMA,
+  EVENT_COUNT_READ,
+  EVENT_COUNT_SCHEMA,
   RANGE_REBUILD_AUTHORS,
   DEFAULT_WAITING_LIMITS,
   RANGE_BUCKET_SHIFT,
@@ -321,6 +323,7 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   // inside its own write, through this always-empty table: a row of 0
   // fails the CHECK and rolls the write back.
   `CREATE TABLE IF NOT EXISTS bridge_append_guard (ok INTEGER NOT NULL CONSTRAINT bridge_append_guard CHECK (ok = 1))`,
+  ...EVENT_COUNT_SCHEMA,
   // #29782 slice 3: the range index over the sync set. An empty store
   // has an exact (empty) index, so it is marked ready there, with any
   // stale buckets cleared in the same transaction.
@@ -795,8 +798,10 @@ export class D1BridgeStore {
     }));
   }
 
+  /** Stored events, from the trigger-kept count (#29927). */
   async appliedCount(): Promise<number> {
-    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM bridge_events").bind().first<{ n: unknown }>();
+    await this.ensureSchemaOnce();
+    const row = await this.db.prepare(EVENT_COUNT_READ).bind().first<{ n: unknown }>();
     return Number(row?.n ?? 0);
   }
 
@@ -1271,18 +1276,24 @@ export class D1BridgeStore {
       throw new Error("malformed event: bytes are required");
     }
     if (!Number.isSafeInteger(nowMs)) throw new Error("nowMs must be an integer");
-    const existing = await this.db
-      .prepare("SELECT 1 AS x FROM bridge_waiting WHERE id = ?")
-      .bind(event.id)
-      .first<{ x: unknown }>();
-    if (existing !== null) return "already";
-    const byAuthor = await this.count("SELECT COUNT(*) AS n FROM bridge_waiting WHERE author = ?", event.author);
-    if (byAuthor >= limits.perAuthor) return "full";
-    if ((await this.count("SELECT COUNT(*) AS n FROM bridge_waiting")) >= limits.total) return "full";
-    const missing: string[] = [];
-    for (const dep of new Set(deps)) {
-      if (dep !== event.id && !(await this.isPresent(dep))) missing.push(dep);
-    }
+    // Whether it is held already and both waiting-set counts, in one
+    // read, and its dependencies' presence in one more (#29935): D1
+    // runs a database's queries one at a time, and these were three
+    // plus one per dependency.
+    const state = await this.db
+      .prepare(
+        `SELECT EXISTS (SELECT 1 FROM bridge_waiting WHERE id = ?) AS existing,
+                (SELECT COUNT(*) FROM bridge_waiting WHERE author = ?) AS by_author,
+                (SELECT COUNT(*) FROM bridge_waiting) AS total`,
+      )
+      .bind(event.id, event.author)
+      .first<{ existing: unknown; by_author: unknown; total: unknown }>();
+    if (Number(state?.existing ?? 0) !== 0) return "already";
+    if (Number(state?.by_author ?? 0) >= limits.perAuthor) return "full";
+    if (Number(state?.total ?? 0) >= limits.total) return "full";
+    const wanted = [...new Set(deps)].filter((dep) => dep !== event.id);
+    const present = wanted.length > 0 ? await this.presentIds(wanted) : new Set<string>();
+    const missing = wanted.filter((dep) => !present.has(dep));
     await this.db.batch([
       this.db
         .prepare(
@@ -1941,14 +1952,6 @@ export class D1BridgeStore {
   /** An id became present: it stops being a dependency anywhere. */
   private markPresent(id: string): D1BoundStatement[] {
     return [this.db.prepare("DELETE FROM bridge_waiting_by_dep WHERE dep = ?").bind(id)];
-  }
-
-  private async count(query: string, ...values: string[]): Promise<number> {
-    const row = await this.db
-      .prepare(query)
-      .bind(...values)
-      .first<{ n: unknown }>();
-    return row === null ? 0 : Number(row.n);
   }
 
   /** `lowestProof` and `chainHead` for one author, in one query. */

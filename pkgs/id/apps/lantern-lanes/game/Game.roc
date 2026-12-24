@@ -1,6 +1,7 @@
 # Ten-pin bowling for four rotating seats. Each roll touches one
 # scorecard. First and second bonuses belong to earlier frames.
 import lib.RocText
+import kit.Tape
 
 Card : { total : U64, first : U64, second : U64, marks : Str }
 Shot : { aim : U64, power : U64, spin : U64 }
@@ -324,7 +325,7 @@ view = |m| {
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, k| update(state, 1, RocText.text_of([k])))
+play = |m, keys| Tape.play(m, keys, |state, k| update(state, 1, k))
 
 # Scoring oracle: a double followed by a 7 and 2 is 27 + 19 + 9.
 expect {
