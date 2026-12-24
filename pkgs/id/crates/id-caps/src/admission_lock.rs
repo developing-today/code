@@ -231,7 +231,8 @@ pub enum LockError {
     TooDeep,
     /// More nodes than [`MAX_LOCK_NODES`].
     TooManyNodes,
-    /// A role, tag or domain name is empty or longer than [`MAX_NAME_BYTES`].
+    /// A role, tag or domain name is empty, longer than [`MAX_NAME_BYTES`], or
+    /// has surrounding whitespace or control characters.
     BadName,
     /// A key or set id is not 64 hex characters.
     BadKey(String),
@@ -273,7 +274,11 @@ impl fmt::Display for LockError {
             Self::UnknownVerb(v) => write!(f, "unknown verb {v:?}"),
             Self::TooDeep => write!(f, "lock is deeper than {MAX_LOCK_DEPTH}"),
             Self::TooManyNodes => write!(f, "lock has more than {MAX_LOCK_NODES} nodes"),
-            Self::BadName => write!(f, "a name is empty or longer than {MAX_NAME_BYTES} bytes"),
+            Self::BadName => write!(
+                f,
+                "a name is empty, longer than {MAX_NAME_BYTES} bytes, or has surrounding \
+                 whitespace or control characters"
+            ),
             Self::BadKey(k) => write!(f, "{k:?} is not 64 hex characters"),
             Self::UnknownScope(s) => write!(f, "unknown scope {s:?}"),
             Self::NegatedPresentedFact => {
@@ -336,8 +341,16 @@ const fn hex_val(c: u8) -> Option<u8> {
     }
 }
 
-const fn check_name(name: &str) -> Result<(), LockError> {
+const fn check_stored_name(name: &str) -> Result<(), LockError> {
     if name.is_empty() || name.len() > MAX_NAME_BYTES {
+        return Err(LockError::BadName);
+    }
+    Ok(())
+}
+
+fn check_name(name: &str) -> Result<(), LockError> {
+    check_stored_name(name)?;
+    if name.trim() != name || name.chars().any(char::is_control) {
         return Err(LockError::BadName);
     }
     Ok(())
@@ -347,36 +360,61 @@ const fn check_name(name: &str) -> Result<(), LockError> {
 /// placement. Indirect references are checked by [`validate_references`],
 /// which needs the other domains' locks.
 ///
+/// A name must be 1 to [`MAX_NAME_BYTES`] bytes, without surrounding
+/// whitespace or control characters. Keys may use either hex case: they are
+/// compared as decoded bytes, so case never changes a decision.
+///
 /// # Errors
 ///
 /// The first [`LockError`] found.
 pub fn validate_lock(lock: &LockExpr) -> Result<(), LockError> {
+    validate_with(lock, check_name)
+}
+
+/// Validate a lock that was already saved, such as one read from a journal.
+///
+/// This is [`validate_lock`] except that names are checked for length only.
+/// Locks saved before the whitespace and control character rule must still
+/// load, or the world holding them could not open.
+///
+/// # Errors
+///
+/// The first [`LockError`] found.
+pub fn validate_stored_lock(lock: &LockExpr) -> Result<(), LockError> {
+    validate_with(lock, check_stored_name)
+}
+
+type NameCheck = fn(&str) -> Result<(), LockError>;
+
+fn validate_with(lock: &LockExpr, check: NameCheck) -> Result<(), LockError> {
     if lock.depth() > MAX_LOCK_DEPTH {
         return Err(LockError::TooDeep);
     }
     if lock.node_count() > MAX_LOCK_NODES {
         return Err(LockError::TooManyNodes);
     }
-    validate_node(lock)
+    validate_node(lock, check)
 }
 
-fn validate_node(node: &LockExpr) -> Result<(), LockError> {
+fn validate_node(node: &LockExpr, check: NameCheck) -> Result<(), LockError> {
     match node {
-        LockExpr::AllOf(kids) | LockExpr::AnyOf(kids) => kids.iter().try_for_each(validate_node),
+        LockExpr::AllOf(kids) | LockExpr::AnyOf(kids) => {
+            kids.iter().try_for_each(|kid| validate_node(kid, check))
+        }
         LockExpr::Not(kid) => {
             if kid.has_unnegatable_atom() {
                 return Err(LockError::NegatedPresentedFact);
             }
-            validate_node(kid)
+            validate_node(kid, check)
         }
         LockExpr::Key(k) | LockExpr::Member(k) => decode_key_hex(k)
             .map(|_| ())
             .ok_or_else(|| LockError::BadKey(k.clone())),
-        LockExpr::Role(n) | LockExpr::Tag(n) => check_name(n),
+        LockExpr::Role(n) | LockExpr::Tag(n) => check(n),
         LockExpr::Scope(s) => scope_by_name(s)
             .map(|_| ())
             .ok_or_else(|| LockError::UnknownScope(s.clone())),
-        LockExpr::Lock(r) => check_name(&r.domain),
+        LockExpr::Lock(r) => check(&r.domain),
         LockExpr::Const(_) => Ok(()),
     }
 }
@@ -479,9 +517,19 @@ pub struct AdmissionFacts {
 pub struct Decision {
     /// Whether the lock passed.
     pub admitted: bool,
-    /// The atom that decided the outcome, for refusal traces: for a
-    /// refusal, the first failing atom on the deciding path. `None` only
-    /// for an empty `all-of` or `any-of`.
+    /// The atom that decided the outcome, for refusal traces.
+    ///
+    /// - A refused `all-of` names its first failing child's atom, and a
+    ///   passed one names its last child's.
+    /// - A passed `any-of` names its first passing child's atom, and a
+    ///   refused one names its last child's.
+    /// - `not` names whatever decided its child.
+    /// - An indirect `lock` names what decided the lock it points to, or
+    ///   itself when that lock is missing, names no atom, or is past the
+    ///   hop limit.
+    ///
+    /// `None` when the child or lock that decided is an empty `all-of` or
+    /// `any-of`, including under `not`.
     pub deciding: Option<LockExpr>,
 }
 
@@ -754,6 +802,82 @@ lock = {{ domain = "world", verb = "build" }}
             validate_lock(&LockExpr::Lock(lref("", Verb::Enter))),
             Err(LockError::BadName)
         );
+    }
+
+    #[test]
+    fn new_locks_refuse_padded_and_control_names_but_saved_ones_load() {
+        for name in [
+            "   ", " staff", "staff ", "a\nb", "a\0b", "a\u{85}b", "\u{a0}x",
+        ] {
+            for lock in [
+                role(name),
+                tag(name),
+                LockExpr::Lock(lref(name, Verb::Speak)),
+                LockExpr::AllOf(vec![LockExpr::Not(Box::new(role(name)))]),
+            ] {
+                assert_eq!(validate_lock(&lock), Err(LockError::BadName), "{lock:?}");
+                assert_eq!(validate_stored_lock(&lock), Ok(()), "{lock:?}");
+            }
+        }
+        for name in ["stage crew", "room:lobby", "équipe"] {
+            assert_eq!(validate_lock(&role(name)), Ok(()), "{name:?}");
+        }
+        // The saved-lock check relaxes only the characters in a name.
+        assert_eq!(validate_stored_lock(&role("")), Err(LockError::BadName));
+        assert_eq!(
+            validate_stored_lock(&tag(&"t".repeat(MAX_NAME_BYTES + 1))),
+            Err(LockError::BadName)
+        );
+        assert_eq!(
+            validate_stored_lock(&LockExpr::Not(Box::new(LockExpr::Scope("join".into())))),
+            Err(LockError::NegatedPresentedFact)
+        );
+    }
+
+    #[test]
+    fn deciding_atom_follows_the_documented_rules() {
+        let f = facts(A);
+        let (yes, no) = (LockExpr::Const(true), LockExpr::Const(false));
+        let cases = [
+            (
+                LockExpr::AllOf(vec![role("x"), tag("y")]),
+                false,
+                Some(role("x")),
+            ),
+            (
+                LockExpr::AllOf(vec![yes.clone(), LockExpr::Not(Box::new(tag("y")))]),
+                true,
+                Some(tag("y")),
+            ),
+            (
+                LockExpr::AnyOf(vec![role("x"), tag("y")]),
+                false,
+                Some(tag("y")),
+            ),
+            (
+                LockExpr::AnyOf(vec![no, yes.clone(), tag("y")]),
+                true,
+                Some(yes),
+            ),
+            (
+                LockExpr::Not(Box::new(LockExpr::AllOf(vec![]))),
+                false,
+                None,
+            ),
+            (LockExpr::Not(Box::new(LockExpr::AnyOf(vec![]))), true, None),
+        ];
+        for (lock, admitted, deciding) in cases {
+            assert_eq!(
+                evaluate(&lock, &f, &NoLocks),
+                Decision { admitted, deciding },
+                "{lock:?}"
+            );
+        }
+        // An indirect lock names itself when its target names no atom.
+        let mut locks = BTreeMap::new();
+        locks.insert(lref("world", Verb::Speak), LockExpr::AnyOf(vec![]));
+        let indirect = LockExpr::Lock(lref("world", Verb::Speak));
+        assert_eq!(evaluate(&indirect, &f, &locks).deciding, Some(indirect));
     }
 
     #[test]

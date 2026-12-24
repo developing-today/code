@@ -1566,6 +1566,16 @@ pub struct CapUsage {
     pub denied: u64,
 }
 
+impl CapUsage {
+    const fn count_allowed(&mut self) {
+        self.allowed = self.allowed.saturating_add(1);
+    }
+
+    const fn count_denied(&mut self) {
+        self.denied = self.denied.saturating_add(1);
+    }
+}
+
 /// What a world has granted, what the ceilings allow, and what its program has
 /// asked for.
 ///
@@ -1643,22 +1653,22 @@ impl CapLedger {
             self.usage
                 .entry(UNKNOWN_CAP_USAGE_KEY.to_owned())
                 .or_default()
-                .denied += 1;
+                .count_denied();
             return Decision::Deny(CapError::unknown());
         }
         let entry = self.usage.entry(cap.to_owned()).or_default();
         // A ceiling is checked before anything else, so grant-on-use can
         // never add a name the server or the world excludes.
         if !self.allowed.contains(cap) {
-            entry.denied += 1;
+            entry.count_denied();
             return Decision::Deny(CapError::outside_ceiling());
         }
         if !actor_permits {
-            entry.denied += 1;
+            entry.count_denied();
             return Decision::Deny(CapError::actor_denied());
         }
         if self.granted.contains(cap) || (self.granted.contains("*") && !is_sensor_cap(cap)) {
-            entry.allowed += 1;
+            entry.count_allowed();
             return Decision::Allow;
         }
         if is_sensor_cap(cap) {
@@ -1666,15 +1676,15 @@ impl CapLedger {
             // wildcard grant nor grant-on-use reaches them, so an
             // ungranted use is a consent refusal — never a silently
             // minted durable grant.
-            entry.denied += 1;
+            entry.count_denied();
             return Decision::Deny(CapError::consent_required());
         }
         if self.grant_on_use {
-            entry.allowed += 1;
+            entry.count_allowed();
             self.granted.insert(cap.to_owned());
             return Decision::AllowAndGrant;
         }
-        entry.denied += 1;
+        entry.count_denied();
         Decision::Deny(CapError::denied())
     }
 
@@ -1795,6 +1805,25 @@ pub struct CapsReport {
 mod tests {
     use super::catalog::{EXTRA_CATALOG_ENTRIES, RECORDS_READ_BOUNDS, SPEECH_CAPTURE_BOUNDS};
     use super::*;
+
+    #[test]
+    fn usage_counters_stop_at_the_maximum() {
+        let mut usage = CapUsage {
+            allowed: u64::MAX - 1,
+            denied: u64::MAX - 1,
+        };
+        for _ in 0..3 {
+            usage.count_allowed();
+            usage.count_denied();
+        }
+        assert_eq!(
+            usage,
+            CapUsage {
+                allowed: u64::MAX,
+                denied: u64::MAX,
+            }
+        );
+    }
 
     #[test]
     fn parses_subscriptions_and_requests() {

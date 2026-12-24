@@ -133,14 +133,17 @@ fn validate_references_enforces_exact_max_indirect_hops_and_cycle_detection() {
 }
 
 #[test]
-fn check_name_accepts_whitespace_and_controls_and_hex_accepts_uppercase_drift_pin() {
-    // Drift pin (documented in EXPOSITION.md & PROPOSED_ISSUES.md):
-    // `check_name` only checks byte length in 1..=MAX_NAME_BYTES, so whitespace
-    // and control characters currently pass `validate_lock`.
+fn names_refuse_padding_and_controls_and_hex_accepts_uppercase() {
+    // A new lock's names carry no surrounding whitespace or control characters
+    // (#29447).
     assert_eq!(MAX_NAME_BYTES, 64);
-    assert!(validate_lock(&LockExpr::Role("   ".to_owned())).is_ok());
-    assert!(validate_lock(&LockExpr::Tag("line1\nline2".to_owned())).is_ok());
-    assert!(validate_lock(&LockExpr::Lock(lock_ref("room\0id", Verb::Speak))).is_ok());
+    for lock in [
+        LockExpr::Role("   ".to_owned()),
+        LockExpr::Tag("line1\nline2".to_owned()),
+        LockExpr::Lock(lock_ref("room\0id", Verb::Speak)),
+    ] {
+        assert_eq!(validate_lock(&lock), Err(LockError::BadName));
+    }
 
     // `decode_key_hex` accepts uppercase hex and matches lowercase agent bytes.
     assert_eq!(decode_key_hex(UPPER_HEX_A), Some(KEY_A));

@@ -1116,7 +1116,7 @@ impl DeclarationRegistry {
         if !session.trim().is_empty() {
             self.closed_sessions.insert(session.to_owned());
         }
-        let mut expired = 0;
+        let mut expired: usize = 0;
         self.sessions.retain(|digest, owner| {
             if owner != session {
                 return true;
@@ -1128,7 +1128,7 @@ impl DeclarationRegistry {
                 )
             {
                 record.state = LifecycleState::Stale;
-                expired += 1;
+                expired = expired.saturating_add(1);
             }
             false
         });
