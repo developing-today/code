@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run lane DV helper tests (#1047 #1091 #1672 #1891)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_dv_helpers.py' -v
       - name: Run farm/cargo-public-dep/expect-lint/privacy-pass tests (#26580 #26575 #26566 #26537 lane-DF)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_farm_versioned_read.py' -v
