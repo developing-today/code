@@ -240,11 +240,35 @@ tap_center() {
   adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
 }
 
+# hide_keyboard: close a soft keyboard if one is up. drive disables the
+# soft keyboards, so normally there is none. Back with no keyboard up
+# leaves the app (the API 35 run of #29451 landed on the home screen), so
+# check that the app is still in front after pressing it.
 hide_keyboard() {
-  if adb shell dumpsys input_method | grep -q 'mInputShown=true'; then
-    adb shell input keyevent 4
-    sleep 1
-  fi
+  # Capture before matching: under pipefail, grep -q exiting early can
+  # fail the pipe with SIGPIPE and read as "no match".
+  local ime_state activities
+  ime_state=$(adb shell dumpsys input_method) || return 0
+  [[ $ime_state == *mInputShown=true* ]] || return 0
+  adb shell input keyevent 4
+  sleep 1
+  activities=$(adb shell dumpsys activity activities) || activities=""
+  [[ $(grep -E 'mResumedActivity|topResumedActivity' <<<"$activities") == *"$pkg/"* ]] || {
+    echo "id-android-tap-demo: Back to close the keyboard left the app" >&2
+    return 1
+  }
+}
+
+# disable_soft_keyboards: type through key events alone. `input text`
+# sends key events to the focused field, so no soft keyboard is needed,
+# and without one nothing can cover the form, take the keystrokes or
+# need a Back press to close (#29451, #29577).
+disable_soft_keyboards() {
+  local ime
+  for ime in $(adb shell ime list -s | tr -d '\r'); do
+    adb shell ime disable "$ime" >/dev/null 2>&1 || true
+  done
+  adb shell settings put secure show_ime_with_hard_keyboard 0 || true
 }
 
 # screen_summary: what the last dump held, for the job log. The artifact
@@ -395,6 +419,7 @@ drive() {
   # Ask Android not to show crash and "isn't responding" dialogs over the
   # app; dismiss_system_dialogs handles any that still appear.
   adb shell settings put global hide_error_dialogs 1 || true
+  disable_soft_keyboards
   adb install -r "$apk"
   adb logcat -c
   adb shell am start -W -n "$pkg/.MainActivity"
