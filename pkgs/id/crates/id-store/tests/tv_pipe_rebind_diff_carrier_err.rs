@@ -16,8 +16,16 @@ use id_store::admission::{
 
 struct AlwaysAllow;
 impl Reauthorizer for AlwaysAllow {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _receipt: &AdmissionReceipt, _context: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _receipt: &AdmissionReceipt,
+        _context: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 fn unsigned_carrier(domain: &str, payload: &[u8]) -> (SigningKey, Envelope) {
@@ -81,11 +89,25 @@ fn transport_verified_rebind_different_carrier_returns_replay_error() {
     let op = OperationId::new("op-tv-rebind-1").unwrap();
 
     pipeline
-        .run_transport_verified(op.clone(), &env1, &ctx, sample_claims(), |_, _, _| Ok(()), |_| Ok(()))
+        .run_transport_verified(
+            op.clone(),
+            &env1,
+            &ctx,
+            sample_claims(),
+            |_, _, _| Ok(()),
+            |_| Ok(()),
+        )
         .unwrap();
 
     let err = pipeline
-        .run_transport_verified(op, &env2, &ctx, sample_claims(), |_, _, _| Ok(()), |_| Ok(()))
+        .run_transport_verified(
+            op,
+            &env2,
+            &ctx,
+            sample_claims(),
+            |_, _, _| Ok(()),
+            |_| Ok(()),
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "replay");
     assert_eq!(err.class(), "replay");

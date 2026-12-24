@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_groups::encryption::{
-    DATASCHEME, MAX_HELD_BYTES, MAX_HELD_MESSAGES, Roster, SCHEME_V1,
-};
+use id_groups::encryption::{DATASCHEME, MAX_HELD_BYTES, MAX_HELD_MESSAGES, Roster, SCHEME_V1};
 use p2panda_core::{Hash, SigningKey, VerifyingKey};
 use p2panda_encryption::traits::GroupMembership;
 

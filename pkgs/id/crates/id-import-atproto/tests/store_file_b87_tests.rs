@@ -41,7 +41,10 @@ fn file_store_record_put_get_list_and_delete() {
     assert_eq!(store.root(), dir.0.as_path());
 
     let did = "did:plc:fileb87";
-    let value = Value::Map(vec![("text".to_string(), Value::Text("on disk".to_string()))]);
+    let value = Value::Map(vec![(
+        "text".to_string(),
+        Value::Text("on disk".to_string()),
+    )]);
     let bytes = value.encode_canonical().unwrap();
     let rec = StoredRecord {
         collection: "app.bsky.feed.post".to_string(),

@@ -56,5 +56,10 @@ fn hotness_evaluate_fires_critical_on_extreme_command_latency() {
     ];
     let report = evaluate(&samples, &thresholds);
     assert_eq!(report.band, HotnessBand::Critical);
-    assert!(report.fired.iter().any(|f| f.signal == HotnessSignal::CommandLatency));
+    assert!(
+        report
+            .fired
+            .iter()
+            .any(|f| f.signal == HotnessSignal::CommandLatency)
+    );
 }

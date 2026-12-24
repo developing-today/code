@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_store::graph_index::{
-    Continuation, INDEX_SCHEMA, Order, ROW_CEILING, ScanCost, ScanPage,
-};
+use id_store::graph_index::{Continuation, INDEX_SCHEMA, Order, ROW_CEILING, ScanCost, ScanPage};
 
 #[test]
 fn graph_index_orders_continuation_and_scan_page() {

@@ -22,7 +22,11 @@ fn block_tree_validates_roundtrips_and_rejects_duplicate_ids() {
         "application/vnd.id.note-blocks+postcard"
     );
     let tree = BlockTree {
-        blocks: vec![paragraph("b1", "root", vec![paragraph("b2", "child", vec![])])],
+        blocks: vec![paragraph(
+            "b1",
+            "root",
+            vec![paragraph("b2", "child", vec![])],
+        )],
     };
     tree.check().unwrap();
     assert_eq!(tree.all_ids().len(), 2);
@@ -33,7 +37,10 @@ fn block_tree_validates_roundtrips_and_rejects_duplicate_ids() {
     assert_eq!(decoded, tree);
 
     let dup = BlockTree {
-        blocks: vec![paragraph("b1", "one", vec![]), paragraph("b1", "two", vec![])],
+        blocks: vec![
+            paragraph("b1", "one", vec![]),
+            paragraph("b1", "two", vec![]),
+        ],
     };
     assert!(matches!(dup.check(), Err(BlockError::DuplicateId(_))));
 }
@@ -41,7 +48,10 @@ fn block_tree_validates_roundtrips_and_rejects_duplicate_ids() {
 #[test]
 fn tombstone_set_derives_removed_ids_and_blocks_reuse() {
     let old = BlockTree {
-        blocks: vec![paragraph("b1", "keep", vec![]), paragraph("b2", "drop", vec![])],
+        blocks: vec![
+            paragraph("b1", "keep", vec![]),
+            paragraph("b2", "drop", vec![]),
+        ],
     };
     let latest = BlockTree {
         blocks: vec![paragraph("b1", "keep", vec![])],

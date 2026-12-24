@@ -45,23 +45,33 @@ fn open_truncates_torn_final_line_and_preserves_valid_events() {
     let reopened = GroupLog::open(&path).expect("reopen after torn tail");
     assert_eq!(reopened.events().len(), 1);
     assert_eq!(reopened.events()[0].id, created.event);
-    assert_eq!(std::fs::metadata(&path).expect("meta after").len(), valid_len);
+    assert_eq!(
+        std::fs::metadata(&path).expect("meta after").len(),
+        valid_len
+    );
 }
 
 #[test]
 fn open_rejects_newline_terminated_corrupt_line() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join(FILE_NAME);
-    std::fs::write(&path, b"{not valid json}
-").expect("write corrupt");
+    std::fs::write(
+        &path,
+        b"{not valid json}
+",
+    )
+    .expect("write corrupt");
     assert!(GroupLog::open(&path).is_err());
 }
 
 #[test]
 fn hex_parsers_accept_valid_64_hex_and_reject_invalid() {
     let hex = "ab".repeat(32);
-    let key = key_from_hex(&format!("  {hex}
-")).expect("key_from_hex");
+    let key = key_from_hex(&format!(
+        "  {hex}
+"
+    ))
+    .expect("key_from_hex");
     assert_eq!(key, [0xabu8; 32]);
     let hash = hash_from_hex(&hex).expect("hash_from_hex");
     assert_eq!(hash.as_bytes(), &[0xabu8; 32]);

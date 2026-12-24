@@ -38,6 +38,10 @@ route = "/app"
 
 #[test]
 fn web_interface_from_app_toml_handles_absent_section_and_malformed_toml() {
-    assert!(web_interface_from_app_toml("[app]\nname = \"demo\"\n").unwrap().is_none());
+    assert!(
+        web_interface_from_app_toml("[app]\nname = \"demo\"\n")
+            .unwrap()
+            .is_none()
+    );
     assert!(web_interface_from_app_toml("not = [valid toml").is_err());
 }

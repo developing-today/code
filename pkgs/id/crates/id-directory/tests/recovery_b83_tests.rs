@@ -11,7 +11,10 @@ use id_directory::recovery::{
 fn recovery_constants_match_protocol_spec() {
     assert_eq!(RECOVERY_DELAY_SECONDS, 259_200);
     assert_eq!(CANCELLED_BY_SURVIVING_KEY, "cancelled-by-surviving-key");
-    assert_eq!(CANCELLED_BY_GUARDIAN_PROCESS, "cancelled-by-guardian-process");
+    assert_eq!(
+        CANCELLED_BY_GUARDIAN_PROCESS,
+        "cancelled-by-guardian-process"
+    );
 }
 
 #[test]
@@ -31,8 +34,8 @@ fn recovery_request_annex_record_signs_and_verifies() {
     };
     // prev_hash must be the keyset head the request pins (recovery.rs
     // validate_annex: keyset_head_hash == prev_hash, empty not allowed).
-    let rec = AnnexRecord::sign(&successor_key, "a".repeat(64), entry)
-        .expect("sign recovery request");
+    let rec =
+        AnnexRecord::sign(&successor_key, "a".repeat(64), entry).expect("sign recovery request");
     assert!(rec.verify().is_ok());
     assert_eq!(rec.identity_id(), identity_id);
     assert_eq!(rec.request_id(), Some(rec.hash.as_str()));

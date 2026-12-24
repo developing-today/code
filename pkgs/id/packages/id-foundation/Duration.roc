@@ -119,6 +119,47 @@ Duration := {}.{
             Str.join_with(List.concat(List.concat(h_part, m_part), s_part), " ")
         }
     }
+
+    ## Whole elapsed minutes (floor).
+    to_minutes_floor : U64 -> U64
+    to_minutes_floor = |seconds| seconds / 60
+
+    ## Whole elapsed hours (floor).
+    to_hours_floor : U64 -> U64
+    to_hours_floor = |seconds| seconds / 3600
+
+    ## Whole elapsed 24-hour days (floor).
+    to_days_floor : U64 -> U64
+    to_days_floor = |seconds| seconds / 86400
+
+    ## Sum a list of durations in seconds, saturating at U64 max.
+    sum_saturating : List(U64) -> U64
+    sum_saturating = |durations| List.fold(durations, 0.U64, |total, d| add_saturating(total, d))
+
+    ## Ceiling division of a duration by a positive divisor without intermediate overflow.
+    div_ceil : U64, U64 -> Try(U64, [DivideByZero])
+    div_ceil = |seconds, divisor| {
+        if divisor == 0 {
+            Err(DivideByZero)
+        } else if seconds == 0 {
+            Ok(0)
+        } else {
+            Ok((seconds - 1) / divisor + 1)
+        }
+    }
+
+    ## Parse concise space-separated unit-suffixed durations (e.g. `"0s"`, `"1m 5s"`, `"2d 3h"`).
+    ## Rejects empty input, unknown or duplicate unit suffixes, and U64 overflow.
+    parse_human : Str -> Try(U64, [InvalidDuration, Overflow])
+    parse_human = |text| {
+        byte_len = Str.count_utf8_bytes(text)
+        if byte_len == 0 or byte_len > 64 {
+            Err(InvalidDuration)
+        } else {
+            tokens = Str.split_on(text, " ")
+            parse_human_tokens(tokens, 0, 0, Bool.False, Bool.False, Bool.False, Bool.False)
+        }
+    }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -157,6 +198,57 @@ from_parts = |hours, minutes, seconds| {
 two : U64 -> Str
 two = |n| if n < 10 { Str.concat("0", n.to_str()) } else { n.to_str() }
 
+parse_human_tokens : List(Str), U64, U64, Bool, Bool, Bool, Bool -> Try(U64, [InvalidDuration, Overflow])
+parse_human_tokens = |tokens, index, acc, seen_d, seen_h, seen_m, seen_s| {
+    if index >= List.len(tokens) {
+        Ok(acc)
+    } else {
+        match List.get(tokens, index) {
+            Err(_) => Ok(acc)
+            Ok(token) => {
+                bytes = Str.to_utf8(token)
+                n = List.len(bytes)
+                if n < 2 {
+                    Err(InvalidDuration)
+                } else {
+                    unit_byte = List.get(bytes, n - 1) ?? 0
+                    digits = Str.from_utf8_lossy(List.take_first(bytes, n - 1))
+                    match Decimal.parse(digits, 0) {
+                        Err(Overflow) => Err(Overflow)
+                        Err(_) => Err(InvalidDuration)
+                        Ok(amount) => {
+                            if unit_byte == 100 and !seen_d {
+                                match Duration.from_days(amount) {
+                                    Err(Overflow) => Err(Overflow)
+                                    Ok(secs) => if secs > 18446744073709551615 - acc { Err(Overflow) }
+                                        else { parse_human_tokens(tokens, index + 1, acc + secs, Bool.True, seen_h, seen_m, seen_s) }
+                                }
+                            } else if unit_byte == 104 and !seen_h {
+                                match Duration.from_hours(amount) {
+                                    Err(Overflow) => Err(Overflow)
+                                    Ok(secs) => if secs > 18446744073709551615 - acc { Err(Overflow) }
+                                        else { parse_human_tokens(tokens, index + 1, acc + secs, seen_d, Bool.True, seen_m, seen_s) }
+                                }
+                            } else if unit_byte == 109 and !seen_m {
+                                match Duration.from_minutes(amount) {
+                                    Err(Overflow) => Err(Overflow)
+                                    Ok(secs) => if secs > 18446744073709551615 - acc { Err(Overflow) }
+                                        else { parse_human_tokens(tokens, index + 1, acc + secs, seen_d, seen_h, Bool.True, seen_s) }
+                                }
+                            } else if unit_byte == 115 and !seen_s {
+                                if amount > 18446744073709551615 - acc { Err(Overflow) }
+                                else { parse_human_tokens(tokens, index + 1, acc + amount, seen_d, seen_h, seen_m, Bool.True) }
+                            } else {
+                                Err(InvalidDuration)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 expect Duration.is_zero(0)
 expect !Duration.is_zero(1)
 expect Duration.format(0) == "0:00:00"
@@ -189,3 +281,20 @@ expect Duration.format_human(60) == "1m"
 expect Duration.format_human(65) == "1m 5s"
 expect Duration.format_human(3605) == "1h 5s"
 expect Duration.format_human(3661) == "1h 1m 1s"
+expect Duration.to_minutes_floor(119) == 1
+expect Duration.to_hours_floor(7200) == 2
+expect Duration.to_days_floor(172800) == 2
+expect Duration.sum_saturating([10, 20, 30]) == 60
+expect Duration.sum_saturating([18446744073709551615, 1]) == 18446744073709551615
+expect Duration.div_ceil(0, 5) == Ok(0)
+expect Duration.div_ceil(10, 3) == Ok(4)
+expect Duration.div_ceil(9, 3) == Ok(3)
+expect Duration.div_ceil(10, 0) == Err(DivideByZero)
+expect Duration.parse_human("0s") == Ok(0)
+expect Duration.parse_human("1m 5s") == Ok(65)
+expect Duration.parse_human("1h 1m 1s") == Ok(3661)
+expect Duration.parse_human("2d 3h") == Ok(183600)
+expect Duration.parse_human(Duration.format_human(3661)) == Ok(3661)
+expect Duration.parse_human("") == Err(InvalidDuration)
+expect Duration.parse_human("5m 2m") == Err(InvalidDuration)
+expect Duration.parse_human("5x") == Err(InvalidDuration)

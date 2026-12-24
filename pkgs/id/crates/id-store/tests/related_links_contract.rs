@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_store::related_links::{
-    LINKS_VIEW_KEY, MAX_PATH_REF_BYTES, PathComparison, PathRef,
-};
+use id_store::related_links::{LINKS_VIEW_KEY, MAX_PATH_REF_BYTES, PathComparison, PathRef};
 
 #[test]
 fn path_ref_rejects_traversal_and_compares_normalized_targets() {
@@ -18,14 +16,7 @@ fn path_ref_rejects_traversal_and_compares_normalized_targets() {
     );
     assert!(p1.same_target(&p2, PathComparison::Nfc));
 
-    for bad in [
-        "",
-        "/leading/slash",
-        "a//b",
-        "./dot",
-        "../parent",
-        "a/../b",
-    ] {
+    for bad in ["", "/leading/slash", "a//b", "./dot", "../parent", "a/../b"] {
         let err = PathRef::new(bad).unwrap_err();
         assert!(!err.class().is_empty());
     }

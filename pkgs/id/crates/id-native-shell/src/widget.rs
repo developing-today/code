@@ -233,7 +233,10 @@ impl WidgetModel {
     /// Number of controls in this model that can receive keyboard focus.
     #[must_use]
     pub fn focusable_count(&self) -> usize {
-        self.controls.iter().filter(|control| control.focusable).count()
+        self.controls
+            .iter()
+            .filter(|control| control.focusable)
+            .count()
     }
 
     /// Look up a presented control by its contract `id`.
