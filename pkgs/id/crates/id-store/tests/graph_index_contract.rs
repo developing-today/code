@@ -21,8 +21,8 @@ fn graph_index_orders_continuation_and_scan_page() {
         rows: Vec::new(),
         next: None,
         cost: ScanCost {
-            rows_scanned: 0,
-            bytes_scanned: 0,
+            scanned_rows: 0,
+            scanned_bytes: 0,
         },
     };
     assert!(done_page.complete());
@@ -32,8 +32,8 @@ fn graph_index_orders_continuation_and_scan_page() {
         rows: Vec::new(),
         next: Some(cont),
         cost: ScanCost {
-            rows_scanned: 10,
-            bytes_scanned: 512,
+            scanned_rows: 10,
+            scanned_bytes: 512,
         },
     };
     assert!(!partial_page.complete());

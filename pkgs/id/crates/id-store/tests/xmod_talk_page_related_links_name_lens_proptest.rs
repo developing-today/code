@@ -111,8 +111,8 @@ proptest! {
         prop_assert!(p.same_target(&p, PathComparison::Nfc));
 
         // Leading slash and parent traversal must be rejected.
-        prop_assert!(PathRef::new(&format!("/{seg1}")).is_err());
-        prop_assert!(PathRef::new(&format!("{seg1}/../{seg2}")).is_err());
+        prop_assert!(PathRef::new(&format!("/{seg1}")).is_err(), "expected leading-slash rejection");
+        prop_assert!(PathRef::new(&format!("{seg1}/../{seg2}")).is_err(), "expected traversal rejection");
 
         let link = RelatedLink::new("references", LinkTarget::PathRef(p));
         let val = link.to_value();

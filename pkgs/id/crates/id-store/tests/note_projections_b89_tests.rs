@@ -71,7 +71,7 @@ fn outline_folded_hoisted_and_readable_modes() {
     assert_eq!(hoisted.len(), 1);
     assert_eq!(hoisted[0].depth, 0);
 
-    let note_id = Hash::new(b"n-outline");
+    let note_id = Hash::digest(b"n-outline");
     assert!(readable_outline(&note_id, &tree, OutlineMode::Full, &|_| false).is_none());
     assert_eq!(
         readable_outline(&note_id, &tree, OutlineMode::Full, &|_| true)
@@ -94,8 +94,8 @@ fn journal_capture_and_database_views_respect_filters_and_readability() {
         day: 10,
     };
     let note = ProjectedNote {
-        note: Hash::new(b"n-proj"),
-        revision: Hash::new(b"r-proj"),
+        note: Hash::digest(b"n-proj"),
+        revision: Hash::digest(b"r-proj"),
         tree: sample_tree(),
         dates: vec![d1],
         properties: vec![

@@ -4,13 +4,21 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
-    AdmissionContext, AdmissionGate, GatePolicy, ScopeBindingAuthorizer, StaticSignerDirectory,
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+    ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
     AdmissionClaims, AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    Reauthorizer,
 };
+
+struct AlwaysAllow;
+impl Reauthorizer for AlwaysAllow {
+    fn policy_epoch(&self) -> u64 { 1 }
+    fn reauthorize(&self, _receipt: &AdmissionReceipt, _context: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+}
 
 fn unsigned_carrier(domain: &str, payload: &[u8]) -> (SigningKey, Envelope) {
     let key = SigningKey::from_bytes(&[41_u8; 32]);
@@ -42,9 +50,10 @@ fn tv_pipeline(key: &SigningKey, max_bytes: Option<u64>) -> (AdmissionContext, A
     if let Some(limit) = max_bytes {
         policy = policy.with_max_payload_bytes(limit);
     }
-    let gate = AdmissionGate::new(policy, Arc::new(dir), Arc::new(ScopeBindingAuthorizer));
+    let gate = AdmissionGate::new(policy, dir, ScopeBindingAuthorizer);
     let pipeline = AdmissionPipeline::new(
         gate,
+        Arc::new(AlwaysAllow),
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );

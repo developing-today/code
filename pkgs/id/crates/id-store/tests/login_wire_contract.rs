@@ -13,7 +13,7 @@ fn login_wire_constants_and_oidc_roundtrips() {
 
     let (route, bytes) = encode_request(&LoginRequest::OidcLoginStart).unwrap();
     assert_eq!(route, LoginRoute::OidcLoginStart);
-    assert_eq!(decode_request(route, &bytes).unwrap(), LoginRequest::OidcLoginStart);
+    assert!(matches!(decode_request(route, &bytes).unwrap(), LoginRequest::OidcLoginStart));
 
     let finish = LoginRequest::OidcLoginFinish {
         state: "state-123".to_owned(),
@@ -21,7 +21,12 @@ fn login_wire_constants_and_oidc_roundtrips() {
     };
     let (finish_route, finish_bytes) = encode_request(&finish).unwrap();
     assert_eq!(finish_route, LoginRoute::OidcLoginFinish);
-    assert_eq!(decode_request(finish_route, &finish_bytes).unwrap(), finish);
+    assert!(matches!(
+        decode_request(finish_route, &finish_bytes).unwrap(),
+        LoginRequest::OidcLoginFinish { ref state, ref code }
+            if state == "state-123" && code == "code-456"
+    ));
+    let _ = &finish;
 }
 
 #[test]

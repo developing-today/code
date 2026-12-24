@@ -62,8 +62,8 @@ fn tombstone_set_derives_removed_ids_and_blocks_reuse() {
 
 #[test]
 fn resolve_anchor_and_block_move_validation() {
-    let note = Hash::new(b"note-1");
-    let rev = Hash::new(b"rev-1");
+    let note = Hash::digest(b"note-1");
+    let rev = Hash::digest(b"rev-1");
     let tree = BlockTree {
         blocks: vec![paragraph("b1", "hello", vec![])],
     };
@@ -94,7 +94,7 @@ fn resolve_anchor_and_block_move_validation() {
     let mv = BlockMove {
         from_note: note,
         from_block: BlockId("b1".to_owned()),
-        to_note: Hash::new(b"note-2"),
+        to_note: Hash::digest(b"note-2"),
         to_block: BlockId("b9".to_owned()),
         revision: rev,
     };

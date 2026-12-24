@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_store::chat_anchor::ObjectRef;
-use id_store::event_types::AuthorKey;
+use id_core::waiting::AuthorKey;
 use id_store::thread_resolution::{
     CHAT_PROPOSAL_KIND, CHAT_PROPOSAL_REJECTION_KIND, CHAT_PROPOSAL_WITHDRAWAL_KIND,
     CHAT_RESOLUTION_KIND, ChatResolution, ResolutionKind, ThreadAuthority, ThreadEvent,
@@ -12,15 +12,11 @@ use p2panda_core::Hash;
 struct AllowAll;
 
 impl ThreadAuthority for AllowAll {
-    fn may_resolve(&self, _author: &AuthorKey, _thread: &Hash) -> bool {
+    fn may_resolve(&self, _thread: &Hash, _author: &AuthorKey) -> bool {
         true
     }
 
-    fn may_propose(&self, _author: &AuthorKey, _object: &ObjectRef, _thread: &Hash) -> bool {
-        true
-    }
-
-    fn may_write_object(&self, _author: &AuthorKey, _object: &ObjectRef) -> bool {
+    fn may_write(&self, _object: &ObjectRef, _author: &AuthorKey) -> bool {
         true
     }
 }
@@ -33,7 +29,7 @@ fn thread_event_kinds_and_resolution_checks() {
     assert!(is_thread_event_kind(CHAT_PROPOSAL_WITHDRAWAL_KIND));
     assert!(!is_thread_event_kind("chat.other.v1"));
 
-    let thread = Hash::new(b"thread-root");
+    let thread = Hash::digest(b"thread-root");
     let no_action = ChatResolution::no_action(thread);
     assert_eq!(no_action.kind, ResolutionKind::NoAction);
     assert!(no_action.check().is_ok());
@@ -46,10 +42,10 @@ fn thread_event_kinds_and_resolution_checks() {
 
 #[test]
 fn project_threads_folds_authorized_edit_resolution() {
-    let thread = Hash::new(b"thread-1");
-    let target = ObjectRef::new(Hash::new(b"note-1"), [3u8; 32]);
-    let edit_id = Hash::new(b"edit-1");
-    let res_id = Hash::new(b"res-1");
+    let thread = Hash::digest(b"thread-1");
+    let target = ObjectRef::new(Hash::digest(b"note-1"), [3u8; 32]);
+    let edit_id = Hash::digest(b"edit-1");
+    let res_id = Hash::digest(b"res-1");
 
     let projection = project_threads(
         [ThreadEventRecord {

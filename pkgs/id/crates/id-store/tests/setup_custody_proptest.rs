@@ -68,7 +68,7 @@ mod unix_proptests {
 
             let custody = FileKeyCustody::new(&path);
             let err = custody.load().expect_err("non-32-byte key file must be refused");
-            prop_assert!(err.0.contains(&format!("{} bytes", payload.len())));
+            prop_assert!(err.0.contains(&format!("{} bytes", payload.len())), "expected byte-length message");
         }
 
         #[test]

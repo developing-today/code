@@ -41,10 +41,10 @@ fn pipeline_context_and_verifier_registration_contract() {
         payload_id: PayloadId::of(HashProfile::RawBlake3_256, payload).unwrap(),
         payload_length: payload.len() as u64,
     };
-    let env = Envelope::sign(body, &key).unwrap();
+    let env = Envelope::sign(body, payload.to_vec(), &key).unwrap();
     assert!(envelope_digest(&env).is_some());
 
-    let art = derived_artifact(&env, [0x44u8; 32], 1, &pipe, payload).unwrap();
+    let art = derived_artifact(&env, [0x44u8; 32], 1, pipe).unwrap();
     assert_eq!(art.content_id, [0x44u8; 32]);
 
     let mut verifier = EnvelopeArtifactVerifier::new();

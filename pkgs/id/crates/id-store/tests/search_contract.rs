@@ -6,14 +6,14 @@ use p2panda_core::Hash;
 
 #[test]
 fn search_and_search_terms_filter_claims_accurately() {
-    let subj_doc = Hash::new(b"doc-subject");
-    let subj_note = Hash::new(b"note-subject");
+    let subj_doc = Hash::digest(b"doc-subject");
+    let subj_note = Hash::digest(b"note-subject");
     let alice = [10u8; 32];
     let bob = [20u8; 32];
 
     let claims = vec![
         Claim {
-            id: Hash::new(b"c1"),
+            id: Hash::digest(b"c1"),
             author: alice,
             subject: subj_doc,
             name: "topic".to_owned(),
@@ -21,7 +21,7 @@ fn search_and_search_terms_filter_claims_accurately() {
             scope: TagScope::Shared,
         },
         Claim {
-            id: Hash::new(b"c2"),
+            id: Hash::digest(b"c2"),
             author: bob,
             subject: subj_note,
             name: "topic".to_owned(),

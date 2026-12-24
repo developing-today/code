@@ -86,14 +86,14 @@ proptest! {
         prop_assert!(matches!(
             store.save(owner, &bad_set),
             Err(GrantStoreError::ForeignRoot { .. })
-        ));
+        ), "expected ForeignRoot");
         prop_assert_eq!(store.load(owner).unwrap(), initial.clone());
 
         // Same invariant through `update`.
         let err = store.update(owner, |set| {
             set.insert_root(root_grant(&format!("upd-{grant_name}"), foreign, reader))
         });
-        prop_assert!(matches!(err, Err(GrantStoreError::ForeignRoot { .. })));
+        prop_assert!(matches!(err, Err(GrantStoreError::ForeignRoot { .. })), "expected ForeignRoot");
         prop_assert_eq!(store.load(owner).unwrap(), initial);
     }
 }

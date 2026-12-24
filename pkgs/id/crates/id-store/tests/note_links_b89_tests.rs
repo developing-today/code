@@ -14,9 +14,9 @@ use p2panda_core::Hash;
 fn note_link_op_validation_and_kind_check() {
     assert!(is_note_link_kind(LINK_KIND));
     let op = NoteLinkOp::Assert {
-        source: Hash::new(b"src"),
-        revision: Hash::new(b"rev"),
-        target: Hash::new(b"dst"),
+        source: Hash::digest(b"src"),
+        revision: Hash::digest(b"rev"),
+        target: Hash::digest(b"dst"),
         surface: "See target".to_owned(),
         pin: None,
     };
@@ -30,9 +30,9 @@ fn note_link_op_validation_and_kind_check() {
 #[test]
 fn project_links_indexes_outgoing_backlinks_and_visibility() {
     let owner = [10u8; 32];
-    let src = Hash::new(b"note-src");
-    let dst = Hash::new(b"note-dst");
-    let link_id = Hash::new(b"link-1");
+    let src = Hash::digest(b"note-src");
+    let dst = Hash::digest(b"note-dst");
+    let link_id = Hash::digest(b"link-1");
     let doc = DocumentRef::for_bytes("text/plain", b"body").unwrap();
 
     let mut store = NoteCheckpoints::new();
@@ -69,12 +69,12 @@ fn project_links_indexes_outgoing_backlinks_and_visibility() {
 #[test]
 fn project_links_rejects_unknown_source_or_target() {
     let link = AppliedLink {
-        id: Hash::new(b"bad-link"),
+        id: Hash::digest(b"bad-link"),
         author: [11u8; 32],
         op: NoteLinkOp::Assert {
-            source: Hash::new(b"missing-src"),
-            revision: Hash::new(b"missing-src"),
-            target: Hash::new(b"missing-dst"),
+            source: Hash::digest(b"missing-src"),
+            revision: Hash::digest(b"missing-src"),
+            target: Hash::digest(b"missing-dst"),
             surface: "broken".to_owned(),
             pin: None,
         },

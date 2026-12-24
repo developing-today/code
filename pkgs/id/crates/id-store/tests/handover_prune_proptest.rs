@@ -17,8 +17,8 @@ use id_core::graph::journal::{
     JournalCheckpointPolicy, JournalGenesis, JournalMode, JournalScope, OpenedJournalGenesis,
     WriterSetSpec,
 };
-use id_core::graph::types::LogicalGraphId;
 use id_core::id_shape::{ContentId, HashProfile};
+use id_core::signed_envelope::LogicalGraphId;
 use id_store::graph_journal_maintenance::{
     GraphJournalMaintenanceStore, JournalMaintenanceError, JournalPinReason, JournalRetentionPin,
     MAX_RETENTION_PIN_ID_BYTES,
@@ -59,7 +59,7 @@ fn open_test_journal(dir: &std::path::Path, tag: &str) -> (GraphJournalStore, Op
     .unwrap();
 
     let store = GraphJournalStore::open(dir.join("journal.redb")).unwrap();
-    store.open_journal(&genesis).unwrap();
+    store.put_genesis(&genesis).unwrap();
     (store, genesis)
 }
 

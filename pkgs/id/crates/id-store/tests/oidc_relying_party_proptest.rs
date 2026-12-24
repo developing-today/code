@@ -7,7 +7,7 @@ use id_store::oidc_relying_party::{MAX_TOKEN_RESPONSE_BYTES, OidcConfig};
 use proptest::prelude::*;
 
 fn host_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{0,12}\.[a-z]{2,6}".prop_map(String::from)
+    "[a-z][a-z0-9-]{0,12}\\.[a-z]{2,6}".prop_map(String::from)
 }
 
 fn path_strategy() -> impl Strategy<Value = String> {

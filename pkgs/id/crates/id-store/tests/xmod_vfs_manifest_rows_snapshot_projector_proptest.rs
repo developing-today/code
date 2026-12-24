@@ -213,7 +213,7 @@ proptest! {
             linked_body.offline = Some(export_a.offline.clone());
             let verified_rows = verify_snapshot(&export_a.bytes, &linked_body).unwrap();
             prop_assert_eq!(verified_rows.len(), rows.len());
-            prop_assert_eq!(projection_digest(&verified_rows), manifest.body.projection);
+            prop_assert_eq!(&projection_digest(&verified_rows), &manifest.body.projection);
 
             let snap_rows = read_snapshot(&export_a.bytes).unwrap();
             let expected_gen = manifest.body.epoch.to_text();
@@ -394,7 +394,7 @@ proptest! {
         prop_assert!(matches!(
             verify_snapshot(&corrupted, &linked),
             Err(SnapshotError::DigestMismatch { .. })
-        ));
+        ), "expected DigestMismatch");
 
         // 3. Mismatched `offline.object` must fail with ObjectMismatch.
         let mut bad_obj = export.offline.clone();
@@ -409,7 +409,7 @@ proptest! {
         prop_assert!(matches!(
             verify_snapshot(&export.bytes, &bad_manifest),
             Err(SnapshotError::ObjectMismatch { .. })
-        ));
+        ), "expected ObjectMismatch");
     }
 
     /// `verify_chain` rejects reversed multi-manifest chains and chains missing
@@ -440,11 +440,11 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&reversed),
             Err(ManifestError::Chain { .. })
-        ));
+        ), "expected Chain error");
 
         prop_assert!(matches!(
             verify_chain(&manifests[1..]),
             Err(ManifestError::Chain { position: 0, .. })
-        ));
+        ), "expected Chain error at position 0");
     }
 }

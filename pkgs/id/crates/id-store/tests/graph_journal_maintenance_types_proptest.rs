@@ -9,8 +9,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use id_core::hash_profile::HashProfile;
-use id_core::id_shape::ContentId;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 use id_store::graph_journal_maintenance::{
     JournalMaintenanceError, JournalPinReason, JournalRetentionPin, MAX_RETENTION_PIN_ID_BYTES,

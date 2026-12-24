@@ -40,12 +40,12 @@ fn ranked_filters_by_cutoff_and_pages_deterministically() {
     let ids: Vec<&str> = sorted.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, vec!["item-top", "item-a", "item-b"]);
 
-    let page0 = page_at(&sorted, 0, 2).unwrap();
+    let page0 = page_at(&input, 5, 2, 0).unwrap();
     assert_eq!(page0.position, 0);
     assert_eq!(page0.entries.len(), 2);
     assert!(!page0.done);
 
-    let page1 = page_at(&sorted, 2, 2).unwrap();
+    let page1 = page_at(&input, 5, 2, 2).unwrap();
     assert_eq!(page1.position, 2);
     assert_eq!(page1.entries.len(), 1);
     assert_eq!(page1.entries[0].id, "item-b");

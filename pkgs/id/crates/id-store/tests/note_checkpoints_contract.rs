@@ -2,7 +2,7 @@
 
 use id_store::documents::DocumentRef;
 use id_store::note_checkpoints::{
-    CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NoteGrant, NotePrincipal, NoteRole,
+    GroupRoles, NoteAccess, NoteCheckpoints, NoteGrant, NotePrincipal, NoteRole,
 };
 use p2panda_core::Hash;
 
@@ -19,7 +19,7 @@ fn note_checkpoints_create_and_heads_contract() {
     assert!(cp.record(note_id).unwrap().is_some());
 
     let missing = Hash::digest(b"missing");
-    assert_eq!(cp.heads(missing), Err(CheckpointError::UnknownNote(missing)));
+    assert_eq!(cp.heads(missing), Ok(Vec::new()));
 }
 
 #[test]

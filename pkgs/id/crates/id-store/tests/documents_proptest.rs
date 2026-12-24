@@ -9,7 +9,7 @@ use id_store::documents::{
 use proptest::prelude::*;
 
 fn valid_media_type() -> impl Strategy<Value = String> {
-    "[a-z0-9/+.\-]{1,128}"
+    "[a-z0-9/+.\\-]{1,128}"
 }
 
 proptest! {
@@ -100,7 +100,7 @@ proptest! {
     }
 
     #[test]
-    fn kind_predicates_match_exact_constants(kind in "\PC{0,32}") {
+    fn kind_predicates_match_exact_constants(kind in "\\PC{0,32}") {
         prop_assert_eq!(is_document_kind(&kind), kind == DOCUMENT_KIND);
         prop_assert_eq!(is_removal_kind(&kind), kind == REMOVAL_KIND);
     }

@@ -25,11 +25,10 @@ fn rotation_constants_and_helpers_match_contract() {
 #[test]
 fn check_rotation_rejects_wrong_kind_and_routine_compromise_assertion() {
     let mut rot = IssuerRotation::unsigned(
+        RotationMode::Routine,
         [1u8; 32],
         Hash::digest(b"currency"),
-        RotationMode::Routine,
         0,
-        1,
         None,
         [2u8; 32],
         Some(Hash::digest(b"compromise")),

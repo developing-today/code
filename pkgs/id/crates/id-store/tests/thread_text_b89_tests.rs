@@ -22,7 +22,7 @@ impl ThreadAuthority for AllowAll {
 #[test]
 fn parse_and_format_resolve_no_action_and_withdraw_roundtrip() {
     assert!(USAGE.contains("resolve"));
-    let thread = Hash::new(b"t-1");
+    let thread = Hash::digest(b"t-1");
     let line = format!("resolve {} no-action", thread.to_hex());
     let cmd = parse_command(&line).unwrap();
     assert_eq!(
@@ -31,7 +31,7 @@ fn parse_and_format_resolve_no_action_and_withdraw_roundtrip() {
     );
     assert_eq!(format_command(&cmd).unwrap(), line);
 
-    let prop = Hash::new(b"p-1");
+    let prop = Hash::digest(b"p-1");
     let withdraw_line = format!("withdraw {}", prop.to_hex());
     let withdraw_cmd = parse_command(&withdraw_line).unwrap();
     assert_eq!(format_command(&withdraw_cmd).unwrap(), withdraw_line);
@@ -57,10 +57,10 @@ fn parse_command_rejects_malformed_syntax_and_bad_hex() {
 
 #[test]
 fn render_projection_outputs_resolved_thread_summary() {
-    let thread = Hash::new(b"t-render");
+    let thread = Hash::digest(b"t-render");
     let proj = project_threads(
         vec![ThreadEventRecord {
-            id: Hash::new(b"ev-render"),
+            id: Hash::digest(b"ev-render"),
             author: [30u8; 32],
             after: vec![],
             backlink: None,

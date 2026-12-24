@@ -50,16 +50,16 @@ fn derived_refcount_and_gc_grace_window() {
     )
     .unwrap();
     let rec_live = MediaRecord {
-        id: Hash::new(b"m1"),
+        id: Hash::digest(b"m1"),
         author: [1u8; 32],
         media: mref.clone(),
         removal: None,
     };
     let rec_removed = MediaRecord {
-        id: Hash::new(b"m2"),
+        id: Hash::digest(b"m2"),
         author: [2u8; 32],
         media: mref.clone(),
-        removal: Some(Hash::new(b"rm")),
+        removal: Some(Hash::digest(b"rm")),
     };
     assert_eq!(derived_refcount([&rec_live, &rec_removed], mref.content), 1);
     assert!(!gc_eligible(1_000, 1_000 + GC_GRACE_MS - 1));
@@ -68,8 +68,7 @@ fn derived_refcount_and_gc_grace_window() {
 
 #[test]
 fn media_stream_enforces_credit_frame_size_and_termination() {
-    let mut stream = MediaStream::new(MediaSort::Audio, "audio/mpeg", None, None, Some(100), 1_000)
-        .unwrap()
+    let mut stream = MediaStream::new(MediaSort::Audio, "audio/mpeg", None, None, Some(100), 1_000, 0)
         .with_ceiling(128);
     assert_eq!(stream.ceiling(), 128);
     assert_eq!(stream.credit(), 0);

@@ -7,7 +7,7 @@ use id_store::name_lens::{
 
 #[test]
 fn name_lens_metadata_and_presence_evidence() {
-    assert!(!LENS_VERSION.is_empty());
+    assert!(LENS_VERSION >= 1);
     assert!(!CURATION_DOMAIN.is_empty());
     assert!(CURATION_RECORD_VERSION >= 1);
     assert!(MAX_GROUP_ID_BYTES >= 32);
@@ -15,9 +15,9 @@ fn name_lens_metadata_and_presence_evidence() {
     let lenses = [
         Lens::LocalOverrides,
         Lens::TotalPopularity,
-        Lens::InteractionCohort,
-        Lens::StandingCohort,
-        Lens::AuthorityGroup("curators".to_owned()),
+        Lens::InteractionCohort { cohort: std::collections::BTreeSet::new() },
+        Lens::StandingCohort { accepted_issuers: std::collections::BTreeSet::new() },
+        Lens::AuthorityGroup { group_id: "curators".to_owned() },
     ];
     for lens in &lenses {
         assert!(!lens.name().is_empty());
@@ -28,11 +28,11 @@ fn name_lens_metadata_and_presence_evidence() {
     assert!(!PresenceEvidence::None.proves_present());
     assert!(PresenceEvidence::None.subject_digest().is_none());
 
-    let unverified = PresenceEvidence::StoredUnverified(digest);
+    let unverified = PresenceEvidence::StoredUnverified { subject_digest: digest, observed_at: 0, location: String::new() };
     assert!(!unverified.proves_present());
-    assert_eq!(unverified.subject_digest(), Some(digest));
+    assert_eq!(unverified.subject_digest(), Some(&digest));
 
-    let verified = PresenceEvidence::VerifiedPresent(digest);
+    let verified = PresenceEvidence::VerifiedPresent { subject_digest: digest, responder: String::new(), responder_key: [0u8; 32], scope: String::new(), epoch: 0, observed_at: 0 };
     assert!(verified.proves_present());
-    assert_eq!(verified.subject_digest(), Some(digest));
+    assert_eq!(verified.subject_digest(), Some(&digest));
 }

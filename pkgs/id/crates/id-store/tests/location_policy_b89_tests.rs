@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_core::id_shape::ContentId;
-use id_core::location_ref::{StorageKind, TypedLocator};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::location_ref::TypedLocator;
 use id_store::location_index::LocationIndex;
 use id_store::location_policy::{AckResult, ExternalAck, ScopeAuthorization};
 
@@ -39,8 +39,8 @@ fn authorized_view_on_empty_index_acknowledges_absent_consistently() {
     assert_eq!(view.visible_len(), 0);
     assert!(view.projection().is_empty());
 
-    let cid = ContentId::from_bytes([0x44; 32]);
-    let loc = TypedLocator::new(StorageKind::Local, "blobs/44").unwrap();
+    let cid = ContentId::new(HashProfile::RawBlake3_256, [0x44; 32]);
+    let loc = TypedLocator::parse_tagged("laptop/local/blobs/44").unwrap();
     assert_eq!(view.candidate_count(&cid), 0);
     assert!(view.candidates(&cid).is_empty());
     assert!(view.entry(&cid, &loc).is_none());

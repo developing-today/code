@@ -12,7 +12,8 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use id_core::id_shape::{ChunkRecordId, HashProfile};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::stream_record::ChunkRecordId;
 use id_store::media::{
     GC_GRACE_MS, MediaRecord, MediaRef, MediaSort, MediaStream, StreamEnd, derived_refcount,
     gc_eligible,
@@ -180,7 +181,7 @@ proptest! {
         let g_bytes = genesis.canonical_bytes().unwrap();
         prop_assert_eq!(StreamCursor::decode(&g_bytes).unwrap(), genesis);
 
-        let rec = ChunkRecordId::new(HashProfile::RawBlake3_256, digest);
+        let rec = ChunkRecordId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, digest));
         let cursor = StreamCursor::new(seq, Some(rec)).unwrap();
         let bytes = cursor.canonical_bytes().unwrap();
         let decoded = StreamCursor::decode(&bytes).unwrap();

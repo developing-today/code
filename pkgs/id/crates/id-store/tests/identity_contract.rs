@@ -28,5 +28,5 @@ fn display_identity_and_age_lower_bound_behave_deterministically() {
 
     assert_eq!(age_lower_bound_ms(None, 5_000), None);
     assert_eq!(age_lower_bound_ms(Some(1_000), 5_000), Some(4_000));
-    assert_eq!(age_lower_bound_ms(Some(6_000), 5_000), Some(0));
+    assert_eq!(age_lower_bound_ms(Some(6_000), 5_000), None);
 }

@@ -309,7 +309,7 @@ proptest! {
                 name: ok_name.clone(),
                 value: Some(ok_val),
             }
-        ).is_ok());
+        ).is_ok(), "expected ok");
         prop_assert!(check_op(
             SET_KIND,
             &TagOp::Set {
@@ -317,7 +317,7 @@ proptest! {
                 name: bad_name,
                 value: None,
             }
-        ).is_err());
+        ).is_err(), "expected err");
         prop_assert!(check_op(
             SET_KIND,
             &TagOp::Set {

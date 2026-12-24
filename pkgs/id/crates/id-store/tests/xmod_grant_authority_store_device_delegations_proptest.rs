@@ -71,7 +71,7 @@ proptest! {
         set.remove_account();
         prop_assert_eq!(set.device_count(), 0);
         for d in 0u8..5u8 {
-            prop_assert!(!set.is_authorised(&format!("dev-{d}")));
+            prop_assert!(!set.is_authorised(&format!("dev-{d}")), "device must not be authorised");
         }
     }
 

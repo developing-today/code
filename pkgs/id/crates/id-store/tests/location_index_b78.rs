@@ -47,7 +47,7 @@ fn location_assertion_value_roundtrip() {
         content_id: ContentId::new(HashProfile::RawBlake3_256, [0x55u8; 32]),
         occurrence_ref: Some(String::from("occ-1")),
         source_version_ref: Some(String::from("v1")),
-        locator: TypedLocator::parse("r2/acct/bucket/path/file.bin").unwrap(),
+        locator: TypedLocator::parse_tagged("r2/acct/bucket/path/file.bin").unwrap(),
         namespace_id: String::from("ns-alpha"),
         tenant_scope: String::from("tenant-1"),
         observed_at: 1_700_000_000,

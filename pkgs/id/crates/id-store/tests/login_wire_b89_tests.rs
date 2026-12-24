@@ -18,7 +18,7 @@ fn constants_and_oidc_start_request_roundtrip() {
 
 #[test]
 fn oidc_start_response_roundtrip() {
-    let resp = LoginResponse::OidcLoginStart {
+    let resp = LoginResponse::OidcLoginStarted {
         authorization_url: "https://idp.example.com/auth?state=abc".to_owned(),
         state: "state-123".to_owned(),
     };

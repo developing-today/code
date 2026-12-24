@@ -43,7 +43,7 @@ use id_store::thread_resolution::{
 };
 
 fn hash_from_seed(seed: u64) -> Hash {
-    Hash::new(seed.to_le_bytes())
+    Hash::digest(seed.to_le_bytes())
 }
 
 fn author_from_byte(b: u8) -> [u8; 32] {
@@ -62,7 +62,7 @@ fn blob_link(seed: u64, author_byte: u8) -> ChatLink {
 #[derive(Debug, Clone)]
 struct MapAuthority {
     resolvers: HashSet<(Hash, [u8; 32])>,
-    writers: HashSet<(ObjectRef, [u8; 32])>,
+    writers: std::collections::BTreeSet<(ObjectRef, [u8; 32])>,
 }
 
 impl ThreadAuthority for MapAuthority {
@@ -351,7 +351,7 @@ proptest! {
         if allow_resolver {
             resolvers.insert((thread, resolver));
         }
-        let mut writers = HashSet::new();
+        let mut writers = std::collections::BTreeSet::new();
         if allow_writer {
             writers.insert((obj, writer));
         }
@@ -454,7 +454,7 @@ proptest! {
             prop_assert_eq!(view.proposals.len(), 2);
             let p1 = view.proposals.iter().find(|p| p.id == p1_id).unwrap();
             prop_assert_eq!(p1.state, ProposalState::Superseded);
-            prop_assert_eq!(p1.superseded_by, vec![p2_id]);
+            prop_assert_eq!(&p1.superseded_by, &vec![p2_id]);
         } else {
             prop_assert_eq!(view.proposals.len(), 1);
             let p1 = &view.proposals[0];
@@ -531,7 +531,7 @@ proptest! {
         // 3. Proposal -> AcceptingEdit -> Edit resolution
         let mut resolvers = HashSet::new();
         resolvers.insert((thread_root, editor));
-        let mut writers = HashSet::new();
+        let mut writers = std::collections::BTreeSet::new();
         writers.insert((obj, editor));
         let auth = MapAuthority { resolvers, writers };
 

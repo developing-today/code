@@ -17,13 +17,13 @@ fn mutation_kind_tokens_context_validation_and_admin_scope() {
         MutationKind::Lease,
         MutationKind::Renew,
     ] {
-        assert_eq!(MutationKind::from_token(kind.token()), Some(kind));
+        assert_eq!(MutationKind::from_token(kind.token()), Ok(kind));
     }
-    assert!(MutationKind::from_token("invalid-token").is_none());
+    assert!(MutationKind::from_token("invalid-token").is_err());
 
-    let ctx = MutationContext::new("tenant-a", "req-001").unwrap();
+    let ctx = MutationContext::new("alice", "tenant-a", "req-001").unwrap();
     assert_eq!(ctx.tenant_scope(), "tenant-a");
-    assert!(MutationContext::new("", "req-001").is_err());
+    assert!(MutationContext::new("", "tenant-a", "req-001").is_err());
 
     let auth = AdminScopeAuthorizer::new("admin-scope");
     assert_eq!(auth.admin_scope(), "admin-scope");

@@ -85,7 +85,8 @@ proptest! {
 
         prop_assert!(PeerReplicaId::new("").is_err());
         let ok_id = "r".repeat(MAX_PEER_REPLICA_ID_BYTES);
-        prop_assert_eq!(PeerReplicaId::new(ok_id.clone()).unwrap().as_str(), ok_id);
+        let ok_replica = PeerReplicaId::new(ok_id.clone()).unwrap();
+        prop_assert_eq!(ok_replica.as_str(), ok_id);
         let too_long = "r".repeat(MAX_PEER_REPLICA_ID_BYTES + extra);
         prop_assert!(PeerReplicaId::new(too_long).is_err());
     }

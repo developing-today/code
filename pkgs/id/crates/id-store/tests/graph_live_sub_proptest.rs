@@ -340,7 +340,7 @@ proptest! {
             SubEvent::GapReset {
                 reason: GapReason::PolicyEpoch
             }
-        ));
+        ), "expected GapReset PolicyEpoch");
         rows.clear();
         bridge.resnapshot(sub_id).unwrap();
         drain_view(&mut bridge, sub_id, &mut rows);

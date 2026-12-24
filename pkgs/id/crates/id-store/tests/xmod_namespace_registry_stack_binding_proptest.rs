@@ -29,6 +29,7 @@ use id_store::name_candidates::{ComparisonProfile, NamePath};
 use id_store::namespace_binding_resolution::{
     BindingUpstream, resolve_priority_bindings, resolve_quorum_bindings,
 };
+use id_core::id_namespace::ServerAuthority;
 use id_store::namespace_registry::{
     AdminScopeAuthorizer, MutationContext, RegistryState, ResolutionCache,
 };
@@ -70,7 +71,7 @@ fn signed_binding(
 fn make_definition(name: &str, handler: &str, schema_version: u64) -> NamespaceDefinition {
     NamespaceDefinition {
         namespace: NamespaceId::new(name).unwrap(),
-        core: CoreKind::Document,
+        core: CoreKind::Content,
         handler: Token::new("handler", handler).unwrap(),
         encoding_profile: Token::new("encoding", "text").unwrap(),
         read_policy: Token::new("read", "anyone").unwrap(),
@@ -347,14 +348,16 @@ proptest! {
             if idx > 0 {
                 prop_assert_eq!(stale, 1);
             }
-            let resolved = cache.resolve(&state, &ns_id).unwrap();
-            prop_assert_eq!(resolved.definition.schema_version, schema);
+            let resolved = cache
+                .resolve(&state, ServerAuthority::parse("node-1").unwrap(), &ns_id)
+                .unwrap();
+            prop_assert_eq!(resolved.schema_version(), schema);
         }
 
         if revoke_after {
             let next_gen = state.revoke(&auth, &ctx, expected_gen, &ns_id).unwrap();
             prop_assert_eq!(next_gen, expected_gen + 1);
-            prop_assert!(state.resolve(&ns_id).is_none());
+            prop_assert!(state.resolve(&ns_id).is_err());
             prop_assert_eq!(cache.invalidate_stale(&state), 1);
         }
 

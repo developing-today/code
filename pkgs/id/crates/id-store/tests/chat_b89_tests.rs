@@ -24,7 +24,7 @@ fn chat_message_validation_and_kind_check() {
 #[test]
 fn chat_link_blob_verification_and_holders() {
     let data = b"attachment bytes";
-    let hash = Hash::new(data);
+    let hash = Hash::digest(data);
     let author = [7u8; 32];
     let link = ChatLink {
         kind: ChatLinkKind::Blob,
@@ -48,9 +48,9 @@ fn chat_link_blob_verification_and_holders() {
 
 #[test]
 fn project_orders_causally_and_visible_history_respects_from_join() {
-    let h1 = Hash::new(b"msg-1");
-    let h2 = Hash::new(b"msg-2");
-    let join = Hash::new(b"join");
+    let h1 = Hash::digest(b"msg-1");
+    let h2 = Hash::digest(b"msg-2");
+    let join = Hash::digest(b"join");
     let author = [1u8; 32];
 
     let r1 = ChatRecord {

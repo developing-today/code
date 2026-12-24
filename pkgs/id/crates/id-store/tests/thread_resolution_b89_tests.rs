@@ -26,7 +26,7 @@ fn thread_event_kind_and_resolution_constructors() {
     assert!(is_thread_event_kind(CHAT_PROPOSAL_KIND));
     assert!(!is_thread_event_kind("note.create"));
 
-    let thread = Hash::new(b"thread-1");
+    let thread = Hash::digest(b"thread-1");
     let no_act = ThreadEvent::Resolution(ChatResolution::no_action(thread));
     assert_eq!(no_act.kind(), CHAT_RESOLUTION_KIND);
     check_thread_event(CHAT_RESOLUTION_KIND, &no_act).unwrap();
@@ -39,19 +39,19 @@ fn thread_event_kind_and_resolution_constructors() {
 #[test]
 fn project_threads_resolves_thread_and_accepts_proposal() {
     let author = [20u8; 32];
-    let thread = Hash::new(b"thread-2");
-    let object = ObjectRef::new(Hash::new(b"obj-1"), author);
-    let base = Hash::new(b"rev-base");
-    let prop_id = Hash::new(b"prop-1");
-    let edit_id = Hash::new(b"edit-1");
-    let res_id = Hash::new(b"res-1");
+    let thread = Hash::digest(b"thread-2");
+    let object = ObjectRef::new(Hash::digest(b"obj-1"), author);
+    let base = Hash::digest(b"rev-base");
+    let prop_id = Hash::digest(b"prop-1");
+    let edit_id = Hash::digest(b"edit-1");
+    let res_id = Hash::digest(b"res-1");
 
     let proposal = ChatProposal {
         object,
         base,
         content: ChatLink {
             kind: ChatLinkKind::Blob,
-            hash: Hash::new(b"patch-bytes"),
+            hash: Hash::digest(b"patch-bytes"),
             author,
             hint: None,
         },
@@ -91,16 +91,16 @@ fn project_threads_resolves_thread_and_accepts_proposal() {
 
     let reviews = proj.review(&object, &[edit_id]);
     assert_eq!(reviews.len(), 1);
-    assert_eq!(reviews[0].proposal.state, ProposalState::Accepted);
-    assert_eq!(reviews[0].standing, BaseStanding::Closed);
+    assert_eq!(reviews[0].record.state, ProposalState::Accepted);
+    assert_eq!(reviews[0].base, BaseStanding::Closed);
 }
 
 #[test]
 fn visible_to_filters_hidden_threads_and_objects() {
     let author = [21u8; 32];
-    let thread = Hash::new(b"thread-hidden");
+    let thread = Hash::digest(b"thread-hidden");
     let events = vec![ThreadEventRecord {
-        id: Hash::new(b"res-hidden"),
+        id: Hash::digest(b"res-hidden"),
         author,
         after: vec![],
         backlink: None,

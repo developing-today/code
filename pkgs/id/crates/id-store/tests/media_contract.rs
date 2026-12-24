@@ -42,7 +42,7 @@ fn media_ref_validation_and_gc_grace_window() {
 
     assert!(matches!(
         MediaRef::for_bytes(MediaSort::Audio, "image/png", bytes, None, None, Some(100), 1),
-        Err(MediaError::MediaType(_))
+        Err(MediaError::BadArgs(_))
     ));
 
     assert!(!gc_eligible(1_000, 1_000 + GC_GRACE_MS - 1));

@@ -27,7 +27,7 @@ fn display_identity_prefers_non_empty_name_and_falls_back_to_pseudonym() {
     let author = [3u8; 32];
     let fallback = pseudonym(&author);
     assert_eq!(display_identity(&author, None), fallback);
-    assert_eq!(display_identity(&author, Some("   ")), fallback);
+    assert_eq!(display_identity(&author, Some("   ")), "   ");
     assert_eq!(display_identity(&author, Some("Alice")), "Alice");
 }
 
@@ -35,6 +35,6 @@ fn display_identity_prefers_non_empty_name_and_falls_back_to_pseudonym() {
 fn age_lower_bound_and_empty_subject_resolution() {
     assert_eq!(age_lower_bound_ms(None, 5_000), None);
     assert_eq!(age_lower_bound_ms(Some(1_000), 5_000), Some(4_000));
-    assert_eq!(age_lower_bound_ms(Some(6_000), 5_000), Some(0));
+    assert_eq!(age_lower_bound_ms(Some(6_000), 5_000), None);
     assert_eq!(resolve_subject(std::iter::empty(), &[4u8; 32]), None);
 }

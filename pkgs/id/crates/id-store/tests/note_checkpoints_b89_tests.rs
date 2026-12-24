@@ -13,15 +13,15 @@ fn doc(body: &[u8]) -> DocumentRef {
 #[test]
 fn create_checkpoint_and_read_heads() {
     let owner = [1u8; 32];
-    let note_id = Hash::new(b"note-create");
-    let rev1 = Hash::new(b"rev-1");
+    let note_id = Hash::digest(b"note-create");
+    let rev1 = Hash::digest(b"rev-1");
     let mut store = NoteCheckpoints::new();
 
     let rec = store.create(note_id, owner, doc(b"v0")).unwrap();
-    assert_eq!(rec.note, note_id);
+    assert_eq!(rec.id, note_id);
     assert_eq!(store.heads(note_id).unwrap(), vec![note_id]);
 
-    store.checkpoint(rev1, owner, note_id, doc(b"v1")).unwrap();
+    store.checkpoint(note_id, rev1, owner, doc(b"v1"), vec![note_id]).unwrap();
     assert_eq!(store.heads(note_id).unwrap(), vec![rev1]);
     assert_eq!(store.notes().unwrap().len(), 1);
 }
@@ -31,7 +31,7 @@ fn scoped_access_enforces_writer_and_admin_roles() {
     let owner = [2u8; 32];
     let writer = [3u8; 32];
     let reader = [4u8; 32];
-    let note_id = Hash::new(b"note-scoped");
+    let note_id = Hash::digest(b"note-scoped");
     let access = NoteAccess::Scoped(vec![
         NoteGrant {
             principal: NotePrincipal::User(writer),
@@ -54,37 +54,37 @@ fn scoped_access_enforces_writer_and_admin_roles() {
     assert!(store.may_append(note_id, writer, &groups));
 
     assert!(matches!(
-        store.checkpoint_checked(Hash::new(b"r-fail"), reader, note_id, doc(b"no"), &groups),
+        store.checkpoint_checked(note_id, Hash::digest(b"r-fail"), reader, doc(b"no"), vec![note_id], &groups),
         Err(CheckpointError::NotAuthorized { .. })
     ));
     store
-        .checkpoint_checked(Hash::new(b"w-ok"), writer, note_id, doc(b"yes"), &groups)
+        .checkpoint_checked(note_id, Hash::digest(b"w-ok"), writer, doc(b"yes"), vec![note_id], &groups)
         .unwrap();
 }
 
 #[test]
 fn concurrent_heads_require_explicit_merge() {
     let owner = [5u8; 32];
-    let note_id = Hash::new(b"note-fork");
-    let branch_a = Hash::new(b"branch-a");
-    let branch_b = Hash::new(b"branch-b");
-    let merged = Hash::new(b"merged");
+    let note_id = Hash::digest(b"note-fork");
+    let branch_a = Hash::digest(b"branch-a");
+    let branch_b = Hash::digest(b"branch-b");
+    let merged = Hash::digest(b"merged");
 
     let mut store = NoteCheckpoints::new();
     store.create(note_id, owner, doc(b"base")).unwrap();
     store
-        .checkpoint_on_heads(branch_a, owner, note_id, vec![note_id], doc(b"a"))
+        .checkpoint_on_heads(note_id, branch_a, owner, doc(b"a"))
         .unwrap();
     store
-        .checkpoint_on_heads(branch_b, owner, note_id, vec![note_id], doc(b"b"))
+        .checkpoint_on_heads(note_id, branch_b, owner, doc(b"b"))
         .unwrap();
 
     assert_eq!(store.heads(note_id).unwrap().len(), 2);
     assert!(matches!(
-        store.checkpoint(Hash::new(b"ambig"), owner, note_id, doc(b"c")),
+        store.checkpoint_on_heads(note_id, Hash::digest(b"ambig"), owner, doc(b"c")),
         Err(CheckpointError::ExplicitMergeRequired { .. })
     ));
 
-    store.merge(merged, owner, note_id, doc(b"a+b")).unwrap();
+    store.merge(note_id, merged, owner, doc(b"a+b")).unwrap();
     assert_eq!(store.heads(note_id).unwrap(), vec![merged]);
 }

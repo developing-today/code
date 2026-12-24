@@ -67,7 +67,7 @@ proptest! {
         membership in arb_membership_state(),
     ) {
         let record = RemovalVisibility::kept(content_id.clone(), kind, membership);
-        prop_assert_eq!(record.content_id, content_id);
+        prop_assert_eq!(&record.content_id, &content_id);
         prop_assert_eq!(record.kind, kind);
         prop_assert!(record.concurrent_with_removal);
         prop_assert_eq!(record.membership, membership);

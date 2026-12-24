@@ -20,7 +20,7 @@ fn requester_for_with_empty_grants_carries_identity_and_no_groups() {
     let reader = [0x11; 32];
     let req = requester_for(reader, &GroupRoles::none(), &GrantSet::new());
     assert_eq!(req.identity, identity_key(reader));
-    assert!(req.member_of.is_empty());
+    assert!(req.groups.is_empty());
 }
 
 #[test]
@@ -29,9 +29,9 @@ fn may_read_with_grants_denies_unknown_and_enforces_scoped_vs_public() {
     let stranger = [0x22; 32];
     let mut notes = NoteCheckpoints::new();
     let doc = DocumentRef::for_bytes("text/plain", b"secret note").unwrap();
-    let scoped_id = Hash::new(b"note-scoped");
-    let public_id = Hash::new(b"note-public");
-    let unknown_id = Hash::new(b"note-unknown");
+    let scoped_id = Hash::digest(b"note-scoped");
+    let public_id = Hash::digest(b"note-public");
+    let unknown_id = Hash::digest(b"note-unknown");
 
     notes
         .create_with_access(scoped_id, owner, doc.clone(), NoteAccess::Scoped(vec![]))

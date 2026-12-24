@@ -46,7 +46,7 @@ fn role_for_gives_owner_admin_and_denies_unlisted_scoped_reader() {
 fn note_reader_applies_owner_default_when_note_has_no_explicit_policy() {
     let owner = [3u8; 32];
     let reader = [4u8; 32];
-    let note_id = Hash::new(b"note-default");
+    let note_id = Hash::digest(b"note-default");
     let doc = DocumentRef::for_bytes("text/plain", b"hi").unwrap();
 
     let mut store = NoteCheckpoints::new();

@@ -110,7 +110,7 @@ proptest! {
         let bytes = serde_json::to_vec(&doc).unwrap();
         let err = LegacySourceView::from_double_read(&bytes, &bytes).unwrap_err();
         prop_assert_eq!(err.class(), "inconsistent_source");
-        prop_assert!(matches!(err, MigrationError::InconsistentTag { .. }));
+        prop_assert!(matches!(err, MigrationError::InconsistentTag { .. }), "expected InconsistentTag");
     }
 
     #[test]
@@ -146,7 +146,7 @@ proptest! {
             .subject_view("absent-subject")
             .unwrap_err();
         prop_assert_eq!(absent.class(), "subject_absent");
-        prop_assert!(matches!(absent, MigrationError::SubjectAbsent { .. }));
+        prop_assert!(matches!(absent, MigrationError::SubjectAbsent { .. }), "expected SubjectAbsent");
     }
 
     #[test]
@@ -196,7 +196,7 @@ proptest! {
                 snapshot_id,
                 source_digest,
             } => {
-                prop_assert_eq!(head, head0);
+                prop_assert_eq!(head, head0.clone());
                 prop_assert_eq!(snapshot_id, head0.snapshot_id);
                 prop_assert_eq!(source_digest, src1_rev.source_digest());
             }

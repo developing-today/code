@@ -35,7 +35,7 @@ fn arb_policy_token() -> impl Strategy<Value = String> {
     prop_oneof![
         Just(String::new()),
         "[a-z0-9._:/-]{1,48}",
-        "\PC{1,24}",
+        "\\PC{1,24}",
     ]
 }
 

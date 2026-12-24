@@ -1,11 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use ed25519_dalek::SigningKey;
 use id_store::issuer_rotation::{
     ISSUER_ROTATION_KIND, IssuerRotation, RotationError, RotationMode, check_rotation,
     is_rotation_kind, issuer_id, recovery_commitment, references_rotation,
 };
-use p2panda_core::Hash;
+use p2panda_core::{Hash, SigningKey};
 
 #[test]
 fn routine_rotation_proves_and_validates_successor() {
@@ -14,7 +13,7 @@ fn routine_rotation_proves_and_validates_successor() {
     let successor = SigningKey::from_bytes(&[112; 32]);
     let issuer = issuer_id(&current);
     let succ_id = issuer_id(&successor);
-    let currency = Hash::new(b"currency-1");
+    let currency = Hash::digest(b"currency-1");
 
     let mut rot = IssuerRotation::unsigned(
         RotationMode::Routine,
@@ -36,7 +35,7 @@ fn routine_rotation_proves_and_validates_successor() {
 fn routine_rotation_rejects_self_successor_and_wrong_kind() {
     let current = SigningKey::from_bytes(&[113; 32]);
     let issuer = issuer_id(&current);
-    let currency = Hash::new(b"currency-2");
+    let currency = Hash::digest(b"currency-2");
 
     let mut rot = IssuerRotation::unsigned(
         RotationMode::Routine,
@@ -66,7 +65,7 @@ fn compromise_recovery_requires_matching_commitment_and_references_helper() {
     let issuer = issuer_id(&origin);
     let rec_id = issuer_id(&recovery);
     let commit = recovery_commitment(&rec_id);
-    let currency = Hash::new(b"currency-3");
+    let currency = Hash::digest(b"currency-3");
 
     let mut rot = IssuerRotation::unsigned(
         RotationMode::CompromiseRecovery,
@@ -89,7 +88,7 @@ fn compromise_recovery_requires_matching_commitment_and_references_helper() {
     );
     rot.validate(&rec_id, Some(&commit)).unwrap();
 
-    let ev = Hash::new(b"rot-ev");
+    let ev = Hash::digest(b"rot-ev");
     assert!(references_rotation(&[ev], &ev));
     assert!(!references_rotation(&[], &ev));
 }

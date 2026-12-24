@@ -13,7 +13,7 @@ fn part_selector_v1_round_trip_and_chat_anchor_validation() {
     assert!(AnchorRelation::AnchoredToPart.needs_part());
     assert!(!AnchorRelation::About.needs_part());
 
-    let rev = Hash::new(b"revision-1");
+    let rev = Hash::digest(b"revision-1");
     let selector = PartSelector::TextRange {
         part_id: "body".to_owned(),
         start: 4,
@@ -30,7 +30,7 @@ fn part_selector_v1_round_trip_and_chat_anchor_validation() {
         origin_revision_id: rev,
         selector,
     };
-    let target = ObjectRef::new(Hash::new(b"doc-1"), [1u8; 32]);
+    let target = ObjectRef::new(Hash::digest(b"doc-1"), [1u8; 32]);
     let anchor = ChatAnchor::bind(target, AnchorRelation::AnchoredToPart, Some(part)).unwrap();
     assert!(check_chat_anchor(CHAT_ANCHOR_KIND, &anchor).is_ok());
     assert!(check_chat_anchor("wrong.kind", &anchor).is_err());
@@ -40,9 +40,9 @@ fn part_selector_v1_round_trip_and_chat_anchor_validation() {
 
 #[test]
 fn project_anchors_folds_bind_and_tombstones_target() {
-    let target = ObjectRef::new(Hash::new(b"doc-2"), [2u8; 32]);
-    let bind_id = Hash::new(b"bind-1");
-    let conv = Hash::new(b"conv-1");
+    let target = ObjectRef::new(Hash::digest(b"doc-2"), [2u8; 32]);
+    let bind_id = Hash::digest(b"bind-1");
+    let conv = Hash::digest(b"conv-1");
 
     let mut projection = project_anchors([AnchorRecord {
         id: bind_id,

@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use ed25519_dalek::SigningKey;
 use id_store::session_checkpoint::{
     CHECKPOINT_KIND, CheckpointError, CheckpointPolicy, DEFAULT_CHECKPOINT_EVENT_LIMIT,
     DEFAULT_CHECKPOINT_INTERVAL_MS, MacScope, SegmentCheckpoint, SessionCheckpoint, SessionHeader,
@@ -9,22 +8,22 @@ use id_store::session_checkpoint::{
 use p2panda_core::Hash;
 
 fn valid_checkpoint() -> SessionCheckpoint {
-    let p1 = SigningKey::from_bytes(&[121; 32]).verifying_key();
-    let p2 = SigningKey::from_bytes(&[122; 32]).verifying_key();
+    let p1 = p2panda_core::SigningKey::from_bytes(&[121; 32]).verifying_key();
+    let p2 = p2panda_core::SigningKey::from_bytes(&[122; 32]).verifying_key();
     SessionCheckpoint {
         header: SessionHeader {
-            session_id: Hash::new(b"sess-1"),
+            session_id: Hash::digest(b"sess-1"),
             purpose: "coop-world".to_owned(),
             participants: vec![p1, p2],
             started_ms: 1_000,
-            nonce: Hash::new(b"nonce-1"),
-            mac_key_commitment: Hash::new(b"mac-1"),
+            nonce: Hash::digest(b"nonce-1"),
+            mac_key_commitment: Hash::digest(b"mac-1"),
             mac_scope: MacScope::Shared,
         },
         segment: SegmentCheckpoint {
             segment_seq: 0,
             prev_checkpoint: None,
-            root: Hash::new(b"root-0"),
+            root: Hash::digest(b"root-0"),
             event_count: 12,
             start_ms: 1_000,
             end_ms: 2_000,

@@ -6,14 +6,14 @@ use p2panda_core::Hash;
 
 #[test]
 fn tag_index_queries_by_subject_name_value_and_author() {
-    let subject_a = Hash::new(b"subject-a");
-    let subject_b = Hash::new(b"subject-b");
+    let subject_a = Hash::digest(b"subject-a");
+    let subject_b = Hash::digest(b"subject-b");
     let author_1 = [1u8; 32];
     let author_2 = [2u8; 32];
 
     let claims = vec![
         Claim {
-            id: Hash::new(b"claim-1"),
+            id: Hash::digest(b"claim-1"),
             author: author_1,
             subject: subject_a,
             name: "status".to_owned(),
@@ -21,7 +21,7 @@ fn tag_index_queries_by_subject_name_value_and_author() {
             scope: TagScope::Shared,
         },
         Claim {
-            id: Hash::new(b"claim-2"),
+            id: Hash::digest(b"claim-2"),
             author: author_2,
             subject: subject_b,
             name: "pinned".to_owned(),

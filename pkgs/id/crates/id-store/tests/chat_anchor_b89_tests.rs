@@ -8,7 +8,7 @@ use p2panda_core::Hash;
 
 #[test]
 fn part_selector_and_anchor_v1_roundtrip() {
-    let rev = Hash::new(b"rev-1");
+    let rev = Hash::digest(b"rev-1");
     let selector = PartSelector::TextRange {
         part_id: "body".to_owned(),
         start: 10,
@@ -38,7 +38,7 @@ fn chat_anchor_bind_enforces_part_requirement_and_kind_check() {
     assert!(AnchorRelation::AnchoredToPart.needs_part());
     assert!(!AnchorRelation::About.needs_part());
 
-    let target = ObjectRef::new(Hash::new(b"obj-1"), [2u8; 32]);
+    let target = ObjectRef::new(Hash::digest(b"obj-1"), [2u8; 32]);
     assert!(ChatAnchor::bind(target, AnchorRelation::AnchoredToPart, None).is_err());
 
     let about = ChatAnchor::bind(target, AnchorRelation::About, None).unwrap();
@@ -51,10 +51,10 @@ fn chat_anchor_bind_enforces_part_requirement_and_kind_check() {
 
 #[test]
 fn project_anchors_tracks_bind_unbind_and_tombstone() {
-    let target = ObjectRef::new(Hash::new(b"obj-2"), [3u8; 32]);
-    let conv = Hash::new(b"conv-1");
-    let bind_id = Hash::new(b"bind-1");
-    let unbind_id = Hash::new(b"unbind-1");
+    let target = ObjectRef::new(Hash::digest(b"obj-2"), [3u8; 32]);
+    let conv = Hash::digest(b"conv-1");
+    let bind_id = Hash::digest(b"bind-1");
+    let unbind_id = Hash::digest(b"unbind-1");
 
     let bind = ChatAnchor::bind(target, AnchorRelation::About, None).unwrap();
     let unbind = ChatAnchor::unbind(bind_id);

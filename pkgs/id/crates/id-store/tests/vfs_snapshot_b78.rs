@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
+use id_store::vfs_manifest::EpochKey;
 use id_store::vfs_snapshot::{OrphanClass, orphan_scan, read_snapshot, snapshot_digest};
 
 #[test]
@@ -17,7 +18,7 @@ fn snapshot_digest_and_orphan_class_contract() {
     assert_eq!(OrphanClass::NoFresh.token(), "no-fresh");
 
     // Empty row slice yields no orphan candidates.
-    assert!(orphan_scan(&[], "atlas", "tenant:b78", "gen-1").is_empty());
+    assert!(orphan_scan(&[], "atlas", "tenant:b78", &EpochKey::snapshot(1)).is_empty());
 
     // Non-Parquet bytes must fail cleanly in read_snapshot.
     assert!(read_snapshot(b"not-a-parquet-file").is_err());

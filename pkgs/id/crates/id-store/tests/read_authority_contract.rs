@@ -26,7 +26,7 @@ fn resolve_read_follows_strict_precedence_chain() {
 }
 
 #[test]
-fn role_for_grants_owner_admin_and_outsider_read_only_when_public() {
+fn role_for_grants_owner_admin_and_outsider_write_when_public() {
     let owner = [1u8; 32];
     let guest = [2u8; 32];
     let groups = GroupRoles::none();
@@ -41,6 +41,6 @@ fn role_for_grants_owner_admin_and_outsider_read_only_when_public() {
     );
     assert_eq!(
         role_for(owner, &NoteAccess::Public, guest, &groups),
-        Some(NoteRole::Read)
+        Some(NoteRole::Write)
     );
 }

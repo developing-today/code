@@ -172,7 +172,7 @@ proptest! {
         let full_state = index.rebuild_all(batch).unwrap();
         let verified = index.verify_all().unwrap();
         prop_assert_eq!(full_state, verified);
-        prop_assert_eq!(verified.primary.count, u64::try_from(count).unwrap());
+        prop_assert_eq!(verified.triples.count, u64::try_from(count).unwrap());
 
         prop_assert!(index.is_retracted(graph, victim_key).unwrap());
         prop_assert_eq!(index.is_record_retracted(graph, victim_rec).unwrap(), whole_record);

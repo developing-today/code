@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_store::related_links::{
-    LINKS_VIEW_KEY, MAX_PATH_REF_BYTES, PathComparison, PathRef, same_target,
+    LINKS_VIEW_KEY, MAX_PATH_REF_BYTES, PathComparison, PathRef,
 };
 
 #[test]
@@ -16,7 +16,7 @@ fn path_ref_rejects_traversal_and_compares_normalized_targets() {
         p1.comparison_key(PathComparison::Exact),
         p2.comparison_key(PathComparison::Exact)
     );
-    assert!(same_target(&p1, &p2, PathComparison::Nfc));
+    assert!(p1.same_target(&p2, PathComparison::Nfc));
 
     for bad in [
         "",

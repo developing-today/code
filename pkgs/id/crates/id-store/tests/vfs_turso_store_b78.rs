@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_store::turso::{PipelineTransport, TursoError};
+use id_store::vfs_projector::StoreError;
 use id_store::vfs_turso_store::TursoStore;
 
 #[derive(Debug)]
@@ -17,5 +18,5 @@ impl PipelineTransport for FailingTransport {
 #[test]
 fn open_propagates_transport_error() {
     let err = TursoStore::open(FailingTransport, "atlas", "tenant:b78").unwrap_err();
-    assert!(err.to_string().contains("simulated offline endpoint"));
+    assert_eq!(err, StoreError::Unavailable);
 }

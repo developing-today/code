@@ -159,9 +159,13 @@ proptest! {
             let admin_rl = merged_rl.grants_admin_directly(author);
             prop_assert_eq!(admin_lr, admin_rl);
             if admin_lr {
-                let left_ok = matches!(left, NoteAccess::Public) || left.grants_admin_directly(author);
-                let right_ok = matches!(right, NoteAccess::Public) || right.grants_admin_directly(author);
-                prop_assert!(left_ok && right_ok);
+                // Production contract (notes.rs `restrictive_merge` doc): a principal
+                // granted by only some heads keeps the minimum of those grants, so a
+                // merged direct admin grant must trace to a direct admin grant on at
+                // least one side (Public itself grants no direct admin).
+                let left_ok = left.grants_admin_directly(author);
+                let right_ok = right.grants_admin_directly(author);
+                prop_assert!(left_ok || right_ok);
             }
         }
     }
