@@ -229,7 +229,7 @@ mod proptests {
             let ha_copy = ha;
             prop_assert_eq!(ha, ha_copy);
             prop_assert_eq!(ha == hb, a == b);
-            prop_assert!(!format!("{ha:?}").is_empty());
+            prop_assert!(!format!("{ha:?}").is_empty(), "debug rendering must be non-empty");
 
             let mut map = HashMap::new();
             map.insert(ha, 1u8);

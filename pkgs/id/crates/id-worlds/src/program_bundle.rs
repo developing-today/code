@@ -2461,7 +2461,7 @@ mod proptests {
                 http_fetch_sources: &[],
                 level: None,
             };
-            let bundle = ProgramBundle::export(payload.clone(), spec, &key).unwrap();
+            let bundle = export(payload.clone(), spec, &key).unwrap();
             let encoded = bundle.to_bytes();
             let decoded = ProgramBundle::decode(&encoded).unwrap();
 

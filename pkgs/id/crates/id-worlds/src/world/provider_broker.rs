@@ -1473,7 +1473,7 @@ mod proptests {
         fn prop_broker_idle_state_and_session_offer_cleanup_are_consistent(
             world_id in "[a-z0-9_-]{1,24}",
             session_id in 1u64..10_000u64,
-            providers in prop::collection::vec("[a-z]{1,8}\.[a-z]{1,8}", 0..=8),
+            providers in prop::collection::vec(r"[a-z]{1,8}\.[a-z]{1,8}", 0..=8),
         ) {
             let broker = ProviderBroker::new(world_id, WorldAuditLog::new());
             prop_assert_eq!(broker.pending_count(), 0);

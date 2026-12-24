@@ -1399,12 +1399,12 @@ mod proptests {
             let value = serde_json::to_value(&section).unwrap();
             if known {
                 prop_assert_eq!(section.value(), Some(&payload));
-                prop_assert_eq!(value["value"], serde_json::json!(payload));
+                prop_assert_eq!(value["value"].clone(), serde_json::json!(payload));
                 prop_assert!(value.get("reason").is_none());
             } else {
                 prop_assert_eq!(section.value(), None);
                 prop_assert!(value["value"].is_null());
-                prop_assert_eq!(value["reason"], serde_json::json!("schedule_not_loaded"));
+                prop_assert_eq!(value["reason"].clone(), serde_json::json!("schedule_not_loaded"));
             }
         }
 

@@ -1215,11 +1215,11 @@ mod tests {
                     order,
                     ..IndexQuery::default()
                 });
-                let mut from_search: Vec<(String, String, u32)> = results
+                let mut from_search: Vec<(String, String, u64)> = results
                     .iter()
                     .map(|p| (p.world_id.clone(), p.program.name.clone(), p.program.version))
                     .collect();
-                let mut from_groups: Vec<(String, String, u32)> = index
+                let mut from_groups: Vec<(String, String, u64)> = index
                     .by_world()
                     .into_values()
                     .flatten()

@@ -1091,7 +1091,7 @@ mod proptests {
             prop_assert!(!chunks.is_empty());
             let expected_verb = if place { "a=T" } else { "a=t" };
             prop_assert!(chunks[0].0.starts_with(expected_verb));
-            prop_assert!(chunks[0].0.contains(&format!(",i={image_id}")));
+            prop_assert!(chunks[0].0.contains(&format!(",i={image_id}")), "first chunk must carry the image id");
             prop_assert!(chunks[0].0.contains(",q=2"));
             prop_assert_eq!(chunks[0].0.contains(",o=z"), compress);
 
@@ -1176,7 +1176,7 @@ mod proptests {
                 z_index,
             };
             let placed = encode_placement(id, placement);
-            prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={image_id}")));
+            prop_assert!(placed.starts_with(&format!("\x1b_Ga=p,i={image_id}")), "placement must start with the image id");
             prop_assert!(placed.ends_with(",q=2\x1b\\"));
             prop_assert_eq!(placed.contains(",p="), placement.placement_id.is_some());
             prop_assert_eq!(placed.contains(",c="), columns.is_some());

@@ -925,7 +925,7 @@ mod proptests {
 
         #[test]
         fn prop_validate_hosted_backup_url_enforces_tls_and_loopback_policy(
-            host in "[a-z]{1,12}\.[a-z]{2,6}",
+            host in r"[a-z]{1,12}\.[a-z]{2,6}",
             path in "[a-z0-9/_-]{0,24}",
             port in 1024u16..=65535u16,
             loopback in prop_oneof![Just("localhost"), Just("127.0.0.1"), Just("[::1]")],
@@ -944,10 +944,10 @@ mod proptests {
 
             let cleartext_remote = format!("http://{host}/backups");
             prop_assert!(validate_hosted_backup_url(&cleartext_remote).is_err());
-            prop_assert!(validate_hosted_backup_url(&format!("https://user:pass@{host}")).is_err());
-            prop_assert!(validate_hosted_backup_url(&format!("https://{host}?k=v")).is_err());
-            prop_assert!(validate_hosted_backup_url(&format!("https://{host}#frag")).is_err());
-            prop_assert!(validate_hosted_backup_url(&format!("ftp://{host}/backups")).is_err());
+            prop_assert!(validate_hosted_backup_url(&format!("https://user:pass@{host}")).is_err(), "backup URL with credentials must be rejected");
+            prop_assert!(validate_hosted_backup_url(&format!("https://{host}?k=v")).is_err(), "backup URL with query must be rejected");
+            prop_assert!(validate_hosted_backup_url(&format!("https://{host}#frag")).is_err(), "backup URL with fragment must be rejected");
+            prop_assert!(validate_hosted_backup_url(&format!("ftp://{host}/backups")).is_err(), "non-http(s) backup URL must be rejected");
         }
 
         #[test]
@@ -957,14 +957,14 @@ mod proptests {
             extra in 1usize..=32,
         ) {
             prop_assert!(validate_backup_id(&head).is_ok());
-            prop_assert!(validate_backup_id(&format!("{head}.{tail}")).is_ok());
+            prop_assert!(validate_backup_id(&format!("{head}.{tail}")).is_ok(), "dotted backup id must be accepted");
             prop_assert!(validate_backup_id("").is_err());
             prop_assert!(validate_backup_id(".").is_err());
             prop_assert!(validate_backup_id("..").is_err());
-            prop_assert!(validate_backup_id(&format!(".{head}")).is_err());
-            prop_assert!(validate_backup_id(&format!("{head}.")).is_err());
-            prop_assert!(validate_backup_id(&format!("{head}..{tail}")).is_err());
-            prop_assert!(validate_backup_id(&format!("{head}/{tail}")).is_err());
+            prop_assert!(validate_backup_id(&format!(".{head}")).is_err(), "leading-dot backup id must be rejected");
+            prop_assert!(validate_backup_id(&format!("{head}.")).is_err(), "trailing-dot backup id must be rejected");
+            prop_assert!(validate_backup_id(&format!("{head}..{tail}")).is_err(), "double-dot backup id must be rejected");
+            prop_assert!(validate_backup_id(&format!("{head}/{tail}")).is_err(), "slash in backup id must be rejected");
             prop_assert!(validate_backup_id(&"a".repeat(128 + extra)).is_err());
         }
     }

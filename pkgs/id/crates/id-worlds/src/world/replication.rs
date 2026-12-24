@@ -2780,10 +2780,8 @@ mod tests {
         assert!(base.is_base());
         assert_eq!(base.entries_ahead_of(&base), Some(0));
 
-        let next = advance_cursor(base, b"{"entry":1}
-");
-        let after = advance_cursor(next, b"{"entry":2}
-");
+        let next = advance_cursor(base, b"{\"entry\":1}\n");
+        let after = advance_cursor(next, b"{\"entry\":2}\n");
         assert!(!next.is_base());
         assert_eq!(after.entries_ahead_of(&base), Some(2));
         assert_eq!(after.entries_ahead_of(&next), Some(1));

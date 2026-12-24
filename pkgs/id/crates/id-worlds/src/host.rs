@@ -4249,7 +4249,7 @@ mod proptests {
             let json = serde_json::to_string(&state).unwrap();
             let decoded: LifecycleState = serde_json::from_str(&json).unwrap();
             prop_assert_eq!(decoded, state);
-            prop_assert_eq!(json, format!(""{state}""));
+            prop_assert_eq!(json, format!("\"{state}\""));
 
             let wake = if wake_operator {
                 WakeMode::Operator

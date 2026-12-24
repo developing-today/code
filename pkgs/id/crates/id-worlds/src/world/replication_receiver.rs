@@ -1777,8 +1777,12 @@ mod tests {
                 let (cursor, parsed_version) =
                     validate_committed_journal(&bytes, WORLD, &source).unwrap();
                 prop_assert_eq!(parsed_version, version);
-                prop_assert_eq!(cursor.entries, entries.len() as u64);
-                prop_assert_eq!(cursor.byte_len, bytes.len() as u64);
+                prop_assert_eq!(cursor.ordinal, entries.len() as u64);
+                let mut expected_cursor = chain_base_cursor(WORLD, &source, version);
+                for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+                    expected_cursor = advance_cursor(expected_cursor, line);
+                }
+                prop_assert_eq!(cursor, expected_cursor);
             }
 
             #[test]
@@ -1842,7 +1846,7 @@ mod tests {
                 .unwrap();
 
                 let receiver = DurableReceiver::open(dir.path(), WORLD, source).unwrap();
-                prop_assert_eq!(receiver.committed_cursor(), Some(&expected_cursor));
+                prop_assert_eq!(receiver.committed_cursor(), Some(expected_cursor));
                 prop_assert!(!dir.path().join(APPEND_PENDING_FILE).exists());
                 prop_assert_eq!(fs::read(dir.path().join(REPLICA_JOURNAL_FILE)).unwrap(), base);
             }

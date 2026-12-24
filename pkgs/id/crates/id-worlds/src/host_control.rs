@@ -866,7 +866,7 @@ mod tests {
                 prop_assert_eq!(parse_source(&hex).unwrap(), key);
                 prop_assert_eq!(parse_source(&hex.to_ascii_uppercase()).unwrap(), key);
                 prop_assert!(parse_source(&hex[..hex.len() - 1]).is_err());
-                prop_assert!(parse_source(&format!("{hex}{extra_hex}")).is_err());
+                prop_assert!(parse_source(&format!("{hex}{extra_hex}")).is_err(), "over-long hex source must be rejected");
             }
 
             #[test]
@@ -908,14 +908,14 @@ mod tests {
                 let done = ControlResponse::done(serde_json::json!({ "status": body_text }));
                 let done_rt: ControlResponse =
                     serde_json::from_str(&serde_json::to_string(&done).unwrap()).unwrap();
-                prop_assert_eq!(done_rt, done);
+                prop_assert_eq!(done_rt.clone(), done);
                 prop_assert!(done_rt.ok);
                 prop_assert!(done_rt.error.is_none());
 
                 let refused = ControlResponse::refused(err_msg);
                 let refused_rt: ControlResponse =
                     serde_json::from_str(&serde_json::to_string(&refused).unwrap()).unwrap();
-                prop_assert_eq!(refused_rt, refused);
+                prop_assert_eq!(refused_rt.clone(), refused);
                 prop_assert!(!refused_rt.ok);
                 prop_assert!(refused_rt.body.is_none());
             }

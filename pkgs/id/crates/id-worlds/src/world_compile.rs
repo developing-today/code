@@ -3657,7 +3657,7 @@ mod proptests {
     use proptest::prelude::*;
 
     fn safe_extra_name() -> impl Strategy<Value = String> {
-        "[a-zA-Z0-9][a-zA-Z0-9_.-]{0,20}\.roc"
+        r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,20}\.roc"
             .prop_filter("not main.roc", |name| name != "main.roc")
     }
 

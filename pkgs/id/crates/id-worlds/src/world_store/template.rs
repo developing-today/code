@@ -518,7 +518,7 @@ mod tests {
                 state_keys,
             };
             prop_assert_eq!(world.clone(), world);
-            prop_assert!(!format!("{world:?}").is_empty());
+            prop_assert!(!format!("{world:?}").is_empty(), "debug rendering must be non-empty");
         }
     }
 

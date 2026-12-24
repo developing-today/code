@@ -220,7 +220,7 @@ mod proptests {
         #[test]
         fn prop_read_only_io_passes_through_non_refused_and_non_json_frames(
             frame_type in "[a-z_]{1,24}",
-            raw_garbage in "[^{}\[\]\"a-z]{1,24}",
+            raw_garbage in r#"[^{}\[\]\"a-z]{1,24}"#,
         ) {
             prop_assume!(!READ_ONLY_REFUSED_FRAME_TYPES.contains(&frame_type.as_str()));
             let allowed = serde_json::json!({ "type": frame_type }).to_string();

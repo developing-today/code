@@ -469,7 +469,8 @@ mod tests {
                 );
 
                 opener.closed(&name);
-                prop_assert_eq!(closed.lock().unwrap().as_slice(), &[name]);
+                let closed_names = closed.lock().unwrap();
+                prop_assert_eq!(closed_names.as_slice(), &[name]);
             }
         }
     }

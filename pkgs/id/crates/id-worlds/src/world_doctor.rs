@@ -1030,16 +1030,16 @@ mod tests {
                 1u64..1_000_000u64,
             ]),
             wasm_memory_bytes in proptest::option::of(proptest::prop_oneof![
-                0u64..(64 * 1024),
-                (64 * 1024)..(128 * 1024 * 1024),
+                0u64..(64 * 1024u64),
+                (64 * 1024u64)..(128 * 1024 * 1024u64),
             ]),
             wasm_message_bytes in proptest::option::of(proptest::prop_oneof![
                 proptest::strategy::Just(0u64),
                 1u64..1_000_000u64,
             ]),
             native_memory_bytes in proptest::option::of(proptest::prop_oneof![
-                0u64..(16 * 1024 * 1024),
-                (16 * 1024 * 1024)..(512 * 1024 * 1024),
+                0u64..(16 * 1024 * 1024u64),
+                (16 * 1024 * 1024u64)..(512 * 1024 * 1024u64),
             ]),
             native_cpu_seconds in proptest::option::of(proptest::prop_oneof![
                 proptest::strategy::Just(0u64),
@@ -1051,7 +1051,7 @@ mod tests {
             ]),
             total_memory_bytes in proptest::option::of(proptest::prop_oneof![
                 proptest::strategy::Just(0u64),
-                1u64..(512 * 1024 * 1024),
+                1u64..(512 * 1024 * 1024u64),
             ]),
         ) {
             let profile = WorldExecutionProfile {
@@ -1080,7 +1080,7 @@ mod tests {
                 proptest::sample::select(vec!["time.now".to_owned(), "chat.say".to_owned()]),
                 0..4
             ),
-            unknown in "unknown\.[a-z]{1,10}",
+            unknown in r"unknown\.[a-z]{1,10}",
             use_wildcard in proptest::bool::ANY,
         ) {
             let mut ceiling = prefix;

@@ -789,7 +789,7 @@ mod proptests {
 
             let res = check_line(&installed, candidate.manifest());
             if !same_author || !same_name {
-                prop_assert!(matches!(res, Err(UpdateRefusal::WrongLine { .. })));
+                prop_assert!(matches!(res, Err(UpdateRefusal::WrongLine { .. })), "expected wrong-line refusal");
             } else if offered_ver <= installed_ver {
                 prop_assert_eq!(
                     res,

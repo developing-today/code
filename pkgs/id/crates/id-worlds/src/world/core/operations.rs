@@ -2190,7 +2190,7 @@ mod proptests {
             let note = core.prepare_notification(&text).unwrap();
             prop_assert_eq!(note.participant_id, 0);
             prop_assert_eq!(note.sequence, core.current_sequence() + 1);
-            prop_assert!(matches!(note.kind, WorldEventKind::Notification { .. }));
+            prop_assert!(matches!(note.kind, WorldEventKind::Notification { .. }), "expected a notification event");
 
             let oversized = "a".repeat(limits.chat_bytes + extra);
             prop_assert!(core.prepare_system_chat(&oversized).is_err());

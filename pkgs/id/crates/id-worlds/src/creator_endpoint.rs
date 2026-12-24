@@ -867,7 +867,7 @@ mod proptest_invariants {
                 prop_assert!(matches!(
                     serve(&dashboard, Some(&wrong_role), &opt_outs),
                     Err(EndpointError::WrongRole { role: r }) if r == role
-                ));
+                ), "expected WrongRole for a mismatched caller role");
             }
             let wrong_author = CallerAuth {
                 author: other,

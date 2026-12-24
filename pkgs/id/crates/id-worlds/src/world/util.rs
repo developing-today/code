@@ -384,9 +384,9 @@ mod proptest_invariants {
                     .chars()
                     .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
             );
-            prop_assert!(!cleaned.contains('\u{202e}'));
-            prop_assert!(!cleaned.contains('\u{2066}'));
-            prop_assert!(!cleaned.contains('\u{2069}'));
+            prop_assert!(!cleaned.contains('\u{202e}'), "bidi override must be stripped");
+            prop_assert!(!cleaned.contains('\u{2066}'), "bidi isolate must be stripped");
+            prop_assert!(!cleaned.contains('\u{2069}'), "bidi isolate end must be stripped");
         }
     }
 }

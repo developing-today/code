@@ -1793,8 +1793,8 @@ mod proptests {
             let ans = actor
                 .execute_kv_get(&serde_json::json!({ "key": key }))
                 .unwrap();
-            prop_assert_eq!(ans["value"], serde_json::Value::Null);
-            prop_assert!(actor.execute_kv_get(&serde_json::json!({})).is_err());
+            prop_assert_eq!(ans["value"].clone(), serde_json::Value::Null);
+            prop_assert!(actor.execute_kv_get(&serde_json::json!({})).is_err(), "kv_get without a key must fail");
         }
     }
 }

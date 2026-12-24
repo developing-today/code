@@ -1003,7 +1003,7 @@ mod tests {
                 );
                 let formatted = format_telnet_view(&raw, true);
                 prop_assert!(!formatted.contains('\x1b'));
-                prop_assert!(!formatted.contains('\u{009b}'));
+                prop_assert!(!formatted.contains('\u{009b}'), "CSI control must be stripped");
                 for ch in formatted.chars() {
                     if ch.is_control() {
                         prop_assert!(ch == '\r' || ch == '\n');

@@ -781,7 +781,7 @@ mod proptests {
                 prop_assert_eq!(measured.remaining, cap.saturating_sub(measured.current));
                 if measured.current >= cap {
                     prop_assert_eq!(measured.eta_secs, Some(0));
-                    prop_assert_eq!(measured.level, CapacityLevel::Critical);
+                    prop_assert_eq!(measured.level, CapacityLevel::AtCap);
                 }
             }
         }
@@ -812,7 +812,7 @@ mod proptests {
                     samples: vec![CapacitySample { at_unix: now, value: v3 }],
                 },
             ];
-            let report = capacity_report(&curves, now, thresholds);
+            let report = capacity_report(&curves, now, &thresholds);
             let max_level = report
                 .dimensions
                 .iter()

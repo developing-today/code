@@ -543,7 +543,7 @@ mod proptests {
             } else if is_write {
                 prop_assert_eq!(res, policy.authorize_write(carrier));
             } else if carrier.security_tier() < min_carrier.security_tier() {
-                prop_assert!(matches!(res, Err(TransportError::CarrierDowngrade { .. })));
+                prop_assert!(matches!(res, Err(TransportError::CarrierDowngrade { .. })), "expected carrier downgrade refusal");
             } else {
                 prop_assert_eq!(res, Ok(()));
             }

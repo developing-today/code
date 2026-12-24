@@ -2545,7 +2545,7 @@ mod proptests {
             prop_assert!(validate_entity_ref("").is_err());
             prop_assert!(validate_entity_ref("   \t  ").is_err());
             prop_assert!(validate_entity_ref(&"a".repeat(256 + extra)).is_err());
-            prop_assert!(validate_entity_ref(&format!("ent{ctrl}1")).is_err());
+            prop_assert!(validate_entity_ref(&format!("ent{ctrl}1")).is_err(), "entity ref with control char must be rejected");
         }
 
         #[test]
@@ -2561,10 +2561,10 @@ mod proptests {
             prop_assert!(!core.checkpoint_due());
 
             let restored = WorldCore::restore(world_id.clone(), limits.clone(), Vec::new()).unwrap();
-            prop_assert_eq!(restored.current_sequence(), 0);
+            prop_assert_eq!(restored.core.current_sequence(), 0);
 
             let replica = WorldCore::restore_replica(world_id, limits.clone(), Vec::new()).unwrap();
-            prop_assert_eq!(replica.current_sequence(), 0);
+            prop_assert_eq!(replica.core.current_sequence(), 0);
 
             prop_assert!(WorldCore::new("   ", limits.clone()).is_err());
             let mut zero_limits = limits;
