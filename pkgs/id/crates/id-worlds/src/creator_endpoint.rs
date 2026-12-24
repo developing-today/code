@@ -723,7 +723,14 @@ mod proptest_invariants {
             any::<u64>(),
         )
             .prop_map(
-                |(world_id, joins_issued, joins_revoked, program_runs, draft_programs, published_programs)| {
+                |(
+                    world_id,
+                    joins_issued,
+                    joins_revoked,
+                    program_runs,
+                    draft_programs,
+                    published_programs,
+                )| {
                     WorldDashboard {
                         world_id,
                         journal_bytes: 0,

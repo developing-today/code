@@ -78,7 +78,10 @@ mod tests {
     fn state_sets_are_unique_and_include_default() {
         let mut seen_kinds = std::collections::BTreeSet::new();
         for (kind, states) in STATE_SETS {
-            assert!(seen_kinds.insert(*kind), "duplicate interactive kind {kind}");
+            assert!(
+                seen_kinds.insert(*kind),
+                "duplicate interactive kind {kind}"
+            );
             assert!(
                 states.contains(&"default"),
                 "interactive kind {kind} must include default state"
@@ -102,11 +105,13 @@ mod tests {
             missing_states("field", &["default", "hover", "focus"]),
             vec!["active", "disabled", "error"]
         );
-        assert!(missing_states(
-            "button",
-            &["default", "hover", "focus", "active", "disabled"]
-        )
-        .is_empty());
+        assert!(
+            missing_states(
+                "button",
+                &["default", "hover", "focus", "active", "disabled"]
+            )
+            .is_empty()
+        );
         assert_eq!(missing_states("card", &[]), vec!["default"]);
         assert!(missing_states("card", &["default"]).is_empty());
     }

@@ -416,8 +416,10 @@ impl<'a> Applier<'a> {
         if state.journaled.contains(&event_id) {
             return true;
         }
-        let mut meta = EventMeta::default();
-        meta.plan_digest = Some(synthetic_plan_digest(&self.run_id));
+        let mut meta = EventMeta {
+            plan_digest: Some(synthetic_plan_digest(&self.run_id)),
+            ..Default::default()
+        };
         if kind.is_effect() {
             meta.operation_id = Some(format!("operation:{}", key.as_str()));
             meta.idempotency_key = Some(format!("idempotency:{}", key.as_str()));
