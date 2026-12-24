@@ -19,3 +19,13 @@ test-lib = "test --lib"
 
 [env]
 RUST_MIN_STACK = "8388608"
+
+# 16 KB page-size support for Android 15+ devices (#29451): every LOAD
+# segment of a native library must be 16 KB-aligned. NDK r28+ links this
+# way by default; the r27 NDK that CI still installs needs it spelled out.
+# android/check-16kb-alignment.py verifies the APK.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

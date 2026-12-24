@@ -3,6 +3,8 @@ id = "notes-wall"
 name = "Notes wall"
 version = "0.1.0"
 description = "App development tutorial: one pure Roc package served on web, terminal, HTTP and Gemini, plus one declared specialization."
+primary_genre = "productivity"
+genres = ["productivity", "collaboration"]
 
 [program]
 kind = "roc-world"

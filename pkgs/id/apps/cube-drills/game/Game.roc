@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocList
+import lib.RocText
 
 ## Doubling Cube Drills: money-play cube decisions in short bear-offs.
 ##
@@ -109,7 +111,7 @@ pass_mark = 8
 init : U64 -> Model
 init = |seed| {
     seed,
-    order: List.take_first(shuffle(range(0, List.len(bank)), seed), drill_length),
+    order: List.take_first(shuffle(RocList.range(0, List.len(bank)), seed), drill_length),
     answers: [],
     score: 0,
     streak: 0,
@@ -148,7 +150,7 @@ best_action = |spot| {
 }
 
 pips : List(U64) -> U64
-pips = |counts| List.fold(range(0, List.len(counts)), 0, |acc, i| acc + (List.get(counts, i) ?? 0) * (i + 1))
+pips = |counts| List.fold(RocList.range(0, List.len(counts)), 0, |acc, i| acc + (List.get(counts, i) ?? 0) * (i + 1))
 
 finished : Model -> Bool
 finished = |model| List.len(model.answers) >= List.len(model.order)
@@ -161,10 +163,10 @@ current_spot = |model| spot_at(List.get(model.order, List.len(model.answers)) ??
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = Str.join_with(List.map(args, lower), " ")
+    command = Str.join_with(List.map(args, RocText.lowercase), " ")
     if command == "restart" {
         if List.is_empty(model.answers) { model } else { init(model.seed) }
-    } else if List.len(args) == 2 and lower(List.get(args, 0) ?? "") == "new" {
+    } else if List.len(args) == 2 and RocText.lowercase(List.get(args, 0) ?? "") == "new" {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => init(seed)
             Err(_) => model
@@ -270,7 +272,7 @@ board_row : Str, List(U64) -> Str
 board_row = |label, counts| {
     cells = List.map([5, 4, 3, 2, 1, 0], |i| {
         n = List.get(counts, i) ?? 0
-        if n == 0 { "  ." } else { pad_left(n.to_str(), 3) }
+        if n == 0 { "  ." } else { RocText.pad_left(n.to_str(), 3) }
     })
     "${label}${Str.join_with(cells, "")}  pips ${pips(counts).to_str()}"
 }
@@ -415,25 +417,10 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 put : List(U64), U64, U64 -> List(U64)
 put = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
-}
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = Str.count_utf8_bytes(text)
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
@@ -487,7 +474,7 @@ expect List.all(bank, |s| {
 ## usually differ.
 expect init(5) == init(5)
 expect List.len(init(5).order) == 10
-expect List.all(range(0, 20), |seed| {
+expect List.all(RocList.range(0, 20), |seed| {
     order = init(seed).order
     List.all(order, |i| i < 30 and List.len(List.keep_if(order, |j| j == i)) == 1)
 })
@@ -542,7 +529,7 @@ expect {
 ## The records never show the current position's equities or answer.
 expect {
     m0 = init(4)
-    List.all(range(0, 10), |k| {
+    List.all(RocList.range(0, 10), |k| {
         m = play(m0, List.take_first(right_answers(m0), k))
         text = records(m)
         current_part = Str.split_on(text, "\"answered\"")

@@ -20,7 +20,9 @@ PROMOTER = ROOT / "pm-stack/voice-line-worker/scripts/promote-version.mjs"
 
 class VoiceLineAutoReleaseContractTest(unittest.TestCase):
     def test_worker_uses_a_scoped_main_push_release_workflow(self):
-        worker = next(item for item in WORKERS["workers"] if item["name"] == "voice-line")
+        worker = next(
+            item for item in WORKERS["workers"] if item["name"] == "voice-line"
+        )
         self.assertEqual(worker["state"], "in service")
         self.assertEqual(worker["deploy"], "actions")
         self.assertEqual(worker["workflow"], WORKFLOW.name)
@@ -33,13 +35,25 @@ class VoiceLineAutoReleaseContractTest(unittest.TestCase):
 
     def test_main_push_promotes_only_after_the_candidate_health_and_version_gate(self):
         workflow = WORKFLOW.read_text()
-        self.assertRegex(workflow, r"(?ms)^  promote:\n(?:(?!^  [A-Za-z0-9_-]+:\n).)*?needs:\s*upload")
-        self.assertRegex(workflow, r"(?ms)^  promote:\n(?:(?!^  [A-Za-z0-9_-]+:\n).)*?environment:\s*voice-line-worker-production")
-        self.assertRegex(workflow, r"(?ms)^  record:\n(?:(?!^  [A-Za-z0-9_-]+:\n).)*?record-worker-deploy\.sh")
+        self.assertRegex(
+            workflow,
+            r"(?ms)^  promote:\n(?:(?!^  [A-Za-z0-9_-]+:\n).)*?needs:\s*upload",
+        )
+        self.assertRegex(
+            workflow,
+            r"(?ms)^  promote:\n(?:(?!^  [A-Za-z0-9_-]+:\n).)*?environment:\s*voice-line-worker-production",
+        )
+        self.assertRegex(
+            workflow,
+            r"(?ms)^  record:\n(?:(?!^  [A-Za-z0-9_-]+:\n).)*?record-worker-deploy\.sh",
+        )
 
         promoter = PROMOTER.read_text()
         self.assertIn("verifyVersionHealth", promoter)
-        self.assertLess(promoter.index("await verifyVersionHealth({ baseUrl:"), promoter.index("const promoted = parseCfJson"))
+        self.assertLess(
+            promoter.index("await verifyVersionHealth({ baseUrl:"),
+            promoter.index("const promoted = parseCfJson"),
+        )
         self.assertIn("CANDIDATE_SOURCE_SHA", promoter)
 
 

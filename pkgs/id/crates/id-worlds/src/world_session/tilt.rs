@@ -57,6 +57,7 @@ impl AngularRateSample {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::{AngularRateSample, AngularRateSampleError};
     use proptest::prelude::*;

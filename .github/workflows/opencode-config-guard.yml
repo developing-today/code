@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: opencode-config-guard-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: opencode-config-guard-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

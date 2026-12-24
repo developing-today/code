@@ -15,7 +15,10 @@ import { type BlobRef, D1BlobRefStore, reconcileServingIndex, rehomeBlobRefs } f
 
 function fakeD1Binding(onBatch?: (statementCount: number) => void): D1Binding {
   const db = new DatabaseSync(":memory:");
-  const execMeta = new WeakMap<D1BoundStatement, () => { results: unknown[]; success: true; meta: { changes: number } }>();
+  const execMeta = new WeakMap<
+    D1BoundStatement,
+    () => { results: unknown[]; success: true; meta: { changes: number } }
+  >();
   const prepare = (query: string): D1BoundStatement => {
     let values: unknown[] = [];
     const statement: D1BoundStatement = {

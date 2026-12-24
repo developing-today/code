@@ -1050,7 +1050,12 @@ impl Sandbox {
             poisoned: false,
         };
         if has_init_permit {
-            world.settle(GuestCall::Init);
+            if initialize || init_fuel > 0 {
+                world.settle(GuestCall::Init);
+            } else if let Some(permit) = lock_turn(&world.active_permit).take() {
+                // No start or ABI code ran, so there is no call to count.
+                permit.settle(0);
+            }
         }
         Ok(world)
     }
@@ -2849,7 +2854,7 @@ mod tests {
         // Oracle: the one resident Wasmtime slot is available while this
         // guest is asleep, and wake cannot lose the snapshot if the slot is
         // temporarily occupied.
-        let occupant = runner.instantiate(9).unwrap();
+        let mut occupant = runner.instantiate(9).unwrap();
         assert_eq!(occupant.view().unwrap(), vec![0; 4]);
         let failure = hibernated.wake().unwrap_err();
         let hibernated = failure.into_hibernated();
@@ -4007,8 +4012,8 @@ mod tests {
         let documented = abi_documented_signatures();
         assert_eq!(
             documented.len(),
-            14,
-            "ABI.md should document 14 plaza_* exports, parsed: {documented:?}"
+            16,
+            "ABI.md should document 16 plaza_* exports, parsed: {documented:?}"
         );
         for (label, wasm) in CONFORMANCE_MODULES {
             let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
@@ -4034,10 +4039,32 @@ mod tests {
                     })
                     .collect()
             };
+            // ABI.md documents the profile getters
+            // (`plaza_compiler_dialect_version` / `plaza_state_codec_version`)
+            // as an optional pair: "legacy modules may omit both profile
+            // getters". The host enforces the same rule (an incomplete pair
+            // is a GuestProfileRefusal), so a module may omit both — but
+            // never exactly one — and any getter that is present must match
+            // the documented signature checked below. Every other documented
+            // export is required. (#13843: all four checked-in conformance
+            // modules omit the pair, as ABI.md permits.)
+            const PROFILE_GETTERS: [&str; 2] = [
+                "plaza_compiler_dialect_version",
+                "plaza_state_codec_version",
+            ];
             for (name, params, results) in &documented {
-                let func = instance
-                    .get_func(&mut store, name)
-                    .unwrap_or_else(|| panic!("{label}: documented export `{name}` is missing"));
+                let Some(func) = instance.get_func(&mut store, name) else {
+                    if PROFILE_GETTERS.contains(&name.as_str()) {
+                        for getter in PROFILE_GETTERS {
+                            assert!(
+                                instance.get_func(&mut store, getter).is_none(),
+                                "{label}: profile getter `{getter}` is present but `{name}` is missing: the documented profile getters are an optional pair, never a single"
+                            );
+                        }
+                        continue;
+                    }
+                    panic!("{label}: documented export `{name}` is missing");
+                };
                 let ty = func.ty(&mut store);
                 assert_eq!(
                     type_names(ty.params().collect()),

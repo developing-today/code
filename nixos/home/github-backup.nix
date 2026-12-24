@@ -7,8 +7,14 @@
 #
 # Folded into the flake 2026-11-01 (developing-today/code#3720):
 # until now these units were plain files in ~/.config/systemd/user
-# installed by infra/github-backup's installer. Semantics are
-# replicated exactly; only provenance changes. The scripts stay in
+# installed by infra/github-backup's installer. Currently declares
+# the four core timers (drain, fetch, reconcile, r2); note that
+# github-backup-drain uses OnBootSec=3min + OnUnitActiveSec=5min
+# here (vs OnCalendar=*:0/5 + OnBootSec=3min in
+# infra/github-backup/systemd/github-backup-drain.timer), and the
+# newer mirror/rehost/freshness timers (code#8584) in
+# infra/github-backup/systemd/ are not yet folded into this module.
+# The scripts stay in
 # this repo and run from the primary checkout (~/git/code), per the
 # fleet-feed-collector precedent. The drain wrapper
 # (infra/github-backup/systemd/drain-wrapper.sh) sources the Worker

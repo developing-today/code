@@ -28,15 +28,28 @@ id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 34  (plays cell 4)
 ```
 
-## Standalone browser WASM (`roc-web-wasm`)
+## Manifest & Platforms (`app.toml`)
+
+- **App ID / Version**: `tic-tac-toe` (`0.1.0`)
+- **Web Interface**: `mode = "adapter"`, `route = "/tic-tac-toe"`, `wasm_bundle = "web/tic-tac-toe-web.wasm"`
+- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input**: `default_surface = "text"`, `line_mode = true`
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+
+## Adapters (`roc-web-wasm` and `roc-stdio`)
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
-`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+shared between `program/main.roc` (`roc-world` for `id` CLI/server),
+`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution, producing `web/tic-tac-toe-web.wasm`),
+and `stdio/main.roc` (`../../examples/roc-stdio/` for line-oriented native stdio with zero ANSI ESC bytes; accepts `0`-`8`, `reset`, `state`/`board`, `records`, and `quit`/`exit`):
 
 ```sh
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
-# Or build and stage all four browser games together:
+# Or build and stage browser games together:
 bash ../../examples/roc-web-wasm/build-apps.sh
+
+# Native line-oriented stdio binary:
+cd ../stdio
+ROC=/path/to/roc bash ./build.sh
 ```
