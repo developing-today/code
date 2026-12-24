@@ -122,10 +122,28 @@ class KeeperTests(unittest.TestCase):
             self.assertIn("collapse-FAILED", k.check_store(db, watermark))
             self.assertEqual(watermark.read_text(), "1000\n")
             self.assertEqual(db.read_bytes(), before)
-            for bad in ("+100\n", "1_000\n", "-5\n", "\n", "10.5\n", "0100\n", "00\n"):
+            for bad in ("+100\n", "1_000\n", "-5\n", "\n", "10.5\n", "0100\n", "00\n", "9" * 13 + "\n", "9" * 5000 + "\n"):
                 watermark.write_text(bad)
                 with self.assertRaises(ValueError):
                     k.check_store(db, watermark)
+
+    def test_watermark_temp_symlink_is_not_followed(self):
+        """Oracle: a pre-planted temp symlink's target is never overwritten."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            watermark = pathlib.Path(root) / "nix-validpaths.max"
+            victim = pathlib.Path(root) / "victim"
+            victim.write_text("keep me\n")
+            watermark.with_suffix(".tmp").symlink_to(victim)
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.executemany(
+                    "insert into ValidPaths values (?)", [(i,) for i in range(10)]
+                )
+            self.assertIsNone(k.check_store(db, watermark))
+            self.assertEqual(victim.read_text(), "keep me\n")
+            self.assertEqual(watermark.read_text().strip(), "10")
+            self.assertFalse(watermark.is_symlink())
 
     @unittest.skipUnless(
         os.geteuid() == 0 and shutil.which("setpriv"),

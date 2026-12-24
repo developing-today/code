@@ -21,7 +21,7 @@ use crate::unicode::is_format_char;
 /// curated table covers it. Multi-character prototypes (for example
 /// U+01C5 LATIN CAPITAL LETTER DZ WITH CARON, whose skeleton prototype is
 /// the two-character sequence "dz") are returned whole.
-fn prototype(c: char) -> Option<&'static str> {
+const fn prototype(c: char) -> Option<&'static str> {
     Some(match c {
         // Cyrillic look-alikes of Latin letters (confusables.txt: each of
         // these has a single-character Latin prototype).

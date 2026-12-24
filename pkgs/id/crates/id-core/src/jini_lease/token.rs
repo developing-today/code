@@ -1040,8 +1040,8 @@ mod tests {
         ));
 
         // Child self-delegation (relay1 -> relay1) fails closed.
-        let d1 = LeaseRenewalDelegate::sign_root(&token, relay1_pk, 20_000, 20_000, &holder)
-            .unwrap();
+        let d1 =
+            LeaseRenewalDelegate::sign_root(&token, relay1_pk, 20_000, 20_000, &holder).unwrap();
         assert!(matches!(
             d1.attenuate(relay1_pk, 10_000, 10_000, 4, &relay1),
             Err(LeaseError::DelegateMismatch { .. })
@@ -1061,8 +1061,8 @@ mod tests {
         let relay2_pk = relay2.verifying_key().to_bytes();
 
         // Cycle back to root grantor: holder -> relay1 -> holder.
-        let d1 = LeaseRenewalDelegate::sign_root(&token, relay1_pk, 20_000, 20_000, &holder)
-            .unwrap();
+        let d1 =
+            LeaseRenewalDelegate::sign_root(&token, relay1_pk, 20_000, 20_000, &holder).unwrap();
         let back_to_holder = d1.attenuate(holder_pk, 10_000, 10_000, 4, &relay1).unwrap();
         assert!(matches!(
             LeaseRenewalDelegate::verify_chain(&[d1.clone(), back_to_holder], &token, 4),

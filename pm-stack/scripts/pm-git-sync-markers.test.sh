@@ -165,4 +165,33 @@ git -C "$clone" checkout -q main
 out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
 printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
 
+# 9. A dirty tree or a clone parked off main stalls deployment the same
+#    way divergence does (#12520): both failures carry the ALERT marker
+#    the journal watch greps for, and neither pulls.
+git -C "$clone" checkout -q main
+echo dirty >>"$clone/tracked.txt"
+if out="$(bash "$sync" 2>&1)"; then fail "a dirty tree did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL .*working tree is dirty' || fail "dirty tree not alerted: $out"
+git -C "$clone" checkout -q -- tracked.txt
+git -C "$clone" checkout -q -b parked
+if out="$(bash "$sync" 2>&1)"; then fail "a clone off main did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q "ALERT (#12520) FAIL .*on branch 'parked', not main" || fail "off-main clone not alerted: $out"
+git -C "$clone" checkout -q main
+git -C "$clone" branch -q -D parked
+
+# 10. Every remaining refusal carries the ALERT marker too (#12520):
+# an untracked .gitignore and a failed fetch stall deployment exactly
+# like divergence, so neither may read as a plain FAIL in the journal.
+git -C "$clone" checkout -q main
+echo "ignored.bin" >"$clone/.gitignore"
+if out="$(bash "$sync" 2>&1)"; then fail "an untracked .gitignore did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL .*untracked .gitignore' || fail "untracked .gitignore not alerted: $out"
+rm "$clone/.gitignore"
+git -C "$clone" remote set-url origin "$tmp/no-such-origin.git"
+if out="$(bash "$sync" 2>&1)"; then fail "a failed fetch did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#12520) FAIL git fetch origin' || fail "failed fetch not alerted: $out"
+git -C "$clone" remote set-url origin "$tmp/origin.git"
+out="$(bash "$sync" 2>&1)" || fail "run after fetch failure exited non-zero: $out"
+printf '%s\n' "$out" | grep -q 'up to date' || fail "run after fetch failure not up to date: $out"
+
 echo "pm-git-sync markers suite passed."

@@ -24,7 +24,7 @@ pub enum BlockKind {
 }
 
 impl BlockKind {
-    pub fn tag(self) -> u8 {
+    pub const fn tag(self) -> u8 {
         match self {
             Self::PeerKey => 0,
             Self::Ip => 1,
@@ -32,7 +32,7 @@ impl BlockKind {
         }
     }
 
-    pub fn from_tag(tag: u8) -> Option<Self> {
+    pub const fn from_tag(tag: u8) -> Option<Self> {
         match tag {
             0 => Some(Self::PeerKey),
             1 => Some(Self::Ip),
@@ -68,7 +68,7 @@ impl BlockLookup {
     /// The bool verdict: only a definite block blocks. An indeterminate
     /// lookup fails open, exactly as the bool seam always has.
     #[must_use]
-    pub fn is_blocked(&self) -> bool {
+    pub const fn is_blocked(&self) -> bool {
         matches!(self, Self::Blocked)
     }
 }
@@ -87,7 +87,7 @@ pub enum BlockLookupFailure {
 impl BlockLookupFailure {
     /// The failure's operator-facing label, for logs and diagnostics.
     #[must_use]
-    pub fn as_str(&self) -> &'static str {
+    pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Corrupt => "corrupt block row",
             Self::Storage => "block storage read failed",

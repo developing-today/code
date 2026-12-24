@@ -17,7 +17,7 @@ impl FieldPolicy for Allow {
     }
 }
 
-fn allow_all() -> Allow {
+const fn allow_all() -> Allow {
     Allow(Vec::new(), DisclosureProfile::DiscloseUnauthorized)
 }
 
@@ -30,7 +30,7 @@ fn field(name: &str, children: Vec<GqlField>) -> GqlField {
     }
 }
 
-fn doc(fields: Vec<GqlField>) -> GqlDocument {
+const fn doc(fields: Vec<GqlField>) -> GqlDocument {
     GqlDocument {
         kind: OperationKind::Query,
         fields,

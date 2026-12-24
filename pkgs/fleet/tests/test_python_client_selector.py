@@ -84,6 +84,21 @@ class SelectorTests(unittest.TestCase):
             ["exec", "--", ""],
             ["exec", "--cwd", "", "--", "x"],
             ["run", "--cwd=", "--", "x"],
+            ["kill", " "],
+            ["poll", "\t"],
+            ["exec-batch", "  "],
+            ["fetch", " ", "b"],
+            ["fetch", "a", " "],
+            ["exec", "--", " "],
+            ["exec", "--cwd", " ", "--", "x"],
+            # Job ids are single tokens: interior whitespace/controls
+            # can never name a job, and unbounded timeout/wait values
+            # overflow downstream deadlines.
+            ["kill", "a b"],
+            ["poll", "a\tb"],
+            ["kill", "a\x7fb"],
+            ["run", "--timeout=86401", "--", "x"],
+            ["poll", "j", "--wait=86401"],
         ]
         for args in invalid:
             with (

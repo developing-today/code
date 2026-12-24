@@ -85,7 +85,38 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       if (!isCurrent()) return;
       const target = document.querySelector(targetSelector);
       if (target) {
+        // Focus preservation (#26293): replacing innerHTML destroys the
+        // focused control when it lives inside the target, dropping
+        // keyboard focus to the document body. Record the invoking
+        // element before the swap so focus can return to its successor.
+        const active = document.activeElement;
+        const focusInside =
+          active instanceof HTMLElement && active !== target && target.contains(active) ? active : null;
+        const focusId = focusInside?.id || null;
+        const focusWasTextEntry =
+          focusInside !== null &&
+          (focusInside instanceof HTMLInputElement ||
+            focusInside instanceof HTMLTextAreaElement ||
+            focusInside instanceof HTMLSelectElement ||
+            focusInside.isContentEditable);
         target.innerHTML = html;
+        if (focusInside && document.activeElement !== focusInside) {
+          const byId = focusId ? document.getElementById(focusId) : null;
+          const successor = byId instanceof HTMLElement && target.contains(byId) ? byId : null;
+          if (successor) {
+            successor.focus();
+          } else if (!focusWasTextEntry) {
+            // The invoking control is gone: land on the view heading
+            // (or the target itself) instead of the document body.
+            // Text-entry fields are exempt — a background refresh must
+            // not yank a typist to a heading.
+            const fallback = target.querySelector<HTMLElement>("h1, h2, h3, h4, h5, h6") ?? target;
+            if (fallback instanceof HTMLElement) {
+              if (!fallback.hasAttribute("tabindex")) fallback.setAttribute("tabindex", "-1");
+              fallback.focus();
+            }
+          }
+        }
         // Only a committed file-list request may update the shareable URL.
         // Opening a file and returning via browser Back restores this page.
         if (targetSelector === "#file-list-content" && window.location.pathname === "/files") {

@@ -168,7 +168,7 @@ impl PortDescriptor {
 
     /// Total number of required and optional capabilities advertised.
     #[must_use]
-    pub fn capability_count(&self) -> usize {
+    pub const fn capability_count(&self) -> usize {
         self.required_capabilities.len() + self.optional_capabilities.len()
     }
 }
@@ -257,13 +257,13 @@ impl NegotiatedProfile {
 
     /// Number of capabilities granted for this negotiated profile.
     #[must_use]
-    pub fn granted_count(&self) -> usize {
+    pub const fn granted_count(&self) -> usize {
         self.granted.len()
     }
 
     /// Whether zero capabilities were requested and granted.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.granted.is_empty()
     }
 }

@@ -95,13 +95,13 @@ impl PayloadId {
 
     /// Hash profile used to derive this payload ID.
     #[must_use]
-    pub fn profile(&self) -> HashProfile {
+    pub const fn profile(&self) -> HashProfile {
         self.0.profile()
     }
 
     /// Raw 32-byte digest of the payload.
     #[must_use]
-    pub fn digest(&self) -> &[u8; DIGEST_BYTES] {
+    pub const fn digest(&self) -> &[u8; DIGEST_BYTES] {
         self.0.digest()
     }
 }
@@ -125,13 +125,13 @@ impl EnvelopeId {
 
     /// Hash profile used to derive this envelope ID.
     #[must_use]
-    pub fn profile(&self) -> HashProfile {
+    pub const fn profile(&self) -> HashProfile {
         self.0.profile()
     }
 
     /// Raw 32-byte digest of the canonical signed envelope.
     #[must_use]
-    pub fn digest(&self) -> &[u8; DIGEST_BYTES] {
+    pub const fn digest(&self) -> &[u8; DIGEST_BYTES] {
         self.0.digest()
     }
 }

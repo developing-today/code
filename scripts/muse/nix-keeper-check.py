@@ -148,8 +148,12 @@ def check_store(db, watermark):
         raw = watermark.read_text().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
         # watermark in any of those shapes is corruption, not a count.
+        # More than 12 digits is likewise not a ValidPaths count: it
+        # would read as a permanent store collapse (and very long
+        # digit strings trip int()'s conversion limit instead).
         if (
             not raw
+            or len(raw) > 12
             or not all("0" <= ch <= "9" for ch in raw)
             or (len(raw) > 1 and raw.startswith("0"))
         ):
@@ -164,7 +168,13 @@ def check_store(db, watermark):
     watermark.parent.mkdir(parents=True, exist_ok=True)
     # Keeper invocations are serialized by the integration's flock.
     temp = watermark.with_suffix(".tmp")
-    temp.write_text(str(max(high, count)) + "\n")
+    # The temp name is predictable: never follow a pre-planted symlink
+    # there (write_text would overwrite its target), and create the
+    # file exclusively so a race cannot substitute one either.
+    temp.unlink(missing_ok=True)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(str(max(high, count)) + "\n")
     temp.replace(watermark)
     return None
 
