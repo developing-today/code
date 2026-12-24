@@ -67,3 +67,20 @@ The tenancy architecture design already accepts a window for suspension. In its 
 ## Not in scope
 
 The per-request directory reads (`HOSTED_DIRECTORY`) stay as they are. They hold the migration phase, which the source fence already enforces. They can retire with the legacy inventory.
+
+## 2026-12-24T00:50:00Z Revision: a content stamp instead of a central epoch
+
+The central `TENANCY_DB` schema is not migrated by the deploy workflow. Production is at version 5, applied by hand. An epoch column would therefore need a manual migration before any slice could ship, and a trigger bug in that migration would break every rebind and lifecycle write. A content stamp needs no central change and gives the same guarantee.
+
+- **Stamp.** `registryStamp(row)` is a hash of the six facts the front door uses, in a fixed order. The front door computes it from whatever row it routed on, whether fresh or cached, and forwards it as `x-hosted-registry-stamp`. It strips any copy a client sent.
+- **The destination verifies.** The UserDO keeps the last stamp it verified, in memory only. A request whose stamp matches is served. On a mismatch, or when it holds no stamp (a new or evicted object), the UserDO reads the central row itself, which it can because it shares the Worker's `TENANCY_DB` binding. If the fresh stamp equals the request's stamp, it stores the stamp and serves. Otherwise it refuses with `409 registry_stale`, and the front door rereads and retries once.
+- **Writers invalidate.** After a writer commits, it tells the binding's UserDO to drop its verified stamp, so the next request is checked against the central row. Dropping a stamp is idempotent and needs no ordering, so a late or repeated call is harmless. A lost call reopens the window only until the cache entry expires.
+- **Steady state.** The front door reads the central row only on a cache miss. The UserDO reads it only after an invalidation, a mismatch or an eviction.
+
+This replaces slices 1 to 3 above:
+
+1. Add `registryStamp`, have the front door forward it, and have the UserDO verify it on data-plane requests, reading the central row on a mismatch. The front door still reads fresh on every request, so behaviour is unchanged, apart from one central read per object wake.
+2. Writers (rebind, tenant lifecycle publish, tenant Worker activation, migration switch) drop the destination's stamp after they commit.
+3. Front door cache, as slice 4 above.
+
+The windows table is unchanged. Tenant Worker scripts have no `TENANCY_DB` binding, so D1 tenants that use one stay on the fresh read until slice 5.
