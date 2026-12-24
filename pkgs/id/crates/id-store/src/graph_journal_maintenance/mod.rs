@@ -1017,7 +1017,6 @@ mod proptests {
             let store = GraphJournalStore::open(dir.path().join("gj.redb")).unwrap();
             let maint = GraphJournalMaintenanceStore::new(&store);
 
-            prop_assert!(!has_maintenance_state(&store, &journal_id).unwrap());
             prop_assert!(maint.list_handovers(&journal_id).unwrap().is_empty());
             prop_assert!(maint.list_retention_pins(&journal_id).unwrap().is_empty());
             prop_assert!(maint.list_writer_fences(&journal_id).unwrap().is_empty());

@@ -116,7 +116,7 @@ proptest! {
 
         let parsed_anchor = PartAnchor::parse_v1(&encoded).unwrap();
         prop_assert_eq!(&parsed_anchor, &anchor);
-        prop_assert_eq!(parsed_anchor.encode_v1(), encoded);
+        prop_assert_eq!(parsed_anchor.encode_v1(), encoded.clone());
 
         let (rev, sel) = PartSelector::parse_v1(&encoded).unwrap();
         prop_assert_eq!(rev, anchor.origin_revision_id);
@@ -147,59 +147,53 @@ proptest! {
         let over_val = "A".repeat(MAX_REGION_VALUE_BYTES + extra);
 
         // Exact limits pass.
-        prop_assert!(PartSelector::Block {
+        let block_at_limit_ok = PartSelector::Block {
             part_id: max_id.clone(),
             block_id: max_id.clone(),
         }
         .check()
-        .is_ok());
-        prop_assert!(PartSelector::Region {
+        .is_ok();
+        prop_assert!(block_at_limit_ok);
+        let region_at_limit_ok = PartSelector::Region {
             part_id: Some(max_id.clone()),
             selector_type: max_id,
             value: max_val,
         }
         .check()
-        .is_ok());
+        .is_ok();
+        prop_assert!(region_at_limit_ok);
 
         // Oversize identifiers / values fail with AnchorError::Field.
-        prop_assert!(matches!(
-            PartSelector::Block {
-                part_id: over_id,
-                block_id: "b".to_owned(),
-            }
-            .check(),
-            Err(AnchorError::Field(_))
-        ));
-        prop_assert!(matches!(
-            PartSelector::Region {
-                part_id: None,
-                selector_type: "t".to_owned(),
-                value: over_val,
-            }
-            .check(),
-            Err(AnchorError::Field(_))
-        ));
+        let over_block_check = PartSelector::Block {
+            part_id: over_id,
+            block_id: "b".to_owned(),
+        }
+        .check();
+        prop_assert!(matches!(over_block_check, Err(AnchorError::Field(_))));
+        let over_region_check = PartSelector::Region {
+            part_id: None,
+            selector_type: "t".to_owned(),
+            value: over_val,
+        }
+        .check();
+        prop_assert!(matches!(over_region_check, Err(AnchorError::Field(_))));
 
         // TextRange with end <= start is always rejected.
-        prop_assert!(matches!(
-            PartSelector::TextRange {
+        let empty_range_check = PartSelector::TextRange {
+            part_id: "p".to_owned(),
+            start,
+            end: start,
+        }
+        .check();
+        prop_assert!(matches!(empty_range_check, Err(AnchorError::Field(_))));
+        if start > 0 {
+            let reversed_range_check = PartSelector::TextRange {
                 part_id: "p".to_owned(),
                 start,
-                end: start,
+                end: start - 1,
             }
-            .check(),
-            Err(AnchorError::Field(_))
-        ));
-        if start > 0 {
-            prop_assert!(matches!(
-                PartSelector::TextRange {
-                    part_id: "p".to_owned(),
-                    start,
-                    end: start - 1,
-                }
-                .check(),
-                Err(AnchorError::Field(_))
-            ));
+            .check();
+            prop_assert!(matches!(reversed_range_check, Err(AnchorError::Field(_))));
         }
     }
 
@@ -250,10 +244,9 @@ proptest! {
         // Non-matching kind is rejected with KindMismatch.
         if bad_kind != CHAT_ANCHOR_KIND {
             prop_assert!(!is_chat_anchor_kind(&bad_kind));
-            prop_assert!(matches!(
-                check_chat_anchor(&bad_kind, &anchor),
-                Err(AnchorError::KindMismatch { .. })
-            ));
+            let kind_check = check_chat_anchor(&bad_kind, &anchor);
+            let kind_mismatch = matches!(kind_check, Err(AnchorError::KindMismatch { .. }));
+            prop_assert!(kind_mismatch);
         }
     }
 
