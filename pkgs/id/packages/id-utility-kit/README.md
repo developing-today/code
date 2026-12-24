@@ -93,6 +93,11 @@ switch a view `mode` as they answer: `presets`, `history`, `compare` and
 `restore(model, workspace, message)` step for `undo` and `redo`, and its
 `presets_message(workspace)`. `history`, `export`, `history_message`,
 `compare_message` and `active_entry` are there on their own too.
+`WorkspaceModes.preset(model, words, first, restore)` and
+`WorkspaceModes.pin(model, words, first)` are the usual `preset` and `pin`
+handlers. `first` names the step to take before saving or pinning, such as
+`"Run a rent calculation"`. `WorkspaceModes.preset_with` takes the app's own
+usage line for an unknown subcommand as a fifth argument.
 
 ## WorkspaceView
 
