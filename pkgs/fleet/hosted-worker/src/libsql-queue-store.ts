@@ -292,6 +292,31 @@ export const RESOLUTION_BACKFILL_UPDATES = [
 export const RESOLUTION_CENSUS_SQL = "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed')";
 export const RESOLUTION_RESOLVED_SQL =
   "SELECT count(*) AS n FROM tasks WHERE status IN ('done','cancelled','failed') AND resolution IS NOT NULL";
+// Project only the latest matching task and its last bind event. A full
+// queue read exceeds the D1 response limit even for a single session.
+export const SESSION_TASK_SQL = `WITH picked AS (
+  SELECT id, claimed_at, not_before FROM tasks
+  WHERE CASE WHEN json_valid(progress) THEN json_extract(progress, '$.session_id') END = ?
+  ORDER BY COALESCE(claimed_at, '') DESC, id DESC LIMIT 1
+)
+SELECT picked.*, (
+  SELECT created_at FROM events WHERE task_id = picked.id AND kind = 'session_bound'
+    AND CASE WHEN json_valid(detail) THEN json_extract(detail, '$.session_id') END = ?
+  ORDER BY id DESC LIMIT 1
+) AS started_at FROM picked`;
+
+export function readSessionTask(row: Record<string, unknown> | undefined) {
+  if (!row) return null;
+  const id = intOrNull(row["id"], "id");
+  if (id === null) failWhere("missing session task id");
+  return {
+    id,
+    claimedAt: textOrNull(row["claimed_at"], "claimed_at"),
+    notBefore: textOrNull(row["not_before"], "not_before"),
+    startedAt: textOrNull(row["started_at"], "started_at"),
+  };
+}
+
 export function recheckSql(kind: "quarantine" | "time"): string {
   const predicate = kind === "quarantine"
     ? "instr(last_error, 'quarantined by claim path') = 1"
@@ -980,6 +1005,11 @@ export class LibSQLQueueStore implements QueueStore {
       .exec(`SELECT ${TASK_COLS} FROM tasks ORDER BY id ASC`)
       .toArray()
       .map((r) => readTask(r as Record<string, unknown>));
+  }
+
+  async latestSessionTask(sessionId: string) {
+    const rows = this.db.exec(SESSION_TASK_SQL, sessionId, sessionId).toArray();
+    return readSessionTask(rows[0]);
   }
 
   async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {

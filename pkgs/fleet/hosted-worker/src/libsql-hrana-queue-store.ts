@@ -88,6 +88,8 @@ import {
   readOutbox,
   taskPageSql,
   recheckSql,
+  SESSION_TASK_SQL,
+  readSessionTask,
   guardRecheck,
   leaseRowsSql,
   needsUserRowsSql,
@@ -334,6 +336,11 @@ export class HranaQueueStore implements QueueStore {
   async allTasks(): Promise<TaskRow[]> {
     const { rows } = await this.exec(`SELECT ${TASK_COLS} FROM tasks ORDER BY id ASC`);
     return rows.map((r) => readTask(r as Record<string, unknown>));
+  }
+
+  async latestSessionTask(sessionId: string) {
+    const { rows } = await this.exec(SESSION_TASK_SQL, sessionId, sessionId);
+    return readSessionTask(rows[0]);
   }
 
   async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {

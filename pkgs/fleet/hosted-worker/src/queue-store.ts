@@ -26,6 +26,8 @@
 
 import { isObj, type Json, type JsonObject } from "./queue-validate.ts";
 
+export type SessionTask = { id: number; claimedAt: string | null; notBefore: string | null; startedAt: string | null };
+
 export interface TaskRow {
   id: number;
   queue: string;
@@ -450,6 +452,7 @@ export interface QueueStore {
    *  bounded reader below on large D1 tables: full loads exceed the
    *  50 MB D1 response cap on production-shaped data (#14987). */
   allTasks(): Promise<TaskRow[]>;
+  latestSessionTask(sessionId: string): Promise<SessionTask | null>;
   /** Oldest matching blocked tasks only. Never read the entire production queue. */
   recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]>;
   /** Bounded enqueue-dedupe scan (#14987 CF-2b): live-status rows
@@ -700,6 +703,24 @@ export class FixtureQueueStore implements QueueStore {
 
   async allTasks(): Promise<TaskRow[]> {
     return [...this.tasks.values()].sort((a, b) => a.id - b.id).map((t) => clone(t));
+  }
+
+  async latestSessionTask(sessionId: string): Promise<SessionTask | null> {
+    let best: TaskRow | undefined;
+    for (const task of await this.allTasks()) {
+      if (!isObj(task.progress) || task.progress["session_id"] !== sessionId) continue;
+      const claimed = task.claimed_at ?? "";
+      if (!best || claimed > (best.claimed_at ?? "") ||
+          (claimed === (best.claimed_at ?? "") && task.id > best.id)) best = task;
+    }
+    if (!best) return null;
+    let startedAt: string | null = null;
+    for (const ev of await this.eventsForTask(best.id)) {
+      if (ev.kind === "session_bound" && isObj(ev.detail) && ev.detail["session_id"] === sessionId) {
+        startedAt = ev.created_at;
+      }
+    }
+    return { id: best.id, claimedAt: best.claimed_at, notBefore: best.not_before, startedAt };
   }
 
   async recheckCandidates(kind: "quarantine" | "time", limit: number): Promise<TaskRow[]> {
