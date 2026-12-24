@@ -16,7 +16,11 @@ fn signing_key(seed: u8) -> SigningKey {
 fn replication_constants_and_cursor_chaining_are_deterministic() {
     assert!(!REPLICATION_DOMAIN.is_empty());
     assert_eq!(REPLICATION_ENVELOPE_VERSION, 1);
-    assert_eq!(REPLICATION_FRAME_MAGIC.len(), 4);
+    // The frame magic is now the full versioned banner
+    // `id-world-replication/v1\n` (src/world/replication.rs:104), not a
+    // 4-byte tag.
+    assert_eq!(REPLICATION_FRAME_MAGIC, b"id-world-replication/v1\n");
+    assert_eq!(REPLICATION_FRAME_MAGIC.len(), 24);
     assert_eq!(SESSION_NONCE_BYTES, 16);
     assert!(MAX_REPLICATION_FRAME_BYTES > MAX_REPLICATION_PAYLOAD_BYTES);
 
