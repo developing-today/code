@@ -525,7 +525,7 @@ function update(query, viewer, game, difficulty, message) {
   switch (message.action) {
     case "profile": {
       only("name", "avatar");
-      const { name, avatar } = resolveLeagueProfile(query, viewer, message, false);
+      const { name, avatar } = resolveLeagueProfile(query, viewer, message, true);
       query(`INSERT INTO league_players VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
         name=excluded.name, avatar=excluded.avatar`, viewer, name, avatar);
       query("DELETE FROM league_optout WHERE id=?", viewer);
@@ -1219,31 +1219,39 @@ async function generalizedStandings(query, env, viewer, opts) {
     }
   }
 
-  // 4. Legacy DO `wake_rankings` (`wake-rush` best/all -> `self_reported`).
+  // 4. Legacy DO `wake_rankings` (`wake-rush` best/all -> `self_reported`) and `wake_verified` (`verified`).
   if (scope === "wake-rush") {
-    let wakeRows = [];
-    if (cohort === "all") {
-      wakeRows = query("SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all'");
-    } else if (cohort === "default") {
-      wakeRows = query(
-        "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=0 AND stage=0 AND lap=0",
-      );
-    } else if (/^[0-2]$/.test(cohort)) {
-      wakeRows = query(
-        "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=? AND stage=0 AND lap=0",
-        Number(cohort),
-      );
-    } else {
+    const queryWakeCohort = (table, selectCols, joinSql = "") => {
+      if (cohort === "all") {
+        return query(`SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all'`);
+      }
+      if (cohort === "default") {
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=0 AND ${table}.stage=0 AND ${table}.lap=0`,
+        );
+      }
+      if (/^[0-2]$/.test(cohort)) {
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=? AND ${table}.stage=0 AND ${table}.lap=0`,
+          Number(cohort),
+        );
+      }
       const m = WAKE_COHORT_RE.exec(cohort);
       if (m) {
-        wakeRows = query(
-          "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=? AND stage=? AND lap=?",
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=? AND ${table}.stage=? AND ${table}.lap=?`,
           Number(m[1]),
           Number(m[2]),
           Number(m[3]),
         );
       }
-    }
+      return [];
+    };
+
+    const wakeRows = queryWakeCohort(
+      "wake_rankings",
+      "wake_rankings.id, wake_rankings.difficulty, wake_rankings.stage, wake_rankings.lap, wake_rankings.score, wake_rankings.frames, wake_rankings.posted",
+    );
     if (wakeRows.length) legacyUsed = true;
     for (const r of wakeRows) {
       if (!allowRow(r.id, null)) continue;
@@ -1261,8 +1269,60 @@ async function generalizedStandings(query, env, viewer, opts) {
         offline: false,
         cohort: `${r.difficulty}:${r.stage}:${r.lap}`,
         badge: "self-reported",
+        ...(Number.isSafeInteger(r.frames) && r.frames > 0 ? { frames: r.frames } : {}),
         updatedAt: normUpdatedAt(r.posted),
       });
+    }
+
+    if (tableExists(query, "wake_verified") && trustFilter !== "audited" && trustFilter !== "step_assisted" && trustFilter !== "offline") {
+      const hasProofs = tableExists(query, "wake_proofs");
+      const hasIssuer = Boolean(env?.RUN_ISSUER);
+      const joinSql = hasProofs ? " LEFT JOIN wake_proofs wp ON wp.artifact=wake_verified.artifact AND wp.id=wake_verified.id" : "";
+      const selectCols = hasProofs
+        ? "wake_verified.id, wake_verified.rules, wake_verified.build, wake_verified.difficulty, wake_verified.stage, wake_verified.lap, wake_verified.score, wake_verified.frames, wake_verified.posted, wake_verified.artifact, wp.evidence, wp.issuer, wp.receipt"
+        : "wake_verified.id, wake_verified.rules, wake_verified.build, wake_verified.difficulty, wake_verified.stage, wake_verified.lap, wake_verified.score, wake_verified.frames, wake_verified.posted, wake_verified.artifact";
+      const wakeVerifiedRows = queryWakeCohort("wake_verified", selectCols, joinSql);
+      if (wakeVerifiedRows.length) legacyUsed = true;
+      for (const r of wakeVerifiedRows) {
+        if (hasIssuer && r.issuer && r.issuer !== env.RUN_ISSUER) continue;
+        if (!allowRow(r.id, r.artifact) || (r.evidence && !allowRow(r.id, r.evidence))) continue;
+        const score = validFiniteScore(r.score);
+        if (score === null) continue;
+        let receipt = null;
+        if (typeof r.receipt === "string" && r.receipt) {
+          try { receipt = JSON.parse(r.receipt); } catch { receipt = null; }
+        }
+        const rowCohort = `${r.difficulty}:${r.stage}:${r.lap}`;
+        if (opts.windowed) {
+          if (!receipt || (opts.build && receipt.buildSha256 !== opts.build) ||
+              (opts.revision && receipt.revision !== opts.revision) || !Number.isSafeInteger(receipt.receivedAt) ||
+              (opts.since !== null && receipt.receivedAt < opts.since) ||
+              (opts.until !== null && receipt.receivedAt > opts.until)) continue;
+        }
+        const safeRunId = cleanReadRunId(r.evidence || r.artifact);
+        const row = {
+          playerId: r.id,
+          avatarP2: "",
+          displayName: "",
+          score,
+          metric: "points",
+          trust: "verified",
+          nextTickAssisted: false,
+          adjusted: false,
+          offline: false,
+          cohort: rowCohort,
+          badge: "replay",
+          ...(Number.isSafeInteger(r.frames) && r.frames > 0 ? { frames: r.frames } : {}),
+          ...(receipt ? { receipt } : {}),
+          ...(safeRunId ? { runId: safeRunId } : {}),
+          updatedAt: normUpdatedAt(r.posted),
+        };
+        const key = receipt && typeof receipt === "object"
+          ? replayKey(row.playerId, receipt, rowCohort)
+          : JSON.stringify([row.playerId, r.rules, r.build, rowCohort]);
+        const prev = verifiedMap.get(key);
+        if (betterReplay(row, prev)) verifiedMap.set(key, row);
+      }
     }
   }
 
@@ -1314,6 +1374,29 @@ async function generalizedStandings(query, env, viewer, opts) {
       mode === "continuous" ? [] : allStepAssistedRows,
       includeOffline ? (mode === "continuous" ? allOfflinePlainRows : allOfflineRows) : [],
     ]);
+    // For wake-rush global rank (`trust=all`), deduplicate per player keeping best score (verified wins ties).
+    if (scope === "wake-rush" && fullRows.length > 1) {
+      const bestByPlayer = new Map();
+      for (const row of fullRows) {
+        const prev = bestByPlayer.get(row.playerId);
+        if (!prev) {
+          bestByPlayer.set(row.playerId, row);
+        } else if (row.score > prev.score) {
+          bestByPlayer.set(row.playerId, row);
+        } else if (row.score === prev.score) {
+          const rt = trustRankOf(row.trust), pt = trustRankOf(prev.trust);
+          if (rt < pt || (rt === pt && compareLeaderboardRows(row, prev) < 0)) {
+            bestByPlayer.set(row.playerId, row);
+          }
+        }
+      }
+      if (bestByPlayer.size < fullRows.length) {
+        fullRows = assignCompetitionRanks(
+          [...bestByPlayer.values()].sort(compareLeaderboardRows),
+          { groupByTrust: true },
+        );
+      }
+    }
   }
 
   const totalPlayers = fullRows.length;

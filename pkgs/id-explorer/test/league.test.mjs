@@ -231,8 +231,15 @@ test("oracle: action profile allows omitted avatar and name using real profile o
   const created = await send(p1, { action: "profile", name: "Pilot" });
   assert.equal(created.profile.name, "Pilot");
   assert.match(created.profile.avatar, /^p2:/);
+  // Round-trip: echoing back the generated p2:/p3: portrait must succeed on legacy route.
+  const echoed = await send(p1, { action: "profile", name: "New", avatar: created.profile.avatar });
+  assert.equal(echoed.profile.name, "New");
+  assert.equal(echoed.profile.avatar, created.profile.avatar);
+  for (const bad of ["p2:bad", "p3:1100000060", "p3:000000000", "p3:00000000000", "", {}, 123, []]) {
+    await send(p1, { action: "profile", name: "Pilot", avatar: bad }, 400);
+  }
   const preserved = await send(p1, { action: "profile" });
-  assert.deepEqual(preserved.profile, created.profile);
+  assert.deepEqual(preserved.profile, echoed.profile);
   const autoNamed = await send(p2, { action: "profile" });
   assert.equal(autoNamed.profile.id, p2.id);
   assert.ok(autoNamed.profile.name.length >= 1 && autoNamed.profile.name.length <= 24);

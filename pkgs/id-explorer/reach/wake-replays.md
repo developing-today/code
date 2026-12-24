@@ -46,8 +46,9 @@ online or when opening **Scores**. Signed-out players keep their runs cached
 locally until they sign in.
 
 The **Scores** dialog defaults to **Replay checked** on the hosted edition and
-displays the player's global rank from Cloudflare (`viewerRank` of
-`totalPlayers`). **Replay checked** and **Self-reported** remain separate
+displays the player's global rank from Cloudflare across all difficulties, bays
+and laps (`cohort=all&trust=all`, combining verified and self-reported runs as
+`viewerRank` of `totalPlayers`). **Replay checked** and **Self-reported** remain separate
 standings. Choose **Verify & replay** to check the signed receipt against the
 hosted issuer, match it to the row and replay the pinned release in a separate
 worker. The viewer reports an unavailable edition when the signed score checks

@@ -423,10 +423,10 @@ async function exercise() {
   const leagueTap=name=>page.getByRole("button",{name,exact:true}).tap();
   await leagueTap("Public standings");
   await page.getByText(/Signed in as Quill/).waitFor();
-  await leagueTap("Follow Fern · eeeeeeee");
+  await leagueTap("Follow Fern");
   await leagueTap("Following");
   await page.getByText(/Following \+ you/).waitFor();
-  await leagueTap("Unfollow Fern · eeeeeeee");
+  await leagueTap("Unfollow Fern");
   page.once("dialog",dialog=>dialog.accept());
   await leagueTap("Withdraw profile");
   await page.getByText(/Runs sync automatically under your Launchpad profile/).waitFor();

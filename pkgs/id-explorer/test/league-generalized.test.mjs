@@ -2033,3 +2033,127 @@ test("R5-M1 oracle: 9,420-row full ranking, viewerRank #9,420, pagination, aroun
   assert.equal(d1QueryCount, beforePool);
 });
 
+test("R5-M7 oracle: wake_verified is indexed in generalizedStandings for wake-rush with cohort filtering and trust=all dedupe", async (t) => {
+  const { ask, storage } = harness(t);
+  const onlyVerified = actor(1);
+  const arcadeVerified = actor(2);
+  const bothTied = actor(3);
+  const bothSelfHigher = actor(4);
+  const onlySelfStorm = actor(5);
+  const rules = "wake-rush/60hz-wr1/v1";
+  const buildSha = "b".repeat(64);
+  const rev = "1".repeat(40);
+  const makeReceipt = (player, artifact, diff, stage, lap, score, frames, posted) => JSON.stringify({
+    format: "id.run.receipt/v1",
+    appId: "wake-rush",
+    mode: "replay",
+    issuer: origin,
+    playerId: player.id,
+    runId: artifact,
+    receivedAt: posted,
+    revision: rev,
+    abi: rules,
+    buildSha256: buildSha,
+    validatorSha256: buildSha,
+    seed: 0,
+    settings: { difficulty: diff, stage, lap, control: "touch" },
+    settingsHash: "c".repeat(64),
+    metric: "points",
+    score,
+    frames,
+    elapsedMs: Math.round(frames * 1000 / 60),
+    evidenceSha256: artifact,
+    finalStateHash: "d".repeat(64),
+    resultId: artifact,
+  });
+  const seedVerified = (player, diff, stage, lap, score, frames, posted, tag) => {
+    const artifact = tag.repeat(64);
+    const receipt = makeReceipt(player, artifact, diff, stage, lap, score, frames, posted);
+    storage.sql.exec(
+      "INSERT INTO wake_proofs VALUES(?,?,?,?,?,?,?)",
+      artifact, player.id, artifact, origin, receipt, "{}", 2,
+    );
+    storage.sql.exec(
+      "INSERT INTO wake_verified VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      player.id, rules, buildSha, diff, stage, lap, "best", "all", "touch", score, frames, posted, artifact,
+    );
+    return artifact;
+  };
+
+  for (const [p, name] of [
+    [onlyVerified, "VerifiedOnly"],
+    [arcadeVerified, "ArcadePilot"],
+    [bothTied, "TiedPilot"],
+    [bothSelfHigher, "SelfHigherPilot"],
+    [onlySelfStorm, "StormRunner"],
+  ]) {
+    await ask(p, { action: "profile", name }, "game=wake-rush&difficulty=0&stage=0&lap=0&control=all&sort=best");
+  }
+
+  // 1. Player with ONLY a wake_verified Calm full-run row (0:0:0).
+  seedVerified(onlyVerified, 0, 0, 0, 500, 1200, 1000, "1");
+  // 2. Player with wake_verified Arcade full-run row (1:0:0) — excluded on cohort=default, included on cohort=all.
+  seedVerified(arcadeVerified, 1, 0, 0, 900, 1100, 2000, "2");
+  // 3. Player with BOTH wake_verified and wake_rankings tied at 600 (0:0:0) -> deduped once, verified wins tie.
+  seedVerified(bothTied, 0, 0, 0, 600, 1000, 3000, "3");
+  await ask(bothTied, { action: "result", score: 600, frames: 900, control: "touch" }, "game=wake-rush&difficulty=0&stage=0&lap=0&control=all&sort=best");
+  // 4. Player with wake_verified (400 on 0:0:0) AND higher wake_rankings (850 on 0:1:1) -> deduped once on cohort=all, best score 850 wins.
+  seedVerified(bothSelfHigher, 0, 0, 0, 400, 1300, 4000, "4");
+  await ask(bothSelfHigher, { action: "result", score: 850, frames: 800, control: "touch" }, "game=wake-rush&difficulty=0&stage=1&lap=1&control=all&sort=best");
+  // 5. Player with only wake_rankings Storm row (2:0:0) -> excluded on cohort=default, included on cohort=all.
+  await ask(onlySelfStorm, { action: "result", score: 777, frames: 1500, control: "touch" }, "game=wake-rush&difficulty=2&stage=0&lap=0&control=all&sort=best");
+
+  // cohort=all & trust=all: all 5 players counted ONCE each!
+  const allTrust = await ask(onlyVerified, undefined, "scope=wake-rush&trust=all&cohort=all&aroundViewer=1");
+  assert.equal(allTrust.totalPlayers, 5);
+  assert.ok(allTrust.viewerRank, "verified-only player must have real viewerRank");
+  assert.equal(allTrust.viewerRank.totalPlayers, 5);
+  assert.equal(allTrust.viewerRank.trust, "verified");
+  assert.equal(allTrust.viewerRank.score, 500);
+  assert.equal(allTrust.viewerRank.row.displayName, "VerifiedOnly");
+  assert.equal(validPortrait(allTrust.viewerRank.row.avatarP2), true);
+  assert.equal(new Set(allTrust.rows.map(r => r.playerId)).size, 5);
+
+  // Tied player appears once and keeps verified trust.
+  const tiedRow = allTrust.rows.find(r => r.playerId === bothTied.id);
+  assert.equal(tiedRow.trust, "verified");
+  assert.equal(tiedRow.score, 600);
+  assert.equal(tiedRow.frames, 1000);
+
+  // Player with higher self-reported split appears once with best score (850).
+  const higherRow = allTrust.rows.find(r => r.playerId === bothSelfHigher.id);
+  assert.equal(higherRow.score, 850);
+  assert.equal(higherRow.trust, "self_reported");
+
+  // trust=verified & cohort=all includes all 4 players with wake_verified rows.
+  const verAll = await ask(onlyVerified, undefined, "scope=wake-rush&trust=verified&cohort=all&aroundViewer=1");
+  assert.equal(verAll.totalPlayers, 4);
+  assert.ok(verAll.rows.every(r => r.trust === "verified"));
+  assert.ok(verAll.viewerRank);
+  assert.equal(verAll.viewerRank.totalPlayers, 4);
+  assert.equal(verAll.viewerRank.rank, 3); // 900 (#1), 600 (#2), 500 (#3), 400 (#4)
+
+  // cohort=default excludes Arcade (1:0:0), Storm (2:0:0), and split/lap>1 (0:1:1).
+  const defAll = await ask(arcadeVerified, undefined, "scope=wake-rush&trust=all&cohort=default&aroundViewer=1");
+  assert.equal(defAll.totalPlayers, 3);
+  assert.equal(defAll.viewerRank, null, "Arcade-only player must be excluded on cohort=default");
+  assert.deepEqual(
+    new Set(defAll.rows.map(r => r.playerId)),
+    new Set([onlyVerified.id, bothTied.id, bothSelfHigher.id]),
+  );
+
+  // Explicit difficulty cohort=1 includes only ArcadePilot.
+  const arcadeOnly = await ask(arcadeVerified, undefined, "scope=wake-rush&trust=all&cohort=1&aroundViewer=1");
+  assert.equal(arcadeOnly.totalPlayers, 1);
+  assert.equal(arcadeOnly.viewerRank.rank, 1);
+  assert.equal(arcadeOnly.viewerRank.score, 900);
+
+  // Moderation on wake_verified artifact hides it cleanly.
+  storage.sql.exec(
+    "INSERT INTO league_moderation VALUES(?, 'run', 'wake-rush', 'test', 9999)",
+    `wake-rush:${"2".repeat(64)}`,
+  );
+  const afterMod = await ask(arcadeVerified, undefined, "scope=wake-rush&trust=verified&cohort=all&aroundViewer=1");
+  assert.equal(afterMod.totalPlayers, 3);
+  assert.equal(afterMod.viewerRank, null);
+});

@@ -87,6 +87,10 @@ try {
   await button("Remove League profile and all scores").click();
   await page.getByText(/No ranked runs in this category yet/).waitFor();
   assert.equal(posts.at(-1).action,"withdraw");
+  const actions=posts.map(p=>p.action);
+  assert.equal(actions[0],"profile");
+  assert.equal(actions.at(-1),"withdraw");
+  assert.ok(actions.slice(1,-1).length>=1 && actions.slice(1,-1).every(a=>a==="replay"));
   assert.deepEqual(errors,[]);
   console.log("Wake full client and League passed auto-profile, auto-upload, signed replay, archived worker and withdrawal",row.score);
 } catch(error) {

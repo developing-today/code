@@ -15,7 +15,7 @@ try {
     build:"b".repeat(64),end:"WR1"};
   const row={id:"pilot",name:"Captain",score:500,frames:5,posted:123456789,control:"touch"};
   const proof={resultId:id,playerId:row.id};
-  let downgrade=false, rejectReplay=false;
+  let downgrade=false, rejectReplay=false, badgeName="Captain", missingProfile=false, forceResult422=false, forceResult409Once=false, globalRankUrl="";
   const script=await readFile(new URL("../reach/surf-records.mjs",import.meta.url),"utf8");
   const style=await readFile(new URL("../reach/reach.css",import.meta.url),"utf8");
   page.on("pageerror",e=>errors.push(e.message));
@@ -29,20 +29,35 @@ try {
       'export async function fetchWakeProof(row,{signal,board}){'+
       'if(signal.aborted || board.level!==1 || board.stage!==1 || row.id!=="pilot" || window.rejectProof)throw Error("Bad proof");'+
       'return {file:window.file,receipt:row.receipt};}'});
-    if(url.pathname==="/try/player/profile")return route.fulfill({json:{id:"pilot",name:"Captain"}});
+    if(url.pathname==="/try/player/profile")return route.fulfill({json:{id:"pilot",name:badgeName}});
     if(url.pathname!=="/try/league/api")return route.abort();
     if(url.searchParams.get("scope")==="wake-rush") {
+      globalRankUrl=url.search;
       return route.fulfill({json:{format:"id.leaderboard/v1",scope:"wake-rush",totalPlayers:9420,
         viewerRank:{rank:9420,totalPlayers:9420,score:500,trust:"verified"},rows:[]}});
     }
     const checked=url.searchParams.get("trust")==="verified";
     const message=req.postDataJSON();
     calls.push({checked,message});
+    if(message?.action==="profile" && message.name?.includes("\u200b")) {
+      return route.fulfill({status:400,json:{error:"Use a display name of 1–24 characters."}});
+    }
+    if(message?.action==="profile") {
+      missingProfile=false;
+      return route.fulfill({json:{viewer:"pilot",profile:{id:"pilot",name:message.name||"Pilot"},selfReported:true,rows:[]}});
+    }
     if(message?.action==="replay" && rejectReplay) {
       return route.fulfill({status:503,json:{error:"Wake Rush verification unavailable."}});
     }
+    if(message?.action==="result" && forceResult409Once) {
+      forceResult409Once=false;
+      return route.fulfill({status:409,json:{error:"Publish a League name before posting a result."}});
+    }
+    if(message?.action==="result" && forceResult422) {
+      return route.fulfill({status:422,json:{error:"Wake Rush board limit reached for this profile."}});
+    }
     const signed=checked && !downgrade;
-    return route.fulfill({json:{viewer:"pilot",profile:{id:"pilot",name:"Captain"},selfReported:!signed,
+    return route.fulfill({json:{viewer:"pilot",profile:missingProfile?null:{id:"pilot",name:"Captain"},selfReported:!signed,
       rows:[signed?{...row,artifactId:id,trust:"verified",receipt:proof}:row]}});
   });
   await page.goto("https://wake.test/");
@@ -67,6 +82,9 @@ try {
   const source=page.getByLabel("Leaderboard");
   assert.equal(await source.inputValue(),"verified");
   await page.getByText("Global rank #9,420 of 9,420").waitFor();
+  assert.match(globalRankUrl,/scope=wake-rush/);
+  assert.match(globalRankUrl,/cohort=all/);
+  assert.match(globalRankUrl,/trust=all/);
   assert.equal(await button("Review & share replay").count(),0);
   assert.equal(await button("Share score only").count(),0);
   const watch=button("Verify & replay");
@@ -88,6 +106,45 @@ try {
   },file);
   await page.waitForFunction(()=>window.syncEvents.some(e=>e.state==="synced"));
   assert.deepEqual(posts().at(-1),{checked:false,message:{action:"result",score:500,frames:5,control:"touch"}});
+  // Switching to Cached runs clears stale Global rank banner.
+  await source.selectOption("local");
+  assert.equal(await page.locator("#wakeScores .rank-summary").isVisible(),false);
+  // Invalid badgeName causing 400 on profile retries once with { action: "profile" }.
+  badgeName="Bad\u200bName";
+  missingProfile=true;
+  const beforeProfileRetry=posts().length;
+  await page.evaluate(()=>{
+    window.syncEvents=[];
+    window.dispatchEvent(new CustomEvent("wake-result",{detail:{level:1,stage:1,lap:0,status:"upgrade",
+      runId:"badname",attempt:1,stageScore:510,stageFrames:5,control:"touch",practice:false}}));
+  });
+  await page.waitForFunction(()=>window.syncEvents.some(e=>e.state==="synced"));
+  assert.deepEqual(posts().slice(beforeProfileRetry),[
+    {checked:false,message:{action:"profile",name:"Bad\u200bName"}},
+    {checked:false,message:{action:"profile"}},
+    {checked:false,message:{action:"result",score:510,frames:5,control:"touch"}},
+  ]);
+  // 409 on result (withdrawn in another tab) recreates profile once and retries upload.
+  badgeName="Captain";
+  forceResult409Once=true;
+  const before409=posts().length;
+  await page.evaluate(()=>{
+    window.syncEvents=[];
+    window.dispatchEvent(new CustomEvent("wake-result",{detail:{level:1,stage:1,lap:0,status:"upgrade",
+      runId:"rejoin409",attempt:1,stageScore:520,stageFrames:5,control:"touch",practice:false}}));
+  });
+  await page.waitForFunction(()=>window.syncEvents.some(e=>e.state==="synced"));
+  assert.deepEqual(posts().slice(before409).map(c=>c.message.action),["result","profile","result"]);
+  // Permanent 422 on publicResult drops run from retry queue instead of looping as Queued.
+  forceResult422=true;
+  await page.evaluate(()=>{
+    window.syncEvents=[];
+    window.dispatchEvent(new CustomEvent("wake-result",{detail:{level:1,stage:1,lap:0,status:"upgrade",
+      runId:"reject422",attempt:1,stageScore:530,stageFrames:5,control:"touch",practice:false}}));
+  });
+  await page.waitForFunction(()=>window.syncEvents.some(e=>e.label?.includes("couldn't be ranked")));
+  assert.equal(await page.evaluate(()=>localStorage.getItem("aurora.wake.queue.v1")),null);
+  forceResult422=false;
   await source.selectOption("global");
   await page.getByText(/Cloudflare self-reported standings/).waitFor();
   assert.equal(await watch.count(),0);
@@ -96,5 +153,5 @@ try {
   await page.getByText(/Cloudflare checked standings unavailable/).waitFor();
   assert.equal(await page.locator("#wakeScores article").count(),0);
   assert.deepEqual(errors,[]);
-  console.log("Wake sharing passed auto-upload, sync state, global rank, checked replay, invalid proof, fallback and legacy isolation");
+  console.log("Wake sharing passed auto-upload, sync state, global rank cohort=all, checked replay, invalid proof, fallback, bad badgeName retry, 409 recovery, 422 dequeue, local banner clear and legacy isolation");
 } finally { await browser.close(); }

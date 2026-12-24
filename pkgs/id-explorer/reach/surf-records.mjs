@@ -66,7 +66,7 @@ function readQueue() {
     if (!raw) return [];
     const items = JSON.parse(raw);
     if (!Array.isArray(items)) return [];
-    return items.filter(item => item && valid(item.row)).slice(-32);
+    return items.filter(item => item && valid(item.row) && item.row.lap < 1000).slice(-32);
   } catch { return []; }
 }
 function writeQueue(items) {
@@ -104,7 +104,7 @@ function time(frames) {
   return Math.floor(ms/60000)+":"+String(Math.floor(ms/1000)%60).padStart(2,"0")+"."+String(ms%1000).padStart(3,"0");
 }
 export function publicResult(row) {
-  if (!valid(row) || !row.finished || row.practice) throw Error("Only completed standard runs can be ranked.");
+  if (!valid(row) || !row.finished || row.practice || row.lap >= 1000) throw Error("Only completed standard runs can be ranked.");
   return {action:"result", score:row.score, frames:row.frames, control:row.control};
 }
 export function requireWakeBoard(data,checked) {
@@ -145,7 +145,7 @@ async function fetchBadgeName(signal) {
 }
 async function fetchGlobalRank(signal) {
   try {
-    const response = await fetch("/try/league/api?scope=wake-rush&trust=all&aroundViewer=1",{
+    const response = await fetch("/try/league/api?scope=wake-rush&trust=all&cohort=all&aroundViewer=1",{
       credentials:"same-origin",cache:"no-store",redirect:"error",signal,
     });
     if (!response.ok) return null;
@@ -188,7 +188,11 @@ export function installWakeRecords() {
   let memoryQueue = readQueue();
   function queueEntries(entries) {
     const byId = new Map(memoryQueue.map(item => [item.row.id, item]));
-    for (const item of entries) byId.set(item.row.id, item);
+    for (const item of entries) {
+      const prev = byId.get(item.row.id);
+      if (prev?.replay && !item.replay) continue;
+      byId.set(item.row.id, item);
+    }
     memoryQueue = [...byId.values()].slice(-32);
     writeQueue(memoryQueue);
   }
@@ -232,74 +236,174 @@ export function installWakeRecords() {
           }
         }
         if (!boardState?.viewer) {
-          emitSync("local-cache", 0, "Cached locally (sign in to sync)");
+          const n = memoryQueue.length;
+          emitSync("local-cache", n, "Cached locally (sign in to sync)");
           return;
         }
-        let hasProfile = !!boardState.profile;
-        if (!hasProfile) {
+        const ensureProfile = async (board) => {
           const badgeName = await fetchBadgeName();
           const profileMsg = badgeName ? { action: "profile", name: badgeName } : { action: "profile" };
           try {
-            await wakeRequest(firstBoard, profileMsg, undefined, false);
+            await wakeRequest(board, profileMsg, undefined, false);
+          } catch (error) {
+            if (error.status === 400 && badgeName) {
+              await wakeRequest(board, { action: "profile" }, undefined, false);
+            } else {
+              throw error;
+            }
+          }
+        };
+        let hasProfile = !!boardState.profile;
+        let profileRetried = false;
+        if (!hasProfile) {
+          try {
+            await ensureProfile(firstBoard);
             hasProfile = true;
           } catch (error) {
+            const n = memoryQueue.length;
             if (error.status === 401) {
-              emitSync("local-cache", 0, "Cached locally (sign in to sync)");
+              emitSync("local-cache", n, "Cached locally (sign in to sync)");
               return;
             }
-            const n = memoryQueue.length;
             emitSync("queued", n, "Queued · "+n+" run"+(n===1?"":"s")+" waiting to sync");
             return;
           }
         }
         const remaining = [];
         let signedOut = false;
+        let rejectedCount = 0;
+        let rejectLabel = "";
+        const rejectRun = (message) => {
+          rejectedCount++;
+          rejectLabel = message || "Run couldn't be ranked · cached locally";
+        };
         for (const item of pending) {
           if (signedOut) { remaining.push(item); continue; }
           const b = { level: item.row.level, stage: item.row.stage, lap: item.row.lap,
             control: item.row.control, sort: "recent" };
           let uploaded = false;
-          if (item.replay) {
+          const recoverProfile = async (board) => {
+            profileRetried = true;
             try {
-              await wakeRequest(b, { action: "replay", file: item.replay, control: item.row.control, consent: true }, undefined, true);
+              await ensureProfile(board);
+              hasProfile = true;
+              return { ok: true };
+            } catch (profErr) {
+              if (profErr.status === 401) { signedOut = true; remaining.push(item); return { ok: false, done: true }; }
+              if ([400, 403, 422].includes(profErr.status)) {
+                rejectRun("Run couldn't be ranked · cached locally");
+                return { ok: false, done: true };
+              }
+              remaining.push(item);
+              return { ok: false, done: true };
+            }
+          };
+          if (item.replay) {
+            const postReplay = () => wakeRequest(b, { action: "replay", file: item.replay, control: item.row.control, consent: true }, undefined, true);
+            try {
+              await postReplay();
               uploaded = true;
               syncedAny = true;
             } catch (error) {
               if (error.status === 401) { signedOut = true; remaining.push(item); continue; }
-              if (error.status === 409 && !hasProfile) { remaining.push(item); continue; }
-              if (![400, 404, 413, 422, 503].includes(error.status)) {
+              if (error.status === 403) { rejectRun("Run couldn't be ranked · cached locally"); continue; }
+              if (error.status === 409) {
+                if (!profileRetried) {
+                  const rec = await recoverProfile(b);
+                  if (!rec.ok) continue;
+                  try {
+                    await postReplay();
+                    uploaded = true;
+                    syncedAny = true;
+                  } catch (retryErr) {
+                    if (retryErr.status === 401) { signedOut = true; remaining.push(item); continue; }
+                    if (retryErr.status === 403 || retryErr.status === 409) { rejectRun("Run couldn't be ranked · cached locally"); continue; }
+                    if (![400, 404, 413, 422, 503].includes(retryErr.status)) { remaining.push(item); continue; }
+                  }
+                } else {
+                  rejectRun("Run couldn't be ranked · cached locally");
+                  continue;
+                }
+              } else if (![400, 404, 413, 422, 503].includes(error.status)) {
                 remaining.push(item);
                 continue;
               }
             }
           }
           if (!uploaded) {
+            let payload;
             try {
-              await wakeRequest(b, publicResult(item.row), undefined, false);
+              payload = publicResult(item.row);
+            } catch {
+              rejectRun("Run couldn't be ranked · cached locally");
+              continue;
+            }
+            const postResult = () => wakeRequest(b, payload, undefined, false);
+            try {
+              await postResult();
               uploaded = true;
               syncedAny = true;
             } catch (error) {
               if (error.status === 401) { signedOut = true; remaining.push(item); continue; }
-              remaining.push(item);
+              if ([400, 403, 422].includes(error.status)) {
+                rejectRun("Run couldn't be ranked · cached locally");
+                continue;
+              }
+              if (error.status === 409) {
+                if (!profileRetried) {
+                  const rec = await recoverProfile(b);
+                  if (!rec.ok) continue;
+                  try {
+                    await postResult();
+                    uploaded = true;
+                    syncedAny = true;
+                  } catch (retryErr) {
+                    if (retryErr.status === 401) { signedOut = true; remaining.push(item); continue; }
+                    if ([400, 403, 409, 422].includes(retryErr.status)) {
+                      rejectRun("Run couldn't be ranked · cached locally");
+                      continue;
+                    }
+                    remaining.push(item);
+                    continue;
+                  }
+                } else {
+                  rejectRun("Run couldn't be ranked · cached locally");
+                  continue;
+                }
+              } else {
+                remaining.push(item);
+              }
             }
           }
         }
-        // Merge any entries that arrived during the network round-trip.
-        const processedIds = new Set(pending.map(item => item.row.id));
-        const late = memoryQueue.filter(item => !processedIds.has(item.row.id));
-        memoryQueue = [...remaining, ...late].slice(-32);
+        // Merge any entries that arrived during the network round-trip, preserving newly attached replays.
+        const pendingById = new Map(pending.map(item => [item.row.id, item]));
+        const late = memoryQueue.filter(item => {
+          const prev = pendingById.get(item.row.id);
+          if (!prev) return true;
+          return !prev.replay && Boolean(item.replay);
+        });
+        const lateIds = new Set(late.map(item => item.row.id));
+        memoryQueue = [...remaining.filter(item => !lateIds.has(item.row.id)), ...late].slice(-32);
         writeQueue(memoryQueue);
         if (signedOut) {
-          emitSync("local-cache", 0, "Cached locally (sign in to sync)");
+          emitSync("local-cache", memoryQueue.length, "Cached locally (sign in to sync)");
           return;
         }
         if (!memoryQueue.length) {
-          emitSync("synced", 0, "Synced to Cloudflare");
+          if (rejectedCount > 0 && !syncedAny) {
+            emitSync("local-cache", 0, rejectLabel || "Run couldn't be ranked · cached locally");
+          } else if (rejectedCount > 0) {
+            emitSync("synced", 0, "Synced · "+rejectedCount+" run"+(rejectedCount===1?"":"s")+" couldn't be ranked");
+          } else {
+            emitSync("synced", 0, "Synced to Cloudflare");
+          }
         } else {
           const n = memoryQueue.length;
           emitSync(typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "queued",
             n, "Queued · "+n+" run"+(n===1?"":"s")+" waiting to sync");
-          break;
+          if (remaining.length > 0) break;
+          rerun = true;
         }
       } while (rerun);
       if (syncedAny && dialog.open && refreshOpen) refreshOpen();
@@ -319,7 +423,7 @@ export function installWakeRecords() {
       store().setItem(key,JSON.stringify(rows));
       unavailable = false;
     } catch { unavailable = true; }
-    const completed = fresh.filter(r => r.finished && !r.practice);
+    const completed = fresh.filter(r => r.finished && !r.practice && r.lap < 1000);
     if (!completed.length) return;
     if (document.body.dataset.league !== "1") {
       emitSync("local-cache", 0, "Cached locally (offline edition)");
@@ -427,6 +531,8 @@ export function installWakeRecords() {
       list.replaceChildren();
       if (!lap.validity.valid) { note.textContent = "Choose lap 1 to 100,000."; return; }
       if (source.value === "local") {
+        rankBanner.textContent = "";
+        rankBanner.hidden = true;
         note.textContent = (b.sort === "recent" ? "Recent includes practice and incomplete attempts. " :
           "Completed runs without retries. ") + (b.stage ? "Only this bay counts." :
           "Cumulative through the selected lap.") + (online ? "" : " Cached locally (offline edition).");
