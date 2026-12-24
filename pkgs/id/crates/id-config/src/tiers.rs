@@ -205,6 +205,12 @@ impl ResolvedTiers {
         self.0.len()
     }
 
+    /// Whether the resolved map holds no tiers at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whether `tier` is explicitly defined in the resolved map.
     #[must_use]
     pub fn contains_tier(&self, tier: &str) -> bool {

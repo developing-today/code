@@ -453,10 +453,10 @@ mod tests {
         let mut book = Publications::new("owner-a");
         let minted = ShareId::mint([0xab; 32]);
         let invalid_cases = [
-            """",
-            ""   "",
-            ""not-64-hex"",
-            &format!(""{}"", minted.as_str().to_uppercase()),
+            "\"\"",
+            "\"   \"",
+            "\"not-64-hex\"",
+            &format!("\"{}\"", minted.as_str().to_uppercase()),
         ];
 
         for raw in invalid_cases {

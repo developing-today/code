@@ -348,10 +348,14 @@ mod tests {
             })
         );
 
-        // An unregistered/unknown capability fails closed as UncertifiedScan.
-        let unknown = scan(&["layout.self", "mystery.exfil"], true);
+        // An unknown capability fails closed as UncertifiedScan. Current
+        // production represents a dynamically computed (unclassifiable)
+        // reached name as `<unknown>` and only admits it on an uncertified
+        // scan (`UsedCaps::new_analyzer` rejects unregistered names and
+        // certified `<unknown>` records outright).
+        let unknown = scan(&["layout.self", "<unknown>"], false);
         assert_eq!(
-            verify_factory_discreetness(&unknown, &names(&["layout.self", "mystery.exfil"])),
+            verify_factory_discreetness(&unknown, &names(&["layout.self", "<unknown>"])),
             Err(DiscreetnessRefusal::UncertifiedScan)
         );
     }
