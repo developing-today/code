@@ -462,3 +462,29 @@ test("a D1 store that held a sync set before its index is rebuilt to the exact i
   await d1.rebuildRangeIndex(100);
   assert.deepEqual(await d1.rangeBuckets(), want);
 });
+
+test("parity: applied events page in (author, seq) order on both stores (#29830)", async () => {
+  const p = await pair();
+  const keys = await Promise.all([160, 161, 162].map((n) => importIdKey(new Uint8Array(32).fill(n))));
+  for (const [i, key] of keys.entries()) await p.ingest(await chainOf(key, 3 + i), NOW);
+  const all = p.durable.appliedEvents().map((e) => `${e.author}:${e.seq}`);
+  assert.equal(await p.d1.appliedCount(), all.length);
+  assert.equal(p.durable.appliedCount(), all.length);
+  for (const limit of [1, 4, 100]) {
+    for (const store of ["durable", "d1"] as const) {
+      const seen: string[] = [];
+      let cursor: { author: string; seq: number } | null = null;
+      for (;;) {
+        const page =
+          store === "durable"
+            ? p.durable.appliedEventsAfter(cursor, limit)
+            : await p.d1.appliedEventsAfter(cursor, limit);
+        seen.push(...page.map((e) => `${e.author}:${e.seq}`));
+        if (page.length < limit) break;
+        const last = page[page.length - 1];
+        cursor = { author: last.author, seq: last.seq };
+      }
+      assert.deepEqual(seen, all, `${store}, limit ${limit}`);
+    }
+  }
+});
