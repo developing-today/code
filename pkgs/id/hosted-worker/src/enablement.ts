@@ -162,10 +162,7 @@ export function describeProductionEnablement(enablement: unknown): ProductionEna
 }
 
 /** Fail-closed guard verifying that every requested production mode is enabled. */
-export function requireAllProductionModes(
-  enablement: unknown,
-  modes: readonly string[],
-): ProductionEnablement {
+export function requireAllProductionModes(enablement: unknown, modes: readonly string[]): ProductionEnablement {
   if (!Array.isArray(modes) || modes.length === 0) {
     throw new FailClosed(503, "no_enablement_mode", "production enablement check requires at least one mode");
   }

@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  AdmissionGate,
-  ScopeBindingAuthorizer,
-  StaticSignerDirectory,
-} from "../src/admission-gate.ts";
+import { AdmissionGate, ScopeBindingAuthorizer, StaticSignerDirectory } from "../src/admission-gate.ts";
 
 test("StaticSignerDirectory supports registration, lookup, unregister, and sorted listing", () => {
   const dir = new StaticSignerDirectory();

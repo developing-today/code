@@ -21,8 +21,8 @@ use id_caps::agent_majority::{
     ProfileStore, VISITOR_ROLE, VisitorError, Visitors, WorldProfile, starter_visitor_role,
 };
 use id_caps::role_config::{RoleRegistry, starter_roles};
-use id_caps::task_delegation::{Assignee, TaskDelegation, delegation_board};
-use id_caps::work_surfaces::{ItemDraft, Priority, SurfaceActor, WorkSurfaces};
+use id_caps::task_delegation::{Assignee, DelegationError, TaskDelegation, delegation_board};
+use id_caps::work_surfaces::{ItemDraft, Priority, SurfaceActor, SurfaceError, WorkSurfaces};
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;
 
@@ -187,7 +187,7 @@ proptest! {
     fn task_delegation_create_records_assignment_and_audit(
         world in arb_world(),
         board_name in "[a-z][a-z0-9-]{1,10}",
-        title in "[A-Za-z0-9 ]{2,20}",
+        title in prop_oneof![" {2,20}", "[A-Za-z0-9 ]{2,20}"],
         now in 1_000u64..100_000,
     ) {
         let owner_actor = SurfaceActor::Owner {
@@ -205,6 +205,7 @@ proptest! {
         let assignee = Assignee::role("participant");
         prop_assert_eq!(assignee.acting_role(), "participant");
 
+        let blank = title.trim().is_empty();
         let draft = ItemDraft {
             title,
             description: String::new(),
@@ -212,7 +213,7 @@ proptest! {
             blocked_by: BTreeSet::new(),
             artifacts: Vec::new(),
         };
-        let Ok(item_id) = delegation.create(
+        let result = delegation.create(
             &mut surfaces,
             &registry,
             &owner_actor,
@@ -221,17 +222,23 @@ proptest! {
             draft,
             assignee.clone(),
             now + 1,
-        ) else {
-            prop_assert!(false, "owner task creation on delegation_board must succeed");
+        );
+        prop_assert_eq!(delegation.events().len(), 1);
+        let event = &delegation.events()[0];
+        if blank {
+            prop_assert!(matches!(result, Err(DelegationError::Surface(SurfaceError::BadInput))));
+            prop_assert!(event.item.is_none());
+            prop_assert!(event.outcome.starts_with("refused:"));
             return Ok(());
-        };
-
+        }
+        let item_id = result.map_err(|err| TestCaseError::fail(format!("owner task creation failed: {err:?}")))?;
+        prop_assert_eq!(event.item, Some(item_id));
+        prop_assert_eq!(event.outcome.as_str(), "executed");
         let Some(assigned) = delegation.assignment(&board_name, item_id) else {
             prop_assert!(false, "created task must have an Assignment record");
             return Ok(());
         };
         prop_assert_eq!(&assigned.assignee, &assignee);
         prop_assert!(assigned.claimant.is_none());
-        prop_assert_eq!(delegation.events().len(), 1);
     }
 }

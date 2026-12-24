@@ -12,11 +12,17 @@ function makeMockStore(opts: { liveCount?: number; candidateCount?: number } = {
     },
   };
   const bucket = {
-    async head() { return null; },
-    async get() { return null; },
+    async head() {
+      return null;
+    },
+    async get() {
+      return null;
+    },
     async put() {},
     async delete() {},
-    async list() { return { objects: [], truncated: false }; },
+    async list() {
+      return { objects: [], truncated: false };
+    },
   };
   return new WorldBlobStore({
     sql,

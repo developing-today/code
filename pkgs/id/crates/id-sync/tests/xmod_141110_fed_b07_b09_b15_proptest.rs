@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use id_sync::federation::slices::b07_conflict_report::{
     VERSION_DOMAIN, VersionHeader, conflict_key,
 };
-use id_sync::federation::slices::b09_anti_entropy::{Inventory, divergence, diverged_objects};
+use id_sync::federation::slices::b09_anti_entropy::{Inventory, diverged_objects, divergence};
 use id_sync::federation::slices::b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SearchError, SkipReason, Source, StopReason,
     plan,
@@ -16,7 +16,12 @@ use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b31_peer_classes::{PeerClass, PeerPolicy};
 use proptest::prelude::*;
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id: peer_id.to_owned(),
         class,
