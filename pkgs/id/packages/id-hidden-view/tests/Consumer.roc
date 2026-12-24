@@ -143,7 +143,7 @@ expect {
             HiddenView.reveal_all(commitments, [[1, 2], [3]], toy_hash) == Ok([[1, 2], [3]])
             and HiddenView.reveal_all(commitments, [[1, 2], [4]], toy_hash) == Err(RevealMismatch)
             and HiddenView.reveal_all(commitments, [[1, 2]], toy_hash) == Err(RevealMismatch)
-            and HiddenView.reveal_all(List.reverse(commitments), [[1, 2], [3]], toy_hash) == Err(RevealMismatch)
+            and HiddenView.reveal_all(commitments, [[3], [1, 2]], toy_hash) == Err(RevealMismatch)
         Err(_) => Bool.False
     })
 }
