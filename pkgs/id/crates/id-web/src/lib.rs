@@ -43,6 +43,23 @@
 //! cargo build --features web
 //! id serve --web
 //! ```
+//!
+//! # Public Modules
+//!
+//! - [`admission`] — Web HTTP route ingress through the fixed admission pipeline (#10192).
+//! - [`default_home`] — Default `id` layout view (`id-default-home`) and unified multi-platform APIs.
+//! - [`gallery`] — Public read surface for the program gallery (#10003).
+//! - [`idempotency`] — IETF `Idempotency-Key` deduplication for mutating routes (#21544).
+//! - [`presentation`] — App presentation assets and bundles (#14228).
+//! - [`problem`] — RFC 9457 Problem Details for HTTP APIs.
+//! - [`registry`] — Public registry endpoint read surface (#18467).
+//! - [`remote_access`] — Credentialed remote access for loopback-only routes (#21543).
+//! - [`runs`] — `POST /v1/runs` REST endpoint with CLI argv parity.
+//! - [`sender_constrained`] — Sender-constrained capability proofs for the REST/WS gateway (#21533).
+//! - [`sessions`] — Run sessions, input frames, and replay (#14227).
+//! - [`world_ws`] — WebSocket presentation bridge for the authoritative world actor.
+//! - [`world_ws_profile`] — `id.postcard.v1` profile negotiation and TLV enforcement for [`world_ws`].
+//! - [`wss_https`] — WebSocket/WSS + HTTPS fallback adapter (#8215).
 
 pub mod admission;
 mod app_interface;
