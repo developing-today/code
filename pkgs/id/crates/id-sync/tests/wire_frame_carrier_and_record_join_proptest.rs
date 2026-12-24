@@ -23,11 +23,25 @@ fn frame_strategy() -> impl Strategy<Value = FrameV1> {
         any::<u64>(),
         any::<u64>(),
         any::<u64>(),
-        prop::collection::vec((1_u16..500, prop::collection::vec(any::<u8>(), 0..32)), 0..4),
+        prop::collection::vec(
+            (1_u16..500, prop::collection::vec(any::<u8>(), 0..32)),
+            0..4,
+        ),
         prop::collection::vec(any::<u8>(), 0..256),
     )
         .prop_map(
-            |(minor, kind, flags, sender, recipient, stream_id, sequence, timestamp_ms, extensions, payload)| {
+            |(
+                minor,
+                kind,
+                flags,
+                sender,
+                recipient,
+                stream_id,
+                sequence,
+                timestamp_ms,
+                extensions,
+                payload,
+            )| {
                 FrameV1 {
                     major: SCHEMA_MAJOR,
                     minor,

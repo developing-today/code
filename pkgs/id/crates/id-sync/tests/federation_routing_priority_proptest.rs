@@ -7,10 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
-use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, StopReason, plan,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b23_routing_state::{
     LinkStatus, Refusal as RoutingRefusal, RouteObservation, RoutingMode, RoutingPolicy,
     RoutingState, changes,
@@ -21,7 +21,12 @@ use id_sync::federation::slices::b32_ingest_gate::{
 };
 use proptest::prelude::*;
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     let mut operations = BTreeSet::new();
     operations.insert(Operation::AcceptData);
     operations.insert(Operation::SendData);

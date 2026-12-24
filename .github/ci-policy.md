@@ -243,9 +243,12 @@ tag's commit to be the current `main` head and requires a completed
 judged by trigger class in `.github/scripts/release-gate.sh` (updated
 2026-11-16 under the nightly main CI ruling; verified at `65a4ce2`):
 
-- Unfiltered push workflows (currently `mcpx`): the latest push-to-main run on the exact release SHA. An older
-  run never judges newer code (Codex P1 on PR #4636).
-- Path-filtered push workflows (`PATH_FILTERED_WORKFLOWS` is empty since
+- MCPX requires a successful push to main on the exact release SHA. Its
+  path filters include the dated ID Phase 12 exit audit used by the release
+  tool. Merge a fresh audit after the ID fixes so the candidate gets a
+  push run. If main advances, check the new head again. A manual dispatch
+  or an older green push cannot supply this evidence.
+- Workflows eligible for a path fallback (`PATH_FILTERED_WORKFLOWS` is empty since
   2026-11-16; formerly `mcpx`, `mcpx conformance`, `mcpx nix build`,
   `go modules build`, `identity build`, `map build`, `id bench`): an
   exact-SHA push run when one exists, else the latest push-to-main run —

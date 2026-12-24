@@ -32,8 +32,7 @@ fn valid_name_strategy() -> impl Strategy<Value = String> {
 }
 
 fn valid_selector_strategy() -> impl Strategy<Value = String> {
-    (valid_kind_strategy(), valid_name_strategy())
-        .prop_map(|(kind, name)| format!("{kind}:{name}"))
+    (valid_kind_strategy(), valid_name_strategy()).prop_map(|(kind, name)| format!("{kind}:{name}"))
 }
 
 fn make_announcement(world_key: &SigningKey, node_seed: [u8; 32], name: String) -> Announcement {

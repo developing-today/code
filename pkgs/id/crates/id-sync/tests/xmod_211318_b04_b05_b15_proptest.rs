@@ -36,16 +36,31 @@ fn build_signed_b04_envelope(
     sig_override: Option<Vec<u8>>,
 ) -> Result<Vec<u8>, id_core::canonical_cbor::CborError> {
     let mut body_entries = vec![
-        (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(event_id.to_vec()),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
-        (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text(key_id.to_owned()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(object_id.to_vec()),
+        ),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
         (Value::Text("suite".to_owned()), Value::UInt(suite_id)),
     ];
     let body_value = Value::Map(body_entries.clone());
@@ -61,7 +76,12 @@ fn build_signed_b04_envelope(
     encode_canonical(&Value::Map(body_entries))
 }
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id: peer_id.to_owned(),
         class,

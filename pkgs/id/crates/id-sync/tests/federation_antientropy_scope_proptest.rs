@@ -6,9 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_sync::federation::slices::b08_sync_scope::{
-    ScopedRecord, SyncScopeConfig, plan_exchange,
-};
+use id_sync::federation::slices::b08_sync_scope::{ScopedRecord, SyncScopeConfig, plan_exchange};
 use id_sync::federation::slices::b09_anti_entropy::{
     Inventory, diverged_objects, divergence, object_digest,
 };

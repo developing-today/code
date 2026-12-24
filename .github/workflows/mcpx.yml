@@ -61,6 +61,8 @@ on:
     # Cover the Go module, plugin and the shared Nix and lint toolchains.
     # The scheduled suite still checks the entire current main revision.
     paths:
+      # The first ID release needs an MCPX push on the audit commit.
+      - "doc/*_phase_id_phase12_exit_audit_rerun/*.md"
       - "pkgs/mcpx/**"
       - ".opencode/**"
       - ".github/workflows/mcpx*.yml"

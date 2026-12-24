@@ -25,7 +25,10 @@ fn client_discovery_config_subscription_and_policy_helpers() {
 
     assert!(!registry_listable(Some(Visibility::Unlisted)));
     assert!(registry_listable(Some(Visibility::Listed)));
-    assert!(pkarr_publishable(Some(Visibility::Listed)) || !pkarr_publishable(Some(Visibility::Unlisted)));
+    assert!(
+        pkarr_publishable(Some(Visibility::Listed))
+            || !pkarr_publishable(Some(Visibility::Unlisted))
+    );
     assert_eq!(
         direct_connections_allowed(self_host.relay_required),
         !self_host.relay_required

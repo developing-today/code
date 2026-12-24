@@ -71,11 +71,8 @@ fn build_b04_body(
 
 fn sign_b04_envelope(body: &Value, key: &SigningKey, sig_override: Option<Vec<u8>>) -> Vec<u8> {
     let body_bytes = encode_canonical(body).unwrap();
-    let sig = sig_override.unwrap_or_else(|| {
-        key.sign(&signing_preimage(&body_bytes))
-            .to_bytes()
-            .to_vec()
-    });
+    let sig = sig_override
+        .unwrap_or_else(|| key.sign(&signing_preimage(&body_bytes)).to_bytes().to_vec());
     let Value::Map(mut entries) = body.clone() else {
         panic!("body must be a CBOR map");
     };
@@ -83,7 +80,12 @@ fn sign_b04_envelope(body: &Value, key: &SigningKey, sig_override: Option<Vec<u8
     encode_canonical(&Value::Map(entries)).unwrap()
 }
 
-fn make_peer_policy(peer_id: &str, class: PeerClass, valid_from: u64, expires_at: u64) -> PeerPolicy {
+fn make_peer_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: u64,
+    expires_at: u64,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id: peer_id.to_owned(),
         class,

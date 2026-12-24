@@ -7,11 +7,11 @@
 
 use std::collections::BTreeMap;
 
-use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b16_fanout_budget::{
     AllocError, BudgetError, ChildAllocator, Dimension, Grant, ReservationId, Scope, ScopedLedger,
     Vector,
 };
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use proptest::prelude::*;
 
 fn vec_for(hops: u64, slots: u64, work: u64, bytes: u64) -> Vector {

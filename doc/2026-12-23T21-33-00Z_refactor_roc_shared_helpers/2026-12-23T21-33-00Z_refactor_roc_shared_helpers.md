@@ -244,3 +244,18 @@ batch is checked before it merges.
 - #29943 added the book chapter "Roc app conventions". It covers the app
   layout, the fixed web and program hosts, how to choose a stdio adapter,
   saves, records and the remote checks.
+
+## 2026-12-24T07-56-00Z Update: host checks, terminal views and starter templates
+
+- #29973 added `scripts/roc_app_host_shape.py` to `roc-test.sh`. Every web
+  and program host must stay the four-line standard the conventions chapter
+  describes.
+- #29982 moved four more utility apps onto `Commands.dispatch`.
+- #29989 added `Panel.table_text`, the terminal view of 19 table and board
+  games.
+- #29997 and #30003 added `roc-kit.py new --template game` and
+  `--template tool`. They start a seeded game on `Rng`, `Tape` and `Record`,
+  or a calculator on the workspace kit. A remote run built each for web,
+  terminal and world.
+- #29970 fixed id-color's new `invert` expects, which a full sweep of main
+  caught.

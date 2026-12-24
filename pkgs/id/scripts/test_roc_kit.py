@@ -449,6 +449,22 @@ elif sys.argv[1] == "build":
                 self.assertTrue((main.parent / dep).is_file(), dep)
         self.roc(dest, "core/main.roc")
 
+    def test_tool_starter(self):
+        # Oracle: the calculator template renames every spelling of its app ID,
+        # including inside graph keys, and passes the source app's own expects.
+        self.cli("new", "tally", "--template", "tool")
+        dest = self.root / "tally"
+        app = (dest / "core/App.roc").read_text()
+        self.assertIn('app_id = "tally"', app)
+        self.assertNotIn("coffee-brew-ratio", app)
+        self.assertIn("WorkspaceLine.apply", app)
+        manifest = tomllib.loads((dest / "app.toml").read_text())
+        self.assertIn("presets, history", manifest["app"]["description"])
+        for main in dest.glob("*/main.roc"):
+            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
+                self.assertTrue((main.parent / dep).is_file(), dep)
+        self.roc(dest, "core/main.roc")
+
     def test_bundle(self):
         # Oracle: an isolated consumer resolves every import after relocation.
         self.cli("bundle", "only", "--package", "sync")

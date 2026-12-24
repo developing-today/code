@@ -9,7 +9,9 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, check_target};
+use id_sync::envelope_outbox::{
+    Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, check_target,
+};
 use id_sync::pio::{Interest, PioAnnouncement, bind_hash, overlap, read_cap_hash, reconcile};
 use proptest::prelude::*;
 use tempfile::TempDir;
@@ -32,10 +34,8 @@ fn make_envelope(id: &str, at: u64) -> Envelope {
 }
 
 fn interest_strategy() -> impl Strategy<Value = Interest> {
-    ("[a-z0-9_-]{0,16}", "[a-z0-9_-]{0,16}").prop_map(|(namespace, topic)| Interest {
-        namespace,
-        topic,
-    })
+    ("[a-z0-9_-]{0,16}", "[a-z0-9_-]{0,16}")
+        .prop_map(|(namespace, topic)| Interest { namespace, topic })
 }
 
 proptest! {
