@@ -109,6 +109,7 @@ pub mod social_object;
 pub mod stream_record;
 pub mod swarm;
 pub mod swarm_fetch;
+pub mod sync_history;
 pub mod sync_method;
 pub mod text;
 pub mod threat_feed;
