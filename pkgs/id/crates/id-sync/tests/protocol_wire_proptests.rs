@@ -37,8 +37,7 @@ fn arb_write_request() -> impl Strategy<Value = MetaRequest> {
             hash: Hash::from_bytes(raw),
         }),
         any::<String>().prop_map(|filename| MetaRequest::Delete { filename }),
-        (any::<String>(), any::<String>())
-            .prop_map(|(from, to)| MetaRequest::Rename { from, to }),
+        (any::<String>(), any::<String>()).prop_map(|(from, to)| MetaRequest::Rename { from, to }),
         (any::<String>(), any::<String>()).prop_map(|(from, to)| MetaRequest::Copy { from, to }),
         (
             prop::collection::vec(any::<u8>(), 0..32),

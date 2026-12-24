@@ -16,8 +16,7 @@ use id_sync::federation::slices::b05_signer_binding::{
     verify_signature_presence,
 };
 use id_sync::federation::slices::b08_sync_scope::{
-    Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion, plan_exchange,
-    within_capacity,
+    Exclusion, ObjectKind, ScopedRecord, SyncScopeConfig, exclusion, plan_exchange, within_capacity,
 };
 use id_sync::federation::slices::b31_peer_classes::{
     GateEvidence, Operation, PeerClass, PeerPolicy,
@@ -36,22 +35,40 @@ fn build_signed_cbor_envelope(
     scope: &str,
 ) -> Result<Vec<u8>, id_core::canonical_cbor::CborError> {
     let mut entries = vec![
-        (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(event_id.to_vec()),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
-        (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text(key_id.to_owned()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(object_id.to_vec()),
+        ),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
         (Value::Text("suite".to_owned()), Value::UInt(suite_id)),
     ];
     let body_bytes = encode_canonical(&Value::Map(entries.clone()))?;
     let preimage = signing_preimage(&body_bytes);
     let sig = sk.sign(&preimage).to_bytes();
-    entries.push((Value::Text("signature".to_owned()), Value::Bytes(sig.to_vec())));
+    entries.push((
+        Value::Text("signature".to_owned()),
+        Value::Bytes(sig.to_vec()),
+    ));
     encode_canonical(&Value::Map(entries))
 }
 

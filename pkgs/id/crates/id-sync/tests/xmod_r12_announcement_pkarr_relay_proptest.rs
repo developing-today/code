@@ -19,9 +19,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
 use ed25519_dalek::SigningKey;
-use id_sync::announcement::{
-    Announcement, MAX_LIFETIME_SECONDS, Occupancy, Subject, Visibility,
-};
+use id_sync::announcement::{Announcement, MAX_LIFETIME_SECONDS, Occupancy, Subject, Visibility};
 use id_sync::announcement_pkarr::{
     MAX_DNS_PACKET_BYTES, PkarrItem, Publisher, announcement_records, dns_packet, dns_packet_len,
     max_signed_announcement_bytes, resolve, z32_encode,

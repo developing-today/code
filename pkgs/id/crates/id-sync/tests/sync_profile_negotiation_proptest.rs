@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_sync::profile_negotiation::{
-    InterestScope, NegotiatedSession, NegotiationConfig, NegotiationError, ProfileSession,
-    QosTier, SessionRole, SyncState, WireProfile,
+    InterestScope, NegotiatedSession, NegotiationConfig, NegotiationError, ProfileSession, QosTier,
+    SessionRole, SyncState, WireProfile,
 };
 use id_sync::rich_profile::{
     InterpolationCadence, RichMessage, RichProfileError, RichReplicaEnvelope, decode_rich_frame,

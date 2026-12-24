@@ -7,8 +7,7 @@
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_sync::federation::slices::b01_key_lifecycle::{KeyLineage, LifecycleError};
 use id_sync::federation::slices::b02_key_revocation::{
-    Decision, DenyReason, RevocationReason, RevocationRecord, RevocationRegistry,
-    RevocationSubject,
+    Decision, DenyReason, RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };
 use id_sync::federation::slices::b03_replay_guard::{
     FreshnessWindow, PresentedEvent, ReplayError, ReplayGuard,

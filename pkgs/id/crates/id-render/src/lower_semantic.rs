@@ -359,11 +359,16 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 if named {
                     let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
                 } else {
-                    let name = attrs
-                        .get("title")
-                        .or_else(|| attrs.get("label"))
-                        .map(String::as_str)
-                        .filter(|t| !t.trim().is_empty())
+                    // A whitespace-only title must not shadow a real
+                    // label: filter each candidate, not just the first.
+                    let name = ["title", "label"]
+                        .iter()
+                        .find_map(|key| {
+                            attrs
+                                .get(*key)
+                                .map(String::as_str)
+                                .filter(|t| !t.trim().is_empty())
+                        })
                         .unwrap_or(&href);
                     let _ = write!(
                         out,
@@ -420,11 +425,16 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
             "field" => {
                 // #22028: a whitespace-only name/label is no accessible
                 // name (WCAG 4.1.2); fall through like a missing one.
-                let name = attrs
-                    .get("name")
-                    .or_else(|| attrs.get("id"))
-                    .map(String::as_str)
-                    .filter(|t| !t.trim().is_empty())
+                // Likewise a whitespace-only name must not shadow a
+                // real id.
+                let name = ["name", "id"]
+                    .iter()
+                    .find_map(|key| {
+                        attrs
+                            .get(*key)
+                            .map(String::as_str)
+                            .filter(|t| !t.trim().is_empty())
+                    })
                     .unwrap_or("input");
                 let label = attrs
                     .get("label")
@@ -674,6 +684,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 let label = attrs
                     .get("title")
                     .map(String::as_str)
+                    .filter(|t| !t.trim().is_empty())
                     .unwrap_or("Navigation");
                 let _ = write!(out, "<nav aria-label=\"{}\">", escape_html(label));
                 for child in children {
@@ -1797,9 +1808,29 @@ mod tests {
                         ]),
                         None,
                     ),
+                    el("field", BTreeMap::from([("name".into(), " ".into())]), None),
+                    // A whitespace-only first candidate must not shadow
+                    // the real fallback behind it.
+                    el(
+                        "link",
+                        BTreeMap::from([
+                            ("to".into(), "/profile".into()),
+                            ("title".into(), " ".into()),
+                            ("label".into(), "Profile".into()),
+                        ]),
+                        None,
+                    ),
                     el(
                         "field",
-                        BTreeMap::from([("name".into(), " ".into())]),
+                        BTreeMap::from([
+                            ("name".into(), " ".into()),
+                            ("id".into(), "username".into()),
+                        ]),
+                        None,
+                    ),
+                    el(
+                        "nav",
+                        BTreeMap::from([("title".into(), "  ".into())]),
                         None,
                     ),
                 ],
@@ -1846,6 +1877,18 @@ mod tests {
         assert!(html.contains("aria-label=\"email\""), "{html}");
         assert!(
             html.contains("<label for=\"id-field-input\">input: </label>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<a href=\"/profile\" aria-label=\"Profile\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<label for=\"id-field-username\">username: </label>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<nav aria-label=\"Navigation\">"),
             "{html}"
         );
     }

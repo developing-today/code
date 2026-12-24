@@ -132,6 +132,9 @@ class KeeperTests(unittest.TestCase):
                 "00\n",
                 "9" * 13 + "\n",
                 "9" * 5000 + "\n",
+                # Padding a valid count past the keeper's own write
+                # size is corruption, not a count to strip and trust.
+                "100" + " " * 10000 + "\n",
             ):
                 watermark.write_text(bad)
                 with self.assertRaises(ValueError):

@@ -458,7 +458,7 @@ impl TypedLocator {
                 Ok(Self::Drive(DriveLocator::new(account, file_id, url)?))
             }
             other => Err(LocationError::UnsupportedLocatorKind {
-                tag: other.to_string(),
+                tag: other.to_owned(),
             }),
         }
     }

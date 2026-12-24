@@ -7,9 +7,9 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use ed25519_dalek::SigningKey;
 use id_core::connectivity::ConnectionPathKind;
-use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox, Payload};
 use id_core::hex::hex_encode;
+use id_sync::envelope::{Envelope, EnvelopeKind};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome, Payload};
 use id_sync::lan_ticket::{
     LanGameDirectory, LanTicketError, SHAPE2_TICKET_URI_PREFIX, Shape2Ticket, Shape2TicketPayload,
     endpoint_ticket_for_addr,
@@ -50,7 +50,10 @@ fn make_ticket(
         instance_id: instance_id.to_owned(),
         hosting_shape: "friend_ticket".to_owned(),
         home_relay_urls: vec!["https://relay.community.example:3340".to_owned()],
-        lan_addrs: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)), 4433)],
+        lan_addrs: vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+            4433,
+        )],
         facts_hash,
         path_status,
         issued_at_ms,

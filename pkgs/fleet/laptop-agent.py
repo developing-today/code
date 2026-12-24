@@ -195,8 +195,13 @@ def select_main():
     argv = sys.argv[1:]
     legacy_argv = validate(argv)
     binary = shutil.which("fleet")
-    if binary:
-        binary = os.path.abspath(binary)
+    if binary and not os.path.isabs(binary):
+        # A relative PATH entry ("." or "bin") resolves against the
+        # caller's cwd: probing/exec'ing that fleet would run whatever
+        # binary the current directory happens to contain. Only an
+        # absolute PATH entry names the installed fleet; otherwise
+        # fall through to the legacy transport.
+        binary = None
     if binary and probe(binary):
         try:
             # Process replacement preserves stdin/stdout/stderr, env, signals,
