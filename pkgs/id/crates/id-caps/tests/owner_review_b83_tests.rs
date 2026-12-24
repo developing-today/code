@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use id_caps::account_quota::Quota;
+use id_caps::mcp_policy::Quota;
 use id_caps::owner_review::{
     AgentReview, DEFAULT_REVIEW_TTL_SECS, ReviewLine, ReviewVerdict, short_key,
 };

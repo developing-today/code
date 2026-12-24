@@ -3,7 +3,7 @@
 use id_caps::role_config::{
     starter_roles, RoleConfigError, RoleRegistry, EVENT_ROLE_GRANT, EVENT_ROLE_REVOKE,
 };
-use id_core::agent::AgentId;
+use id_caps::agent_delegation::AgentId;
 
 #[test]
 fn starter_roles_validate_and_install_into_registry() {

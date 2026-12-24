@@ -304,7 +304,7 @@ proptest! {
         prop_assert!(parsed.is_ok());
         if let Ok(target) = parsed {
             prop_assert_eq!(target.port, port);
-            prop_assert!(net_entry_admits(&format!("example.com:{port}"), &target));
+            prop_assert!(net_entry_admits(&format!("example.com:{port}"), &target), "condition must hold");
             prop_assert!(!net_entry_admits("example.com", &target));
         }
     }

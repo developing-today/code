@@ -5,6 +5,7 @@ use id_caps::role_config::{
     QuotaClass, ROLE_CONFIG_SCHEMA_VERSION, ReviewPolicy, RoleConfigError, RoleDefinition,
     RoleRegistry, starter_roles,
 };
+use id_caps::world_powers::WorldPowers;
 use id_caps::world_scopes::WorldScopes;
 
 #[test]
@@ -33,6 +34,7 @@ fn invalid_role_definition_is_rejected() {
         lifetime_max_secs: MAX_LIFETIME_SECS,
         quota_class: QuotaClass::default(),
         review: ReviewPolicy::default(),
+        powers: WorldPowers::EMPTY,
     };
     assert_eq!(bad_name.validate(), Err(RoleConfigError::BadName));
 
@@ -43,6 +45,7 @@ fn invalid_role_definition_is_rejected() {
         lifetime_max_secs: MIN_LIFETIME_SECS,
         quota_class: QuotaClass::default(),
         review: ReviewPolicy::default(),
+        powers: WorldPowers::EMPTY,
     };
     assert_eq!(bad_bounds.validate(), Err(RoleConfigError::BadLifetimeBounds));
 }
@@ -57,6 +60,7 @@ fn grant_and_revoke_enforce_uniqueness_and_record_events() {
         lifetime_max_secs: MAX_LIFETIME_SECS,
         quota_class: QuotaClass::default(),
         review: ReviewPolicy::default(),
+        powers: WorldPowers::EMPTY,
     };
     assert!(reg.upsert(def, "owner", 10).decision.is_ok());
 

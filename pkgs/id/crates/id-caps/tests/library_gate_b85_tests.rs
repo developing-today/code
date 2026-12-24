@@ -36,6 +36,7 @@ fn pure_resolved_library_is_accepted_without_diagnostic() {
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
+        discovered_used_certified: true,
         require_checked: false,
     };
     let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
@@ -53,6 +54,7 @@ fn unknown_requirement_is_refused_with_diagnostic() {
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
+        discovered_used_certified: true,
         require_checked: false,
     };
     let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);

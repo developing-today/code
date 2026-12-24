@@ -11,12 +11,15 @@ use id_caps::app_level::{AppLevel, InputClass};
 use id_caps::used_caps::UsedCaps;
 use id_caps::world_caps::{
     CLIENT_CATALOG_ENTRIES, ImpurityKind, PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY,
-    PurityClass, PurityLevel, TEST_PROVIDER_NAME, UNKNOWN_CAP_USAGE_KEY, derive_purity_level,
+    PurityClass, PurityLevel, UNKNOWN_CAP_USAGE_KEY, derive_purity_level,
     min_purity_level_for_known_provider,
 };
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 
+/// The test-only provider name (production `world_caps::TEST_PROVIDER_NAME`,
+/// gated behind the `test-provider` feature; value pinned by catalog.rs).
+const TEST_PROVIDER_NAME: &str = "RegistryProbe";
 #[test]
 fn every_production_and_client_provider_has_known_purity_and_registry_parity() {
     for entry in PRODUCTION_CATALOG_ENTRIES

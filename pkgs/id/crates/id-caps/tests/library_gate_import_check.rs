@@ -42,6 +42,7 @@ fn check_import_accepts_satisfied_and_refuses_unrequested_requirements() {
         platform_surface: BTreeSet::from(["time.now".to_owned()]),
         world_requested: BTreeSet::from(["time.now".to_owned()]),
         discovered_used: BTreeSet::from(["time.now".to_owned()]),
+        discovered_used_certified: true,
         require_checked: true,
     };
     let ok = check_import(&record, &PROVIDER_REGISTRY, &ok_inputs);
@@ -52,6 +53,7 @@ fn check_import_accepts_satisfied_and_refuses_unrequested_requirements() {
         platform_surface: BTreeSet::from(["time.now".to_owned()]),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::from(["time.now".to_owned()]),
+        discovered_used_certified: true,
         require_checked: true,
     };
     let refused = check_import(&record, &PROVIDER_REGISTRY, &missing_req_inputs);

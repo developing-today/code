@@ -13,7 +13,6 @@ fn shared_op_reports_surface_item_and_event_kind() {
             title: "Audit".to_owned(),
             description: "Check invariants".to_owned(),
             priority: Priority::Normal,
-            labels: Vec::new(),
         },
     };
     assert_eq!(create.surface(), SurfaceId::Board("tasks".to_owned()));

@@ -42,6 +42,7 @@ fn gate_accepts_when_platform_and_world_cover_requirements() {
         platform_surface: BTreeSet::from(["time.now".to_owned()]),
         world_requested: BTreeSet::from(["time.now".to_owned()]),
         discovered_used: BTreeSet::from(["time.now".to_owned()]),
+        discovered_used_certified: true,
         require_checked: true,
     };
     let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
@@ -56,6 +57,7 @@ fn gate_refuses_when_requirement_missing_from_platform_or_world() {
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
+        discovered_used_certified: true,
         require_checked: true,
     };
     let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
@@ -79,6 +81,7 @@ fn gate_refuses_discovered_capability_absent_from_declaration() {
         platform_surface: BTreeSet::from(["time.now".to_owned(), "http.fetch".to_owned()]),
         world_requested: BTreeSet::from(["time.now".to_owned(), "http.fetch".to_owned()]),
         discovered_used: BTreeSet::from(["time.now".to_owned(), "http.fetch".to_owned()]),
+        discovered_used_certified: true,
         require_checked: true,
     };
     let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);

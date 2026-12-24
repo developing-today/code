@@ -395,6 +395,6 @@ proptest! {
 
         let qualified_entry = format!("{host}:{port}");
         prop_assert!(http_fetch_entry_admits(&qualified_entry, &non_default_port_url));
-        prop_assert!(!http_fetch_entry_admits(&qualified_entry, &format!("https://{host}/")));
+        prop_assert!(!http_fetch_entry_admits(&qualified_entry, &format!("https://{host}/")), "condition must hold");
     }
 }

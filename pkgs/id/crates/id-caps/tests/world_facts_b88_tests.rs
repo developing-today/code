@@ -5,7 +5,7 @@ use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::platform_declaration::{
     PLATFORM_FORMAT_VERSION, PlatformDeclaration, RESERVED_EXTENSIONS,
 };
-use id_caps::world_caps::ProviderRegistry;
+use id_caps::world_caps::PROVIDER_REGISTRY;
 use id_caps::world_facts::{
     FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts, WORLD_FACTS_FORMAT_VERSION,
     WorldFacts, WorldFactsRefusal, validate_world_facts,
@@ -13,9 +13,9 @@ use id_caps::world_facts::{
 
 fn sample_platform_and_facts() -> (SigningKey, PlatformDeclaration, WorldFacts) {
     let key = SigningKey::from_bytes(&[21u8; 32]);
-    let cap = ProviderRegistry::default()
-        .all()
-        .next()
+    let cap = PROVIDER_REGISTRY
+        .entries()
+        .first()
         .unwrap()
         .name
         .to_owned();

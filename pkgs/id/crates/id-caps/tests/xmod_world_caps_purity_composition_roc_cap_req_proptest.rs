@@ -241,7 +241,7 @@ proptest! {
         prop_assert_eq!(composed.is_ok(), res.is_ok());
         if let Ok(Some(decls)) = composed {
             prop_assert!(decls.cap_req.contains("CapReq := ["));
-            prop_assert!(decls.cap_result.contains("Refused({ code : Str })"));
+            prop_assert!(decls.cap_result.contains("Refused({ code : Str })"), "condition must hold");
         }
     }
 }

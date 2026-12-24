@@ -75,14 +75,14 @@ proptest! {
         ws in prop_oneof![Just(" "), Just("\t"), Just("\n"), Just("\r")],
     ) {
         prop_assert!(validate_http_fetch_entry("").is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("https://{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}/path")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("user@{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}{ws}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}:{bad_port}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}:abc")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}:")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("https://{host}")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("{host}/path")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("user@{host}")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("*.{host}")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("{host}{ws}")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("{host}:{bad_port}")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("{host}:abc")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_entry(&format!("{host}:")).is_err(), "condition must hold");
 
         let overlong = "a".repeat(MAX_HTTP_FETCH_URL_BYTES + 1);
         prop_assert!(validate_http_fetch_entry(&overlong).is_err());
@@ -133,7 +133,7 @@ proptest! {
         prop_assert!(http_fetch_entry_admits(&host, &url_explicit_default));
         prop_assert!(!http_fetch_entry_admits(&host, &url_non_default));
         prop_assert!(!http_fetch_entry_admits(&host, &url_subdomain));
-        prop_assert!(!http_fetch_entry_admits(&format!("{sub}.{host}"), &url_implicit));
+        prop_assert!(!http_fetch_entry_admits(&format!("{sub}.{host}"), &url_implicit), "condition must hold");
 
         let src = HttpFetchSource {
             entry: host.clone(),

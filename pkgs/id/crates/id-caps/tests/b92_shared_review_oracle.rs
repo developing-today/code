@@ -5,7 +5,7 @@ use id_caps::shared_review::{
     DecideError, OfferRefusal, SharedEditQueue, SharedOp, SpendCharger,
 };
 use id_caps::work_surfaces::{BoardDefinition, ItemDraft, SurfaceActor, WorkSurfaces};
-use id_core::agent::AgentId;
+use id_caps::agent_delegation::AgentId;
 
 #[test]
 fn offer_rejects_owner_actor_and_non_ceiling_refusal() {

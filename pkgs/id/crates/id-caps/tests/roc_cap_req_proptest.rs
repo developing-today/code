@@ -83,7 +83,7 @@ proptest! {
             Ok(Some(pair)) => {
                 prop_assert_eq!(&pair.cap_req, &req_res.unwrap());
                 prop_assert_eq!(&pair.cap_result, &res_res.unwrap());
-                prop_assert!(pair.cap_result.contains("Refused({ code : Str }),"));
+                prop_assert!(pair.cap_result.contains("Refused({ code : Str }),"), "condition must hold");
 
                 let req_hexes: Vec<&str> = pair
                     .cap_req
@@ -132,7 +132,7 @@ proptest! {
     /// parameters, and unsupported schema versions fail closed before generation.
     #[test]
     fn unsupported_shapes_fail_closed(
-        bad_cap in "unknown\.[a-z0-9_]{1,16}",
+        bad_cap in r"unknown\.[a-z0-9_]{1,16}",
         bad_schema in (2u32..1000u32),
         use_prefer in any::<bool>(),
     ) {

@@ -117,7 +117,7 @@ proptest! {
 
         // First connect with None baseline: Some -> FirstConnect, None -> fail-closed Hold.
         let fc = evaluate_connect(None, &rel_v1, Some(&init_ms));
-        prop_assert!(matches!(fc, ConnectVerdict::FirstConnect { .. }));
+        prop_assert!(matches!(fc, ConnectVerdict::FirstConnect { .. }), "expected FirstConnect");
         let uncomp = evaluate_connect(None, &rel_v1, None);
         prop_assert_eq!(uncomp, ConnectVerdict::Hold(uncomputable_diff()));
 
@@ -162,7 +162,7 @@ proptest! {
             prop_assert_eq!(baseline.history.len(), 2);
             prop_assert!(!baseline.evaluate(&next_ms).triggers());
         } else {
-            prop_assert!(matches!(verdict, ConnectVerdict::Proceed { .. }));
+            prop_assert!(matches!(verdict, ConnectVerdict::Proceed { .. }), "expected Proceed");
         }
     }
 

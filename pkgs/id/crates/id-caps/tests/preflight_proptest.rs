@@ -112,7 +112,7 @@ proptest! {
                 d.is_component
                     && d.kind == DisagreementKind::ComponentNotOffered
                     && &d.subject == missing_comp
-            }));
+            }), "condition must hold");
         }
     }
 

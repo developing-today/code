@@ -165,7 +165,7 @@ proptest! {
         prop_assert!(matches!(
             decoded_signed.verify_and_validate(&platform, Some(epoch)),
             Err(WorldFactsRefusal::EpochNotForward { .. })
-        ));
+        ), "expected EpochNotForward");
 
         // Flipping a byte in the wire signature fails verification.
         let mut tampered = wire;

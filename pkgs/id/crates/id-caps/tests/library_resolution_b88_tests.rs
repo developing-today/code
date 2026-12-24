@@ -13,7 +13,7 @@ struct TestRegistry {
 }
 
 impl ManifestRegistry for TestRegistry {
-    fn lookup(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
+    fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
         self.entries.get(manifest_hash).map(|(m, deps)| RegistryEntry {
             manifest: m,
             dependencies: deps.as_slice(),
@@ -53,11 +53,10 @@ fn resolves_acyclic_two_node_closure() {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "blake3:root".to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: true,
     };
 
     let record = resolve_import(&reg, &req, None);
-    assert!(matches!(record.outcome, ResolutionOutcome::Resolved(_)));
+    assert!(matches!(record.outcome, ResolutionOutcome::Resolved));
 }
 
 #[test]
@@ -71,7 +70,6 @@ fn refuses_unknown_manifest_hash() {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "blake3:does-not-exist".to_owned(),
         source: ImportSource::Upload,
-        url_bytes_verified: true,
     };
     let record = resolve_import(&reg, &req, None);
     assert!(matches!(
@@ -100,7 +98,6 @@ fn refuses_dependency_cycle_and_names_cycle_members() {
         source: ImportSource::Url {
             url: "https://example.invalid/a".to_owned(),
         },
-        url_bytes_verified: false,
     };
     let record = resolve_import(&reg, &req, None);
     match record.outcome {

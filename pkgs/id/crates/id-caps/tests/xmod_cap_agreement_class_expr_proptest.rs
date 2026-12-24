@@ -155,7 +155,7 @@ proptest! {
             release_digest: "sha256:denied",
         };
         let denied_outcome = evaluate_requirements(&doc, &denied_ctx);
-        prop_assert!(matches!(denied_outcome, EvalOutcome::Unsatisfied { .. }));
+        prop_assert!(matches!(denied_outcome, EvalOutcome::Unsatisfied { .. }), "expected Unsatisfied");
         prop_assert!(
             SessionCapabilityAgreement::from_outcome(
                 world_id,

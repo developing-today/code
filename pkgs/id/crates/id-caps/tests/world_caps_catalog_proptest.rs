@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
     CATALOG, CATALOG_ENTRIES, DefaultCeiling, PROVIDER_REGISTRY, PRODUCTION_CATALOG_ENTRIES,
-    ProviderSide, TEST_PROVIDER_NAME,
+    ProviderSide,
 };
 use proptest::prelude::*;
 
@@ -57,6 +57,9 @@ proptest! {
     }
 }
 
+/// The test-only provider name (production `world_caps::TEST_PROVIDER_NAME`,
+/// gated behind the `test-provider` feature; value pinned by catalog.rs).
+const TEST_PROVIDER_NAME: &str = "RegistryProbe";
 #[test]
 fn catalog_names_are_strictly_unique_and_non_empty() {
     assert_eq!(CATALOG.len(), PRODUCTION_CATALOG_ENTRIES.len());

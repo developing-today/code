@@ -35,7 +35,6 @@ fn request(name: &str, hash: &str) -> ImportRequest {
         library_version: "1.0.0".to_owned(),
         manifest_hash: hash.to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: true,
     }
 }
 

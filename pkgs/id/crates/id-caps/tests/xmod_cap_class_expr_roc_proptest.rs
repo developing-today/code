@@ -128,7 +128,7 @@ proptest! {
                     reason: ShortfallReason::DeniedByUser,
                     ..
                 }
-            ));
+            ), "expected Atom");
         }
     }
 
@@ -233,11 +233,11 @@ proptest! {
         prop_assert_eq!(&composed.cap_req, &req_src);
         prop_assert_eq!(&composed.cap_result, &res_src);
         prop_assert!(req_src.contains("Req74696D652E6E6F77"));
-        prop_assert!(res_src.contains("Got74696D652E6E6F77({ now : U64 })"));
-        prop_assert!(res_src.contains("Refused({ code : Str })"));
+        prop_assert!(res_src.contains("Got74696D652E6E6F77({ now : U64 })"), "condition must hold");
+        prop_assert!(res_src.contains("Refused({ code : Str })"), "condition must hold");
         if include_random {
             prop_assert!(req_src.contains("Req72616E646F6D2E753634"));
-            prop_assert!(res_src.contains("Got72616E646F6D2E753634({ value : U64 })"));
+            prop_assert!(res_src.contains("Got72616E646F6D2E753634({ value : U64 })"), "condition must hold");
         }
 
         // Scoped params fail closed in roc_cap_req.

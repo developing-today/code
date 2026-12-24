@@ -121,7 +121,7 @@ proptest! {
             prop_assert!(matches!(
                 verdict.outcome,
                 GateOutcome::ResolutionRefused(ResolutionRefusal::Cycle { .. })
-            ));
+            ), "expected Cycle");
             prop_assert!(verdict.diagnostic.is_none());
         } else {
             prop_assert_eq!(record.outcome, ResolutionOutcome::Resolved);

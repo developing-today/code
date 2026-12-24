@@ -79,7 +79,7 @@ proptest! {
         }
 
         // Invalid JSON / wrong version fails closed.
-        prop_assert!(UsedCaps::parse_record("{\"v\":999}").is_err());
+        prop_assert!(UsedCaps::parse_record("{\"v\":999}").is_err(), "condition must hold");
     }
 
     #[test]

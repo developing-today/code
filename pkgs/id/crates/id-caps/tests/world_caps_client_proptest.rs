@@ -40,7 +40,7 @@ proptest! {
     #[test]
     fn client_providers_denied_by_default_ceiling_even_with_grant_on_use(
         idx in arb_client_manifest_idx(),
-        extra_grants in prop::collection::btree_set("[a-z]{2,6}\.[a-z]{2,6}", 0..6),
+        extra_grants in prop::collection::btree_set(r"[a-z]{2,6}\.[a-z]{2,6}", 0..6),
         pre_grant_client in any::<bool>(),
         grant_on_use in any::<bool>(),
         actor_permits in any::<bool>(),

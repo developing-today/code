@@ -87,8 +87,8 @@ proptest! {
 
         prop_assert!(validate_http_fetch_url(&http_plain).is_err());
         prop_assert!(validate_http_fetch_url(&http_creds).is_err());
-        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_plain})).is_err());
-        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_creds})).is_err());
+        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_plain})).is_err(), "condition must hold");
+        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_creds})).is_err(), "condition must hold");
         prop_assert!(validate_ws_url(&ws_plain).is_none());
         prop_assert!(validate_ws_url(&ws_creds).is_none());
     }
@@ -119,7 +119,7 @@ proptest! {
                 "body": oversized,
             }))
             .is_err()
-        );
+        , "condition must hold");
     }
 
     #[test]
@@ -150,28 +150,28 @@ proptest! {
                 "idle_timeout_ms": bad_low_timeout,
             }))
             .is_err()
-        );
+        , "condition must hold");
         prop_assert!(
             validate_ws_connect(&json!({
                 "url": ws.url,
                 "idle_timeout_ms": MAX_WS_IDLE_TIMEOUT_MS + bad_high_extra,
             }))
             .is_err()
-        );
+        , "condition must hold");
         prop_assert!(
             validate_ws_connect(&json!({
                 "url": ws.url,
                 "max_message_bytes": 0,
             }))
             .is_err()
-        );
+        , "condition must hold");
         prop_assert!(
             validate_ws_connect(&json!({
                 "url": ws.url,
                 "max_message_bytes": MAX_WS_CLIENT_MESSAGE_BYTES + 1,
             }))
             .is_err()
-        );
+        , "condition must hold");
     }
 
     #[test]

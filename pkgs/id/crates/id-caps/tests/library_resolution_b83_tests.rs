@@ -21,7 +21,6 @@ fn resolve_import_refuses_unknown_manifest_deterministically() {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "deadbeef".to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: false,
     };
     let record = resolve_import(&EmptyRegistry, &req, None);
     assert_eq!(record.importing_world, "world-alpha");
@@ -44,7 +43,6 @@ fn resolve_import_marks_unverified_url_import_as_declared_only() {
         source: ImportSource::Url {
             url: "https://example.invalid/lib.roc".to_owned(),
         },
-        url_bytes_verified: false,
     };
     let surface = CheckedSurface {
         platform: "id-host".to_owned(),

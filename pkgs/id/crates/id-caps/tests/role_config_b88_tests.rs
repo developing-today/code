@@ -5,6 +5,7 @@ use id_caps::role_config::{
     EVENT_ROLE_CREATE, EVENT_ROLE_EDIT, EVENT_ROLE_GRANT, EVENT_ROLE_REVOKE, QuotaClass,
     ROLE_CONFIG_SCHEMA_VERSION, ReviewPolicy, RoleDefinition, RoleRegistry, starter_roles,
 };
+use id_caps::world_powers::WorldPowers;
 use id_caps::world_scopes::WorldScopes;
 
 #[test]
@@ -32,6 +33,7 @@ fn role_definition_rejects_empty_name_and_inverted_lifetime() {
         lifetime_max_secs: 3600,
         quota_class: QuotaClass::default(),
         review: ReviewPolicy::default(),
+        powers: WorldPowers::EMPTY,
     };
     assert!(empty_name.validate().is_err());
 
@@ -45,6 +47,7 @@ fn role_definition_rejects_empty_name_and_inverted_lifetime() {
             replenishment: None,
         },
         review: ReviewPolicy::default(),
+        powers: WorldPowers::EMPTY,
     };
     assert!(inverted.validate().is_err());
 }

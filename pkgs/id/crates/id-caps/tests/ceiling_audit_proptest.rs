@@ -192,7 +192,7 @@ proptest! {
                 declared: d,
                 derived: PurityLevel::UnscopedImpure,
             } if name == probe && d == declared
-        ));
+        ), "expected PurityLevelExceedsDeclaration");
         prop_assert!(findings[0].is_purity_finding());
         prop_assert_eq!(findings[0].provider_name(), probe);
 

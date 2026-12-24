@@ -6,12 +6,12 @@ use id_caps::platform_declaration::{
     PLATFORM_FORMAT_VERSION, PlatformDeclaration, PlatformRefusal, RESERVED_EXTENSIONS,
     SignedPlatformDeclaration, validate_platform_declaration,
 };
-use id_caps::world_caps::ProviderRegistry;
+use id_caps::world_caps::PROVIDER_REGISTRY;
 
 fn sample_decl(key: &SigningKey, epoch: u64) -> PlatformDeclaration {
-    let first_cap = ProviderRegistry::default()
-        .all()
-        .next()
+    let first_cap = PROVIDER_REGISTRY
+        .entries()
+        .first()
         .unwrap()
         .name
         .to_owned();

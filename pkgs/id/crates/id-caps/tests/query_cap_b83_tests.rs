@@ -11,7 +11,7 @@ use id_core::signed_envelope::LogicalGraphId;
 #[test]
 fn query_cap_expiry_and_monotonic_attenuation() {
     let cap = QueryCap {
-        graph: LogicalGraphId([1u8; 32]),
+        graph: LogicalGraphId::new([1u8; 32]),
         query_digest: [2u8; 32],
         frontier_pin: Frontier([3u8; 32]),
         expires_at: 1_000,
@@ -39,7 +39,7 @@ fn query_path_cap_attenuation_enforces_subset_non_empty_and_expiry() {
     let d2 = [0x20u8; 32];
     let d3 = [0x30u8; 32];
     let cap = QueryPathCap {
-        graph: LogicalGraphId([4u8; 32]),
+        graph: LogicalGraphId::new([4u8; 32]),
         query_digests: BTreeSet::from([d1, d2]),
         frontier_pin: Frontier([5u8; 32]),
         expires_at: 500,
@@ -71,7 +71,7 @@ fn query_path_cap_attenuation_enforces_subset_non_empty_and_expiry() {
 #[test]
 fn query_cap_error_classes_and_from_cap_conversion() {
     let single = QueryCap {
-        graph: LogicalGraphId([9u8; 32]),
+        graph: LogicalGraphId::new([9u8; 32]),
         query_digest: [8u8; 32],
         frontier_pin: Frontier([7u8; 32]),
         expires_at: 900,

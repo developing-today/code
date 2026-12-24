@@ -187,7 +187,7 @@ proptest! {
 
         let res = ParcelMap::new(vec![parent, child]);
         if child_escapes {
-            prop_assert!(matches!(res, Err(ParcelError::OutsideParent { .. })));
+            prop_assert!(matches!(res, Err(ParcelError::OutsideParent { .. })), "expected OutsideParent");
         } else {
             let map = res.unwrap();
             prop_assert_eq!(map.len(), 2);

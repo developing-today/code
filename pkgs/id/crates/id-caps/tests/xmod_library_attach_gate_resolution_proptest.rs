@@ -93,7 +93,7 @@ proptest! {
             });
 
             let record = resolve_import(&reg, &req, surface.clone());
-            prop_assert!(matches!(record.outcome, ResolutionOutcome::Resolved { .. }));
+            prop_assert!(matches!(record.outcome, ResolutionOutcome::Resolved { .. }), "expected Resolved");
 
             let inputs = GateInputs {
                 platform_surface: BTreeSet::new(),
@@ -123,12 +123,12 @@ proptest! {
             prop_assert!(matches!(
                 cycle_record.outcome,
                 ResolutionOutcome::Refused(ResolutionRefusal::Cycle { .. })
-            ));
+            ), "expected Cycle");
             let cycle_verdict = check_import(&cycle_record, &PROVIDER_REGISTRY, &inputs);
             prop_assert!(matches!(
                 cycle_verdict.outcome,
                 GateOutcome::ResolutionRefused(ResolutionRefusal::Cycle { .. })
-            ));
+            ), "expected Cycle");
         }
     }
 }

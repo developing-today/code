@@ -38,7 +38,6 @@ fn owner_can_define_starter_board_and_create_item() {
                 title: "Ship tests".to_owned(),
                 description: "Cover work_surfaces".to_owned(),
                 priority: Priority::High,
-                labels: vec!["qa".to_owned()],
             },
             1_700_000_001,
         )

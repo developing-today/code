@@ -57,7 +57,6 @@ fn resolve_import_builds_closure_and_detects_missing_or_cycles() {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "h-root".to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: true,
     };
     let rec = resolve_import(
         &reg,

@@ -44,7 +44,6 @@ fn resolves_acyclic_dependency_closure() {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "h-root".to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: true,
     };
     let rec = resolve_import(&reg, &req, None);
     assert_eq!(rec.outcome, ResolutionOutcome::Resolved);
@@ -62,7 +61,6 @@ fn refuses_unknown_manifest_hash() {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "h-missing".to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: true,
     };
     let rec = resolve_import(&reg, &req, None);
     assert_eq!(
@@ -92,7 +90,6 @@ fn refuses_cyclic_dependency_graph() {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "h-a".to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: true,
     };
     let rec = resolve_import(&reg, &req, None);
     assert!(matches!(
