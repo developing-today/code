@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn registry_ref_parse_display_and_introspection_cover_all_forms() {
         let builtin = RegistryRef::parse("builtin");
-        assert_eq!(builtin, Ok(RegistryRef::Builtin));
+        assert!(matches!(builtin, Ok(RegistryRef::Builtin)));
         if let Ok(r) = builtin {
             assert_eq!(r.kind(), "builtin");
             assert!(r.is_builtin());
@@ -203,7 +203,7 @@ mod tests {
         }
 
         let server = RegistryRef::parse("server:srv-01");
-        assert_eq!(server, Ok(RegistryRef::Server("srv-01".to_owned())));
+        assert!(matches!(server, Ok(RegistryRef::Server(ref s) if s == "srv-01")));
         if let Ok(r) = server {
             assert_eq!(r.kind(), "server");
             assert!(!r.is_builtin());
@@ -212,7 +212,7 @@ mod tests {
         }
 
         let handle = RegistryRef::parse("handle:org.example");
-        assert_eq!(handle, Ok(RegistryRef::Handle("org.example".to_owned())));
+        assert!(matches!(handle, Ok(RegistryRef::Handle(ref s) if s == "org.example")));
         if let Ok(r) = handle {
             assert_eq!(r.kind(), "handle");
             assert!(!r.is_builtin());
@@ -247,7 +247,7 @@ mod tests {
         let resolved = default_ns.resolved();
         assert!(resolved.is_default());
         assert_eq!(resolved, ResolvedNamespaces::default());
-        assert_eq!(resolved.registry_ref(), Ok(RegistryRef::Builtin));
+        assert!(matches!(resolved.registry_ref(), Ok(RegistryRef::Builtin)));
 
         let custom = Namespaces {
             registry: Some("handle:prod-eu".to_owned()),
@@ -255,9 +255,9 @@ mod tests {
         assert!(custom.validate().is_ok());
         let resolved_custom = custom.resolved();
         assert!(!resolved_custom.is_default());
-        assert_eq!(
+        assert!(matches!(
             resolved_custom.registry_ref(),
-            Ok(RegistryRef::Handle("prod-eu".to_owned()))
-        );
+            Ok(RegistryRef::Handle(ref s) if s == "prod-eu")
+        ));
     }
 }

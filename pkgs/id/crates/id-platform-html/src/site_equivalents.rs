@@ -392,6 +392,9 @@ mod tests {
     #[test]
     fn site_metadata_and_anonymous_access_query_helpers() {
         let mut meta = metadata();
+        // The shared fixture carries an atom feed (head_emits test); this
+        // helper test starts from the no-feed state.
+        meta.atom_feed_url = None;
         assert!(!meta.has_atom_feed());
         assert_eq!(meta.effective_og_type(), "website");
 
