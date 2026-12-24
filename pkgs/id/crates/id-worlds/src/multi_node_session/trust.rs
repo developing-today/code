@@ -22,7 +22,7 @@ pub const DEFAULT_MAX_ATTESTATION_TTL_MS: u64 = 3_600_000;
 pub const DEFAULT_MAX_CLOCK_SKEW_MS: u64 = 30_000;
 
 fn hex_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
     }
@@ -189,6 +189,11 @@ pub struct HostAttestation {
 
 impl HostAttestation {
     /// Mints and signs a new [`HostAttestation`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CrossHostTrustError`] if `world_id` is empty, `ttl_ms` is zero,
+    /// or the resulting signature fails strict verification.
     pub fn sign(
         signing_key: &SigningKey,
         world_id: impl Into<String>,
@@ -235,7 +240,7 @@ impl HostAttestation {
     /// [`HOST_ATTESTATION_DOMAIN`].
     #[must_use]
     pub fn canonical_signing_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(128 + self.world_id.len());
+        let mut out = Vec::with_capacity(128usize.saturating_add(self.world_id.len()));
         out.extend_from_slice(HOST_ATTESTATION_DOMAIN);
         out.extend_from_slice(&self.host_key);
         push_len_prefixed(&mut out, self.world_id.as_bytes());
@@ -248,6 +253,11 @@ impl HostAttestation {
     }
 
     /// Verifies torsion-free canonical host key and strict Ed25519 signature.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CrossHostTrustError::InvalidPublicKey`] or
+    /// [`CrossHostTrustError::InvalidSignature`].
     pub fn verify_signature(&self) -> Result<(), CrossHostTrustError> {
         let vk = validate_ed25519_public_key(&self.host_key, "host_key")
             .map_err(|err| CrossHostTrustError::InvalidPublicKey(err.to_string()))?;
@@ -280,6 +290,11 @@ pub struct CrossWorldFrame {
 
 impl CrossWorldFrame {
     /// Signs a [`CrossWorldFrame`] using the source host's signing key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CrossHostTrustError::EmptyField`] if `target_world_id` or
+    /// `source_participant_id` is empty.
     pub fn sign(
         source_signing_key: &SigningKey,
         source_attestation: HostAttestation,
@@ -317,12 +332,12 @@ impl CrossWorldFrame {
     /// [`CROSS_WORLD_FRAME_DOMAIN`].
     #[must_use]
     pub fn canonical_signing_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(
-            160 + self.source_attestation.world_id.len()
-                + self.target_world_id.len()
-                + self.source_participant_id.len()
-                + self.payload.len(),
-        );
+        let cap = 160usize
+            .saturating_add(self.source_attestation.world_id.len())
+            .saturating_add(self.target_world_id.len())
+            .saturating_add(self.source_participant_id.len())
+            .saturating_add(self.payload.len());
+        let mut out = Vec::with_capacity(cap);
         out.extend_from_slice(CROSS_WORLD_FRAME_DOMAIN);
         out.extend_from_slice(&self.source_attestation.host_key);
         push_len_prefixed(&mut out, self.source_attestation.world_id.as_bytes());
@@ -336,6 +351,11 @@ impl CrossWorldFrame {
     }
 
     /// Verifies `frame_signature` strictly under `source_attestation.host_key`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CrossHostTrustError::InvalidPublicKey`] or
+    /// [`CrossHostTrustError::InvalidSignature`].
     pub fn verify_frame_signature(&self) -> Result<(), CrossHostTrustError> {
         let vk = validate_ed25519_public_key(&self.source_attestation.host_key, "host_key")
             .map_err(|err| CrossHostTrustError::InvalidPublicKey(err.to_string()))?;
@@ -374,6 +394,11 @@ impl Default for CrossHostTrustPolicy {
 impl CrossHostTrustPolicy {
     /// Pins a canonical Ed25519 host key into the policy. Fails closed on
     /// weak/torsion/non-canonical keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CrossHostTrustError::InvalidPublicKey`] if `host_key` is weak,
+    /// non-canonical, or has torsion.
     pub fn pin_host(
         &mut self,
         host_key: [u8; 32],
@@ -475,6 +500,11 @@ impl CrossHostTrustStore {
 
     /// Verifies a [`HostAttestation`] fail-closed and advances the recorded
     /// epoch watermark for `(host_key, world_id)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CrossHostTrustError`] on unpinned host, invalid TTL/signature,
+    /// clock-skew/expiry violation, or epoch regression.
     pub fn verify_attestation(
         &mut self,
         att: &HostAttestation,
@@ -492,6 +522,11 @@ impl CrossHostTrustStore {
     ///
     /// Mutates `highest_epochs` and `last_nonces` atomically ONLY after every
     /// predicate succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CrossHostTrustError`] if any field, route/carrier, attestation,
+    /// cross-world write policy, signature, or monotonic nonce check fails.
     pub fn verify_cross_world_frame(
         &mut self,
         frame: &CrossWorldFrame,
@@ -597,5 +632,300 @@ impl CrossHostTrustStore {
                 target_world_id.to_owned(),
             ))
             .copied()
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use ed25519_dalek::SigningKey;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn https_route_policy() -> AsymmetricRoutePolicy {
+        AsymmetricRoutePolicy {
+            min_carrier: CarrierKind::Https,
+            read_carrier: CarrierKind::Https,
+            write_carrier: CarrierKind::Https,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn host_attestation_sign_json_round_trip_and_tamper_rejection(
+            seed in any::<[u8; 32]>(),
+            world_id in "[a-z][a-z0-9_-]{0,18}",
+            epoch in any::<u64>(),
+            policy_digest in any::<[u8; 32]>(),
+            allow in any::<bool>(),
+            issued_at_ms in any::<u64>(),
+            ttl_ms in 1u64..=DEFAULT_MAX_ATTESTATION_TTL_MS,
+            flip_idx in 0usize..64usize,
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let att = HostAttestation::sign(
+                &key,
+                &world_id,
+                epoch,
+                policy_digest,
+                allow,
+                issued_at_ms,
+                ttl_ms,
+            )
+            .unwrap();
+
+            prop_assert_eq!(att.expires_at_ms(), issued_at_ms.saturating_add(ttl_ms));
+            prop_assert_eq!(att.verify_signature(), Ok(()));
+
+            let json = serde_json::to_string(&att).unwrap();
+            let decoded: HostAttestation = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(&decoded, &att);
+            prop_assert_eq!(decoded.verify_signature(), Ok(()));
+
+            let mut tampered_sig = att.clone();
+            if let Some(byte) = tampered_sig.signature.get_mut(flip_idx) {
+                *byte ^= 0x01;
+            }
+            prop_assert_eq!(
+                tampered_sig.verify_signature(),
+                Err(CrossHostTrustError::InvalidSignature)
+            );
+
+            let mut tampered_epoch = att;
+            tampered_epoch.epoch = tampered_epoch.epoch.wrapping_add(1);
+            prop_assert_eq!(
+                tampered_epoch.verify_signature(),
+                Err(CrossHostTrustError::InvalidSignature)
+            );
+        }
+
+        #[test]
+        fn cross_world_frame_sign_json_round_trip_and_tamper_rejection(
+            seed in any::<[u8; 32]>(),
+            src_world in "[a-z][a-z0-9_-]{0,12}",
+            dst_world in "[a-z][a-z0-9_-]{0,12}",
+            participant in "[a-z][a-z0-9_-]{0,12}",
+            nonce in 1u64..=u64::MAX,
+            payload in prop::collection::vec(any::<u8>(), 0..64),
+            flip_idx in 0usize..64usize,
+        ) {
+            prop_assume!(src_world != dst_world);
+            let key = SigningKey::from_bytes(&seed);
+            let att = HostAttestation::sign(
+                &key,
+                &src_world,
+                1,
+                [0xAB; 32],
+                true,
+                1_000,
+                60_000,
+            )
+            .unwrap();
+            let frame = CrossWorldFrame::sign(
+                &key,
+                att,
+                &dst_world,
+                &participant,
+                nonce,
+                payload,
+            )
+            .unwrap();
+            prop_assert_eq!(frame.verify_frame_signature(), Ok(()));
+
+            let json = serde_json::to_string(&frame).unwrap();
+            let decoded: CrossWorldFrame = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(&decoded, &frame);
+            prop_assert_eq!(decoded.verify_frame_signature(), Ok(()));
+
+            let mut tampered = frame;
+            if let Some(byte) = tampered.frame_signature.get_mut(flip_idx) {
+                *byte ^= 0x80;
+            }
+            prop_assert_eq!(
+                tampered.verify_frame_signature(),
+                Err(CrossHostTrustError::InvalidSignature)
+            );
+        }
+
+        #[test]
+        fn trust_store_enforces_pinning_epoch_monotonicity_and_time_bounds(
+            seed in any::<[u8; 32]>(),
+            world_id in "[a-z][a-z0-9_-]{0,14}",
+            epoch_low in 0u64..1_000_000u64,
+            epoch_delta in 1u64..1_000u64,
+            now_ms in 100_000u64..10_000_000u64,
+            ttl_ms in 1_000u64..=DEFAULT_MAX_ATTESTATION_TTL_MS,
+        ) {
+            let key = SigningKey::from_bytes(&seed);
+            let vk_bytes = key.verifying_key().to_bytes();
+            let epoch_high = epoch_low.saturating_add(epoch_delta);
+
+            let att_high = HostAttestation::sign(
+                &key,
+                &world_id,
+                epoch_high,
+                [1u8; 32],
+                true,
+                now_ms,
+                ttl_ms,
+            )
+            .unwrap();
+
+            // Unpinned host fails closed without mutating watermark.
+            let mut store = CrossHostTrustStore::new(CrossHostTrustPolicy::default());
+            prop_assert_eq!(
+                store.verify_attestation(&att_high, now_ms),
+                Err(CrossHostTrustError::UnpinnedHost)
+            );
+            prop_assert_eq!(store.highest_epoch(&vk_bytes, &world_id), None);
+
+            // Pin host and accept high epoch.
+            store.policy_mut().pin_host(vk_bytes, "peer-a").unwrap();
+            prop_assert_eq!(store.verify_attestation(&att_high, now_ms), Ok(()));
+            prop_assert_eq!(store.highest_epoch(&vk_bytes, &world_id), Some(epoch_high));
+
+            // Regressed epoch fails closed without lowering watermark.
+            let att_low = HostAttestation::sign(
+                &key,
+                &world_id,
+                epoch_low,
+                [1u8; 32],
+                true,
+                now_ms,
+                ttl_ms,
+            )
+            .unwrap();
+            prop_assert!(matches!(
+                store.verify_attestation(&att_low, now_ms),
+                Err(CrossHostTrustError::EpochRegression { .. })
+            ), "expected EpochRegression");
+            prop_assert_eq!(store.highest_epoch(&vk_bytes, &world_id), Some(epoch_high));
+
+            // Expired at or past expires_at_ms fails closed.
+            prop_assert!(matches!(
+                store.verify_attestation(&att_high, att_high.expires_at_ms()),
+                Err(CrossHostTrustError::Expired { .. })
+            ), "expected Expired");
+
+            // Future issued_at_ms beyond skew fails closed.
+            let too_future = now_ms
+                .saturating_add(store.policy().max_clock_skew_ms)
+                .saturating_add(1);
+            let att_future = HostAttestation::sign(
+                &key,
+                &world_id,
+                epoch_high,
+                [1u8; 32],
+                true,
+                too_future,
+                ttl_ms,
+            )
+            .unwrap();
+            prop_assert!(matches!(
+                store.verify_attestation(&att_future, now_ms),
+                Err(CrossHostTrustError::IssuedInFuture { .. })
+            ), "expected IssuedInFuture");
+        }
+
+        #[test]
+        fn trust_store_cross_world_frame_atomicity_and_replay_protection(
+            seed in any::<[u8; 32]>(),
+            src_world in "[a-z][a-z0-9_-]{0,10}",
+            dst_world in "[a-z][a-z0-9_-]{0,10}",
+            n1 in 1u64..10_000u64,
+            delta in 1u64..10_000u64,
+        ) {
+            prop_assume!(src_world != dst_world);
+            let n2 = n1.saturating_add(delta);
+            let key = SigningKey::from_bytes(&seed);
+            let vk_bytes = key.verifying_key().to_bytes();
+            let now_ms = 50_000u64;
+            let route_policy = https_route_policy();
+
+            let mut policy = CrossHostTrustPolicy::default();
+            policy.pin_host(vk_bytes, "peer-src").unwrap();
+            let mut store = CrossHostTrustStore::new(policy);
+
+            let att = HostAttestation::sign(
+                &key,
+                &src_world,
+                5,
+                [2u8; 32],
+                true,
+                now_ms,
+                60_000,
+            )
+            .unwrap();
+
+            // Zero nonce fails closed without advancing epoch or nonce.
+            let zero_frame = CrossWorldFrame::sign(
+                &key,
+                att.clone(),
+                &dst_world,
+                "alice",
+                0,
+                vec![1, 2],
+            )
+            .unwrap();
+            prop_assert!(matches!(
+                store.verify_cross_world_frame(&zero_frame, true, CarrierKind::Https, &route_policy, now_ms),
+                Err(CrossHostTrustError::ReplayNonce { nonce: 0, last_seen: 0 })
+            ), "expected ReplayNonce");
+            prop_assert_eq!(store.highest_epoch(&vk_bytes, &src_world), None);
+            prop_assert_eq!(store.last_nonce(&vk_bytes, &src_world, &dst_world), None);
+
+            // Carrier downgrade fails closed without advancing epoch or nonce.
+            let frame1 = CrossWorldFrame::sign(
+                &key,
+                att.clone(),
+                &dst_world,
+                "alice",
+                n1,
+                vec![1, 2],
+            )
+            .unwrap();
+            prop_assert!(matches!(
+                store.verify_cross_world_frame(&frame1, true, CarrierKind::Telnet, &route_policy, now_ms),
+                Err(CrossHostTrustError::RoutePolicyViolation(_))
+            ));
+            prop_assert_eq!(store.highest_epoch(&vk_bytes, &src_world), None);
+
+            // Target forbidding cross-world writes fails closed without advancing state.
+            prop_assert!(matches!(
+                store.verify_cross_world_frame(&frame1, false, CarrierKind::Https, &route_policy, now_ms),
+                Err(CrossHostTrustError::CrossWorldWriteForbidden { .. })
+            ), "expected CrossWorldWriteForbidden");
+            prop_assert_eq!(store.highest_epoch(&vk_bytes, &src_world), None);
+
+            // Valid frame1 commits both epoch and nonce atomically.
+            prop_assert_eq!(
+                store.verify_cross_world_frame(&frame1, true, CarrierKind::Https, &route_policy, now_ms),
+                Ok(())
+            );
+            prop_assert_eq!(store.highest_epoch(&vk_bytes, &src_world), Some(5));
+            prop_assert_eq!(store.last_nonce(&vk_bytes, &src_world, &dst_world), Some(n1));
+
+            // Replaying frame1 fails with ReplayNonce.
+            prop_assert!(matches!(
+                store.verify_cross_world_frame(&frame1, true, CarrierKind::Https, &route_policy, now_ms),
+                Err(CrossHostTrustError::ReplayNonce { .. })
+            ), "expected ReplayNonce");
+
+            // Strictly higher nonce n2 succeeds and updates watermark.
+            let frame2 = CrossWorldFrame::sign(
+                &key,
+                att,
+                &dst_world,
+                "alice",
+                n2,
+                vec![3, 4],
+            )
+            .unwrap();
+            prop_assert_eq!(
+                store.verify_cross_world_frame(&frame2, true, CarrierKind::Https, &route_policy, now_ms),
+                Ok(())
+            );
+            prop_assert_eq!(store.last_nonce(&vk_bytes, &src_world, &dst_world), Some(n2));
+        }
     }
 }

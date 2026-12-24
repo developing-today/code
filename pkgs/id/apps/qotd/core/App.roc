@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Quote of the Day (QOTD) — Pure deterministic daily quote viewer.
 ##
@@ -169,7 +170,7 @@ update = |model, _pid, raw_ev| {
 
 handle_date : Model, Line.Command -> Model
 handle_date = |model, cmd| {
-    d = trim_str(Line.format_line(tail_after_first_space(cmd.raw)))
+    d = trim_str(Line.format_line(RocText.split_first_word(cmd.raw).rest))
     if d == "" {
         {
             ..model,
@@ -237,7 +238,7 @@ date_part = |digits| List.fold(digits, 0.U64, |acc, b| acc * 10 + (b - 48).to_u6
 
 handle_submit : Model, Line.Command -> Model
 handle_submit = |model, cmd| {
-    body = trim_str(tail_after_first_space(cmd.raw))
+    body = trim_str(RocText.split_first_word(cmd.raw).rest)
     if body == "" {
         {
             ..model,
@@ -271,7 +272,7 @@ handle_submit = |model, cmd| {
 
 handle_add : Model, Line.Command -> Model
 handle_add = |model, cmd| {
-    text = trim_str(tail_after_first_space(cmd.raw))
+    text = trim_str(RocText.split_first_word(cmd.raw).rest)
     if text == "" {
         {
             ..model,
@@ -403,12 +404,12 @@ truncate_banner_120 = |raw| {
     bytes = Str.to_utf8(raw)
     total_chars = utf8_char_count_bytes(bytes)
     if total_chars <= 120 {
-        bytes_to_str(bytes)
+        RocText.text_of(bytes)
     } else {
         cut = byte_offset_for_chars(bytes, 0, List.len(bytes), 0, 119)
         prefix = List.sublist(bytes, { start: 0, len: cut })
         with_ellipsis = List.concat(prefix, [226, 128, 166])
-        bytes_to_str(with_ellipsis)
+        RocText.text_of(with_ellipsis)
     }
 }
 
@@ -507,7 +508,7 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     q = active_quote(model)
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("qotd") },
             { key: "ok", value: RocJson.Bool(Bool.True) },
@@ -523,7 +524,7 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -534,7 +535,7 @@ snapshot = |model| {
             { key: "text", value: RocJson.String(item.text) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("QOTD1") },
             { key: "corpus", value: RocJson.Array(corpus_j) },
@@ -544,24 +545,24 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "QOTD1" {
+        if RocJson.get_string_or(obj, "v", "") != "QOTD1" {
             init(0)
         } else {
-            date_seed = json_str_or(obj, "date_seed", "2026-11-30")
+            date_seed = RocJson.get_string_or(obj, "date_seed", "2026-11-30")
             {
                 corpus: decode_corpus(obj),
                 date_seed: if date_seed == "" { "2026-11-30" } else { date_seed },
                 offset: json_u64_or(obj, "offset", 0),
-                oversize_mode: json_bool_or(obj, "oversize_mode", Bool.False),
+                oversize_mode: RocJson.get_bool_or(obj, "oversize_mode", Bool.False),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: json_str_or(obj, "last_msg", "READY qotd"),
+                last_msg: RocJson.get_string_or(obj, "last_msg", "READY qotd"),
             }
         }
 }
@@ -570,8 +571,8 @@ decode_corpus : RocJson -> List(Quote)
 decode_corpus = |obj| match RocJson.get(obj, "corpus") {
     Ok(v) => match RocJson.as_array(v) {
         Ok(items) => List.fold(items, [], |acc, it| {
-            t = json_str_or(it, "text", "")
-            a = json_str_or(it, "author", "Anonymous")
+            t = RocJson.get_string_or(it, "text", "")
+            a = RocJson.get_string_or(it, "author", "Anonymous")
             if t != "" {
                 List.append(acc, { author: a, text: t })
             } else {
@@ -587,30 +588,6 @@ decode_corpus = |obj| match RocJson.get(obj, "corpus") {
 
 bool_str : Bool -> Str
 bool_str = |b| if b { "true" } else { "false" }
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
@@ -657,11 +634,11 @@ split_once_byte = |s, sep| {
     len = List.len(bytes)
     pos = find_byte(bytes, sep, 0, len)
     if pos >= len {
-        { found: Bool.False, left: bytes_to_str(bytes), right: "" }
+        { found: Bool.False, left: RocText.text_of(bytes), right: "" }
     } else {
         left_b = List.sublist(bytes, { start: 0, len: pos })
         right_b = List.sublist(bytes, { start: pos + 1, len: len - pos - 1 })
-        { found: Bool.True, left: bytes_to_str(left_b), right: bytes_to_str(right_b) }
+        { found: Bool.True, left: RocText.text_of(left_b), right: RocText.text_of(right_b) }
     }
 }
 
@@ -669,30 +646,12 @@ find_byte : List(U8), U8, U64, U64 -> U64
 find_byte = |bytes, needle, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == needle { idx } else { find_byte(bytes, needle, idx + 1, len) }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
 
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
-
 trim_str : Str -> Str
-trim_str = |s| bytes_to_str(trim_spaces_bytes(Str.to_utf8(Line.format_line(s))))
+trim_str = |s| RocText.text_of(trim_spaces_bytes(Str.to_utf8(Line.format_line(s))))
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {
@@ -708,12 +667,6 @@ trim_end_idx = |bytes, end|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

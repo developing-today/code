@@ -75,7 +75,9 @@ async fn bind_loopback_peer() -> Option<Endpoint> {
 #[tokio::test]
 async fn dht_policy_off_performs_zero_publishes_and_zero_resolves() {
     let Some(peer) = bind_loopback_peer().await else {
-        eprintln!("skipping dht_policy_off_performs_zero_publishes_and_zero_resolves: UDP unavailable");
+        eprintln!(
+            "skipping dht_policy_off_performs_zero_publishes_and_zero_resolves: UDP unavailable"
+        );
         return;
     };
     let spy = SpyDhtLookup::default();
@@ -96,7 +98,10 @@ async fn dht_policy_off_performs_zero_publishes_and_zero_resolves() {
     let dial = tokio::time::timeout(Duration::from_secs(2), client.connect(peer.id(), ALPN)).await;
     assert!(dial.is_err() || dial.unwrap().is_err());
     assert_eq!(spy.publishes(), 0, "DhtPolicy::Off must never publish");
-    assert!(spy.resolves().is_empty(), "DhtPolicy::Off must never resolve");
+    assert!(
+        spy.resolves().is_empty(),
+        "DhtPolicy::Off must never resolve"
+    );
 
     client.close().await;
     peer.close().await;
@@ -110,7 +115,10 @@ async fn dht_policy_server_and_endpoint_invoke_lookup() {
         eprintln!("skipping dht_policy_server_and_endpoint_invoke_lookup: UDP unavailable");
         return;
     };
-    for policy in [DhtPolicy::from_server(true), DhtPolicy::from_worlds(["arcade"])] {
+    for policy in [
+        DhtPolicy::from_server(true),
+        DhtPolicy::from_worlds(["arcade"]),
+    ] {
         let spy = SpyDhtLookup::default();
         spy.peers.add_endpoint_info(peer.addr());
         let client = with_lookup(

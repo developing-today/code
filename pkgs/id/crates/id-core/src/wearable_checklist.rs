@@ -114,6 +114,11 @@ pub fn check_wearable_payload_on_phone<'a, T: ?Sized>(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod tests {
     use super::{
         WEARABLE_TAP_V1_BYTES, WearableContext, WearableFace, WearablePin, WearableTap,

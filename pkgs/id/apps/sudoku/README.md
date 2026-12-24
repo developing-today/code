@@ -49,7 +49,7 @@ solution is never included.
 - **App:** `id = "sudoku"`, `name = "Sudoku"`, `version = "0.1.0"`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/sudoku"`
-- **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio"]`
+- **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sudoku-web.wasm"`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `"{}"`)
 

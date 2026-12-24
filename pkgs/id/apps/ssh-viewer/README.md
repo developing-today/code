@@ -31,3 +31,10 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/ssh-viewer/app.toml` (`id = "ssh-viewer"`, `version = "0.1.0"`, `route = "/ssh-viewer"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/ssh-viewer-web.wasm"`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["net.connect"]` (note: `core/App.roc` currently emits `wants = |_model| "{}"` without issuing runtime `net.connect` capability requests)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (7 `expect` checks via `roc test pkgs/id/apps/ssh-viewer/core/main.roc`)

@@ -54,18 +54,29 @@ impl AppendListService for CountingService {
 fn client_does_not_retry_server_refusals_and_clamps_zero_attempts() {
     let owner = key(1);
     let mut srv = AppendListServer::new();
-    srv.create_append_list("closed/a", owner.verifying_key(), &AttributeConfig::default())
-        .unwrap();
+    srv.create_append_list(
+        "closed/a",
+        owner.verifying_key(),
+        &AttributeConfig::default(),
+    )
+    .unwrap();
 
-    let mut counting = CountingService { inner: srv, calls: 0 };
+    let mut counting = CountingService {
+        inner: srv,
+        calls: 0,
+    };
     let client = AppendListClient::new(&owner).with_attempts(5);
-    let err = client.submit(&mut counting, "closed/a", b"x".to_vec()).unwrap_err();
+    let err = client
+        .submit(&mut counting, "closed/a", b"x".to_vec())
+        .unwrap_err();
     assert_eq!(err, ClientError::Refused(Refusal::NotOpened));
     assert_eq!(counting.calls, 1);
     assert!(format!("{err}").contains("refused:"));
 
     let zero_attempts = AppendListClient::new(&owner).with_attempts(0);
-    let err2 = zero_attempts.state(&mut counting, "missing", b"x").unwrap_err();
+    let err2 = zero_attempts
+        .state(&mut counting, "missing", b"x")
+        .unwrap_err();
     assert_eq!(err2, ClientError::Refused(Refusal::NoSuchAttribute));
     assert_eq!(counting.calls, 2);
 }

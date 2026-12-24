@@ -141,9 +141,18 @@ export function contacts(api,conceal=()=>{}){
     if(!unlock()||guest||typeof api.friends!=='function')return {error:'Sign in and connect to view server friends.'}
     return api.friends({op:'list',cursor,limit:64})
   }
+  function has(id){return Boolean(unlock()&&visible(id)&&rows.has(id))}
+  function count(){return list().length}
+  function forget(id){
+    if(!unlock()||!visible(id))return 'Contact unavailable.'
+    if(!rows.has(id))return ''
+    const next=new Map(rows)
+    next.delete(id)
+    return commit(next)
+  }
   function clear(){return unlock()?commit(new Map()):'Reconnect with the same profile.'}
   function storage(e){if(e.key===null||e.key==='super.'+scope+'.'+key)lock()}
-  return {get,list,page,friendIDs,label,set,clear,unlock,protect,poll,lock,storage,exportJsonl,importJsonl,syncPetnames,pullFriends,any:()=>unlock()&&rows.size>0}
+  return {get,has,count,list,page,friendIDs,label,set,forget,clear,unlock,protect,poll,lock,storage,exportJsonl,importJsonl,syncPetnames,pullFriends,any:()=>unlock()&&rows.size>0}
 }
 
 function add(root,tag,text=''){

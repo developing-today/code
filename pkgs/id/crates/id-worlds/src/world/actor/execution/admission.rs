@@ -247,3 +247,103 @@ impl WorldActor {
         Ok(true)
     }
 }
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    struct NoopProgram;
+
+    impl WorldProgram for NoopProgram {
+        fn update(&mut self, _event: &WorldEvent) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn test_actor() -> WorldActor {
+        WorldActor::for_test(
+            WorldCore::new("admission-proptest", WorldLimits::default()).unwrap(),
+            Box::new(NoopProgram),
+            None,
+        )
+    }
+
+    proptest! {
+        #[test]
+        fn set_and_clear_world_lock_versions_increase_and_clear_is_idempotent(
+            verb_idx in 0usize..Verb::ALL.len(),
+            tag_a in "[a-z][a-z0-9_-]{0,15}",
+            tag_b in "[a-z][a-z0-9_-]{0,15}",
+        ) {
+            let verb = Verb::ALL[verb_idx];
+            let mut actor = test_actor();
+
+            prop_assert!(actor.world_locks(&Authority::Admin).unwrap().is_empty());
+            prop_assert!(!actor.clear_world_lock(&Authority::Admin, verb).unwrap());
+
+            let v1 = actor
+                .set_world_lock(&Authority::Admin, verb, LockExpr::Tag(tag_a))
+                .unwrap();
+            let v2 = actor
+                .set_world_lock(
+                    &Authority::Admin,
+                    verb,
+                    LockExpr::Not(Box::new(LockExpr::Tag(tag_b))),
+                )
+                .unwrap();
+            prop_assert!(v2 > v1);
+
+            let locks = actor.world_locks(&Authority::Admin).unwrap();
+            prop_assert_eq!(locks.len(), 1);
+            prop_assert_eq!(locks[0].verb, verb);
+            prop_assert_eq!(locks[0].version, v2);
+
+            prop_assert!(actor.clear_world_lock(&Authority::Admin, verb).unwrap());
+            prop_assert!(!actor.clear_world_lock(&Authority::Admin, verb).unwrap());
+            prop_assert!(actor.world_locks(&Authority::Admin).unwrap().is_empty());
+        }
+
+        #[test]
+        fn unprivileged_signed_authority_is_refused_for_admission_ops(
+            verb_idx in 0usize..Verb::ALL.len(),
+            hex_byte in any::<u8>(),
+            tag in prop_oneof![Just("muted".to_owned()), "[a-z]{1,12}"],
+        ) {
+            let verb = Verb::ALL[verb_idx];
+            let stranger = Authority::Signed(format!("{hex_byte:02x}").repeat(32));
+            let mut actor = test_actor();
+
+            prop_assert!(
+                actor
+                    .set_world_lock(&stranger, verb, LockExpr::AllOf(Vec::new()))
+                    .is_err()
+            );
+            prop_assert!(actor.clear_world_lock(&stranger, verb).is_err());
+            prop_assert!(actor.world_locks(&stranger).is_err());
+            prop_assert!(actor.add_tag(&stranger, "missing-subject", &tag).is_err());
+            prop_assert!(actor.remove_tag(&stranger, "missing-subject", &tag).is_err());
+        }
+
+        #[test]
+        fn unknown_account_is_rejected_by_add_tag_and_test_world_lock(
+            verb_idx in 0usize..Verb::ALL.len(),
+            subject in "unknown-[a-z0-9]{1,16}",
+            tag in "[a-z]{1,12}",
+        ) {
+            let verb = Verb::ALL[verb_idx];
+            let mut actor = test_actor();
+
+            prop_assert!(actor.add_tag(&Authority::Admin, &subject, &tag).is_err());
+            prop_assert!(
+                actor
+                    .test_world_lock(&Authority::Admin, verb, &subject, None)
+                    .is_err()
+            );
+            // Current contract: remove_tag checks tags_of(subject) before directory
+            // membership and returns Ok(false) for an unknown account.
+            prop_assert!(!actor.remove_tag(&Authority::Admin, &subject, &tag).unwrap());
+        }
+    }
+}

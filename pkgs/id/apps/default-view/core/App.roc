@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import layout.Layout
+import lib.RocText
 
 ## Default `id` Layout View (`id_default_home`).
 ##
@@ -496,7 +497,7 @@ records = |model| {
             { key: "status", value: RocJson.String(s.status) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("default-view") },
             { key: "preset", value: RocJson.String("id_default_home") },
@@ -510,7 +511,7 @@ records = |model| {
             { key: "sessions", value: RocJson.Array(sessions_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -526,7 +527,7 @@ snapshot = |model| {
         ])
     })
     entries_json = List.map(model.stream_entries, |e| RocJson.String(e))
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "active_page", value: RocJson.Number(U64.to_str(model.active_page)) },
@@ -540,7 +541,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -555,17 +556,17 @@ restore = |raw| {
                 base = init(0)
                 active_page_raw = json_u64_or(obj, "active_page", 0)
                 active_page = if active_page_raw > 4 { 0 } else { active_page_raw }
-                breakpoint = normalize_bp(json_str_or(obj, "breakpoint", "xl"))
-                drawer_open = json_bool_or(obj, "drawer_open", Bool.False)
+                breakpoint = normalize_bp(RocJson.get_string_or(obj, "breakpoint", "xl"))
+                drawer_open = RocJson.get_bool_or(obj, "drawer_open", Bool.False)
                 restarts = json_u64_or(obj, "restarts", 0)
                 sessions_dec = decode_sessions(obj)
                 sessions = if List.is_empty(sessions_dec) { base.sessions } else { sessions_dec }
                 next_session_num = json_u64_or(obj, "next_session_num", base.next_session_num)
-                qotd = json_str_or(obj, "qotd", base.qotd)
+                qotd = RocJson.get_string_or(obj, "qotd", base.qotd)
                 entries_dec = decode_str_list(obj, "stream_entries")
                 stream_entries = if List.is_empty(entries_dec) { base.stream_entries } else { entries_dec }
                 steps = json_u64_or(obj, "steps", 0)
-                last_msg = json_str_or(obj, "last_msg", base.last_msg)
+                last_msg = RocJson.get_string_or(obj, "last_msg", base.last_msg)
                 {
                     active_page,
                     breakpoint,
@@ -615,12 +616,12 @@ decode_sessions : RocJson -> List(SessionEntry)
 decode_sessions = |obj| match RocJson.get(obj, "sessions") {
     Ok(arr_val) => match RocJson.as_array(arr_val) {
         Ok(items) => List.map(items, |it| {
-            session_id: json_str_or(it, "session_id", "sess-initial-1"),
-            slot_id: json_str_or(it, "slot_id", "slot-1"),
-            app_id: json_str_or(it, "app_id", "docs-viewer"),
+            session_id: RocJson.get_string_or(it, "session_id", "sess-initial-1"),
+            slot_id: RocJson.get_string_or(it, "slot_id", "slot-1"),
+            app_id: RocJson.get_string_or(it, "app_id", "docs-viewer"),
             counter: json_u64_or(it, "counter", 1),
             restarts: json_u64_or(it, "restarts", 0),
-            status: json_str_or(it, "status", "foreground"),
+            status: RocJson.get_string_or(it, "status", "foreground"),
         })
         Err(_) => []
     }
@@ -639,77 +640,16 @@ decode_str_list = |obj, key| match RocJson.get(obj, key) {
     Err(_) => []
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 {
-        fallback
-    } else {
-        parse_u64_loop(bytes, 0, len, 0, fallback)
-    }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = List.get(bytes, idx) ?? 0
-        if b >= 48 and b <= 57 {
-            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-        } else {
-            fallback
-        }
-    }
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 parse_u32_or : Str, U32 -> U32
-parse_u32_or = |s, fallback| parse_u64_or(s, fallback.to_u64()).to_u32_wrap()
+parse_u32_or = |s, fallback| RocText.digits_u64_or(s, 19, fallback.to_u64()).to_u32_wrap()
 
 lowercase_ascii : Str -> Str
 lowercase_ascii = |s| {
     bytes = Str.to_utf8(s)
-    bytes_to_str(List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
+    RocText.text_of(List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 }
 
 # --- Inline expect tests ---

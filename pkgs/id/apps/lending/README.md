@@ -60,4 +60,4 @@ Plaza world entry point.
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/lending` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lending-web.wasm"`.
+`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/lending` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lending-web.wasm"` (`core/App.roc` returns `wants = |_model| "{}"` and includes 6 inline `expect` tests).

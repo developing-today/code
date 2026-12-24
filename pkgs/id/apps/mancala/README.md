@@ -28,9 +28,9 @@ with seeds still in the pits) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/mancala-web.wasm"`,
-`purity = "pure"`, `permissions = []`). All 47 `expect` tests live in `game/Game.roc`.
+`route = "/mancala"`, `purity = "pure"`, `permissions = []`). `game/Game.roc` contains 47 `expect` tests and `stdio/main.roc` contains 7 `expect` tests (54 total).
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)

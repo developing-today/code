@@ -1,6 +1,8 @@
 //! Pure projection of versioned deprecation notices. This layer selects
 //! neither the publisher nor which resource behavior is available.
 
+use std::fmt;
+
 use chrono::{DateTime, Utc};
 
 /// A dated notice for one exact versioned resource, chosen by the caller.
@@ -32,6 +34,21 @@ pub enum NoticeError {
     SunsetBeforeDeprecation,
 }
 
+impl fmt::Display for NoticeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DateOutOfRange => {
+                f.write_str("deprecation notice timestamp is outside supported years 1970-9999")
+            }
+            Self::SunsetBeforeDeprecation => {
+                f.write_str("deprecation notice sunset cannot precede deprecation")
+            }
+        }
+    }
+}
+
+impl std::error::Error for NoticeError {}
+
 /// Informational phase of an announcement, not a resource availability decision.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NoticePhase {
@@ -42,6 +59,24 @@ pub enum NoticePhase {
     /// The announced sunset time was reached. This does not mean the
     /// resource is unavailable or that retained artifacts cannot replay.
     AnnouncedSunsetReached,
+}
+
+impl NoticePhase {
+    /// Stable lowercase identifier for structured logs and cross-platform wire diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Scheduled => "scheduled",
+            Self::Deprecated => "deprecated",
+            Self::AnnouncedSunsetReached => "announced_sunset_reached",
+        }
+    }
+}
+
+impl fmt::Display for NoticePhase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// One exact informational notice, with its phase and wire projection.
@@ -60,6 +95,26 @@ pub enum NoticeReviewError {
     AmbiguousSubject,
     /// The unique matching record or observation time is invalid.
     InvalidSchedule(NoticeError),
+}
+
+impl fmt::Display for NoticeReviewError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AmbiguousSubject => {
+                f.write_str("multiple deprecation notices matched the exact subject")
+            }
+            Self::InvalidSchedule(err) => write!(f, "invalid deprecation notice schedule: {err}"),
+        }
+    }
+}
+
+impl std::error::Error for NoticeReviewError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::AmbiguousSubject => None,
+            Self::InvalidSchedule(err) => Some(err),
+        }
+    }
 }
 
 /// Review exactly one matching notice from the supplied records.
@@ -102,6 +157,14 @@ const MAX_INDEXED_NOTICES: usize = 4096;
 /// The notice input exceeds the local index budget.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NoticeIndexTooLarge;
+
+impl fmt::Display for NoticeIndexTooLarge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("deprecation notice input exceeds local index record budget")
+    }
+}
+
+impl std::error::Error for NoticeIndexTooLarge {}
 
 /// Caller-selected notices indexed once for repeated exact-subject review.
 /// An entry with no value is explicitly ambiguous, not a missing notice.
@@ -147,6 +210,38 @@ impl<'a> NoticeIndex<'a> {
             Some(None) => Err(NoticeReviewError::AmbiguousSubject),
             Some(Some(notice)) => review_selected(*notice, now).map(Some),
         }
+    }
+
+    /// Number of distinct subjects tracked by this index (including ambiguous subjects).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.subjects.len()
+    }
+
+    /// Whether the index tracks zero subjects.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.subjects.is_empty()
+    }
+
+    /// Whether `resource` appears in the index (uniquely or ambiguously).
+    #[must_use]
+    pub fn contains_subject(&self, resource: &str) -> bool {
+        self.subjects.contains_key(resource)
+    }
+
+    /// Number of indexed subjects that were marked ambiguous due to duplicate records.
+    #[must_use]
+    pub fn ambiguous_count(&self) -> usize {
+        self.subjects
+            .values()
+            .filter(|entry| entry.is_none())
+            .count()
+    }
+
+    /// Iterate over all indexed subject identifiers in canonical sorted order.
+    pub fn subjects(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.subjects.keys().copied()
     }
 }
 
@@ -413,6 +508,56 @@ mod tests {
             accepted.review(FIXTURE.subject, 0),
             Err(NoticeReviewError::AmbiguousSubject)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn phase_and_error_display_and_error_source_are_stable() {
+        use std::error::Error as _;
+
+        assert_eq!(NoticePhase::Scheduled.as_str(), "scheduled");
+        assert_eq!(NoticePhase::Deprecated.as_str(), "deprecated");
+        assert_eq!(
+            NoticePhase::AnnouncedSunsetReached.as_str(),
+            "announced_sunset_reached"
+        );
+        assert_eq!(NoticePhase::Deprecated.to_string(), "deprecated");
+
+        let inner = NoticeError::SunsetBeforeDeprecation;
+        assert!(!inner.to_string().is_empty());
+        assert!(!NoticeError::DateOutOfRange.to_string().is_empty());
+
+        let wrapped = NoticeReviewError::InvalidSchedule(inner);
+        assert!(wrapped.to_string().contains(&inner.to_string()));
+        assert!(wrapped.source().is_some());
+        assert!(NoticeReviewError::AmbiguousSubject.source().is_none());
+        assert!(!NoticeReviewError::AmbiguousSubject.to_string().is_empty());
+        assert!(!NoticeIndexTooLarge.to_string().is_empty());
+    }
+
+    #[test]
+    fn notice_index_introspection_reports_counts_and_sorted_subjects()
+    -> Result<(), NoticeIndexTooLarge> {
+        let empty = NoticeIndex::new(&[], 8)?;
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty.ambiguous_count(), 0);
+        assert!(!empty.contains_subject(FIXTURE.subject));
+
+        let dup = VersionNotice {
+            subject: "alpha:v1",
+            ..FIXTURE
+        };
+        let records = [FIXTURE, dup, dup];
+        let index = NoticeIndex::new(&records, 8)?;
+        assert!(!index.is_empty());
+        assert_eq!(index.len(), 2);
+        assert_eq!(index.ambiguous_count(), 1);
+        assert!(index.contains_subject("alpha:v1"));
+        assert!(index.contains_subject(FIXTURE.subject));
+        assert!(!index.contains_subject("missing:v1"));
+        let collected: Vec<&str> = index.subjects().collect();
+        assert_eq!(collected, vec!["alpha:v1", FIXTURE.subject]);
         Ok(())
     }
 }

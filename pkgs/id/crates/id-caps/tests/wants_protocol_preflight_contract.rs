@@ -90,7 +90,10 @@ fn compound_disclosure_codes_messages_and_prospective_gating() {
     assert!(scoped.message().contains("http.fetch"));
 
     let user_hosts = CompoundDisclosure::UserScopedFsPlusHttp {
-        http_hosts: vec!["api.example.com:443".to_owned(), "cdn.example.com:443".to_owned()],
+        http_hosts: vec![
+            "api.example.com:443".to_owned(),
+            "cdn.example.com:443".to_owned(),
+        ],
     };
     assert_eq!(user_hosts.code(), "compound.exfiltration.user_fs_plus_http");
     assert!(
@@ -123,7 +126,10 @@ fn compound_disclosure_codes_messages_and_prospective_gating() {
     };
     let report = preflight(&declared, &scanned, &offered);
     assert!(report.passes());
-    assert_eq!(report.disclosures, vec![CompoundDisclosure::ScopedFsPlusHttp]);
+    assert_eq!(
+        report.disclosures,
+        vec![CompoundDisclosure::ScopedFsPlusHttp]
+    );
 
     // When http.fetch is not offered, prospective_caps excludes it so no disclosure fires.
     let offered_fs_only = OfferedSide {
@@ -193,7 +199,16 @@ fn preflight_with_expr_and_negotiate_preflight_fail_closed_matrix() {
     assert!(opt_report.scanned_exceeds_declared.is_empty());
     assert_eq!(opt_report.scanned_not_granted, set(&["http.fetch"]));
 
-    let opt_refusal = negotiate_preflight("world-preflight", "web", &doc, &opt_scan, None, &ctx, None, 9);
+    let opt_refusal = negotiate_preflight(
+        "world-preflight",
+        "web",
+        &doc,
+        &opt_scan,
+        None,
+        &ctx,
+        None,
+        9,
+    );
     assert!(matches!(
         opt_refusal,
         Err(ref refusal)
@@ -207,8 +222,16 @@ fn preflight_with_expr_and_negotiate_preflight_fail_closed_matrix() {
         capabilities: set(&["time.now"]),
         certified: false,
     };
-    let uncert_refusal =
-        negotiate_preflight("world-preflight", "web", &doc, &uncert_scan, None, &ctx, None, 9);
+    let uncert_refusal = negotiate_preflight(
+        "world-preflight",
+        "web",
+        &doc,
+        &uncert_scan,
+        None,
+        &ctx,
+        None,
+        9,
+    );
     assert!(matches!(
         uncert_refusal,
         Err(ref refusal) if refusal.scanned_uncertified
@@ -223,8 +246,16 @@ fn preflight_with_expr_and_negotiate_preflight_fail_closed_matrix() {
         user_denied: &denied,
         release_digest: "sha256:preflight-contract-v1",
     };
-    let unsat_refusal =
-        negotiate_preflight("world-preflight", "web", &doc, &ok_scan, None, &unsat_ctx, None, 9);
+    let unsat_refusal = negotiate_preflight(
+        "world-preflight",
+        "web",
+        &doc,
+        &ok_scan,
+        None,
+        &unsat_ctx,
+        None,
+        9,
+    );
     assert!(matches!(
         unsat_refusal,
         Err(ref refusal) if refusal.shortfall.is_some() && !refusal.remediations.is_empty()

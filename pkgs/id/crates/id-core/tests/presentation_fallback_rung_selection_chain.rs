@@ -26,7 +26,10 @@ fn resolve_exhaustively_picks_first_available_rung_at_or_below_start() {
             assert_eq!(resolved.rung, rungs[expected_idx]);
             match expected_idx {
                 0 => assert_eq!(resolved.art, RenderedArt::Asset("rich@1".parse().unwrap())),
-                1 => assert_eq!(resolved.art, RenderedArt::Asset("static@1".parse().unwrap())),
+                1 => assert_eq!(
+                    resolved.art,
+                    RenderedArt::Asset("static@1".parse().unwrap())
+                ),
                 2 => assert_eq!(resolved.art, RenderedArt::Asset("tiles@1".parse().unwrap())),
                 _ => assert_eq!(resolved.art, RenderedArt::Glyph(Glyph::new("G").unwrap())),
             }

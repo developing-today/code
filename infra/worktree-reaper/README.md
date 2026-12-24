@@ -146,3 +146,13 @@ Initial rollout ran: build + tests on the laptop → dry-run against the
 live farm with hand re-verification of sampled candidates → one
 supervised live run → timer install. Once the PR merges, reinstall from
 `~/git/code` per the Install section and remove the bootstrap worktree.
+
+## Schedule Registry
+
+`worktree-reaper.timer` (`OnCalendar=hourly`, `Persistent=true`,
+`RandomizedDelaySec=10m`, triggering `worktree-reaper.service`; managed via
+Home Manager `nixos/home/worktree-reaper.nix` on `amd` and mirrored by
+`systemd/worktree-reaper.timer`) is tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
+**Surface 2b**. Update the registry whenever the timer cadence, randomization
+window, or deployment state changes.

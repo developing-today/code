@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocList
 
 ## LoRa Link-Budget Calculator (#26020).
 ##
@@ -86,14 +87,7 @@ init : U64 -> Model
 init = |_seed| { set: Bool.False, tx: 0, gain_tx: 0, gain_rx: 0, sens: 0, freq: 0, dist: 0, loss: 0, fade: 0, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => fail(model, "Use at most 200 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: "Free space ignores terrain, the Earth's curve and obstacles, so real ranges are far shorter; keep the Fresnel zone clear and add a fade margin. ${help}" }
-    Reset => init(0)
-    Example => apply(apply(init(0), ["link", "14", "2", "2", "-137", "915"]), ["distance", "10"])
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "Free space ignores terrain, the Earth's curve and obstacles, so real ranges are far shorter; keep the Fresnel zone clear and add a fade margin. ${help}", { reset: init, example: |_m| apply(apply(init(0), ["link", "14", "2", "2", "-137", "915"]), ["distance", "10"]), apply })
 
 fail : Model, Str -> Model
 fail = |model, message| { ..model, ok: Bool.False, message }
@@ -176,14 +170,11 @@ link = |model, words| {
 
 ## ---- parsing and formatting ---------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 pow2 : U64 -> U64
-pow2 = |k| List.fold(range(0, k), 1, |acc, _i| acc * 2)
+pow2 = |k| List.fold(RocList.range(0, k), 1, |acc, _i| acc * 2)
 
 pow10 : U64 -> U64
-pow10 = |k| List.fold(range(0, k), 1, |acc, _i| acc * 10)
+pow10 = |k| List.fold(RocList.range(0, k), 1, |acc, _i| acc * 10)
 
 ## A signed decimal with at most `places` decimals, scaled to a whole
 ## number of 10^-places.
@@ -213,7 +204,7 @@ group : Str -> Str
 group = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    Str.from_utf8_lossy(List.fold(range(0, n), [], |acc, i| {
+    Str.from_utf8_lossy(List.fold(RocList.range(0, n), [], |acc, i| {
         b = List.get(bytes, i) ?? 48
         if i > 0 and (n - i) % 3 == 0 { List.concat(acc, [44, b]) } else { List.append(acc, b) }
     }))
@@ -255,7 +246,7 @@ db_text = |v| {
 km : U64 -> Str
 km = |m| {
     text = fixed(m, 3)
-    trimmed = List.fold(range(0, 3), Str.to_utf8(text), |acc, _i| if (List.last(acc) ?? 0) == 48 { List.drop_last(acc, 1) } else { acc })
+    trimmed = List.fold(RocList.range(0, 3), Str.to_utf8(text), |acc, _i| if (List.last(acc) ?? 0) == 48 { List.drop_last(acc, 1) } else { acc })
     cut = if (List.last(trimmed) ?? 0) == 46 { List.drop_last(trimmed, 1) } else { trimmed }
     "${Str.from_utf8_lossy(cut)} km"
 }
@@ -274,9 +265,9 @@ one = 1073741824
 ## log2(n) for 1 <= n < 2^34, with 30 fractional bits.
 log2q : U64 -> U64
 log2q = |n| {
-    k = List.fold(range(1, 40), 0, |acc, j| if n >= pow2(j) { j } else { acc })
+    k = List.fold(RocList.range(1, 40), 0, |acc, j| if n >= pow2(j) { j } else { acc })
     start = n * one / pow2(k)
-    frac = List.fold(range(0, 30), { y: start, f: 0 }, |acc, _i| {
+    frac = List.fold(RocList.range(0, 30), { y: start, f: 0 }, |acc, _i| {
         y = acc.y * acc.y / one
         if y >= 2 * one { { y: y / 2, f: acc.f * 2 + 1 } } else { { y, f: acc.f * 2 } }
     }).f
@@ -302,7 +293,7 @@ undb20 = |x| {
     e = x * one / 60206
     whole = e / one
     frac = e % one
-    scaled = List.fold(range(0, 30), one, |acc, i| {
+    scaled = List.fold(RocList.range(0, 30), one, |acc, i| {
         if (frac / pow2(29 - i)) % 2 == 1 { acc * (List.get(roots, i) ?? one) / one } else { acc }
     })
     if whole >= 30 { scaled * pow2(whole - 30) } else { (scaled + pow2(29 - whole)) / pow2(30 - whole) }
@@ -318,7 +309,7 @@ path_loss : U64, U64 -> I64
 path_loss = |m, khz| db20(m) + db20(khz) - 1200000 + fspl_constant
 
 isqrt : U64 -> U64
-isqrt = |n| List.fold(range(0, 32), 0, |r, i| {
+isqrt = |n| List.fold(RocList.range(0, 32), 0, |r, i| {
     c = r + pow2(31 - i)
     if c * c <= n { c } else { r }
 })

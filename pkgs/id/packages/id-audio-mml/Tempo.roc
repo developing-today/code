@@ -1,6 +1,16 @@
 ## Map monotonic tick boundaries at one constant tempo.
 Tempo := {}.{
-    Failure := [InvalidTempo, OutsideTrackLimit, ReversedSpan].{}
+    Failure := [InvalidTempo, OutsideTrackLimit, ReversedSpan].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidTempo => 0
+            OutsideTrackLimit => 1
+            ReversedSpan => 2
+        }
+    }
 
     ## Microseconds from track start, rounded down once at the boundary.
     at : U64, U64 -> Try(U64, Failure)
@@ -41,10 +51,10 @@ expect Tempo.is_valid_bpm(20) == Bool.True
 expect Tempo.is_valid_bpm(400) == Bool.True
 expect Tempo.is_valid_bpm(401) == Bool.False
 expect Tempo.beats_to_ticks(4) == 64
-expect Tempo.micros_per_quarter(120) == Ok(500_000)
-expect Tempo.micros_per_tick(120) == Ok(31_250)
-expect Tempo.at(120, 32) == Ok(1_000_000)
-expect Tempo.span(120, 16, 32) == Ok(500_000)
-expect Tempo.span(10, 0, 16) == Err(Tempo.Failure.InvalidTempo)
-expect Tempo.span(120, 0, 12_289) == Err(Tempo.Failure.OutsideTrackLimit)
-expect Tempo.span(120, 16, 8) == Err(Tempo.Failure.ReversedSpan)
+expect (match Tempo.micros_per_quarter(120) { Ok(got__) => got__ == 500_000, _ => Bool.False })
+expect (match Tempo.micros_per_tick(120) { Ok(got__) => got__ == 31_250, _ => Bool.False })
+expect (match Tempo.at(120, 32) { Ok(got__) => got__ == 1_000_000, _ => Bool.False })
+expect (match Tempo.span(120, 16, 32) { Ok(got__) => got__ == 500_000, _ => Bool.False })
+expect (match Tempo.span(10, 0, 16) { Err(Tempo.Failure.InvalidTempo) => Bool.True, _ => Bool.False })
+expect (match Tempo.span(120, 0, 12_289) { Err(Tempo.Failure.OutsideTrackLimit) => Bool.True, _ => Bool.False })
+expect (match Tempo.span(120, 16, 8) { Err(Tempo.Failure.ReversedSpan) => Bool.True, _ => Bool.False })

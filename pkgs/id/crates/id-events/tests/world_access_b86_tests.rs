@@ -64,5 +64,9 @@ fn world_access_trait_resolves_membership_and_referencing_worlds() {
         access.worlds_referencing(&Hash::from_bytes([1u8; 32])),
         vec!["alpha".to_owned(), "beta".to_owned()]
     );
-    assert!(access.worlds_referencing(&Hash::from_bytes([2u8; 32])).is_empty());
+    assert!(
+        access
+            .worlds_referencing(&Hash::from_bytes([2u8; 32]))
+            .is_empty()
+    );
 }

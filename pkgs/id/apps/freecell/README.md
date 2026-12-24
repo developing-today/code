@@ -1,6 +1,6 @@
 # FreeCell (freecell)
 
-FreeCell solitaire for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26271).
+FreeCell solitaire for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (#26271).
 
 The app is pure: it reads no clock and no random source. Deal N comes from the classic numbered-deal generator, so deal 1 starts `JD 2D 9H JC 5D 7H 7C 5H` here and in other FreeCell programs that number their deals the same way. The same commands give the same game on every platform.
 
@@ -34,6 +34,13 @@ Places are columns `1` to `8`, free cells `a` to `d` and home `h`. Between colum
 Records carry the deal number, the columns, the free cells, the home piles, the move count, the journal and an `app_result` whose outcome is `won` or `in_progress`.
 
 A snapshot holds the same table. A restore refuses a snapshot that does not hold each of the 52 cards exactly once, counting the cards each home pile stands for, and starts deal 1 instead.
+
+## Manifest metadata (`app.toml`)
+
+- **App ID / Route:** `freecell` (`FreeCell`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/freecell`)
+- **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/freecell-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 13 inline `expect` tests in `core/App.roc`)
 
 ## Build and test
 

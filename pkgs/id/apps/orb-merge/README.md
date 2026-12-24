@@ -32,22 +32,22 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `left` / `a` / `h` | Aim left by 40 board units (1 column) |
-| `right` / `d` / `l` | Aim right by 40 board units (1 column) |
-| `col <0-20>` | Aim directly at column `n` (`x = n * 40`) |
-| `x <0-800>` | Aim directly at exact integer board coordinate `x` |
-| `drop` / `space` / `" "` | Drop the next orb at the current aim position |
-| `drop <0-800>` | Aim at `x` and drop immediately |
-| `scout` | Preview landing `y`, support (`floor` or `stack`), and merge outcome |
-| `next` | Show the 3-orb preview queue without advancing the RNG |
-| `orbs` | Toggle exact integer orb list inspector (`id:tT@x,y`) |
-| `trace` / `replay` | Toggle `id-replay-overlay` attempt timeline & failure markers |
-| `seed <n>` | Restart with normalized deterministic seed `n mod 1_000_000` |
-| `reset` / `retry` | Archive the current run into the replay overlay and restart same seed |
-| `records` | Toggle raw JSON export (`stdio_program` and `view`) |
-| `help` / `legend` | Toggle command reference or tier radius legend |
+| Command                  | Effect                                                                |
+| ------------------------ | --------------------------------------------------------------------- |
+| `left` / `a` / `h`       | Aim left by 40 board units (1 column)                                 |
+| `right` / `d` / `l`      | Aim right by 40 board units (1 column)                                |
+| `col <0-20>`             | Aim directly at column `n` (`x = n * 40`)                             |
+| `x <0-800>`              | Aim directly at exact integer board coordinate `x`                    |
+| `drop` / `space` / `" "` | Drop the next orb at the current aim position                         |
+| `drop <0-800>`           | Aim at `x` and drop immediately                                       |
+| `scout`                  | Preview landing `y`, support (`floor` or `stack`), and merge outcome  |
+| `next`                   | Show the 3-orb preview queue without advancing the RNG                |
+| `orbs`                   | Toggle exact integer orb list inspector (`id:tT@x,y`)                 |
+| `trace` / `replay`       | Toggle `id-replay-overlay` attempt timeline & failure markers         |
+| `seed <n>`               | Restart with normalized deterministic seed `n mod 1_000_000`          |
+| `reset` / `retry`        | Archive the current run into the replay overlay and restart same seed |
+| `records`                | Toggle raw JSON export (`stdio_program` and `view`)                   |
+| `help` / `legend`        | Toggle command reference or tier radius legend                        |
 
 ## Export & Save Schemas
 
@@ -64,6 +64,13 @@ Emits a single valid JSON object containing:
 
 `snapshot` produces `OM1:<seed>:<count>:<tape>`, where `<tape>` is `;`-separated canonical commands.
 `restore` strictly validates the `OM1` prefix, canonical decimal `seed` (`< 1_000_000`) and `count` (`<= 512`), replays every command from `init(seed)`, and verifies `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+
+## Manifest (`app.toml`)
+
+- **App**: `id = "orb-merge"`, `version = "0.1.0"`, `primary_genre = "casual"`, `genres = ["casual", "physics", "merge", "replay-overlay"]`
+- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `mode = "adapter"`, `route = "/orb-merge"`, `wasm_bundle = "web/orb-merge-web.wasm"`
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
 
 ## Verification
 

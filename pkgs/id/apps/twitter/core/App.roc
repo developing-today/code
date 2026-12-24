@@ -1,6 +1,8 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
+import kit.Commands
 
 ## Twitter / Microblog Feed.
 ##
@@ -99,22 +101,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -130,15 +117,15 @@ apply_json_cmd = |model, doc| {
         )
     } else if kind == "poll" {
         q = str_field(doc, "question")
-        opts = List.map(arr_field(doc, "options"), |v| { label: as_str_or_empty(v), votes: 0 })
+        opts = List.map(RocJson.get_array_or(doc, "options", []), |v| { label: as_str_or_empty(v), votes: 0 })
         pid_str = "poll-${U64.to_str(List.len(model.polls) + 1)}"
         { ..model, polls: List.append(model.polls, { id: pid_str, question: q, options: opts }), outcome: "poll-created" }
     } else if kind == "vote" {
-        vote_poll(model, str_field(doc, "poll_id"), u64_field(doc, "option"))
+        vote_poll(model, str_field(doc, "poll_id"), RocJson.get_number_u64_or(doc, "option", 0))
     } else if kind == "petname" {
         set_petname(model, str_field(doc, "viewer"), str_field(doc, "target_did"), str_field(doc, "petname"))
     } else if kind == "verify_did" or kind == "atproto_verify" {
-        verify_atproto(model, str_field(doc, "did"), str_field(doc, "handle"), u64_field(doc, "rev"), bool_field(doc, "sig_valid"))
+        verify_atproto(model, str_field(doc, "did"), str_field(doc, "handle"), RocJson.get_number_u64_or(doc, "rev", 0), RocJson.get_bool_or(doc, "sig_valid", Bool.False))
     } else {
         model
     }
@@ -166,19 +153,19 @@ apply_line_cmd = |model, raw_line| {
         }
         "reply" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             m1 = add_post(model, "", "guest", sp.rest, sp.first, "")
             { ..m1, stdio_reply: "REPLIED target=${sp.first} outcome=${m1.outcome}" }
         }
         "quote" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             m1 = add_post(model, "", "guest", sp.rest, "", sp.first)
             { ..m1, stdio_reply: "QUOTED target=${sp.first} outcome=${m1.outcome}" }
         }
         "petname" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             m1 = set_petname(model, "guest", sp.first, sp.rest)
             { ..m1, stdio_reply: "PETNAME did=${sp.first} name=${sp.rest}" }
         }
@@ -209,7 +196,7 @@ add_post = |model, raw_id, author, body, reply_to, quote_of| {
     # Enforce 280 Unicode scalar cap without reusing Str after Str.to_utf8.
     b = Str.to_utf8(body)
     chars = utf8_scalar_count(b)
-    clean_body = bytes_to_str(b)
+    clean_body = RocText.text_of(b)
     if chars == 0 {
         { ..model, outcome: "bad_args" }
     } else if chars > 280 {
@@ -375,32 +362,32 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "TW1" {
             init(0)
         } else {
-            posts = List.map(arr_field(doc, "posts"), |i| {
+            posts = List.map(RocJson.get_array_or(doc, "posts", []), |i| {
                 id: str_field(i, "id"),
                 author: str_field(i, "author"),
                 body: str_field(i, "body"),
                 reply_to: str_field(i, "reply_to"),
                 quote_of: str_field(i, "quote_of"),
-                seq: u64_field(i, "seq"),
+                seq: RocJson.get_number_u64_or(i, "seq", 0),
             })
-            petnames = List.map(arr_field(doc, "petnames"), |i| {
+            petnames = List.map(RocJson.get_array_or(doc, "petnames", []), |i| {
                 viewer: str_field(i, "viewer"),
                 target_did: str_field(i, "target_did"),
                 petname: str_field(i, "petname"),
             })
-            identities = List.map(arr_field(doc, "identities"), |i| {
+            identities = List.map(RocJson.get_array_or(doc, "identities", []), |i| {
                 did: str_field(i, "did"),
                 handle: str_field(i, "handle"),
-                verified: bool_field(i, "verified"),
-                rev: u64_field(i, "rev"),
+                verified: RocJson.get_bool_or(i, "verified", Bool.False),
+                rev: RocJson.get_number_u64_or(i, "rev", 0),
             })
             {
                 posts: posts,
                 polls: [],
                 petnames: petnames,
                 identities: identities,
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY twitter",
@@ -413,43 +400,13 @@ restore = |text| match RocJson.decode(text) {
 utf8_scalar_count : List(U8) -> U64
 utf8_scalar_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-bool_field : RocJson, Str -> Bool
-bool_field = |val, key| match RocJson.as_bool(field(val, key)) {
-    Ok(b) => b
-    Err(_) => Bool.False
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str
@@ -459,19 +416,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -484,12 +429,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 

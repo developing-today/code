@@ -14,3 +14,5 @@ mv fifteen-puzzle-web.wasm.opt fifteen-puzzle-web.wasm
 $WASM_TOOLS strip fifteen-puzzle-web.wasm -o fifteen-puzzle-web.wasm.stripped
 mv fifteen-puzzle-web.wasm.stripped fifteen-puzzle-web.wasm
 $WASM_TOOLS validate fifteen-puzzle-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget fifteen-puzzle fifteen-puzzle-web.wasm

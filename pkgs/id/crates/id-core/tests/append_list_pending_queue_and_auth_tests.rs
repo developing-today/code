@@ -41,13 +41,22 @@ fn pending_queue_is_approver_only_and_preserves_submission_order() {
 
     let (h1, s1) = sign_obj(&guest, b"first");
     let (h2, s2) = sign_obj(&guest, b"second");
-    assert_eq!(srv.own_state("q/list", &guest.verifying_key(), &h1), Ok(None));
+    assert_eq!(
+        srv.own_state("q/list", &guest.verifying_key(), &h1),
+        Ok(None)
+    );
 
-    let id1 = match srv.submit("q/list", b"first", &h1, &guest.verifying_key(), &s1).unwrap() {
+    let id1 = match srv
+        .submit("q/list", b"first", &h1, &guest.verifying_key(), &s1)
+        .unwrap()
+    {
         SubmitOutcome::Pending(id) => id,
         other => panic!("expected Pending, got {other:?}"),
     };
-    let id2 = match srv.submit("q/list", b"second", &h2, &guest.verifying_key(), &s2).unwrap() {
+    let id2 = match srv
+        .submit("q/list", b"second", &h2, &guest.verifying_key(), &s2)
+        .unwrap()
+    {
         SubmitOutcome::Pending(id) => id,
         other => panic!("expected Pending, got {other:?}"),
     };
@@ -57,8 +66,14 @@ fn pending_queue_is_approver_only_and_preserves_submission_order() {
         Ok(Some(SubmissionState::Pending(id1)))
     );
 
-    assert_eq!(srv.pending("q/list", &member.verifying_key()), Err(Refusal::NotAuthorized));
-    assert_eq!(srv.pending("q/list", &guest.verifying_key()), Err(Refusal::NotAuthorized));
+    assert_eq!(
+        srv.pending("q/list", &member.verifying_key()),
+        Err(Refusal::NotAuthorized)
+    );
+    assert_eq!(
+        srv.pending("q/list", &guest.verifying_key()),
+        Err(Refusal::NotAuthorized)
+    );
 
     let q = srv.pending("q/list", &approver.verifying_key()).unwrap();
     assert_eq!(q.len(), 2);

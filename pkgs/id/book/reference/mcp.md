@@ -91,17 +91,17 @@ Two further rules are enforced in the same layer:
 
 The ceiling and quota come from a `RoleGrant`, set by the owner at grant time and never widened by the session:
 
-| Field            | Meaning                                                       |
-| ---------------- | ------------------------------------------------------------- |
-| `agent_key`      | `[u8; 32]`, the agent's key.                                  |
-| `agent_label`    | The agent's label.                                            |
-| `owner`          | The granting owner.                                           |
-| `world`          | The world the grant covers.                                   |
-| `capability_ref` | The delegation/grant record ID, stamped on every audit event. |
-| `ceiling`        | A `CapabilityCeiling`.                                        |
-| `role`           | The role name (`String`) the grant was made under; keys the per-role quota ledger. |
+| Field            | Meaning                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `agent_key`      | `[u8; 32]`, the agent's key.                                                           |
+| `agent_label`    | The agent's label.                                                                     |
+| `owner`          | The granting owner.                                                                    |
+| `world`          | The world the grant covers.                                                            |
+| `capability_ref` | The delegation/grant record ID, stamped on every audit event.                          |
+| `ceiling`        | A `CapabilityCeiling`.                                                                 |
+| `role`           | The role name (`String`) the grant was made under; keys the per-role quota ledger.     |
 | `quota_class`    | A `QuotaClass` defining the role's `Quota` budget and replenishment cadence (`#8301`). |
-| `rate_limits`    | A list of `RateLimit{tool, max_calls, window_secs}`.          |
+| `rate_limits`    | A list of `RateLimit{tool, max_calls, window_secs}`.                                   |
 
 `CapabilityCeiling` has four sets — `tools`, `worlds`, `object_classes`, `program_allowlist` — all `BTreeSet<String>`. Anything unnamed in the relevant set is outside the ceiling.
 
@@ -135,15 +135,15 @@ as a `ParkEvent{kind: "agent_parked", reason: "quota_exhausted", …}`. Parking 
 
 `AuditOutcome` records what happened to each action:
 
-| Outcome                                          | Meaning                                                                                                               |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `Executed`                                       | The action ran.                                                                                                       |
-| `RefusedCeiling{detail}`                         | Outside the capability ceiling; `detail` names what fell outside.                                                     |
-| `RefusedQuota{axis}`                             | A quota axis could not pay; `axis` names which one.                                                                   |
-| `RefusedParked`                                  | The agent is already parked.                                                                                          |
-| `RefusedStaleInput{token, current}`              | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).                             |
-| `RefusedRateLimit{tool, limit, window_secs}`     | The tool's sliding-window limit was hit (`limit` is the admitted-calls cap for the window).                           |
-| `RefusedBridge{detail}`                          | The policy layer admitted the action and the bridge returned an error (`NotJoined`, `AlreadyJoined`, `UnknownTool`, etc.); the charge stands. |
+| Outcome                                      | Meaning                                                                                                                                       |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Executed`                                   | The action ran.                                                                                                                               |
+| `RefusedCeiling{detail}`                     | Outside the capability ceiling; `detail` names what fell outside.                                                                             |
+| `RefusedQuota{axis}`                         | A quota axis could not pay; `axis` names which one.                                                                                           |
+| `RefusedParked`                              | The agent is already parked.                                                                                                                  |
+| `RefusedStaleInput{token, current}`          | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).                                                     |
+| `RefusedRateLimit{tool, limit, window_secs}` | The tool's sliding-window limit was hit (`limit` is the admitted-calls cap for the window).                                                   |
+| `RefusedBridge{detail}`                      | The policy layer admitted the action and the bridge returned an error (`NotJoined`, `AlreadyJoined`, `UnknownTool`, etc.); the charge stands. |
 
 The agent is the audit subject, never its editor: the audit log and the spend figures are exposed to the agent read-only.
 

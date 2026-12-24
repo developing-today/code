@@ -109,3 +109,14 @@ the original byte start (giving byte offset 6) and call
 reuse the old UTF-16 stop: the replacement occupies one code unit
 while the emoji occupied two. If the text revision changed between
 selection and edit, reject it or use an editor-specific rebase.
+
+### Exported API and nominal types
+
+- **`AsciiWords`**:
+  - Nominal types: `Style` (`Kebab`, `Snake`, `Dot`, `Camel`, `Pascal`, `Title`, `Constant`), `SlugPreview` (`{ slug, omitted_words }`).
+  - Tokenization, formatting, & inspection: `split`, `slug`, `slug_preview`, `format_words`, `convert`, `join`, `word_count`.
+  - Case & identifier predicates (bounded by `max_bytes`): `is_ascii_identifier`, `is_kebab_case`, `is_snake_case`, `is_constant_case`, `is_camel_case`, `is_pascal_case`, `is_dot_case`, `is_title_case`.
+- **`EditSpan`**:
+  - Nominal types: `Span` (`{ start, old_end, new_end }`), `Failure` (`TooManyBytes`), `ByteRange` (`{ start, stop }`), `Window` (`Empty`, `Bytes(ByteRange)`), `WindowFailure` (`TooManyBytes`, `InvalidRange`), `ReplaceFailure` (`TooManyBytes`, `InvalidRange`, `SplitScalar`).
+  - Constants & span/boundary helpers: `max_bytes` (`4096`), `is_empty`, `old_len`, `new_len`, `map_offset` (translate a byte offset in `old` into `new`), `is_boundary`, `prefix_boundary`, `suffix_boundary`, `contained_window`, `snap_window` (smallest enclosing whole-scalar byte range), `between`, `apply_span` (reconstruct `new` from `old` via a `between` span), `invert` (symmetric undo span from an applied span and its original slice; applying it to `new` with `old` as source restores `old`), `replace_range`, `slice_exact`.
+  - UTF-16 bridge helpers: `byte_to_utf16`, `utf16_to_byte`, `utf16_range_to_bytes`, `byte_range_to_utf16`, `utf16_len`.

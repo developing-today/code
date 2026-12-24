@@ -12,9 +12,9 @@ climbs, and lean back to stop a nose dive on descents.
 Declared in `app.toml`:
 
 - `id`: `"stunt-bike-trials"`, `route`: `"/stunt-bike-trials"`, `mode`: `"adapter"`
-- `supported`: `["roc-world", "roc-web-wasm", "roc-stdio"]`
+- `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/stunt-bike-trials-web.wasm"`
-- `purity`: `"pure"`, `permissions`: `[]`
+- `purity`: `"impure"`, `permissions`: `["time.tick"]`
 - `wants`: returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `running` and `state == riding`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise.
 
 ## Controls

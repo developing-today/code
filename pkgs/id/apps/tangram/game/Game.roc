@@ -1,4 +1,7 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocList
+import midway.HistorySave
 
 # Tangram: fit the seven tans (two large triangles, a medium triangle, two
 # small triangles, a square and a parallelogram) into a seeded silhouette.
@@ -385,7 +388,7 @@ imax = |a, b| if a > b { a } else { b }
 
 roll : U64, U64 -> { value : U64, rng : U64 }
 roll = |rng, n| {
-    next = xorshift(rng)
+    next = Rng.step(rng)
     { value: next % n, rng: next }
 }
 
@@ -407,7 +410,7 @@ relocate = |poses, i, rng0| {
     r4 = roll(r3.rng, span_y)
     x = ux - 2 + r3.value.to_i64_wrap()
     y = uy - 2 + r4.value.to_i64_wrap()
-    next = set_at(poses, i, pose(rot, r2.value, at(x, y)))
+    next = RocList.replace_at(poses, i, pose(rot, r2.value, at(x, y)))
     polys = shapes_of(next)
     nb = bounds(polys)
     moved = poly_at(polys, i)
@@ -506,7 +509,7 @@ settle = |model, poses, message| {
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
-    NewPuzzle => new_puzzle(model.seed, xorshift(model.puzzle))
+    NewPuzzle => new_puzzle(model.seed, Rng.step(model.puzzle))
     Invalid => model
     _ => if model.solved { model } else { play(model, command) }
 }
@@ -518,7 +521,7 @@ play = |model, command| match command {
         match List.first(wrong) {
             Ok(i) => {
                 hinted = { ..model, hints: model.hints + 1 }
-                settle(hinted, set_at(model.poses, i, pose_at(model.target, i)), "Hint: ${name_at(names, i)} is in place.")
+                settle(hinted, RocList.replace_at(model.poses, i, pose_at(model.target, i)), "Hint: ${name_at(names, i)} is in place.")
             }
             Err(_) => model
         }
@@ -543,7 +546,7 @@ play = |model, command| match command {
 }
 
 shift : Model, U64, Pose, Str -> Model
-shift = |model, i, next, verb| if fits(corners(i, next)) { settle(model, set_at(model.poses, i, next), "${name_at(names, i)} ${verb}.") } else { model }
+shift = |model, i, next, verb| if fits(corners(i, next)) { settle(model, RocList.replace_at(model.poses, i, next), "${name_at(names, i)} ${verb}.") } else { model }
 
 name_at : List(Str), U64 -> Str
 name_at = |list, i| List.get(list, i) ?? ""
@@ -675,7 +678,7 @@ hash : Model -> U64
 hash = |model| {
     solved_flag = if model.solved { 1 } else { 0 }
     words = List.concat(List.concat(List.append(pose_words(model.poses), 999), pose_words(model.target)), [model.moves, model.hints, solved_flag])
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w)))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
 q_text : Q -> Str
@@ -693,19 +696,16 @@ q_text = |x| {
 pose_text : U64, Pose -> Str
 pose_text = |i, p| "${name_at(names, i)} turn ${p.rot.to_str()} flip ${p.flip.to_str()} at ${q_text(p.at.x)},${q_text(p.at.y)}"
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
-
 ## Public records: every piece's position, how many fit, the board and a hash.
 records : Model -> Str
 records = |model| {
     p = progress(model)
     outcome = if model.solved { "finished" } else { "in_progress" }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("tangram") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "pieces", value: json_strings(List.map_with_index(model.poses, |x, i| pose_text(i, x))) },
+        { key: "pieces", value: RocJson.from_strings(List.map_with_index(model.poses, |x, i| pose_text(i, x))) },
         { key: "inside", value: RocJson.Number(p.inside.to_str()) },
         { key: "overlaps", value: RocJson.Number(p.overlaps.to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
@@ -722,64 +722,21 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String("${p.inside.to_str()} of 7 pieces inside in ${model.moves.to_str()} moves") },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: json_strings(model.history) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, entry| {
-            next = update(acc.model, 0, entry)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
+restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
-
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
-
 
 
 # --- tests -------------------------------------------------------------------------
@@ -793,10 +750,7 @@ line_at = |model, i| List.get(Str.split_on(view(model), "\n"), i) ?? ""
 hints_all : List(Str)
 hints_all = List.repeat("hint", 7)
 
-
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect hash(init(0)) == 5890363579250891761
 

@@ -362,6 +362,15 @@ impl TaskDelegation {
         assignee: &Assignee,
         now: u64,
     ) -> Result<(), DelegationError> {
+        if let Assignee::Agent { agent, .. } = assignee {
+            let valid_agent = agent.len() == 64
+                && agent
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+            if !valid_agent {
+                return Err(DelegationError::NotAssignee);
+            }
+        }
         if registry.record(assignee.acting_role()).is_none() {
             return Err(DelegationError::UnknownRole);
         }
@@ -476,6 +485,14 @@ impl TaskDelegation {
                 .iter()
                 .find(|i| i.id == item)
                 .ok_or(DelegationError::Surface(SurfaceError::UnknownItem))?;
+            if view
+                .definition
+                .closing_states
+                .iter()
+                .any(|s| s == &entry.state)
+            {
+                return Err(DelegationError::NotPermitted);
+            }
             if let Some(claim) = entry.claim.as_ref().filter(|c| c.expires_at > now) {
                 return Err(DelegationError::Surface(SurfaceError::Contended {
                     holder: claim.holder.clone(),
@@ -1299,5 +1316,98 @@ mod tests {
             Some(label(&actor(1, "participant")).as_str())
         );
         assert_eq!(done.claimant.as_deref(), Some(label(&reviewer).as_str()));
+    }
+
+    #[test]
+    fn malformed_agent_assignee_and_closed_reassignment_are_refused() {
+        let (registry, mut surfaces, mut tasks) = setup();
+        let mut l1 = ledger(1, "participant", 20);
+        let mut l4 = ledger(4, "reviewer", 20);
+        let reviewer = actor(4, "reviewer");
+
+        // Empty, uppercase, and non-hex agent keys are refused up front with zero charge.
+        for bad_agent in [
+            "".to_owned(),
+            "not-hex".to_owned(),
+            agent(0xab).to_hex().to_uppercase(),
+        ] {
+            assert_eq!(
+                tasks.create(
+                    &mut surfaces,
+                    &registry,
+                    &actor(1, "participant"),
+                    Some(&mut l1),
+                    BOARD,
+                    draft("bad assignee"),
+                    Assignee::Agent {
+                        agent: bad_agent,
+                        role: "participant".to_owned(),
+                    },
+                    T0,
+                ),
+                Err(DelegationError::NotAssignee)
+            );
+        }
+        assert_eq!(l1.spend_at(T0), Quota::zero());
+
+        // Create, claim, and close a task as reviewer, then verify reassignment is refused.
+        let item = tasks
+            .create(
+                &mut surfaces,
+                &registry,
+                &owner(),
+                None,
+                BOARD,
+                draft("finish me"),
+                Assignee::role("reviewer"),
+                T0,
+            )
+            .unwrap();
+        let v = version(&mut surfaces, &registry, item);
+        tasks
+            .claim(
+                &mut surfaces,
+                &registry,
+                &reviewer,
+                Some(&mut l4),
+                BOARD,
+                item,
+                v,
+                T0 + 1,
+            )
+            .unwrap();
+        let v = version(&mut surfaces, &registry, item);
+        tasks
+            .transition(
+                &mut surfaces,
+                &registry,
+                &reviewer,
+                Some(&mut l4),
+                BOARD,
+                item,
+                "done",
+                v,
+                T0 + 2,
+            )
+            .unwrap();
+        // No owner_release step: under current production, transitioning
+        // into a closing state ends any claim itself (work_surfaces
+        // transition: "Moving into a closing state … ends any claim"), so
+        // there is no claim left to release after the close.
+
+        assert_eq!(
+            tasks.assign(
+                &mut surfaces,
+                &registry,
+                &actor(1, "participant"),
+                Some(&mut l1),
+                BOARD,
+                item,
+                Assignee::role("participant"),
+                T0 + 4,
+            ),
+            Err(DelegationError::NotPermitted)
+        );
+        assert_eq!(l1.spend_at(T0 + 4), Quota::zero());
     }
 }

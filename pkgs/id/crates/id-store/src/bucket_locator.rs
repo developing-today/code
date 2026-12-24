@@ -402,13 +402,21 @@ mod tests {
 
         assert_eq!(book.resolve(1, &loc_a_v0).unwrap(), content_a);
         assert_eq!(book.resolve(1, &loc_b_v0).unwrap(), content_b);
-        assert_eq!(book.resolve(2, &loc_a_v0), Err(LocatorError::ForeignLocator));
+        assert_eq!(
+            book.resolve(2, &loc_a_v0),
+            Err(LocatorError::ForeignLocator)
+        );
 
-        let epoch = book.rotate_key(1, BucketKey::from_bytes([9_u8; 32])).unwrap();
+        let epoch = book
+            .rotate_key(1, BucketKey::from_bytes([9_u8; 32]))
+            .unwrap();
         assert_eq!(epoch, 1);
 
         // Old-epoch locators stop resolving; new-epoch locators resolve immediately.
-        assert_eq!(book.resolve(1, &loc_a_v0), Err(LocatorError::ForeignLocator));
+        assert_eq!(
+            book.resolve(1, &loc_a_v0),
+            Err(LocatorError::ForeignLocator)
+        );
         let loc_a_v1 = book.locator_for(1, &content_a).unwrap();
         let loc_b_v1 = book.locator_for(1, &content_b).unwrap();
         assert_eq!(book.resolve(1, &loc_a_v1).unwrap(), content_a);

@@ -118,7 +118,7 @@ apply_json_cmd = |model, pid, doc| {
             title_raw = str_field(doc, "title")
             prio_raw = str_field(doc, "priority")
             sprint = str_field(doc, "sprint")
-            labels = List.map(arr_field(doc, "labels"), as_str_or_empty)
+            labels = List.map(RocJson.get_array_or(doc, "labels", []), as_str_or_empty)
             issue = {
                 id: id,
                 key: "ISS-${U64.to_str(id)}",
@@ -454,17 +454,17 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "JIR1" {
             init(0)
         } else {
-            issues = List.map(arr_field(doc, "issues"), |item| {
+            issues = List.map(RocJson.get_array_or(doc, "issues", []), |item| {
                 id: u64_field(item, "id"),
                 key: str_field(item, "key"),
                 title: str_field(item, "title"),
                 status: str_field(item, "status"),
                 priority: str_field(item, "priority"),
                 sprint: str_field(item, "sprint"),
-                labels: List.map(arr_field(item, "labels"), as_str_or_empty),
+                labels: List.map(RocJson.get_array_or(item, "labels", []), as_str_or_empty),
             })
-            hard = List.map(arr_field(doc, "dag_edges"), decode_edge)
-            soft = List.map(arr_field(doc, "soft_links"), decode_edge)
+            hard = List.map(RocJson.get_array_or(doc, "dag_edges", []), decode_edge)
+            soft = List.map(RocJson.get_array_or(doc, "soft_links", []), decode_edge)
             {
                 issues: issues,
                 dag_edges: hard,
@@ -497,17 +497,8 @@ decode_edge = |val| match RocJson.as_array(val) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
@@ -525,13 +516,7 @@ as_u64 = |val| match RocJson.as_number(val) {
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| as_u64(field(val, key))
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
-}
+u64_field = |val, key| as_u64(RocJson.get_or_null(val, key))
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|

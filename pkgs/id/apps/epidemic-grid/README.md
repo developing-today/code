@@ -30,4 +30,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/epidemic-grid/stdio/build.sh
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/epidemic-grid` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/epidemic-grid-web.wasm"`.
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/epidemic-grid` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/epidemic-grid-web.wasm"`.

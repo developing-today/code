@@ -2,7 +2,10 @@ import LogicalClock
 
 ## Merge a single replicated text field, retaining deletions as stamped tombstones.
 Register := {}.{
-    Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }.{}
+    Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }.{
+        is_eq : Entry, Entry -> Bool
+        is_eq = |a, b| a.stamp == b.stamp and a.content == b.content
+    }
 
     ## Construct a stamped present-value register entry.
     present : LogicalClock.Stamp, Str -> Entry
@@ -117,8 +120,8 @@ merge_at = |current, changes, index| match List.get(changes, index) {
 
 expect Register.is_deleted(Register.present({ tick: 1, writer: 1 }, "hello")) == Bool.False
 expect Register.is_deleted(Register.deleted({ tick: 2, writer: 1 })) == Bool.True
-expect Register.value(Register.present({ tick: 1, writer: 1 }, "hello")) == Ok("hello")
-expect Register.value(Register.deleted({ tick: 2, writer: 1 })) == Err(Deleted)
+expect (match Register.value(Register.present({ tick: 1, writer: 1 }, "hello")) { Ok(got__) => got__ == "hello", _ => Bool.False })
+expect (match Register.value(Register.deleted({ tick: 2, writer: 1 })) { Err(Deleted) => Bool.True, _ => Bool.False })
 expect Register.text_bytes(Register.present({ tick: 1, writer: 1 }, "café")) == 5
 expect Register.text_bytes(Register.deleted({ tick: 2, writer: 1 })) == 0
-expect Register.merge(Register.present({ tick: 1, writer: 1 }, "old"), Register.deleted({ tick: 2, writer: 1 })) == Ok(Register.deleted({ tick: 2, writer: 1 }))
+expect (match Register.merge(Register.present({ tick: 1, writer: 1 }, "old"), Register.deleted({ tick: 2, writer: 1 })) { Ok(got__) => Register.is_deleted(got__) and got__.stamp.tick == 2 and got__.stamp.writer == 1, _ => Bool.False })

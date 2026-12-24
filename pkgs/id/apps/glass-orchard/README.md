@@ -18,6 +18,7 @@ Share the controls for hotseat play. To claim separate seats in a shared world, 
 Hosts queuing moves can send one event containing the turn (1 to 12), rack (`x` or `z`) and absolute cell (0 to 24, left to right from the top row). For example, `1x0` followed by `2z0` plays the opening above. Numbered moves ignore cursor drift and reject stale or future turns, including a retry after control returns to the same seat. Use plain keys for live input only. Clear queued moves between matches because turn numbers restart.
 
 A version 1 checkpoint holds both seat IDs, the cursor and up to twelve placements. Replay rebuilds the racks, visible layers and totals. On a fresh board, play `xzdxzsxzdxzsxzdxz` one key at a time for a Blue win, 18 to 2.
+
 ## Platforms & Capabilities
 
 `app.toml` declares the runtime contract for `glass-orchard` (web adapter route `/glass-orchard`):

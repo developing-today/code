@@ -12,3 +12,5 @@ fi
 $WASM_OPT -Os --all-features lounge-web.wasm -o lounge-web.wasm.opt && mv lounge-web.wasm.opt lounge-web.wasm
 $WASM_TOOLS strip lounge-web.wasm -o lounge-web.wasm.stripped && mv lounge-web.wasm.stripped lounge-web.wasm
 $WASM_TOOLS validate lounge-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget lounge lounge-web.wasm

@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -70,14 +71,7 @@ init : U64 -> Model
 init = |_seed| { basis: 0, amount: 0, hours: 0, period: 1, rates: [], message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 200 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "${more} ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "${more} ${help}", { reset: init, example, apply })
 
 example : Model -> Model
 example = |_model| apply(apply(init(0), ["salary", "80000", "biweekly"]), ["withhold", "22"])
@@ -95,7 +89,7 @@ div_round : U64, U64 -> U64
 div_round = |n, d| (n * 2 + d) / (d * 2)
 
 two : U64 -> Str
-two = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+two = |n| RocText.zero_pad(n, 2)
 
 three : U64 -> Str
 three = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }

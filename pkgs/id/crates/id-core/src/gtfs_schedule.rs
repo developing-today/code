@@ -990,6 +990,10 @@ fn parse_gtfs_time(value: &str) -> Result<i64, ScheduleError> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod tests {
     #![allow(clippy::expect_used)]
 

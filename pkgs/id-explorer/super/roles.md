@@ -2,7 +2,7 @@
 
 18 December 2026 · [S16 decision](../../../doc/super/status.md#s16--characters) · [#27688](https://github.com/developing-today/code/issues/27688)
 
-**Keep every service usable without a character.** This release has player-controlled visitors only. A future host can demonstrate an interaction or offer an invitation. The visitor still chooses the action at the fixture. There is no new actor, permission, packet, database migration or background job in this decision.
+**Keep every service usable without a character.** This release has player-controlled visitors only (`NPC_COUNT_AT_LAUNCH = 0` and `getActiveNpcActors()` returns `[]`). A future host can demonstrate an interaction or offer an invitation. The visitor still chooses the action at the fixture. No autonomous actor, client-writable role packet or background job ships in this release; however, server-only volunteer role scaffolding is now implemented in [`themes/roles.mjs`](themes/roles.mjs) (6 roles: `receptionist`, `bartender`, `shopkeeper`, `referee`, `curator`, `guest`; 15 `CAPABILITY_KEYS` in `ROLE_CAPABILITIES`; `isReservedServiceId` for `s-` and `isNpcId` for `npc`/`bot`/`ai` prefixes; `assertCapability` throwing `FORBIDDEN_ROLE_CAPABILITY` / HTTP `403`; and `createRoleRegistry`) and persisted in `SuperWorld`'s SQLite `role_assignments(actor, role, granted_by, expires, rev)` table via server-only `getRole` / `setRoleAssignment` helpers in [`world.mjs`](world.mjs), which reject invalid, NPC and `s-` IDs and never copy client-supplied `role`, `badge` or `syncState` fields into presence.
 
 ## Identity, presence and authority
 

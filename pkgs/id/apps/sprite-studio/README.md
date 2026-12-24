@@ -20,15 +20,15 @@ export
 
 This places one pixel on the scout, inserts a mirrored copy of the first frame with a 150 ms duration, and prints a portable patch. The world and web editions advance on host ticks. Use `tick` in stdio to advance by 50 ms. Timing carries fractional frame progress into the next frame.
 
-| Goal | Commands |
-| --- | --- |
-| Find artwork | `list`, `open hero/scout`, `o` for the next sprite |
-| Start fresh | `blank` resets to one transparent frame with the current base. `clear` clears just this frame. |
-| Draw | `move X Y`, `w` `a` `s` `d` or arrows, `x` to paint, `e` to erase, `i` to sample. `dot X Y INK` paints directly. |
-| Select ink | `ink 0` for transparency, `ink 1` through `ink 32` for colors, `+` and `-` to cycle. `theme` changes the preview palette. |
-| Animate | `frame 0`, `[`, `]`, `dupe`, `add` for a transparent frame, `delete`, `flip`, `delay 20` through `delay 10000`, `play`, `stop` |
-| Revise | `undo`, `redo` for up to 24 session edits. Moving the cursor and previewing art are free. |
-| Exchange | `export` prints a single JSON line on stdio. Use the world or web snapshot for the same JSON. Paste `import ` followed by the JSON on one line. |
+| Goal         | Commands                                                                                                                                        |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Find artwork | `list`, `open hero/scout`, `o` for the next sprite                                                                                              |
+| Start fresh  | `blank` resets to one transparent frame with the current base. `clear` clears just this frame.                                                  |
+| Draw         | `move X Y`, `w` `a` `s` `d` or arrows, `x` to paint, `e` to erase, `i` to sample. `dot X Y INK` paints directly.                                |
+| Select ink   | `ink 0` for transparency, `ink 1` through `ink 32` for colors, `+` and `-` to cycle. `theme` changes the preview palette.                       |
+| Animate      | `frame 0`, `[`, `]`, `dupe`, `add` for a transparent frame, `delete`, `flip`, `delay 20` through `delay 10000`, `play`, `stop`                  |
+| Revise       | `undo`, `redo` for up to 24 session edits. Moving the cursor and previewing art are free.                                                       |
+| Exchange     | `export` prints a single JSON line on stdio. Use the world or web snapshot for the same JSON. Paste `import ` followed by the JSON on one line. |
 
 All coordinates and frame indices start at zero. The stdio grid uses `@` for the cursor, `.` for transparency, digits for inks 1–9 and letters A–W for inks 10–32. The world and web hosts render colored Screen cells and switch to half blocks on smaller viewports.
 
@@ -97,24 +97,30 @@ A personal drawing stays on this device unless you publish it. Local names and h
 Import the served module from an app on the same origin. Give each customizable slot a distinct preference key. The picker loads its own styles.
 
 ```js
-import { createCatalog, frameIndex, paint } from '/try/sprites/sdk.mjs'
+import { createCatalog, frameIndex, paint } from "/try/sprites/sdk.mjs";
 
-const catalog = createCatalog()
-const { items, total, next } = await catalog.search({ q: 'forest', limit: 24 })
-const id = await catalog.reference('hero/scout')
-let { sprite } = await catalog.resolve(id)
-const picker = catalog.customize(document.querySelector('#outfit'), {
-  key: 'meadow/runner', base: 'hero/scout', label: 'runner',
-  apply(art) { sprite = art },
-  notify(message) { document.querySelector('#status').textContent = message }
-})
-await picker.restore()
-const canvas = document.querySelector('canvas')
+const catalog = createCatalog();
+const { items, total, next } = await catalog.search({ q: "forest", limit: 24 });
+const id = await catalog.reference("hero/scout");
+let { sprite } = await catalog.resolve(id);
+const picker = catalog.customize(document.querySelector("#outfit"), {
+  key: "meadow/runner",
+  base: "hero/scout",
+  label: "runner",
+  apply(art) {
+    sprite = art;
+  },
+  notify(message) {
+    document.querySelector("#status").textContent = message;
+  },
+});
+await picker.restore();
+const canvas = document.querySelector("canvas");
 function render(time) {
-  paint(canvas, sprite, frameIndex(sprite, time))
-  requestAnimationFrame(render)
+  paint(canvas, sprite, frameIndex(sprite, time));
+  requestAnimationFrame(render);
 }
-requestAnimationFrame(render)
+requestAnimationFrame(render);
 ```
 
 For another page, pass the same search options and `cursor: next` while `next` is non-null. The default catalog combines the included and mirrored lists. Use `source: 'included'`, `'kenney'` or `'community'` to narrow it. Filter by `slot`, `width`, `height` and `frames`. Community pages have a server cursor and no total. Search never changes the active sprite.
@@ -122,6 +128,7 @@ For another page, pass the same search options and `cursor: next` while `next` i
 Use `prepare` for asynchronous conversion, and return `false` from the synchronous `apply` callback if the game cannot accept a result. Use `onOpen` and `onClose` to pause and resume play. Call `picker.destroy()` on unmount. Use [Roc requests and bindings](../../packages/id-sprites/ROC.md) to send validated, indexed frames into the Roc model. Keep simulation, hit boxes and authority independent of appearance.
 
 Public descriptors carry a content-addressed blob, dimensions, frame count, slot, SHA-256 and a remix edge when applicable. Publishing excludes device paths, account credentials and editing history.
+
 ## Platforms & Capabilities
 
 `app.toml` declares the runtime contract for `sprite-studio` (web adapter route `/sprite-studio`):

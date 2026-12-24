@@ -91,12 +91,12 @@ Keep it for multi-world scenes and simulation. This secondary path tests a
 different tradeoff on an ordinary reading and input task. No toolkit has a
 measured performance lead here.
 
-| Option | Distinct experiment |
-| --- | --- |
-| egui / eframe | Drive immediate-mode controls from the existing Roc records and verify the rendered result without a web view. |
-| [Iced](https://iced.rs/) | Route messages into the same guest. Compare focus restoration, text input and cancellation on a window resize. |
-| [Slint](https://slint.dev/) | Bind the same projection to declarative widgets. Compare desktop and a constrained display, measuring memory and refresh cost separately. |
-| [Tauri](https://v2.tauri.app/) or [Dioxus](https://dioxuslabs.com/) | Compare reusing a web surface or a Rust component tree when the app needs native file pickers and a packaged desktop window. |
+| Option                                                              | Distinct experiment                                                                                                                       |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| egui / eframe                                                       | Drive immediate-mode controls from the existing Roc records and verify the rendered result without a web view.                            |
+| [Iced](https://iced.rs/)                                            | Route messages into the same guest. Compare focus restoration, text input and cancellation on a window resize.                            |
+| [Slint](https://slint.dev/)                                         | Bind the same projection to declarative widgets. Compare desktop and a constrained display, measuring memory and refresh cost separately. |
+| [Tauri](https://v2.tauri.app/) or [Dioxus](https://dioxuslabs.com/) | Compare reusing a web surface or a Rust component tree when the app needs native file pickers and a packaged desktop window.              |
 
 Use [#22770](https://github.com/developing-today/code/issues/22770) for
 the Iced and Slint comparison. Replay the same actions and check equality

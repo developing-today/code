@@ -136,6 +136,20 @@ AsciiWords := {}.{
         Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
     }
 
+    ## Whether non-empty text within budget is already in canonical dot.case.
+    is_dot_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_dot_case = |text, limit| match convert(text, limit, Style.Dot) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
+    ## Whether non-empty text within budget is already in canonical Title Case.
+    is_title_case : Str, U64 -> Try(Bool, [OverByteBudget])
+    is_title_case = |text, limit| match convert(text, limit, Style.Title) {
+        Err(reason) => Err(reason)
+        Ok(rendered) => Ok(Str.count_utf8_bytes(text) > 0 and rendered == text)
+    }
+
 }
 
 is_upper : U8 -> Bool
@@ -187,3 +201,9 @@ expect AsciiWords.is_camel_case("httpServer2Config", 64) == Ok(Bool.True)
 expect AsciiWords.is_camel_case("HttpServer2Config", 64) == Ok(Bool.False)
 expect AsciiWords.is_pascal_case("HttpServer2Config", 64) == Ok(Bool.True)
 expect AsciiWords.is_pascal_case("httpServer2Config", 64) == Ok(Bool.False)
+expect AsciiWords.is_dot_case("http.server2.config", 64) == Ok(Bool.True)
+expect AsciiWords.is_dot_case("http..server", 64) == Ok(Bool.False)
+expect AsciiWords.is_dot_case("", 64) == Ok(Bool.False)
+expect AsciiWords.is_title_case("Http Server2 Config", 64) == Ok(Bool.True)
+expect AsciiWords.is_title_case("http server2 config", 64) == Ok(Bool.False)
+expect AsciiWords.is_title_case("", 64) == Ok(Bool.False)

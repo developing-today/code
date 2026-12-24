@@ -127,7 +127,8 @@ fn check_transcript_validates_jsonl_and_rejects_duplicate_keys() -> Result<(), S
     let violations = check_transcript(contract, valid).map_err(|err| err.to_string())?;
     assert!(violations.is_empty());
 
-    let dup_keys = r#"{"from":"client","from":"server","frame":{"type":"join","capability":"cap-1"}}"#;
+    let dup_keys =
+        r#"{"from":"client","from":"server","frame":{"type":"join","capability":"cap-1"}}"#;
     let err = check_transcript(contract, dup_keys);
     assert!(err.is_err(), "duplicate JSON keys in transcript must fail");
     Ok(())

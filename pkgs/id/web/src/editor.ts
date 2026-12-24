@@ -32,11 +32,7 @@ import { ImageNodeView } from "./image-node-view";
 import { createImageUploadPlugin } from "./image-upload";
 import { createIndentPlugin } from "./indent";
 import { createSearchPlugins } from "./search-panel";
-import {
-  EDITOR_PREFERENCES_EVENT,
-  loadEditorPreferences,
-  type EditorPreferences,
-} from "./settings-identity";
+import { EDITOR_PREFERENCES_EVENT, loadEditorPreferences, type EditorPreferences } from "./settings-identity";
 import { createWrapPlugins, toggleWrap, wrapPluginKey } from "./wrap";
 import { MAX_STEPS_MESSAGE_BYTES, stepWireSize } from "./collab-step-budget";
 
@@ -73,8 +69,8 @@ function parseListTightness(dom: HTMLElement): boolean {
   const marker = dom.getAttribute("data-tight");
   if (marker === "true") return true;
   if (marker === "false") return false;
-  return !Array.from(dom.children).some((item) =>
-    item.tagName === "LI" && Array.from(item.children).some((child) => child.tagName === "P"),
+  return !Array.from(dom.children).some(
+    (item) => item.tagName === "LI" && Array.from(item.children).some((child) => child.tagName === "P"),
   );
 }
 
@@ -134,12 +130,14 @@ export const richSchema = new Schema({
       // Inherited prosemirror-schema-list fields, preserved unchanged:
       content: "list_item+",
       group: "block",
-      parseDOM: [{
-        tag: "ul",
-        getAttrs(dom) {
-          return { tight: parseListTightness(dom as HTMLElement) };
+      parseDOM: [
+        {
+          tag: "ul",
+          getAttrs(dom) {
+            return { tight: parseListTightness(dom as HTMLElement) };
+          },
         },
-      }],
+      ],
       toDOM(node) {
         return ["ul", { "data-tight": String(node.attrs.tight) }, 0];
       },

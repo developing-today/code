@@ -70,26 +70,28 @@ final class Edges {
         };
     }
 
-    static boolean hasNonZeroInsets(int insetLeft, int insetTop, int insetRight, int insetBottom) {
-        return insetLeft > 0 || insetTop > 0 || insetRight > 0 || insetBottom > 0;
+    static int safeWidth(int totalWidth, int insetLeft, int insetRight) {
+        return Math.max(0, totalWidth - horizontalInsetTotal(insetLeft, insetRight));
     }
 
-    static int horizontalInsetTotal(int insetLeft, int insetRight) {
-        return Math.max(0, insetLeft) + Math.max(0, insetRight);
+    static int safeHeight(int totalHeight, int insetTop, int insetBottom) {
+        return Math.max(0, totalHeight - verticalInsetTotal(insetTop, insetBottom));
     }
 
-    static int verticalInsetTotal(int insetTop, int insetBottom) {
-        return Math.max(0, insetTop) + Math.max(0, insetBottom);
-    }
-
-    static int[] maxInsets(int leftA, int topA, int rightA, int bottomA,
-            int leftB, int topB, int rightB, int bottomB) {
+    static int[] subtractInsets(int[] outer, int[] consumed) {
+        int[] a = (outer != null && outer.length == 4) ? outer : new int[4];
+        int[] b = (consumed != null && consumed.length == 4) ? consumed : new int[4];
         return new int[]{
-                Math.max(0, Math.max(leftA, leftB)),
-                Math.max(0, Math.max(topA, topB)),
-                Math.max(0, Math.max(rightA, rightB)),
-                Math.max(0, Math.max(bottomA, bottomB))
+                Math.max(0, clampInset(a[0]) - clampInset(b[0])),
+                Math.max(0, clampInset(a[1]) - clampInset(b[1])),
+                Math.max(0, clampInset(a[2]) - clampInset(b[2])),
+                Math.max(0, clampInset(a[3]) - clampInset(b[3]))
         };
+    }
+
+    static boolean isZeroInsets(int[] insets) {
+        if (insets == null || insets.length != 4) return true;
+        return !hasAnyInset(insets[0], insets[1], insets[2], insets[3]);
     }
 
     static void apply(View root) {

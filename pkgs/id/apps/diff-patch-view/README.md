@@ -16,11 +16,12 @@ A hunk that ends before its header's counts, a line that does not fit them, an a
 
 From `app.toml`:
 
-- **App ID / Route:** `diff-patch-view` at `/diff-patch-view`
+- **Identity:** `id = "diff-patch-view"`, `name = "Diff & Patch Hunk Viewer"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/diff-patch-view"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Default surface / Line mode:** `semantic`, `line_mode = true`
-- **WASM bundle:** `web/diff-patch-view-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/diff-patch-view-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 54 inline `expect` tests)
+- **Adapter build outputs:** `program/diff-patch-view.wasm`, `web/diff-patch-view-web.wasm`, and `stdio/diff-patch-view-stdio`
 
 ## Persistence & Hosts
 

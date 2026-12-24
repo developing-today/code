@@ -20,10 +20,34 @@ fn complete_announcement_replaces_only_sender_in_target_world() {
     let h3 = Hash::from([3u8; 32]);
     let now = Instant::now();
 
-    table.record(Some("public:w".to_owned()), h1, sender, HeldRanges::Complete, now);
-    table.record(Some("public:w".to_owned()), h2, sender, HeldRanges::Complete, now);
-    table.record(Some("public:w".to_owned()), h1, peer, HeldRanges::Complete, now);
-    table.record(Some("public:other".to_owned()), h1, sender, HeldRanges::Complete, now);
+    table.record(
+        Some("public:w".to_owned()),
+        h1,
+        sender,
+        HeldRanges::Complete,
+        now,
+    );
+    table.record(
+        Some("public:w".to_owned()),
+        h2,
+        sender,
+        HeldRanges::Complete,
+        now,
+    );
+    table.record(
+        Some("public:w".to_owned()),
+        h1,
+        peer,
+        HeldRanges::Complete,
+        now,
+    );
+    table.record(
+        Some("public:other".to_owned()),
+        h1,
+        sender,
+        HeldRanges::Complete,
+        now,
+    );
 
     let ann = HolderAnnouncement::new_with_ranges(
         sender,

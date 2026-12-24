@@ -64,10 +64,7 @@ fn subsumes_is_a_partial_order_over_shipped_classes_and_per_host_net() {
             }
             for &c in &domain {
                 if subsumes(a, b) && subsumes(b, c) {
-                    assert!(
-                        subsumes(a, c),
-                        "transitivity violated for ({a}, {b}, {c})"
-                    );
+                    assert!(subsumes(a, c), "transitivity violated for ({a}, {b}, {c})");
                 }
             }
         }
@@ -83,7 +80,10 @@ fn subsumes_is_a_partial_order_over_shipped_classes_and_per_host_net() {
         (CLASS_NET_OUT, "net.host.api.example.com"),
     ] {
         assert!(subsumes(broad, narrow), "{broad} must subsume {narrow}");
-        assert!(!subsumes(narrow, broad), "{narrow} must not subsume {broad}");
+        assert!(
+            !subsumes(narrow, broad),
+            "{narrow} must not subsume {broad}"
+        );
     }
 
     // Empty per-host suffix is not subsumed by net.out.
@@ -181,7 +181,12 @@ fn compare_and_uncomputable_diff_enforce_trigger_silence_and_sorted_output() {
 
     // Uncovered classes trigger in deterministic sorted order.
     let baseline = ref_set(&[CLASS_CHAT_READ]);
-    let new = ref_set(&[CLASS_NET_OUT, CLASS_CHAT_READ, CLASS_CHAT_WRITE, CLASS_UNKNOWN]);
+    let new = ref_set(&[
+        CLASS_NET_OUT,
+        CLASS_CHAT_READ,
+        CLASS_CHAT_WRITE,
+        CLASS_UNKNOWN,
+    ]);
     let diff = compare(&baseline, &new);
     assert!(diff.triggers());
     assert_eq!(

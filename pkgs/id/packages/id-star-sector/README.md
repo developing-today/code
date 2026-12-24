@@ -12,11 +12,11 @@ deployments.
 
 ## Port Tables
 
-| Port | `Ore` (buy / sell) | `Food` (buy / sell) | Fuel price |
-| --- | --- | --- | --- |
-| `Hub` | `6` / `5` | `7` / `6` | `1` |
-| `Mine` | `3` / `2` | `9` / `8` | `3` |
-| `Garden` | `10` / `8` | `2` / `1` | `2` |
+| Port     | `Ore` (buy / sell) | `Food` (buy / sell) | Fuel price |
+| -------- | ------------------ | ------------------- | ---------- |
+| `Hub`    | `6` / `5`          | `7` / `6`           | `1`        |
+| `Mine`   | `3` / `2`          | `9` / `8`           | `3`        |
+| `Garden` | `10` / `8`         | `2` / `1`           | `2`        |
 
 Travel fuel costs (`Sector.distance`): `0` to the same port, `3` between
 `Mine` and `Garden`, and `2` for any leg involving `Hub`.

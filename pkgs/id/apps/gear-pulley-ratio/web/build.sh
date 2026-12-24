@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv gear-pulley-ratio-web.wasm.opt gear-pulley-ratio-web.wasm
 $WASM_TOOLS strip gear-pulley-ratio-web.wasm -o gear-pulley-ratio-web.wasm.stripped
 mv gear-pulley-ratio-web.wasm.stripped gear-pulley-ratio-web.wasm
 $WASM_TOOLS validate gear-pulley-ratio-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget gear-pulley-ratio gear-pulley-ratio-web.wasm

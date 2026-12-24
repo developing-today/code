@@ -495,14 +495,14 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        options = List.take_first(List.keep_if(List.map(array_field(doc, "options"), as_text), |o| o != "" and Str.count_utf8_bytes(o) <= max_text), max_options)
+        options = List.take_first(List.keep_if(List.map(RocJson.get_array_or(doc, "options", []), as_text), |o| o != "" and Str.count_utf8_bytes(o) <= max_text), max_options)
         method = match str_field(doc, "method") {
             "approval" => "approval"
             "ranked" => "ranked"
             _ => "plurality"
         }
         count = List.len(options)
-        raw = List.map(array_field(doc, "ballots"), |v| { voter: num_field(v, "voter"), picks: List.map(array_field(v, "picks"), as_num) })
+        raw = List.map(RocJson.get_array_or(doc, "ballots", []), |v| { voter: RocJson.get_number_u64_or(v, "voter", 0), picks: List.map(RocJson.get_array_or(v, "picks", []), as_num) })
         ballots = List.fold(raw, [], |acc, b| {
             valid = !List.is_empty(b.picks)
                 and !List.any(b.picks, |p| p >= count)
@@ -518,21 +518,12 @@ restore = |text| match RocJson.decode(text) {
             method,
             is_open: bool_field(doc, "open", Bool.True),
             has_owner: bool_field(doc, "has_owner", Bool.False),
-            owner: num_field(doc, "owner"),
+            owner: RocJson.get_number_u64_or(doc, "owner", 0),
             ballots,
-            steps: num_field(doc, "steps"),
+            steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED",
         }
     }
-}
-
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 as_text : RocJson -> Str
@@ -551,15 +542,6 @@ str_field : RocJson, Str -> Str
 str_field = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => as_text(v)
     Err(_) => ""
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 bool_field : RocJson, Str, Bool -> Bool

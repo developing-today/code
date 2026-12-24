@@ -24,11 +24,11 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Manual removal** is the fallback when automatic reclaim cannot run: a non-Unix platform, a lock that is not valid `ServeInfo` JSON, or a copied lock whose recorded `pid` names an unrelated live process. Stop or prevent concurrent serve starts, confirm that no process owns this data directory (the recorded `pid` is not the owner), then delete only `.iroh-serve.lock` and leave `.iroh-serve.lock.guard` in place. Do not delete the lock while a serve owns the directory: the owner still holds the store, and a second serve would then fail on the store's single-opener lock instead.
 
-## The gossip topic is not the one in `--help` (CLI-6)
+## The gossip topic is not the one in `--help` (CLI-6, resolved)
 
-**Symptom.** A node does not discover the peers it was expected to discover, or two nodes started with no topic flags do not meet, and the operator's reading of `--help` says both used the default topic `id-peer-discovery-v1`.
+**Symptom.** A node does not discover the peers it was expected to discover, or two nodes started with no topic flags do not meet, even though both builds list the same fallback topic `id-peer-discovery-v1` in `--help`.
 
-**Cause.** `--help` presents the hardcoded constants as the defaults: topic `id-peer-discovery-v1`, secret `id-public-discovery-v1`. The operative default normally comes first from the embedded `defaults.json` (keys `topic`, `topic_secret`, `bootstrap`, `web_bindings`, and a `mode` of `append` or `replace`). The constants are the fallback, used when the file supplies nothing or when `--no-default-topic` is passed. Two builds with different embedded defaults files therefore start on different topics while both `--help` outputs read the same.
+**Cause.** Current `--help` describes the hardcoded constants (`id-peer-discovery-v1` and `id-public-discovery-v1`) as the fallback (disagreement CLI-6, resolved in `crates/id-cli/src/cli/mod.rs`), though older builds presented them as the default. The operative default comes first from the embedded `defaults.json` (7 keys: `bootstrap`, `topic`, `topic_secret`, `web_bindings`, `relay`, `gossip`, and `mode` of `append` or `replace`). The constants are used only when the file supplies neither or when `--no-default-topic` is passed. Two builds with different embedded defaults files therefore start on different topics while both `--help` outputs read the same.
 
 **Fix.** Compare the defaults source, not the help text: `id --version` prints the provenance line naming the defaults file hash and mode in force. Pass `--topic <TOPIC>` (and `--topic-secret <SECRET>` where a secret is in use) explicitly on every node that must meet, or pass `--no-default-topic` on all of them to force the hardcoded constants on all of them. The same file-first rule applies to bootstrap peers (`--no-default-bootstrap` ignores the file's list) and to web bindings. Full precedence is in [Configuration and environment](../reference/configuration.md).
 
@@ -52,7 +52,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Symptom.** `id group join <INVITE>` parses the invitation ticket and then fails, every time, with the message that group join is unavailable: invitation parsing works, but admission and network acceptance are not implemented yet, and no group membership was recorded. The process exits `1`.
 
-**Cause.** The handler is a stub by design at this revision. The top-level help summary for `group` lists "join" among its verbs, which is the misleading side (disagreement CLI-9); the subcommand's own help states "Unavailable" as its first line, and the handler matches it. A malformed ticket fails earlier, with the invitation parse error, which is a different failure from the stub message.
+**Cause.** The handler is a stub by design at this revision. The top-level help summary for `group` in `crates/id-cli/src/cli/mod.rs` no longer lists `join` among its verbs (resolving former disagreement CLI-9); the subcommand's own help states "Unavailable" as its first line, and the handler matches it. A malformed ticket fails earlier, with the invitation parse error, which is a different failure from the stub message.
 
 **Fix.** None in the CLI today. Do not retry, do not regenerate the ticket as a remedy for the stub message, and do not script membership on top of `group join`. Groups are created and managed with the other verbs in [Groups, documents, claims and keys](../reference/cli-groups-identity.md); admission by invitation is recorded there as unimplemented.
 
@@ -76,7 +76,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Symptom.** Run locally, the hosted Worker returns 503 with the error `jurisdiction_unavailable` for a request that is fully valid in every other respect.
 
-**Cause.** By design. Local workerd does not implement jurisdiction restrictions, and the Worker fails closed rather than serve a request whose jurisdiction it cannot enforce. The package is a local-only scaffold: its config authorises `wrangler dev` and tests, and no production deployment. Every other `UserDO` route also runs a common guard — routing context present, runtime jurisdiction matching, and the persisted binding and jurisdiction matching the first routed request that bound them — and fails closed when any leg fails.
+**Cause.** By design. Local `workerd` does not implement jurisdiction restrictions, and the Worker fails closed rather than serve a request whose jurisdiction it cannot enforce. The local `wrangler.toml` remains fail-closed for `wrangler dev` and tests; declarative production deployment uses `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686). Every other `UserDO` route also runs a common guard — routing context present, runtime jurisdiction matching, and the persisted binding and jurisdiction matching the first routed request that bound them — and fails closed when any leg fails.
 
 **Fix.** None locally, and none needed: 503 `jurisdiction_unavailable` from a local run is the correct answer, not an outage to clear. There is no flag in the package that turns jurisdiction enforcement off. What the hosted edition is and is not today is stated in [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted Worker API](../reference/hosted-worker.md).
 
@@ -86,14 +86,14 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Cause.** The file given to `--server-config <FILE>` is loaded at startup and a malformed file fails fast, before the node serves anything. An empty file is valid; every table in the format is optional. The `[budgets]` table implements nine top-level rate/burst keys (`app_inbound_bytes_per_second`, `app_inbound_bytes_per_hour`, `app_outbound_bytes_per_second`, `app_outbound_bytes_per_hour`, `per_peer_bytes_per_hour`, `per_peer_burst_bytes_per_minute`, `per_world_bytes_per_hour`, `per_world_burst_bytes_per_minute`, and `per_ip_bytes_per_hour`) plus `[[budgets.counterparty]]` entries; the module doc comment in `crates/id-cli/src/server_config/mod.rs` now documents all nine scalar keys (resolving the earlier three-of-five under-listing in disagreement WEB-14).
 
-**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) rather than the module doc comment. A missing `world-state` feature is a different startup error with a different fix: `--server-config` names the feature, not the file.
+**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) (which now matches the nine scalar keys documented in `crates/id-cli/src/server_config/mod.rs`). A missing `world-state` feature is a different startup error with a different fix: `--server-config` names the feature, not the file.
 
 ## Quick checks before filing anything
 
-| Check                                       | What it settles                                                                               |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force. |
-| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                        |
+| Check                                       | What it settles                                                                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force.                            |
+| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                                                   |
 | The data directory holds `.iroh-serve.lock` | A serve owns that directory now, or a stale lock outlived its process (automatic Unix reclaim / manual fallback, above). |
-| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                    |
-| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.            |
+| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                                               |
+| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.                                       |

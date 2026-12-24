@@ -23,6 +23,7 @@ import {
   savePath,
   serveSaves,
   sweepSaves,
+  TOMBSTONE_SWEEP_STEP,
 } from "../src/save-objects.mjs";
 import { descriptor, digest, pack } from "../graph/pack.mjs";
 import { readSegments } from "../super/segments.mjs";
@@ -901,6 +902,10 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   });
   const bucket = makeR2Mock();
   const state = { id: "private-saves-v1-" + id, storage };
+  // One object stands in for the owner's saves, as for owners placed before
+  // sharding (#27758), so record that placement before the first request.
+  storage.sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
+  storage.sql.exec("INSERT OR REPLACE INTO save_placement VALUES(1,'legacy')");
   const store = {
     idFromName: (n) => n,
     get: () => ({ fetch: (url, init) => serveSaves(state, store, new Request(url, { ...init, duplex: "half" }), bucket) }),
@@ -1094,8 +1099,16 @@ test("MBT-M2C-02: save-objects.mjs CAS, >32 MiB chunked manifest, 206 Range, 65,
   assert.ok(qAfter.quota.names < 65536);
 
   // Kill M17 & M18: pass graceMs: 0 explicitly; aged tombstones compact, ALL 36 fresh tombstones (< MIN_REPLAY_GRACE_MS) survive!
+  // Each alarm reclaims at most TOMBSTONE_SWEEP_STEP (#27758), so the aged ones drain over several sweeps.
   bucket.setFailDelete(true);
-  await sweepSaves(state, bucket, Date.now(), { graceMs: 0 }); // Should not crash on R2 failure & must preserve fresh tombstones!
+  const tombstones = async () => (await (await send({ op: "quota" })).json()).quota.tombstones;
+  for (let sweeps = 0, before = await tombstones(); before > 36; sweeps++) {
+    assert.ok(sweeps < 32, "aged tombstones must drain in a bounded number of sweeps");
+    await sweepSaves(state, bucket, Date.now(), { graceMs: 0 }); // Should not crash on R2 failure & must preserve fresh tombstones!
+    const after = await tombstones();
+    assert.ok(after < before && before - after <= TOMBSTONE_SWEEP_STEP, "each sweep reclaims a bounded, nonempty batch");
+    before = after;
+  }
   bucket.setFailDelete(false);
   const qFresh = await (await send({ op: "quota" })).json();
   assert.equal(qFresh.quota.tombstones, 36, "M18: sweepSaves(graceMs:0) must preserve fresh tombstones");

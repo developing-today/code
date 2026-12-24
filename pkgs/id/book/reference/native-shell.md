@@ -45,14 +45,14 @@ using `--suggest-tags`; normal shell startup remains inference-free.
 
 ## Arguments
 
-| Argument             | Value             | Rule                                                                          |
-| -------------------- | ----------------- | ----------------------------------------------------------------------------- |
-| `--node <node-id>`   | 64-hex node ID    | Must be given together with `--capability`.                                   |
-| `--capability <cap>` | Capability string | Must be given together with `--node`.                                         |
-| `--world <name>`     | World name        | Selects one named world on the node for direct join. Omit it (with `--node` and `--capability`) to open the host's world directory instead. |
-| `--addr <ip:port>`   | Socket address    | Repeatable. Each occurrence adds a direct address and skips discovery for it. |
-| `--no-relay`         | Flag, no value    | Direct connections only; relay use is disabled.                               |
-| `--suggest-tags <file>` | One selected file | Starts the separate local-only suggestion flow; requires an interactive terminal and fresh consent. |
+| Argument                | Value             | Rule                                                                                                                                        |
+| ----------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--node <node-id>`      | 64-hex node ID    | Must be given together with `--capability`.                                                                                                 |
+| `--capability <cap>`    | Capability string | Must be given together with `--node`.                                                                                                       |
+| `--world <name>`        | World name        | Selects one named world on the node for direct join. Omit it (with `--node` and `--capability`) to open the host's world directory instead. |
+| `--addr <ip:port>`      | Socket address    | Repeatable. Each occurrence adds a direct address and skips discovery for it.                                                               |
+| `--no-relay`            | Flag, no value    | Direct connections only; relay use is disabled.                                                                                             |
+| `--suggest-tags <file>` | One selected file | Starts the separate local-only suggestion flow; requires an interactive terminal and fresh consent.                                         |
 
 ### The pairing rule
 
@@ -64,9 +64,9 @@ There is no way to connect with a node ID and no capability, and no way to suppl
 
 One environment variable is read by this binary:
 
-| Name                      | Effect                                                                                                                                                                           |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ID_SHELL_FILE_READ_ROOT` | When set, configures an additional restriction on the native shell's file-read root. When unset, the file-read root is not additionally restricted or configured by environment. |
+| Name                      | Effect                                                                                                                                                                                                                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ID_SHELL_FILE_READ_ROOT` | Local opt-in grant for `client.file.read` on the session's world under `LocalBounds::DESIGN_DEFAULT`, simultaneously acknowledging that returned bytes become journaled world data visible to the host/operator and anyone with journal access. Unset (the default): nothing is registered, offered, or executed. |
 
 ## There is no `--help` and no `--version`
 
@@ -80,13 +80,13 @@ This is deliberate parser behaviour, not a missing feature flag: the hand-rolled
 
 ## Exit behaviour
 
-| Outcome                                                                                                                     | Exit status                             |
-| --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| Argument error (unknown flag, `--help`, `--version`, unpaired `--node`/`--capability`, `--suggest-tags` with session flags) | `2`, error and usage text on stderr     |
-| Tag-suggestions refusal (`id-native-shell: tag suggestions refused: ...`)                                                   | `2`, error on stderr                    |
-| Session-start failure (`id-native-shell: cannot start session: ...`)                                                        | `2`, error on stderr                    |
-| Directory-start failure (`id-native-shell: cannot start directory: ...`)                                                    | `2`, error on stderr                    |
-| Clean window close (or completed `--suggest-tags` run)                                                                      | `0`                                     |
+| Outcome                                                                                                                     | Exit status                         |
+| --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Argument error (unknown flag, `--help`, `--version`, unpaired `--node`/`--capability`, `--suggest-tags` with session flags) | `2`, error and usage text on stderr |
+| Tag-suggestions refusal (`id-native-shell: tag suggestions refused: ...`)                                                   | `2`, error on stderr                |
+| Session-start failure (`id-native-shell: cannot start session: ...`)                                                        | `2`, error on stderr                |
+| Directory-start failure (`id-native-shell: cannot start directory: ...`)                                                    | `2`, error on stderr                |
+| Clean window close (or completed `--suggest-tags` run)                                                                      | `0`                                 |
 
 `id-native-shell` explicitly returns `2` on argument errors and session-start failures. The [terminal shell](../../crates/id-tui-shell/src/main.rs) also returns `2` on argument errors. The main `id` command returns `1` on handler errors and `2` on clap parse errors.
 

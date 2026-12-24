@@ -137,6 +137,10 @@ pub fn renew_against(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod tests {
     use super::{BatchRenewal, renew_against, track_received};
     use crate::lease::{LeaseDomain, LeaseError, LeaseId, LeasePolicy, LeaseTable, WireLease};

@@ -32,7 +32,10 @@ fn redb_and_turso_profiles_declare_expected_ambiguity_and_retry_contracts() {
     );
 
     let turso = turso_profile();
-    assert_eq!(turso.commit_ambiguity(), CommitAmbiguity::UnknownUntilReadback);
+    assert_eq!(
+        turso.commit_ambiguity(),
+        CommitAmbiguity::UnknownUntilReadback
+    );
     assert_eq!(turso.retry_rule(), RetryRule::ReadbackBeforeRetry);
     assert_eq!(
         turso.resolve_outcome(CommitOutcome::Unknown, None),

@@ -82,6 +82,38 @@ pub struct SnapshotPage<'a, T> {
     pub objects: &'a [T],
 }
 
+impl<T> SnapshotPage<'_, T> {
+    /// Whether this page completes the snapshot with no resume required.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.fetch.resume_from.is_none() && self.fetch.capped_by.is_none()
+    }
+
+    /// Whether a per-share or owner-aggregate cap stopped this page early.
+    #[must_use]
+    pub const fn is_capped(&self) -> bool {
+        self.fetch.capped_by.is_some()
+    }
+
+    /// Resume object index for the next fetch, when capped.
+    #[must_use]
+    pub const fn resume_from(&self) -> Option<u64> {
+        self.fetch.resume_from
+    }
+
+    /// Number of objects served in this page.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Whether this page contains zero objects.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+}
+
 /// The snapshot serving layer for public shares: one
 /// [`ServingGate`] held across reader fetches, wiring the
 /// mandatory serving limits into the #5800 snapshot fetch path.
@@ -126,8 +158,7 @@ impl SnapshotServing {
         snapshot: &'s [T],
         from: u64,
     ) -> Result<SnapshotPage<'s, T>, ServingRefusal> {
-        let limits =
-            ShareServingLimits::effective(context.owner_tuned_limits, &self.platform_ceilings);
+        let limits = self.effective_limits(context);
         self.gate.begin_owner_fetch(context.owner)?;
         let sizes: Vec<u64> = snapshot
             .iter()
@@ -183,6 +214,19 @@ impl SnapshotServing {
     /// retained state and changes no admission decision.
     pub fn prune(&mut self, now_ms: u64) {
         self.gate.prune(now_ms);
+    }
+
+    /// The deployment's platform per-share ceilings.
+    #[must_use]
+    pub const fn platform_ceilings(&self) -> &ShareServingLimits {
+        &self.platform_ceilings
+    }
+
+    /// Effective per-share limits for `context`, clamping any owner tuning
+    /// to [`Self::platform_ceilings`].
+    #[must_use]
+    pub fn effective_limits(&self, context: &SnapshotReadContext<'_>) -> ShareServingLimits {
+        ShareServingLimits::effective(context.owner_tuned_limits, &self.platform_ceilings)
     }
 }
 
@@ -390,6 +434,24 @@ mod tests {
         assert_eq!(page.objects.len(), 2);
         assert_eq!(page.fetch.capped_by, Some(FetchCap::Objects));
         assert_eq!(page.fetch.resume_from, Some(2));
+        assert!(page.is_capped());
+        assert!(!page.is_complete());
+        assert_eq!(page.resume_from(), Some(2));
+        assert_eq!(page.len(), 2);
+        assert!(!page.is_empty());
+        assert_eq!(serving.platform_ceilings().max_objects_per_fetch, 2);
+        assert_eq!(
+            serving
+                .effective_limits(&ctx(&greedy))
+                .max_objects_per_fetch,
+            2
+        );
+
+        let tail = serving.serve_page(&ctx(&greedy), &snap, 2).unwrap();
+        assert!(tail.is_complete());
+        assert!(!tail.is_capped());
+        assert_eq!(tail.resume_from(), None);
+        assert_eq!(tail.len(), 1);
     }
 
     proptest! {

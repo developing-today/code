@@ -30,6 +30,24 @@ final class DocumentSelection {
         return count >= 1 && count <= maxCount(multiple);
     }
 
+    static int clampCount(boolean multiple, int count) {
+        if (count <= 0) return 0;
+        return Math.min(count, maxCount(multiple));
+    }
+
+    static List<String> normalizeAcceptTokens(String[] accept) {
+        if (accept == null || accept.length == 0) return Collections.emptyList();
+        LinkedHashSet<String> tokens = new LinkedHashSet<>();
+        for (String value : accept) {
+            if (value == null) continue;
+            for (String raw : value.split(",", -1)) {
+                String trimmed = raw.trim();
+                if (!trimmed.isEmpty()) tokens.add(trimmed);
+            }
+        }
+        return Collections.unmodifiableList(new ArrayList<>(tokens));
+    }
+
     // Keep mixed imports (sprite packs, notebooks) unrestricted. Pages and profile
     // image inputs get a photo-focused document picker with the same URI grants.
     static String mimeType(String[] accept) {
@@ -58,6 +76,21 @@ final class DocumentSelection {
             T value = item.apply(i);
             if (value == null || !readable.test(value)) return Collections.emptyList();
             accepted.add(value);
+        }
+        return Collections.unmodifiableList(new ArrayList<>(accepted));
+    }
+
+    static <T> List<T> collectReadablePrefix(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
+        int bounded = clampCount(multiple, count);
+        if (item == null || readable == null || bounded == 0) {
+            return Collections.emptyList();
+        }
+        LinkedHashSet<T> accepted = new LinkedHashSet<>(bounded * 2);
+        for (int i = 0; i < bounded; i++) {
+            T value = item.apply(i);
+            if (value != null && readable.test(value)) {
+                accepted.add(value);
+            }
         }
         return Collections.unmodifiableList(new ArrayList<>(accepted));
     }

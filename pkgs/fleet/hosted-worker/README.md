@@ -437,3 +437,18 @@ The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
+
+## Schedule Registry
+
+Recurring schedules for `fleet-hosted` are inventoried in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md):
+
+- **Surface 7 (Cloudflare Worker cron):** `fleet-hosted feed builder`
+  (`*/5 * * * *` UTC in `wrangler.toml` `[triggers]`; `src/worker.ts`
+  `scheduled` regenerates the fleet-feed consumer projection into `FEED_KV` via
+  `src/feed-builder.ts`).
+- **Surface 4 (GitHub Actions):** `.github/workflows/fleet-hosted-worker-tests.yml`
+  (`29 7 * * *` daily UTC).
+
+Update `doc/fleet-schedule-registry.md` whenever `[triggers]` or the nightly
+workflow cadence changes.

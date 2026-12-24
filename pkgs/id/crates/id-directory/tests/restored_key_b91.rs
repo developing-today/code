@@ -11,7 +11,10 @@ fn missing_marker_reports_not_restored() {
     let dir = tempdir().expect("tempdir");
     let marker = dir.path().join(RESTORED_KEY_FILE);
     assert_eq!(restored_key(&marker).expect("read missing"), None);
-    assert_eq!(settle(&marker, None).expect("settle"), RestoreStatus::NotRestored);
+    assert_eq!(
+        settle(&marker, None).expect("settle"),
+        RestoreStatus::NotRestored
+    );
     assert_ne!(RESTORED_KEY_FILE, CLIENT_RESTORED_KEY_FILE);
 }
 

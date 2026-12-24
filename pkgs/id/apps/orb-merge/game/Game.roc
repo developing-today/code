@@ -2,6 +2,7 @@ import orb.Contact
 import orb.Drop
 import orb.Game as OrbGame
 import replay.Overlay
+import lib.RocText
 
 ## Deterministic Suika-style integer-board physics drop and merge puzzle.
 ## Wraps id-orb-merge (Contact, Drop, Game) for exact circle geometry, landing,
@@ -756,17 +757,6 @@ layout = |m, _w, _h| view(m)
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
-pad_right : Str, U64 -> Str
-pad_right = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width {
-        text
-    } else {
-        pad = Str.repeat(" ", width - len)
-        "${text}${pad}"
-    }
-}
-
 clip_78 : Str -> Str
 clip_78 = |line| {
     bytes = Str.to_utf8(line)
@@ -935,7 +925,7 @@ view_orbs = |m| {
     } else {
         List.map(m.core.orbs, |o| {
             r = tier_radius(o.tier)
-            "  #${o.id.to_str()} T${tier_glyph(o.tier)} ${pad_right(tier_name(o.tier), 6)} @ (${o.x.to_str()},${o.y.to_str()}) r${r.to_str()}"
+            "  #${o.id.to_str()} T${tier_glyph(o.tier)} ${RocText.pad_right(tier_name(o.tier), 6)} @ (${o.x.to_str()},${o.y.to_str()}) r${r.to_str()}"
         })
     }
     lines = List.concat(

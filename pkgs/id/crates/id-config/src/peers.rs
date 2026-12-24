@@ -64,6 +64,24 @@ impl PeerClass {
             Self::Unknown => "unknown",
         }
     }
+
+    /// Returns `true` when this peer has no configured trust (`PeerClass::Unknown`).
+    #[must_use]
+    pub const fn is_unknown(self) -> bool {
+        matches!(self, Self::Unknown)
+    }
+
+    /// Returns `true` when this peer class may accept inbound peer-originated data.
+    #[must_use]
+    pub const fn allows_inbound(self) -> bool {
+        matches!(self, Self::FullyTrusted | Self::AcceptSignedFrom)
+    }
+
+    /// Returns `true` when this peer class may send outbound data.
+    #[must_use]
+    pub const fn allows_outbound(self) -> bool {
+        matches!(self, Self::FullyTrusted | Self::SendOnly)
+    }
 }
 
 /// An operation a peer entry may grant (record §3.2, the #9141 matrix
@@ -99,6 +117,12 @@ impl PeerOperation {
             Self::Relay => "relay",
         }
     }
+
+    /// Returns `true` when this operation is [`PeerOperation::Relay`].
+    #[must_use]
+    pub const fn is_relay(self) -> bool {
+        matches!(self, Self::Relay)
+    }
 }
 
 /// A per-operation override on one peer (record §3.3). Only the adapter
@@ -115,6 +139,14 @@ pub struct OperationOverride {
     /// within `1 ..= PER_PEER_TIMEOUT_MS_LIMIT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+}
+
+impl OperationOverride {
+    /// Returns `true` when neither an adapter nor a timeout override is set.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.adapter.is_none() && self.timeout_ms.is_none()
+    }
 }
 
 /// One peer relationship (record §3.2).
@@ -165,6 +197,35 @@ pub struct PeerEntry {
 }
 
 impl PeerEntry {
+    /// Returns `true` when `operation` is granted by this peer entry.
+    #[must_use]
+    pub fn grants(&self, operation: PeerOperation) -> bool {
+        self.operations.contains(&operation)
+    }
+
+    /// Returns `true` when either `valid_from` or `expires_at` bounds this peer policy.
+    #[must_use]
+    pub const fn has_validity_window(&self) -> bool {
+        self.valid_from.is_some() || self.expires_at.is_some()
+    }
+
+    /// Number of per-operation overrides configured on this peer entry.
+    #[must_use]
+    pub fn override_count(&self) -> usize {
+        self.overrides.len()
+    }
+
+    /// Effective timeout in milliseconds for `operation`, falling back from the
+    /// per-operation override to the per-peer timeout to `fanout_default_ms`.
+    #[must_use]
+    pub fn effective_timeout_ms(&self, operation: PeerOperation, fanout_default_ms: u64) -> u64 {
+        self.overrides
+            .get(&operation)
+            .and_then(|over| over.timeout_ms)
+            .or(self.timeout_ms)
+            .unwrap_or(fanout_default_ms)
+    }
+
     /// Check this entry on its own: identity, scope, class consistency,
     /// validity window and timeout.
     fn validate(&self) -> Result<(), ConfigError> {
@@ -483,5 +544,59 @@ mod tests {
         ] {
             assert_eq!(parse_rfc3339(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn peer_policy_observability_helpers() {
+        use super::{OperationOverride, PeerClass, PeerEntry, PeerOperation};
+        use std::collections::BTreeMap;
+
+        assert!(PeerClass::Unknown.is_unknown());
+        assert!(!PeerClass::Unknown.allows_inbound());
+        assert!(!PeerClass::Unknown.allows_outbound());
+        assert!(PeerClass::FullyTrusted.allows_inbound());
+        assert!(PeerClass::FullyTrusted.allows_outbound());
+        assert!(!PeerClass::SendOnly.allows_inbound());
+        assert!(PeerClass::SendOnly.allows_outbound());
+        assert!(PeerClass::AcceptSignedFrom.allows_inbound());
+        assert!(!PeerClass::AcceptSignedFrom.allows_outbound());
+
+        assert!(PeerOperation::Relay.is_relay());
+        assert!(!PeerOperation::SyncSend.is_relay());
+
+        assert!(OperationOverride::default().is_empty());
+        let custom_override = OperationOverride {
+            adapter: None,
+            timeout_ms: Some(1500),
+        };
+        assert!(!custom_override.is_empty());
+
+        let mut overrides = BTreeMap::new();
+        overrides.insert(PeerOperation::QueryOut, custom_override);
+        let entry = PeerEntry {
+            peer_id: "peer-1".to_owned(),
+            class: PeerClass::FullyTrusted,
+            operations: vec![PeerOperation::SyncSend, PeerOperation::QueryOut],
+            relay_granted: false,
+            scope: None,
+            policy_version: 1,
+            valid_from: Some("2026-01-01T00:00:00Z".to_owned()),
+            expires_at: None,
+            timeout_ms: Some(3000),
+            priority: Some(1),
+            overrides,
+        };
+        assert!(entry.grants(PeerOperation::SyncSend));
+        assert!(!entry.grants(PeerOperation::Relay));
+        assert!(entry.has_validity_window());
+        assert_eq!(entry.override_count(), 1);
+        assert_eq!(
+            entry.effective_timeout_ms(PeerOperation::QueryOut, 5000),
+            1500
+        );
+        assert_eq!(
+            entry.effective_timeout_ms(PeerOperation::SyncSend, 5000),
+            3000
+        );
     }
 }

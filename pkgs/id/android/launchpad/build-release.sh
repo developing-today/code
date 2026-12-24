@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash build-release.sh (no arguments). CI builds inputs only, never signs.
 set -euo pipefail
-if (($#)); then echo 'Usage: bash build-release.sh' >&2; exit 2; fi
+if (($#)); then
+  echo 'Usage: bash build-release.sh' >&2
+  exit 2
+fi
 cd "$(dirname "$0")/.."
 : "${ANDROID_HOME:?Android SDK required}"
 if [[ -n ${JAVA_HOME_17_X64:-} ]]; then export JAVA_HOME="$JAVA_HOME_17_X64"; fi
@@ -14,7 +17,7 @@ echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $stage/g
 unzip -qo "$stage/gradle.zip" -d "$stage"
 
 "$stage/gradle-8.11.1/bin/gradle" --no-daemon --max-workers=2 --console=plain \
-  -PlaunchpadUnsignedInputs=true :launchpad:assembleRelease \
+  -PlaunchpadUnsignedInputs=true :launchpad:verifyPrivateOfflineModules \
   :launchpad:testReleaseUnitTest :launchpad:testDebugUnitTest
 
 out=launchpad/build/release-input

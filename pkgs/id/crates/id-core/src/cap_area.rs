@@ -281,6 +281,10 @@ fn decode_bound(value: &Value) -> Result<Option<i64>, AreaError> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod tests {
     use super::{Area, AreaPoint, TimeRange};
     use proptest::prelude::*;

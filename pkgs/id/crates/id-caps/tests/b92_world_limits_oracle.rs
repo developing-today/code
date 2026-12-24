@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::world_limits::{
-    journal_entry_charge, RuntimeLimits, WorldExecutionProfile, WorldMemoryBudget,
-    JOURNAL_ENTRY_OVERHEAD_BYTES,
+    JOURNAL_ENTRY_OVERHEAD_BYTES, RuntimeLimits, WorldExecutionProfile, WorldMemoryBudget,
+    journal_entry_charge,
 };
 
 #[test]
@@ -37,5 +37,8 @@ fn execution_profile_clamps_beneath_hard_runtime_limits() {
 #[test]
 fn journal_entry_charge_includes_fixed_overhead() {
     assert_eq!(journal_entry_charge(0), JOURNAL_ENTRY_OVERHEAD_BYTES);
-    assert_eq!(journal_entry_charge(128), JOURNAL_ENTRY_OVERHEAD_BYTES + 128);
+    assert_eq!(
+        journal_entry_charge(128),
+        JOURNAL_ENTRY_OVERHEAD_BYTES + 128
+    );
 }

@@ -6,11 +6,11 @@ Each guess is scored with **bulls** (right digit, right position, marked `X`) an
 
 ## Difficulty Tiers
 
-| Tier | Digits | Max Guesses | Par | Hints | Base Score (unique / repeats) |
-| --- | --- | --- | --- | --- | --- |
-| `classic` | 4 | 12 (+1 repeats) | 6 (+1 repeats) | 2 | 1000 / 1200 |
-| `hard` | 5 | 14 (+1 repeats) | 8 (+1 repeats) | 3 | 1500 / 1750 |
-| `master` | 6 | 16 (+1 repeats) | 10 (+1 repeats) | 4 | 2200 / 2500 |
+| Tier      | Digits | Max Guesses     | Par             | Hints | Base Score (unique / repeats) |
+| --------- | ------ | --------------- | --------------- | ----- | ----------------------------- |
+| `classic` | 4      | 12 (+1 repeats) | 6 (+1 repeats)  | 2     | 1000 / 1200                   |
+| `hard`    | 5      | 14 (+1 repeats) | 8 (+1 repeats)  | 3     | 1500 / 1750                   |
+| `master`  | 6      | 16 (+1 repeats) | 10 (+1 repeats) | 4     | 2200 / 2500                   |
 
 ## Play & Commands
 
@@ -50,7 +50,7 @@ Ratings: `MIRACLE` (1 guess), `MASTERMIND` (2+ under par), `ON PAR`, `SOLID` (wi
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`.
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

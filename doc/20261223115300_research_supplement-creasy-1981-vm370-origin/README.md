@@ -2,7 +2,7 @@
 
 - **Track**: Track A (`A772-A774`)
 - **Batch**: `21513-b582` (`offset-producer-seat`)
-- **Primary Source**: R. J. Creasy, *The Origin of the VM/370 Time-Sharing System*, IBM Journal of Research and Development, Vol. 25, No. 5, September 1981, pp. 483-490 (`https://pages.cs.wisc.edu/~stjones/proj/vm_reading/ibmrd2505M.pdf`).
+- **Primary Source**: R. J. Creasy, _The Origin of the VM/370 Time-Sharing System_, IBM Journal of Research and Development, Vol. 25, No. 5, September 1981, pp. 483-490 (`https://pages.cs.wisc.edu/~stjones/proj/vm_reading/ibmrd2505M.pdf`).
 
 ## 1. Historical Context and Architectural Lineage
 

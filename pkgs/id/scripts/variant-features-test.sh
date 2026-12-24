@@ -15,7 +15,8 @@ script="$tmp/work/scripts/variant-features.sh"
 profile="$tmp/work/composition/variants.toml"
 
 check_out() { # expected, args...
-  local expected="$1"; shift
+  local expected="$1"
+  shift
   local got
   got="$(bash "$script" "$@")"
   if [[ $got != "$expected" ]]; then
@@ -24,7 +25,8 @@ check_out() { # expected, args...
   fi
 }
 check_fail() { # label, args...
-  local label="$1"; shift
+  local label="$1"
+  shift
   if bash "$script" "$@" >"$tmp/output" 2>&1; then
     echo "unexpected success: $label" >&2
     exit 1

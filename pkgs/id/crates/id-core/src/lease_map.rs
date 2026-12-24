@@ -241,6 +241,10 @@ impl LeaseMap {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod tests {
     use super::{LeaseMap, RenewFailure, RenewOutcome};
 

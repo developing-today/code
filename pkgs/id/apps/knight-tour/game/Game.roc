@@ -204,9 +204,6 @@ snapshot = |m| {
 play : Model, List(Str) -> Model
 play = |start, moves| List.fold(moves, start, |m, move| update(m, 1, move))
 
-parse_num : Str -> U64
-parse_num = |text| U64.from_str(text) |> with_default(999999)
-
 ## Split a string of digit pairs into two-character moves.
 chunks : Str -> List(Str)
 chunks = |text| {
@@ -223,14 +220,15 @@ restore = |text| {
     if List.len(parts) != 3 or !(List.get(parts, 0) |> with_default("") |> Str.starts_with("K1")) {
         init(0)
     } else {
-        size = parse_num(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(List.get(parts, 0) |> with_default("")), 2)))
-        seed = parse_num(List.get(parts, 1) |> with_default(""))
+        size = U64.from_str(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(List.get(parts, 0) |> with_default("")), 2))) |> with_default(0)
         moves_text = List.get(parts, 2) |> with_default("")
-        if (size != 5 and size != 6 and size != 8) or seed > 100000 {
-            init(0)
-        } else {
-            rebuilt = List.fold(List.map(chunks(moves_text), chunk_pos), fresh(seed, size), |acc, pos| step_pos(acc, pos))
-            if snapshot(rebuilt) == text { rebuilt } else { init(0) }
+        # Any seed is fine: a browser starts the game with the clock.
+        match U64.from_str(List.get(parts, 1) |> with_default("")) {
+            Ok(seed) if size == 5 or size == 6 or size == 8 => {
+                rebuilt = List.fold(List.map(chunks(moves_text), chunk_pos), fresh(seed, size), |acc, pos| step_pos(acc, pos))
+                if snapshot(rebuilt) == text { rebuilt } else { init(0) }
+            }
+            _ => init(0)
         }
     }
 }
@@ -240,6 +238,11 @@ expect hint(init(0)) == 10
 expect {
     tour = play(init(0), ["12", "24", "05", "17", "36", "57", "65"])
     tour.visited == [0, 10, 20, 5, 15, 30, 47, 53] and restore(snapshot(tour)) == tour
+}
+expect {
+    # Seed 1766560007919 starts on square 47, the end of row 5.
+    tour = play(init(1766560007919), ["hint"])
+    tour.visited == [47] and restore(snapshot(tour)).seed == 1766560007919
 }
 expect play(init(0), ["11", "00", "99", "1"]) == init(0)
 expect play(init(0), ["12", "00"]) == play(init(0), ["12"])

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_caps::agent_quota_ledger::QuotaLedgerStore;
-use id_caps::mcp_bridge::{v1_tool_definitions, BridgeSession};
+use id_caps::mcp_bridge::{BridgeSession, v1_tool_definitions};
 use id_caps::mcp_policy::{CapabilityCeiling, Quota, RoleGrant};
 use id_caps::role_config::QuotaClass;
 use id_caps::world_agents::{ConcurrencyCaps, JoinRefusal, WorldAgents};

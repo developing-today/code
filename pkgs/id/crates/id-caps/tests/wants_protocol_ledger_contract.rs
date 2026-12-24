@@ -50,7 +50,10 @@ fn cap_ledger_set_allowed_drops_unknown_and_wildcard_names() {
 
 #[test]
 fn cap_ledger_decide_for_enforces_exact_precedence_and_accounting() {
-    let mut ledger = CapLedger::new(BTreeSet::from(["*".to_owned(), "exec.python".to_owned()]), true);
+    let mut ledger = CapLedger::new(
+        BTreeSet::from(["*".to_owned(), "exec.python".to_owned()]),
+        true,
+    );
 
     // 1. Unknown capability aggregates into UNKNOWN_CAP_USAGE_KEY bucket.
     assert_eq!(

@@ -29,3 +29,11 @@ also supports `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
 - `ladder kitty` / `ladder sixel` / `ladder halfblock` / `ladder ascii` — select render ladder
 - `inspect <mime> <header_text> <w> <h>` — verify magic bytes and pixel ceiling
 - `quit` — exit session
+
+## Manifest contract (`app.toml`) and build
+
+- **Identity:** `id = "image-viewer"`, `name = "Image Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/image-viewer"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/image-viewer-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 7 inline `expect` tests)
+- **Build & test:** `roc test apps/image-viewer/core/main.roc`, `program/build.sh` (`program/image-viewer.wasm`), `web/build.sh` (`web/image-viewer-web.wasm`), and `stdio/build.sh` (`stdio/image-viewer-stdio`)

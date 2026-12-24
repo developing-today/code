@@ -31,6 +31,14 @@ class_name = "TenantOpsDO"
 name = "PUBLIC_PLANE"
 class_name = "PublicPlaneDO"
 
+# #29536: the plaintext blob holder ledger, one object per
+# (jurisdiction, hash shard), named through routing.blobHolderStub.
+# UserDO admits and releases holders on plaintext upload and delete.
+# Ledgers start dry: nothing is deleted until a backfill completes.
+[[durable_objects.bindings]]
+name = "BLOB_HOLDERS"
+class_name = "BlobHolderDO"
+
 # #15538: the authenticated front door dispatches D1 tenants into
 # per-tenant User Worker scripts. Each script is uploaded with only its
 # own TENANT_DB D1 binding; its name is derived from tenant_db.database_id.
@@ -50,12 +58,18 @@ new_sqlite_classes = ["TenantOpsDO"]
 tag = "v3"
 new_sqlite_classes = ["PublicPlaneDO"]
 
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["BlobHolderDO"]
+
 # GC sweep schedule (#12807): one sweep epoch per jurisdiction's
-# public plane every six hours, ending in the CDN epoch advance.
+# public plane every six hours, ending in the CDN epoch advance. The
+# hourly trigger runs only the blob holder backfill (#29536) and the
+# metering rollup (#23109), which both trigger as well.
 # Deployed via wrangler.deploy.toml (#27686) and tracked as a Surface 7
 # schedule in doc/fleet-schedule-registry.md.
 [triggers]
-crons = ["23 */6 * * *"]
+crons = ["23 */6 * * *", "41 * * * *"]
 
 # One shared control-plane registry for every front-door request and
 # tenant-operations read. Provisioned D1 database_id on Cloudflare account

@@ -19,3 +19,15 @@ The shutter and notice provide a visible request to leave. Visitors may finish p
 A successful open-to-closed transition samples up to 512 recent poses within the latest 2,048 events. Each visitor contributes one vote per game for up to four distinct games. The authority publishes up to 48 candidate IDs. Clients keep the core cabinets, use up to three eligible featured picks when a rotation exists, then use the ranked IDs and local catalog to fill 24 positions. Unknown or hidden games cannot supply a launch URL. The warehouse keeps its permanent addresses.
 
 The regression suites are `places-server.test.mjs`, `curation.test.mjs` and `atmosphere.test.mjs`. They exercise the authority and client logic in isolation. Production rollout and physical accessibility checks are tracked separately.
+
+## Role & capability matrix (`themes/roles.mjs`)
+
+- **Roles & defaults**: `ROLES` freezes 6 values (`receptionist`, `bartender`, `shopkeeper`, `referee`, `curator`, `guest`) with `DEFAULT_ROLE = "guest"`, `NPC_COUNT_AT_LAUNCH = 0`, and `getActiveNpcActors()` returning a frozen empty array `[]`.
+- **Capabilities (`CAPABILITY_KEYS`, 15 keys)**:
+  - `receptionist`: `canModerate`, `canServeDrinks`, `canManageMail`, `canTriageFeedback`.
+  - `bartender`: `canServeDrinks`, `canOperateJukebox`, `canControlRave`.
+  - `shopkeeper`: `canConfigureShop`, `canManageShopInventory`, `canPerformOfficialCraft`.
+  - `referee`: `canRefSoccer`, `canControlPitchGates`.
+  - `curator`: `canCurateArcade`, `canEditEventLayout`, `canModerate`, `canOperateJukebox`, `canControlRave`, `canManageRoles`, `canScheduleThemes`.
+  - `guest`: none (`[]`).
+- **Actor ID & registry guards**: `isReservedServiceId` matches `/^s-/i`; `isNpcId` matches `/^(?:npc|bot)(?:$|[-_:\d])/i` and `/^ai(?:$|[-_:\d])/i`; `isSafeUserId` requires `1..96` chars, well-formed UTF-16, no prototype keys (`__proto__`, `constructor`, `prototype`, etc.), and no control/BiDi/surrogate/whitespace chars. `assertCapability()` throws an `Error` with `code: "FORBIDDEN_ROLE_CAPABILITY"`, `status: 403`, and `capability`. `createRoleRegistry()` returns `{ npcCount, getRole, getCapabilities, hasCapability, assertCapability, assignRole, revokeRole, getNpcActors, listAssignments }` (plus non-enumerable `systemToken`), returning reason codes `npc_disabled`, `invalid_user`, `invalid_role`, `unauthorized`, `assigned`, `revoked`, or `invalid_registry` (with voluntary self-step-down enabled unless `allowSelfRevoke === false`).

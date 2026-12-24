@@ -10,7 +10,7 @@ The computer answers each of your shots in the same wind, then the wind changes.
 
 Declared in `app.toml` (`id = "artillery-wind"`, `version = "0.1.0"`, web route `/artillery-wind`):
 
-- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/artillery-wind-web.wasm`), `roc-stdio` (`stdio/main.roc`)
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/artillery-wind-web.wasm`), `roc-stdio` (`stdio/main.roc`), plus gateway platforms `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
 
 ## Build and test

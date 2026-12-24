@@ -7,8 +7,8 @@ A pure route model for an original two-seat hex-channel connection game on a rad
 - **App ID**: `harbor-hex` (`0.1.0`)
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/harbor-hex"`
-- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
-- **Default Surface**: `text`
+- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input**: `default_surface = "text"`, `line_mode = true`
 - **Wasm Bundle**: `web/harbor-hex-web.wasm`
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`
 

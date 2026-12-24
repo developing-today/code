@@ -27,3 +27,15 @@ and at most one same-tier merge per turn. The preview never advances the seed.
 A blocked drop tops out without consuming a turn or orb. Clamp a newly merged
 larger orb inside the arena; other settled orbs are unchanged. A run permits
 256 accepted drops. This is a discrete puzzle core, not a rigid-body simulator.
+
+## Exported modules and API
+
+- **`Contact`** (`Contact.roc`)
+  - Types: `Orb := { id : U64, tier : U64, x : U64, y : U64 }`, `Merged := { kept : U64, removed : U64, result : Orb, orbs : List(Orb), points : U64 }`, `Step := [Idle, Collision(Merged)]`, `Failure := [TooMany, BadOrb(U64), NonCanonicalOrder(U64)]`.
+  - Functions: `check`, `resolve`, `radius`.
+- **`Drop`** (`Drop.roc`)
+  - Types: `Arena := { width : U64, height : U64 }`, `Piece := { id : U64, tier : U64, x : U64 }`, `Support := [Floor, Stack(U64)]`, `Landing := { orb : Contact.Orb, support : Support, orbs : List(Contact.Orb) }`, `Failure := [BadArena, BadPiece, BadStack(Contact.Failure), Outside(U64), Full, TopOut]`.
+  - Functions: `land`.
+- **`Game`** (`Game.roc`)
+  - Types: `State := { seed : U64, orbs : List(Contact.Orb), turns : U64, points : U64, over : Bool }`, `Outcome := [Placed, Joined(U64), Blocked]`, `Turn := { state : State, outcome : Outcome }`, `Failure := [Ended, TurnLimit, BadState, BadColumn]`.
+  - Values & functions: `arena : Drop.Arena`, `new`, `preview`, `play`.

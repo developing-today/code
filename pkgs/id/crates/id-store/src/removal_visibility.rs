@@ -188,6 +188,7 @@ mod tests {
     /// and read back decides visibility identically, so hosts can
     /// store the flag durably without changing the outcome.
     #[test]
+    #[expect(clippy::expect_used)]
     fn record_round_trips_through_serde() {
         let mut record = RemovalVisibility::kept("c6", ContentKind::Tag, MembershipState::Voided);
         record.hide = Some(directive());

@@ -1,6 +1,6 @@
 # Lexicon Ledger
 
-A *Chants of Sennaar*-inspired multi-chapter conlang glyph-decoding adventure written in pure Roc and built on the shared puzzle core:
+A _Chants of Sennaar_-inspired multi-chapter conlang glyph-decoding adventure written in pure Roc and built on the shared puzzle core:
 
 - `pkgs/id/packages/id-lexicon-ledger/` (`Ledger`) — 4-glyph fictional language puzzle supporting **Garden** and **Observatory** editions, one-to-one mapping validation, non-leaking whole-board submission, and inner `LL1:G:...` / `LL1:O:...` checkpoints.
 
@@ -17,36 +17,36 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 ## Chapters
 
-| Chapter | Title | Glyphs | Vocabulary | Seed Editions |
-| --- | --- | --- | --- | --- |
-| 1 | Cloister of Garden / Observatory | 4 (`aln`, `brk`, `cyr`, `drn`) | `seed`, `sun`, `water`, `grow` | Wraps `id-lexicon-ledger` (`Garden` even, `Observatory` odd) |
-| 2 | The Tide Arch | 5 (`kai`, `mor`, `ven`, `tar`, `lir`) | `anchor`, `harbor`, `tide`, `beacon`, `voyage` | Harbor (even), Lighthouse (odd) |
-| 3 | The Foundry Choir | 6 (`ash`, `ren`, `dol`, `vex`, `cor`, `zin`) | `ember`, `anvil`, `bell`, `echo`, `iron`, `forge` | Smelter (even), Belfry (odd) |
+| Chapter | Title                            | Glyphs                                       | Vocabulary                                        | Seed Editions                                                |
+| ------- | -------------------------------- | -------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------ |
+| 1       | Cloister of Garden / Observatory | 4 (`aln`, `brk`, `cyr`, `drn`)               | `seed`, `sun`, `water`, `grow`                    | Wraps `id-lexicon-ledger` (`Garden` even, `Observatory` odd) |
+| 2       | The Tide Arch                    | 5 (`kai`, `mor`, `ven`, `tar`, `lir`)        | `anchor`, `harbor`, `tide`, `beacon`, `voyage`    | Harbor (even), Lighthouse (odd)                              |
+| 3       | The Foundry Choir                | 6 (`ash`, `ren`, `dol`, `vex`, `cor`, `zin`) | `ember`, `anvil`, `bell`, `echo`, `iron`, `forge` | Smelter (even), Belfry (odd)                                 |
 
 Every chapter provides tablet marks, multi-glyph inscriptions, and witness observations, plus a personal hypothesis journal (`note <g> <text>`).
 
 ## Confirmation Waves
 
 - **Chapter 1** delegates directly to `Ledger.submit_for`: all 4 glyphs must be drafted and verified together with no per-glyph hint leak.
-- **Chapters 2 & 3** use *Chants of Sennaar*-style batch confirmation waves: draft at least **3 unconfirmed glyphs** (or all remaining unconfirmed glyphs) and run `wave`. If every glyph in the wave matches, the entire batch locks in as confirmed; otherwise the wave rejects with no per-glyph leak.
+- **Chapters 2 & 3** use _Chants of Sennaar_-style batch confirmation waves: draft at least **3 unconfirmed glyphs** (or all remaining unconfirmed glyphs) and run `wave`. If every glyph in the wave matches, the entire batch locks in as confirmed; otherwise the wave rejects with no per-glyph leak.
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
+| Command                                       | Effect                                                                                             |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `guess <g> <word>` / `g` / `assign` / `draft` | Draft a glyph meaning (glyph by index `0..N-1`, `g<idx>`, or 3-letter code; word by text or index) |
-| `clear <g>` / `c` | Clear an unconfirmed glyph draft, freeing its word |
-| `note <g> <text>` | Save a sanitized hypothesis journal note for glyph `<g>` |
-| `wave` / `submit` / `confirm` / `verify` | Verify the current batch of hypotheses |
-| `undo` / `u` | Revert the last draft, clear, or note edit (never reverts confirmed glyphs) |
-| `hint` / `h` | Reveal one unsolved glyph (`-40 pts`, frees conflicting draft) |
-| `clues` / `tablets` / `witness` | View all observations for the active chapter |
-| `notes` / `journal` | Toggle the hypothesis journal view |
-| `chapter <1\|2\|3>` / `ch` / `next` | Switch between chapters |
-| `seed <n>` | Restart deterministically with seed `n` (mod `1_000_000`) |
-| `graph` | Toggle `id.lexicon-ledger/v1:...` graph triples view |
-| `records` | Toggle raw JSON export (`view` and `stdio_program`) |
-| `help` / `?` / `look` / `reset` | Show help, return to glyph board, or reset current seed |
+| `clear <g>` / `c`                             | Clear an unconfirmed glyph draft, freeing its word                                                 |
+| `note <g> <text>`                             | Save a sanitized hypothesis journal note for glyph `<g>`                                           |
+| `wave` / `submit` / `confirm` / `verify`      | Verify the current batch of hypotheses                                                             |
+| `undo` / `u`                                  | Revert the last draft, clear, or note edit (never reverts confirmed glyphs)                        |
+| `hint` / `h`                                  | Reveal one unsolved glyph (`-40 pts`, frees conflicting draft)                                     |
+| `clues` / `tablets` / `witness`               | View all observations for the active chapter                                                       |
+| `notes` / `journal`                           | Toggle the hypothesis journal view                                                                 |
+| `chapter <1\|2\|3>` / `ch` / `next`           | Switch between chapters                                                                            |
+| `seed <n>`                                    | Restart deterministically with seed `n` (mod `1_000_000`)                                          |
+| `graph`                                       | Toggle `id.lexicon-ledger/v1:...` graph triples view                                               |
+| `records`                                     | Toggle raw JSON export (`view` and `stdio_program`)                                                |
+| `help` / `?` / `look` / `reset`               | Show help, return to glyph board, or reset current seed                                            |
 
 ## Scoring
 
@@ -60,6 +60,7 @@ Every chapter provides tablet marks, multi-glyph inscriptions, and witness obser
 ### `records` JSON
 
 Emits a single valid JSON object with:
+
 - `app_id`: `"lexicon-ledger"`
 - `seed`, `edition`, `active_chapter`, `chapters_solved`, `confirmed_glyphs`, `total_glyphs`, `waves_passed`, `wrong_waves`, `hints_used`, `undo_count`, `score`
 - `ledger_snapshot`: inner `id-lexicon-ledger` `LL1:G:...` or `LL1:O:...` token
@@ -85,3 +86,10 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app lexicon-ledger
 ## Featured Status
 
 Built as a **featured** multi-chapter puzzle entry in the `roc-world` arcade catalog.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/lexicon-ledger/app.toml` (`id = "lexicon-ledger"`, `version = "0.1.0"`, `route = "/lexicon-ledger"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lexicon-ledger-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (34 `expect` checks via `roc test pkgs/id/apps/lexicon-ledger/game/main.roc`)

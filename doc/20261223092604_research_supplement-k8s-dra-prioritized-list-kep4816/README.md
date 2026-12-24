@@ -25,5 +25,5 @@ KEP-4816 (`DRAPrioritizedList`, SIG Scheduling with SIG Node consulting) introdu
 ## 3. Cluster-Scheduling Specification Takeaways
 
 1. **Ordered Fallback Without Pod Duplication**: Workload specs can encode hardware-tier fallbacks cleanly in one `ResourceClaim` rather than maintaining separate Deployments per accelerator SKU.
-2. **Filter vs. Score Separation**: Correct prioritized-list scheduling requires both feasibility filtering (can *any* alternative be satisfied?) and preference scoring (preferring nodes that satisfy earlier alternatives in the list).
+2. **Filter vs. Score Separation**: Correct prioritized-list scheduling requires both feasibility filtering (can _any_ alternative be satisfied?) and preference scoring (preferring nodes that satisfy earlier alternatives in the list).
 3. **Subrequest Allocation-Mode Validation**: Spec validators should explicitly test `AllocationMode: All` and high-cardinality device counts inside prioritized subrequests to guard against combinatorial allocator regressions.

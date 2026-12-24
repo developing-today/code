@@ -100,7 +100,7 @@ export function resultArchive({storage, prefix, owner, room='hotel', current, re
     return all
   }
   function persist(key,row,pending) {
-    const raw=JSON.stringify({row,pending})
+    const raw=JSON.stringify({row,pending,backedUp:Boolean(page)&&!pending})
     storage.setItem(key,raw)
     if(storage.getItem(key)!==raw)throw Error('Check device storage')
   }
@@ -163,6 +163,14 @@ export function resultArchive({storage, prefix, owner, room='hotel', current, re
   }
   return {
     sync,restore:page?restore:null,
+    receipt(game,id){
+      if(!valid())return null
+      try{
+        const item=JSON.parse(storage.getItem(prefix+keyFor({game,id})))
+        if(!item||item.row?.game!==game||item.row?.id!==id)return null
+        return item.pending?'pending':item.backedUp?'private':'local'
+      }catch{return null}
+    },
     rows:()=>entries().map(e=>e.row).sort((a,b)=>b.started-a.started),
     status(){
       const all=entries(), pending=all.filter(e=>e.pending).length

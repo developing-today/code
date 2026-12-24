@@ -13,7 +13,10 @@ fn restored_key_mark_read_and_settle_without_keyset_stays_pending() {
     let pub_hex = "a".repeat(64);
 
     assert_eq!(restored_key(&marker).expect("missing marker"), None);
-    assert_eq!(settle(&marker, None).expect("settle none"), RestoreStatus::NotRestored);
+    assert_eq!(
+        settle(&marker, None).expect("settle none"),
+        RestoreStatus::NotRestored
+    );
 
     mark_restored(&marker, &pub_hex).expect("write restore marker");
     assert_eq!(

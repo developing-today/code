@@ -14,3 +14,5 @@ mv whiteboard-web.wasm.opt whiteboard-web.wasm
 $WASM_TOOLS strip whiteboard-web.wasm -o whiteboard-web.wasm.stripped
 mv whiteboard-web.wasm.stripped whiteboard-web.wasm
 $WASM_TOOLS validate whiteboard-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget whiteboard whiteboard-web.wasm

@@ -74,6 +74,20 @@ pub enum SkipReason {
     DuplicateEntry,
 }
 
+impl SkipReason {
+    /// Stable snake_case label for metrics and structured logs.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoPolicy => "no_policy",
+            Self::PolicyNotInForce => "policy_not_in_force",
+            Self::ClassForbidsQuery => "class_forbids_query",
+            Self::Disabled => "disabled",
+            Self::DuplicateEntry => "duplicate_entry",
+        }
+    }
+}
+
 /// Advisory routing input the operator chose to apply.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoutingAdvice {
@@ -90,6 +104,26 @@ pub struct Plan {
     pub order: Vec<PeerId>,
     /// Configured remotes not asked, in list order.
     pub skipped: Vec<(PeerId, SkipReason)>,
+}
+
+impl Plan {
+    /// Number of eligible remotes in the query order.
+    #[must_use]
+    pub fn eligible_count(&self) -> usize {
+        self.order.len()
+    }
+
+    /// Number of configured remotes excluded from the query order.
+    #[must_use]
+    pub fn skipped_count(&self) -> usize {
+        self.skipped.len()
+    }
+
+    /// Whether no remotes are eligible to query.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
 }
 
 const fn query_allowed(class: PeerClass) -> bool {
@@ -165,6 +199,18 @@ pub enum StopReason {
     Deadline,
 }
 
+impl StopReason {
+    /// Stable snake_case label for metrics and structured logs.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LimitReached => "limit_reached",
+            Self::Exhausted => "exhausted",
+            Self::Deadline => "deadline",
+        }
+    }
+}
+
 /// What to do next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {
@@ -219,6 +265,26 @@ pub struct Outcome {
     pub not_asked: Vec<PeerId>,
     /// Why the search stopped, if it has.
     pub stopped: Option<StopReason>,
+}
+
+impl Outcome {
+    /// Number of deduplicated results collected so far.
+    #[must_use]
+    pub fn result_count(&self) -> usize {
+        self.results.len()
+    }
+
+    /// Whether the search has reached a terminal stop reason.
+    #[must_use]
+    pub const fn is_stopped(&self) -> bool {
+        self.stopped.is_some()
+    }
+
+    /// Whether any eligible remote failed, remained pending, or was never asked.
+    #[must_use]
+    pub fn has_gaps(&self) -> bool {
+        !self.failed_at.is_empty() || !self.not_asked.is_empty() || self.pending.is_some()
+    }
 }
 
 impl Search {
@@ -302,6 +368,24 @@ impl Search {
         Ok(())
     }
 
+    /// Number of deduplicated results collected so far.
+    #[must_use]
+    pub fn result_count(&self) -> usize {
+        self.results.len()
+    }
+
+    /// Number of eligible remotes in the plan not yet dispatched.
+    #[must_use]
+    pub fn remaining_remotes(&self) -> usize {
+        self.plan.order.len().saturating_sub(self.cursor)
+    }
+
+    /// Whether the search has reached a terminal stop reason.
+    #[must_use]
+    pub const fn is_stopped(&self) -> bool {
+        self.stopped.is_some()
+    }
+
     /// What the search has so far.
     pub fn outcome(&self) -> Outcome {
         Outcome {
@@ -313,5 +397,52 @@ impl Search {
             not_asked: self.plan.order[self.cursor..].to_vec(),
             stopped: self.stopped,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skip_and_stop_reason_labels_and_plan_outcome_helpers() {
+        assert_eq!(SkipReason::NoPolicy.as_str(), "no_policy");
+        assert_eq!(SkipReason::PolicyNotInForce.as_str(), "policy_not_in_force");
+        assert_eq!(
+            SkipReason::ClassForbidsQuery.as_str(),
+            "class_forbids_query"
+        );
+        assert_eq!(SkipReason::Disabled.as_str(), "disabled");
+        assert_eq!(SkipReason::DuplicateEntry.as_str(), "duplicate_entry");
+        assert_eq!(StopReason::LimitReached.as_str(), "limit_reached");
+        assert_eq!(StopReason::Exhausted.as_str(), "exhausted");
+        assert_eq!(StopReason::Deadline.as_str(), "deadline");
+
+        let plan = Plan {
+            request_id: RequestId([1u8; 32]),
+            order: vec!["peer-a".to_owned(), "peer-b".to_owned()],
+            skipped: vec![("peer-c".to_owned(), SkipReason::Disabled)],
+        };
+        assert_eq!(plan.eligible_count(), 2);
+        assert_eq!(plan.skipped_count(), 1);
+        assert!(!plan.is_empty());
+
+        let mut search = Search::new(plan, 2, true, 100);
+        assert_eq!(search.result_count(), 0);
+        assert_eq!(search.remaining_remotes(), 2);
+        assert!(!search.is_stopped());
+
+        search.record_local(Answer::NotFound).unwrap();
+        assert_eq!(search.next(10).unwrap(), Next::Ask("peer-a".to_owned()));
+        assert_eq!(search.remaining_remotes(), 1);
+        assert!(search.outcome().has_gaps());
+
+        search.record_remote("peer-a", Answer::NotFound).unwrap();
+        assert_eq!(search.next(100).unwrap(), Next::Stop(StopReason::Deadline));
+        assert!(search.is_stopped());
+        let outcome = search.outcome();
+        assert!(outcome.is_stopped());
+        assert!(outcome.has_gaps());
+        assert_eq!(outcome.result_count(), 0);
     }
 }

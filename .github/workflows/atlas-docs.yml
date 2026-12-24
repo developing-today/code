@@ -19,9 +19,27 @@ name: atlas docs
 on:
   push:
     branches: [main]
+    paths:
+      - ".github/workflows/atlas-docs.yml"
+      - "flake.nix"
+      - "flake.lock"
+      - "lib/default.nix"
+      - "scripts/docs-check/**"
+      - "pkgs/atlas-search/book/**"
+      - "pkgs/atlas-search/book.toml"
+      - "pkgs/atlas-search/docs.nix"
+      - "pkgs/atlas-search/docs/check_book_coverage.py"
+      - "pkgs/atlas-search/crates/atlas-core/src/lib.rs"
+      - "pkgs/atlas-search/crates/atlas-proto/query-parameters-v1.json"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
+
+# Let active builds and Pages publication finish. Only the latest pending
+# main push per book is needed. Manual, nightly and PR checks are independent.
+concurrency:
+  group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read

@@ -70,8 +70,8 @@ expect {
     Contacts.is_empty(empty) and
         Contacts.count(empty) == 0 and
         !Contacts.is_holding(empty, 1) and
-        Contacts.direction_of(empty, 1) == Err(Missing) and
-        Contacts.latest(empty) == Err(Empty)
+        (match Contacts.direction_of(empty, 1) { Err(Missing) => Bool.True, _ => Bool.False }) and
+        (match Contacts.latest(empty) { Err(Empty) => Bool.True, _ => Bool.False })
 }
 
 expect {
@@ -88,8 +88,8 @@ expect {
                     !Contacts.is_empty(updated) and
                         Contacts.count(updated) == 2 and
                         Contacts.is_holding(updated, 10) and
-                        Contacts.direction_of(updated, 10) == Ok(DirectionInput.Direction.South) and
-                        Contacts.latest(updated) == Ok({ id: 10, direction: DirectionInput.Direction.South }) and
+                        (match Contacts.direction_of(updated, 10) { Ok(DirectionInput.Direction.South) => Bool.True, _ => Bool.False }) and
+                        (match Contacts.latest(updated) { Ok(got__) => got__.id == 10 and (match got__.direction { DirectionInput.Direction.South => Bool.True, _ => Bool.False }), _ => Bool.False }) and
                         Contacts.count(released) == 1 and
                         !Contacts.is_holding(released, 20) and
                         Contacts.is_empty(cleared)

@@ -5,8 +5,8 @@ use std::cmp::Ordering;
 
 use ed25519_dalek::SigningKey;
 use id_core::freshness::{
-    check_freshness, DecodeError, FreshnessToken, FreshnessVerdict, Frontier, InputAdvance,
-    InputFrontier, InputId, ViewId,
+    DecodeError, FreshnessToken, FreshnessVerdict, Frontier, InputAdvance, InputFrontier, InputId,
+    ViewId, check_freshness,
 };
 
 const ISSUED_AT: u64 = 1_765_000_000_000;

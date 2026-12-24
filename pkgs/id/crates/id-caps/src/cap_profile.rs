@@ -182,6 +182,25 @@ impl TypedCapExpr {
         }
     }
 
+    /// Every capability named in this expression.
+    #[must_use]
+    pub fn names(&self) -> BTreeSet<CapName> {
+        let mut out = BTreeSet::new();
+        self.collect_names(&mut out);
+        out
+    }
+
+    /// Whether this expression names no capabilities.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Atom { .. } => false,
+            Self::AllOf(items) | Self::AnyOf(items) | Self::Prefer(items) => {
+                items.iter().all(Self::is_empty)
+            }
+        }
+    }
+
     fn collect_names(&self, out: &mut BTreeSet<CapName>) {
         match self {
             Self::Atom { cap, .. } => {
@@ -275,6 +294,40 @@ impl TypedCapProfile {
             clause.expr.collect_names(&mut out);
         }
         out
+    }
+
+    /// Every capability named in the required expression.
+    #[must_use]
+    pub fn required_names(&self) -> BTreeSet<CapName> {
+        self.required.names()
+    }
+
+    /// Every capability named across all optional clauses.
+    #[must_use]
+    pub fn optional_names(&self) -> BTreeSet<CapName> {
+        let mut out = BTreeSet::new();
+        for clause in &self.optional {
+            clause.expr.collect_names(&mut out);
+        }
+        out
+    }
+
+    /// Whether `cap` appears anywhere in the profile (required or optional).
+    #[must_use]
+    pub fn contains(&self, cap: CapName) -> bool {
+        self.names().contains(&cap)
+    }
+
+    /// Whether the profile declares at least one optional clause.
+    #[must_use]
+    pub fn has_optional(&self) -> bool {
+        !self.optional.is_empty()
+    }
+
+    /// Look up an optional clause by its unique identifier.
+    #[must_use]
+    pub fn optional_clause(&self, id: &str) -> Option<&TypedOptionalClause> {
+        self.optional.iter().find(|clause| clause.id == id)
     }
 }
 
@@ -402,5 +455,43 @@ mod tests {
         assert_eq!(profile.to_doc(), parsed);
         let names: Vec<String> = profile.names().iter().map(ToString::to_string).collect();
         assert_eq!(names, vec!["chat.history", "http.fetch", "time.now"]);
+    }
+
+    #[test]
+    fn typed_expr_and_profile_query_helpers_reflect_structure() {
+        let empty = TypedCapExpr::AllOf(vec![]);
+        assert!(empty.is_empty());
+        assert!(empty.names().is_empty());
+
+        let time_now = CapName::parse("time.now").unwrap();
+        let chat_history = CapName::parse("chat.history").unwrap();
+        let random_u64 = CapName::parse("random.u64").unwrap();
+
+        let input = doc(
+            CapExpr::atom("time.now"),
+            vec![OptionalClause {
+                id: "history".into(),
+                expr: CapExpr::atom("chat.history"),
+                degrade_note: Some("no scrollback".into()),
+            }],
+        );
+        let profile = TypedCapProfile::from_doc(&input).unwrap();
+        assert!(!profile.required.is_empty());
+        assert!(profile.required_names().contains(&time_now));
+        assert!(!profile.required_names().contains(&chat_history));
+        assert!(profile.optional_names().contains(&chat_history));
+        assert!(profile.contains(time_now));
+        assert!(profile.contains(chat_history));
+        assert!(!profile.contains(random_u64));
+        assert!(profile.has_optional());
+        assert_eq!(
+            profile
+                .optional_clause("history")
+                .unwrap()
+                .degrade_note
+                .as_deref(),
+            Some("no scrollback")
+        );
+        assert!(profile.optional_clause("missing").is_none());
     }
 }

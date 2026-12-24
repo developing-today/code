@@ -17,6 +17,7 @@ plan 2026-04-15 8 7 65 50 85 2
 The planner reports an indoor sow date of **2026-02-18**, expected germination on **2026-02-25**, and approximate maturity on **2026-06-19**. Fifty seeds at 85% current viability round to **43 expected seedlings**. Viability is entered as the gardener's current packet estimate; seed age is recorded with the plan because longevity varies by species and storage conditions.
 
 Dates use the proleptic Gregorian calendar. Input is validated; malformed dates and out-of-range values leave the last valid plan unchanged. Snapshot/restore uses the same canonical `plan` command.
+
 ## Interactive Commands & Input Limits
 
 Alongside `plan`, the app accepts `example` (loads the worked example above), `help` (prints usage), and `reset` (clears the current plan). Commands must be single-line and at most 160 UTF-8 bytes.

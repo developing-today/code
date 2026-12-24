@@ -14,7 +14,7 @@ The pure Roc world drives the browser, program and stdio hosts. Snapshots store 
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/citadel-race` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/citadel-race-web.wasm"`.
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/citadel-race` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/citadel-race-web.wasm"`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

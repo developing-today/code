@@ -26,10 +26,10 @@ fn text_surface_and_screen_surface_diff_apply_round_trip() {
     let narrow = TextSurface::with_width(20, vec!["short".to_owned()]).unwrap();
     assert_eq!(narrow.width, 20);
 
-    let prev = ScreenSurface::from_cells(2, 2, vec![cell("a"), cell("b"), cell("c"), cell("d")])
-        .unwrap();
-    let next = ScreenSurface::from_cells(2, 2, vec![cell("a"), cell("X"), cell("c"), cell("Y")])
-        .unwrap();
+    let prev =
+        ScreenSurface::from_cells(2, 2, vec![cell("a"), cell("b"), cell("c"), cell("d")]).unwrap();
+    let next =
+        ScreenSurface::from_cells(2, 2, vec![cell("a"), cell("X"), cell("c"), cell("Y")]).unwrap();
     let patch = ScreenPatch::diff(&prev, &next).unwrap();
     let applied = patch.apply(&prev).unwrap();
     assert_eq!(applied, next);

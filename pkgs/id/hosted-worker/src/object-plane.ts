@@ -290,7 +290,11 @@ export async function verifyReadCapability(
       capability.rangeStart < 0 ||
       capability.rangeEnd <= capability.rangeStart
     ) {
-      throw new FailClosed(400, "invalid_capability_range", "capability range bounds must be non-negative integers with rangeEnd > rangeStart");
+      throw new FailClosed(
+        400,
+        "invalid_capability_range",
+        "capability range bounds must be non-negative integers with rangeEnd > rangeStart",
+      );
     }
   }
   const { mac, ...unsigned } = capability;

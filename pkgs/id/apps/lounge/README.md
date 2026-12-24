@@ -13,6 +13,15 @@ Subscribes to `players` and `time.tick:5000`, greets arrivals via `chat.say` (pr
 - **Web WASM bundle:** `web/lounge-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["players", "time.tick:5000", "chat.say", "time.now"]` (`core/App.roc` `wants` subscribes to `players` and `time.tick:5000` and emits `RocCap.requests(model.cap)` for `chat.say` / `time.now`)
 
+## Events, commands, and schemas
+
+`core/App.roc` handles both JSON capability events and single-line text commands (max 512 UTF-8 bytes):
+
+- **JSON host events:** `players` (`event: "joined"`, sanitizing `participant.name` and issuing `chat.say`), `time.tick` (issuing `time.now`), and `result` (`id`, `ok`, and `value.now` for `time.now`, incrementing `denied` when `chat.say` fails).
+- **Text & workspace commands:** `help`, `status`, `reset`, `example` (replays a sample join + `r0` ok + `time.tick` + `r1` `time.now` ok), `preset save|load|del <name>`, `preset defaults` (loads `quiet-room`, `busy-hour`, and `evening-shift`), `presets`, `history`, `history clear`, `pin a|b [seq]`, `pin clear`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
+- **`records()` JSON:** `{ "joins", "denied", "last_now" }` (numeric fields).
+- **Snapshot / restore:** `snapshot()` emits `id.lounge-snapshot/v1` JSON (`schema`, `joins`, `denied`, `counter`, `last_now`, `requests`, `presets`, `slot_a`, `slot_b`); invalid JSON in `restore()` falls back to `init(0)`.
+
 ## Build and test
 
 From the repository root (remote CI is the supported verification path):
@@ -24,4 +33,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/stdio/build.sh
 ```
 
-`core/App.roc` includes 4 inline `expect` checks covering presence/capability behavior.
+`core/App.roc` includes 17 inline `expect` checks covering presence/capability behavior.

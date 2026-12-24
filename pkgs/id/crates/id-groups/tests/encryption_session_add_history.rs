@@ -60,8 +60,9 @@ impl MiniCast {
         let sessions = keys
             .into_iter()
             .map(|(key, (verifying, state))| {
-                let session = Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
-                    .expect("session init");
+                let session =
+                    Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
+                        .expect("session init");
                 (key, session)
             })
             .collect();
@@ -110,7 +111,13 @@ fn add_with_recent_1_unlocks_latest_epoch_and_withholds_older_epoch() {
         .sessions
         .get_mut(&a)
         .expect("a")
-        .add_with_history(&view_of(&[a, b]), &devices, b, HistoryMode::Recent(1), &cast.rng)
+        .add_with_history(
+            &view_of(&[a, b]),
+            &devices,
+            b,
+            HistoryMode::Recent(1),
+            &cast.rng,
+        )
         .expect("add recent(1)");
 
     let bob = cast.sessions.get_mut(&b).expect("b");

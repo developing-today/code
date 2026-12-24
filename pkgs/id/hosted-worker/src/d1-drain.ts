@@ -33,10 +33,19 @@ export class DrainError extends Error {
   constructor(
     readonly code: DrainRefusal,
     message: string,
+    /** Up to 5 sample missing event IDs when `code === "drain_target_missing"`. */
+    readonly sampleMissingIds?: readonly string[],
   ) {
     super(message);
     this.name = "DrainError";
   }
+}
+
+export interface DrainReadiness {
+  ready: boolean;
+  reason: "drain_not_rehomed" | "drain_too_early" | null;
+  dueAt: number | null;
+  remainingMs: number | null;
 }
 
 export interface DrainReport {
@@ -63,6 +72,30 @@ export function drainDueAt(rehomedAt: string | null, retentionMs: number = DRAIN
   const dueAt = at + retentionMs;
   if (!Number.isFinite(dueAt) || Math.abs(dueAt) > MAX_DATE_MS) return null;
   return dueAt;
+}
+
+/** Non-destructive readiness check for cron schedulers and operator dashboards. */
+export function assessDrainReadiness(
+  residency: EventLogResidencyRecord | null,
+  nowMs: number,
+  retentionMs: number = DRAIN_RETENTION_MS,
+): DrainReadiness {
+  if (residency === null || residency.eventLog !== "d1") {
+    return { ready: false, reason: "drain_not_rehomed", dueAt: null, remainingMs: null };
+  }
+  const dueAt = drainDueAt(residency.rehomedAt, retentionMs);
+  if (dueAt === null) {
+    return { ready: false, reason: "drain_not_rehomed", dueAt: null, remainingMs: null };
+  }
+  if (!Number.isFinite(nowMs) || nowMs < dueAt) {
+    return {
+      ready: false,
+      reason: "drain_too_early",
+      dueAt,
+      remainingMs: Number.isFinite(nowMs) ? dueAt - nowMs : null,
+    };
+  }
+  return { ready: true, reason: null, dueAt, remainingMs: 0 };
 }
 
 /** Drain the DO's event tables after a verified rehome, or refuse
@@ -97,13 +130,18 @@ export async function drainRehomedEventLog(
       held.add(entry.id);
     }
     let missingCount = 0;
+    const sampleMissingIds: string[] = [];
     for (const entry of sourceEntries) {
-      if (!held.has(entry.id)) missingCount++;
+      if (!held.has(entry.id)) {
+        missingCount++;
+        if (sampleMissingIds.length < 5) sampleMissingIds.push(entry.id);
+      }
     }
     if (missingCount > 0) {
       throw new DrainError(
         "drain_target_missing",
         `the D1 store lacks ${missingCount} event(s) the DO holds; rehome the delta before draining`,
+        sampleMissingIds,
       );
     }
   }

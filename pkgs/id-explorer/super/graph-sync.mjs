@@ -188,6 +188,13 @@ export function createGraphRecorder({
     typeof minGapMs === 'number' && Number.isFinite(minGapMs) && minGapMs >= 0
       ? minGapMs
       : DEFAULT_MIN_GAP_MS
+  const targetEndpoint =
+    typeof endpoint === 'string' &&
+    endpoint.trim().length > 0 &&
+    !CONTROL_CHAR_RE.test(endpoint) &&
+    !LONE_SURROGATE_RE.test(endpoint)
+      ? endpoint
+      : DEFAULT_ENDPOINT
   const safeNow = () => {
     try {
       const value = now()
@@ -228,7 +235,7 @@ export function createGraphRecorder({
       seq += 1
       const envelope = buildGraphEnvelope(item, seq)
       try {
-        const res = await fetchImpl(endpoint, {
+        const res = await fetchImpl(targetEndpoint, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
@@ -254,7 +261,7 @@ export function createGraphRecorder({
     }
     if (queue.length === 0) return Promise.resolve({ flushed: 0, remaining: 0 })
     const ts = safeNow()
-    if (!force && Number.isFinite(lastFlushAt) && ts - lastFlushAt < gap) {
+    if (!force && Number.isFinite(lastFlushAt) && ts >= lastFlushAt && ts - lastFlushAt < gap) {
       return Promise.resolve({ flushed: 0, remaining: queue.length, throttled: true })
     }
     lastFlushAt = ts
@@ -287,9 +294,17 @@ export function createGraphRecorder({
     return rec
   }
 
+  function clear() {
+    queue.length = 0
+    ring.length = 0
+    lastFlushAt = -Infinity
+  }
+
   return {
     record,
     flush,
+    clear,
+    peek: () => Object.freeze(queue.slice()),
     pending: () => queue.length,
     recent: () => ring.slice(),
     stats: () =>

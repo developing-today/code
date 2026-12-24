@@ -28,3 +28,21 @@ In text mode, `+` marks posts, `[.]` marks the cursor, `(?)` marks a hint, `!` m
 - Default `3x3` PvP games emit compact Version 1 (`L1`) saves (cursor + edge order).
 - Extended presets, AI mode, difficulty, help flag, and active hints emit canonical Version 2 (`L2`) saves with strict replay validation and fallback to `init(0)` on malformed input.
 - At seed 0, playing `xxxdxxxxxxxxx` one letter at a time leaves the upper middle vertical string for last so **B** sweeps all four lanterns (`4-0`).
+
+## Platforms and build
+
+Declared in `app.toml` (`id = "lantern-boxes"`, `version = "0.1.0"`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Web route**: `/lantern-boxes` (WASM bundle `web/lantern-boxes-web.wasm`)
+- **Surface**: `text` (`line_mode = true`)
+- **Capabilities**: `purity = "pure"`, `permissions = []`
+
+Build and test commands:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

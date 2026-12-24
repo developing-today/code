@@ -20,8 +20,8 @@ fn signed_collection_and_operator_overlay_persist_roundtrip() {
         version: 1,
         content_hash: "c".repeat(64),
     };
-    let signed = SignedCollection::sign("featured", "Featured Picks", 1, vec![item.clone()], &op)
-        .unwrap();
+    let signed =
+        SignedCollection::sign("featured", "Featured Picks", 1, vec![item.clone()], &op).unwrap();
     let verified = signed.verify().unwrap();
     assert_eq!(verified.name, "featured");
     assert_eq!(verified.items, vec![item]);
@@ -32,7 +32,9 @@ fn signed_collection_and_operator_overlay_persist_roundtrip() {
     OperatorData::save_collection(dir.path(), &signed).unwrap();
 
     let mut overlay = OperatorOverlay::default();
-    overlay.authors.insert(op_hex, vec!["staff-pick".to_owned()]);
+    overlay
+        .authors
+        .insert(op_hex, vec!["staff-pick".to_owned()]);
     overlay.check().unwrap();
     OperatorData::save_overlay(dir.path(), &overlay).unwrap();
 

@@ -81,6 +81,7 @@ pub struct Worlds {
 impl Worlds {
     /// No worlds at all: the fold of nothing, for callers that must fail closed
     /// (an empty gate) rather than propagate a fold error.
+    #[must_use]
     pub fn empty() -> Self {
         Self {
             folds: BTreeMap::new(),
@@ -105,12 +106,14 @@ impl Worlds {
     }
 
     /// The folded state of one world.
+    #[must_use]
     pub fn projection(&self, world: &str) -> Option<&Projection> {
         self.folds.get(world)
     }
 
     /// Whether `actor` may act in `world` at `scope`: by the world's own authority, or through a
     /// crossing that names the world and is accepted there.
+    #[must_use]
     pub fn may_act(&self, world: &str, actor: Key, scope: Role) -> bool {
         self.holds_here(world, actor, scope)
             || (self.accepts(world, scope)
@@ -121,6 +124,7 @@ impl Worlds {
     }
 
     /// Whether the world's own membership, or a grant in its own chains, gives `actor` the scope.
+    #[must_use]
     pub fn holds_here(&self, world: &str, actor: Key, scope: Role) -> bool {
         self.projection(world).is_some_and(|projection| {
             projection.groups().any(|(_, group)| {
@@ -161,6 +165,7 @@ impl Worlds {
     }
 
     /// The highest scope each of `keys` may use in `world`. Equal maps mean equal authority.
+    #[must_use]
     pub fn authority(&self, world: &str, keys: &[Key]) -> BTreeMap<Key, Role> {
         const SCOPES: [Role; 5] = [
             Role::Pull,
@@ -181,6 +186,7 @@ impl Worlds {
     }
 
     /// The markers of one world. A world with no record has the defaults.
+    #[must_use]
     pub fn markers(&self, world: &str) -> Markers {
         self.markers.get(world).copied().unwrap_or_default()
     }
@@ -571,6 +577,215 @@ mod tests {
                 let want = expected.authority(world, &KEYS);
                 prop_assert_eq!(&shuffled_worlds.authority(world, &KEYS), &want);
                 prop_assert_eq!(&reversed_worlds.authority(world, &KEYS), &want);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use std::collections::BTreeMap;
+
+    use p2panda_core::Hash;
+    use proptest::prelude::*;
+
+    use super::{Isolation, Markers, Worlds};
+    use crate::groups::policy::Policy;
+    use crate::groups::{Body, Create, Delegate, Event, Key, MemberOp, Role, Template};
+
+    const ALL_ROLES: [Role; 5] = [
+        Role::Pull,
+        Role::Read,
+        Role::Write,
+        Role::Manage,
+        Role::Admin,
+    ];
+
+    fn role_at(idx: u8) -> Role {
+        ALL_ROLES[usize::from(idx) % ALL_ROLES.len()]
+    }
+
+    fn build_two_world_events(cross_scope: Role) -> BTreeMap<String, Vec<Event>> {
+        let mut events: BTreeMap<String, Vec<Event>> = BTreeMap::new();
+        let mut push =
+            |world: &str, author: u8, group: Option<Hash>, body: Body, tag: &str| -> Hash {
+                let entry = events.entry(world.to_owned()).or_default();
+                let after = entry.last().map(|ev| ev.id).into_iter().collect();
+                let id = Hash::digest(format!("{world}:{tag}").as_bytes());
+                entry.push(Event {
+                    id,
+                    author: [author; 32],
+                    after,
+                    group,
+                    at: None,
+                    body,
+                });
+                id
+            };
+
+        let create_body = || {
+            Body::Create(Create {
+                template: Template::Custom,
+                policy: Policy::default(),
+                members: Vec::new(),
+                admins_on_create: false,
+            })
+        };
+
+        let ga = push("a", 1, None, create_body(), "create");
+        let _ = push(
+            "a",
+            1,
+            Some(ga),
+            Body::Member(MemberOp::Add {
+                member: [2; 32],
+                role: Role::Manage,
+            }),
+            "add2",
+        );
+        let _ = push(
+            "a",
+            1,
+            Some(ga),
+            Body::Member(MemberOp::Add {
+                member: [3; 32],
+                role: Role::Write,
+            }),
+            "add3",
+        );
+        let _ = push(
+            "a",
+            2,
+            Some(ga),
+            Body::Cross {
+                delegate: Delegate {
+                    grantee: [3; 32],
+                    scope: cross_scope,
+                    can_redelegate: false,
+                    expires_at: None,
+                },
+                world: "b".to_owned(),
+            },
+            "cross3",
+        );
+
+        let gb = push("b", 1, None, create_body(), "create");
+        let _ = push(
+            "b",
+            1,
+            Some(gb),
+            Body::Member(MemberOp::Add {
+                member: [5; 32],
+                role: Role::Write,
+            }),
+            "add5",
+        );
+
+        events
+    }
+
+    proptest! {
+        #[test]
+        fn empty_worlds_fails_closed_for_every_world_actor_and_role(
+            world in "[a-z0-9_-]{0,16}",
+            actor in any::<[u8; 32]>(),
+            role_idx in 0u8..5,
+        ) {
+            let worlds = Worlds::empty();
+            let role = role_at(role_idx);
+            prop_assert!(worlds.projection(&world).is_none());
+            prop_assert!(!worlds.holds_here(&world, actor, role));
+            prop_assert!(!worlds.may_act(&world, actor, role));
+            prop_assert!(worlds.authority(&world, &[actor]).is_empty());
+            prop_assert_eq!(worlds.markers(&world), Markers::default());
+        }
+
+        #[test]
+        fn isolation_as_str_and_serde_round_trip(is_unisolated in any::<bool>()) {
+            let iso = if is_unisolated {
+                Isolation::Unisolated
+            } else {
+                Isolation::Isolated
+            };
+            let json = serde_json::to_string(&iso).expect("isolation serializes");
+            prop_assert_eq!(json.as_str(), format!("\"{}\"", iso.as_str()));
+            let decoded: Isolation = serde_json::from_str(&json).expect("isolation deserializes");
+            prop_assert_eq!(decoded, iso);
+        }
+
+        #[test]
+        fn may_act_monotonicity_marker_locality_and_authority_agreement(
+            a_unisolated in any::<bool>(),
+            a_cross_write in any::<bool>(),
+            b_unisolated in any::<bool>(),
+            b_cross_write in any::<bool>(),
+            cross_scope_idx in 0u8..3,
+        ) {
+            let cross_scope = role_at(cross_scope_idx);
+            let events = build_two_world_events(cross_scope);
+            let marker_map = BTreeMap::from([
+                (
+                    "a".to_owned(),
+                    Markers {
+                        isolation: if a_unisolated {
+                            Isolation::Unisolated
+                        } else {
+                            Isolation::Isolated
+                        },
+                        cross_write: a_cross_write,
+                    },
+                ),
+                (
+                    "b".to_owned(),
+                    Markers {
+                        isolation: if b_unisolated {
+                            Isolation::Unisolated
+                        } else {
+                            Isolation::Isolated
+                        },
+                        cross_write: b_cross_write,
+                    },
+                ),
+            ]);
+            let worlds = Worlds::fold(&events, marker_map).expect("valid fixture folds");
+            let isolated_worlds = Worlds::fold(&events, BTreeMap::new()).expect("isolated fixture folds");
+            let keys: [Key; 5] = [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
+
+            for world in ["a", "b"] {
+                let auth = worlds.authority(world, &keys);
+                for key in keys {
+                    // Scope monotonicity and marker-invariance of holds_here.
+                    for i in 0..ALL_ROLES.len() {
+                        let low = ALL_ROLES[i];
+                        prop_assert_eq!(
+                            worlds.holds_here(world, key, low),
+                            isolated_worlds.holds_here(world, key, low)
+                        );
+                        for j in i..ALL_ROLES.len() {
+                            let high = ALL_ROLES[j];
+                            if worlds.may_act(world, key, high) {
+                                prop_assert!(worlds.may_act(world, key, low));
+                            }
+                        }
+                    }
+                    // authority() returns the exact highest allowed Role.
+                    let expected_top = ALL_ROLES
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|&role| worlds.may_act(world, key, role));
+                    prop_assert_eq!(auth.get(&key).copied(), expected_top);
+                }
+            }
+
+            // Cross-world grantee [3; 32] in world "b" obeys both isolation markers and cross_write.
+            let both_unisolated = a_unisolated && b_unisolated;
+            for scope in ALL_ROLES {
+                let expected = both_unisolated
+                    && scope <= cross_scope
+                    && (scope < Role::Write || b_cross_write);
+                prop_assert_eq!(worlds.may_act("b", [3; 32], scope), expected);
             }
         }
     }

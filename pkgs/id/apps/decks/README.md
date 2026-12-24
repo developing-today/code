@@ -2,8 +2,12 @@
 
 Pure multi-platform Markdown slide deck viewer built on `Ui`, `Line`, and
 `RocJson`. Compiles to `roc-world` (`program/decks.wasm`), `roc-web-wasm`
-(`web/decks-web.wasm`), and `roc-stdio` (`stdio/decks-stdio`) with zero WASM
-host imports and zero `0x1B` escape bytes on stdio.
+(`web/decks-web.wasm`), and `roc-stdio` (`stdio/decks-stdio`), and declares
+all 8 supported platforms in `app.toml` (`roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh`; route `/decks`, `default_surface = "semantic"`, `line_mode = true`,
+`purity = "pure"`, `permissions = []`) with zero WASM host imports and zero
+`0x1B` escape bytes on stdio.
 
 ## Features
 

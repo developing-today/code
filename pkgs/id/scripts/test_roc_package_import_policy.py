@@ -41,6 +41,16 @@ class PackageImportPolicy(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn(("id-layout", "zero-dependency", []), rows)
 
+    def test_an_exposed_generated_module_is_local(self):
+        # id-sprites exposes Gallery, which ensure-gallery.sh generates and
+        # git ignores, so a checkout has no Gallery.roc beside Sprites.roc.
+        self.write("id-layout", "package.roc",
+                   "## Pure, zero-dependency layout engine.\npackage [Model, Generated] {}\n")
+        self.write("id-layout", "Model.roc", "import Generated\n")
+        rows, errors = inspect_packages(self.root)
+        self.assertEqual(errors, [])
+        self.assertIn(("id-layout", "zero-dependency", []), rows)
+
     def test_claimed_package_cannot_import_platform(self):
         self.write("id-layout", "package.roc", "## Zero-dependency\n"
                    'package [Model] { world: "../../examples/roc-world/package.roc" }\n')

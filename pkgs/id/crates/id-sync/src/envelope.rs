@@ -57,7 +57,7 @@ pub struct Envelope {
 }
 
 /// The canonical envelope body the signature covers.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct SignedBody<'a> {
     kind: EnvelopeKind,
     from: &'a str,
@@ -69,6 +69,7 @@ pub struct SignedBody<'a> {
 }
 
 impl Envelope {
+    /// The canonical body the signature covers.
     pub fn body(&self) -> SignedBody<'_> {
         SignedBody {
             kind: self.kind,

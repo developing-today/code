@@ -64,12 +64,7 @@ fn read_client_lines_emits_lines_followed_by_eof() {
 #[test]
 fn gateway_new_initializes_baseline_snapshot_with_no_routes() {
     let reg = McpAttachRegistry::new(RemovabilityPolicy::default());
-    let gw = McpGateway::new(
-        reg,
-        Box::new(EmptyResolver),
-        Box::new(EmptyClient),
-        true,
-    );
+    let gw = McpGateway::new(reg, Box::new(EmptyResolver), Box::new(EmptyClient), true);
     assert_eq!(gw.snapshot().tick, 1);
     assert!(gw.route("nonexistent_tool").is_none());
 }

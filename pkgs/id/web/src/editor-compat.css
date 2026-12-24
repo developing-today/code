@@ -1071,6 +1071,7 @@ img.ProseMirror-separator {
 
 .search-panel-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -1129,6 +1130,7 @@ img.ProseMirror-separator {
 }
 
 .search-toggle {
+  position: relative;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -1144,8 +1146,21 @@ img.ProseMirror-separator {
   background: oklch(from var(--color-primary) l c h / 0.15);
 }
 
+/* Visually hidden (not display: none) so #search-case and #search-regex stay
+   in keyboard Tab order (#26284). */
 .search-toggle input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.search-toggle:has(input:focus-visible) {
+  outline: 2px solid var(--color-primary, #58a6ff);
+  outline-offset: 1px;
+  opacity: 1;
 }
 
 /* prosemirror-search match highlighting */
@@ -1166,6 +1181,7 @@ img.ProseMirror-separator {
   top: 0;
   z-index: 50;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
@@ -1203,6 +1219,12 @@ img.ProseMirror-separator {
   color: var(--color-error);
   font-size: 0.75rem;
   white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .goto-line-error {
+    white-space: normal;
+  }
 }
 
 /* Hide number input spinners */
@@ -1485,6 +1507,19 @@ img.ProseMirror-separator {
 .pm-image-popover-size {
   font-size: 0.75em;
   color: oklch(var(--bc) / 0.4);
+}
+
+@media (max-width: 600px) {
+  .pm-image-popover {
+    white-space: normal;
+    flex-wrap: wrap;
+    max-width: calc(100vw - 24px);
+  }
+
+  .pm-image-popover-input {
+    min-width: 0;
+    flex: 1 1 120px;
+  }
 }
 
 /* ── Image Browser Dialog ── */

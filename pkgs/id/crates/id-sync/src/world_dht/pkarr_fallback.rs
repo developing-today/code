@@ -18,7 +18,7 @@ fn verified(body: &[u8], key: &[u8; 32], now: u64) -> Result<MutableItem> {
         (73..=MAX_BYTES).contains(&body.len()),
         "invalid Pkarr payload size"
     );
-    let mut packet = Vec::with_capacity(32 + body.len());
+    let mut packet = Vec::with_capacity(32usize.saturating_add(body.len()));
     packet.extend_from_slice(key);
     packet.extend_from_slice(body);
     let item = decode_signed_packet(&packet).context("invalid Pkarr signature")?;
@@ -50,7 +50,12 @@ async fn fetch() -> Result<MutableItem> {
     );
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        ensure!(body.len() + chunk.len() <= MAX_BYTES, "oversize Pkarr list");
+        ensure!(
+            body.len()
+                .checked_add(chunk.len())
+                .is_some_and(|total| total <= MAX_BYTES),
+            "oversize Pkarr list"
+        );
         body.extend_from_slice(&chunk);
     }
     verified(
@@ -105,5 +110,91 @@ mod tests {
         body[3] ^= 1;
         assert!(verified(&body, &key, now).is_err());
         assert!(verified(&vec![0; MAX_BYTES + 1], &key, now).is_err());
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(48))]
+
+            /// Signed ServerList packets verify iff `now` lies within
+            /// `[issued - CLOCK_SKEW, issued + MAX_AGE]`, and fail on wrong pin
+            /// or single-bit body tamper.
+            #[test]
+            fn prop_verified_time_window_pin_and_tamper(
+                seed in any::<[u8; 32]>(),
+                other_seed in any::<[u8; 32]>(),
+                issued in (CLOCK_SKEW + 10)..2_000_000_000u64,
+                in_past_offset in 0u64..=MAX_AGE,
+                in_future_skew in 0u64..=CLOCK_SKEW,
+                flip_idx in 0usize..1024,
+                flip_bit in 0u8..8,
+            ) {
+                let signing = n0_mainline::SigningKey::from_bytes(&seed);
+                let key = signing.verifying_key().to_bytes();
+                let other_key = n0_mainline::SigningKey::from_bytes(&other_seed)
+                    .verifying_key()
+                    .to_bytes();
+                prop_assume!(key != other_key);
+
+                let list = ServerList::new(vec!["203.0.113.12:6882".parse().unwrap()]).unwrap();
+                let seq = i64::try_from(issued.saturating_mul(1_000_000)).unwrap();
+                let item = list.sign(&signing, seq).unwrap();
+                let bytes = encode_signed_packet(&item).unwrap();
+                let body = &bytes[32..];
+
+                // Within [issued - CLOCK_SKEW, issued + MAX_AGE] -> Ok.
+                prop_assert_eq!(verified(body, &key, issued + in_past_offset).unwrap(), item);
+                prop_assert_eq!(verified(body, &key, issued - in_future_skew).unwrap(), item);
+
+                // Strictly outside the window -> Err.
+                prop_assert!(verified(body, &key, issued + MAX_AGE + 1).is_err());
+                prop_assert!(verified(body, &key, issued - CLOCK_SKEW - 1).is_err());
+
+                // Wrong pinned key -> Err.
+                prop_assert!(verified(body, &other_key, issued).is_err());
+
+                // Single-bit tamper -> Err.
+                let mut tampered = body.to_vec();
+                let idx = flip_idx % tampered.len();
+                tampered[idx] ^= 1u8 << flip_bit;
+                prop_assert!(verified(&tampered, &key, issued).is_err());
+            }
+
+            /// Payloads shorter than 73 bytes or longer than MAX_BYTES are always
+            /// rejected cleanly without panicking.
+            #[test]
+            fn prop_verified_size_bounds_and_garbage(
+                seed in any::<[u8; 32]>(),
+                short_body in prop::collection::vec(any::<u8>(), 0..73),
+                extra_len in 1usize..64,
+                now in any::<u64>(),
+            ) {
+                let key = n0_mainline::SigningKey::from_bytes(&seed)
+                    .verifying_key()
+                    .to_bytes();
+                prop_assert!(verified(&short_body, &key, now).is_err());
+                let oversize = vec![0u8; MAX_BYTES + extra_len];
+                prop_assert!(verified(&oversize, &key, now).is_err());
+            }
+
+            /// Negative signed sequence numbers fail cleanly on u64 conversion.
+            #[test]
+            fn prop_verified_rejects_negative_sequence(
+                seed in any::<[u8; 32]>(),
+                neg_seq in i64::MIN..0i64,
+                now in any::<u64>(),
+            ) {
+                let signing = n0_mainline::SigningKey::from_bytes(&seed);
+                let key = signing.verifying_key().to_bytes();
+                let list = ServerList::new(vec!["203.0.113.12:6882".parse().unwrap()]).unwrap();
+                if let Ok(item) = list.sign(&signing, neg_seq) {
+                    let bytes = encode_signed_packet(&item).unwrap();
+                    prop_assert!(verified(&bytes[32..], &key, now).is_err());
+                }
+            }
+        }
     }
 }

@@ -771,8 +771,12 @@ Image and Worker releases run through GitHub Actions
 (`.github/workflows/id-explorer-deploy.yml`): the image is built in
 Actions (no sandbox/laptop builds) and pushed to the account
 registry, then the Worker is released with `deploy.mjs`. The
-workflow runs on changes to this package and on manual dispatch;
-the listed starter paths also trigger a release. For other pkgs/id updates,
+workflow runs on pushes to `main` touching this package or the listed
+starter paths, on published GitHub releases (`release: [published]`),
+and on manual `workflow_dispatch`. Neither `wrangler.jsonc` (`id-explorer`)
+nor `wrangler.launchpad.jsonc` (`id-launchpad`) declares any Cloudflare
+Cron Triggers (no Surface 7 cron rows in `doc/fleet-schedule-registry.md`).
+For other pkgs/id updates,
 dispatch the workflow to pick up a newer `id`.
 
 Before deploying by hand, build the starter bundle on a Linux Fleet
@@ -815,14 +819,19 @@ written to disk.
   (absolute entrypoint, explicit PATH, bash + coreutils).
 - `src/index.ts` — the Worker and the `IdExplorerContainer`
   Durable Object class.
-- `wrangler.jsonc` — Worker + container + Durable Object wiring.
+- `wrangler.jsonc` — `id-explorer` Worker + container + Durable Object wiring.
+- `wrangler.launchpad.jsonc` — `id-launchpad` Worker (`src/realms-release.ts`,
+  `PublicLaunchpad` + `SuperWorld` Durable Objects, `GRAPH` D1, `GRAPH_BLOBS`
+  - `PACKAGES` R2; also deployed by `.github/workflows/id-explorer-deploy.yml`
+    and tracked in `pm-stack/platform/workers.json`).
 - `deploy.mjs` / `deploy.sh` — the release verbs (strict command
   line, #3352 pattern from pkgs/cf-container-hello).
 
 ## Target architecture — hosted multi-tenant explorer (Drew, 2026-12-07)
 
 This deployment is **phase 1**: a single-tenant container running a
-stock `id` node, token-gated. Drew's product spec for the service
+stock `id` node, gated by Cloudflare Access (the earlier `?token=` flow
+was removed on 2026-12-08; see Deployment record below). Drew's product spec for the service
 this becomes (recorded 2026-12-07; the follow-up design issue under
 the ID programme epic carries the spec in full):
 

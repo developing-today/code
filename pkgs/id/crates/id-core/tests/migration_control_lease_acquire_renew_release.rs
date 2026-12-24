@@ -38,7 +38,10 @@ fn lease_lifecycle_enforces_exclusivity_expiry_takeover_and_monotonic_tokens() {
     // Stale version rejected.
     assert_eq!(
         rec.acquire_lease(0, "op-a", 350, 500),
-        Err(MigrationError::StaleVersion { expected: 0, actual: 1 })
+        Err(MigrationError::StaleVersion {
+            expected: 0,
+            actual: 1
+        })
     );
 
     // After expiry (now = 800), op-b can take over with token 3.
@@ -48,7 +51,10 @@ fn lease_lifecycle_enforces_exclusivity_expiry_takeover_and_monotonic_tokens() {
     assert_eq!(rec.version(), 2);
 
     // Release with stale token fails; release with current token succeeds.
-    assert_eq!(rec.release_lease(2, 2), Err(MigrationError::StaleFencingToken));
+    assert_eq!(
+        rec.release_lease(2, 2),
+        Err(MigrationError::StaleFencingToken)
+    );
     rec.release_lease(2, 3).unwrap();
     assert!(rec.lease().is_none());
     assert_eq!(rec.version(), 3);

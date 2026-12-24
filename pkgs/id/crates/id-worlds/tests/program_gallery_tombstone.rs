@@ -143,7 +143,12 @@ async fn tombstone_e2e_author_and_operator_delisting_sync_and_tamper_fail_closed
         .spawn();
     let addr1 = ep1.addr();
     let addr2 = ep2.addr();
-    assert!(addr1.addrs.iter().any(|a| matches!(a, TransportAddr::Ip(_))));
+    assert!(
+        addr1
+            .addrs
+            .iter()
+            .any(|a| matches!(a, TransportAddr::Ip(_)))
+    );
 
     // Publish both bundles over Iroh to Node 1 and Node 2.
     publish(&ep2, addr1.clone(), &bytes_a).await?;
@@ -229,10 +234,7 @@ async fn tombstone_e2e_author_and_operator_delisting_sync_and_tamper_fail_closed
     )?;
     let mut tampered = author_tomb_seq2.clone();
     tampered.tombstone = tampered.tombstone.replace("critical fix", "tampered");
-    assert!(matches!(
-        tampered.verify(),
-        Err(TombstoneError::Signature)
-    ));
+    assert!(matches!(tampered.verify(), Err(TombstoneError::Signature)));
 
     // Apply via Iroh RPC on Node 1.
     assert!(apply_tombstone(&ep2, addr1.clone(), &author_tomb_seq2).await?);
@@ -329,7 +331,13 @@ async fn tombstone_e2e_author_and_operator_delisting_sync_and_tamper_fail_closed
         .map_err(|e| e.to_string())?
         .sync_tombstones(&remote_set)?;
     assert_eq!(changed, 2);
-    assert!(gallery2.read().map_err(|e| e.to_string())?.list(&ListQuery::default()).is_empty());
+    assert!(
+        gallery2
+            .read()
+            .map_err(|e| e.to_string())?
+            .list(&ListQuery::default())
+            .is_empty()
+    );
     assert!(matches!(
         gallery2
             .read()
@@ -369,15 +377,18 @@ async fn tombstone_e2e_author_and_operator_delisting_sync_and_tamper_fail_closed
     // Tamper tombstones.jsonl on disk and verify Gallery::open_dir fails closed.
     let tombs_path = dir1.path().join(OPERATOR_DIR).join(TOMBSTONES_FILE);
     let content = std::fs::read_to_string(&tombs_path)?;
-    std::fs::write(&tombs_path, content.replace("operator delist", "tampered-disk"))?;
+    std::fs::write(
+        &tombs_path,
+        content.replace("operator delist", "tampered-disk"),
+    )?;
     assert!(Gallery::open_dir(dir1.path(), AdmitAll).is_err());
 
     Ok(())
 }
 
 #[tokio::test]
-async fn cross_author_tombstone_hijack_and_readonly_apply_are_blocked()
--> Result<(), Box<dyn Error>> {
+async fn cross_author_tombstone_hijack_and_readonly_apply_are_blocked() -> Result<(), Box<dyn Error>>
+{
     // Oracle (P0 cross-author hijack + P1 read-only DoS + P2 remove/refuse + duplicate-key Iroh gate):
     // 1. Mallory's Author tombstone sharing Bob's content_hash (even with a
     //    vanity key sorting before Bob's) must NOT block Bob's bundle on
@@ -493,7 +504,10 @@ async fn cross_author_tombstone_hijack_and_readonly_apply_are_blocked()
     let mut poisoned_with_malware = set_with_mallory.clone();
     poisoned_with_malware.apply(malware_op_tomb.clone(), &trusted_ops)?;
     assert_eq!(g_ro.sync_tombstones(&poisoned_with_malware)?, 1);
-    assert!(g_ro.lists(&hash), "conflicting fork tombstone must not hide Bob");
+    assert!(
+        g_ro.lists(&hash),
+        "conflicting fork tombstone must not hide Bob"
+    );
     assert!(
         !g_ro.lists(&malware_hash),
         "co-bundled trusted Operator malware tombstone must still apply"
@@ -648,9 +662,30 @@ fn seq_bump_appends_key_revocation_guard_and_newline_recovery() -> Result<(), Bo
         dir.path(),
         BTreeSet::from([op1_hex.clone(), op2_hex.clone()]),
     )?;
-    let t_s1 = sign_tombstone(&b1, TombstoneRole::Author, &author, 1, ReasonClass::Policy, Some("s1"))?;
-    let t_s2 = sign_tombstone(&b1, TombstoneRole::Author, &author, 2, ReasonClass::Policy, Some("s2"))?;
-    let t_s3 = sign_tombstone(&b1, TombstoneRole::Author, &author, 3, ReasonClass::Policy, Some("s3"))?;
+    let t_s1 = sign_tombstone(
+        &b1,
+        TombstoneRole::Author,
+        &author,
+        1,
+        ReasonClass::Policy,
+        Some("s1"),
+    )?;
+    let t_s2 = sign_tombstone(
+        &b1,
+        TombstoneRole::Author,
+        &author,
+        2,
+        ReasonClass::Policy,
+        Some("s2"),
+    )?;
+    let t_s3 = sign_tombstone(
+        &b1,
+        TombstoneRole::Author,
+        &author,
+        3,
+        ReasonClass::Policy,
+        Some("s3"),
+    )?;
     let tombs_path = dir.path().join(OPERATOR_DIR).join(TOMBSTONES_FILE);
     assert!(g.apply_tombstone(t_s1)?);
     let line1 = std::fs::read_to_string(&tombs_path)?;
@@ -658,19 +693,29 @@ fn seq_bump_appends_key_revocation_guard_and_newline_recovery() -> Result<(), Bo
     assert!(g.apply_tombstone(t_s2)?);
     let after_s2 = std::fs::read_to_string(&tombs_path)?;
     assert_eq!(after_s2.lines().count(), 2);
-    assert!(after_s2.starts_with(&line1), "seq bump must append rather than rewrite");
+    assert!(
+        after_s2.starts_with(&line1),
+        "seq bump must append rather than rewrite"
+    );
     assert!(g.apply_tombstone(t_s3.clone())?);
     let after_s3 = std::fs::read_to_string(&tombs_path)?;
     assert_eq!(after_s3.lines().count(), 3);
-    assert!(after_s3.starts_with(&after_s2), "seq bump must append rather than rewrite");
-    let reopened = Gallery::open_dir(dir.path(), AdmitAll)?;
-    assert_eq!(
-        reopened.tombstone_for_identity(&b1.identity()),
-        Some(&t_s3)
+    assert!(
+        after_s3.starts_with(&after_s2),
+        "seq bump must append rather than rewrite"
     );
+    let reopened = Gallery::open_dir(dir.path(), AdmitAll)?;
+    assert_eq!(reopened.tombstone_for_identity(&b1.identity()), Some(&t_s3));
 
     // Part 2: operator key revocation guard.
-    let op_tomb = sign_tombstone(&b3, TombstoneRole::Operator, &op1, 1, ReasonClass::Malware, Some("active"))?;
+    let op_tomb = sign_tombstone(
+        &b3,
+        TombstoneRole::Operator,
+        &op1,
+        1,
+        ReasonClass::Malware,
+        Some("active"),
+    )?;
     assert!(g.apply_tombstone(op_tomb.clone())?);
     let revoke_active = AdmissionConfig {
         trusted_tombstone_keys: BTreeSet::from([op2_hex.clone()]),
@@ -703,14 +748,31 @@ fn seq_bump_appends_key_revocation_guard_and_newline_recovery() -> Result<(), Bo
     let dir_nl = tempfile::tempdir()?;
     let op_dir = dir_nl.path().join(OPERATOR_DIR);
     std::fs::create_dir_all(&op_dir)?;
-    let t_nl1 = sign_tombstone(&b1, TombstoneRole::Author, &author, 1, ReasonClass::Spam, None)?;
-    let t_nl2 = sign_tombstone(&b2, TombstoneRole::Author, &author, 1, ReasonClass::Policy, None)?;
+    let t_nl1 = sign_tombstone(
+        &b1,
+        TombstoneRole::Author,
+        &author,
+        1,
+        ReasonClass::Spam,
+        None,
+    )?;
+    let t_nl2 = sign_tombstone(
+        &b2,
+        TombstoneRole::Author,
+        &author,
+        1,
+        ReasonClass::Policy,
+        None,
+    )?;
     let nl_path = op_dir.join(TOMBSTONES_FILE);
     std::fs::write(&nl_path, serde_json::to_vec(&t_nl1)?)?;
     let mut g_nl = Gallery::open_dir(dir_nl.path(), AdmitAll)?;
     assert!(g_nl.apply_tombstone(t_nl2)?);
     let raw_nl = std::fs::read_to_string(&nl_path)?;
-    assert!(!raw_nl.contains("}{"), "must not concatenate JSON objects: {raw_nl}");
+    assert!(
+        !raw_nl.contains("}{"),
+        "must not concatenate JSON objects: {raw_nl}"
+    );
     assert_eq!(raw_nl.lines().count(), 2);
     let reopened_nl = Gallery::open_dir(dir_nl.path(), AdmitAll)?;
     assert_eq!(reopened_nl.tombstones().len(), 2);

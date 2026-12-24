@@ -15,3 +15,5 @@ $WASM_TOOLS strip cloud-cobbler-web.wasm -o cloud-cobbler-web.wasm.stripped
 mv cloud-cobbler-web.wasm.stripped cloud-cobbler-web.wasm
 $WASM_TOOLS validate cloud-cobbler-web.wasm
 echo "Built cloud-cobbler-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget cloud-cobbler cloud-cobbler-web.wasm

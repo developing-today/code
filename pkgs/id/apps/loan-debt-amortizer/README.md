@@ -48,7 +48,7 @@ Amounts go up to $5,000,000, APRs up to 99.999% with three decimals.
 
 `app.toml` declares `id = "loan-debt-amortizer"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/loan-debt-amortizer`.
 
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web bundle:** `web/loan-debt-amortizer-web.wasm`
 - **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:66` returns `wants = |_model| "{}"`)

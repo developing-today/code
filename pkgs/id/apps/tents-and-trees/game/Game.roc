@@ -11,6 +11,11 @@
 #
 # A tally shows = once its tents are all placed and ! once it has too many. A
 # tent that touches another tent, or has no tree beside it, shows as !.
+import kit.Record
+import kit.Tape
+import lib.RocText
+import lib.RocList
+
 Model : {
     seed : U64, difficulty : U64, plan : List(U8), marks : List(U64),
     cx : U64, cy : U64, presses : U64, phase : Str, path : Str,
@@ -44,15 +49,6 @@ tree_byte = 84
 
 tent_byte : U8
 tent_byte = 65
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 easy_bank : List(Str)
 easy_bank = [
@@ -112,7 +108,7 @@ deal = |seed, difficulty| {
     bank = if difficulty == 1 { easy_bank } else if difficulty == 2 { normal_bank } else { hard_bank }
     text = Str.to_utf8(List.get(bank, seed % 12) ?? "")
     variant = (seed / 12 + seed) % 8
-    List.map(indices(n * n), |i| {
+    List.map(RocList.indices(n * n), |i| {
         r0 = i / n
         c0 = i % n
         r1 = if variant % 2 == 1 { c0 } else { r0 }
@@ -136,7 +132,7 @@ init = |seed| start(seed, 2)
 ## ---- rules -----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## Marks: 0 blank, 1 tent, 2 grass.
 mark_at : Model, U64 -> U64
@@ -183,39 +179,39 @@ tent_wrong = |m, row, col| {
 want_row : Model, U64 -> U64
 want_row = |m, r| {
     n = side(m.difficulty)
-    List.count_if(indices(n), |c| (List.get(m.plan, r * n + c) ?? 46) == tent_byte)
+    List.count_if(RocList.indices(n), |c| (List.get(m.plan, r * n + c) ?? 46) == tent_byte)
 }
 
 want_col : Model, U64 -> U64
 want_col = |m, c| {
     n = side(m.difficulty)
-    List.count_if(indices(n), |r| (List.get(m.plan, r * n + c) ?? 46) == tent_byte)
+    List.count_if(RocList.indices(n), |r| (List.get(m.plan, r * n + c) ?? 46) == tent_byte)
 }
 
 have_row : Model, U64 -> U64
 have_row = |m, r| {
     n = side(m.difficulty)
-    List.count_if(indices(n), |c| mark_at(m, r * n + c) == 1)
+    List.count_if(RocList.indices(n), |c| mark_at(m, r * n + c) == 1)
 }
 
 have_col : Model, U64 -> U64
 have_col = |m, c| {
     n = side(m.difficulty)
-    List.count_if(indices(n), |r| mark_at(m, r * n + c) == 1)
+    List.count_if(RocList.indices(n), |r| mark_at(m, r * n + c) == 1)
 }
 
 any_wrong : Model -> Bool
 any_wrong = |m| {
     n = side(m.difficulty)
-    over_row = List.any(indices(n), |r| have_row(m, r) > want_row(m, r))
-    over_col = List.any(indices(n), |c| have_col(m, c) > want_col(m, c))
-    bad_tent = List.any(indices(n * n), |i| mark_at(m, i) == 1 and tent_wrong(m, i / n, i % n))
+    over_row = List.any(RocList.indices(n), |r| have_row(m, r) > want_row(m, r))
+    over_col = List.any(RocList.indices(n), |c| have_col(m, c) > want_col(m, c))
+    bad_tent = List.any(RocList.indices(n * n), |i| mark_at(m, i) == 1 and tent_wrong(m, i / n, i % n))
     over_row or over_col or bad_tent
 }
 
 ## The layout has one solution, so the tents must sit exactly on its A squares.
 solved : Model -> Bool
-solved = |m| List.all(indices(List.len(m.plan)), |i| (mark_at(m, i) == 1) == ((List.get(m.plan, i) ?? 46) == tent_byte))
+solved = |m| List.all(RocList.indices(List.len(m.plan)), |i| (mark_at(m, i) == 1) == ((List.get(m.plan, i) ?? 46) == tent_byte))
 
 trees : Model -> U64
 trees = |m| List.count_if(m.plan, |b| b == tree_byte)
@@ -252,7 +248,7 @@ toggle = |m, key| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -294,11 +290,11 @@ glyph = |m, r, c| {
 board : Model -> Str
 board = |m| {
     n = side(m.difficulty)
-    lines = List.map(indices(n), |r| {
-        cells = Str.join_with(List.map(indices(n), |c| if c == m.cx and r == m.cy { "[${glyph(m, r, c)}]" } else { " ${glyph(m, r, c)} " }), "")
+    lines = List.map(RocList.indices(n), |r| {
+        cells = Str.join_with(List.map(RocList.indices(n), |c| if c == m.cx and r == m.cy { "[${glyph(m, r, c)}]" } else { " ${glyph(m, r, c)} " }), "")
         "${cells} ${tally(want_row(m, r), have_row(m, r))}"
     })
-    footer = Str.join_with(List.map(indices(n), |c| " ${tally(want_col(m, c), have_col(m, c))}"), "")
+    footer = Str.join_with(List.map(RocList.indices(n), |c| " ${tally(want_col(m, c), have_col(m, c))}"), "")
     Str.join_with(List.append(lines, footer), "\n")
 }
 
@@ -325,38 +321,23 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"tents-and-trees\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Tents and Trees ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"presses\":${m.presses.to_str()},\"trees\":${trees(m).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "tents-and-trees", title: "Tents and Trees", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "presses", value: m.presses }, { name: "trees", value: trees(m) }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the layout, the cursor and every mark.
 snapshot : Model -> Str
-snapshot = |m| "TT1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("TT1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("TT1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "TT1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -368,9 +349,9 @@ expect {
     out = play(init(0), route_zero)
     out.phase == "won" and out.presses == 12 and points(out) == 620 and restore(snapshot(out)) == out
 }
-expect as_text(deal(0, 2)) == "A.A...A.T.T.A.T.A...T.TAT.......TA....TAT...T...A...A.T..TA...A."
-expect as_text(List.take_first(deal(5, 3), 20)) == "TATA.T..A..T...A..T." and as_text(deal(7, 1)) == "...ATA.....T.TA..AA..T.TT..A...AT..."
-expect trees(init(0)) == 12 and List.map(indices(8), |r| want_row(init(0), r)) == [3, 1, 2, 0, 2, 0, 2, 2]
+expect RocText.text_of(deal(0, 2)) == "A.A...A.T.T.A.T.A...T.TAT.......TA....TAT...T...A...A.T..TA...A."
+expect RocText.text_of(List.take_first(deal(5, 3), 20)) == "TATA.T..A..T...A..T." and RocText.text_of(deal(7, 1)) == "...ATA.....T.TA..AA..T.TT..A...AT..."
+expect trees(init(0)) == 12 and List.map(RocList.indices(8), |r| want_row(init(0), r)) == [3, 1, 2, 0, 2, 0, 2, 2]
 expect Str.contains(view(init(0)), "[.] .  .  .  .  .  .  .  3 \n T  .  T  .  .  .  T  .  1 \n")
 expect Str.contains(view(init(0)), "\n 3  1  2  0= 2  0= 2  2 \n")
 expect Str.contains(view(play(init(0), "dddx")), " .  .  . [!] .  .  .  .  3 \n") and any_wrong(play(init(0), "dddx"))

@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  encodeWorldKey,
-  isSupportedSpecialKey,
-  richTerminalBytesForKey,
-  terminalBytesForKey,
-} from "./world-keyboard";
+import { encodeWorldKey, isSupportedSpecialKey, richTerminalBytesForKey, terminalBytesForKey } from "./world-keyboard";
 
 function key(
   value: string,

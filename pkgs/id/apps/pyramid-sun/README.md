@@ -12,7 +12,7 @@ Seed zero clears in six turns with 130 points. Play `xdx`, `dxdx`, `aaaaxax`, `a
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"`.
+`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/pyramid-sun` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 14 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

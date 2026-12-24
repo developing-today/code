@@ -42,7 +42,9 @@ left while moving, or a winner short of fifteen off) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+`app.toml` registers `backgammon` (`primary_genre = "board"`,
+`genres = ["board", "strategy"]`) on `/backgammon` (`mode = "adapter"`) and
+declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`,
 `purity = "pure"`, `permissions = []`). All 33 `expect` tests live in `game/Game.roc`
 (`stdio/main.roc` is present; a standalone `stdio/build.sh` script is not checked in yet).

@@ -87,7 +87,10 @@ fn rollout_rollback_restores_previous_and_reports_effects() {
     assert_eq!(outcome.restored.revision(), 1);
     assert_eq!(outcome.superseded.revision(), 2);
     assert_eq!(outcome.irreversible_effects.len(), 1);
-    assert_eq!(outcome.compensations_required, vec!["send-revoke".to_owned()]);
+    assert_eq!(
+        outcome.compensations_required,
+        vec!["send-revoke".to_owned()]
+    );
     assert_eq!(outcome.reversible_effects.len(), 1);
 }
 
@@ -108,5 +111,8 @@ fn rollout_rejects_incompatible_adapter_payload_ceiling() {
 #[test]
 fn rollout_rejects_rollback_without_previous_revision() {
     let mut rollout = Rollout::new();
-    assert!(matches!(rollout.rollback(), Err(RolloutError::NoPreviousRevision)));
+    assert!(matches!(
+        rollout.rollback(),
+        Err(RolloutError::NoPreviousRevision)
+    ));
 }

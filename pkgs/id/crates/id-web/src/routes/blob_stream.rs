@@ -20,12 +20,12 @@ use iroh_blobs::api::blobs::ImportMode;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncWriteExt as _, BufWriter};
 
-use crate::BlobUploadReject;
 use super::{
     AppState, BlobQuery,
     file_handlers::{name_rejection_response, register_uploaded_blob},
     get_file_name, mime_to_extension, normalize_upload_filename, safe_blob_content_type,
 };
+use crate::BlobUploadReject;
 use id_sync::fileops::FileOps;
 
 const UPLOAD_IN_MEMORY_CAP_BYTES: usize = 64 * 1024;
@@ -115,19 +115,27 @@ pub fn parse_byte_ranges(header_value: &str, total_size: u64) -> ParsedByteRange
             let Some(suffix) = parse_ascii_u128(end_str) else {
                 return ParsedByteRange::Malformed;
             };
-            if suffix > 0 && total_size > 0
+            if suffix > 0
+                && total_size > 0
                 && let Ok(start) = u64::try_from(total_u128.saturating_sub(suffix))
             {
-                specs.push(ByteRangeSpec { start, end_inclusive: total_size - 1 });
+                specs.push(ByteRangeSpec {
+                    start,
+                    end_inclusive: total_size - 1,
+                });
             }
         } else if end_str.is_empty() {
             let Some(start) = parse_ascii_u128(start_str) else {
                 return ParsedByteRange::Malformed;
             };
-            if total_size > 0 && start < total_u128
+            if total_size > 0
+                && start < total_u128
                 && let Ok(start_u64) = u64::try_from(start)
             {
-                specs.push(ByteRangeSpec { start: start_u64, end_inclusive: total_size - 1 });
+                specs.push(ByteRangeSpec {
+                    start: start_u64,
+                    end_inclusive: total_size - 1,
+                });
             }
         } else {
             let (Some(start), Some(end)) = (parse_ascii_u128(start_str), parse_ascii_u128(end_str))
@@ -142,7 +150,10 @@ pub fn parse_byte_ranges(header_value: &str, total_size: u64) -> ParsedByteRange
                 if let (Ok(start_u64), Ok(end_u64)) =
                     (u64::try_from(start), u64::try_from(clamped_end))
                 {
-                    specs.push(ByteRangeSpec { start: start_u64, end_inclusive: end_u64 });
+                    specs.push(ByteRangeSpec {
+                        start: start_u64,
+                        end_inclusive: end_u64,
+                    });
                 }
             }
         }
@@ -663,13 +674,7 @@ impl UploadStageFile {
             opts.mode(0o600);
             match opts.open(&path) {
                 Ok(file) => {
-                    return Ok((
-                        Self {
-                            path,
-                            armed: true,
-                        },
-                        file,
-                    ));
+                    return Ok((Self { path, armed: true }, file));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(err) => return Err(err),
@@ -787,7 +792,10 @@ fn resolve_upload_filename(
                 .map_err(|err| name_rejection_response(&err));
         }
     }
-    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     Ok(format!("blob-{ts}.{}", mime_to_extension(content_type)))
 }
 
@@ -797,7 +805,10 @@ async fn import_staged_blob(
 ) -> anyhow::Result<iroh_blobs::api::TempTag> {
     match staged.storage {
         StagedUploadStorage::Memory(bytes) => Ok(blobs.add_bytes(bytes).temp_tag().await?),
-        StagedUploadStorage::File { mut guard, mut writer } => {
+        StagedUploadStorage::File {
+            mut guard,
+            mut writer,
+        } => {
             writer.flush().await?;
             drop(writer);
             let res = id_store::store::add_path_temp(blobs, &guard.path, ImportMode::Copy).await;
@@ -918,7 +929,11 @@ async fn import_and_register(
 }
 
 fn strip_mime_params(raw: &str) -> String {
-    raw.split(';').next().unwrap_or("application/octet-stream").trim().to_owned()
+    raw.split(';')
+        .next()
+        .unwrap_or("application/octet-stream")
+        .trim()
+        .to_owned()
 }
 
 /// Generic streaming upload endpoint (`POST /api/blobs/upload`).
@@ -950,7 +965,11 @@ pub(super) async fn blob_upload_handler(
 
     if base_mime.eq_ignore_ascii_case("multipart/form-data") {
         let Some(boundary) = extract_multipart_boundary(&raw_ct) else {
-            return (StatusCode::BAD_REQUEST, "Invalid multipart request: missing or invalid boundary").into_response();
+            return (
+                StatusCode::BAD_REQUEST,
+                "Invalid multipart request: missing or invalid boundary",
+            )
+                .into_response();
         };
         let (parts, body) = req.into_parts();
         let data_stream = body.into_data_stream();
@@ -970,7 +989,13 @@ pub(super) async fn blob_upload_handler(
         let guarded_req = Request::from_parts(parts, Body::from_stream(guarded_stream));
         let mut multipart = match Multipart::from_request(guarded_req, &state).await {
             Ok(mp) => mp,
-            Err(err) => return (StatusCode::BAD_REQUEST, format!("Invalid multipart request: {err}")).into_response(),
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    format!("Invalid multipart request: {err}"),
+                )
+                    .into_response();
+            }
         };
         let mut field = loop {
             match multipart.next_field().await {
@@ -979,12 +1004,25 @@ pub(super) async fn blob_upload_handler(
                         break candidate;
                     }
                 }
-                Ok(None) => return (StatusCode::BAD_REQUEST, "No file field in upload").into_response(),
-                Err(err) => return (StatusCode::BAD_REQUEST, format!("Invalid multipart data: {err}")).into_response(),
+                Ok(None) => {
+                    return (StatusCode::BAD_REQUEST, "No file field in upload").into_response();
+                }
+                Err(err) => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        format!("Invalid multipart data: {err}"),
+                    )
+                        .into_response();
+                }
             }
         };
-        let declared_type = strip_mime_params(field.content_type().unwrap_or("application/octet-stream"));
-        let intended_name = match resolve_upload_filename(query.filename.as_deref(), field.file_name(), &declared_type) {
+        let declared_type =
+            strip_mime_params(field.content_type().unwrap_or("application/octet-stream"));
+        let intended_name = match resolve_upload_filename(
+            query.filename.as_deref(),
+            field.file_name(),
+            &declared_type,
+        ) {
             Ok(name) => name,
             Err(resp) => return resp,
         };
@@ -994,11 +1032,9 @@ pub(super) async fn blob_upload_handler(
         // temp-file leak (import.rs:322-351) and backend errors always surface as 500.
         let mut staged = StagedUpload::new(state.upload_stage_dir.clone(), max_upload_bytes);
         let stage_res = async {
-            while let Some(chunk) = field
-                .chunk()
-                .await
-                .map_err(|err| UploadStageError::Client(format!("Failed to read multipart upload stream: {err}")))?
-            {
+            while let Some(chunk) = field.chunk().await.map_err(|err| {
+                UploadStageError::Client(format!("Failed to read multipart upload stream: {err}"))
+            })? {
                 staged.push_chunk(&chunk).await?;
             }
             let total = staged.written;
@@ -1020,7 +1056,11 @@ pub(super) async fn blob_upload_handler(
             return payload_too_large_response(limit);
         }
         let header_filename = extract_content_disposition_filename(req.headers());
-        let intended_name = match resolve_upload_filename(query.filename.as_deref(), header_filename.as_deref(), &base_mime) {
+        let intended_name = match resolve_upload_filename(
+            query.filename.as_deref(),
+            header_filename.as_deref(),
+            &base_mime,
+        ) {
             Ok(name) => name,
             Err(resp) => return resp,
         };
@@ -1028,7 +1068,9 @@ pub(super) async fn blob_upload_handler(
         let mut staged = StagedUpload::new(state.upload_stage_dir.clone(), max_upload_bytes);
         let stage_res = async {
             while let Some(item) = data_stream.next().await {
-                let chunk = item.map_err(|err| UploadStageError::Client(format!("Failed to read upload body: {err}")))?;
+                let chunk = item.map_err(|err| {
+                    UploadStageError::Client(format!("Failed to read upload body: {err}"))
+                })?;
                 staged.push_chunk(&chunk).await?;
             }
             let total = staged.written;
@@ -1046,7 +1088,10 @@ fn multipart_byteranges_stream(
     content_type: &'static str,
     total_size: u64,
     ranges: Vec<ByteRangeSpec>,
-) -> (u64, impl Stream<Item = std::io::Result<Bytes>> + Send + 'static) {
+) -> (
+    u64,
+    impl Stream<Item = std::io::Result<Bytes>> + Send + 'static,
+) {
     let mut parts = VecDeque::with_capacity(ranges.len());
     let mut content_length = 0_u64;
     for (idx, spec) in ranges.into_iter().enumerate() {
@@ -1083,26 +1128,27 @@ fn multipart_byteranges_stream(
         if st.errored {
             return None;
         }
-        loop {
-            if let Some(cur) = st.current.as_mut() {
-                if let Some(item) = cur.next().await {
-                    if item.is_err() {
-                        st.errored = true;
-                        st.current = None;
-                    }
-                    return Some((item, st));
+        if let Some(cur) = st.current.as_mut() {
+            if let Some(item) = cur.next().await {
+                if item.is_err() {
+                    st.errored = true;
+                    st.current = None;
                 }
-                st.current = None;
+                return Some((item, st));
             }
-            if let Some((hdr, spec)) = st.parts.pop_front() {
-                st.current = Some(id_store::store::export_bao_range_stream(
-                    &st.blobs, st.hash, spec.start, spec.end_inclusive.saturating_add(1),
-                ));
-                return Some((Ok(Bytes::from(hdr)), st));
-            }
-            let tail = st.closing.take()?;
-            return Some((Ok(Bytes::from(tail)), st));
+            st.current = None;
         }
+        if let Some((hdr, spec)) = st.parts.pop_front() {
+            st.current = Some(id_store::store::export_bao_range_stream(
+                &st.blobs,
+                st.hash,
+                spec.start,
+                spec.end_inclusive.saturating_add(1),
+            ));
+            return Some((Ok(Bytes::from(hdr)), st));
+        }
+        let tail = st.closing.take()?;
+        Some((Ok(Bytes::from(tail)), st))
     });
     (content_length, stream)
 }
@@ -1114,7 +1160,10 @@ fn common_blob_headers(status: StatusCode, etag: &str, inline: bool) -> Builder 
         .header(header::ETAG, etag)
         .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox");
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        );
     if inline {
         builder
     } else {
@@ -1124,7 +1173,11 @@ fn common_blob_headers(status: StatusCode, etag: &str, inline: bool) -> Builder 
 
 fn finish_blob_response(builder: Builder, body: Body) -> Response {
     builder.body(body).unwrap_or_else(|_| {
-        (StatusCode::INTERNAL_SERVER_ERROR, "Failed to build response").into_response()
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to build response",
+        )
+            .into_response()
     })
 }
 
@@ -1145,12 +1198,18 @@ pub(super) async fn blob_handler(
         Ok(None) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
         Err(err) => {
             tracing::error!("[routes] Failed to stat blob {parsed_hash}: {err}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read file metadata").into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to read file metadata",
+            )
+                .into_response();
         }
     };
     let filename = match query.filename {
         Some(name) => name,
-        None => get_file_name(&state.store, &hash).await.unwrap_or_else(|| "file.bin".to_owned()),
+        None => get_file_name(&state.store, &hash)
+            .await
+            .unwrap_or_else(|| "file.bin".to_owned()),
     };
     let (content_type, inline) = safe_blob_content_type(&filename);
     let etag = format!("\"{parsed_hash}\"");
@@ -1164,10 +1223,15 @@ pub(super) async fn blob_handler(
         );
     }
 
-    if let Some(range_val) = headers.get(header::RANGE).filter(|_| if_range_allows(&headers, &etag)) {
+    if let Some(range_val) = headers
+        .get(header::RANGE)
+        .filter(|_| if_range_allows(&headers, &etag))
+    {
         let parsed = range_val
             .to_str()
-            .map_or(ParsedByteRange::Malformed, |raw| parse_byte_ranges(raw, total_size));
+            .map_or(ParsedByteRange::Malformed, |raw| {
+                parse_byte_ranges(raw, total_size)
+            });
         match parsed {
             ParsedByteRange::IgnoreUnit => {}
             ParsedByteRange::Malformed => {
@@ -1181,7 +1245,10 @@ pub(super) async fn blob_handler(
                 let len = spec.end_inclusive - spec.start + 1;
                 let builder = common_blob_headers(StatusCode::PARTIAL_CONTENT, &etag, inline)
                     .header(header::CONTENT_TYPE, content_type)
-                    .header(header::CONTENT_RANGE, format!("bytes {}-{}/{total_size}", spec.start, spec.end_inclusive))
+                    .header(
+                        header::CONTENT_RANGE,
+                        format!("bytes {}-{}/{total_size}", spec.start, spec.end_inclusive),
+                    )
                     .header(header::CONTENT_LENGTH, len.to_string());
                 let body = if is_head {
                     Body::empty()
@@ -1207,9 +1274,16 @@ pub(super) async fn blob_handler(
                     ranges,
                 );
                 let builder = common_blob_headers(StatusCode::PARTIAL_CONTENT, &etag, inline)
-                    .header(header::CONTENT_TYPE, format!("multipart/byteranges; boundary={boundary}"))
+                    .header(
+                        header::CONTENT_TYPE,
+                        format!("multipart/byteranges; boundary={boundary}"),
+                    )
                     .header(header::CONTENT_LENGTH, content_length.to_string());
-                let body = if is_head { Body::empty() } else { Body::from_stream(stream) };
+                let body = if is_head {
+                    Body::empty()
+                } else {
+                    Body::from_stream(stream)
+                };
                 return finish_blob_response(builder, body);
             }
         }
@@ -1247,7 +1321,12 @@ mod tests {
     use proptest::prelude::*;
 
     #[derive(Debug, Clone)]
-    enum SpecAst { Closed(u64, u64), Open(u64), Suffix(u64), Invalid(&'static str) }
+    enum SpecAst {
+        Closed(u64, u64),
+        Open(u64),
+        Suffix(u64),
+        Invalid(&'static str),
+    }
 
     impl SpecAst {
         fn render(&self) -> String {
@@ -1261,9 +1340,18 @@ mod tests {
         fn expected(&self, total: u64) -> Result<Option<ByteRangeSpec>, ()> {
             match *self {
                 Self::Closed(a, b) if a > b => Err(()),
-                Self::Closed(a, b) if total > 0 && a < total => Ok(Some(ByteRangeSpec { start: a, end_inclusive: b.min(total - 1) })),
-                Self::Open(a) if total > 0 && a < total => Ok(Some(ByteRangeSpec { start: a, end_inclusive: total - 1 })),
-                Self::Suffix(s) if total > 0 && s > 0 => Ok(Some(ByteRangeSpec { start: total.saturating_sub(s), end_inclusive: total - 1 })),
+                Self::Closed(a, b) if total > 0 && a < total => Ok(Some(ByteRangeSpec {
+                    start: a,
+                    end_inclusive: b.min(total - 1),
+                })),
+                Self::Open(a) if total > 0 && a < total => Ok(Some(ByteRangeSpec {
+                    start: a,
+                    end_inclusive: total - 1,
+                })),
+                Self::Suffix(s) if total > 0 && s > 0 => Ok(Some(ByteRangeSpec {
+                    start: total.saturating_sub(s),
+                    end_inclusive: total - 1,
+                })),
                 Self::Closed(..) | Self::Open(..) | Self::Suffix(..) => Ok(None),
                 Self::Invalid(_) => Err(()),
             }
@@ -1274,33 +1362,91 @@ mod tests {
     fn content_disposition_filename_parses_quoted_escaped_and_rfc5987() {
         // Oracle: RFC 6266 / RFC 5987 quoted, escaped, semicolon, case-insensitive, and filename* extraction.
         let mut h = HeaderMap::new();
-        h.insert(header::CONTENT_DISPOSITION, "attachment; filename=\"report final.pdf\"".parse().unwrap());
-        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("report final.pdf"));
-        h.insert(header::CONTENT_DISPOSITION, "inline; filename=plain.bin".parse().unwrap());
-        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("plain.bin"));
-        h.insert(header::CONTENT_DISPOSITION, "attachment; filename=\"a;b.txt\"".parse().unwrap());
-        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("a;b.txt"));
-        h.insert(header::CONTENT_DISPOSITION, "attachment; filename=\"foo\\\"bar.txt\"".parse().unwrap());
-        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("foo\"bar.txt"));
-        h.insert(header::CONTENT_DISPOSITION, "attachment; filename*=UTF-8''hello%20world.txt".parse().unwrap());
-        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("hello world.txt"));
-        h.insert(header::CONTENT_DISPOSITION, "attachment; FILENAME=\"upper.txt\"".parse().unwrap());
-        assert_eq!(extract_content_disposition_filename(&h).as_deref(), Some("upper.txt"));
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"report final.pdf\"".parse().unwrap(),
+        );
+        assert_eq!(
+            extract_content_disposition_filename(&h).as_deref(),
+            Some("report final.pdf")
+        );
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            "inline; filename=plain.bin".parse().unwrap(),
+        );
+        assert_eq!(
+            extract_content_disposition_filename(&h).as_deref(),
+            Some("plain.bin")
+        );
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"a;b.txt\"".parse().unwrap(),
+        );
+        assert_eq!(
+            extract_content_disposition_filename(&h).as_deref(),
+            Some("a;b.txt")
+        );
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"foo\\\"bar.txt\"".parse().unwrap(),
+        );
+        assert_eq!(
+            extract_content_disposition_filename(&h).as_deref(),
+            Some("foo\"bar.txt")
+        );
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            "attachment; filename*=UTF-8''hello%20world.txt"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            extract_content_disposition_filename(&h).as_deref(),
+            Some("hello world.txt")
+        );
+        h.insert(
+            header::CONTENT_DISPOSITION,
+            "attachment; FILENAME=\"upper.txt\"".parse().unwrap(),
+        );
+        assert_eq!(
+            extract_content_disposition_filename(&h).as_deref(),
+            Some("upper.txt")
+        );
     }
 
     #[test]
     fn multipart_envelope_guard_caps_preamble_headers_epilogue_and_allows_split_boundaries() {
         // Oracle: preamble/headers/epilogue > 64 KiB reject; valid split boundaries pass in 1-byte chunks.
         let mut g_pre = MultipartEnvelopeGuard::new("BND");
-        assert!(g_pre.feed(&vec![b'A'; MAX_MULTIPART_PREAMBLE_BYTES + 1]).is_err());
+        assert!(
+            g_pre
+                .feed(&vec![b'A'; MAX_MULTIPART_PREAMBLE_BYTES + 1])
+                .is_err()
+        );
 
         let mut g_hdr = MultipartEnvelopeGuard::new("BND");
-        assert!(g_hdr.feed(b"--BND\r\nContent-Disposition: form-data; name=\"a").is_ok());
-        assert!(g_hdr.feed(&vec![b'B'; MAX_MULTIPART_HEADER_BYTES + 1]).is_err());
+        assert!(
+            g_hdr
+                .feed(b"--BND\r\nContent-Disposition: form-data; name=\"a")
+                .is_ok()
+        );
+        assert!(
+            g_hdr
+                .feed(&vec![b'B'; MAX_MULTIPART_HEADER_BYTES + 1])
+                .is_err()
+        );
 
         let mut g_epi = MultipartEnvelopeGuard::new("BND");
-        assert!(g_epi.feed(b"--BND\r\nX: y\r\n\r\nbody\r\n--BND--\r\n").is_ok());
-        assert!(g_epi.feed(&vec![b'Z'; MAX_MULTIPART_EPILOGUE_BYTES + 1]).is_err());
+        assert!(
+            g_epi
+                .feed(b"--BND\r\nX: y\r\n\r\nbody\r\n--BND--\r\n")
+                .is_ok()
+        );
+        assert!(
+            g_epi
+                .feed(&vec![b'Z'; MAX_MULTIPART_EPILOGUE_BYTES + 1])
+                .is_err()
+        );
 
         let msg = b"intro\r\n--BND\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.bin\"\r\n\r\nhello world\r\n--BND--\r\n";
         let mut g_split = MultipartEnvelopeGuard::new("BND");
@@ -1312,11 +1458,26 @@ mod tests {
     #[test]
     fn multipart_guard_and_boundary_parser_match_multer_regressions() {
         // Oracle: R2-F1 exact CRLF_CRLF, R2-F2 mime-0.3.17 raw quoted boundary, R2-F3 CRLF--boundary, reviewer_r2_1 #1 preamble cap.
-        assert_eq!(extract_multipart_boundary("multipart/form-data; boundary=\"BND \"").as_deref(), Some("BND "));
-        assert_eq!(extract_multipart_boundary("multipart/form-data; boundary=\" BND\"").as_deref(), Some(" BND"));
-        assert_eq!(extract_multipart_boundary("multipart/form-data; boundary=\"a\\\\b\"").as_deref(), Some("a\\\\b"));
-        assert_eq!(extract_multipart_boundary("multipart/form-data; boundary=BND; invalid"), None);
-        assert_eq!(extract_multipart_boundary("multipart/form-data ; boundary=BND"), None);
+        assert_eq!(
+            extract_multipart_boundary("multipart/form-data; boundary=\"BND \"").as_deref(),
+            Some("BND ")
+        );
+        assert_eq!(
+            extract_multipart_boundary("multipart/form-data; boundary=\" BND\"").as_deref(),
+            Some(" BND")
+        );
+        assert_eq!(
+            extract_multipart_boundary("multipart/form-data; boundary=\"a\\\\b\"").as_deref(),
+            Some("a\\\\b")
+        );
+        assert_eq!(
+            extract_multipart_boundary("multipart/form-data; boundary=BND; invalid"),
+            None
+        );
+        assert_eq!(
+            extract_multipart_boundary("multipart/form-data ; boundary=BND"),
+            None
+        );
 
         // R2-F1: non-CRLF_CRLF sequences never exit Headers into unbounded Body.
         for bad_prefix in [
@@ -1327,7 +1488,10 @@ mod tests {
         ] {
             let mut g = MultipartEnvelopeGuard::new("BND");
             assert!(g.feed(bad_prefix).is_ok());
-            assert!(g.feed(&vec![b'B'; 128 * 1024]).is_err(), "bypass on {bad_prefix:?}");
+            assert!(
+                g.feed(&vec![b'B'; 128 * 1024]).is_err(),
+                "bypass on {bad_prefix:?}"
+            );
         }
 
         // Empty headers using multer's CRLF + CRLF_CRLF succeed cleanly into Body.

@@ -20,11 +20,11 @@ A win scores 1000 plus 20 for every piece left unused; otherwise each downed fla
 
 Declared in `app.toml` (`id = "domino-topple"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/domino-topple`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`):
 
-| Platform | Entrypoint | Build script | Output |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `bash program/build.sh` | `program/domino-topple.wasm` |
-| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` | `web/domino-topple-web.wasm` |
-| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` | `stdio/domino-topple-stdio` |
+| Platform       | Entrypoint         | Build script            | Output                       |
+| -------------- | ------------------ | ----------------------- | ---------------------------- |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` | `program/domino-topple.wasm` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/domino-topple-web.wasm` |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/domino-topple-stdio`  |
 
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text board. Run unit tests with:
 

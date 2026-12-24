@@ -182,6 +182,24 @@ class Provenance(unittest.TestCase):
                 self.assertTrue(pin)
                 self.assertEqual(bundle, self.bundle)
 
+    def test_cli_json_emits_only_a_successfully_verified_receipt(self):
+        (self.root / "nix").mkdir()
+        (self.root / "nix" / "roc-version").write_text(PIN + "\n")
+        args = ["check", str(self.bundle), "--json"]
+        with self.mock(), patch.object(tool, "ROOT", self.root), \
+             patch.object(tool, "executable", return_value=self.compiler):
+            receipt = tool.build(self.compiler, PIN, self.source, self.bundle)
+            with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
+                self.assertEqual(tool.main(args), 0)
+            self.assertEqual(output.getvalue().count("\n"), 1)
+            self.assertEqual(json.loads(output.getvalue()), receipt)
+            self.assertEqual(errors.getvalue(), "")
+            (self.bundle / tool.ARTIFACT).write_bytes(WASM + b"changed")
+            with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
+                self.assertEqual(tool.main(args), 1)
+            self.assertEqual(output.getvalue(), "")
+            self.assertIn("Wasm artifact SHA-256", errors.getvalue())
+
     def test_cli_does_not_fall_back_from_missing_explicit_compiler(self):
         self.compiler.chmod(0o700)
         errors = StringIO()

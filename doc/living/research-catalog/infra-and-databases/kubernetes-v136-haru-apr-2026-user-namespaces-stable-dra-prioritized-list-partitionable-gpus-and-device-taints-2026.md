@@ -14,9 +14,11 @@ related_items:
 # `Kubernetes v1.36` ("Haru", Apr 22, 2026): Stable Pod User Namespaces, Stable `DRA` Prioritized List, Beta Partitionable Devices (MIG), Device Taints, Binding Conditions & `PodGroup` Claims
 
 ## Summary
+
 Released on **April 22, 2026** with **70 enhancements** (`18` Stable, `25` Beta, `25` Alpha), **`Kubernetes v1.36` ("Haru")** delivered two major milestones for secure multi-tenant and GPU-accelerated clusters: **Pod User Namespaces** and **External Signing of Service Account Tokens** graduated to **Stable**, while **Dynamic Resource Allocation (`DRA`)** stabilized **Prioritized List** fallback scheduling (`"H100 else fallback to A100"`) and promoted **Partitionable Devices (MIG)**, **Device Taints**, **Binding Conditions**, **Resource Health Status**, and **Extended Resource Bridging** to **Beta**—plus Alpha **`PodGroup` shared `ResourceClaim`s**.
 
 ## Architecture & Evolution
+
 - **Security Graduations to Stable (`v1.36`)**:
   - **Pod User Namespaces (Stable)**: Isolates container root UIDs from host UID `0`, slashing container-escape blast radius on bare-metal and multi-tenant clusters.
   - **External Signing of Service Account Tokens (Stable)**: Enables HSM/KMS-backed SA token signing without exposing raw signing keys on API servers.
@@ -28,17 +30,22 @@ Released on **April 22, 2026** with **70 enhancements** (`18` Stable, `25` Beta,
   - **Extended Resource Bridge (Beta)** & **`PodGroup` `ResourceClaim`s (Alpha)**: Smooth migration from legacy `nvidia.com/gpu` requests and scalable multi-pod AI gang claims.
 
 ## Design Trade-Offs & Failure Modes
+
 - **Driver Ecosystem Lag**: `DRA` Partitionable Devices and Device Health rely on vendor DRA drivers supporting `v1.36` beta APIs—verify NVIDIA/AMD DRA driver versions before disabling legacy device plugins.
 
 ## Cross-Platform, Wasm & Android Implications
+
 - Runs natively on `Talos Linux v1.13+` / `v1.14+` across `x86_64` and `aarch64` bare-metal and cloud clusters.
 
 ## Concrete Relevance to `developing-today/code`
+
 - **GPU Scheduling & Fault Isolation**: Apply **[`Kubernetes 1.36` `DRA` Partitionable GPUs, Device Taints & User Namespaces to `ComfyUI` and `Fleet`](k8s-136-dra-partitionable-gpus-and-device-taints-for-comfyui-and-fleet.md)**.
 
 ## Fact vs. Vendor Claim vs. Speculation
+
 - **Verified Facts**: `Kubernetes v1.36` ("Haru", Apr 22, 2026; `70` enhancements: `18` Stable, `25` Beta, `25` Alpha), Stable Pod User Namespaces & External SA Token Signing, Stable `DRA` Prioritized List, Beta `DRA` Extended Resources / Partitionable Devices / Device Taints / Binding Conditions / Resource Health Status, and Alpha `PodGroup` `ResourceClaim` support are verified directly from `kubernetes.io/blog`.
 
 ## Primary Citations
+
 - [Kubernetes Official Blog — `Kubernetes v1.36`: ハル (`Haru`, Apr 22, 2026)](https://kubernetes.io/blog/2026/04/22/kubernetes-v1-36-release/)
 - [Kubernetes Official Blog — `Kubernetes v1.36`: Next Era of `DRA` (Prioritized List Stable, Partitionable Devices & Taints Beta, May 7, 2026)](https://kubernetes.io/blog/2026/05/07/kubernetes-v1-36-dra-136-updates/)

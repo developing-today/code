@@ -60,6 +60,24 @@ impl RemoveSuccessor {
             Self::Actor => SuccessorKind::Actor,
         }
     }
+
+    /// Whether any embedded successor key is non-zero (role-resolved variants are always valid).
+    #[must_use]
+    pub const fn has_valid_key(self) -> bool {
+        match self {
+            Self::Member(key) | Self::Designated(key) => {
+                let mut i = 0;
+                while i < key.len() {
+                    if key[i] != 0 {
+                        return true;
+                    }
+                    i += 1;
+                }
+                false
+            }
+            Self::Admin | Self::Actor => true,
+        }
+    }
 }
 
 /// Options specific to a transfer removal.
@@ -154,7 +172,8 @@ impl RemovePolicy {
             && self.allowed_modes.contains(&default_kind)
             && match self.default_mode {
                 RemoveMode::Transfer(opts) => {
-                    self.allowed_successors.contains(&opts.successor.kind())
+                    opts.successor.has_valid_key()
+                        && self.allowed_successors.contains(&opts.successor.kind())
                 }
                 RemoveMode::ServerDefault => false,
                 _ => true,
@@ -171,7 +190,8 @@ impl RemovePolicy {
         self.allowed_modes.contains(&kind)
             && match mode {
                 RemoveMode::Transfer(opts) => {
-                    self.allowed_successors.contains(&opts.successor.kind())
+                    opts.successor.has_valid_key()
+                        && self.allowed_successors.contains(&opts.successor.kind())
                 }
                 RemoveMode::ServerDefault => false,
                 _ => true,
@@ -236,6 +256,17 @@ pub struct Scheme {
     pub name: String,
     /// The scheme's version.
     pub version: u32,
+}
+
+impl Scheme {
+    /// Whether this scheme carries a non-empty, trimmed, control-free name and version `>= 1`.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.version >= 1
+            && !self.name.is_empty()
+            && self.name == self.name.trim()
+            && !self.name.chars().any(char::is_control)
+    }
 }
 
 /// Which role may change roles and the policy record. Only Admin may, so the field is a rule and
@@ -320,6 +351,7 @@ impl Policy {
         self.roles.change == Role::Admin
             && self.member_cap.is_none_or(|cap| cap >= 1)
             && !matches!(self.history, History::Recent(0))
+            && self.scheme.as_ref().is_none_or(Scheme::is_valid)
             && self.remove_policy.is_valid()
     }
 }
@@ -491,5 +523,73 @@ mod tests {
             ..Policy::default()
         };
         assert!(one_epoch.is_valid());
+    }
+
+    #[test]
+    fn test_remove_policy_rejects_zero_key_transfer_successors() {
+        let policy = RemovePolicy::default();
+        assert!(!policy.allows(RemoveMode::Transfer(TransferOpts {
+            successor: RemoveSuccessor::Member([0; 32]),
+        })));
+        assert!(!policy.allows(RemoveMode::Transfer(TransferOpts {
+            successor: RemoveSuccessor::Designated([0; 32]),
+        })));
+
+        let zero_default_member = RemovePolicy {
+            default_mode: RemoveMode::Transfer(TransferOpts {
+                successor: RemoveSuccessor::Member([0; 32]),
+            }),
+            ..RemovePolicy::default()
+        };
+        assert!(!zero_default_member.is_valid());
+
+        let zero_default_designated = RemovePolicy {
+            default_mode: RemoveMode::Transfer(TransferOpts {
+                successor: RemoveSuccessor::Designated([0; 32]),
+            }),
+            ..RemovePolicy::default()
+        };
+        assert!(!zero_default_designated.is_valid());
+    }
+
+    #[test]
+    fn test_policy_validates_scheme_name_and_version() {
+        let valid = Policy {
+            scheme: Some(Scheme {
+                name: "mls".to_owned(),
+                version: 1,
+            }),
+            ..Policy::default()
+        };
+        assert!(valid.is_valid());
+
+        for bad_scheme in [
+            Scheme {
+                name: String::new(),
+                version: 1,
+            },
+            Scheme {
+                name: "   ".to_owned(),
+                version: 1,
+            },
+            Scheme {
+                name: " mls ".to_owned(),
+                version: 1,
+            },
+            Scheme {
+                name: "mls\n1".to_owned(),
+                version: 1,
+            },
+            Scheme {
+                name: "mls".to_owned(),
+                version: 0,
+            },
+        ] {
+            let policy = Policy {
+                scheme: Some(bad_scheme),
+                ..Policy::default()
+            };
+            assert!(!policy.is_valid());
+        }
     }
 }

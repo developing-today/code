@@ -72,3 +72,18 @@ one-minute 61 mW segments charge 4 mWh, but one two-minute segment at
 the same modeled load charges 3 mWh. Preserve segment boundaries when
 comparing results so different rounding does not look like more
 available energy. These small integers illustrate the model only.
+
+### Exported API and nominal types
+
+- **`Divider`** (`Divider.roc`):
+  - Nominal types: `Millivolts` (`{ numerator : U64, denominator : U64 }`), `Failure` (`ZeroResistance`, `Overflow`).
+  - Functions: `unloaded`, `ratio` (reduced gain fraction across `upper_r` and `lower_r`), `is_whole_mv`, `floor_mv`.
+- **`Parallel`** (`Parallel.roc`):
+  - Nominal types: `Ohms` (`{ numerator : U64, denominator : U64 }`), `Failure` (`Overflow`).
+  - Functions: `equivalent`, `symmetric_equivalent` (two equal branches), `is_short`, `is_whole`, `floor_ohms`, `ceil_ohms`.
+- **`Series`** (`Series.roc`):
+  - Nominal types: `Failure` (`Empty`, `TooManyResistors`, `Overflow`, `ZeroResistance`), `Current` (`{ whole_microamps, remainder, denominator }`), `Drop` (`{ whole_microvolts, remainder, denominator }`).
+  - Functions: `resistance`, `current`, `voltage_drops`, `uniform_resistance`, `current_is_exact`, `drop_is_exact`.
+- **`Runtime`** (`Runtime.roc`):
+  - Nominal types: `Failure` (`EnergyOutOfRange`, `LoadOutOfRange`, `FractionOutOfRange`, `DurationOutOfRange`), `RemainingFailure` (`EnergyOutOfRange`, `LoadOutOfRange`, `FractionOutOfRange`, `DurationOutOfRange`, `InsufficientEnergy`), `LoadSegment` (`{ duration_min : U64, load_mw : U64 }`), `SequenceFailure` (`TooManySegments`, `EnergyOutOfRange`, `FractionOutOfRange`, `SegmentFailed(U64, RemainingFailure)`).
+  - Functions: `minutes`, `energy_for`, `load_for`, `remaining_energy`, `remaining_after`.

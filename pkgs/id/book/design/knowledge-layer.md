@@ -105,12 +105,12 @@ while keeping reader grants fixed, then revoke the grant while leaving the
 writer set unchanged. Check live and resumed reads on an independent second
 host.
 
-| Case | Required observation |
-| --- | --- |
-| Included writer, reader without a grant | No protected rows, index details or source bytes are returned. |
-| Reader may see the citation but not its source content | The authorized citation fields are available; the separate content request is refused. |
-| Valid preview followed by revocation before a resumed fetch | The old preview does not authorize delivery. A refreshed decision is independently required. |
-| Different reader opens the same reference | The first reader's grant is not reused; the second reader receives only their own allowed result. |
+| Case                                                        | Required observation                                                                              |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Included writer, reader without a grant                     | No protected rows, index details or source bytes are returned.                                    |
+| Reader may see the citation but not its source content      | The authorized citation fields are available; the separate content request is refused.            |
+| Valid preview followed by revocation before a resumed fetch | The old preview does not authorize delivery. A refreshed decision is independently required.      |
+| Different reader opens the same reference                   | The first reader's grant is not reused; the second reader receives only their own allowed result. |
 
 Record event and blob outcomes separately for each host. Do not mark the
 sharing gate complete based on a writer projection test or the success of

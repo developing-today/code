@@ -23,6 +23,17 @@ tokio = { version = "1", features = [
   "macros",
 ] }
 
+# Optional host copies of the Android-only JNI dependencies, so
+# `--features host-jni-check` compiles `android_jni.rs` on Linux CI
+# (`just test-android-remote`). Without it the JNI module builds only in
+# the APK leg, where a missing field or a changed signature is found
+# last (#29664 hit one).
+jni = { version = "0.21.1", optional = true }
+zeroize = { version = "1", optional = true }
+
+[features]
+host-jni-check = ["dep:jni", "dep:zeroize"]
+
 [target.'cfg(target_os = "android")'.dependencies]
 # jni 0.22 replaced JNIEnv's string calls (get_string, new_string) and
 # made jboolean a bool, so android_jni.rs does not build against it; the

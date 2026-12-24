@@ -204,6 +204,7 @@ mod tests {
     /// error, so a one-off runner failure could not be attributed to
     /// the spawn, exit-status, or version-parse leg.
     #[cfg(unix)]
+    #[expect(clippy::panic)]
     fn assert_accepted(binary: &PathBuf) {
         verify_pinned_version(binary)
             .unwrap_or_else(|err| panic!("expected the pinned version to verify: {err:#}"));

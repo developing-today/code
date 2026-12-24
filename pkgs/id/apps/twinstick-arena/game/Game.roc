@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.RocText
+import lib.RocList
+import rng.Rng
 
 # Twin-Stick Arena: move and fire independently in a closed room.
 #
@@ -150,22 +153,14 @@ sign = |a| if a > 0 { 1 } else if a < 0 { -1 } else { 0 }
 iabs : I64 -> I64
 iabs = |a| if a < 0 { 0 - a } else { a }
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 finished : Model -> Bool
 finished = |model| model.phase == "won" or model.phase == "over"
 
 ## Park-Miller MINSTD with rejection, so every index is equally likely.
 sample : U64, U64 -> { rng : U64, index : U64 }
 sample = |rng, range| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % range) {
-        sample(next, range)
-    } else {
-        { rng: next, index: raw % range }
-    }
+    drawn = Rng.park_miller_draw(rng, range) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## A seeded interior cell at least four cells from the player, off the
@@ -191,16 +186,16 @@ place = |rng, px, py, taken| {
 setup : Model -> Model
 setup = |model| {
     plan = List.get(waves, model.wave - 1) ?? { chasers: 0, spinners: 0, spawners: 0, hostages: 0 }
-    with_hostages = List.fold(indices(plan.hostages), { rng: model.rng, taken: [] }, |acc, _i| {
+    with_hostages = List.fold(RocList.indices(plan.hostages), { rng: model.rng, taken: [] }, |acc, _i| {
         placed = place(acc.rng, model.px, model.py, acc.taken)
         { rng: placed.rng, taken: List.append(acc.taken, placed.cell) }
     })
-    with_spawners = List.fold(indices(plan.spawners), with_hostages, |acc, _i| {
+    with_spawners = List.fold(RocList.indices(plan.spawners), with_hostages, |acc, _i| {
         placed = place(acc.rng, model.px, model.py, acc.taken)
         { rng: placed.rng, taken: List.append(acc.taken, placed.cell) }
     })
     spawners = List.map(List.drop_first(with_spawners.taken, plan.hostages), |c| { kind: 2, x: c.x, y: c.y, dx: 0, dy: 0, hp: 3 })
-    queue = List.fold(indices(plan.chasers + plan.spinners), { kinds: [], chasers: plan.chasers, spinners: plan.spinners }, |acc, i| {
+    queue = List.fold(RocList.indices(plan.chasers + plan.spinners), { kinds: [], chasers: plan.chasers, spinners: plan.spinners }, |acc, i| {
         if acc.spinners > 0 and (i % 3 == 2 or acc.chasers == 0) {
             { ..acc, kinds: List.append(acc.kinds, 1), spinners: acc.spinners - 1 }
         } else {
@@ -249,7 +244,7 @@ init = |seed| setup({
 strike : Model, U64 -> Model
 strike = |model, i| {
     bullet = List.get(model.bullets, i) ?? { on: Bool.False, x: 0, y: 0, dx: 0, dy: 0 }
-    target = List.fold(indices(List.len(model.enemies)), Err(NotFound), |found, j| {
+    target = List.fold(RocList.indices(List.len(model.enemies)), Err(NotFound), |found, j| {
         when_found = match found {
             Ok(_) => found
             Err(_) => {
@@ -302,7 +297,7 @@ fire_step = |model| {
     } else if model.fire == "stop" {
         model
     } else {
-        free = List.fold(indices(pool_size), Err(NoSlot), |found, i| match found {
+        free = List.fold(RocList.indices(pool_size), Err(NoSlot), |found, i| match found {
             Ok(_) => found
             Err(_) => if (List.get(model.bullets, i) ?? { on: Bool.True, x: 0, y: 0, dx: 0, dy: 0 }).on { found } else { Ok(i) }
         })
@@ -398,12 +393,12 @@ tick = |start| {
         px = if inside(resumed.px + d.dx, resumed.py) { resumed.px + d.dx } else { resumed.px }
         py = if inside(px, resumed.py + d.dy) { resumed.py + d.dy } else { resumed.py }
         found = List.len(List.keep_if(resumed.hostages, |h| h.x == px and h.y == py))
-        rescued = List.fold(indices(found), { ..resumed, px, py, hostages: List.keep_if(resumed.hostages, |h| !(h.x == px and h.y == py)) }, |m, _i| { ..m, score: m.score + 500 * m.mult, mult: if m.mult >= 5 { 5 } else { m.mult + 1 }, rescued: m.rescued + 1 })
+        rescued = List.fold(RocList.indices(found), { ..resumed, px, py, hostages: List.keep_if(resumed.hostages, |h| !(h.x == px and h.y == py)) }, |m, _i| { ..m, score: m.score + 500 * m.mult, mult: if m.mult >= 5 { 5 } else { m.mult + 1 }, rescued: m.rescued + 1 })
         shielded = { ..rescued, invuln: if rescued.invuln > 0 { rescued.invuln - 1 } else { 0 } }
         fired = fire_step(shielded)
-        flown = List.fold(indices(pool_size), fired, |m, i| fly(fly(m, i), i))
+        flown = List.fold(RocList.indices(pool_size), fired, |m, i| fly(fly(m, i), i))
         arrived = if flown.phase == "playing" { release(move_enemies(flown)) } else { flown }
-        struck = List.fold(indices(pool_size), arrived, |m, i| strike(m, i))
+        struck = List.fold(RocList.indices(pool_size), arrived, |m, i| strike(m, i))
         taken = List.keep_if(struck.hostages, |h| List.any(struck.enemies, |e| e.hp > 0 and e.kind != 2 and e.x == h.x and e.y == h.y))
         guarded = { ..struck, hostages: List.keep_if(struck.hostages, |h| !List.any(taken, |t| t.x == h.x and t.y == h.y)), lost: struck.lost + List.len(taken) }
         touched = guarded.invuln == 0 and List.any(guarded.enemies, |e| e.hp > 0 and e.x == guarded.px and e.y == guarded.py)
@@ -423,7 +418,7 @@ tick = |start| {
 }
 
 advance : Model, U64 -> Model
-advance = |model, count| List.fold(indices(count), model, |m, _i| tick(m))
+advance = |model, count| List.fold(RocList.indices(count), model, |m, _i| tick(m))
 
 ## Set the move ("m") or fire ("f") direction, logging each change for
 ## the snapshot.
@@ -476,7 +471,7 @@ ended = |model| if model.phase == "won" { "won" } else if model.phase == "over" 
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    text = trim_ascii(ev)
+    text = RocText.trim(ev)
     steering = parse_steer(text)
     if text == "reset" {
         { ..init(model.seed), outcome: "reset" }
@@ -548,7 +543,7 @@ status = |model| match model.phase {
 view : Model -> Str
 view = |model| {
     header = "Twin-Stick Arena  wave ${model.wave.to_str()}/${wave_count.to_str()}  score ${model.score.to_str()}  x${model.mult.to_str()}  lives ${model.lives.to_str()}"
-    rows = List.map(indices(12), |y| Str.join_with(List.map(indices(20), |x| glyph(model, x.to_i64_wrap(), y.to_i64_wrap())), ""))
+    rows = List.map(RocList.indices(12), |y| Str.join_with(List.map(RocList.indices(20), |x| glyph(model, x.to_i64_wrap(), y.to_i64_wrap())), ""))
     Str.join_with(List.concat(List.concat([header], rows), [status(model)]), "\n")
 }
 
@@ -616,7 +611,7 @@ snapshot = |model| {
 ## restores a new game on seed 0.
 restore : Str -> Model
 restore = |text| {
-    words = Str.split_on(trim_ascii(text), " ")
+    words = Str.split_on(RocText.trim(text), " ")
     seed = digits(Str.to_utf8(List.get(words, 2) ?? ""), 19)
     ticks = digits(Str.to_utf8(List.get(words, 3) ?? ""), 9)
     log_text = List.get(words, 4) ?? ""
@@ -683,28 +678,6 @@ string_field = |value, key|
         Err(_) => ""
     }
 
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
 # --- tests -----------------------------------------------------------------
 # Golden values come from an independent JavaScript model of the same rules
 # (the oracle in test-web.mjs).
@@ -753,7 +726,7 @@ pilot_step = |model| {
 }
 
 pilot : Model, U64 -> Model
-pilot = |model, n| List.fold(indices(n), model, |m, _i| if finished(m) { m } else { pilot_step(m) })
+pilot = |model, n| List.fold(RocList.indices(n), model, |m, _i| if finished(m) { m } else { pilot_step(m) })
 
 flown : Model
 flown = pilot(seed0, 100)

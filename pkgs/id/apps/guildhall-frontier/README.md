@@ -19,16 +19,16 @@ Online multiplayer Sandbox RPG showcase combining all three shared Roc libraries
 
 ## Quick Command Reference
 
-| Category | Commands |
-|---|---|
-| Character & World | `register <handle> <class>`, `travel <zone>`, `status`, `who`, `tick [n]`, `reset` |
-| NPCs & Quests | `talk <npc>`, `buy <item> [qty]`, `quest list`, `quest accept <id>`, `quest progress <id>` |
-| Inventory | `inv`, `equip <item>`, `unequip <slot>` |
-| Atomic Trade | `trade open <peer>`, `trade offer <gold\|gems\|shards> <n>`, `trade offer item <id> [qty]`, `trade lock`, `trade unlock`, `trade confirm [rev]`, `trade cancel`, `trade status` |
-| Auction House | `ah list <item> <start> <buyout> [currency] [duration]`, `ah bid <id> <amt>`, `ah buyout <id>`, `ah settle [id]`, `ah search [tag]`, `ah cancel <id>` |
-| Combat | `boss status`, `boss attack`, `boss reset`, `duel challenge <peer> [stake]`, `duel accept`, `duel attack`, `duel forfeit`, `team battle` |
-| Social | `guild create <id> <name>`, `guild invite <handle>`, `guild join <id>`, `guild ready [on\|off]`, `party ...`, `say <channel> <msg>`, `dm <handle> <msg>`, `chat [channel]` |
-| Records | `records` |
+| Category          | Commands                                                                                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Character & World | `register <handle> <class>`, `travel <zone>`, `status`, `who`, `tick [n]`, `reset`                                                                                              |
+| NPCs & Quests     | `talk <npc>`, `buy <item> [qty]`, `quest list`, `quest accept <id>`, `quest progress <id>`                                                                                      |
+| Inventory         | `inv`, `equip <item>`, `unequip <slot>`                                                                                                                                         |
+| Atomic Trade      | `trade open <peer>`, `trade offer <gold\|gems\|shards> <n>`, `trade offer item <id> [qty]`, `trade lock`, `trade unlock`, `trade confirm [rev]`, `trade cancel`, `trade status` |
+| Auction House     | `ah list <item> <start> <buyout> [currency] [duration]`, `ah bid <id> <amt>`, `ah buyout <id>`, `ah settle [id]`, `ah search [tag]`, `ah cancel <id>`                           |
+| Combat            | `boss status`, `boss attack`, `boss reset`, `duel challenge <peer> [stake]`, `duel accept`, `duel attack`, `duel forfeit`, `team battle`                                        |
+| Social            | `guild create <id> <name>`, `guild invite <handle>`, `guild join <id>`, `guild ready [on\|off]`, `party ...`, `say <channel> <msg>`, `dm <handle> <msg>`, `chat [channel]`      |
+| Records           | `records`                                                                                                                                                                       |
 
 ## Platforms & Manifest
 

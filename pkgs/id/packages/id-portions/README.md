@@ -17,3 +17,7 @@ Fixed-point decimal parser, formatter, and integer splitter for Bill Split and R
   - `is_valid : U64 -> Bool` — Returns `Bool.True` when a parsed or computed fixed-point amount is strictly below `invalid`.
   - `format : U64, U64 -> Try(Str, [InvalidAmount, InvalidPlaces])` — Format a valid fixed-point integer back to canonical decimal text without floats.
   - `split_even : U64, U64 -> Try({ share : U64, remainder : U64 }, [InvalidAmount, ZeroWays])` — Split a valid fixed-point total evenly into integer shares plus exact remainder.
+  - `parse : Str, U64 -> Try(U64, [InvalidAmount])` — Parse fixed-point decimal text into a `Try` result instead of returning the `invalid` sentinel.
+  - `add : U64, U64 -> Try(U64, [InvalidAmount, Overflow])` — Checked fixed-point addition rejecting `invalid` sentinels and sums reaching `invalid`.
+  - `sub : U64, U64 -> Try(U64, [InvalidAmount, Underflow])` — Checked fixed-point subtraction rejecting `invalid` sentinels and negative results.
+  - `split_shares : U64, U64 -> Try(List(U64), [InvalidAmount, ZeroWays, TooManyWays])` — Split a valid fixed-point total into up to 64 integer shares whose sum equals the total, distributing any remainder `+1` to the earliest shares in order.

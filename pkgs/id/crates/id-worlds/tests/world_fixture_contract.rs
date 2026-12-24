@@ -47,10 +47,7 @@ fn fixture_encode_decode_round_trip_and_module_hash_check() {
 fn first_divergence_detects_first_differing_sorted_key() {
     let snap_a = RecordSnapshot {
         sequence: 1,
-        records: BTreeMap::from([
-            ("a".to_owned(), json!(1)),
-            ("b".to_owned(), json!("ok")),
-        ]),
+        records: BTreeMap::from([("a".to_owned(), json!(1)), ("b".to_owned(), json!("ok"))]),
     };
     let snap_b = RecordSnapshot {
         sequence: 1,

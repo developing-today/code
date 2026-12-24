@@ -27,12 +27,19 @@ round ended, then the generator state and the seed. One that play could not
 leave (a point with no bet, a bank off the 10-chip steps or past 200, or a bet
 after the game ended) restores a new game.
 
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "craps"`, `version = "0.1.0"`, `[program]` `kind = "roc-world"` from `program/`, `[interfaces.web]` `mode = "adapter"` at route `/craps`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/craps-web.wasm"`, `purity = "pure"`, `permissions = []`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/craps-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (the five line-mode gateway targets share the `roc-world` program via `line_mode = true`).
+- **Host capability subscription (`wants`):** `game/Game.roc` returns `{}` (no host subscriptions or requests).
+
 ## Build and test
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+bash program/build.sh
+bash web/build.sh
+(source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

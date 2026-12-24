@@ -1,5 +1,8 @@
 # Ten-pin bowling for four rotating seats. Each roll touches one
 # scorecard. First and second bonuses belong to earlier frames.
+import lib.RocText
+import kit.Tape
+
 Card : { total : U64, first : U64, second : U64, marks : Str }
 Shot : { aim : U64, power : U64, spin : U64 }
 Model : {
@@ -221,18 +224,12 @@ digit = |bytes, i| match List.get(bytes, i) {
     Ok(b) =>
         if b == 65 { 10 } else if b == 66 { 11 }
         else if b >= 48 and b <= 57 {
-            match U64.from_str(as_text([b])) {
+            match U64.from_str(RocText.text_of([b])) {
                 Ok(n) => n
                 Err(_) => 99
             }
         } else { 99 }
     Err(_) => 99
-}
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
 }
 
 number : List(U8), U64 -> U64
@@ -328,7 +325,7 @@ view = |m| {
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, k| update(state, 1, as_text([k])))
+play = |m, keys| Tape.play(m, keys, |state, k| update(state, 1, k))
 
 # Scoring oracle: a double followed by a 7 and 2 is 27 + 19 + 9.
 expect {

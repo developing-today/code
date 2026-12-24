@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_web::presentation::{
     ASSET_PATH, BUNDLE_HTML_PATH, BUNDLE_PATH, BundleFormat, Pages, content_type, crc32, tar, zip,
@@ -20,7 +15,10 @@ fn presentation_constants_defaults_and_content_types() {
 
     assert_eq!(content_type("index.html"), "text/html");
     assert_eq!(content_type("app.js"), "text/javascript");
-    assert_eq!(content_type("data.unknownextxyz"), "application/octet-stream");
+    assert_eq!(
+        content_type("data.unknownextxyz"),
+        "application/octet-stream"
+    );
 }
 
 #[test]

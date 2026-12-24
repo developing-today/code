@@ -13,7 +13,7 @@ rules wins.
 From `app.toml`:
 
 - **App ID / Route:** `hitori` at `/hitori`
-- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `text`, `line_mode = true`
 - **WASM bundle:** `web/hitori-web.wasm`
 - **Purity / Permissions:** `pure`, `permissions = []` (`wants` returns `"{}"`)
@@ -35,7 +35,7 @@ Rows and columns are numbered from 1 in text commands.
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | stdio, text | `shade <row> <col>`, `circle <row> <col>` (mark as kept), `clear <row> <col>`, `select <row> <col>`                                        |
 | stdio, text | On the selected cell: `s` or `#` shades, `o` circles, `.` or `0` clears                                                                    |
-| stdio, text | `reset` repeats the deal (no-op when move history is empty); `new <seed> [5\|6\|7\|8]` deals again                                       |
+| stdio, text | `reset` repeats the deal (no-op when move history is empty); `new <seed> [5\|6\|7\|8]` deals again                                         |
 | web, world  | Primary click shades a cell or clears a shade; secondary click circles it or clears the circle. `x` is the column and `y` the row, from 0. |
 
 Pointer input accepts JSON objects of the form

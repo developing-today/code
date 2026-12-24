@@ -19,7 +19,7 @@ At seed 0 play `xaxdxdxaxxdx` one letter at a time. **A** finishes with a seven-
 Declared in `app.toml`:
 
 - Route: `/pebble-sow` (`[interfaces.web]`, `mode = "adapter"`)
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/pebble-sow-web.wasm`
 - Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)

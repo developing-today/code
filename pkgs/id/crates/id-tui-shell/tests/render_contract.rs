@@ -26,6 +26,12 @@ fn areas_partitions_viewport_into_four_regions() {
 
     assert_eq!(layout.input.height, 3);
     assert_eq!(layout.input.width, viewport.width);
-    assert_eq!(layout.selector.width + layout.document.width, viewport.width);
-    assert_eq!(layout.document.height + layout.chat.height + layout.input.height, viewport.height);
+    assert_eq!(
+        layout.selector.width + layout.document.width,
+        viewport.width
+    );
+    assert_eq!(
+        layout.document.height + layout.chat.height + layout.input.height,
+        viewport.height
+    );
 }

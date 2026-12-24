@@ -56,7 +56,9 @@ impl Outbound<'_> {
         if len > MAX_FRAME_BYTES {
             return false;
         }
-        let bytes = len as u64;
+        let Ok(bytes) = u64::try_from(len) else {
+            return false;
+        };
         let session = io
             .outbound_metrics()
             .map(|queue| PendingSend::enqueue(queue, bytes));
@@ -211,6 +213,217 @@ pub(crate) fn withdraw_all(queue: &mut crate::envelope_outbox::Outbox, keys: &[S
     for key in keys {
         if let Err(withdrawn) = queue.withdraw(key) {
             tracing::error!("{key} stays queued though its change was refused: {withdrawn:#}");
+        }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use futures_lite::future::block_on;
+    use proptest::prelude::*;
+    use std::future::Future;
+    use std::sync::Arc;
+
+    struct MockSessionIo {
+        accept_text: bool,
+        accept_bytes: bool,
+        queue: Option<Arc<SessionQueueMetrics>>,
+        sent_text: Vec<String>,
+        sent_binary: Vec<Vec<u8>>,
+    }
+
+    impl MockSessionIo {
+        fn new(accept_text: bool, accept_bytes: bool, with_queue: bool) -> Self {
+            Self {
+                accept_text,
+                accept_bytes,
+                queue: with_queue.then(|| Arc::new(SessionQueueMetrics::default())),
+                sent_text: Vec::new(),
+                sent_binary: Vec::new(),
+            }
+        }
+    }
+
+    impl SessionIo for MockSessionIo {
+        fn recv(&mut self) -> impl Future<Output = Inbound> + Send {
+            std::future::ready(Inbound::Closed)
+        }
+
+        fn send(&mut self, frame: String) -> impl Future<Output = bool> + Send {
+            let ok = self.accept_text;
+            if ok {
+                self.sent_text.push(frame);
+            }
+            std::future::ready(ok)
+        }
+
+        fn supports_bytes(&self) -> bool {
+            self.accept_bytes
+        }
+
+        fn send_bytes(&mut self, frame: Vec<u8>) -> impl Future<Output = bool> + Send {
+            let ok = self.accept_bytes;
+            if ok {
+                self.sent_binary.push(frame);
+            }
+            std::future::ready(ok)
+        }
+
+        fn outbound_metrics(&self) -> Option<Arc<SessionQueueMetrics>> {
+            self.queue.clone()
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn outbound_text_delivery_and_refusal_accounting(
+            payload in "[a-zA-Z0-9 _-]{0,256}",
+            accept in any::<bool>(),
+            shared in any::<bool>(),
+        ) {
+            let meter = WorldMetrics::default();
+            let mut io = MockSessionIo::new(accept, false, true);
+            let expected_bytes = payload.len() as u64;
+
+            let sent = block_on(async {
+                if shared {
+                    Outbound::Shared(&payload).metered(&meter, &mut io).await
+                } else {
+                    Outbound::Text(payload.clone()).metered(&meter, &mut io).await
+                }
+            });
+
+            prop_assert_eq!(sent, accept);
+            let world = meter.outbound_metrics().snapshot();
+            let session = io.queue.as_ref().unwrap().snapshot();
+            for snap in [world, session] {
+                prop_assert_eq!(snap.queued_frames, 0);
+                prop_assert_eq!(snap.queued_bytes, 0);
+                if accept {
+                    prop_assert_eq!(snap.delivered_frames, 1);
+                    prop_assert_eq!(snap.delivered_bytes, expected_bytes);
+                    prop_assert_eq!(snap.refused_frames, 0);
+                } else {
+                    prop_assert_eq!(snap.delivered_frames, 0);
+                    prop_assert_eq!(snap.delivered_bytes, 0);
+                    prop_assert_eq!(snap.refused_frames, 1);
+                }
+            }
+            if accept {
+                prop_assert_eq!(io.sent_text, vec![payload]);
+            } else {
+                prop_assert!(io.sent_text.is_empty());
+            }
+        }
+
+        #[test]
+        fn send_binary_respects_max_frame_bytes_and_accounting(
+            payload in proptest::collection::vec(any::<u8>(), 0..=256),
+            accept_bytes in any::<bool>(),
+        ) {
+            let meter = WorldMetrics::default();
+            let mut io = MockSessionIo::new(false, accept_bytes, true);
+            let expected_bytes = payload.len() as u64;
+
+            let sent = block_on(send_binary(&meter, &mut io, payload.clone()));
+            prop_assert_eq!(sent, accept_bytes);
+
+            let world = meter.outbound_metrics().snapshot();
+            let session = io.queue.as_ref().unwrap().snapshot();
+            for snap in [world, session] {
+                prop_assert_eq!(snap.queued_frames, 0);
+                prop_assert_eq!(snap.queued_bytes, 0);
+                if accept_bytes {
+                    prop_assert_eq!(snap.delivered_frames, 1);
+                    prop_assert_eq!(snap.delivered_bytes, expected_bytes);
+                    prop_assert_eq!(snap.refused_frames, 0);
+                } else {
+                    prop_assert_eq!(snap.delivered_frames, 0);
+                    prop_assert_eq!(snap.delivered_bytes, 0);
+                    prop_assert_eq!(snap.refused_frames, 1);
+                }
+            }
+            if accept_bytes {
+                prop_assert_eq!(io.sent_binary, vec![payload]);
+            } else {
+                prop_assert!(io.sent_binary.is_empty());
+            }
+        }
+
+        #[test]
+        fn oversized_binary_frame_is_rejected_before_enqueue(extra in 1usize..=64) {
+            let meter = WorldMetrics::default();
+            let mut io = MockSessionIo::new(true, true, true);
+            let oversized = vec![0u8; MAX_FRAME_BYTES + extra];
+
+            let sent = block_on(send_binary(&meter, &mut io, oversized));
+            prop_assert!(!sent);
+            prop_assert!(io.sent_binary.is_empty());
+
+            let world = meter.outbound_metrics().snapshot();
+            let session = io.queue.as_ref().unwrap().snapshot();
+            for snap in [world, session] {
+                prop_assert_eq!(snap.queued_frames, 0);
+                prop_assert_eq!(snap.queued_bytes, 0);
+                prop_assert_eq!(snap.delivered_frames, 0);
+                prop_assert_eq!(snap.refused_frames, 0);
+            }
+        }
+
+        #[test]
+        fn pending_send_drop_on_cancel_releases_in_flight_bytes(
+            bytes in 0u64..=1_000_000_000,
+            deliver in any::<bool>(),
+        ) {
+            let queue = Arc::new(SessionQueueMetrics::default());
+            let pending = PendingSend::enqueue(Arc::clone(&queue), bytes);
+            let mid = queue.snapshot();
+            prop_assert_eq!(mid.queued_frames, 1);
+            prop_assert_eq!(mid.queued_bytes, bytes);
+            prop_assert!(mid.max_queued_bytes >= bytes);
+
+            if deliver {
+                pending.delivered();
+            } else {
+                drop(pending);
+            }
+
+            let after = queue.snapshot();
+            prop_assert_eq!(after.queued_frames, 0);
+            prop_assert_eq!(after.queued_bytes, 0);
+            if deliver {
+                prop_assert_eq!(after.delivered_frames, 1);
+                prop_assert_eq!(after.delivered_bytes, bytes);
+                prop_assert_eq!(after.refused_frames, 0);
+            } else {
+                prop_assert_eq!(after.delivered_frames, 0);
+                prop_assert_eq!(after.delivered_bytes, 0);
+                prop_assert_eq!(after.refused_frames, 1);
+            }
+        }
+
+        #[test]
+        fn send_error_with_code_preserves_wire_shape_and_accounting(
+            code in proptest::option::of("[a-z_]{1,24}"),
+            message in "[a-zA-Z0-9 :._-]{0,128}",
+        ) {
+            let meter = WorldMetrics::default();
+            let mut io = MockSessionIo::new(true, false, true);
+
+            let sent = block_on(send_error_with_code(&meter, &mut io, code.as_deref(), &message));
+            prop_assert!(sent);
+            prop_assert_eq!(io.sent_text.len(), 1);
+
+            let raw = &io.sent_text[0];
+            let parsed: serde_json::Value = serde_json::from_str(raw).unwrap();
+            prop_assert_eq!(parsed["type"].as_str(), Some("error"));
+            prop_assert_eq!(parsed["message"].as_str(), Some(message.as_str()));
+            prop_assert_eq!(parsed.get("code").and_then(serde_json::Value::as_str), code.as_deref());
+
+            let snap = meter.outbound_metrics().snapshot();
+            prop_assert_eq!(snap.delivered_frames, 1);
+            prop_assert_eq!(snap.delivered_bytes, raw.len() as u64);
         }
     }
 }

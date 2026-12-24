@@ -115,13 +115,7 @@ function samePartition(a: Partition, b: Partition): boolean {
 }
 
 function importHmacKey(key: Uint8Array): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    "raw",
-    key as BufferSource,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
+  return crypto.subtle.importKey("raw", key as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 }
 
 async function hmacHexWithKey(cryptoKey: CryptoKey, message: string): Promise<string> {

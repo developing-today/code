@@ -4,7 +4,7 @@
 - **Batch**: `21513-b583` (`code-producer-seat`)
 - **Primary Sources**:
   - Go Package Reference: `github.com/open-telemetry/opentelemetry-collector-contrib/receiver/purefbreceiver` (`https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/purefbreceiver`)
-  - OpenTelemetry Ecosystem Explorer: *Pure Storage FlashBlade Receiver* (`https://v1--otel-ecosystem-explorer.netlify.app/collector/components/contrib/purefbreceiver?version=0.161.0`)
+  - OpenTelemetry Ecosystem Explorer: _Pure Storage FlashBlade Receiver_ (`https://v1--otel-ecosystem-explorer.netlify.app/collector/components/contrib/purefbreceiver?version=0.161.0`)
 
 ## 1. Component Role and Pipeline Architecture
 

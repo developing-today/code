@@ -25,8 +25,12 @@ fn submit_checks_hash_signature_attribute_then_opened_in_order() {
     let owner = key(1);
     let other = key(2);
     let mut srv = AppendListServer::new();
-    srv.create_append_list("closed/list", owner.verifying_key(), &AttributeConfig::default())
-        .unwrap();
+    srv.create_append_list(
+        "closed/list",
+        owner.verifying_key(),
+        &AttributeConfig::default(),
+    )
+    .unwrap();
     srv.declare_other_attribute("other/attr").unwrap();
 
     let data = b"hello";

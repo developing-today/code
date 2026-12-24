@@ -128,6 +128,7 @@ def check(compiler, pin, bundle):
         raise ValueError("Roc compiler version or entrypoint SHA-256 differs from receipt")
     if data["artifact"] != artifact_identity(bundle / ARTIFACT):
         raise ValueError("Wasm artifact SHA-256 or name differs from receipt")
+    return data
 
 
 def memory_value(text):
@@ -155,6 +156,7 @@ def parse_args(argv=None):
     compile_app.add_argument("--wasm-memory", type=memory_value)
     verify = actions.add_parser("check", allow_abbrev=False)
     verify.add_argument("bundle", type=nonempty_path)
+    verify.add_argument("--json", action="store_true", help="emit the verified receipt as JSON")
     args = parser.parse_args(argv)
     if not args.roc.strip() or "\x00" in args.roc:
         parser.error("--roc must be a non-empty executable name or path")
@@ -170,8 +172,11 @@ def main(argv=None):
             record = build(roc, pin, args.entry, args.bundle, args.wasm_memory)
             print(f"Built {args.bundle / ARTIFACT} with Roc {record['compiler']['version']}")
         else:
-            check(roc, pin, args.bundle)
-            print("Roc version, entrypoint and Wasm artifact match the receipt.")
+            record = check(roc, pin, args.bundle)
+            if args.json:
+                print(json.dumps(record, sort_keys=True))
+            else:
+                print("Roc version, entrypoint and Wasm artifact match the receipt.")
         return 0
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)

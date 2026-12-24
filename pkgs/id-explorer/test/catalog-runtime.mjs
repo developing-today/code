@@ -53,8 +53,10 @@ export async function checkScripts(root, entries) {
       setup(build) {
         build.onResolve({ filter: /.*/ }, ({ kind, path, resolveDir }) => {
           if (kind === "entry-point") return;
-          const file = path.startsWith("/try/") ? resolve(dir, path.slice(5))
-            : /^\.{1,2}\//.test(path) ? resolve(resolveDir, path) : "";
+          // A browser version query or fragment is not part of the staged filename.
+          const [pathname] = path.split(/[?#]/, 1);
+          const file = pathname.startsWith("/try/") ? resolve(dir, pathname.slice(5))
+            : /^\.{1,2}\//.test(pathname) ? resolve(resolveDir, pathname) : "";
           assert.ok(file.startsWith(dir + sep), "unstaged module import: " + path);
           return { path: file };
         });

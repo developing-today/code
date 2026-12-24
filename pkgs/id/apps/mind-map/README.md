@@ -39,7 +39,7 @@ Initial reply is `READY mind-map root=R nodes=4`:
 - `reparent <id> <parent>` — Reparent a node (`REPARENT <id> -> <parent> outcome=<outcome>`).
 - `link <src> <dst>` — Add a directed cross-link (`LINK <src>-><dst> outcome=<outcome>`).
 - `add <id> <parent> <name>` — Add a child node at `x = len(nodes)`, `y = 2` (`ADD <id> outcome=<outcome>`).
-- `outline` — Emit indented outline joined by ` ; ` (`OUTLINE ...`).
+- `outline` — Emit indented outline joined by `;` (`OUTLINE ...`).
 - `help` — Print command summary.
 - `quit` — Emit `BYE`.
 - Unknown commands emit `ERR: unknown_command`.

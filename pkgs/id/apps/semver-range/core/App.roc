@@ -579,29 +579,8 @@ workspace_export_str = |model| {
 }
 
 graph_proposal_str : Model -> Str
-graph_proposal_str = |model| {
-    hint = persistence_hint(model)
-    rev = effective_rev(model)
-    base_ops = [
-        Document("id.workspace/v1:${app_id}:active", snapshot(model)),
-        TextProperty("$0", "schema", "id.workspace/v1"),
-        TextProperty("$0", "app_id", app_id),
-        TextProperty("$0", "persistence_hint", hint),
-        IntProperty("$0", "rev", rev.to_i64_wrap()),
-        BoolProperty("$0", "pinned", model.pinned),
-    ]
-    preset_ops = List.fold(model.presets, [], |acc, p| {
-        label = "id.workspace/v1:${app_id}:preset:${p.name}"
-        List.concat(acc, [
-            Document(label, p.command),
-            Link("$0", "has_preset", label, p.name, Bool.False),
-        ])
-    })
-    match Graph.plan_with_limits(List.concat(base_ops, preset_ops), { operations: 64, bytes: 65536 }) {
-        Ok(text) => text
-        Err(_) => "{\"operations\":[]}"
-    }
-}
+graph_proposal_str = |model|
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {

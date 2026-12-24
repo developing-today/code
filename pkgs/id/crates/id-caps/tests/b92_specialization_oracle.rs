@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use id_caps::specialization::{
-    evaluate_specializations, parse_specializations_toml, validate_specializations,
-    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1,
+    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1, evaluate_specializations,
+    parse_specializations_toml, validate_specializations,
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 
@@ -30,7 +30,10 @@ params = { scope = "per-world", max_files = 16 }
 fn parses_and_validates_specialization_manifest() {
     let manifest = parse_specializations_toml(VALID_SPEC_TOML).unwrap();
     assert_eq!(manifest.portable_core, PORTABLE_CORE_SEMANTIC_V1);
-    assert_eq!(manifest.default_equivalence, EquivalenceMode::IdenticalRules);
+    assert_eq!(
+        manifest.default_equivalence,
+        EquivalenceMode::IdenticalRules
+    );
     let supported = BTreeSet::from(["roc-world".to_owned(), "roc-web-wasm".to_owned()]);
     validate_specializations(&manifest, Some(&supported), &PROVIDER_REGISTRY).unwrap();
     assert_eq!(manifest.digest_hex().len(), 64);

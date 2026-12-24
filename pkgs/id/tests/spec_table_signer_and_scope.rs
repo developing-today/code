@@ -78,7 +78,10 @@ fn spec_table_scope_binding_authorizer_exact_equality() {
         } else {
             let err = res.expect_err(row_id);
             assert_eq!(err.class(), "unauthorized", "{row_id}");
-            assert!(matches!(err, AdmissionRejection::Unauthorized { .. }), "{row_id}");
+            assert!(
+                matches!(err, AdmissionRejection::Unauthorized { .. }),
+                "{row_id}"
+            );
         }
     }
 }
@@ -116,7 +119,11 @@ fn spec_table_admission_rejection_exhaustive_class_mapping() {
             }),
             "payload",
         ),
-        ("bad_signature", AdmissionRejection::BadSignature, "bad_signature"),
+        (
+            "bad_signature",
+            AdmissionRejection::BadSignature,
+            "bad_signature",
+        ),
         (
             "signer_binding",
             AdmissionRejection::SignerBinding {

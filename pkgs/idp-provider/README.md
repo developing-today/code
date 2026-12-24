@@ -276,3 +276,17 @@ ID-token verification against the JWKS key, and userinfo — and
 prints a one-line JSON verdict with the in-process loop latency
 (`RP_MODE=deny` runs the non-allowlisted attempt instead). It is the
 harness behind step 3's proof record on #13409.
+
+## Scheduled CI verification
+
+- **Nightly Rust test suite**: `.github/workflows/idp-provider-tests.yml`
+  (`idp-provider-tests`) runs the hermetic `pkgs/idp-provider` Rust test suite
+  daily at `07:29 UTC` (`cron: "29 7 * * *"`) and via `workflow_dispatch`
+  (`#18082`).
+- **Nightly C FFI sanitizers**: `.github/workflows/sanitizers-nightly.yml`
+  (`sanitizers-nightly`) runs AddressSanitizer (`address`) and ThreadSanitizer
+  (`thread`) over `pkgs/idp-provider` (OpenSSL and xmlsec C FFI boundary,
+  `timeout-minutes: 120`) daily at `08:41 UTC` (`cron: "41 8 * * *"`) and via
+  `workflow_dispatch` (`#25156`).
+- Both workflows are main-tier scheduled/dispatch only with no `push` or
+  `pull_request` triggers per `.github/ci-policy.md`.

@@ -21,10 +21,12 @@ While `in_progress`, score is `0`. Once the fire is out, every saved square scor
 
 ## Manifest & Runtime
 
+Declared in `app.toml` (`id = "wildfire-spread"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`):
+
 - **Route:** `/wildfire-spread` (`[interfaces.web] mode = "adapter"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/wildfire-spread-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` emits `{"v":1,"subscribe":[],"requests":[]}`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` emits `{"v":1,"subscribe":[],"requests":[]}` in `game/Game.roc`; 18 inline `expect` checks)
 
 ## Test
 

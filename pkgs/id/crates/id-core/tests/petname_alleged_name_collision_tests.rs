@@ -17,7 +17,10 @@ fn set_blocks_other_contact_alleged_names_but_allows_own_alleged_name() {
 
     // Giving acc2 a petname matching or confusable with acc1's alleged name fails.
     let err = store.set("owner", "acc2", "A1ice", alleged).unwrap_err();
-    assert!(matches!(err.downcast_ref::<Refusal>(), Some(Refusal::Conflict(_))));
+    assert!(matches!(
+        err.downcast_ref::<Refusal>(),
+        Some(Refusal::Conflict(_))
+    ));
 
     // Giving acc1 its own alleged name succeeds.
     store.set("owner", "acc1", "Alice", alleged).unwrap();

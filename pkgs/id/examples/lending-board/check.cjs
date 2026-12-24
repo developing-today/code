@@ -1,4 +1,7 @@
 // Usage: bun check.cjs GENERATED_FILE.html
+// Offline Playwright oracle for the Toolroom HTML bundled by `build.mjs` and
+// `desk.mjs` around a `../roc-web-wasm/ABI.md` (roc-web-wasm ABI v1) guest;
+// invokes no Wasm ABI exports directly.
 const { chromium } = require("../../e2e/node_modules/@playwright/test");
 const { pathToFileURL } = require("node:url");
 const fs = require("node:fs");

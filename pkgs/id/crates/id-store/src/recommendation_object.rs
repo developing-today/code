@@ -273,7 +273,7 @@ pub fn page_at(
         return Err(RecommendationError::Malformed("page size is zero"));
     }
     let ordered = ranked(candidates, cutoff);
-    let total = ordered.len() as u64;
+    let total = u64::try_from(ordered.len()).unwrap_or(u64::MAX);
     if position > total || !position.is_multiple_of(page_size) {
         return Err(RecommendationError::InvalidPagePosition);
     }
@@ -282,7 +282,7 @@ pub fn page_at(
     let size =
         usize::try_from(page_size).map_err(|_error| RecommendationError::InvalidPagePosition)?;
     let entries: Vec<Candidate> = ordered.into_iter().skip(start).take(size).collect();
-    let done = position + entries.len() as u64 >= total;
+    let done = position.saturating_add(u64::try_from(entries.len()).unwrap_or(u64::MAX)) >= total;
     Ok(PageContent {
         position,
         entries,
@@ -518,7 +518,7 @@ fn body_for(
         suite: SUITE_ED25519.to_owned(),
         payload_id: PayloadId::of(OBJECT_ID_PROFILE, payload)
             .map_err(|error| RecommendationError::Envelope(EnvelopeError::Id(error)))?,
-        payload_length: payload.len() as u64,
+        payload_length: u64::try_from(payload.len()).unwrap_or(u64::MAX),
     })
 }
 
@@ -725,7 +725,10 @@ impl RecommendationPage {
     pub fn next_cursor(&self) -> Option<Cursor> {
         (!self.content.done).then(|| Cursor {
             parent: self.parent,
-            position: self.content.position + self.content.entries.len() as u64,
+            position: self
+                .content
+                .position
+                .saturating_add(u64::try_from(self.content.entries.len()).unwrap_or(u64::MAX)),
         })
     }
 }
@@ -1084,13 +1087,13 @@ impl RecommendationObjects {
             if let Some(stored) = self.snapshots.get(&key) {
                 sweep.snapshots.push(stored.snapshot.id);
             }
-            sweep.pages += self.remove_snapshot(key);
+            sweep.pages = sweep.pages.saturating_add(self.remove_snapshot(key));
         }
         let history_ttl = self.policy.history_ttl;
         let before = self.history.len();
         self.history
             .retain(|_, record| now < record.created_at.saturating_add(history_ttl));
-        sweep.history = before - self.history.len();
+        sweep.history = before.saturating_sub(self.history.len());
         sweep
     }
 
@@ -1098,5 +1101,107 @@ impl RecommendationObjects {
     #[must_use]
     pub fn snapshot_count(&self) -> usize {
         self.snapshots.len()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn candidate_strategy() -> impl Strategy<Value = Candidate> {
+        ("[a-z0-9_-]{1,16}", 0_u64..10_000_u64, 0_u64..100_u64).prop_map(
+            |(id, score_micros, arrival_sequence)| Candidate {
+                id,
+                score_micros,
+                arrival_sequence,
+            },
+        )
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn ranked_enforces_cutoff_and_deterministic_total_order(
+            candidates in prop::collection::vec(candidate_strategy(), 0..=40),
+            cutoff in 0_u64..=100_u64,
+        ) {
+            let ordered = ranked(&candidates, cutoff);
+            for item in &ordered {
+                prop_assert!(item.arrival_sequence <= cutoff);
+            }
+            for pair in ordered.windows(2) {
+                let (a, b) = (&pair[0], &pair[1]);
+                prop_assert!(
+                    a.score_micros > b.score_micros
+                        || (a.score_micros == b.score_micros && a.id <= b.id)
+                );
+            }
+            let expected_count = candidates
+                .iter()
+                .filter(|c| c.arrival_sequence <= cutoff)
+                .count();
+            prop_assert_eq!(ordered.len(), expected_count);
+        }
+
+        #[test]
+        fn page_at_partitions_ranked_candidates_and_rejects_invalid_bounds(
+            candidates in prop::collection::vec(candidate_strategy(), 0..=30),
+            cutoff in 0_u64..=100_u64,
+            page_size in 1_u64..=8_u64,
+        ) {
+            prop_assert!(matches!(
+                page_at(&candidates, cutoff, 0, 0),
+                Err(RecommendationError::Malformed(_))
+            ));
+
+            let expected = ranked(&candidates, cutoff);
+            let mut collected = Vec::new();
+            let mut pos = 0_u64;
+            loop {
+                let page = page_at(&candidates, cutoff, page_size, pos).unwrap();
+                prop_assert_eq!(page.position, pos);
+                prop_assert!(u64::try_from(page.entries.len()).unwrap_or(u64::MAX) <= page_size);
+                collected.extend(page.entries.iter().cloned());
+                if page.done {
+                    break;
+                }
+                pos = pos.saturating_add(u64::try_from(page.entries.len()).unwrap_or(u64::MAX));
+            }
+            prop_assert_eq!(collected, expected.clone());
+
+            let past_end = u64::try_from(expected.len())
+                .unwrap_or(u64::MAX)
+                .saturating_add(page_size);
+            prop_assert!(matches!(
+                page_at(&candidates, cutoff, page_size, past_end),
+                Err(RecommendationError::InvalidPagePosition)
+            ));
+        }
+
+        #[test]
+        fn retention_class_wire_round_trip_and_policy_ttl(
+            hot_ttl in any::<u64>(),
+            comp_ttl in any::<u64>(),
+            hist_ttl in any::<u64>(),
+        ) {
+            let policy = RetentionPolicy {
+                hot_intermediate_ttl: hot_ttl,
+                comparison_ttl: comp_ttl,
+                history_ttl: hist_ttl,
+            };
+            prop_assert_eq!(
+                RetentionClass::parse(RetentionClass::HotIntermediate.as_str()),
+                Some(RetentionClass::HotIntermediate)
+            );
+            prop_assert_eq!(
+                RetentionClass::parse(RetentionClass::Comparison.as_str()),
+                Some(RetentionClass::Comparison)
+            );
+            prop_assert_eq!(policy.ttl(RetentionClass::HotIntermediate), hot_ttl);
+            prop_assert_eq!(policy.ttl(RetentionClass::Comparison), comp_ttl);
+        }
     }
 }

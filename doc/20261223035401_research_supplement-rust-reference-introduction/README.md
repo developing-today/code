@@ -7,11 +7,11 @@
 
 ## Overview
 
-Section 1 (*Introduction*) of **The Rust Reference** establishes the purpose, audience, and boundaries of the Reference relative to introductory tutorials, compiler documentation, and formal language specifications.
+Section 1 (_Introduction_) of **The Rust Reference** establishes the purpose, audience, and boundaries of the Reference relative to introductory tutorials, compiler documentation, and formal language specifications.
 
 ## Audience & Non-Tutorial Scope
 
-- **Not a Learning Tutorial**: The Introduction explicitly notes that the Reference does not serve as an introduction to the Rust programming language; readers new to Rust are directed to introductory learning resources (*The Rust Programming Language* book) rather than the Reference.
+- **Not a Learning Tutorial**: The Introduction explicitly notes that the Reference does not serve as an introduction to the Rust programming language; readers new to Rust are directed to introductory learning resources (_The Rust Programming Language_ book) rather than the Reference.
 - **Primary Reference Role**: The book aims to document every construct of the stable Rust language (lexical structure, macros, crates, items, attributes, statements, expressions, patterns, types, memory model, and ABI/FFI rules) in a concise, structured form with grammar rules and rule identifiers (such as `[input.syntax]` and `[attributes.*]`).
 
 ## Specification Status & Contribution Model

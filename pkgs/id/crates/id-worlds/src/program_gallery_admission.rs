@@ -413,7 +413,9 @@ impl TransparencyList {
                 return Err(data("note is too long"));
             }
             if note.chars().any(is_forbidden_note_char) {
-                return Err(data("note must not contain control or formatting characters"));
+                return Err(data(
+                    "note must not contain control or formatting characters",
+                ));
             }
         }
         let latest = self.latest(&entry.record.content_hash);
@@ -878,7 +880,9 @@ pub enum TombstoneError {
     },
     /// The tombstone set reached [`MAX_TOMBSTONES`] (or [`MAX_AUTHOR_TOMBSTONES`]
     /// for new distinct author tombstones, preserving operator headroom).
-    #[error("tombstone set capacity reached (max {MAX_TOMBSTONES}, author max {MAX_AUTHOR_TOMBSTONES})")]
+    #[error(
+        "tombstone set capacity reached (max {MAX_TOMBSTONES}, author max {MAX_AUTHOR_TOMBSTONES})"
+    )]
     Capacity,
     /// The bundle matches an active tombstone and cannot be installed or published.
     #[error("bundle {0} is tombstoned")]
@@ -980,8 +984,8 @@ impl SignedProgramTombstone {
                 "signing key does not match tombstone issuer".to_owned(),
             ));
         }
-        let json = serde_json::to_string(tombstone)
-            .map_err(|e| TombstoneError::Invalid(e.to_string()))?;
+        let json =
+            serde_json::to_string(tombstone).map_err(|e| TombstoneError::Invalid(e.to_string()))?;
         let signature = signing_key.sign(&tombstone_message(&json));
         Ok(Self {
             tombstone: json,
@@ -1528,9 +1532,7 @@ impl TombstoneSet {
         if created {
             std::fs::File::open(operator_dir)
                 .and_then(|dir| dir.sync_all())
-                .map_err(|e| {
-                    TombstoneError::Storage(format!("{}: {e}", operator_dir.display()))
-                })?;
+                .map_err(|e| TombstoneError::Storage(format!("{}: {e}", operator_dir.display())))?;
         }
         Ok(Some(new_len))
     }
@@ -1894,7 +1896,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(
             root.path().join(ADMISSION_FILE),
-            format!(r#"{{"posture":"open","trusted_tombstone_keys":["{}"]}}"#, good.to_uppercase()),
+            format!(
+                r#"{{"posture":"open","trusted_tombstone_keys":["{}"]}}"#,
+                good.to_uppercase()
+            ),
         )
         .unwrap();
         assert!(Admission::load(root.path()).is_err());
@@ -1915,7 +1920,13 @@ mod tests {
         let mut set = TombstoneSet::default();
 
         let t1 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, None);
-        let t1_v2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 2, Some("updated".into()));
+        let t1_v2 = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            2,
+            Some("updated".into()),
+        );
         let t2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('b'), 1, None);
         let t3 = make_signed_tombstone(&author, TombstoneRole::Author, identity('c'), 1, None);
         let op1 = make_signed_tombstone(&operator, TombstoneRole::Operator, identity('d'), 1, None);
@@ -1980,7 +1991,10 @@ mod tests {
 
         TombstoneSet::append_one(root.path(), &t2).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
-        assert!(!raw.contains("}{"), "records must be newline-separated: {raw}");
+        assert!(
+            !raw.contains("}{"),
+            "records must be newline-separated: {raw}"
+        );
         assert!(raw.ends_with('\n'));
         let loaded = TombstoneSet::load(root.path(), &trusted).unwrap();
         assert_eq!(loaded.len(), 2);
@@ -1991,7 +2005,13 @@ mod tests {
         // Oracle: verify() rejects payloads > MAX_TOMBSTONE_BYTES before parse
         // and check_tombstone_fields rejects control, bidi, separator, and zero-width chars in note.
         let author = SigningKey::from_bytes(&[1; 32]);
-        let mut valid = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, Some("ok".into()));
+        let mut valid = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            1,
+            Some("ok".into()),
+        );
         assert!(valid.verify().is_ok());
 
         let padded = format!("{}{}", valid.tombstone, " ".repeat(MAX_TOMBSTONE_BYTES));
@@ -2187,7 +2207,10 @@ mod tests {
         let cap = initial.len() as u64 + 10;
         let result = TombstoneSet::append_one_within_limit(root.path(), &t2, cap).unwrap();
         assert_eq!(result, None);
-        assert_eq!(std::fs::metadata(&path).unwrap().len(), initial.len() as u64);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            initial.len() as u64
+        );
 
         let (_, stats) = TombstoneSet::load_with_stats(root.path(), &BTreeSet::new()).unwrap();
         assert_eq!(stats.non_empty_lines, 1);
@@ -2202,8 +2225,20 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let author = SigningKey::from_bytes(&[1; 32]);
         let trusted = BTreeSet::new();
-        let t1a = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, Some("a".into()));
-        let t1b = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 1, Some("b".into()));
+        let t1a = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            1,
+            Some("a".into()),
+        );
+        let t1b = make_signed_tombstone(
+            &author,
+            TombstoneRole::Author,
+            identity('a'),
+            1,
+            Some("b".into()),
+        );
         let t2 = make_signed_tombstone(&author, TombstoneRole::Author, identity('a'), 2, None);
 
         let path = root.path().join(TOMBSTONES_FILE);

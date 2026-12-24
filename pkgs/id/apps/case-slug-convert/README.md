@@ -17,3 +17,10 @@ Converts text into Sentence, Title, camelCase, PascalCase, snake_case, kebab-cas
 - `undo` / `redo` — step backward or forward across active snapshots.
 - `export csv|md|json|graph` — export workspace state.
 - `example`, `reset`, `help` — standard actions.
+
+## Manifest, Build, and Test
+
+- **App ID & Route:** `case-slug-convert` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/case-slug-convert`, `wasm_bundle = "web/case-slug-convert-web.wasm"`).
+- **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Tests & Build:** `roc test core/main.roc` (20 inline `expect` tests in `core/App.roc`), `bash program/build.sh`, `bash web/build.sh`, and `bash stdio/build.sh` (from `pkgs/id/apps/case-slug-convert/`).

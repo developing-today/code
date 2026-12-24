@@ -44,6 +44,18 @@ impl RenameLens {
         })
     }
 
+    /// Declared source field name.
+    #[must_use]
+    pub fn old_field(&self) -> &str {
+        &self.old
+    }
+
+    /// Declared destination field name.
+    #[must_use]
+    pub fn new_field(&self) -> &str {
+        &self.new
+    }
+
     /// Ordered BLAKE3 identity of the declaration, not its input.
     #[must_use]
     pub fn lens_hash(&self) -> [u8; 32] {
@@ -112,6 +124,18 @@ impl WrapLens {
             field: field.to_owned(),
             wrapper: wrapper.to_owned(),
         })
+    }
+
+    /// Declared inner field name.
+    #[must_use]
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+
+    /// Declared outer wrapper field name.
+    #[must_use]
+    pub fn wrapper(&self) -> &str {
+        &self.wrapper
     }
 
     /// Ordered content identity, domain-separated from renames.
@@ -231,6 +255,24 @@ impl RenameChain {
         Ok(Self { steps })
     }
 
+    /// Ordered rename steps in forward declaration order.
+    #[must_use]
+    pub fn steps(&self) -> &[RenameLens] {
+        &self.steps
+    }
+
+    /// Number of rename steps in the chain.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// Always `false` for valid chains; provided alongside [`Self::len`].
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
     /// Content identity of the exact ordered chain, separate from a single lens.
     #[must_use]
     pub fn chain_hash(&self) -> [u8; 32] {
@@ -322,6 +364,29 @@ pub enum SchemaStep {
     Wrap(WrapLens),
 }
 
+impl SchemaStep {
+    /// Domain-separated content hash of this step's lens.
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        match self {
+            Self::Rename(lens) => lens.lens_hash(),
+            Self::Wrap(lens) => lens.lens_hash(),
+        }
+    }
+
+    /// Whether this step is a [`Self::Rename`].
+    #[must_use]
+    pub const fn is_rename(&self) -> bool {
+        matches!(self, Self::Rename(_))
+    }
+
+    /// Whether this step is a [`Self::Wrap`].
+    #[must_use]
+    pub const fn is_wrap(&self) -> bool {
+        matches!(self, Self::Wrap(_))
+    }
+}
+
 /// The operation-specific cause of a step refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchemaStepError {
@@ -361,6 +426,24 @@ impl SchemaPlan {
         Ok(Self { steps })
     }
 
+    /// Ordered operations in forward declaration order.
+    #[must_use]
+    pub fn steps(&self) -> &[SchemaStep] {
+        &self.steps
+    }
+
+    /// Number of operations in the plan.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// Always `false` for valid plans; provided alongside [`Self::len`].
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
     /// Content identity of the exact ordered plan.
     #[must_use]
     pub fn plan_hash(&self) -> [u8; 32] {
@@ -368,10 +451,7 @@ impl SchemaPlan {
         hasher.update(PLAN_DOMAIN);
         hasher.update(&(self.steps.len() as u64).to_be_bytes());
         for step in &self.steps {
-            hasher.update(&match step {
-                SchemaStep::Rename(lens) => lens.lens_hash(),
-                SchemaStep::Wrap(lens) => lens.lens_hash(),
-            });
+            hasher.update(&step.lens_hash());
         }
         *hasher.finalize().as_bytes()
     }
@@ -861,5 +941,33 @@ mod tests {
             SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"wrap","field":"a","wrapper":"box"},{"op":"rename","from":"x","to":"x"}]}"#),
             Err(PlanWireError::InvalidStep { index: 1, reason: SchemaStepError::Rename(RenameError::IdenticalFields) })
         );
+    }
+
+    #[test]
+    fn lens_chain_and_plan_accessors_expose_declared_structure() {
+        let rename = RenameLens::new("title", "heading").unwrap();
+        assert_eq!(rename.old_field(), "title");
+        assert_eq!(rename.new_field(), "heading");
+
+        let wrap = WrapLens::new("heading", "meta").unwrap();
+        assert_eq!(wrap.field(), "heading");
+        assert_eq!(wrap.wrapper(), "meta");
+
+        let chain = RenameChain::new(vec![rename.clone()]).unwrap();
+        assert_eq!(chain.len(), 1);
+        assert!(!chain.is_empty());
+        assert_eq!(chain.steps(), &[rename.clone()]);
+
+        let s1 = SchemaStep::Rename(rename.clone());
+        let s2 = SchemaStep::Wrap(wrap.clone());
+        assert!(s1.is_rename() && !s1.is_wrap());
+        assert!(s2.is_wrap() && !s2.is_rename());
+        assert_eq!(s1.lens_hash(), rename.lens_hash());
+        assert_eq!(s2.lens_hash(), wrap.lens_hash());
+
+        let plan = SchemaPlan::new(vec![s1, s2]).unwrap();
+        assert_eq!(plan.len(), 2);
+        assert!(!plan.is_empty());
+        assert_eq!(plan.steps().len(), 2);
     }
 }

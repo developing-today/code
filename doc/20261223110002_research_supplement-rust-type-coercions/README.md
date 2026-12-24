@@ -2,7 +2,7 @@
 
 - **Track**: Track D (`D769-D771`)
 - **Batch**: `21513-b580` (`offset-producer-seat`)
-- **Primary Source**: The Rust Reference, *Type coercions* (`https://doc.rust-lang.org/reference/type-coercions.html`). Originally defined in RFC 401 and expanded in RFC 1558.
+- **Primary Source**: The Rust Reference, _Type coercions_ (`https://doc.rust-lang.org/reference/type-coercions.html`). Originally defined in RFC 401 and expanded in RFC 1558.
 
 ## 1. Definition and Relationship to Explicit Casts
 

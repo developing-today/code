@@ -1,6 +1,6 @@
 # Masyu (masyu)
 
-Masyu on `roc-world`, `roc-web-wasm` and `roc-stdio`. Draw one closed loop through the centres of the cells so that it passes through every pearl.
+Masyu targets all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `id = "masyu"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/masyu`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/masyu-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`, and 17 inline `expect` tests in `core/App.roc`. Draw one closed loop through the centres of the cells so that it passes through every pearl.
 
 - The loop runs between the centres of side-by-side cells. It never crosses itself and never branches.
 - At a white pearl (`o`) the loop goes straight through, and it turns in the cell before the pearl, the cell after it, or both.
@@ -22,13 +22,13 @@ Views and records carry the pearls, the lines drawn, the tally and the journal, 
 
 ## Commands
 
-| Command                                   | Effect                                        |
-| ----------------------------------------- | --------------------------------------------- |
-| `as p1\|spectator`                        | Choose the viewer                             |
-| `link <row> <col> <up\|down\|left\|right>` | Draw or erase the line to a neighbour         |
-| `reset`                                   | Erase every line                              |
-| `check`                                   | Count pearls met, dead ends and branches      |
-| `hint`                                    | Erase one wrong line or draw one right line   |
-| `next`                                    | Deal the next puzzle once this one is solved  |
-| `new <seed>`                              | Start a new match                             |
-| `help`, `quit`                            | Show the commands, or end the session         |
+| Command                                    | Effect                                       |
+| ------------------------------------------ | -------------------------------------------- |
+| `as p1\|spectator`                         | Choose the viewer                            |
+| `link <row> <col> <up\|down\|left\|right>` | Draw or erase the line to a neighbour        |
+| `reset`                                    | Erase every line                             |
+| `check`                                    | Count pearls met, dead ends and branches     |
+| `hint`                                     | Erase one wrong line or draw one right line  |
+| `next`                                     | Deal the next puzzle once this one is solved |
+| `new <seed>`                               | Start a new match                            |
+| `help`, `quit`                             | Show the commands, or end the session        |

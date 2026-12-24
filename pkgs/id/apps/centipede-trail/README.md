@@ -18,11 +18,11 @@ A new game starts on **Normal** (`difficulty = 2`) using `seed % 90` (`seed_coun
 
 Declared in `app.toml` (`id = "centipede-trail"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/centipede-trail`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`):
 
-| Platform | Entrypoint | Build script | Output |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `bash program/build.sh` | `program/centipede-trail.wasm` |
-| `roc-web-wasm` | `web/main.roc` | `bash web/build.sh` | `web/centipede-trail-web.wasm` |
-| `roc-stdio` | `stdio/main.roc` | `bash stdio/build.sh` | `stdio/centipede-trail-stdio` |
+| Platform       | Entrypoint         | Build script            | Output                         |
+| -------------- | ------------------ | ----------------------- | ------------------------------ |
+| `roc-world`    | `program/main.roc` | `bash program/build.sh` | `program/centipede-trail.wasm` |
+| `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/centipede-trail-web.wasm` |
+| `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/centipede-trail-stdio`  |
 
 All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests with:
 

@@ -20,3 +20,5 @@ mv study-web.wasm.opt study-web.wasm
 mv study-web.wasm.s study-web.wasm
 "$WASM_TOOLS" validate study-web.wasm
 echo "Built study-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget study study-web.wasm

@@ -48,7 +48,7 @@ after the game ends) leaves the state unchanged.
 
 - **`wants`**: Returns `"{}"` (pure; no host clock or capability requests).
 - **`records`**: Emits JSON with `app_id` (`"shogi"`), `seed`, `sfen`, `turn`
-  (`"sente"` or `"gote"`), `check`, `legal_moves` (count), `moves` (USI list
+  (`"sente"` or `"gote"`), `check`, `legal_moves` (USI list), `moves` (USI list
   and `"resign"`), `status`, `selected` (`""`, square name, or `<piece>*`),
   and `app_result` (`app_id: "shogi"`, `result_kind: "match"`,
   `players: ["sente", "gote"]`,
@@ -70,9 +70,9 @@ Declared in `app.toml`:
 - **App ID / Route**: `shogi` (`version = "0.1.0"`,
   `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
   `/shogi`, `wasm_bundle = "web/shogi-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]`
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
 
 From the repository root (remote CI is the supported verification path):
 

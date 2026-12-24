@@ -1,6 +1,6 @@
 # Ember Engine core
 
-Initialize with `Engine.start({})`, then call `Engine.gather` (+3 ore, +2 wood,
+Simulation state is held in `Engine.State` (`{ ore : U64, wood : U64, fuel : U64, ingots : U64, total : U64, ticks : U64, kiln : Bool, bellows : Bool }`). Initialize with `Engine.start({})`, then call `Engine.gather` (+3 ore, +2 wood,
 capped at 999) and `Engine.build_kiln` for six ore and four wood.
 Call `Engine.fuel` to feed one wood for four units of fuel. Each productive tick
 consumes one fuel and one ore for one ingot. Call `Engine.build_bellows` to spend

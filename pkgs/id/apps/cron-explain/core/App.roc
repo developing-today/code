@@ -3,6 +3,7 @@ import kit.Panel
 import graph.Graph
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -858,7 +859,7 @@ days_from = |year, month, day| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 short_days : List(Str)
 short_days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -972,29 +973,8 @@ workspace_export_str = |model| {
 }
 
 graph_proposal_str : Model -> Str
-graph_proposal_str = |model| {
-    hint = persistence_hint(model)
-    rev = effective_rev(model)
-    base_ops = [
-        Document("id.workspace/v1:${app_id}:active", snapshot(model)),
-        TextProperty("$0", "schema", "id.workspace/v1"),
-        TextProperty("$0", "app_id", app_id),
-        TextProperty("$0", "persistence_hint", hint),
-        IntProperty("$0", "rev", rev.to_i64_wrap()),
-        BoolProperty("$0", "pinned", model.pinned),
-    ]
-    preset_ops = List.fold(model.presets, [], |acc, p| {
-        label = "id.workspace/v1:${app_id}:preset:${p.name}"
-        List.concat(acc, [
-            Document(label, p.command),
-            Link("$0", "has_preset", label, p.name, Bool.False),
-        ])
-    })
-    match Graph.plan_with_limits(List.concat(base_ops, preset_ops), { operations: 64, bytes: 65536 }) {
-        Ok(text) => text
-        Err(_) => "{\"operations\":[]}"
-    }
-}
+graph_proposal_str = |model|
+    Graph.workspace_proposal({ app_id, snapshot: snapshot(model), persistence_hint: persistence_hint(model), rev: effective_rev(model), pinned: model.pinned, presets: model.presets })
 
 records : Model -> Str
 records = |model| {

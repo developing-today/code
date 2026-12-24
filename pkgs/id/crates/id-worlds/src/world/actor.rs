@@ -86,7 +86,7 @@ fn authority_identity(authority: &Authority) -> String {
 /// The most unsigned inputs one group-commit batch may stage (#8239):
 /// bounding the drain bounds how long the actor loop spends staging
 /// before it persists, and how much one sync must cover.
-const MAX_INPUT_BATCH: usize = 64;
+pub(super) const MAX_INPUT_BATCH: usize = 64;
 
 /// Whether `error` is a fuel-rate admission refusal (#1067): the
 /// program never ran, so the actor stays healthy and the input may

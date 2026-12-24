@@ -44,10 +44,13 @@ The rules use no randomness, so the seed and the command list fix every later st
 
 ## State, wants, and records
 
-- **Manifest & wants:** `app.toml` declares `roc-world`, `roc-web-wasm` (adapter
-  route `/wireworld-lab`, bundle `web/wireworld-lab-web.wasm`), and `roc-stdio`
-  with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
-  `permissions = []`. `wants` returns `"{}"`.
+- **Manifest & wants:** `app.toml` (`id = "wireworld-lab"`, `version = "0.1.0"`,
+  `[program] kind = "roc-world"`, `source = "program/"`) declares `roc-world`,
+  `roc-web-wasm` (`[interfaces.web]` `mode = "adapter"`, route `/wireworld-lab`,
+  bundle `web/wireworld-lab-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`,
+  `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`,
+  `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns
+  `"{}"` (`game/Game.roc:344`).
 - **Snapshot & restore:** `snapshot` emits JSON with `version` (`1`), `seed`,
   `history`, `tick`, `board`, and `hash`. `restore` replays `history` from
   `init(seed)` and requires `version == 1`, every replayed step to change state,

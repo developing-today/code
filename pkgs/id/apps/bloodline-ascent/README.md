@@ -18,6 +18,12 @@ Pure, zero-I/O, escape-free (`0x1B`-free, `<= 78` columns) line-mode design supp
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `bloodline-ascent` (`name = "Bloodline Ascent"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "rpg", "lineage"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/bloodline-ascent` (`mode = "adapter"`, `wasm_bundle = "web/bloodline-ascent-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
+
 ## Spire Map (5x5 per Floor, 6 Floors)
 
 ```text
@@ -36,26 +42,26 @@ Pure, zero-I/O, escape-free (`0x1B`-free, `<= 78` columns) line-mode design supp
 - `S` — Shrine of Dawn (heal, shield, mana, `+2 ATK` buff).
 - `$` — Relic Cache (floor-tiered weapon/armor upgrade + heal).
 - `G` — Ancestor death-ghost echo projected at the exact `(floor, x, y)` where a fallen heir died (`bless` to heal & buff, or `duel` in a 1v1 `Combat.DuelState`).
-- `B` — Floor 6 **Spire Sovereign** boss at `(2,1)` (3 phases: *Crowned Sentinel* -> *Ashen Regent* -> *Eclipse Sovereign*, enrage tick 14, *Sovereign Judgment* telegraphs).
+- `B` — Floor 6 **Spire Sovereign** boss at `(2,1)` (3 phases: _Crowned Sentinel_ -> _Ashen Regent_ -> _Eclipse Sovereign_, enrage tick 14, _Sovereign Judgment_ telegraphs).
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `n` / `s` / `e` / `w` or `move <dir>` | Move across the 5x5 spire floor |
-| `attack` / `a` | Strike enemy, ghost duel echo, or Spire Sovereign |
-| `guard` / `g` | Raise shield (`+8 SHD`), restore stamina & mana |
-| `skill` / `k` | Spend `10 MP` for a 180% heirloom strike |
-| `loot` / `t` | Open relic cache `$`, pray at shrine `S`, or bless nearby ghost `G` |
-| `ascend` / `u` | Climb stairs `>` at `(2,0)` to the next floor |
-| `bless` / `duel` | Commune with or 1v1 duel an ancestor death-ghost echo (`G`) |
-| `heir <choice>` | Choose crest (`warden`, `duelist`, `mystic`, `firstborn`, `ember`) or fallen ancestor `#1..N` |
-| `retry` / `newheir` | Start the next generation heir inheriting 1 trait + 1 heirloom relic |
-| `lineage` / `ghosts` / `overlay` | Toggle bloodline ledger, death-ghost echoes, or replay overlay view |
-| `graph` / `inv` / `legend` / `help` | Toggle ID-graph triples, equipment/relics, legend, or command help |
-| `seed <n>` | Re-initialize cleanly to deterministic seed `<n>` |
-| `records` | Toggle raw JSON export (`stdio_program` and `view`) |
-| `reset` | Reset bloodline back to Gen 1 for the current seed |
+| Command                               | Effect                                                                                        |
+| ------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `n` / `s` / `e` / `w` or `move <dir>` | Move across the 5x5 spire floor                                                               |
+| `attack` / `a`                        | Strike enemy, ghost duel echo, or Spire Sovereign                                             |
+| `guard` / `g`                         | Raise shield (`+8 SHD`), restore stamina & mana                                               |
+| `skill` / `k`                         | Spend `10 MP` for a 180% heirloom strike                                                      |
+| `loot` / `t`                          | Open relic cache `$`, pray at shrine `S`, or bless nearby ghost `G`                           |
+| `ascend` / `u`                        | Climb stairs `>` at `(2,0)` to the next floor                                                 |
+| `bless` / `duel`                      | Commune with or 1v1 duel an ancestor death-ghost echo (`G`)                                   |
+| `heir <choice>`                       | Choose crest (`warden`, `duelist`, `mystic`, `firstborn`, `ember`) or fallen ancestor `#1..N` |
+| `retry` / `newheir`                   | Start the next generation heir inheriting 1 trait + 1 heirloom relic                          |
+| `lineage` / `ghosts` / `overlay`      | Toggle bloodline ledger, death-ghost echoes, or replay overlay view                           |
+| `graph` / `inv` / `legend` / `help`   | Toggle ID-graph triples, equipment/relics, legend, or command help                            |
+| `seed <n>`                            | Re-initialize cleanly to deterministic seed `<n>`                                             |
+| `records`                             | Toggle raw JSON export (`stdio_program` and `view`)                                           |
+| `reset`                               | Reset bloodline back to Gen 1 for the current seed                                            |
 
 ## Export & Save Schemas
 

@@ -54,7 +54,7 @@ divergent replay), verifies `hash`, and falls back to `init(0)` on any failure.
 Declared in `app.toml` (`id = "akari-lightup"`, `version = "0.1.0"`, web adapter
 route `/akari-lightup`):
 
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/akari-lightup-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
 

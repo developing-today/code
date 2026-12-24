@@ -94,7 +94,9 @@ fn masking_happens_before_any_algorithm_runs() {
     let port = ReferenceAccelerator;
     // The unreadable b -> secret edge cannot make `secret` reachable,
     // and the secret -> a cycle cannot feed rank back into a.
-    let reached = port.reachable(&matrix, &snap, &policy, &t("a"), 10).unwrap();
+    let reached = port
+        .reachable(&matrix, &snap, &policy, &t("a"), 10)
+        .unwrap();
     assert_eq!(reached, vec![t("a"), t("b"), t("c")]);
     let degrees = port.degrees(&matrix, &snap, &policy).unwrap();
     let b = degrees.iter().find(|(term, _)| *term == t("b")).unwrap();
@@ -152,19 +154,26 @@ fn bounds_and_unknown_nodes_are_refused() {
     let matrix = MaskedMatrix::build(&snap, &policy, &scope());
     let port = ReferenceAccelerator;
     assert_eq!(
-        port.reachable(&matrix, &snap, &policy, &t("a"), 0).unwrap_err().class(),
+        port.reachable(&matrix, &snap, &policy, &t("a"), 0)
+            .unwrap_err()
+            .class(),
         "limit_exceeded"
     );
     assert_eq!(
-        port.reachable(&matrix, &snap, &policy, &t("nope"), 3).unwrap_err(),
+        port.reachable(&matrix, &snap, &policy, &t("nope"), 3)
+            .unwrap_err(),
         AccelError::UnknownNode
     );
     assert_eq!(
-        port.page_rank(&matrix, &snap, &policy, 0).unwrap_err().class(),
+        port.page_rank(&matrix, &snap, &policy, 0)
+            .unwrap_err()
+            .class(),
         "limit_exceeded"
     );
     assert_eq!(
-        port.page_rank(&matrix, &snap, &policy, 101).unwrap_err().class(),
+        port.page_rank(&matrix, &snap, &policy, 101)
+            .unwrap_err()
+            .class(),
         "limit_exceeded"
     );
 }
@@ -179,7 +188,9 @@ fn page_rank_ranks_the_hub_above_the_leaf() {
         assertion(1, 4, "hub", "a"),
     ]);
     let matrix = MaskedMatrix::build(&snap, &policy, &scope());
-    let ranks = ReferenceAccelerator.page_rank(&matrix, &snap, &policy, 100).unwrap();
+    let ranks = ReferenceAccelerator
+        .page_rank(&matrix, &snap, &policy, 100)
+        .unwrap();
     let rank_of = |name: &str| ranks.iter().find(|(term, _)| *term == t(name)).unwrap().1;
     // Three sources point at the hub and only the hub points back at
     // `a`, so the hub accumulates strictly more rank than any source.

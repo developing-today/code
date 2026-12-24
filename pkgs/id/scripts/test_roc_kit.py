@@ -342,6 +342,20 @@ elif sys.argv[1] == "build":
         self.assertIn('id="seed"', html)
         self.assertIn('id="variant"', html)
         raw_html = (dest / "web/index.html").read_text(encoding="utf-8")
+        self.assertNotIn('href="./live.css"', html)
+        self.assertEqual(html.count("Content-Security-Policy"), 1)
+        original = '<link rel="stylesheet" href="./live.css">'
+        formatted = '<link rel="stylesheet" href="./live.css" />'
+        template = raw_html.replace(formatted, original)
+        self.assertEqual(template.count(original), 1)
+        for binding in (original, formatted, "", original + formatted):
+            with self.subTest(binding=binding):
+                (dest / "web/index.html").write_text(template.replace(original, binding), encoding="utf-8")
+                if binding in (original, formatted):
+                    self.assertEqual(live_page(ROOT, dest / "web", fake_wasm), html)
+                else:
+                    with self.assertRaisesRegex(ValueError, "required binding"):
+                        live_page(ROOT, dest / "web", fake_wasm)
         self.assertEqual(raw_html.count("<body>"), 1)
         self.assertEqual(raw_html.count('href="/try/store/" id="home">Launchpad</a>'), 1)
         raw_js = (dest / "web/live.mjs").read_text(encoding="utf-8")
@@ -416,6 +430,59 @@ elif sys.argv[1] == "build":
         self.roc(dest, "core/main.roc")
         self.cli("new", "clock", "--target", "core", "--template", "live")
         self.assertFalse((self.root / "clock/web").exists())
+
+    def test_game_starter(self):
+        # Oracle: the seeded game template follows a fresh project's ID and
+        # title, resolves the save, record and seed kits, and passes its own
+        # round, refusal and replay expects.
+        self.cli("new", "hunt", "--template", "game")
+        dest = self.root / "hunt"
+        self.assertEqual({p.name for p in dest.iterdir()}, {"app.toml", "core", "web", "program", "stdio"})
+        app = (dest / "core/App.roc").read_text()
+        self.assertIn('app_id = "hunt"', app)
+        self.assertIn('title = "Hunt"', app)
+        self.assertIn("Tape.replay", app)
+        manifest = tomllib.loads((dest / "app.toml").read_text())
+        self.assertIn("replayable saves", manifest["app"]["description"])
+        for main in dest.glob("*/main.roc"):
+            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
+                self.assertTrue((main.parent / dep).is_file(), dep)
+        self.roc(dest, "core/main.roc")
+
+    def test_tool_starter(self):
+        # Oracle: the calculator template renames every spelling of its app ID,
+        # including inside graph keys, and passes the source app's own expects.
+        self.cli("new", "tally", "--template", "tool")
+        dest = self.root / "tally"
+        app = (dest / "core/App.roc").read_text()
+        self.assertIn('app_id = "tally"', app)
+        self.assertNotIn("coffee-brew-ratio", app)
+        self.assertIn("WorkspaceLine.apply", app)
+        manifest = tomllib.loads((dest / "app.toml").read_text())
+        self.assertIn("presets, history", manifest["app"]["description"])
+        for main in dest.glob("*/main.roc"):
+            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
+                self.assertTrue((main.parent / dep).is_file(), dep)
+        self.roc(dest, "core/main.roc")
+
+    def test_board_starter(self):
+        # Oracle: the board template is the packaged Lights Out game renamed
+        # to core/App, reads clicks with Pointer.read, and passes its expects.
+        self.cli("new", "glow-grid", "--template", "board")
+        dest = self.root / "glow-grid"
+        app = (dest / "core/App.roc").read_text()
+        self.assertIn("App := {}.{", app)
+        self.assertIn("Pointer.read", app)
+        self.assertIn('RocJson.String("glow-grid")', app)
+        self.assertNotIn("lights-out", app)
+        self.assertNotIn("Lights Out", app)
+        self.assertIn("package [App]", (dest / "core/main.roc").read_text())
+        manifest = tomllib.loads((dest / "app.toml").read_text())
+        self.assertIn("board puzzle", manifest["app"]["description"])
+        for main in dest.glob("*/main.roc"):
+            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
+                self.assertTrue((main.parent / dep).is_file(), dep)
+        self.roc(dest, "core/main.roc")
 
     def test_bundle(self):
         # Oracle: an isolated consumer resolves every import after relocation.

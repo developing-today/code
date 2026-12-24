@@ -40,3 +40,5 @@ $WASM_TOOLS strip space-invaders-web.wasm -o space-invaders-web.wasm.stripped
 mv space-invaders-web.wasm.stripped space-invaders-web.wasm
 $WASM_TOOLS validate space-invaders-web.wasm
 echo "Built space-invaders-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget space-invaders space-invaders-web.wasm

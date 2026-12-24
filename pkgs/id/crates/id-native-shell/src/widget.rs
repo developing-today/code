@@ -217,6 +217,47 @@ impl WidgetModel {
             }
         }
     }
+
+    /// Number of controls in this widget presentation model.
+    #[must_use]
+    pub fn control_count(&self) -> usize {
+        self.controls.len()
+    }
+
+    /// Whether this widget presentation model has no controls.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.controls.is_empty()
+    }
+
+    /// Number of controls in this model that can receive keyboard focus.
+    #[must_use]
+    pub fn focusable_count(&self) -> usize {
+        self.controls
+            .iter()
+            .filter(|control| control.focusable)
+            .count()
+    }
+
+    /// Look up a presented control by its contract `id`.
+    #[must_use]
+    pub fn control_by_id(&self, id: &str) -> Option<&WidgetControlModel> {
+        self.controls.iter().find(|control| control.id == id)
+    }
+
+    /// The initially focused control, if any control is focusable.
+    #[must_use]
+    pub fn focused_control(&self) -> Option<&WidgetControlModel> {
+        self.focus_index.and_then(|idx| self.controls.get(idx))
+    }
+
+    /// The world action id bound to the control at `index`, if present and actionable.
+    #[must_use]
+    pub fn action_at(&self, index: usize) -> Option<&str> {
+        self.controls
+            .get(index)
+            .and_then(|control| control.action.as_deref())
+    }
 }
 
 /// The deterministic example world's widget document.
@@ -581,5 +622,34 @@ mod tests {
         let surface = WorldSurface::Widget(example_widgets());
         let grid = ScreenGrid::from_surface(&surface);
         assert_eq!(grid.text_projection(), example_widgets().text_projection());
+    }
+
+    #[test]
+    fn widget_model_query_helpers_inspect_controls_focus_and_actions() {
+        let model = WidgetModel::from_surface(&example_widgets());
+        assert_eq!(model.control_count(), 3);
+        assert!(!model.is_empty());
+        assert_eq!(model.focusable_count(), 3);
+        assert_eq!(model.control_by_id("lights").unwrap().on, Some(true));
+        assert!(model.control_by_id("missing").is_none());
+        assert_eq!(model.focused_control().unwrap().id, "start");
+        assert_eq!(model.action_at(0), Some("start"));
+        assert_eq!(model.action_at(2), Some("enter_harbor"));
+        assert_eq!(model.action_at(99), None);
+
+        let display_only = WidgetSurface {
+            version: 1,
+            title: None,
+            controls: vec![WidgetControl::Button {
+                id: "info".to_owned(),
+                label: "Info".to_owned(),
+                action: None,
+            }],
+        };
+        let passive = WidgetModel::from_surface(&display_only);
+        assert_eq!(passive.control_count(), 1);
+        assert_eq!(passive.focusable_count(), 0);
+        assert!(passive.focused_control().is_none());
+        assert_eq!(passive.action_at(0), None);
     }
 }

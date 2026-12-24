@@ -3,7 +3,7 @@
 - **Batch**: `21513-b576` (`offset-producer-seat`)
 - **Track / Items**: Track A (`A766-A768`)
 - **Primary / Reference Sources**:
-  - S. McCanne and V. Jacobson, "The BSD Packet Filter: A New Architecture for User-level Packet Capture," *Proceedings of the 1993 Winter USENIX Technical Conference*, San Diego, CA, pp. 259-269, January 1993.
+  - S. McCanne and V. Jacobson, "The BSD Packet Filter: A New Architecture for User-level Packet Capture," _Proceedings of the 1993 Winter USENIX Technical Conference_, San Diego, CA, pp. 259-269, January 1993.
   - Columbia COMS W6998 Lecture Notes (CSPF vs. BPF analysis) -- http://www.cs.columbia.edu/~nahum/w6998/lectures/vpk-columbia-nsdi-lsf.pdf
   - Historical Architecture Overview (BPF five VM principles) -- https://www.ferrisellis.com/content/ebpf_past_present_future/
 - **Scope**: Additive documentation supplement (`compiled_by_producer: false`). Refs #21513, Refs #18437, Refs #20785.

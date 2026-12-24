@@ -1,6 +1,4 @@
-use cfg_if::cfg_if;
-
-cfg_if! { if #[cfg(feature = "ssr")] {
+cfg_select! { feature = "ssr" => {
     use axum::{
         body::{boxed, Body, BoxBody},
         extract::State,
@@ -37,4 +35,4 @@ cfg_if! { if #[cfg(feature = "ssr")] {
             )),
         }
     }
-}}
+} _ => {} }

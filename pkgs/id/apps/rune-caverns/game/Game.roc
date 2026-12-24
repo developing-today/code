@@ -1,6 +1,9 @@
 import roguelike.RunHistory
 import roguelike.Progression
 import graph.Graph
+import lib.RocText
+import json.JsonText
+import kit.Tape
 
 # Two-floor dungeon. A deterministic seed chooses gates, wells, key rooms
 # and orientation. All commands consume one lantern turn except invalid
@@ -479,33 +482,11 @@ layout = |m, _width, _height| view(m)
 wants : Model -> Str
 wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     points = score(m).to_str()
     summary = "Rune Caverns ${m.phase}, floor ${m.depth.to_str()}, ${points} points"
-    result = "{\"app_id\":\"rune-caverns\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${json_quote(m.phase)},\"summary\":${json_quote(summary)}}"
+    result = "{\"app_id\":\"rune-caverns\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
     table = "\"humans\":1,\"seat\":1,\"cpu\":false,\"difficulty\":${m.difficulty.to_str()},\"p1\":${points}"
     ghosts_json = Str.join_with(List.map(RunHistory.ghosts_on_floor(m.ledger, m.depth), RunHistory.encode_ghost_json), ",")
     heat_json = match Progression.heat_modifiers(m.heat) {
@@ -515,20 +496,14 @@ records = |m| {
     "{${table},\"score\":${points},\"depth\":${m.depth.to_str()},\"turns\":${m.turns.to_str()},\"hp\":${m.hp.to_str()},\"gold\":${m.gold.to_str()},\"run_history\":${RunHistory.encode_ledger_json(m.ledger)},\"run_stats\":${RunHistory.encode_stats_json(RunHistory.compute_stats(m.ledger))},\"ghosts\":[${ghosts_json}],\"progression\":${Progression.encode_profile_json(m.profile)},\"heat\":${heat_json},\"graph_records\":${graph_plan_json(m)},\"app_result\":${result}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
 }
 
 play : Model, Str -> Model
-play = |start, tape| List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, as_text([c])))
+play = |start, tape| Tape.play(start, tape, |m, c| update(m, 1, c))
 
 # Two-byte version, seven seed digits and one level digit. Invalid inputs
 # and events past the finish cannot become part of the canonical replay.
@@ -546,7 +521,7 @@ restore = |s| {
         if level < 1 or level > 3 { init(0) }
         else {
             start = { ..init(seed), difficulty: level, hp: vitality(level) }
-            replay = play(start, as_text(List.drop_first(bytes, 10)))
+            replay = play(start, RocText.text_of(List.drop_first(bytes, 10)))
             if snapshot(replay) == s { replay } else { init(0) }
         }
     }
@@ -664,5 +639,5 @@ expect {
         Str.contains(rec, "\"progression\":") and
         Str.contains(rec, "\"ghosts\":[")
 }
-expect json_quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
 

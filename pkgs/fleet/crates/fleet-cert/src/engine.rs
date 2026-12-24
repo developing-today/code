@@ -2117,7 +2117,7 @@ fn read_csr(path: &Path) -> Result<(rcgen::PublicKey, AlgorithmId)> {
     let der = match std::str::from_utf8(&raw) {
         Ok(text) if text.contains("-----BEGIN") => crate::bundle::pem_decode_all(text)?
             .into_iter()
-            .find(|(label, _)| label == "CERTIFICATE REQUEST" || label == "NEW CERTIFICATE REQUEST")
+            .find(|(label, _)| label == "CERTIFICATE REQUEST")
             .map(|(_, der)| der)
             .ok_or_else(|| {
                 CertError::usage(format!(

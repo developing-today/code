@@ -17,7 +17,7 @@ const stage=resolve(process.env.MIDWAY_STAGE||"built","try");
 const output=resolve("../../target/fleet-output");
 const published="https://id-launchpad.developing-today.workers.dev/try/";
 const assets=new Map(), faults=new Set(), hits=new Set();
-const web=new Set(["runtime.mjs","renderer.mjs","styles.css","midway.mjs"]);
+const web=new Set(["runtime.mjs","renderer.mjs","styles.css","midway.mjs","live-session.mjs"]);
 const downloadable=new Set(["player/catalog.json","player/club/openings.mjs","player/apps/bricks-web.wasm",
   ...Array.from(web,name=>"player/"+name)]);
 const types={".html":"text/html",".css":"text/css",".mjs":"text/javascript",".json":"application/json",".wasm":"application/wasm"};
@@ -58,7 +58,8 @@ const server=createServer(async(req,res)=>{
   const path=url.pathname==="/try/player/"?"player/index.html":url.pathname.slice(5);
   if(url.pathname==="/favicon.ico"){res.writeHead(204);res.end();return}
   if(req.method!=="GET"||!url.pathname.startsWith("/try/")||!allowed(path)||
-    (url.search&&!(url.pathname==="/try/player/"&&url.search==="?app=bricks"))){
+    (url.search&&!((url.pathname==="/try/player/"&&url.search==="?app=bricks")||
+      (url.pathname==="/try/player/club/peers.mjs"&&url.search==="?v=public1")))){
     faults.add("Unexpected request "+(/^[a-z0-9/.:-]+$/i.test(path)?path:"unlisted"));
     res.writeHead(403);res.end();return;
   }
@@ -113,7 +114,8 @@ try{
   phase="real guest boot";
   await page.goto(origin+"/try/player/?app=bricks",{timeout:50000});
   await ready();
-  for(const name of ["player/player.mjs","player/run-trail.mjs","player/apps/bricks-web.wasm"])assert.ok(hits.has(name));
+  for(const name of ["player/player.mjs","player/run-trail.mjs","player/apps/bricks-web.wasm",
+    "player/live-session.mjs","player/club/peers.mjs"])assert.ok(hits.has(name),name);
   assert.equal(await page.locator("#pause").textContent(),"Start");
   phase="off by default";
   await open();

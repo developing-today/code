@@ -44,7 +44,10 @@ fn export_template_strips_secrets_and_import_tracks_unresolved_programs() {
     let bundle = export_template(&source).unwrap();
     assert_eq!(bundle.manifest.format, TEMPLATE_FORMAT_VERSION);
     assert_eq!(bundle.manifest.roles.len(), 1);
-    assert_eq!(bundle.manifest.state.get("board").map(String::as_str), Some("initial"));
+    assert_eq!(
+        bundle.manifest.state.get("board").map(String::as_str),
+        Some("initial")
+    );
 
     let imported = import_template(&bundle, "new-world", &[]).unwrap();
     assert_eq!(imported.world_id, "new-world");

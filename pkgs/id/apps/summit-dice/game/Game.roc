@@ -1,5 +1,8 @@
 # Summit Dice: push-your-luck alpine ascent with forked routes, seeded weather,
 # base camp checkpoints, stamina/rope management, and an AI rival climber.
+import lib.RocText
+import kit.Tape
+
 
 Route : [Sheltered, Glacier, Ridge]
 Weather : [Clear, Gusty, Blizzard]
@@ -433,7 +436,7 @@ switch_route = |m, target, key| {
     } else {
         base_path =
             if m.route_switched {
-                as_text(List.drop_last(Str.to_utf8(m.path), 1))
+                RocText.text_of(List.drop_last(Str.to_utf8(m.path), 1))
             } else {
                 m.path
             }
@@ -727,22 +730,15 @@ records = |m| {
     "{\"peaks\":${count.to_str()},\"steps\":${total_steps.to_str()},\"pitches\":${m.pitches.to_str()},\"ropes\":${m.ropes.to_str()},\"score\":${points.to_str()},\"route\":\"${route_name(m.route)}\",\"weather\":\"${weather_name(w)}\",\"stamina\":${m.stamina.to_str()},\"camps\":${m.camps.to_str()},\"camp_steps\":${camp_total.to_str()},\"slips\":${m.slips.to_str()},\"avalanches\":${m.avalanches.to_str()},\"gear_caches\":${m.gear_caches.to_str()},\"route_bonus\":${m.route_bonus.to_str()},\"gear_bonus\":${m.gear_bonus.to_str()},\"lost_steps\":${m.lost_steps.to_str()},\"altitude_m\":${altitude_m(total_steps).to_str()},\"rival_steps\":${m.rival_steps.to_str()},\"rival_peaks\":${r_peaks.to_str()},\"rival_camp\":${m.rival_camp.to_str()},\"rival_score\":${r_score.to_str()},\"rival_outcome\":\"${m.rival_phase}\",\"verdict\":\"${v}\",\"app_result\":${result}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 number : List(U8), U64, U64 -> U64
 number = |bytes, start, len|
-    match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+    match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
         Ok(n) => n
         Err(_) => 0
     }
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, as_text([c])))
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 snapshot : Model -> Str
 snapshot = |m| "M1${(m.seed + 1000).to_str()}${m.path}"
@@ -755,7 +751,7 @@ restore = |text| {
         init(0)
     } else {
         seed = (number(bytes, 2, 4) + 5000) % 6000
-        result = play(init(seed), as_text(List.drop_first(bytes, 6)))
+        result = play(init(seed), RocText.text_of(List.drop_first(bytes, 6)))
         if snapshot(result) == text { result } else { init(0) }
     }
 }

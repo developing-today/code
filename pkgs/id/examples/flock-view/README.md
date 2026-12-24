@@ -173,7 +173,7 @@ Verified against `simulator/saves.mjs` and `flock.mjs`:
   enforces integer bird counts in `1..=50000` (`CELL = 256`, initial
   velocities in `-20..=20`, speed clamped to `40`). `parseRow(line, tick)`
   requires `line.length <= 96`, exact `FLOCK1 <stamp> <cohesion>
-  <alignment> <separation> <windX> <windY>` syntax with
+<alignment> <separation> <windX> <windY>` syntax with
   `stamp === (tick >>> 0)`, steering weights `<= 16`, and
   `|windX|, |windY| <= 8`. `observation(stamp)` formats
   `observe:<stamp>:<birds>:<occupied>:<peak>:<pairs>:<vx>:<vy>`.

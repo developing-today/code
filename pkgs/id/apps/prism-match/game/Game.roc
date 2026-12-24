@@ -6,6 +6,7 @@ import prism.Round
 import prism.Hint
 import prism.Shuffle
 import prism.Checkpoint
+import lib.RocText
 
 ## Deterministic 6x6 match-3 cascade puzzle for all 8 pure-Roc platforms.
 ## Integrates all eight modules of id-prism-match: Runs, Turn, Cascade,
@@ -450,18 +451,9 @@ apply_undo = |m, frame, rest| {
 # String & Command Parsing
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 sanitize_log_cmd : Str -> Str
 sanitize_log_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(out) => out
         Err(_) => ""
@@ -475,19 +467,6 @@ record_cmd = |m, raw| {
         m
     } else {
         { ..m, command_log: List.append(m.command_log, clean) }
-    }
-}
-
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
     }
 }
 
@@ -673,7 +652,7 @@ cmd_swap_tokens : Model, List(Str), Bool -> Model
 cmd_swap_tokens = |m, args, use_cascade| {
     match args {
         [r1s, c1s, r2s, c2s] =>
-            match (parse_canonical_u64(r1s), parse_canonical_u64(c1s), parse_canonical_u64(r2s), parse_canonical_u64(c2s)) {
+            match (RocText.canonical_u64(r1s), RocText.canonical_u64(c1s), RocText.canonical_u64(r2s), RocText.canonical_u64(c2s)) {
                 (Ok(r1), Ok(c1), Ok(r2), Ok(c2)) =>
                     if use_cascade {
                         execute_cascade_swap(m, r1, c1, r2, c2)
@@ -906,15 +885,15 @@ update = |m, _pid, raw| {
     if trimmed == "" {
         m
     } else {
-        lower = ascii_lower(trimmed)
+        lower = RocText.lowercase(trimmed)
         raw_parts = List.keep_if(Str.split_on(trimmed, " "), |p| p != "")
-        parts = List.map(raw_parts, ascii_lower)
+        parts = List.map(raw_parts, RocText.lowercase)
         verb = List.get(parts, 0) ?? ""
         args = List.drop_first(parts, 1)
 
         if verb == "seed" {
             match List.get(args, 0) {
-                Ok(num_s) => match parse_canonical_u64(num_s) {
+                Ok(num_s) => match RocText.canonical_u64(num_s) {
                     Ok(n) => init(n)
                     Err(_) => { ..m, inspect: "", notice: "Usage: seed <non-negative integer>." }
                 }
@@ -972,7 +951,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    if ascii_lower(Str.trim(line)) == "records" {
+    if RocText.lowercase(Str.trim(line)) == "records" {
         toggle_inspect(m, "records")
     } else {
         update(m, 1, line)
@@ -1248,7 +1227,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["PM1", seed_str, count_str, tape] =>
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= seed_mod or count > max_command_log {
                         init(0)

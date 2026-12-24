@@ -220,6 +220,12 @@ updates:
       - dependency-name: "bevy_*"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # accesskit must match the version bevy_a11y re-exports: id-native-shell
+      # builds AccessibilityNode from accesskit::Node, and a second accesskit
+      # in the lock breaks that From impl. Bump it with bevy, by hand.
+      - dependency-name: "accesskit"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
       # jni 0.x minors change the JNIEnv API that id-android-remote's
       # android_jni.rs calls, and nothing in PR CI compiles that file for an
       # Android target. Bump it by hand and check it with the id shell

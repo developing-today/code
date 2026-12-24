@@ -19,3 +19,5 @@ mv contacts-web.wasm.opt contacts-web.wasm
 mv contacts-web.wasm.s contacts-web.wasm
 "$WASM_TOOLS" validate contacts-web.wasm
 echo "Built contacts-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget contacts contacts-web.wasm

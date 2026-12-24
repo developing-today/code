@@ -13,3 +13,5 @@ wasm-tools strip core-graph-web.wasm -o core-graph-web.wasm.s
 mv core-graph-web.wasm.s core-graph-web.wasm
 wasm-tools validate core-graph-web.wasm
 echo "Built core-graph-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget core-graph core-graph-web.wasm

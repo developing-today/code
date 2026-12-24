@@ -1,0 +1,115 @@
+"""Oracle for the Roc app packaging parity gate (#23089).
+
+Builds small app folders in a temporary directory and checks that each kind
+of drift between app.toml and the folder layout is reported, that a
+consistent app passes, and that non-Roc apps are left alone. It also runs
+the gate over the real catalog.
+"""
+
+from pathlib import Path
+import tempfile
+import unittest
+
+from roc_app_packaging_parity import APPS_DIR, app_errors, check, main
+
+FULL = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini",
+        "roc-telnet", "roc-ssh"]
+
+
+def manifest(app_id, supported, *, purity="pure", permissions=(), web=True, bundle=None):
+    listed = ", ".join(f'"{item}"' for item in supported)
+    perms = ", ".join(f'"{item}"' for item in permissions)
+    text = f'[app]\nid = "{app_id}"\nname = "{app_id}"\n'
+    if web:
+        text += f'\n[interfaces.web]\nmode = "adapter"\nroute = "/{app_id}"\n'
+    text += f'\n[platforms]\nsupported = [{listed}]\npurity = "{purity}"\npermissions = [{perms}]\n'
+    text += f'wasm_bundle = "{bundle or f"web/{app_id}-web.wasm"}"\n'
+    return text
+
+
+class PackagingParity(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def app(self, app_id, text, folders=("web", "stdio", "program"), build=True):
+        folder = self.root / app_id
+        folder.mkdir()
+        (folder / "app.toml").write_text(text, encoding="utf-8")
+        for name in folders:
+            (folder / name).mkdir()
+            (folder / name / "main.roc").write_text("app [main] {}\n", encoding="utf-8")
+        if build and "web" in folders:
+            (folder / "web" / "build.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        return folder
+
+    def test_consistent_app_passes(self):
+        self.assertEqual(app_errors(self.app("good", manifest("good", FULL))), [])
+
+    def test_declared_platform_needs_its_entry_point(self):
+        errors = app_errors(self.app("thin", manifest("thin", FULL), folders=("web", "program")))
+        self.assertEqual(errors, ["thin: declares roc-stdio but has no stdio/main.roc"])
+
+    def test_entry_point_needs_its_declaration(self):
+        supported = [item for item in FULL if item != "roc-stdio"]
+        errors = app_errors(self.app("quiet", manifest("quiet", supported)))
+        self.assertEqual(errors, ["quiet: has stdio/main.roc but does not declare roc-stdio"])
+
+    def test_web_needs_build_script_interface_and_bundle_path(self):
+        text = manifest("webby", FULL, web=False, bundle="web/other.wasm")
+        errors = app_errors(self.app("webby", text, build=False))
+        self.assertIn("webby: declares roc-web-wasm but has no web/build.sh", errors)
+        self.assertIn("webby: declares roc-web-wasm but has no [interfaces.web]", errors)
+        self.assertTrue(any("wasm_bundle should be 'web/webby-web.wasm'" in e for e in errors))
+
+    def test_line_surfaces_need_the_world_program(self):
+        supported = [item for item in FULL if item != "roc-world"]
+        errors = app_errors(self.app("lines", manifest("lines", supported, purity="impure"),
+                                     folders=("web", "stdio")))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("without roc-world", errors[0])
+
+    def test_pure_world_app_declares_every_line_surface(self):
+        errors = app_errors(self.app("plain", manifest("plain", FULL[:3])))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh", errors[0])
+
+    def test_live_apps_may_leave_line_surfaces_out(self):
+        for perms in (["time.tick"], ["time.tick:5000"], ["players"]):
+            with self.subTest(perms=perms):
+                app_id = "live" + str(len(perms[0]))
+                text = manifest(app_id, FULL[:3], purity="pure", permissions=perms)
+                self.assertEqual(app_errors(self.app(app_id, text)), [])
+        self.assertEqual(app_errors(self.app("ticker", manifest("ticker", FULL[:3], purity="impure"))), [])
+
+    def test_non_roc_apps_are_skipped(self):
+        folder = self.root / "notes"
+        folder.mkdir()
+        (folder / "app.toml").write_text('[app]\nid = "notes"\n[platforms]\nsupported = ["linux"]\n',
+                                         encoding="utf-8")
+        self.assertEqual(app_errors(folder), [])
+
+    def test_broken_manifest_is_reported(self):
+        folder = self.root / "broken"
+        folder.mkdir()
+        (folder / "app.toml").write_text("[app\n", encoding="utf-8")
+        self.assertTrue(app_errors(folder)[0].startswith("broken: app.toml does not parse"))
+
+    def test_main_exit_codes(self):
+        self.app("good", manifest("good", FULL))
+        self.assertEqual(main(["--apps-dir", str(self.root)]), 0)
+        self.app("plain", manifest("plain", FULL[:3]))
+        self.assertEqual(main(["--apps-dir", str(self.root)]), 1)
+        self.assertEqual(main(["--apps-dir", str(self.root / "missing")]), 2)
+
+    def test_real_catalog_is_consistent(self):
+        count, errors = check(APPS_DIR)
+        self.assertGreater(count, 300)
+        self.assertEqual(errors, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -58,6 +58,30 @@ name: mcpx
 on:
   push:
     branches: [main]
+    # Cover the Go module, plugin and the shared Nix and lint toolchains.
+    # The scheduled suite still checks the entire current main revision.
+    paths:
+      # The first ID release needs an MCPX push on the audit commit.
+      - "doc/*_phase_id_phase12_exit_audit_rerun/*.md"
+      - "pkgs/mcpx/**"
+      - ".opencode/**"
+      - ".github/workflows/mcpx*.yml"
+      - ".github/scripts/mcpx*"
+      - ".github/scripts/check-workflows.sh"
+      - ".github/actions/**"
+      - ".github/actionlint.*"
+      - ".shellcheckrc"
+      - ".golangci.*"
+      - "go.work"
+      - "go.work.sum"
+      - "go.mod"
+      - "go.sum"
+      - "flake.nix"
+      - "**/*.nix"
+      - "flake.lock"
+      - "lib/**"
+      - "scripts/mcpx*"
+      - "scripts/tests/test_mcpx*"
   schedule:
     # Nightly full-suite stress (#1973). Odd minute, off the hour.
     - cron: "23 3 * * *"
@@ -77,17 +101,11 @@ on:
         required: false
         default: false
 
-# Push-to-main runs each get their own group (keyed by run_id), so a
-# later merge can never cancel — or displace a pending — verification
-# run for an earlier merge: every merged tree gets its own completed
-# run. Pull-request runs keep sharing a per-ref group, so a new push
-# to a PR still supersedes its stale run (#392). A conditional
-# cancel-in-progress (the mcpx-conformance pattern) would still let a
-# third rapid merge displace the second merge's pending run, so push
-# runs are keyed by run_id here, matching dezren39/nix PR #495.
+# Push-to-main runs verify the whole module. Keep the active check and
+# the newest waiting tree. Explicit runs and nightlies have their own slots.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -96,9 +114,7 @@ permissions:
 jobs:
   plugin-sync:
     name: "plugin: sync check"
-    # The workflow-level pull_request paths include pkgs/mcpx/** and
-    # .opencode/plugin/**. Keep this cheap check separate from the push-only
-    # test job so drift is caught before it reaches main.
+    # Reserved for PR checks. The main test job also checks the plugin files.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -177,14 +193,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Fork-safe: on a pull_request run, check out the PR head SHA
-          # (a bare head_ref names a branch in THIS repository, which a
-          # fork's branch is not — the checkout would fail, or worse,
-          # validate a coincidentally same-named branch). On push runs
-          # this falls back to the pushed ref. The vendorhash-repair
-          # job keeps its own writable-branch checkout below.
-          ref: ${{ github.event.pull_request.head.sha || github.head_ref || github.ref }}
+          # A queued push can start hours after main moves. Test the commit
+          # recorded by the seed and release gate. Keep fork PRs on their
+          # head SHA and leave the writable repair checkout separate.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+
+      - name: Verify the push checkout matches the release candidate
+        if: github.event_name == 'push'
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       # OpenCode v2 loads the profile adapter, which imports the packaged V2
       # implementation. V1 plugin entrypoints and their mirrors were retired
@@ -338,7 +355,7 @@ jobs:
     # #1865: a PR that changes a compendium section's prose must carry
     # a change fragment naming the section (docs/changes/<slug>.md) or
     # the trivial marker (docs:trivial label). The workflow trigger
-    # already paths-filters to pkgs/mcpx/**; the diff narrows to docs.
+    # includes the full MCPX tree. This job narrows that to docs.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -708,7 +725,7 @@ jobs:
 
   budget:
     name: "final: CI time budget"
-    # Always runs, even when tests fail: a red run still gets its
+    # Skip cancelled workflows. A failed check still gets its
     # timing table and the gate still evaluates (#1995). A passing
     # budget never masks a failing job — the run conclusion still
     # reflects the worst job.
@@ -718,7 +735,7 @@ jobs:
     # Which legs are EVALUATED is decided in the measure step, not
     # here — needs only orders the timing table after the work.
     needs: [test, stress-pr, stress-nightly]
-    if: always()
+    if: ${{ !cancelled() }}
     outputs:
       sustained: ${{ steps.measure.outputs.sustained }}
       median_5: ${{ steps.measure.outputs.median_5 }}

@@ -3,8 +3,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
-    CATALOG, CATALOG_ENTRIES, PROVIDER_REGISTRY, PRODUCTION_CATALOG_ENTRIES,
-    default_ceiling_names,
+    CATALOG, CATALOG_ENTRIES, PRODUCTION_CATALOG_ENTRIES, PROVIDER_REGISTRY, default_ceiling_names,
 };
 
 #[test]
@@ -14,7 +13,10 @@ fn catalog_names_are_unique_non_empty_and_present_in_registry() {
     for &name in CATALOG {
         assert!(!name.is_empty());
         assert!(seen.insert(name), "duplicate catalog name: {name}");
-        assert!(PROVIDER_REGISTRY.get(name).is_some(), "missing manifest for {name}");
+        assert!(
+            PROVIDER_REGISTRY.get(name).is_some(),
+            "missing manifest for {name}"
+        );
     }
     assert_eq!(PROVIDER_REGISTRY.entries().len(), CATALOG_ENTRIES.len());
     assert!(PRODUCTION_CATALOG_ENTRIES.len() <= CATALOG_ENTRIES.len());

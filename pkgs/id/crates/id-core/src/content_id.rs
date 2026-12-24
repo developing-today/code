@@ -82,6 +82,20 @@ impl ContentIdError {
     }
 }
 
+impl ContentIdError {
+    /// Whether this error is [`ContentIdError::ProfileMismatch`].
+    #[must_use]
+    pub const fn is_profile_mismatch(&self) -> bool {
+        matches!(self, Self::ProfileMismatch { .. })
+    }
+
+    /// Whether this error wraps an [`IdShapeError`].
+    #[must_use]
+    pub const fn is_shape_error(&self) -> bool {
+        matches!(self, Self::Shape(_))
+    }
+}
+
 impl fmt::Display for ContentIdError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -110,6 +124,46 @@ pub enum ContentTextForm {
     /// Iroh's own hash text: written as lowercase hex, read as hex or
     /// base32. Always `raw-blake3-256`.
     IrohLegacy,
+}
+
+impl ContentTextForm {
+    /// Stable lowercase identifier for this text form (`"profiled"` or `"iroh_legacy"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Profiled => "profiled",
+            Self::IrohLegacy => "iroh_legacy",
+        }
+    }
+
+    /// Whether this form is [`ContentTextForm::Profiled`].
+    #[must_use]
+    pub const fn is_profiled(self) -> bool {
+        matches!(self, Self::Profiled)
+    }
+
+    /// Whether this form is [`ContentTextForm::IrohLegacy`].
+    #[must_use]
+    pub const fn is_iroh_legacy(self) -> bool {
+        matches!(self, Self::IrohLegacy)
+    }
+}
+
+/// Whether `id` uses [`IROH_PROFILE`] and can be represented in Iroh legacy forms.
+#[must_use]
+pub fn is_iroh_compatible(id: &ContentId) -> bool {
+    id.profile() == IROH_PROFILE
+}
+
+/// Checks whether `bytes` hash to `id` under [`IROH_PROFILE`].
+///
+/// # Errors
+///
+/// [`ContentIdError::ProfileMismatch`] if `id` is under any profile other than
+/// [`IROH_PROFILE`].
+pub fn verify_raw_bytes(id: &ContentId, bytes: &[u8]) -> Result<bool, ContentIdError> {
+    require_iroh_profile(id)?;
+    Ok(raw_content_id(bytes) == *id)
 }
 
 /// The `raw-blake3-256` content ID of exactly `bytes`.
@@ -232,5 +286,51 @@ pub fn format_content_text(
     match form {
         ContentTextForm::Profiled => Ok(Id::Content(*id).to_text()),
         ContentTextForm::IrohLegacy => Ok(to_iroh_hash(id)?.to_string()),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_text_form_helpers() {
+        assert_eq!(ContentTextForm::Profiled.as_str(), "profiled");
+        assert!(ContentTextForm::Profiled.is_profiled());
+        assert!(!ContentTextForm::Profiled.is_iroh_legacy());
+
+        assert_eq!(ContentTextForm::IrohLegacy.as_str(), "iroh_legacy");
+        assert!(ContentTextForm::IrohLegacy.is_iroh_legacy());
+        assert!(!ContentTextForm::IrohLegacy.is_profiled());
+    }
+
+    #[test]
+    fn iroh_compatibility_and_raw_byte_verification() {
+        let payload = b"hello id-core";
+        let id = raw_content_id(payload);
+        assert!(is_iroh_compatible(&id));
+        assert_eq!(verify_raw_bytes(&id, payload), Ok(true));
+        assert_eq!(verify_raw_bytes(&id, b"different"), Ok(false));
+
+        let legacy_bytes = to_legacy_bytes(&id).unwrap();
+        assert_eq!(legacy_bytes, *id.digest());
+
+        let iroh_text = format_content_text(&id, ContentTextForm::IrohLegacy).unwrap();
+        assert_eq!(iroh_text.len(), IROH_HEX_LEN);
+
+        let atlas_id = ContentId::new(HashProfile::AtlasChunkSha256Utf8, [0x22; DIGEST_BYTES]);
+        assert!(!is_iroh_compatible(&atlas_id));
+        let err = verify_raw_bytes(&atlas_id, payload).unwrap_err();
+        assert!(err.is_profile_mismatch());
+        assert!(!err.is_shape_error());
+        assert_eq!(err.class(), "profile_mismatch");
+
+        let shape_err = ContentIdError::from(IdShapeError::Malformed {
+            detail: "bad".to_owned(),
+        });
+        assert!(shape_err.is_shape_error());
+        assert!(!shape_err.is_profile_mismatch());
+        assert_eq!(shape_err.class(), "malformed");
     }
 }

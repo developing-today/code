@@ -87,6 +87,48 @@ impl NegativeResolutionCache {
         self.entries.len().saturating_mul(ACCOUNTED_BYTES_PER_ENTRY)
     }
 
+    /// Number of entries currently retained in the negative cache.
+    #[must_use]
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the cache currently holds no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Configured byte ceiling for this cache instance.
+    #[must_use]
+    pub const fn budget_bytes(&self) -> usize {
+        self.budget_bytes
+    }
+
+    /// Remaining byte headroom before the next insertion triggers LRU eviction.
+    #[must_use]
+    pub fn remaining_budget_bytes(&self) -> usize {
+        self.budget_bytes.saturating_sub(self.payload_bytes())
+    }
+
+    /// Eagerly evict all entries expired at or before `now`, returning the number removed.
+    pub fn prune_expired(&mut self, now: u64) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|_, entry| now < entry.expires_at);
+        let removed = before.saturating_sub(self.entries.len());
+        if removed > 0 {
+            self.least_to_most_recent
+                .retain(|key| self.entries.contains_key(key));
+        }
+        removed
+    }
+
+    /// Drop all retained entries from the cache.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.least_to_most_recent.clear();
+    }
+
     #[cfg(test)]
     fn len(&self) -> usize {
         self.entries.len()
@@ -175,6 +217,34 @@ mod tests {
         cache.insert(key(2), 0, 60);
         cache.insert(key(2), 1, 0);
         assert!(!cache.contains(&key(2), 1));
+    }
+
+    #[test]
+    fn test_prune_expired_and_budget_metrics() {
+        let budget = 3 * ACCOUNTED_BYTES_PER_ENTRY;
+        let mut cache = NegativeResolutionCache::with_budget_bytes(budget);
+        assert!(cache.is_empty());
+        assert_eq!(cache.entry_count(), 0);
+        assert_eq!(cache.budget_bytes(), budget);
+        assert_eq!(cache.remaining_budget_bytes(), budget);
+
+        cache.insert(key(1), 10, 5);
+        cache.insert(key(2), 10, 20);
+        assert_eq!(cache.entry_count(), 2);
+        assert_eq!(cache.remaining_budget_bytes(), ACCOUNTED_BYTES_PER_ENTRY);
+
+        assert_eq!(cache.prune_expired(15), 1);
+        assert_eq!(cache.entry_count(), 1);
+        assert!(!cache.contains(&key(1), 15));
+        assert!(cache.contains(&key(2), 15));
+        assert_eq!(
+            cache.remaining_budget_bytes(),
+            2 * ACCOUNTED_BYTES_PER_ENTRY
+        );
+
+        cache.clear();
+        assert!(cache.is_empty());
+        assert_eq!(cache.remaining_budget_bytes(), budget);
     }
 
     // Oracle: after every operation, the cache's accounted payload fits its byte budget.

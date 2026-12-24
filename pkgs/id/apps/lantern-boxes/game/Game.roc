@@ -1,5 +1,7 @@
 # Lantern Boxes. Festival Dots-and-Boxes with 3x3, 4x4, and 5x5 post grids,
 # tactical hints, undo history, streaks, and chain-aware AI.
+import lib.RocText
+
 
 Model : {
     dim : U64,
@@ -102,7 +104,7 @@ other_side : Str -> Str
 other_side = |side| if side == "A" { "B" } else { "A" }
 
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 edge_label : U64 -> Str
 edge_label = |e| "E${pair(e)}"
@@ -506,12 +508,6 @@ apply_undo = |m| {
     }
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 parse_edge_cmd : Str, U64 -> U64
 parse_edge_cmd = |key, total| {
     bytes = Str.to_utf8(key)
@@ -521,7 +517,7 @@ parse_edge_cmd = |key, total| {
         Err(_) => 0
     }
     if (first == 101 or first == 69) and (len == 2 or len == 3) {
-        num_str = as_text(List.sublist(bytes, { start: 1, len: len - 1 }))
+        num_str = RocText.text_of(List.sublist(bytes, { start: 1, len: len - 1 }))
         match U64.from_str(num_str) {
             Ok(idx) => if idx < total { idx } else { 99 }
             Err(_) => 99
@@ -653,17 +649,6 @@ grid_lines = |m| {
     List.append(rows, across_row(m, m.dim))
 }
 
-pad_right : Str, U64 -> Str
-pad_right = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width {
-        text
-    } else {
-        pad = List.fold(List.repeat(" ", width - len), "", |acc, sp| "${acc}${sp}")
-        "${text}${pad}"
-    }
-}
-
 sidebar_lines : Model -> List(Str)
 sidebar_lines = |m| {
     a = score(m.boxes, "A")
@@ -715,7 +700,7 @@ compose_body = |m| {
             Ok(r) => r
             Err(_) => ""
         }
-        "${pad_right(left, col_w)}| ${right}"
+        "${RocText.pad_right(left, col_w)}| ${right}"
     })
     join_lines(merged)
 }
@@ -787,7 +772,7 @@ snapshot = |m|
     }
 
 number : List(U8), U64 -> U64
-number = |bytes, i| match U64.from_str(as_text(List.sublist(bytes, { start: i, len: 2 }))) {
+number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: i, len: 2 }))) {
     Ok(n) => n
     Err(_) => 99
 }
@@ -888,7 +873,7 @@ restore = |text| {
 # --- Tests ---
 
 play : Str -> Model
-play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, as_text([byte])))
+play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, RocText.text_of([byte])))
 
 play_cmds : Model, List(Str) -> Model
 play_cmds = |start, cmds| List.fold(cmds, start, |m, cmd| update(m, 1, cmd))

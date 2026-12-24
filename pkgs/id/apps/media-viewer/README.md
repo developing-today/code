@@ -30,3 +30,11 @@ zero `0x1B` escape bytes on stdio, and via `line_mode = true`
 - `stream_finish` — finalize buffered stream into a persisted artifact
 - `stream_abort` — discard stream buffer with zero partial artifact persisted
 - `status` / `quit`
+
+## Manifest contract (`app.toml`) and build
+
+- **Identity:** `id = "media-viewer"`, `name = "Media Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/media-viewer"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/media-viewer-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 10 inline `expect` tests)
+- **Build & test:** `roc test apps/media-viewer/core/main.roc`, `program/build.sh` (`program/media-viewer.wasm`), `web/build.sh` (`web/media-viewer-web.wasm`), and `stdio/build.sh` (`stdio/media-viewer-stdio`)

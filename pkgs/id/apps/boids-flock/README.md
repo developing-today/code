@@ -1,9 +1,10 @@
 # Boids Flock
 
-An emergent flocking sandbox for Plaza on `roc-world`, `roc-web-wasm`, and
-line-oriented `roc-stdio` (`default_surface = "text"`, `line_mode = true`,
-`wasm_bundle = "web/boids-flock-web.wasm"`, `purity = "pure"`,
-`permissions = []` in `app.toml`). Boids fly over a 48 by 24 torus (starting
+An emergent flocking sandbox for Plaza on `roc-world`, `roc-web-wasm`,
+line-oriented `roc-stdio`, and the gateway targets `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`,
+`line_mode = true`, `wasm_bundle = "web/boids-flock-web.wasm"`,
+`purity = "impure"`, `permissions = ["time.tick"]` in `app.toml`). Boids fly over a 48 by 24 torus (starting
 with 24 boids by default) and steer by three rules with the flock mates they
 can see: separation (move away from boids that are too close), alignment
 (match their heading) and cohesion (move toward their centre). A predator,
@@ -43,7 +44,7 @@ changing state.
 While running, `wants(model)` subscribes to a 10 Hz host tick:
 
 ```json
-{"v":1,"subscribe":["time.tick:100"],"requests":[]}
+{ "v": 1, "subscribe": ["time.tick:100"], "requests": [] }
 ```
 
 While paused, `wants(model)` returns `{"v":1,"subscribe":[],"requests":[]}`.

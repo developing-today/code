@@ -24,7 +24,10 @@ fn custody_variant_and_advisory_day_round_trip() {
 
     let day = AdvisoryDay::containing(SECONDS_PER_DAY * 10 + 123);
     assert_eq!(day.unix_seconds(), SECONDS_PER_DAY * 10);
-    assert_eq!(AdvisoryDay::from_published(day.unix_seconds()).unwrap(), day);
+    assert_eq!(
+        AdvisoryDay::from_published(day.unix_seconds()).unwrap(),
+        day
+    );
     assert!(matches!(
         AdvisoryDay::from_published(SECONDS_PER_DAY * 10 + 1),
         Err(SetupError::NotDayGranular(_))

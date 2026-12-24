@@ -1,4 +1,7 @@
 // Test oracle for replay.rs. Usage: node reference.mjs (no arguments).
+// Exercises `../roc-web-wasm/ABI.md` (`roc-web-wasm` ABI v1: import-free Wasm32,
+// `web_init(0n)`, `web_update`, `web_view`) via `../roc-web-wasm/web/runtime.mjs`
+// as the Node reference oracle for `examples/replay.rs`.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { WebWasmApp } from "../roc-web-wasm/web/runtime.mjs";

@@ -94,6 +94,26 @@ pub enum TypeName {
     Code(u64),
 }
 
+impl TypeName {
+    /// Borrow the registered URI-like identifier if this is [`TypeName::Registered`].
+    #[must_use]
+    pub fn as_registered(&self) -> Option<&str> {
+        match self {
+            Self::Registered(name) => Some(name.as_str()),
+            Self::Code(_) => None,
+        }
+    }
+
+    /// Return the numeric code if this is [`TypeName::Code`].
+    #[must_use]
+    pub const fn as_code(&self) -> Option<u64> {
+        match self {
+            Self::Code(code) => Some(*code),
+            Self::Registered(_) => None,
+        }
+    }
+}
+
 /// A type tag: a [`TypeName`] scoped by its serialization profile.
 /// Both halves participate in equality.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -226,9 +246,51 @@ impl TypedValue {
         &self.payload
     }
 
+    fn has_builtin_type(&self, expected: &str) -> bool {
+        self.type_id.profile == PROFILE_V1
+            && matches!(&self.type_id.name, TypeName::Registered(name) if name == expected)
+    }
+
     /// Whether this is the null value.
+    #[must_use]
     pub fn is_null(&self) -> bool {
-        self.type_id == TypeId::registered(TYPE_NULL)
+        self.has_builtin_type(TYPE_NULL)
+    }
+
+    /// Whether this value carries the built-in [`TYPE_BYTES`] tag.
+    #[must_use]
+    pub fn is_bytes(&self) -> bool {
+        self.has_builtin_type(TYPE_BYTES)
+    }
+
+    /// Whether this value carries the built-in [`TYPE_TEXT`] tag.
+    #[must_use]
+    pub fn is_text(&self) -> bool {
+        self.has_builtin_type(TYPE_TEXT)
+    }
+
+    /// Whether this value carries the built-in [`TYPE_INTEGER`] tag.
+    #[must_use]
+    pub fn is_integer(&self) -> bool {
+        self.has_builtin_type(TYPE_INTEGER)
+    }
+
+    /// Whether this value carries the built-in [`TYPE_TUPLE`] tag.
+    #[must_use]
+    pub fn is_tuple(&self) -> bool {
+        self.has_builtin_type(TYPE_TUPLE)
+    }
+
+    /// Whether this value's type tag is one of the five built-in types under [`PROFILE_V1`].
+    #[must_use]
+    pub fn is_builtin(&self) -> bool {
+        self.type_id.is_builtin()
+    }
+
+    /// Byte length of the raw payload.
+    #[must_use]
+    pub fn payload_len(&self) -> usize {
+        self.payload.len()
     }
 
     /// The bytes payload. Rejects any non-bytes tag: no coercion.
@@ -655,4 +717,49 @@ impl<'a> Cursor<'a> {
 fn push_field(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
     out.extend_from_slice(bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_name_accessors_and_zero_alloc_builtin_predicates() {
+        let reg = TypeName::Registered(TYPE_TEXT.to_owned());
+        assert_eq!(reg.as_registered(), Some(TYPE_TEXT));
+        assert_eq!(reg.as_code(), None);
+
+        let code = TypeName::Code(7);
+        assert_eq!(code.as_code(), Some(7));
+        assert_eq!(code.as_registered(), None);
+
+        let null = TypedValue::null();
+        assert!(null.is_null());
+        assert!(null.is_builtin());
+        assert_eq!(null.payload_len(), 0);
+
+        let bytes = TypedValue::bytes(vec![1, 2, 3]);
+        assert!(bytes.is_bytes());
+        assert!(!bytes.is_text());
+        assert_eq!(bytes.payload_len(), 3);
+
+        let text = TypedValue::text("roc");
+        assert!(text.is_text());
+        assert!(!text.is_bytes());
+        assert_eq!(text.payload_len(), 3);
+
+        let int = TypedValue::integer(99);
+        assert!(int.is_integer());
+        assert_eq!(int.payload_len(), 8);
+
+        let tuple = TypedValue::tuple(vec![null, int]);
+        assert!(tuple.is_tuple());
+        assert!(tuple.is_builtin());
+
+        let foreign = TypedValue::opaque(TypeId::code(42), vec![0xaa]);
+        assert!(!foreign.is_builtin());
+        assert!(!foreign.is_null());
+        assert!(!foreign.is_bytes());
+        assert_eq!(foreign.payload_len(), 1);
+    }
 }

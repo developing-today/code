@@ -1,0 +1,382 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { register } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const webDir = path.resolve(here, "../../id/examples/roc-web-wasm/web");
+const realMidwayUrl = pathToFileURL(path.join(webDir, "midway.mjs")).href;
+const stagedWebModules = ["midway.mjs", "runtime.mjs", "renderer.mjs", "live-session.mjs", "run-replay.mjs"];
+const stagedUrls = Object.fromEntries(
+  stagedWebModules.map(name => [name, pathToFileURL(path.join(webDir, name)).href]),
+);
+
+// Map staged runtime imports (`player/{midway,runtime,...}.mjs`) to the source modules for gallery testing.
+register(
+  `data:text/javascript,${encodeURIComponent(`
+    const staged = ${JSON.stringify(stagedUrls)};
+    export async function resolve(specifier, context, nextResolve) {
+      const base = specifier.split("/").pop();
+      if (Object.hasOwn(staged, base) && (specifier === "./" + base || specifier === "../" + base || specifier.endsWith("/player/" + base))) {
+        return { url: staged[base], shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    }
+  `)}`,
+  import.meta.url,
+);
+
+const { midway } = await import(realMidwayUrl);
+const { draw: drawBoards } = await import("../player/club/boards.mjs");
+const { draw: drawPlayhouse } = await import("../player/club/playhouse.mjs");
+const { extractTextGrid } = await import("../player/club/grid-canvas.mjs");
+const { wireBoard } = await import("../player/club/tap.mjs");
+const { thumbnail } = await import("../player/club/gallery.mjs");
+
+function makeRecorder(canvas = null) {
+  const calls = [];
+  const labels = [];
+  const colors = new Set();
+  let depth = 0;
+  const c = {
+    canvas,
+    lineCap: "butt",
+    lineWidth: 1,
+    font: "",
+    textAlign: "left",
+    textBaseline: "alphabetic",
+    save() { depth++; },
+    restore() { if (depth > 0) depth--; },
+    set fillStyle(v) { if (typeof v === "string") colors.add(v); },
+    set strokeStyle(v) { if (typeof v === "string") colors.add(v); },
+    setLineDash() {},
+    setTransform() {},
+    createLinearGradient() {
+      return { addColorStop(_, col) { if (typeof col === "string") colors.add(col); } };
+    },
+    fillText(text, ...args) {
+      labels.push(String(text));
+      calls.push(["fillText", text, ...args]);
+    },
+    drawImage(src, ...args) {
+      calls.push(["drawImage", src?.width ?? 0, src?.height ?? 0, ...args]);
+    },
+  };
+  for (const name of [
+    "translate", "scale", "beginPath", "lineTo", "moveTo", "closePath",
+    "roundRect", "rect", "fillRect", "strokeRect", "clearRect", "ellipse", "arc",
+    "bezierCurveTo", "stroke", "fill", "quadraticCurveTo",
+  ]) {
+    c[name] = (...args) => calls.push([name, ...args]);
+  }
+  return { c, calls, labels, colors, balanced: () => assert.equal(depth, 0) };
+}
+
+function makeMockEl(tag) {
+  const listeners = new Map();
+  const attrs = new Map();
+  const classes = new Set();
+  const children = [];
+  const rec = tag === "canvas" ? makeRecorder(null) : null;
+  const el = {
+    tagName: tag.toUpperCase(),
+    className: "",
+    style: {},
+    dataset: {},
+    width: 0,
+    height: 0,
+    textContent: "",
+    isConnected: false,
+    midwayFigures: [],
+    classList: {
+      add: (...xs) => xs.forEach(x => classes.add(x)),
+      contains: x => classes.has(x),
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: k => attrs.get(k) ?? null,
+    addEventListener: (ev, fn) => {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener: (ev, fn) => {
+      const list = listeners.get(ev) || [];
+      listeners.set(ev, list.filter(x => x !== fn));
+    },
+    dispatchEvent: (ev) => {
+      for (const fn of listeners.get(ev.type) || []) fn(ev);
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 480, height: 288 }),
+    closest: () => ({ textContent: el.textContent }),
+    append: (...nodes) => children.push(...nodes),
+    replaceChildren: (...nodes) => {
+      children.length = 0;
+      children.push(...nodes);
+    },
+    querySelector: (sel) => {
+      if (sel === "canvas") {
+        for (const ch of children) {
+          if (ch?.tagName === "CANVAS") return ch;
+          const nested = ch?.querySelector?.("canvas");
+          if (nested) return nested;
+        }
+      }
+      return null;
+    },
+    getContext: () => rec?.c ?? null,
+    _rec: rec,
+    _children: children,
+  };
+  if (rec) rec.c.canvas = el;
+  return el;
+}
+
+const sampleTwelveBridges = [
+  "TWELVE BRIDGES  Hotseat  A to cross",
+  " A-[r]-o- g -o",
+  " g     t     r ",
+  " o- t -o- r -o",
+  " r     g     t ",
+  " o- g -o- t -B",
+  "Bridges left 12  Draws 1",
+  "A drew red: cross a red bridge.",
+  "A/D pick bridge  X cross  Bridges burn after crossing.",
+].join("\n");
+
+const sampleBinairo = [
+  "BINAIRO  Normal  0 pts",
+  "(0)(0)[.] 1  .  .  !",
+  " .  1 (0) .  1  . ",
+  "(1) .  . (0)(0) 1 ",
+  " . (0) 1  .  .  0 ",
+  " .  .  .  1 (1) . ",
+  " 0  .  1  .  . (0)",
+  "   !              ",
+  "Blank 24  Marks 0",
+].join("\n");
+
+const sampleMinesweeper = [
+  "MINE SWEEP  Normal  0 pts",
+  "># # # # # #",
+  " # # F # # #",
+  " # 1 . . 1 #",
+  " # 1 . . 1 #",
+  " # # # # # #",
+  "Mines 5",
+].join("\n");
+
+const sampleArtillery = [
+  "ARTILLERY DUEL  Normal  Volley 1 of 6  Wind calm",
+  "                    ",
+  "        . .         ",
+  "      .     .       ",
+  " P            C     ",
+  "####        #####   ",
+  "Angle 45 deg  Power 20",
+].join("\n");
+
+const sampleElevator = [
+  "ELEVATOR DISPATCH  Normal  tick 0  0 pts",
+  " 4 | | | |  2 waiting",
+  " 3 |E| | |",
+  " 2 | | | |  1 waiting",
+  " 1 | |E| |",
+  " 0 | | |E|",
+  "Delivered 0 of 10",
+].join("\n");
+
+const sampleFishTank = [
+  "FISH TANK  Normal  day 1 of 8  tick 0  600 pts",
+  "Fish 6  Born 0  Lost 0  Dirt 0%  Water changes 3  Food 0",
+  "   v      ",
+  "|  >   <  |",
+  "|    *    |",
+  "|  }   >  |",
+  "|__1___2__|",
+  "Feed with F, plant with G, then P starts the clock.",
+].join("\n");
+
+const samplePokerDice = [
+  "POKER DICE  1/8",
+  "P1 0   C2 0   C3 0   C4 0",
+  "Dice  1 4 4 6 2",
+  "Holds  . H H . .",
+  "Die  3   Rolls  1/3",
+  "One pair +20   F stand",
+  "Roll again or hold dice.",
+  "A/D die  Z hold  X re-roll",
+  "P1 to play  /  B auto",
+].join("\n");
+
+const sampleMirrorMarket = [
+  "MIRROR MARKET  Normal  0 pts",
+  "North     >A  <B  >C  <D  >E",
+  "Mirror    <E  >D  <C  >B  <A",
+  "Yours     >A  >D  <C  <B  <E",
+  "              ^^  --  **    ",
+  "Match     ..  ok  ok  ..  ..",
+  "Trades 1  Par 3  Matching 2 of 5",
+].join("\n");
+
+test("oracle: extractTextGrid handles 3x3 boards, adjacent binairo cells, and minesweeper while rejecting prose", () => {
+  const tb = extractTextGrid("MAP\nA o o\no B o\no o o", null);
+  assert.ok(tb);
+  assert.equal(tb.rows.length, 3);
+  assert.equal(tb.rows[0].length, 3);
+
+  const tbMap = extractTextGrid(sampleTwelveBridges, null);
+  assert.ok(tbMap);
+  assert.equal(tbMap.rows.length, 5);
+
+  const bin = extractTextGrid(sampleBinairo, null);
+  assert.ok(bin);
+  assert.equal(bin.rows.length, 6);
+  assert.equal(bin.rows[0].length, 6);
+  assert.equal(bin.rows[0][0], "(0)");
+  assert.equal(bin.rows[0][1], "(0)");
+  assert.equal(bin.rows[0][2], "[.]");
+  assert.deepEqual(bin.cursor, [2, 0]);
+
+  const mine = extractTextGrid(sampleMinesweeper, null);
+  assert.ok(mine);
+  assert.equal(mine.rows.length, 5);
+  assert.equal(mine.rows[0].length, 6);
+  assert.deepEqual(mine.cursor, [0, 0]);
+
+  const prose = "Tempo: 120 BPM\nStatus: ready\nScore: 100\nLevel: 1";
+  assert.equal(extractTextGrid(prose, null), null);
+});
+
+test("oracle: twelve-bridges renders archipelago board and emits bridge/island figures", () => {
+  const canvas = makeMockEl("canvas");
+  const lines = sampleTwelveBridges.split("\n");
+  const region = drawBoards(canvas._rec.c, "twelve-bridges", lines);
+  assert.deepEqual(region, [1, 5]);
+  canvas._rec.balanced();
+  const islands = canvas.midwayFigures.filter(f => f.kind === "island");
+  const bridges = canvas.midwayFigures.filter(f => f.kind === "bridge");
+  assert.equal(islands.length, 9);
+  assert.equal(bridges.length, 12);
+  assert.equal(bridges.filter(b => b.selected).length, 1);
+  assert.equal(bridges.find(b => b.selected).value, "0:r");
+});
+
+test("oracle: playhouse renders poker-dice, binairo, minesweeper, artillery-wind, elevator-dispatch, fish-tank-sim, and mirror-market", () => {
+  const cases = [
+    ["poker-dice", samplePokerDice, [2, 4], "die", 5],
+    ["binairo", sampleBinairo, [1, 6], "cell", 36],
+    ["minesweeper", sampleMinesweeper, [1, 5], "cell", 30],
+    ["artillery-wind", sampleArtillery, [1, 5], "cell", 100],
+    ["elevator-dispatch", sampleElevator, [1, 5], "cell", 20],
+    ["fish-tank-sim", sampleFishTank, [3, 6], "cell", 36],
+    ["mirror-market", sampleMirrorMarket, [1, 5], "stall", 5],
+  ];
+  for (const [id, text, expectedRegion, figKind, minFigs] of cases) {
+    const canvas = makeMockEl("canvas");
+    const region = drawPlayhouse(canvas._rec.c, id, text.split("\n"), { tiles: "dusk" });
+    assert.deepEqual(region, expectedRegion, `${id} region`);
+    canvas._rec.balanced();
+    const figs = canvas.midwayFigures.filter(f => f.kind === figKind);
+    assert.equal(figs.length, minFigs, `${id} ${figKind} figure count`);
+  }
+});
+
+test("oracle: tap.mjs dispatches direct clicks for twelve-bridges, poker-dice, binairo, minesweeper, and mirror-market", () => {
+  // twelve-bridges: click selected bridge -> "x"; click adjacent legal red bridge -> "dx"
+  {
+    const canvas = makeMockEl("canvas");
+    drawBoards(canvas._rec.c, "twelve-bridges", sampleTwelveBridges.split("\n"));
+    const sent = [];
+    const dispose = wireBoard(canvas, "twelve-bridges", () => sampleTwelveBridges, k => sent.push(k));
+    const sel = canvas.midwayFigures.find(f => f.kind === "bridge" && f.selected);
+    const other = canvas.midwayFigures.find(f => f.kind === "bridge" && f.value === "6:g");
+    canvas.dispatchEvent({ type: "click", clientX: sel.x, clientY: sel.y });
+    assert.deepEqual(sent, ["x"]);
+    sent.length = 0;
+    // Wild draw lets player tap any bridge touching A (e.g. 6:g)
+    const wildView = sampleTwelveBridges.replace("A drew red: cross a red bridge.", "A drew red, but has no red bridge: cross any bridge.");
+    wireBoard(canvas, "twelve-bridges", () => wildView, k => sent.push(k));
+    canvas.dispatchEvent({ type: "click", clientX: other.x, clientY: other.y });
+    assert.deepEqual(sent, ["d", "x"]);
+    dispose();
+  }
+
+  // poker-dice: click die 5 (cursor on die 3) -> "dd" + "z"
+  {
+    const canvas = makeMockEl("canvas");
+    drawPlayhouse(canvas._rec.c, "poker-dice", samplePokerDice.split("\n"));
+    const sent = [];
+    wireBoard(canvas, "poker-dice", () => samplePokerDice, k => sent.push(k));
+    const die5 = canvas.midwayFigures.filter(f => f.kind === "die")[4];
+    canvas.dispatchEvent({ type: "click", clientX: die5.x, clientY: die5.y });
+    assert.deepEqual(sent, ["dd", "z"]);
+  }
+
+  // binairo: cursor at (2,0); click (0,1) -> "aas" + "x"
+  {
+    const canvas = makeMockEl("canvas");
+    drawPlayhouse(canvas._rec.c, "binairo", sampleBinairo.split("\n"));
+    const sent = [];
+    wireBoard(canvas, "binairo", () => sampleBinairo, k => sent.push(k));
+    const target = canvas.midwayFigures.find(f => f.kind === "cell" && f.value === "0,1");
+    canvas.dispatchEvent({ type: "click", clientX: target.x, clientY: target.y });
+    assert.deepEqual(sent, ["aas", "x"]);
+  }
+
+  // minesweeper: cursor at (0,0); click (2,1) -> "dds" + "x"
+  {
+    const canvas = makeMockEl("canvas");
+    drawPlayhouse(canvas._rec.c, "minesweeper", sampleMinesweeper.split("\n"));
+    const sent = [];
+    wireBoard(canvas, "minesweeper", () => sampleMinesweeper, k => sent.push(k));
+    const target = canvas.midwayFigures.find(f => f.kind === "cell" && f.value === "2,1");
+    canvas.dispatchEvent({ type: "click", clientX: target.x, clientY: target.y });
+    assert.deepEqual(sent, ["dds", "x"]);
+  }
+
+  // mirror-market: cursor on stall 1; click stall 3 -> "dd" + "x"
+  {
+    const canvas = makeMockEl("canvas");
+    drawPlayhouse(canvas._rec.c, "mirror-market", sampleMirrorMarket.split("\n"));
+    const sent = [];
+    wireBoard(canvas, "mirror-market", () => sampleMirrorMarket, k => sent.push(k));
+    const stall3 = canvas.midwayFigures.find(f => f.kind === "stall" && f.value === "3");
+    canvas.dispatchEvent({ type: "click", clientX: stall3.x, clientY: stall3.y });
+    assert.deepEqual(sent, ["dd", "x"]);
+  }
+});
+
+test("oracle: gallery.thumbnail produces a drawn canvas for every Midway entry (with and without opening)", () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement: tag => makeMockEl(tag),
+  };
+  try {
+    const sampleOpenings = {
+      "twelve-bridges": sampleTwelveBridges,
+      binairo: sampleBinairo,
+      minesweeper: sampleMinesweeper,
+      "artillery-wind": sampleArtillery,
+      "elevator-dispatch": sampleElevator,
+      "fish-tank-sim": sampleFishTank,
+      "poker-dice": samplePokerDice,
+      "mirror-market": sampleMirrorMarket,
+      "lunar-lander": "LUNAR LANDER  Stage 1/3  SCORE 0\nAltitude 100 m\nFuel 50\nMain engine OFF",
+    };
+    assert.ok(midway.size >= 90, `expected >= 90 midway entries, got ${midway.size}`);
+    for (const [id, game] of midway) {
+      const opening = sampleOpenings[id] ?? `${game.name.toUpperCase()}\n####\n#..#\n####`;
+      const withOpening = thumbnail(id, game, opening, 240);
+      const c1 = withOpening.querySelector("canvas");
+      assert.ok(c1, `${id} with opening must produce a canvas`);
+      assert.ok(c1._rec.calls.length > 0, `${id} with opening canvas must draw`);
+
+      const withoutOpening = thumbnail(id, game, undefined, 240);
+      const c2 = withoutOpening.querySelector("canvas");
+      assert.ok(c2, `${id} without opening must produce a fallback canvas`);
+      assert.ok(c2._rec.calls.length > 0, `${id} without opening canvas must draw`);
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

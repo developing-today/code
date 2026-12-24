@@ -753,15 +753,38 @@ mod tests {
         let url = request.url();
         let query = url.split_once('?').unwrap().1;
         let pair = format!("code_challenge={CHALLENGE}");
-        assert_eq!(query.split('&').filter(|part| *part == pair.as_str()).count(), 1);
-        assert!(query.split('&').any(|part| part == "code_challenge_method=S256"));
+        assert_eq!(
+            query
+                .split('&')
+                .filter(|part| *part == pair.as_str())
+                .count(),
+            1
+        );
+        assert!(
+            query
+                .split('&')
+                .any(|part| part == "code_challenge_method=S256")
+        );
         assert!(!query.contains(VERIFIER));
-        assert!(!query.split('&').any(|part| part.starts_with("code_verifier=")));
+        assert!(
+            !query
+                .split('&')
+                .any(|part| part.starts_with("code_verifier="))
+        );
 
         let body = token_request_body("synthetic-code", redirect, "synthetic-client", &pkce);
         let pair = format!("code_verifier={VERIFIER}");
-        assert_eq!(body.split('&').filter(|part| *part == pair.as_str()).count(), 1);
-        assert!(!body.split('&').any(|part| part.starts_with("code_challenge=")));
+        assert_eq!(
+            body.split('&')
+                .filter(|part| *part == pair.as_str())
+                .count(),
+            1
+        );
+        assert!(
+            !body
+                .split('&')
+                .any(|part| part.starts_with("code_challenge="))
+        );
     }
 
     #[test]

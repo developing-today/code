@@ -14,7 +14,10 @@ fn negotiate_accepts_datascheme_v1_and_refuses_others() {
     assert_eq!(DATASCHEME, "datascheme");
     assert_eq!(SCHEME_V1, 1);
 
-    assert!(matches!(negotiate(&Policy::default()), Err(SchemeError::NoScheme)));
+    assert!(matches!(
+        negotiate(&Policy::default()),
+        Err(SchemeError::NoScheme)
+    ));
 
     let v0 = Policy {
         scheme: Some(Scheme {

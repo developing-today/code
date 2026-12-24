@@ -19,3 +19,5 @@ mv calc-prog-web.wasm.opt calc-prog-web.wasm
 mv calc-prog-web.wasm.s calc-prog-web.wasm
 "$WASM_TOOLS" validate calc-prog-web.wasm
 echo "Built calc-prog-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget calc-prog calc-prog-web.wasm

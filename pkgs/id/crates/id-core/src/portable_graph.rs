@@ -30,8 +30,10 @@ pub const MAGIC: &[u8] = b"id.graph-pack/v1\n";
 pub const MAGIC_V2: &[u8] = b"id.graph-pack/v2\n";
 /// Maximum encoded manifest length, excluding the signature and length field.
 pub const MAX_HEADER: usize = 8 << 20;
-/// Maximum file size in bytes.
-pub const MAX_PAYLOAD: u64 = 1 << 30;
+/// Maximum file size in bytes: the largest integer every implementation reads
+/// exactly (JavaScript's `Number.MAX_SAFE_INTEGER`). A reference can describe a
+/// file of any such size; a full pack still carries at most [MAX_PACK].
+pub const MAX_PAYLOAD: u64 = (1 << 53) - 1;
 /// Maximum total bytes of distinct payloads in a full pack.
 pub const MAX_PACK: u64 = 4 << 30;
 
@@ -318,6 +320,25 @@ mod tests {
         let conflict = file(&hash, 2, "different size", &[], "text")?;
         objects.insert(validate(&conflict)?, conflict);
         assert!(reference_pack(&objects).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn references_describe_files_up_to_the_safe_integer_limit() -> Result<()> {
+        // Oracle: JavaScript's Number.MAX_SAFE_INTEGER, shared with
+        // graph/pack.mjs and scripts/graph/collection.py.
+        let hash = cid(b"x");
+        for size in [(1 << 30) + 1, 5 << 30, MAX_PAYLOAD] {
+            let large = file(&hash, size, "large", &[], "bytes")?;
+            let objects = Objects::from([(validate(&large)?, large)]);
+            assert_eq!(inventory(&objects)?, BTreeMap::from([(hash.clone(), size)]));
+            assert!(reference_pack(&objects)?.starts_with(MAGIC));
+            // A full pack, which carries the bytes, stays bounded by MAX_PACK.
+            assert_eq!(header(&objects, true).is_err(), size > MAX_PACK);
+        }
+        let mut over = file(&hash, 1, "over", &[], "bytes")?;
+        over["size"] = json!(MAX_PAYLOAD + 1);
+        assert!(validate(&over).is_err());
         Ok(())
     }
 

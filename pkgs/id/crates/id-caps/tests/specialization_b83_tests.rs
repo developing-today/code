@@ -3,16 +3,24 @@
 use std::collections::BTreeMap;
 
 use id_caps::specialization::{
-    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1,
-    SPECIALIZATION_SCHEMA_VERSION, SpecializationEntry, SpecializationKind,
-    SpecializationManifest,
+    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1, SPECIALIZATION_SCHEMA_VERSION,
+    SpecializationEntry, SpecializationKind, SpecializationManifest,
 };
 
 #[test]
 fn divergence_severity_ordering_and_interstitial_threshold() {
-    assert!(DivergenceSeverity::CosmeticOnly.ordinal() < DivergenceSeverity::ErgonomicEnhanced.ordinal());
-    assert!(DivergenceSeverity::ErgonomicEnhanced.ordinal() < DivergenceSeverity::FeatureExtended.ordinal());
-    assert!(DivergenceSeverity::FeatureExtended.ordinal() < DivergenceSeverity::RulesDivergent.ordinal());
+    assert!(
+        DivergenceSeverity::CosmeticOnly.ordinal()
+            < DivergenceSeverity::ErgonomicEnhanced.ordinal()
+    );
+    assert!(
+        DivergenceSeverity::ErgonomicEnhanced.ordinal()
+            < DivergenceSeverity::FeatureExtended.ordinal()
+    );
+    assert!(
+        DivergenceSeverity::FeatureExtended.ordinal()
+            < DivergenceSeverity::RulesDivergent.ordinal()
+    );
 
     assert!(!DivergenceSeverity::CosmeticOnly.requires_blocking_interstitial());
     assert!(DivergenceSeverity::RulesDivergent.requires_blocking_interstitial());

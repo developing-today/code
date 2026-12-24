@@ -189,7 +189,10 @@ fn help(focus: Focus, width: u16) -> &'static str {
 /// another panel temporarily has focus.
 pub(crate) fn chat_dimensions(area: Rect) -> (u16, usize) {
     let chat = focused_areas(area, Focus::Chat).chat;
-    (chat.width.saturating_sub(2), usize::from(chat.height.saturating_sub(2)))
+    (
+        chat.width.saturating_sub(2),
+        usize::from(chat.height.saturating_sub(2)),
+    )
 }
 
 /// Wrap one projected line by cells, never through a grapheme. A glyph
@@ -244,7 +247,12 @@ fn chat_window(lines: &[String], cells: u16, height: usize, offset: usize) -> Ve
         }
     }
     let offset = offset.min(tail.len().saturating_sub(height));
-    tail.iter().skip(offset).take(height).rev().map(|text| Line::raw(*text)).collect()
+    tail.iter()
+        .skip(offset)
+        .take(height)
+        .rev()
+        .map(|text| Line::raw(*text))
+        .collect()
 }
 
 /// Draw the panels and the input line into `frame`, and place the
@@ -282,9 +290,12 @@ pub(crate) fn draw_with_chat_offset(
     let chat_rows = usize::from(areas.chat.height.saturating_sub(2));
     frame.render_widget(
         Paragraph::new(Text::from(chat_window(
-            &panels.chat, areas.chat.width.saturating_sub(2), chat_rows, chat_offset,
+            &panels.chat,
+            areas.chat.width.saturating_sub(2),
+            chat_rows,
+            chat_offset,
         )))
-            .block(block(CHAT_TITLE, prompt.focus == Focus::Chat)),
+        .block(block(CHAT_TITLE, prompt.focus == Focus::Chat)),
         areas.chat,
     );
 

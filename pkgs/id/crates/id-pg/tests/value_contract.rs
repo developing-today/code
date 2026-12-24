@@ -11,7 +11,11 @@ fn value_variants_roundtrip_cleanly_via_serde_json() {
         Value::Int(-42),
         Value::Float(3.5),
         Value::Text("hello".to_owned()),
-        Value::List(vec![Value::Int(1), Value::Text("two".to_owned()), Value::Null]),
+        Value::List(vec![
+            Value::Int(1),
+            Value::Text("two".to_owned()),
+            Value::Null,
+        ]),
     ];
 
     for val in samples {

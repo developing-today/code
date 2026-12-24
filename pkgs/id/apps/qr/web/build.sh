@@ -19,3 +19,5 @@ mv qr-web.wasm.opt qr-web.wasm
 mv qr-web.wasm.s qr-web.wasm
 "$WASM_TOOLS" validate qr-web.wasm
 echo "Built qr-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget qr qr-web.wasm

@@ -74,4 +74,4 @@ JavaScript port after every command.
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/hashi-bridges` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/hashi-bridges-web.wasm"`.
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/hashi-bridges` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/hashi-bridges-web.wasm"`.

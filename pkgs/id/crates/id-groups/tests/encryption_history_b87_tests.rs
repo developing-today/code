@@ -21,10 +21,16 @@ fn history_mode_from_str_and_display_roundtrip() {
     assert_eq!(HistoryMode::from_str("full"), Ok(HistoryMode::Full));
     assert_eq!(HistoryMode::Full.to_string(), "full");
 
-    assert_eq!(HistoryMode::from_str("recent:32"), Ok(HistoryMode::Recent(32)));
+    assert_eq!(
+        HistoryMode::from_str("recent:32"),
+        Ok(HistoryMode::Recent(32))
+    );
     assert_eq!(HistoryMode::Recent(32).to_string(), "recent:32");
 
-    assert_eq!(HistoryMode::from_str("recent:0"), Err(HistoryModeError::EmptyWindow));
+    assert_eq!(
+        HistoryMode::from_str("recent:0"),
+        Err(HistoryModeError::EmptyWindow)
+    );
     assert!(matches!(
         HistoryMode::from_str("bogus"),
         Err(HistoryModeError::Unknown(_))
@@ -33,7 +39,10 @@ fn history_mode_from_str_and_display_roundtrip() {
 
 #[test]
 fn history_mode_from_policy_maps_all_variants() {
-    assert_eq!(HistoryMode::from_policy(History::Full), Some(HistoryMode::Full));
+    assert_eq!(
+        HistoryMode::from_policy(History::Full),
+        Some(HistoryMode::Full)
+    );
     assert_eq!(
         HistoryMode::from_policy(History::Recent(RECENT_SMALL)),
         Some(HistoryMode::Recent(RECENT_SMALL))

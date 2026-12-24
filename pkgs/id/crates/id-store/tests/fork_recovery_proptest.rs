@@ -20,13 +20,15 @@ fn fork_proof_strategy() -> impl Strategy<Value = ForkProof> {
         non_empty_id(),
         non_empty_id(),
     )
-        .prop_map(|(chain_id, device_key_id, fork_seq, first_head, second_head)| ForkProof {
-            chain_id,
-            device_key_id,
-            fork_seq,
-            first_head,
-            second_head,
-        })
+        .prop_map(
+            |(chain_id, device_key_id, fork_seq, first_head, second_head)| ForkProof {
+                chain_id,
+                device_key_id,
+                fork_seq,
+                first_head,
+                second_head,
+            },
+        )
 }
 
 proptest! {

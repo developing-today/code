@@ -3,6 +3,7 @@ import brass.Checkpoint
 import brass.Floodgate
 import brass.FloodgateCheckpoint
 import brass.Harbor
+import lib.RocText
 
 ## Brass Lantern IF — 3-episode Zork-inspired interactive fiction anthology.
 ## Integrates all 5 modules of id-brass-lantern:
@@ -329,19 +330,6 @@ normalize_cmd = |raw| {
     spaced = Str.from_utf8_lossy(cleaned)
     words = List.keep_if(Str.split_on(spaced, " "), |w| w != "")
     Str.join_with(words, " ")
-}
-
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
 }
 
 # ---------------------------------------------------------------------------
@@ -927,7 +915,7 @@ update = |m, _pid, raw| {
         { ..m, last_cmd: cmd, notice: "Current seed: ${m.seed.to_str()}. ${weather_of(m.seed)}", inspect: "play" }
     } else if List.take_first(Str.to_utf8(cmd), 5) == Str.to_utf8("seed ") {
         arg = strip_prefix(cmd, "seed ")
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(n) =>
                 if n < max_seed {
                     fresh = init(n)
@@ -1301,11 +1289,11 @@ restore : Str -> Model
 restore = |raw| match Str.split_on(raw, ":") {
     ["BL1", seed_s, ep_s, b1, b2, b3, oil_s, turns_s, disc_s] =>
         match (
-            parse_canonical_u64(seed_s),
-            parse_canonical_u64(ep_s),
-            parse_canonical_u64(oil_s),
-            parse_canonical_u64(turns_s),
-            parse_canonical_u64(disc_s),
+            RocText.canonical_u64(seed_s),
+            RocText.canonical_u64(ep_s),
+            RocText.canonical_u64(oil_s),
+            RocText.canonical_u64(turns_s),
+            RocText.canonical_u64(disc_s),
         ) {
             (Ok(seed), Ok(ep), Ok(oil), Ok(turns), Ok(disc)) =>
                 if seed >= max_seed or ep < 1 or ep > 3 or oil > max_oil or turns > max_turns or disc > max_disc_mask {

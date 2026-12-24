@@ -1,6 +1,11 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
+import cards.Cards
+import kit.Panel
 
 ## koi-koi: two-seat Koi-Koi on the 48-card hanafuda deck. Match a card
 ## from the hand, then the top of the draw pile, to a field card of the
@@ -214,7 +219,7 @@ ino : List(U64)
 ino = [24, 36, 20]
 
 card_name : U64 -> Str
-card_name = |c| "${U64.to_str(month(c) + 1)}${bytes_to_str([List.get(Str.to_utf8("abcd"), c % 4) ?? 97])}"
+card_name = |c| "${U64.to_str(month(c) + 1)}${RocText.text_of([List.get(Str.to_utf8("abcd"), c % 4) ?? 97])}"
 
 ## `1a` to `12d`, either case. 48 when it is not one.
 parse_card : Str -> U64
@@ -240,18 +245,7 @@ cards_text : List(U64) -> Str
 cards_text = |list| if List.is_empty(list) { "(none)" } else { Str.join_with(List.map(list, shown), " ") }
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, salt| {
-    start = { left: seq(48), out: [], rng: xorshift(seed * 2654435761 + salt * 40503 + 17) }
-    done_shuffle = List.fold(seq(48), start, |acc, _| {
-        next = xorshift(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        c = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, c), rng: next }
-    })
-    done_shuffle.out
-}
+shuffled = |seed, salt| Cards.draw_order(seq(48), Rng.step(seed * 2654435761 + salt * 40503 + 17)).deck
 
 ## A field holding all four cards of one month.
 has_four : List(U64) -> Bool
@@ -323,7 +317,7 @@ deal = |model, dealer| {
     round = model.round + 1
     order = fresh_order(model.seed, round, 0)
     other = (dealer + 1) % seats
-    hand_lists = put_at(put_at([[], []], dealer, sort_cards(List.take_first(order, 8))), other, sort_cards(List.sublist(order, { start: 8, len: 8 })))
+    hand_lists = RocList.replace_at(RocList.replace_at([[], []], dealer, sort_cards(List.take_first(order, 8))), other, sort_cards(List.sublist(order, { start: 8, len: 8 })))
     base_model = {
         ..model,
         round: round,
@@ -380,8 +374,8 @@ handle_as = |model, who| {
 
 handle_new : Model, Str, Str -> Model
 handle_new = |model, seed_text, rounds_text| {
-    seed = parse_u64_or(seed_text, 0)
-    total = if rounds_text == "" { default_rounds } else { parse_u64_or(rounds_text, 0) }
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
+    total = if rounds_text == "" { default_rounds } else { RocText.digits_u64_or(rounds_text, 12, 0) }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if total < 1 or total > 12 {
@@ -476,10 +470,10 @@ do_play = |model, seat, card_text, target_text| {
         after = log(
             {
                 ..model,
-                hands: put_at(model.hands, seat, List.keep_if(hand, |x| x != c)),
+                hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |x| x != c)),
                 field: second.field,
                 pile: List.drop_first(model.pile, 1),
-                captured: put_at(model.captured, seat, caps),
+                captured: RocList.replace_at(model.captured, seat, caps),
             },
             "${seat_name(seat)} plays and takes ${U64.to_str(taken_count)} cards",
         )
@@ -513,7 +507,7 @@ do_koikoi = |model, seat| {
     } else {
         pts = points_of(list_at(model.captured, seat))
         nxt = (seat + 1) % seats
-        called = log({ ..model, called: put_at(model.called, seat, Bool.True), base: put_at(model.base, seat, pts), phase: "play", turn: nxt }, "${seat_name(seat)} calls koi-koi at ${U64.to_str(pts)}")
+        called = log({ ..model, called: RocList.replace_at(model.called, seat, Bool.True), base: RocList.replace_at(model.base, seat, pts), phase: "play", turn: nxt }, "${seat_name(seat)} calls koi-koi at ${U64.to_str(pts)}")
         { ..called, last_msg: "KOIKOI ${seat_name(seat)} ${U64.to_str(pts)} TURN ${seat_name(nxt)}" }
     }
 }
@@ -541,7 +535,7 @@ stop_value = |model, seat| {
 end_round : Model, U64, Str -> Model
 end_round = |model, seat, said| {
     gained = if seat < seats { stop_value(model, seat) } else { 0 }
-    scores = if seat < seats { put_at(model.scores, seat, at(model.scores, seat) + gained) } else { model.scores }
+    scores = if seat < seats { RocList.replace_at(model.scores, seat, at(model.scores, seat) + gained) } else { model.scores }
     line = if seat < seats { "${seat_name(seat)} scores ${U64.to_str(gained)}" } else { "no score" }
     scored = log({ ..model, scores: scores }, "round ${U64.to_str(model.round)}: ${line}; ${scores_text(scores)}")
     next_dealer = if seat < seats { seat } else { model.dealer }
@@ -627,17 +621,14 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
 ## Records carry only public facts: the field, the captured cards, counts,
 ## yaku, scores and the journal. No card in a hand or the pile appears.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("koi-koi") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "round", value: num(model.round) },
@@ -662,7 +653,7 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(outcome_text(model)) },
         ]),
     },
-]))
+]), "{}")
 
 outcome_text : Model -> Str
 outcome_text = |model| if model.phase != "done" { "in_progress" } else if model.winner < none { seat_name(model.winner) } else { "tie" }
@@ -674,7 +665,7 @@ num = |n| RocJson.Number(U64.to_str(n))
 ## replays them, so every round is the one the seed dealt and no snapshot
 ## can move a card. A move list that does not replay is refused.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("KOIKOI-1") },
     { key: "seed", value: num(model.seed) },
     { key: "rounds", value: num(model.rounds_total) },
@@ -682,7 +673,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 replay : Model, Str -> Model
 replay = |model, line| {
@@ -698,14 +689,14 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "KOIKOI-1" {
+        if RocJson.get_string_or(obj, "v", "") != "KOIKOI-1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            total = json_u64_or(obj, "rounds", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
-            moves = List.map(json_array(obj, "moves"), json_as_str)
-            steps = json_u64_or(obj, "steps", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            total = RocJson.get_u64_or(obj, "rounds", 0)
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
+            steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or total < 1 or total > 12 or List.len(moves) > max_moves or !(seat_index(viewer) < seats or viewer == "spectator") {
                 init(0)
             } else {
@@ -713,7 +704,7 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: json_str_or(obj, "last_msg", "") }
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -737,8 +728,6 @@ hand_of : Model, U64 -> List(U64)
 hand_of = |model, seat| List.get(model.hands, seat) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -751,30 +740,10 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -791,56 +760,8 @@ digits = |bytes, start, count| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
-    Err(_) => fallback
-}
-
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -900,7 +821,7 @@ bot_steps = |model, count| List.fold(seq(count), model, |m, _| bot_step(m))
 card_tokens : Str -> List(U64)
 card_tokens = |text| {
     bytes = List.map(Str.to_utf8(text), |b| if (b >= 48 and b <= 57) or (b >= 97 and b <= 122) or (b >= 65 and b <= 90) { b } else { 32 })
-    words = Str.split_on(bytes_to_str(bytes), " ")
+    words = Str.split_on(RocText.text_of(bytes), " ")
     List.keep_if(List.map(words, parse_card), |c| c < 48)
 }
 

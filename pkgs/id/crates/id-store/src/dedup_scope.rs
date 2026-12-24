@@ -589,12 +589,15 @@ mod tests {
         let us = Jurisdiction("us".into());
         table.insert(tenant('a'), eu(), ScopeSecret::new([1; 32]));
         table.insert(tenant('a'), us.clone(), ScopeSecret::new([2; 32]));
-        assert_eq!(table.secret(&tenant('a'), &eu()), Some(ScopeSecret::new([1; 32])));
-        assert_eq!(table.secret(&tenant('a'), &us), Some(ScopeSecret::new([2; 32])));
-        assert_eq!(table.secret(&tenant('b'), &eu()), None);
         assert_eq!(
-            table.secret(&tenant('a'), &Jurisdiction("jp".into())),
-            None
+            table.secret(&tenant('a'), &eu()),
+            Some(ScopeSecret::new([1; 32]))
         );
+        assert_eq!(
+            table.secret(&tenant('a'), &us),
+            Some(ScopeSecret::new([2; 32]))
+        );
+        assert_eq!(table.secret(&tenant('b'), &eu()), None);
+        assert_eq!(table.secret(&tenant('a'), &Jurisdiction("jp".into())), None);
     }
 }

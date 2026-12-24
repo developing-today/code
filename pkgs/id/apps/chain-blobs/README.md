@@ -1,6 +1,6 @@
 # Chain Blobs
 
-A classic 6x12 gravity-chain falling-pair blob puzzler (*Puyo Puyo* / *Dr. Mario* inspired) written in pure Roc and built on two shared packages:
+A classic 6x12 gravity-chain falling-pair blob puzzler (_Puyo Puyo_ / _Dr. Mario_ inspired) written in pure Roc and built on two shared packages:
 
 - `pkgs/id/packages/id-replay-overlay/` (`Overlay`) — bounded multi-attempt replay timeline (`id.replay-overlay/v1`), live frame capture, cumulative failure markers, and JSON serialization.
 - `pkgs/id/packages/id-rng/` (`Rng`) — deterministic xorshift64 seeded pair generator (`init(seed)` and `seed <n>`).
@@ -14,6 +14,12 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 - `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+
+## Manifest & Capabilities
+
+`app.toml` declares app ID `chain-blobs` (`name = "Chain Blobs"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/chain-blobs` (`mode = "adapter"`, `wasm_bundle = "web/chain-blobs-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 35 inline `expect` checks.
 
 ## Mechanics
 
@@ -31,22 +37,22 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `left` / `l` / `a` | Move falling pair left |
-| `right` / `r` / `d` | Move falling pair right |
-| `rot` / `cw` / `w` | Rotate clockwise (with wall kick) |
-| `ccw` / `q` | Rotate counter-clockwise (with wall kick) |
-| `down` / `s` | Soft drop 1 row (locks when blocked) |
-| `drop` / `space` | Hard drop and resolve cascades |
-| `stage <1..5>` | Switch to `stage` mode and load stage `1..5` |
-| `mode endless\|fever\|stage` | Switch game mode |
-| `hint` | Run greedy simulation over all `(col, dir)` drops and report best move |
-| `seed <n>` | Re-seed deterministically (`n % 1000000`) |
-| `reset` | Reset for the current seed |
-| `replay` | Toggle ASCII replay overlay summary (`id.replay-overlay/v1`) |
-| `records` | Toggle raw JSON export (`program` and `stdio_program`) |
-| `help` / `?` | Toggle help screen |
+| Command                      | Effect                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| `left` / `l` / `a`           | Move falling pair left                                                 |
+| `right` / `r` / `d`          | Move falling pair right                                                |
+| `rot` / `cw` / `w`           | Rotate clockwise (with wall kick)                                      |
+| `ccw` / `q`                  | Rotate counter-clockwise (with wall kick)                              |
+| `down` / `s`                 | Soft drop 1 row (locks when blocked)                                   |
+| `drop` / `space`             | Hard drop and resolve cascades                                         |
+| `stage <1..5>`               | Switch to `stage` mode and load stage `1..5`                           |
+| `mode endless\|fever\|stage` | Switch game mode                                                       |
+| `hint`                       | Run greedy simulation over all `(col, dir)` drops and report best move |
+| `seed <n>`                   | Re-seed deterministically (`n % 1000000`)                              |
+| `reset`                      | Reset for the current seed                                             |
+| `replay`                     | Toggle ASCII replay overlay summary (`id.replay-overlay/v1`)           |
+| `records`                    | Toggle raw JSON export (`program` and `stdio_program`)                 |
+| `help` / `?`                 | Toggle help screen                                                     |
 
 ## Export & Save Schemas
 
@@ -79,8 +85,8 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app chain-blobs
 
 Verified by `expect` tests #23, #29, and #33 in `game/Game.roc`:
 
-| Step | Command | Result |
-| --- | --- | --- |
-| 0 | `mode fever` | 3-chain stair ready; 1 stone `#` at `(5,10)`; `active = (Red, Yellow)` at `(2,1)` `Up` |
-| 1 | `hint` | `Hint: col 4, rot Up (+535, 3-chain).` |
-| 2 | `right`, `right`, `drop` | `1x`: 4 Red + 1 `#` (`55`); `4x`: 4 Green (`160`); `8x`: 4 Blue (`320`). Total `535`, `max_chain = 3`, `pops = 12`, `phase = won`, attempt recorded as `cleared` in `replay_overlay`. |
+| Step | Command                  | Result                                                                                                                                                                                |
+| ---- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | `mode fever`             | 3-chain stair ready; 1 stone `#` at `(5,10)`; `active = (Red, Yellow)` at `(2,1)` `Up`                                                                                                |
+| 1    | `hint`                   | `Hint: col 4, rot Up (+535, 3-chain).`                                                                                                                                                |
+| 2    | `right`, `right`, `drop` | `1x`: 4 Red + 1 `#` (`55`); `4x`: 4 Green (`160`); `8x`: 4 Blue (`320`). Total `535`, `max_chain = 3`, `pops = 12`, `phase = won`, attempt recorded as `cleared` in `replay_overlay`. |

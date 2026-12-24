@@ -3,8 +3,8 @@
 - Status: baseline record
 - Date: 2026-10-27
 - Issue: developing-today/code#542
-- Measured at commit: `37418e56339c315cf0ddf3e61c9c55c1e9d0c0a2` (main, 2026-10-27)
-- Measurement: `pkgs/id/src/sandbox.rs` test `bytes_per_frame_baseline_for_checked_in_examples`
+- Measured at commit: `186453d82f6fdcdd2358d427b87005e6189ef5a4` (2026-12-24, fleet-command run 51592525064; originally `37418e56339c315cf0ddf3e61c9c55c1e9d0c0a2`, main, 2026-10-27)
+- Measurement: `pkgs/id/crates/id-worlds/src/sandbox.rs` test `bytes_per_frame_baseline_for_checked_in_examples`
 
 ## What is measured
 
@@ -24,15 +24,16 @@ are out of scope for this baseline and are not measured here.
 | ----------- | ------------ | ------------: | -------------: |
 | lounge      | yes          |            29 |             29 |
 | roc-chat    | yes          |            24 |             24 |
-| roc-counter | yes          |             7 |              7 |
+| roc-counter | yes          |           179 |            179 |
 | roc-grid    | yes          |           383 |            383 |
 | roc-screen  | yes          |           179 |            179 |
+| roc-text-counter | yes     |             7 |              7 |
 | territory   | yes          |          1010 |           1010 |
 | tic-tac-toe | yes          |            25 |             25 |
 
 Notes:
 
-- All seven examples export `plaza_layout`, so no guest used the
+- All eight examples export `plaza_layout`, so no guest used the
   `view()` fallback in this run. The measurement test asserts the
   fallback invariant (identical bytes at both viewports, equal to
   `view()`) for any future guest without the export, and the printed

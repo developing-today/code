@@ -9,3 +9,10 @@ X sends the truck. From then on the load settles every beat, one beat every 250 
 V before play picks the level: Easy is 6 segments with a budget of 30 and a 10-weight truck, Normal 8 segments with 45 and a 12-weight truck, and Hard 10 segments with 60 and a 14-weight truck.
 
 A crossing scores 1000 plus 10 for every unit of budget left; otherwise each segment the truck drove is worth 50. Saves hold the seed, the level and every accepted input, beats included, at most 900, and restore replays them.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/bridge-builder/app.toml` (`id = "bridge-builder"`, `version = "0.1.0"`, `route = "/bridge-builder"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bridge-builder-web.wasm"`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` calls `RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)` for a 250 ms beat while the truck is running and `in_progress`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (16 `expect` checks via `roc test pkgs/id/apps/bridge-builder/game/main.roc`)

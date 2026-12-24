@@ -599,10 +599,9 @@ fn request_allowed_with_scopes(
     match decision {
         GateDecision::Denied(deny) => Err(deny),
         GateDecision::Local => Ok((GateDecision::Local, None)),
-        GateDecision::Remote { key_id } => Ok((
-            GateDecision::Remote { key_id },
-            proof.map(|p| p.scopes),
-        )),
+        GateDecision::Remote { key_id } => {
+            Ok((GateDecision::Remote { key_id }, proof.map(|p| p.scopes)))
+        }
     }
 }
 

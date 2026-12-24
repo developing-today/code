@@ -119,7 +119,9 @@ extra_key = true
     );
 
     // NodeLimitExceeded (> MAX_EXPR_NODES).
-    let wide_items: Vec<CapExpr> = (0..MAX_EXPR_NODES).map(|_| CapExpr::atom("time.now")).collect();
+    let wide_items: Vec<CapExpr> = (0..MAX_EXPR_NODES)
+        .map(|_| CapExpr::atom("time.now"))
+        .collect();
     let doc_nodes = CapRequirementsDoc {
         schema_version: CAP_EXPR_SCHEMA_VERSION,
         required: CapExpr::AllOf(wide_items),
@@ -139,7 +141,13 @@ fn fail_closed_special_names_and_empty_combinators() {
     let offers = CapOfferSet::from_names(["*", "<unknown>", "RegistryProbe", "fs.scoped"]);
     let denied = BTreeSet::new();
 
-    for name in ["*", "<unknown>", "RegistryProbe", "fs.scoped", "no.such.cap"] {
+    for name in [
+        "*",
+        "<unknown>",
+        "RegistryProbe",
+        "fs.scoped",
+        "no.such.cap",
+    ] {
         let doc = CapRequirementsDoc {
             schema_version: CAP_EXPR_SCHEMA_VERSION,
             required: CapExpr::atom(name),

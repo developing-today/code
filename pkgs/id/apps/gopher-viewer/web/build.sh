@@ -19,3 +19,5 @@ mv gopher-viewer-web.wasm.opt gopher-viewer-web.wasm
 mv gopher-viewer-web.wasm.s gopher-viewer-web.wasm
 "$WASM_TOOLS" validate gopher-viewer-web.wasm
 echo "Built gopher-viewer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget gopher-viewer gopher-viewer-web.wasm

@@ -931,7 +931,7 @@ restore = |text| match RocJson.decode(text) {
             }
             Err(_) => default_window
         }
-        { expr, win: w, steps: num_field(doc, "steps"), last_msg: "RESTORED" }
+        { expr, win: w, steps: RocJson.get_number_u64_or(doc, "steps", 0), last_msg: "RESTORED" }
     }
 }
 
@@ -948,15 +948,6 @@ dec_field : RocJson, Str -> Dec
 dec_field = |doc, key| match Dec.from_str(str_field(doc, key)) {
     Ok(value) => value
     Err(_) => 0.0
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 encode_or_empty = |value| match RocJson.encode(value) {

@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use id_config::ConfigDocument;
 use id_config::storage::{
     ADVERTISED_OBJECT_STORE_ADAPTERS, ADVERTISED_STORE_ADAPTERS, DEFAULT_DURABILITY,
     DEFAULT_STORE_ADAPTER, ResolvedStorage, Storage, StoreBinding, SyncParticipation,
 };
-use id_config::ConfigDocument;
 
 #[test]
 fn default_storage_resolves_to_advertised_redb_fsync() {
@@ -35,7 +35,10 @@ fn sync_participation_wire_names_and_partial_override() {
     };
     let resolved = storage.resolved();
     assert_eq!(resolved.local_store.adapter, "redb");
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::None
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-20
-revision: 1
+last-modified: 2026-12-23
+revision: 2
 ---
 
 # WASI Preview 2 & the WebAssembly Component Model
@@ -10,7 +10,7 @@ revision: 1
 - **Category:** `protocol-standard`
 - **Tracking Issue(s):** `#28665, #28659, #28438, #28444`
 - **Related Entries:** [`roc.md`](../software-tools/roc.md), [`signed-validators-offline-audit.md`](../topics-concepts/signed-validators-offline-audit.md), [`zkvm-lockstep-replay-formats.md`](../topics-concepts/zkvm-lockstep-replay-formats.md)
-- **Last Updated:** `2026-12-20`
+- **Last Updated:** `2026-12-23`
 
 ## 1. Overview
 
@@ -29,13 +29,14 @@ WASI Preview 2 and the WebAssembly Component Model standardize typed cross-langu
 
 ## 4. Related Entities for Recursive Discovery
 
-- `content-addressed-bao-merkle` (queued Pass 2 discovery) — streaming verified Wasm validator binaries by hash.
+- [`bao-tree-16kib-outboard-verification-for-id-and-nix-cache.md`](../software-tools/bao-tree-16kib-outboard-verification-for-id-and-nix-cache.md) — streaming verified Wasm validator binaries by hash.
 - `wfp-dynamic-dispatch-isolation` (queued Pass 2 discovery) — multi-tenant isolate sandboxing tradeoffs.
 
 ## Supplemental: Relevance to `developing-today/code`
 
-Directly informs `pkgs/id` pure Roc->Wasm guest validator contracts (`#28438`, `#28444`) and pinning exact validator object IDs so historical runs remain verifiable across upgrades. See `pkgs/id/platforms/`, `doc/roc-arcade-program/research/04-shared-libraries-and-utilities-gaps.md`, and `id-run-v1.md`.
+Directly informs `pkgs/id` pure Roc->Wasm guest validator contracts (`#28438`, `#28444`) and pinning exact validator object IDs so historical runs remain verifiable across upgrades. See `pkgs/id/platforms/fantasy-console/` (profile declarations), `pkgs/id/examples/roc-*/` (Roc host platforms such as `roc-world` and `roc-web-wasm`), `doc/roc-arcade-program/research/04-shared-libraries-and-utilities-gaps.md`, and [`id-run-v1.md`](id-run-v1.md).
 
 ## Change log
 
 - r1 (2026-12-20): Starter draft created during Wave 5 recursive exploration Pass 1 (pending dedicated research run).
+- r2 (2026-12-23): Linked existing Bao verified-streaming and `id-run-v1.md` entries and clarified `pkgs/id/platforms/fantasy-console/` vs. `pkgs/id/examples/roc-*/` host platforms.

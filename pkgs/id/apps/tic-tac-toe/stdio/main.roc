@@ -1,9 +1,11 @@
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
     game: "../game/main.roc",
+    lib: "../../../examples/roc-world/package.roc",
 }
 
 import game.Game
+import lib.RocText
 
 # Line-oriented native `roc-stdio` entrypoint for tic-tac-toe.
 # Accepts cell digits 0-8, "reset", "state", and "quit". Zero ANSI ESC bytes.
@@ -23,7 +25,7 @@ init = |seed| {
 
 update : Model, Str -> Model
 update = |model, raw_line| {
-    line = trim_ascii(raw_line)
+    line = RocText.trim(raw_line)
     if line == "" {
         { game: model.game, reply: (Game.program.view)(model.game) }
     } else if line == "quit" or line == "exit" {
@@ -65,24 +67,3 @@ is_cell_digit = |text| {
     }
 }
 
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}

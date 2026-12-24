@@ -337,3 +337,31 @@ it("retains the latest page and query for Back without adding a search history e
   expect(window.history.length).toBe(size);
   expect(document.getElementById("file-list-content")?.textContent).toBe("third");
 });
+
+it("times out a hung fetchPartial and navigateTo without retrying", async () => {
+  vi.useFakeTimers();
+  const hrefBefore = window.location.href;
+  const fetchMock = vi.fn(
+    (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const partial = nav.fetchPartial("/api/peers", "#peers-content");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await partial;
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onPartialSwapped).not.toHaveBeenCalled();
+
+    const navigation = nav.navigateTo("/files");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await navigation;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(window.location.href).not.toBe(hrefBefore);
+    expect(window.location.href).toContain("/files");
+  } finally {
+    vi.useRealTimers();
+  }
+});

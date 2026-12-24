@@ -486,7 +486,7 @@ defineSuperCase(
       const npcs = people.filter((p) => String(p.id).startsWith("npc-"));
       const px = welcome.player?.x ?? 0;
       const py = welcome.player?.y ?? 0;
-      ctx.assertOracle("ORA-ACCESS-ACL", { npcs, lockedRoomEntered: px >= 2630 && py <= 570 });
+      ctx.assertOracle("ORA-ACCESS-ACL", { npcs, lockedRoomEntered: px >= 72 && px <= 840 && py >= 220 && py <= 780 });
     } finally {
       bobGood.close(1000, "done");
     }

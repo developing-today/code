@@ -1,8 +1,8 @@
 import kit.Panel
 import graph.Graph
-import hash.Blake3
 import lib.RocJson
 import lib.Line
+import graph.Backup
 
 App := {}.{
     State : Model
@@ -1142,9 +1142,6 @@ persistence_hint = |model| {
     }
 }
 
-jq : Str -> Str
-jq = |s| Line.json_quote(s)
-
 jbool : Bool -> Str
 jbool = |b| if b { "true" } else { "false" }
 
@@ -1464,87 +1461,12 @@ build_graph_proposal = |model, ws_json| {
     }
 }
 
-u64_le : U64 -> List(U8)
-u64_le = |v| List.map([0, 8, 16, 24, 32, 40, 48, 56], |s| U64.shr_zf_wrap(v, s).to_u8_wrap())
-
-len_prefixed_bytes : List(U8) -> List(U8)
-len_prefixed_bytes = |bs| List.concat(u64_le(List.len(bs)), bs)
-
-len_prefixed_str : Str -> List(U8)
-len_prefixed_str = |s| len_prefixed_bytes(Str.to_utf8(s))
-
-str_slice_bytes : List(Str) -> List(U8)
-str_slice_bytes = |items| {
-    List.fold(items, u64_le(List.len(items)), |acc, item| List.concat(acc, len_prefixed_str(item)))
-}
-
-BackupEntry : {
-    name : Str,
-    media_type : Str,
-    length : U64,
-    blake3 : Str,
-    kind : Str,
-}
-
-len_prefixed_all : List(Str) -> List(U8)
-len_prefixed_all = |items| List.fold(items, [], |acc, s| List.concat(acc, len_prefixed_str(s)))
-
 build_backup_manifest_json : Model, Str, Str -> Str
-build_backup_manifest_json = |model, gp_str, ws_str| {
-    raw_items = [
-        { name: "instances/${app_id}/graph-proposal.json", payload: gp_str },
-        { name: "instances/${app_id}/workspace.json", payload: ws_str },
-    ]
-    entries : List(BackupEntry)
-    entries = List.map(raw_items, |it| {
-        p_info = bytes_of(it.payload)
-        {
-            name: it.name,
-            media_type: "application/json",
-            length: p_info.len,
-            blake3: Blake3.hash_bytes(p_info.bytes),
-            kind: "instance_artifact",
-        }
-    })
-    schema = "id.backup/v2"
-    node_id = "local-node"
-    backup_id = "${app_id}-rev-${U64.to_str(model.rev)}"
-    domain = List.append(Str.to_utf8("developing-today/id/node-backup-manifest/v2"), 0)
-    hdr_bytes = List.fold([
-        domain,
-        len_prefixed_all([schema, node_id, backup_id]),
-        u64_le(0),
-        str_slice_bytes([]),
-        str_slice_bytes([]),
-        str_slice_bytes([app_id]),
-        u64_le(List.len(entries)),
-    ], [], |acc, c| List.concat(acc, c))
-    digest_input = List.fold(entries, hdr_bytes, |acc, ent| {
-        List.concat(
-            List.concat(acc, len_prefixed_all([ent.name, ent.media_type])),
-            List.concat(u64_le(ent.length), len_prefixed_all([ent.blake3, ent.kind])),
-        )
-    })
-    manifest_digest = Blake3.hash_bytes(digest_input)
-    entries_json = jarr(List.map(entries, |ent| jobj([
-        "\"name\":${jq(ent.name)}",
-        "\"media_type\":${jq(ent.media_type)}",
-        "\"length\":${U64.to_str(ent.length)}",
-        "\"blake3\":${jq(ent.blake3)}",
-        "\"kind\":${jq(ent.kind)}",
-    ])))
-    jobj([
-        "\"schema\":${jq(schema)}",
-        "\"node_id\":${jq(node_id)}",
-        "\"backup_id\":${jq(backup_id)}",
-        "\"created_at_ms\":0",
-        "\"stores\":[]",
-        "\"worlds\":[]",
-        "\"instances\":[${jq(app_id)}]",
-        "\"entries\":${entries_json}",
-        "\"manifest_digest\":${jq(manifest_digest)}",
+build_backup_manifest_json = |model, gp_str, ws_str|
+    Backup.manifest_json(app_id, "${app_id}-rev-${U64.to_str(model.rev)}", [
+        Backup.artifact("instances/${app_id}/graph-proposal.json", "application/json", gp_str),
+        Backup.artifact("instances/${app_id}/workspace.json", "application/json", ws_str),
     ])
-}
 
 records : Model -> Str
 records = |model| {
@@ -1832,3 +1754,6 @@ expect {
     st = update(restored, 1, "stats")
     restored == init(0) and st.ok
 }
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)

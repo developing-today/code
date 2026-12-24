@@ -422,5 +422,37 @@ class Conformance(unittest.TestCase):
             reader.assert_not_called()
 
 
+    def test_require_all_reports_each_gap_and_never_reruns_suites(self):
+        data, _ = self.record({"id-alpha"})
+        for action in ("check", "render", "combine"):
+            with (
+                self.subTest(action=action),
+                patch.object(sys, "argv", ["recorder", action, "receipt.json", "--require-all-passed"]),
+                patch("roc_package_conformance.read_record", return_value=data),
+                patch("roc_package_conformance.identity", return_value=SOURCE),
+                patch("roc_package_conformance.base_rows", side_effect=lambda root: iter(ROWS)),
+                patch("roc_package_conformance.generate") as capture,
+                redirect_stdout(StringIO()) as output,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                self.assertEqual(main(), 2)
+                self.assertEqual(output.getvalue(), "")
+                self.assertIn("id-beta (no-dedicated-fixture), id-gamma (not-run)", errors.getvalue())
+                capture.assert_not_called()
+
+    def test_require_all_checks_the_combined_result_not_each_shard(self):
+        a, _ = self.record({"id-alpha"})
+        b, _ = self.record({"id-gamma"})
+        rows = [r for r in ROWS if r["package"] != "id-beta"]
+        for shard in (a, b):
+            shard["packages"] = [r for r in shard["packages"] if r["package"] != "id-beta"]
+        with (
+            patch("roc_package_conformance.identity", return_value=SOURCE),
+            patch("roc_package_conformance.base_rows", side_effect=lambda root: iter(rows)),
+        ):
+            combined = combine(Path("."), [a, b], require_all=True)
+            self.assertEqual([r["status"] for r in combined["packages"]], ["suite-passed"] * 2)
+
+
 if __name__ == "__main__":
     unittest.main()

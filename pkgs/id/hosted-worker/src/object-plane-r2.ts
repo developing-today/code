@@ -50,26 +50,58 @@ export const R2_OUTBOARD_CHUNK_BYTES = 16 * 1024;
 export const R2_OUTBOARD_HEADER_BYTES = 128;
 
 export type R2RangeLike = { offset?: number; length?: number } | { suffix: number };
-export interface R2GetOptionsLike { range?: R2RangeLike }
-export interface R2ObjectBodyLike { body: ReadableStream; size: number; range?: R2RangeLike; etag?: string }
-export interface R2UploadedPartLike { partNumber: number; etag: string }
-export interface R2CopyObjectOptionsLike { ifMatch?: string; customMetadata?: Record<string, string> }
-export interface R2CopyObjectResultLike { etag?: string; size?: number }
+export interface R2GetOptionsLike {
+  range?: R2RangeLike;
+}
+export interface R2ObjectBodyLike {
+  body: ReadableStream;
+  size: number;
+  range?: R2RangeLike;
+  etag?: string;
+}
+export interface R2UploadedPartLike {
+  partNumber: number;
+  etag: string;
+}
+export interface R2CopyObjectOptionsLike {
+  ifMatch?: string;
+  customMetadata?: Record<string, string>;
+}
+export interface R2CopyObjectResultLike {
+  etag?: string;
+  size?: number;
+}
 export interface R2MultipartUploadLike {
   readonly key: string;
   readonly uploadId: string;
-  uploadPart(partNumber: number, value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob): Promise<R2UploadedPartLike>;
-  copyPart?(partNumber: number, sourceKey: string, range?: { offset: number; length: number }): Promise<R2UploadedPartLike>;
+  uploadPart(
+    partNumber: number,
+    value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob,
+  ): Promise<R2UploadedPartLike>;
+  copyPart?(
+    partNumber: number,
+    sourceKey: string,
+    range?: { offset: number; length: number },
+  ): Promise<R2UploadedPartLike>;
   abort(): Promise<void>;
   complete(uploadedParts: R2UploadedPartLike[]): Promise<unknown>;
 }
-export interface R2MultipartOptionsLike { customMetadata?: Record<string, string> }
+export interface R2MultipartOptionsLike {
+  customMetadata?: Record<string, string>;
+}
 export interface R2ListableBucket extends R2BucketLike {
-  list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+  list(options: {
+    prefix: string;
+    cursor?: string;
+  }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
   get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null>;
   createMultipartUpload?(key: string, options?: R2MultipartOptionsLike): Promise<R2MultipartUploadLike>;
   resumeMultipartUpload?(key: string, uploadId: string): R2MultipartUploadLike;
-  copyObject?(sourceKey: string, destinationKey: string, options?: R2CopyObjectOptionsLike): Promise<R2CopyObjectResultLike | null>;
+  copyObject?(
+    sourceKey: string,
+    destinationKey: string,
+    options?: R2CopyObjectOptionsLike,
+  ): Promise<R2CopyObjectResultLike | null>;
 }
 
 export interface R2AdapterReplica {
@@ -126,14 +158,14 @@ const TMP_STAGING_ID_RE = /^tmp_[0-9a-zA-Z_-]+$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const STAGING_RECEIPT_MAC_VERSION = "stgrcpt/v1";
 const SHA256_K = new Int32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+  0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+  0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+  0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+  0xc67178f2,
 ]);
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -144,7 +176,9 @@ function bytesToHex(bytes: Uint8Array): string {
 
 /** Zero-dependency pure-TS incremental SHA-256 fallback (Web typed arrays only; zero node:* imports). */
 export class Sha256 {
-  private state = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  private state = new Int32Array([
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]);
   private block = new Uint8Array(64);
   private blockLen = 0;
   private totalBytes = 0;
@@ -159,7 +193,11 @@ export class Sha256 {
     let off = 0;
     if (this.blockLen > 0) {
       const need = 64 - this.blockLen;
-      if (len < need) { this.block.set(chunk, this.blockLen); this.blockLen += len; return this; }
+      if (len < need) {
+        this.block.set(chunk, this.blockLen);
+        this.blockLen += len;
+        return this;
+      }
       this.block.set(chunk.subarray(0, need), this.blockLen);
       this.compress(this.block, 0);
       this.blockLen = 0;
@@ -212,7 +250,14 @@ export class Sha256 {
       w[i] = (w[i - 16] + g0 + w[i - 7] + g1) | 0;
     }
     const st = this.state;
-    let a = st[0], b = st[1], c = st[2], d = st[3], e = st[4], f = st[5], g = st[6], h = st[7];
+    let a = st[0],
+      b = st[1],
+      c = st[2],
+      d = st[3],
+      e = st[4],
+      f = st[5],
+      g = st[6],
+      h = st[7];
     for (let i = 0; i < 64; i++) {
       const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
       const ch = (e & f) ^ (~e & g);
@@ -220,10 +265,23 @@ export class Sha256 {
       const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
       const maj = (a & b) ^ (a & c) ^ (b & c);
       const temp2 = (S0 + maj) | 0;
-      h = g; g = f; f = e; e = (d + temp1) | 0; d = c; c = b; b = a; a = (temp1 + temp2) | 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) | 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) | 0;
     }
-    st[0] = (st[0] + a) | 0; st[1] = (st[1] + b) | 0; st[2] = (st[2] + c) | 0; st[3] = (st[3] + d) | 0;
-    st[4] = (st[4] + e) | 0; st[5] = (st[5] + f) | 0; st[6] = (st[6] + g) | 0; st[7] = (st[7] + h) | 0;
+    st[0] = (st[0] + a) | 0;
+    st[1] = (st[1] + b) | 0;
+    st[2] = (st[2] + c) | 0;
+    st[3] = (st[3] + d) | 0;
+    st[4] = (st[4] + e) | 0;
+    st[5] = (st[5] + f) | 0;
+    st[6] = (st[6] + g) | 0;
+    st[7] = (st[7] + h) | 0;
   }
 }
 
@@ -269,9 +327,7 @@ function getNodeCreateHash(): ((alg: string) => NodeCryptoHashLike) | null {
 /** Create a streaming SHA-256 hasher preferring native Cloudflare Workers
  *  `crypto.DigestStream("SHA-256")`, then runtime-builtin native crypto
  *  (zero static `node:*` imports), and finally the optimized pure-TS fallback. */
-export function createIncrementalSha256(
-  opts?: { backend?: "auto" | Sha256BackendKind },
-): IncrementalSha256 {
+export function createIncrementalSha256(opts?: { backend?: "auto" | Sha256BackendKind }): IncrementalSha256 {
   const mode = opts?.backend ?? "auto";
   if (mode === "auto" || mode === "digest-stream") {
     const DigestStreamCtor = getDigestStreamCtor();
@@ -335,7 +391,11 @@ export function createIncrementalSha256(
       };
     }
     if (mode === "node-builtin") {
-      throw new FailClosed(501, "node_crypto_unsupported", "native node:crypto builtin is not available in this runtime");
+      throw new FailClosed(
+        501,
+        "node_crypto_unsupported",
+        "native node:crypto builtin is not available in this runtime",
+      );
     }
   }
   const fallback = new Sha256();
@@ -729,17 +789,19 @@ async function fetchAndVerifyRangeLeaves(
 ): Promise<Uint8Array | null> {
   const leafSpanOffset = layout.levelOffsets[0] + firstLeaf * 32;
   const leafSpanLen = (lastLeaf - firstLeaf + 1) * 32;
-  const leafHashes = fullBytes !== null
-    ? fullBytes.slice(leafSpanOffset, leafSpanOffset + leafSpanLen)
-    : await readRangeSlice(store, obKey, leafSpanOffset, leafSpanLen, layout.totalBytes);
+  const leafHashes =
+    fullBytes !== null
+      ? fullBytes.slice(leafSpanOffset, leafSpanOffset + leafSpanLen)
+      : await readRangeSlice(store, obKey, leafSpanOffset, leafSpanLen, layout.totalBytes);
   if (leafHashes === null || leafHashes.length !== leafSpanLen) return null;
 
   const proofPositions = computeRangeProofPositions(layout, firstLeaf, lastLeaf);
   const siblingsByLevel = new Map<number, { left?: Uint8Array; right?: Uint8Array }>();
   for (const pos of proofPositions) {
-    const hash = fullBytes !== null
-      ? fullBytes.slice(pos.offset, pos.offset + 32)
-      : await readRangeSlice(store, obKey, pos.offset, 32, layout.totalBytes);
+    const hash =
+      fullBytes !== null
+        ? fullBytes.slice(pos.offset, pos.offset + 32)
+        : await readRangeSlice(store, obKey, pos.offset, 32, layout.totalBytes);
     if (hash === null || hash.length !== 32) return null;
     const slot = siblingsByLevel.get(pos.level) ?? {};
     if (pos.side === "left") slot.left = hash;
@@ -780,14 +842,19 @@ async function cancelBody(body: ReadableStream): Promise<void> {
   await body.cancel().catch(() => {});
 }
 
-async function* iterateByteChunks(source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
+async function* iterateByteChunks(
+  source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+): AsyncGenerator<Uint8Array> {
   if (typeof (source as ReadableStream<Uint8Array>).getReader === "function") {
     const reader = (source as ReadableStream<Uint8Array>).getReader();
     let doneFlag = false;
     try {
       for (;;) {
         const { value, done } = await reader.read();
-        if (done) { doneFlag = true; return; }
+        if (done) {
+          doneFlag = true;
+          return;
+        }
         const bytes = toUint8Array(value);
         if (bytes.length > 0) yield bytes;
       }
@@ -813,7 +880,10 @@ function concatChunks(chunks: Uint8Array[], totalLength: number): Uint8Array {
   return out;
 }
 
-async function* chunkStreamIntoParts(source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>, partSizeBytes: number): AsyncGenerator<Uint8Array> {
+async function* chunkStreamIntoParts(
+  source: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+  partSizeBytes: number,
+): AsyncGenerator<Uint8Array> {
   let pending: Uint8Array[] = [];
   let filled = 0;
   for await (const chunk of iterateByteChunks(source)) {
@@ -910,7 +980,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     // Values below R2_MIN_PART_BYTES (5 MiB) are permitted for unit tests; real R2 rejects non-final parts < 5 MiB.
     const partSizeBytes = opts.partSizeBytes ?? R2_DEFAULT_PART_BYTES;
     if (!Number.isSafeInteger(partSizeBytes) || partSizeBytes <= 0 || partSizeBytes > R2_MAX_PART_BYTES) {
-      throw new FailClosed(500, "object_plane_misconfigured", "partSizeBytes must be a positive integer <= R2_MAX_PART_BYTES");
+      throw new FailClosed(
+        500,
+        "object_plane_misconfigured",
+        "partSizeBytes must be a positive integer <= R2_MAX_PART_BYTES",
+      );
     }
     const maxParts = opts.maxParts ?? R2_MAX_PARTS;
     if (!Number.isSafeInteger(maxParts) || maxParts <= 0 || maxParts > R2_MAX_PARTS) {
@@ -992,10 +1066,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         stagingReceiptBinding(this.partition, stagingId, sha256, sizeBytes, etag),
       );
     }
-    await this.primary.put(
-      receiptKey(this.partition, stagingId),
-      new TextEncoder().encode(JSON.stringify(payload)),
-    );
+    await this.primary.put(receiptKey(this.partition, stagingId), new TextEncoder().encode(JSON.stringify(payload)));
   }
 
   async putStaged(bytes: Uint8Array, opts?: { now?: string }): Promise<StagingReceipt> {
@@ -1013,16 +1084,26 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     let etag: string | undefined;
     if (bytes.length > this.partSizeBytes && typeof this.primary.createMultipartUpload === "function") {
       const partCount = Math.ceil(bytes.length / this.partSizeBytes);
-      if (partCount > this.maxParts) throw new FailClosed(413, "object_too_large", `object requires ${partCount} parts, exceeding max ${this.maxParts}`);
+      if (partCount > this.maxParts)
+        throw new FailClosed(
+          413,
+          "object_too_large",
+          `object requires ${partCount} parts, exceeding max ${this.maxParts}`,
+        );
       const upload = await this.primary.createMultipartUpload(sKey, { customMetadata: { stagedAt: receipt.stagedAt } });
       const parts: R2UploadedPartLike[] = [];
       try {
         for (let n = 1; n <= partCount; n++) {
           const start = (n - 1) * this.partSizeBytes;
-          parts.push(await upload.uploadPart(n, bytes.subarray(start, Math.min(start + this.partSizeBytes, bytes.length))));
+          parts.push(
+            await upload.uploadPart(n, bytes.subarray(start, Math.min(start + this.partSizeBytes, bytes.length))),
+          );
         }
         etag = extractEtag(await upload.complete(parts));
-      } catch (err) { await upload.abort().catch(() => {}); throw err; }
+      } catch (err) {
+        await upload.abort().catch(() => {});
+        throw err;
+      }
     } else {
       etag = extractEtag(await this.primary.put(sKey, bytes));
     }
@@ -1043,12 +1124,19 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     if (opts?.expectedSha256 !== undefined && !HEX64_RE.test(opts.expectedSha256)) {
       throw new FailClosed(400, "invalid_expected_sha256", "expectedSha256 must be 64 lowercase hex characters");
     }
-    if (opts?.expectedSizeBytes !== undefined && (!Number.isSafeInteger(opts.expectedSizeBytes) || opts.expectedSizeBytes < 0)) {
+    if (
+      opts?.expectedSizeBytes !== undefined &&
+      (!Number.isSafeInteger(opts.expectedSizeBytes) || opts.expectedSizeBytes < 0)
+    ) {
       throw new FailClosed(400, "invalid_expected_size", "expectedSizeBytes must be a non-negative safe integer");
     }
     if (opts?.expectedSizeBytes !== undefined && opts.expectedSizeBytes > this.partSizeBytes * this.maxParts) {
       const expectedParts = Math.ceil(opts.expectedSizeBytes / this.partSizeBytes);
-      throw new FailClosed(413, "object_too_large", `object requires ${expectedParts} parts, exceeding max ${this.maxParts}`);
+      throw new FailClosed(
+        413,
+        "object_too_large",
+        `object requires ${expectedParts} parts, exceeding max ${this.maxParts}`,
+      );
     }
     const stagedAt = opts?.now ?? new Date().toISOString();
     const expectedSizeBytes = opts?.expectedSizeBytes;
@@ -1078,7 +1166,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         throw new FailClosed(413, "object_too_large", `stream exceeded maximum multipart count (${this.maxParts})`);
       }
       if (typeof this.primary.createMultipartUpload !== "function") {
-        throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload for multi-part streaming");
+        throw new FailClosed(
+          501,
+          "multipart_unsupported",
+          "bucket binding does not support createMultipartUpload for multi-part streaming",
+        );
       }
       const targetId = directTarget ? `stg_${opts!.expectedSha256 as string}` : `tmp_${this.newId()}`;
       uploadKey = stagingKey(this.partition, targetId);
@@ -1159,8 +1251,9 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       completedUpload = true;
       const finalId = `stg_${sha}`;
       if (!directTarget) {
-        try { finalEtag = await this.promoteTempStagedToCanonical(uploadKey, finalId, totalBytes, stagedAt); }
-        finally {
+        try {
+          finalEtag = await this.promoteTempStagedToCanonical(uploadKey, finalId, totalBytes, stagedAt);
+        } finally {
           await this.primary.delete(uploadKey).catch(() => {});
           await this.primary.delete(tmpReceipt).catch(() => {});
         }
@@ -1200,7 +1293,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     if (expectedSizeBytes !== undefined && expectedSizeBytes > this.partSizeBytes * this.maxParts) {
       const expectedParts = Math.ceil(expectedSizeBytes / this.partSizeBytes);
-      throw new FailClosed(413, "object_too_large", `object requires ${expectedParts} parts, exceeding max ${this.maxParts}`);
+      throw new FailClosed(
+        413,
+        "object_too_large",
+        `object requires ${expectedParts} parts, exceeding max ${this.maxParts}`,
+      );
     }
     const pubKey = publishedKey(this.partition, id);
     const hasher = createIncrementalSha256();
@@ -1224,7 +1321,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         throw new FailClosed(413, "object_too_large", `stream exceeded maximum multipart count (${this.maxParts})`);
       }
       if (typeof this.primary.createMultipartUpload !== "function") {
-        throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload for multi-part publish");
+        throw new FailClosed(
+          501,
+          "multipart_unsupported",
+          "bucket binding does not support createMultipartUpload for multi-part publish",
+        );
       }
       upload = await this.primary.createMultipartUpload(pubKey);
       return upload;
@@ -1271,7 +1372,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
 
       const sha = await hasher.digestHex();
       if (sha !== id || (expectedSizeBytes !== undefined && totalBytes !== expectedSizeBytes)) {
-        throw new FailClosed(409, "publish_unverified", "streamed bytes fail checksum/size verification; nothing was published");
+        throw new FailClosed(
+          409,
+          "publish_unverified",
+          "streamed bytes fail checksum/size verification; nothing was published",
+        );
       }
 
       if (!upload) {
@@ -1313,12 +1418,25 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     return { stagingId, contentId: sha, sizeBytes: bytes.length, sha256: sha, stagedAt };
   }
 
-  private assertExpectedDigest(actualSha: string, actualBytes: number, expectedSha?: string, expectedSizeBytes?: number): void {
+  private assertExpectedDigest(
+    actualSha: string,
+    actualBytes: number,
+    expectedSha?: string,
+    expectedSizeBytes?: number,
+  ): void {
     if (expectedSha !== undefined && actualSha !== expectedSha) {
-      throw new FailClosed(409, "staged_checksum_mismatch", `staged sha256 ${actualSha} does not match expected ${expectedSha}`);
+      throw new FailClosed(
+        409,
+        "staged_checksum_mismatch",
+        `staged sha256 ${actualSha} does not match expected ${expectedSha}`,
+      );
     }
     if (expectedSizeBytes !== undefined && actualBytes !== expectedSizeBytes) {
-      throw new FailClosed(409, "staged_checksum_mismatch", `staged size ${actualBytes} does not match expected ${expectedSizeBytes}`);
+      throw new FailClosed(
+        409,
+        "staged_checksum_mismatch",
+        `staged size ${actualBytes} does not match expected ${expectedSizeBytes}`,
+      );
     }
   }
 
@@ -1332,20 +1450,30 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     if (typeof this.primary.copyObject === "function") {
       const copied = await this.primary.copyObject(tmpKey, finalKey, { customMetadata: { stagedAt } });
       if (!copied || (copied.size !== undefined && copied.size !== totalBytes)) {
-        throw new FailClosed(502, "staged_copy_failed", "server-side copyObject failed while promoting temporary staging object");
+        throw new FailClosed(
+          502,
+          "staged_copy_failed",
+          "server-side copyObject failed while promoting temporary staging object",
+        );
       }
       return extractEtag(copied);
     }
     const createUpload = this.primary.createMultipartUpload;
-    if (typeof createUpload !== "function") throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload");
+    if (typeof createUpload !== "function")
+      throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload");
     const partCount = Math.ceil(totalBytes / this.partSizeBytes);
-    if (partCount > this.maxParts) throw new FailClosed(413, "object_too_large", `object requires ${partCount} parts, exceeding max ${this.maxParts}`);
+    if (partCount > this.maxParts)
+      throw new FailClosed(
+        413,
+        "object_too_large",
+        `object requires ${partCount} parts, exceeding max ${this.maxParts}`,
+      );
     const upload = await createUpload.call(this.primary, finalKey, { customMetadata: { stagedAt } });
     const parts: R2UploadedPartLike[] = [];
     try {
       if (typeof upload.copyPart === "function") {
         let partNumber = 1;
-        for (let offset = 0; offset < totalBytes;) {
+        for (let offset = 0; offset < totalBytes; ) {
           const length = Math.min(this.partSizeBytes, totalBytes - offset);
           parts.push(await upload.copyPart(partNumber++, tmpKey, { offset, length }));
           offset += length;
@@ -1355,24 +1483,35 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       let partNumber = 1;
       const firstLen = Math.min(this.partSizeBytes, totalBytes);
       const firstObj = await this.primary.get(tmpKey, { range: { offset: 0, length: firstLen } });
-      if (!firstObj) throw new FailClosed(404, "staged_not_found", "temporary staged object disappeared before promotion");
+      if (!firstObj)
+        throw new FailClosed(404, "staged_not_found", "temporary staged object disappeared before promotion");
       if (firstObj.range !== undefined) {
         if (!matchesExactRange(firstObj.range, 0, firstLen)) {
           await cancelBody(firstObj.body);
-          throw new FailClosed(502, "staged_copy_failed", "range read mismatch while promoting temporary staging object");
+          throw new FailClosed(
+            502,
+            "staged_copy_failed",
+            "range read mismatch while promoting temporary staging object",
+          );
         }
         const firstBytes = await readCappedBody(firstObj.body, firstLen);
-        if (firstBytes === null) throw new FailClosed(502, "staged_copy_failed", "truncated range while promoting staged object");
+        if (firstBytes === null)
+          throw new FailClosed(502, "staged_copy_failed", "truncated range while promoting staged object");
         parts.push(await upload.uploadPart(partNumber++, firstBytes));
-        for (let offset = firstLen; offset < totalBytes;) {
+        for (let offset = firstLen; offset < totalBytes; ) {
           const len = Math.min(this.partSizeBytes, totalBytes - offset);
           const sliceObj = await this.primary.get(tmpKey, { range: { offset, length: len } });
           if (!sliceObj || !sliceObj.range || !matchesExactRange(sliceObj.range, offset, len)) {
             if (sliceObj) await cancelBody(sliceObj.body);
-            throw new FailClosed(502, "staged_copy_failed", "range read failed while promoting temporary staging object");
+            throw new FailClosed(
+              502,
+              "staged_copy_failed",
+              "range read failed while promoting temporary staging object",
+            );
           }
           const sliceBytes = await readCappedBody(sliceObj.body, len);
-          if (sliceBytes === null) throw new FailClosed(502, "staged_copy_failed", "truncated slice while promoting temporary staging object");
+          if (sliceBytes === null)
+            throw new FailClosed(502, "staged_copy_failed", "truncated slice while promoting temporary staging object");
           parts.push(await upload.uploadPart(partNumber++, sliceBytes));
           offset += len;
         }
@@ -1380,20 +1519,35 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         let copiedBytes = 0;
         for await (const part of chunkStreamIntoParts(firstObj.body, this.partSizeBytes)) {
           if (partNumber > this.maxParts) {
-            throw new FailClosed(413, "object_too_large", `staged object exceeded maximum multipart count (${this.maxParts})`);
+            throw new FailClosed(
+              413,
+              "object_too_large",
+              `staged object exceeded maximum multipart count (${this.maxParts})`,
+            );
           }
           copiedBytes += part.length;
           if (copiedBytes > totalBytes) {
-            throw new FailClosed(502, "staged_copy_failed", "temporary staged object exceeded expected size during promotion");
+            throw new FailClosed(
+              502,
+              "staged_copy_failed",
+              "temporary staged object exceeded expected size during promotion",
+            );
           }
           parts.push(await upload.uploadPart(partNumber++, part));
         }
         if (copiedBytes !== totalBytes) {
-          throw new FailClosed(502, "staged_copy_failed", `temporary staged object size ${copiedBytes} disagreed with expected ${totalBytes}`);
+          throw new FailClosed(
+            502,
+            "staged_copy_failed",
+            `temporary staged object size ${copiedBytes} disagreed with expected ${totalBytes}`,
+          );
         }
       }
       return extractEtag(await upload.complete(parts));
-    } catch (err) { await upload.abort().catch(() => {}); throw err; }
+    } catch (err) {
+      await upload.abort().catch(() => {});
+      throw err;
+    }
   }
 
   async verify(stagingId: string, expected: VerifyExpectation): Promise<StagingReceipt> {
@@ -1474,19 +1628,31 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     if (!Number.isSafeInteger(staged.size) || staged.size < 0) {
       await cancelBody(staged.body);
-      throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
+      throw new FailClosed(
+        409,
+        "publish_unverified",
+        "staged bytes fail checksum/size verification; nothing was published",
+      );
     }
     let publishedSize = 0;
     const outboardBuilder = new OutboardBuilder();
     if (staged.size > this.partSizeBytes) {
       if (typeof this.primary.createMultipartUpload !== "function") {
         await cancelBody(staged.body);
-        throw new FailClosed(501, "multipart_unsupported", "bucket binding does not support createMultipartUpload for multi-part publish");
+        throw new FailClosed(
+          501,
+          "multipart_unsupported",
+          "bucket binding does not support createMultipartUpload for multi-part publish",
+        );
       }
       const expectedParts = Math.ceil(staged.size / this.partSizeBytes);
       if (expectedParts > this.maxParts) {
         await cancelBody(staged.body);
-        throw new FailClosed(413, "object_too_large", `staged object requires ${expectedParts} parts, exceeding max ${this.maxParts}`);
+        throw new FailClosed(
+          413,
+          "object_too_large",
+          `staged object requires ${expectedParts} parts, exceeding max ${this.maxParts}`,
+        );
       }
       let upload: R2MultipartUploadLike;
       try {
@@ -1501,17 +1667,26 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       try {
         let partNumber = 1;
         for await (const part of chunkStreamIntoParts(staged.body, this.partSizeBytes)) {
-          if (partNumber > this.maxParts) throw new FailClosed(413, "object_too_large", `multipart upload exceeded max ${this.maxParts} parts`);
+          if (partNumber > this.maxParts)
+            throw new FailClosed(413, "object_too_large", `multipart upload exceeded max ${this.maxParts} parts`);
           publishedSize += part.length;
           if (publishedSize > staged.size) {
-            throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
+            throw new FailClosed(
+              409,
+              "publish_unverified",
+              "staged bytes fail checksum/size verification; nothing was published",
+            );
           }
           await hasher.update(part);
           await outboardBuilder.update(part);
           parts.push(await upload.uploadPart(partNumber++, part));
         }
         if ((await hasher.digestHex()) !== id || publishedSize !== staged.size) {
-          throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
+          throw new FailClosed(
+            409,
+            "publish_unverified",
+            "staged bytes fail checksum/size verification; nothing was published",
+          );
         }
         await upload.complete(parts);
         completed = true;
@@ -1578,8 +1753,17 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     return this.readVerified(contentId, capability, new Date().toISOString(), maxBytes);
   }
 
-  async readStream(contentId: string, capability: ObjectReadCapability, opts?: { now?: string; maxBytes?: number }): Promise<ReadStreamResult> {
-    const opened = await this.openVerifiedReplica(contentId, capability, opts?.now ?? new Date().toISOString(), opts?.maxBytes);
+  async readStream(
+    contentId: string,
+    capability: ObjectReadCapability,
+    opts?: { now?: string; maxBytes?: number },
+  ): Promise<ReadStreamResult> {
+    const opened = await this.openVerifiedReplica(
+      contentId,
+      capability,
+      opts?.now ?? new Date().toISOString(),
+      opts?.maxBytes,
+    );
     const body = opened.outboard
       ? this.createOutboardVerifiedRangeStream(
           opened.body,
@@ -1592,12 +1776,25 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         )
       : opened.serverSliced
         ? this.createBoundedSliceStream(opened.body, opened.rangeLength)
-        : this.createVerifiedStream(opened.body, opened.id, opened.size, opened.isRanged ? opened.rangeStart : undefined, opened.isRanged ? opened.rangeEnd : undefined, opts?.maxBytes);
-    return { body, head: { contentId: opened.id, sizeBytes: opened.size, servedFromReplica: opened.servedFromReplica } };
+        : this.createVerifiedStream(
+            opened.body,
+            opened.id,
+            opened.size,
+            opened.isRanged ? opened.rangeStart : undefined,
+            opened.isRanged ? opened.rangeEnd : undefined,
+            opts?.maxBytes,
+          );
+    return {
+      body,
+      head: { contentId: opened.id, sizeBytes: opened.size, servedFromReplica: opened.servedFromReplica },
+    };
   }
 
   private async openVerifiedReplica(
-    contentId: string, capability: ObjectReadCapability, now: string, maxBytes?: number,
+    contentId: string,
+    capability: ObjectReadCapability,
+    now: string,
+    maxBytes?: number,
   ): Promise<{
     id: string;
     size: number;
@@ -1632,44 +1829,135 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           if (rangeStart >= ob.header.sizeBytes || rangeEnd > ob.header.sizeBytes) {
             throw new FailClosed(416, "range_not_satisfiable", "capability range lies outside the object");
           }
-          if (maxBytes !== undefined && rangeLength > maxBytes) { overLimit = true; continue; }
+          if (maxBytes !== undefined && rangeLength > maxBytes) {
+            overLimit = true;
+            continue;
+          }
           const firstLeaf = Math.floor(rangeStart / ob.header.chunkBytes);
           const lastLeaf = Math.floor((rangeEnd - 1) / ob.header.chunkBytes);
           const alignedStart = firstLeaf * ob.header.chunkBytes;
           const alignedEnd = Math.min(ob.header.sizeBytes, (lastLeaf + 1) * ob.header.chunkBytes);
           const alignedLen = alignedEnd - alignedStart;
-          const leafHashes = await fetchAndVerifyRangeLeaves(store, obKey, ob.header, ob.layout, ob.fullBytes, firstLeaf, lastLeaf);
+          const leafHashes = await fetchAndVerifyRangeLeaves(
+            store,
+            obKey,
+            ob.header,
+            ob.layout,
+            ob.fullBytes,
+            firstLeaf,
+            lastLeaf,
+          );
           if (leafHashes === null) continue;
           const found = await store.get(key, { range: { offset: alignedStart, length: alignedLen } });
           if (!found) continue;
-          if (!Number.isSafeInteger(found.size) || found.size !== ob.header.sizeBytes) { await cancelBody(found.body); continue; }
+          if (!Number.isSafeInteger(found.size) || found.size !== ob.header.sizeBytes) {
+            await cancelBody(found.body);
+            continue;
+          }
           if (found.range !== undefined) {
-            if (!matchesExactRange(found.range, alignedStart, alignedLen)) { await cancelBody(found.body); continue; }
+            if (!matchesExactRange(found.range, alignedStart, alignedLen)) {
+              await cancelBody(found.body);
+              continue;
+            }
             return {
-              id, size: ob.header.sizeBytes, servedFromReplica: i, body: found.body,
-              isRanged, rangeStart, rangeEnd, rangeLength, serverSliced: true,
+              id,
+              size: ob.header.sizeBytes,
+              servedFromReplica: i,
+              body: found.body,
+              isRanged,
+              rangeStart,
+              rangeEnd,
+              rangeLength,
+              serverSliced: true,
               outboard: { leafHashes, alignedStart, alignedLen, chunkBytes: ob.header.chunkBytes },
             };
           }
-          if (maxBytes !== undefined && found.size > maxBytes) { await cancelBody(found.body); overLimit = true; continue; }
-          return { id, size: found.size, servedFromReplica: i, body: found.body, isRanged, rangeStart, rangeEnd, rangeLength, serverSliced: false };
+          if (maxBytes !== undefined && found.size > maxBytes) {
+            await cancelBody(found.body);
+            overLimit = true;
+            continue;
+          }
+          return {
+            id,
+            size: found.size,
+            servedFromReplica: i,
+            body: found.body,
+            isRanged,
+            rangeStart,
+            rangeEnd,
+            rangeLength,
+            serverSliced: false,
+          };
         }
       }
-      const found = isRanged ? await store.get(key, { range: { offset: rangeStart, length: rangeLength } }) : await store.get(key);
+      const found = isRanged
+        ? await store.get(key, { range: { offset: rangeStart, length: rangeLength } })
+        : await store.get(key);
       if (!found) continue;
-      if (!Number.isSafeInteger(found.size) || found.size < 0) { await cancelBody(found.body); continue; }
-      if (isRanged) {
-        if (rangeStart >= found.size || rangeEnd > found.size) { await cancelBody(found.body); throw new FailClosed(416, "range_not_satisfiable", "capability range lies outside the object"); }
-        if (maxBytes !== undefined && rangeLength > maxBytes) { await cancelBody(found.body); overLimit = true; continue; }
-        if (found.range !== undefined) {
-          if (!matchesExactRange(found.range, rangeStart, rangeLength)) { await cancelBody(found.body); continue; }
-          return { id, size: found.size, servedFromReplica: i, body: found.body, isRanged, rangeStart, rangeEnd, rangeLength, serverSliced: true };
-        }
-        if (maxBytes !== undefined && found.size > maxBytes) { await cancelBody(found.body); overLimit = true; continue; }
-        return { id, size: found.size, servedFromReplica: i, body: found.body, isRanged, rangeStart, rangeEnd, rangeLength, serverSliced: false };
+      if (!Number.isSafeInteger(found.size) || found.size < 0) {
+        await cancelBody(found.body);
+        continue;
       }
-      if (maxBytes !== undefined && found.size > maxBytes) { await cancelBody(found.body); overLimit = true; continue; }
-      return { id, size: found.size, servedFromReplica: i, body: found.body, isRanged: false, rangeStart: 0, rangeEnd: 0, rangeLength: 0, serverSliced: false };
+      if (isRanged) {
+        if (rangeStart >= found.size || rangeEnd > found.size) {
+          await cancelBody(found.body);
+          throw new FailClosed(416, "range_not_satisfiable", "capability range lies outside the object");
+        }
+        if (maxBytes !== undefined && rangeLength > maxBytes) {
+          await cancelBody(found.body);
+          overLimit = true;
+          continue;
+        }
+        if (found.range !== undefined) {
+          if (!matchesExactRange(found.range, rangeStart, rangeLength)) {
+            await cancelBody(found.body);
+            continue;
+          }
+          return {
+            id,
+            size: found.size,
+            servedFromReplica: i,
+            body: found.body,
+            isRanged,
+            rangeStart,
+            rangeEnd,
+            rangeLength,
+            serverSliced: true,
+          };
+        }
+        if (maxBytes !== undefined && found.size > maxBytes) {
+          await cancelBody(found.body);
+          overLimit = true;
+          continue;
+        }
+        return {
+          id,
+          size: found.size,
+          servedFromReplica: i,
+          body: found.body,
+          isRanged,
+          rangeStart,
+          rangeEnd,
+          rangeLength,
+          serverSliced: false,
+        };
+      }
+      if (maxBytes !== undefined && found.size > maxBytes) {
+        await cancelBody(found.body);
+        overLimit = true;
+        continue;
+      }
+      return {
+        id,
+        size: found.size,
+        servedFromReplica: i,
+        body: found.body,
+        isRanged: false,
+        rangeStart: 0,
+        rangeEnd: 0,
+        rangeLength: 0,
+        serverSliced: false,
+      };
     }
     if (overLimit) throw new FailClosed(413, "object_too_large", "object exceeds the remaining byte limit");
     throw new FailClosed(404, "object_not_found", "no verified replica holds this content");
@@ -1690,7 +1978,12 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     let seen = 0;
     let chunkIdx = 0;
     let released = false;
-    const release = () => { if (!released) { released = true; reader.releaseLock(); } };
+    const release = () => {
+      if (!released) {
+        released = true;
+        reader.releaseLock();
+      }
+    };
     const fail = async (controller: ReadableStreamDefaultController<Uint8Array>, err: unknown, cancelSource = true) => {
       if (cancelSource) await reader.cancel().catch(() => {});
       release();
@@ -1704,7 +1997,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       const expected = leafHashes.subarray(chunkIdx * 32, (chunkIdx + 1) * 32);
       const actual = await sha256Leaf(chunk);
       if (expected.length !== 32 || !timingSafeEqualBytes(actual, expected)) {
-        await fail(controller, new FailClosed(502, "corrupt_object_stream", "range chunk failed outboard SHA-256 verification"));
+        await fail(
+          controller,
+          new FailClosed(502, "corrupt_object_stream", "range chunk failed outboard SHA-256 verification"),
+        );
         return false;
       }
       chunkIdx++;
@@ -1732,7 +2028,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           const { value, done } = readResult;
           if (done) {
             if (seen !== alignedLen) {
-              await fail(controller, new FailClosed(502, "truncated_range_read", `range read ended at ${seen} of ${alignedLen} bytes`), false);
+              await fail(
+                controller,
+                new FailClosed(502, "truncated_range_read", `range read ended at ${seen} of ${alignedLen} bytes`),
+                false,
+              );
               return;
             }
             if (bufLen > 0) {
@@ -1754,7 +2054,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           }
           if (data.length === 0) continue;
           if (seen + data.length > alignedLen) {
-            await fail(controller, new FailClosed(502, "overlong_range_read", `range read exceeded expected ${alignedLen} bytes`));
+            await fail(
+              controller,
+              new FailClosed(502, "overlong_range_read", `range read exceeded expected ${alignedLen} bytes`),
+            );
             return;
           }
           let off = 0;
@@ -1792,11 +2095,19 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     });
   }
 
-  private createBoundedSliceStream(source: ReadableStream<Uint8Array>, expectedLength: number): ReadableStream<Uint8Array> {
+  private createBoundedSliceStream(
+    source: ReadableStream<Uint8Array>,
+    expectedLength: number,
+  ): ReadableStream<Uint8Array> {
     const reader = source.getReader();
     let seen = 0;
     let released = false;
-    const release = () => { if (!released) { released = true; reader.releaseLock(); } };
+    const release = () => {
+      if (!released) {
+        released = true;
+        reader.releaseLock();
+      }
+    };
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
         let readResult: ReadableStreamReadResult<Uint8Array>;
@@ -1810,7 +2121,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         const { value, done } = readResult;
         if (done) {
           release();
-          if (seen !== expectedLength) controller.error(new FailClosed(502, "truncated_range_read", `range read ended at ${seen} of ${expectedLength} bytes`));
+          if (seen !== expectedLength)
+            controller.error(
+              new FailClosed(502, "truncated_range_read", `range read ended at ${seen} of ${expectedLength} bytes`),
+            );
           else controller.close();
           return;
         }
@@ -1827,7 +2141,9 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         if (seen > expectedLength) {
           await reader.cancel().catch(() => {});
           release();
-          controller.error(new FailClosed(502, "overlong_range_read", `range read exceeded expected ${expectedLength} bytes`));
+          controller.error(
+            new FailClosed(502, "overlong_range_read", `range read exceeded expected ${expectedLength} bytes`),
+          );
           return;
         }
         if (chunk.length > 0) controller.enqueue(chunk);
@@ -1840,13 +2156,23 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   }
 
   private createVerifiedStream(
-    source: ReadableStream<Uint8Array>, expectedId: string, expectedSize: number, rangeStart?: number, rangeEnd?: number, maxBytes?: number,
+    source: ReadableStream<Uint8Array>,
+    expectedId: string,
+    expectedSize: number,
+    rangeStart?: number,
+    rangeEnd?: number,
+    maxBytes?: number,
   ): ReadableStream<Uint8Array> {
     const reader = source.getReader();
     const hasher = createIncrementalSha256();
     let pos = 0;
     let released = false;
-    const release = () => { if (!released) { released = true; reader.releaseLock(); } };
+    const release = () => {
+      if (!released) {
+        released = true;
+        reader.releaseLock();
+      }
+    };
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
         for (;;) {
@@ -1870,7 +2196,9 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
               return;
             }
             if (pos !== expectedSize || actualHex !== expectedId) {
-              controller.error(new FailClosed(502, "corrupt_object_stream", "streamed object failed SHA-256 verification"));
+              controller.error(
+                new FailClosed(502, "corrupt_object_stream", "streamed object failed SHA-256 verification"),
+              );
               return;
             }
             controller.close();
@@ -1906,9 +2234,17 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
             controller.error(err);
             return;
           }
-          if (rangeStart === undefined) { controller.enqueue(chunk); return; }
+          if (rangeStart === undefined) {
+            controller.enqueue(chunk);
+            return;
+          }
           if (chunkEnd > rangeStart && chunkStart < (rangeEnd as number)) {
-            controller.enqueue(chunk.subarray(Math.max(0, rangeStart - chunkStart), Math.min(chunk.length, (rangeEnd as number) - chunkStart)));
+            controller.enqueue(
+              chunk.subarray(
+                Math.max(0, rangeStart - chunkStart),
+                Math.min(chunk.length, (rangeEnd as number) - chunkStart),
+              ),
+            );
             return;
           }
         }
@@ -1922,16 +2258,13 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   }
 
   private async readVerified(
-    contentId: string, capability: ObjectReadCapability, now: string, maxBytes?: number,
+    contentId: string,
+    capability: ObjectReadCapability,
+    now: string,
+    maxBytes?: number,
   ): Promise<ReadResult> {
     const id = parseContentId(contentId);
-    await verifyReadCapability(
-      this.capabilityKey,
-      id,
-      this.partition,
-      capability,
-      now,
-    );
+    await verifyReadCapability(this.capabilityKey, id, this.partition, capability, now);
     const key = publishedKey(this.partition, id);
     const obKey = outboardKey(this.partition, id);
     const isRanged = capability.rangeStart !== undefined;
@@ -1949,20 +2282,37 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           if (rangeStart >= ob.header.sizeBytes || rangeEnd > ob.header.sizeBytes) {
             throw new FailClosed(416, "range_not_satisfiable", "capability range lies outside the object");
           }
-          if (maxBytes !== undefined && rangeLength > maxBytes) { overLimit = true; continue; }
+          if (maxBytes !== undefined && rangeLength > maxBytes) {
+            overLimit = true;
+            continue;
+          }
           const firstLeaf = Math.floor(rangeStart / ob.header.chunkBytes);
           const lastLeaf = Math.floor((rangeEnd - 1) / ob.header.chunkBytes);
           const alignedStart = firstLeaf * ob.header.chunkBytes;
           const alignedEnd = Math.min(ob.header.sizeBytes, (lastLeaf + 1) * ob.header.chunkBytes);
           const alignedLen = alignedEnd - alignedStart;
-          const leafHashes = await fetchAndVerifyRangeLeaves(store, obKey, ob.header, ob.layout, ob.fullBytes, firstLeaf, lastLeaf);
+          const leafHashes = await fetchAndVerifyRangeLeaves(
+            store,
+            obKey,
+            ob.header,
+            ob.layout,
+            ob.fullBytes,
+            firstLeaf,
+            lastLeaf,
+          );
           if (leafHashes === null) continue;
           const found = await store.get(key, { range: { offset: alignedStart, length: alignedLen } });
           if (!found) continue;
-          if (!Number.isSafeInteger(found.size) || found.size !== ob.header.sizeBytes) { await cancelBody(found.body); continue; }
+          if (!Number.isSafeInteger(found.size) || found.size !== ob.header.sizeBytes) {
+            await cancelBody(found.body);
+            continue;
+          }
           let aligned: Uint8Array | null;
           if (found.range !== undefined) {
-            if (!matchesExactRange(found.range, alignedStart, alignedLen)) { await cancelBody(found.body); continue; }
+            if (!matchesExactRange(found.range, alignedStart, alignedLen)) {
+              await cancelBody(found.body);
+              continue;
+            }
             aligned = await readCappedBody(found.body, alignedLen);
           } else {
             const full = await readCappedBody(found.body, found.size);
@@ -1975,7 +2325,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
             const chunkSlice = aligned.subarray(chunkOff, Math.min(alignedLen, chunkOff + ob.header.chunkBytes));
             const actual = await sha256Leaf(chunkSlice);
             const expected = leafHashes.subarray(idx * 32, (idx + 1) * 32);
-            if (!timingSafeEqualBytes(actual, expected)) { chunksValid = false; break; }
+            if (!timingSafeEqualBytes(actual, expected)) {
+              chunksValid = false;
+              break;
+            }
           }
           if (!chunksValid) continue;
           return {
@@ -1984,17 +2337,29 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           };
         }
       }
-      const found = isRanged ? await store.get(key, { range: { offset: rangeStart, length: rangeLength } }) : await store.get(key);
+      const found = isRanged
+        ? await store.get(key, { range: { offset: rangeStart, length: rangeLength } })
+        : await store.get(key);
       if (!found) continue;
       if (isRanged) {
-        if (!Number.isSafeInteger(found.size) || found.size < 0) { await cancelBody(found.body); continue; }
+        if (!Number.isSafeInteger(found.size) || found.size < 0) {
+          await cancelBody(found.body);
+          continue;
+        }
         if (rangeStart >= found.size || rangeEnd > found.size) {
           await cancelBody(found.body);
           throw new FailClosed(416, "range_not_satisfiable", "capability range lies outside the object");
         }
         if (found.range !== undefined) {
-          if (!matchesExactRange(found.range, rangeStart, rangeLength)) { await cancelBody(found.body); continue; }
-          if (maxBytes !== undefined && rangeLength > maxBytes) { await cancelBody(found.body); overLimit = true; continue; }
+          if (!matchesExactRange(found.range, rangeStart, rangeLength)) {
+            await cancelBody(found.body);
+            continue;
+          }
+          if (maxBytes !== undefined && rangeLength > maxBytes) {
+            await cancelBody(found.body);
+            overLimit = true;
+            continue;
+          }
           const slice = await readCappedBody(found.body, rangeLength);
           if (slice === null) continue;
           return { bytes: slice, head: { contentId: id, sizeBytes: found.size, servedFromReplica: i } };
@@ -2005,7 +2370,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         overLimit ||= found.size > maxBytes;
         continue;
       }
-      const bytes = maxBytes === undefined ? await readAllBytes(found.body) : await readCappedBody(found.body, found.size);
+      const bytes =
+        maxBytes === undefined ? await readAllBytes(found.body) : await readCappedBody(found.body, found.size);
       if (bytes === null) continue;
       // Verified-replica fallback: serve only bytes whose hash
       // matches the address; a corrupt or stale replica is skipped,
@@ -2182,7 +2548,11 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         sizeBytes += chunk.length;
       }
       if (sizeBytes !== staged.size) {
-        throw new FailClosed(409, "staged_checksum_mismatch", `staged stream size ${sizeBytes} disagrees with metadata size ${staged.size}`);
+        throw new FailClosed(
+          409,
+          "staged_checksum_mismatch",
+          `staged stream size ${sizeBytes} disagrees with metadata size ${staged.size}`,
+        );
       }
       const sha = await hasher.digestHex();
       return { stagingId, contentId: sha, sizeBytes, sha256: sha, stagedAt: sidecar.stagedAt };

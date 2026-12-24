@@ -377,16 +377,27 @@ export function lanterns(api,mirror=false) {
     state=run?.state??initial(0,{mode:'drift'})
     ui()
   }
+  let completed
+  function refreshReceipt(){
+    if(!completed||closed)return
+    const {label,id,result,replay}=completed
+    const receipt=api.results?.receipt?.('lanterns',id)
+    const status=!result.ok?result.reason:receipt==='private'?'Backed up privately':
+      receipt==='pending'?'Private backup pending':'Saved on device'
+    noteText=label+' · '+status+(replay?'':' · Replay in memory only')
+    ui()
+  }
+  if(api.results?.watch)api.onClose(api.results.watch(refreshReceipt))
   function finish(){
     run.end()
     saved=run.export()
     const result=record(api,lanternGame,saved)
-    noteText='Best streak '+state.best+(off?' · Offline *':'')+(result.ok?' · Saved locally':' · '+result.reason)
+    completed={label:state.score+' pts · Best streak '+state.best,id:run.id,result,replay:false}
     try {
       api.save(slot,saved)
-      if(api.local(slot,null)?.head?.id!==run.id)throw Error('No space')
-    } catch {noteText+=' · Replay in memory only'}
-    ui()
+      completed.replay=api.local(slot,null)?.head?.id===run.id
+    } catch { /* The transcript remains in memory until the cabinet closes. */ }
+    refreshReceipt()
   }
   function start(mode,restart=false){
     audio.unlock()
@@ -403,6 +414,7 @@ export function lanterns(api,mirror=false) {
     state=run.state
     last=performance.now()
     accumulator=pending=0
+    completed=null
     noteText=''
     canvas.focus({preventScroll:true})
     ui()
@@ -507,6 +519,7 @@ export function lanterns(api,mirror=false) {
     if(clear.textContent==='Clear replay'){clear.textContent='Confirm clear';return}
     api.save(slot,null)
     saved=api.local(slot,null)
+    completed=null
     noteText=saved?'Could not clear replay':'Replay cleared · Personal scores unchanged'
     clear.textContent='Clear replay'
     ui()

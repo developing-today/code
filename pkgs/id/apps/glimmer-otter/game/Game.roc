@@ -842,7 +842,8 @@ parse_u64_bytes = |bytes| {
                 BadNum => BadNum
                 Parsed(n) =>
                     if b >= 48 and b <= 57 {
-                        if n > 1000000000 { BadNum }
+                        # Room for a clock-sized seed, and still no overflow.
+                        if n > 1000000000000000000 { BadNum }
                         else { Parsed(n * 10 + (b - 48).to_u64()) }
                     } else {
                         BadNum
@@ -868,7 +869,8 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     len = List.len(bytes)
-    if len < 7 or len > 700 {
+    # Every stroke is in the save, so leave room for a long evening's play.
+    if len < 7 or len > 20000 {
         init(0)
     } else {
         header = List.take_first(bytes, 4)
@@ -942,6 +944,16 @@ s2_opt = play(s1_opt, "ssssddddwaaawwddddwddsdwddwwxsssaasxaawaawwaaxaadwzaaa")
 
 # Test 1: Wall blocking and unchanged state/tape
 expect play(init(0), "aw") == init(0)
+# A browser starts the run with the clock as its seed, and a save keeps it.
+expect {
+    m = play(init(1766560007919), "dd")
+    m.tape == "dd" and restore(snapshot(m)) == m
+}
+# So does a run of a thousand keys: diving and surfacing count too.
+expect {
+    long = play(init(0), "dd${Str.join_with(List.repeat("z", 1000), "")}")
+    Str.count_utf8_bytes(long.tape) > 700 and restore(snapshot(long)) == long
+}
 expect play(init(0), "q") == init(0)
 
 # Test 2: Current pushes once per stroke; bracing resists current at +1 air cost

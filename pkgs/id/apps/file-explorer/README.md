@@ -1,6 +1,6 @@
 # File Explorer
 
-Multi-platform two-pane File Explorer composed with `id-layout` (`Layout.preset_side_panel` + `Layout.solve`).
+Multi-platform two-pane File Explorer composed with `id-layout` (`Layout.preset_side_panel` + `Layout.solve`). Declared in `app.toml` (`id = "file-explorer"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/file-explorer`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/file-explorer-web.wasm"`, `purity = "impure"`, `permissions = ["client.file.read"]`), it supports all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 7 inline `expect` tests.
 
 ## Features
 

@@ -122,20 +122,131 @@ test("ordered launch burst compares single-shard counts with the original multi-
   for (const shards of [2,1]) {
     const db = catalogDb();
     t.after(db.close);
-    let statements = 0, scans = 0, quotas = 0;
+    let statements = 0, scans = 0, quotas = 0, counted = 0;
     const c = new Catalog({exec(query,...args) {
       statements++;
       if (/count\(\*\).*FROM visits WHERE id = \? AND seen >/s.test(query)) scans++;
       if (/^SELECT count\(\*\) AS n FROM (visits|visit_order)$/.test(query)) quotas++;
+      if (/^SELECT coalesce\(sum\(n\), 0\) AS n FROM (visit_users|table_counts)/.test(query)) counted++;
       return db.sql.exec(query,...args);
     }},[{...app,shards}]);
     statements = 0;
     for (let i=0;i<users;i++) db.transactionSync(()=>
       c.write(actor(i),visit(i,"burst-session",100),100));
-    t.diagnostic(JSON.stringify({shards,users,statements,occupancyAggregates:scans,capacityChecks:quotas}));
+    t.diagnostic(JSON.stringify({shards,users,statements,occupancyAggregates:scans,capacityScans:quotas,capacityCounters:counted}));
     assert.equal(scans,shards === 1 ? 1 : users);
-    assert.equal(quotas,users*2);
+    // Both capacity checks read trigger-kept counters, never a full count (#29589).
+    assert.equal(quotas,0);
+    assert.equal(counted,users*2);
     const row = c.read(actor(0),100).listings[0];
     assert.deepEqual([row.active,row.peak,row.shardPeak,row.users],[users,users,users,users]);
   }
+});
+
+test("#29589 counters: a store written before the lifetime counters counts its visits once, then follows every write", t=>{
+  const db = catalogDb();
+  t.after(db.close);
+  db.sql.exec(`CREATE TABLE visits (id TEXT NOT NULL, actor TEXT NOT NULL, shard INTEGER NOT NULL, seen INTEGER, PRIMARY KEY(id, actor))`);
+  db.sql.exec(`CREATE TABLE visit_order (id TEXT NOT NULL, actor TEXT NOT NULL, session TEXT NOT NULL, started INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(id, actor))`);
+  for (let i=0;i<300;i++) {
+    db.sql.exec("INSERT INTO visits VALUES (?,?,1,NULL)", i%3 ? app.id : "other", actor(1000+i).id);
+    db.sql.exec("INSERT INTO visit_order VALUES (?,?,'s',1,NULL)", app.id, actor(1000+i).id);
+  }
+  let c = new Catalog(db.sql,[app]);
+  const users = () => JSON.parse(c.responseBody(actor(0),100,100)).listings[0].users;
+  assert.equal(users(), 200);
+  assert.deepEqual(db.sql.exec("SELECT id, n FROM visit_users ORDER BY id").toArray(), [{id:"app",n:200},{id:"other",n:100}]);
+  assert.equal(db.sql.exec("SELECT n FROM table_counts WHERE name='visit_order'").toArray()[0].n, 300);
+  for (let i=0;i<5;i++) db.transactionSync(()=>c.write(actor(i),visit(i,"burst-session",100),100));
+  // A renewal or a second session for the same account adds no lifetime user.
+  db.transactionSync(()=>c.write(actor(0),visit(0,"burst-session",100,2),101));
+  assert.equal(users(), 205);
+  // Reopening the object keeps the counters instead of counting again.
+  c = new Catalog(db.sql,[app]);
+  assert.equal(users(), 205);
+  assert.equal(db.sql.exec("SELECT n FROM table_counts WHERE name='visit_order'").toArray()[0].n, 305);
+  assert.deepEqual(db.sql.exec("SELECT n FROM visit_users WHERE id='app'").toArray()[0].n,
+    db.sql.exec("SELECT count(*) AS n FROM visits WHERE id='app'").toArray()[0].n);
+});
+
+test("#29589 capacity: at 100,000 visit records a new account recycles closed records and keeps lifetime users; live leases still refuse", t=>{
+  const db = catalogDb();
+  t.after(db.close);
+  let c = new Catalog(db.sql,[app]);
+  const users = now => JSON.parse(c.responseBody(actor(0),100,now)).listings[0].users;
+  const fill = seen => db.transactionSync(()=>db.sql.exec(`WITH RECURSIVE rows(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM rows WHERE n<99999)
+    INSERT INTO visits(id,actor,shard,seen) SELECT ?,printf('u-%064x',n+100000),1,? FROM rows`, app.id, seen));
+  const size = () => db.sql.exec("SELECT count(*) AS n FROM visits").toArray()[0].n;
+  // Every record closed: the next account is admitted and counted, and the table stays at the cap.
+  fill(null);
+  assert.equal(users(100), 100000);
+  db.transactionSync(()=>c.write(actor(1),visit(1,"burst-session",100),100));
+  assert.equal(users(100), 100001);
+  assert.ok(size() <= 100000 && size() > 99900, String(size()));
+  assert.equal(db.sql.exec("SELECT n FROM table_counts WHERE name='visits'").toArray()[0].n, size());
+  // The newcomer's own record is the newest, so it is never the first recycled.
+  assert.equal(db.sql.exec("SELECT count(*) AS n FROM visits WHERE actor=?", actor(1).id).toArray()[0].n, 1);
+  // A full directory of live leases still refuses a new account.
+  const live = catalogDb();
+  t.after(live.close);
+  c = new Catalog(live.sql,[app]);
+  live.transactionSync(()=>live.sql.exec(`WITH RECURSIVE rows(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM rows WHERE n<99999)
+    INSERT INTO visits(id,actor,shard,seen) SELECT ?,printf('u-%064x',n+100000),1,? FROM rows`, app.id, 100));
+  assert.throws(()=>live.transactionSync(()=>c.write(actor(2),visit(2,"burst-session",100),100)), {status:409});
+  // Once those leases expire, the same account is admitted.
+  live.transactionSync(()=>c.write(actor(2),visit(2,"burst-session",200000),200000));
+  assert.equal(JSON.parse(c.responseBody(actor(0),100,200000)).listings[0].users, 100001);
+});
+
+test("#29589 retired keys: a recycled account that returns is not counted twice, the newest keys are kept, and older counters survive the upgrade", t=>{
+  const db = catalogDb();
+  t.after(db.close);
+  let c = new Catalog(db.sql,[app],{retiredKeys:40});
+  const users = now => JSON.parse(c.responseBody(actor(0),100,now)).listings[0].users;
+  const count = q => db.sql.exec(q).toArray()[0].n;
+  const join = (i, now = 100) => db.transactionSync(()=>c.write(actor(i),visit(i,"burst-session",now),now));
+  db.transactionSync(()=>db.sql.exec(`WITH RECURSIVE rows(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM rows WHERE n<99999)
+    INSERT INTO visits(id,actor,shard,seen) SELECT ?,printf('u-%064x',n+100000),1,NULL FROM rows`, app.id));
+  join(1);
+  assert.equal(users(100), 100001);
+  // The first 32 closed records were recycled and their keys retired.
+  assert.equal(count("SELECT count(*) AS n FROM visit_retired"), 32);
+  assert.equal(count(`SELECT count(*) AS n FROM visit_retired WHERE actor = '${actor(100000).id}'`), 1);
+  // Returning accounts take their key back and add no lifetime user.
+  join(100000);
+  join(100031);
+  assert.equal(users(100), 100001);
+  assert.equal(count("SELECT count(*) AS n FROM visit_retired"), 30);
+  // A second recycle at capacity keeps only the newest 40 retired keys.
+  for (let i=2;count("SELECT count(*) AS n FROM visits")<100000;i++) join(i);
+  const before = users(100);
+  join(500);
+  assert.equal(users(100), before+1);
+  assert.equal(count("SELECT count(*) AS n FROM visit_retired"), 40);
+  // The oldest retired key was dropped, so that account counts once more.
+  assert.equal(count(`SELECT count(*) AS n FROM visit_retired WHERE actor = '${actor(100001).id}'`), 0);
+  join(100001);
+  assert.equal(users(100), before+2);
+  // A newer retired key still holds.
+  const kept = db.sql.exec("SELECT actor FROM visit_retired ORDER BY seq DESC LIMIT 1").toArray()[0].actor;
+  db.transactionSync(()=>c.write({id:kept},{...ping,owner:kept,lease:{session:"burst-session",started:100,revision:1}},100));
+  assert.equal(users(100), before+2);
+  // The visits counter still matches the table after both recycles.
+  assert.equal(count("SELECT n FROM table_counts WHERE name='visits'"), count("SELECT count(*) AS n FROM visits"));
+
+  // A store counted before retired keys existed keeps its counters on upgrade.
+  const old = catalogDb();
+  t.after(old.close);
+  new Catalog(old.sql,[app]);
+  for (const name of ["visits_users_first","visits_retire_delete"]) old.sql.exec(`DROP TRIGGER ${name}`);
+  old.sql.exec("DROP TABLE visit_retired");
+  old.sql.exec(`CREATE TRIGGER visits_users_insert AFTER INSERT ON visits BEGIN
+    INSERT INTO visit_users(id, n) VALUES (NEW.id, 1) ON CONFLICT(id) DO UPDATE SET n = n + 1; END`);
+  old.sql.exec("INSERT INTO visit_users(id, n) VALUES (?, 500)", app.id);
+  c = new Catalog(old.sql,[app]);
+  assert.equal(JSON.parse(c.responseBody(actor(0),100,100)).listings[0].users, 500);
+  old.transactionSync(()=>c.write(actor(7),visit(7,"burst-session",100),100));
+  assert.equal(JSON.parse(c.responseBody(actor(0),100,100)).listings[0].users, 501);
+  const names = old.sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE 'visits_users%'").toArray().map(r=>r.name);
+  assert.deepEqual(names, ["visits_users_first"]);
 });

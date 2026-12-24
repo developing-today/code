@@ -89,7 +89,15 @@ fn rate_limiter_and_owner_tracker_enforce_windows_and_concurrency() {
 
     let mut gate = ServingGate::new(agg_limits);
     let served = gate
-        .serve_fetch("owner-b", "share-1", "reader-1", &[40, 40], 0, &limits, 1_000)
+        .serve_fetch(
+            "owner-b",
+            "share-1",
+            "reader-1",
+            &[40, 40],
+            0,
+            &limits,
+            1_000,
+        )
         .unwrap();
     assert_eq!(served.objects, 2);
     assert_eq!(

@@ -112,3 +112,10 @@ wrong-seat pin cannot open anything on its own. An available shortcut
 requests a fresh phone-side authorization check, never a checklist edit.
 This is not a Wear OS tile or watchOS complication. Both need native lifecycle,
 accessibility and on-device verification under #22596.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/checklist/app.toml` (`id = "checklist"`, `version = "0.1.0"`, `route = "/checklist"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/checklist-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`core/App.roc` `wants = |_model| "{}"`, while `records` emits `"graph_records"` triples for live items in the open list)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (26 `expect` checks via `roc test pkgs/id/apps/checklist/core/main.roc`)

@@ -60,6 +60,17 @@ impl Surface {
             Self::AudioOut => "audio_out",
         }
     }
+
+    /// Resolve a surface from its report label (`"render"`, `"input"`, or `"audio_out"`).
+    #[must_use]
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "render" => Some(Self::Render),
+            "input" => Some(Self::Input),
+            "audio_out" => Some(Self::AudioOut),
+            _ => None,
+        }
+    }
 }
 
 /// The presenter's affordances as a v1 device manifest.
@@ -149,6 +160,33 @@ impl SurfaceGrants {
     #[must_use]
     pub fn labels(&self) -> Vec<&'static str> {
         self.granted.iter().map(|surface| surface.label()).collect()
+    }
+
+    /// Number of granted presenter surfaces.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.granted.len()
+    }
+
+    /// Whether no presenter surfaces are granted.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.granted.is_empty()
+    }
+
+    /// Whether every declared presenter surface is granted.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.granted.len() == Surface::ALL.len()
+    }
+
+    /// Surfaces not granted by this set, in declaration order.
+    #[must_use]
+    pub fn missing(&self) -> Vec<Surface> {
+        Surface::ALL
+            .into_iter()
+            .filter(|surface| !self.allows(*surface))
+            .collect()
     }
 }
 
@@ -259,5 +297,33 @@ mod tests {
 
         assert!(SurfaceGrants::from_granted_names(&["Screne".to_owned()]).is_err());
         assert_eq!(SurfaceGrants::default().labels(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn surface_label_round_trip_and_grant_inspection_helpers() {
+        for surface in Surface::ALL {
+            assert_eq!(Surface::from_label(surface.label()), Some(surface));
+        }
+        assert_eq!(Surface::from_label("unknown"), None);
+
+        let empty = SurfaceGrants::default();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert!(!empty.is_full());
+        assert_eq!(empty.missing(), Surface::ALL.to_vec());
+
+        let full = SurfaceGrants::all();
+        assert!(!full.is_empty());
+        assert_eq!(full.len(), 3);
+        assert!(full.is_full());
+        assert!(full.missing().is_empty());
+
+        let render_only = SurfaceGrants::from_granted_names(&["Screen".to_owned()]).unwrap();
+        assert_eq!(render_only.len(), 1);
+        assert!(!render_only.is_full());
+        assert_eq!(
+            render_only.missing(),
+            vec![Surface::Input, Surface::AudioOut]
+        );
     }
 }

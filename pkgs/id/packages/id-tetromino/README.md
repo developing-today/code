@@ -43,3 +43,24 @@ clears, and reports the longest streak of consecutive clearing drops.
 Invalid or oversized replays are rejected before scoring. Existing
 `Score.evaluate` still returns the same points, lines and turns. This is
 local-only verification, not a hosted score or leaderboard.
+
+## Exported modules and API
+
+- **`PieceCells`** (`PieceCells.roc`)
+  - Types: `Kind := [I, J, L, O, S, T, Z]`, `Facing := [Spawn, Right, Reverse, Left]`, `Cell := { x : U64, y : U64 }`.
+  - Functions: `clockwise : Facing -> Facing` (advances a `Facing` one quarter-turn clockwise), `cells : Kind, Facing -> List(Cell)`.
+- **`Well`** (`Well.roc`)
+  - Types: `Board := { rows : List(U64) }`, `Failure := [InvalidRows, CannotPlace]`, `Landing := { board : Board, y : U64, distance : U64 }`, `Cleared := { board : Board, rows : List(U64) }`.
+  - Functions: `empty`, `from_rows`, `row_masks`, `can_place`, `hard_drop`, `clear_full`.
+- **`Bag`** (`Bag.roc`)
+  - Types: `Draw := { pieces : List(PieceCells.Kind), next_seed : U64 }`.
+  - Functions: `draw : U64 -> Draw`.
+- **`Game`** (`Game.roc`)
+  - Types: `State := { board : Well.Board, current : PieceCells.Kind, queue : List(PieceCells.Kind), seed : U64, topped_out : Bool }`, `Played := { state : State, cleared : List(U64), landing_row : U64, distance : U64 }`, `Failure := [GameOver, InvalidDrop]`.
+  - Functions: `new`, `start_on`, `next_three`, `drop`.
+- **`Replay`** (`Replay.roc`)
+  - Types: `Move := { facing : PieceCells.Facing, column : U64 }`, `Turn := { landed : U64, distance : U64, cleared : List(U64) }`, `Proof := { final : Game.State, turns : List(Turn) }`, `Failure := [TooManyMoves, InvalidAt({ index : U64, reason : Game.Failure })]`.
+  - Functions: `play`.
+- **`Score`** (`Score.roc`)
+  - Types: `Summary := { points : U64, lines : U64, turns : U64 }`, `Breakdown`.
+  - Functions: `evaluate`, `audit`.

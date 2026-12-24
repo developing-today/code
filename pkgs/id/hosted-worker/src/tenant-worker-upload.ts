@@ -90,8 +90,13 @@ export class CloudflareTenantWorkerUploader implements TenantWorkerUploader {
   };
 
   constructor(config: CloudflareTenantWorkerUploaderConfig) {
-    if (!ACCOUNT_ID.test(config.accountId) || !config.apiToken.trim() ||
-        !NAMESPACE.test(config.dispatchNamespace) || !config.module.trim()) throw unavailable();
+    if (
+      !ACCOUNT_ID.test(config.accountId) ||
+      !config.apiToken.trim() ||
+      !NAMESPACE.test(config.dispatchNamespace) ||
+      !config.module.trim()
+    )
+      throw unavailable();
     if (config.timeoutMs !== undefined && (!Number.isSafeInteger(config.timeoutMs) || config.timeoutMs <= 0)) {
       throw unavailable();
     }
@@ -115,9 +120,7 @@ export class CloudflareTenantWorkerUploader implements TenantWorkerUploader {
     this.metrics.digestCacheMisses++;
     const pending = crypto.subtle
       .digest("SHA-256", this.moduleBytes as BufferSource)
-      .then((digest) =>
-        Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""),
-      )
+      .then((digest) => Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""))
       .catch((err) => {
         this.cachedDigest = null;
         throw err;
@@ -154,7 +157,11 @@ export class CloudflareTenantWorkerUploader implements TenantWorkerUploader {
     };
     const body = new FormData();
     body.set("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }), "metadata.json");
-    body.set("tenant.js", new Blob([this.moduleBytes as BlobPart], { type: "application/javascript+module" }), "tenant.js");
+    body.set(
+      "tenant.js",
+      new Blob([this.moduleBytes as BlobPart], { type: "application/javascript+module" }),
+      "tenant.js",
+    );
     const url = `https://api.cloudflare.com/client/v4/accounts/${this.config.accountId}/workers/dispatch/namespaces/${this.config.dispatchNamespace}/scripts/${scriptName}`;
     let timedOut = false;
     let externallyAborted = false;
@@ -197,17 +204,28 @@ export class CloudflareTenantWorkerUploader implements TenantWorkerUploader {
         throw new FailClosed(503, "tenant_worker_upload_aborted", "tenant Worker upload was aborted");
       }
       this.metrics.uploadsFailed++;
-      throw new FailClosed(503, "tenant_worker_upload_failed", "tenant Worker upload could not reach the management API");
+      throw new FailClosed(
+        503,
+        "tenant_worker_upload_failed",
+        "tenant Worker upload could not reach the management API",
+      );
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       if (opts.signal !== undefined) opts.signal.removeEventListener("abort", onExternalAbort);
     }
     // Provider bodies can contain arbitrary diagnostics; do not echo them or
     // mint a receipt on a 2xx envelope carrying failure/missing identity.
-    const envelope = await response.json().catch(() => null) as { success?: unknown; result?: { id?: unknown } } | null;
+    const envelope = (await response.json().catch(() => null)) as {
+      success?: unknown;
+      result?: { id?: unknown };
+    } | null;
     if (!response.ok || envelope?.success !== true || envelope.result?.id !== scriptName) {
       this.metrics.uploadsFailed++;
-      throw new FailClosed(503, "tenant_worker_upload_failed", "tenant Worker upload was not acknowledged for the expected script");
+      throw new FailClosed(
+        503,
+        "tenant_worker_upload_failed",
+        "tenant Worker upload was not acknowledged for the expected script",
+      );
     }
     this.metrics.uploadsSucceeded++;
     return { tenantId, databaseId, jurisdiction, scriptName, moduleDigest };
@@ -218,10 +236,20 @@ export class CloudflareTenantWorkerUploader implements TenantWorkerUploader {
  * explicitly configured. Tenant scripts never receive these bindings. */
 export function tenantWorkerUploaderFromEnv(env: TenantWorkerUploadEnv): TenantWorkerUploader | null {
   if (env.TENANT_WORKER_UPLOADER) return env.TENANT_WORKER_UPLOADER;
-  if (!env.WFP_PROVISIONING_ACCOUNT_ID || !env.WFP_PROVISIONING_API_TOKEN ||
-      !env.TENANT_WORKER_DISPATCH_NAMESPACE || !env.TENANT_WORKER_MODULE || !env.TENANT_WORKER_BLOB_BUCKETS) return null;
+  if (
+    !env.WFP_PROVISIONING_ACCOUNT_ID ||
+    !env.WFP_PROVISIONING_API_TOKEN ||
+    !env.TENANT_WORKER_DISPATCH_NAMESPACE ||
+    !env.TENANT_WORKER_MODULE ||
+    !env.TENANT_WORKER_BLOB_BUCKETS
+  )
+    return null;
   let buckets: unknown;
-  try { buckets = JSON.parse(env.TENANT_WORKER_BLOB_BUCKETS); } catch { throw unavailable(); }
+  try {
+    buckets = JSON.parse(env.TENANT_WORKER_BLOB_BUCKETS);
+  } catch {
+    throw unavailable();
+  }
   if (typeof buckets !== "object" || buckets === null || Array.isArray(buckets)) throw unavailable();
   return new CloudflareTenantWorkerUploader({
     accountId: env.WFP_PROVISIONING_ACCOUNT_ID,

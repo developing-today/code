@@ -3,7 +3,7 @@
 ## Scope and Context
 
 - **Batch / Track**: `21513-b572` / Track A (`A760-A762`)
-- **Primary Paper**: Butler W. Lampson, *"A Note on the Confinement Problem"*, *Communications of the ACM*, Vol. 16, No. 10, pp. 613-615 (1973)
+- **Primary Paper**: Butler W. Lampson, _"A Note on the Confinement Problem"_, _Communications of the ACM_, Vol. 16, No. 10, pp. 613-615 (1973)
 - **Secondary References**:
   - [The Confinement Problem in the Presence of Faults (ICFEM 2012)](https://harrisonwl.github.io/assets/papers/icfem12.pdf)
   - [Sandboxes & Execution Isolation Overview](https://ai.engineer/topics/sandboxes-and-execution-isolation)

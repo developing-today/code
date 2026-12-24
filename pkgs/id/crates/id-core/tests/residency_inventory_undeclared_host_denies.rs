@@ -77,7 +77,8 @@ fn complete_inventory() -> Inventory {
 #[test]
 fn missing_execution_host_without_absent_declaration_denies_processing_plane() {
     let mut inv = complete_inventory();
-    inv.resources.retain(|r| r.kind != ResourceKind::ExecutionHost);
+    inv.resources
+        .retain(|r| r.kind != ResourceKind::ExecutionHost);
     let scope = Scope::Scoped(sample_policy());
 
     match admit_world_create(&inv, &scope, NOW, &OK) {

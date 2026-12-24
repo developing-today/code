@@ -12,11 +12,11 @@ The `pg_foreign_table` system catalog stores auxiliary metadata specific to fore
 
 ## 2. Catalog Schema (`pg_foreign_table` Columns)
 
-| Column | Type | References | Description |
-| --- | --- | --- | --- |
-| `ftrelid` | `oid` | `pg_class.oid` | OID of the `pg_class` entry representing this foreign table. |
-| `ftserver` | `oid` | `pg_foreign_server.oid` | OID of the foreign server backing this foreign table. |
-| `ftoptions` | `text[]` | -- | Foreign table options stored as `"keyword=value"` strings. |
+| Column      | Type     | References              | Description                                                  |
+| ----------- | -------- | ----------------------- | ------------------------------------------------------------ |
+| `ftrelid`   | `oid`    | `pg_class.oid`          | OID of the `pg_class` entry representing this foreign table. |
+| `ftserver`  | `oid`    | `pg_foreign_server.oid` | OID of the foreign server backing this foreign table.        |
+| `ftoptions` | `text[]` | --                      | Foreign table options stored as `"keyword=value"` strings.   |
 
 ## 3. Catalog Join Chain and Inspection Patterns
 

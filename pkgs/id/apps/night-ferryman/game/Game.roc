@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocText
+import kit.Tape
 
 # Shore markers occupy rows 0 and 8. A ferry in the adjacent water
 # cell rides with the dock until the pilot rows away or drops anchor.
@@ -221,15 +223,8 @@ snapshot = |m| {
     "N1${pad}${m.shift.to_str()}${m.pending}${m.tape}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |acc, b| tick(queue(acc, as_text([b]))))
+play = |start, tape| Tape.play(start, tape, |acc, key| tick(queue(acc, key)))
 
 restore : Str -> Model
 restore = |text| {
@@ -237,12 +232,12 @@ restore = |text| {
     if List.len(bytes) < 5 or List.len(bytes) > 125 {
         init(0)
     } else {
-        shift = match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 2 }))) {
+        shift = match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 2 }))) {
             Ok(n) => n
             Err(_) => 0
         }
-        played = play(init(shift), as_text(List.drop_first(bytes, 5)))
-        m = queue(played, as_text(List.sublist(bytes, { start: 4, len: 1 })))
+        played = play(init(shift), RocText.text_of(List.drop_first(bytes, 5)))
+        m = queue(played, RocText.text_of(List.sublist(bytes, { start: 4, len: 1 })))
         if snapshot(m) == text { m } else { init(0) }
     }
 }

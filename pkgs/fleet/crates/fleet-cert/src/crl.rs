@@ -154,7 +154,7 @@ pub(crate) fn read_crl(path: &Path) -> Result<Vec<u8>> {
             std::str::from_utf8(&bytes).map_err(|_| CertError::manifest("CRL PEM is not UTF-8"))?;
         pem_decode_all(text)?
             .into_iter()
-            .find(|(label, _)| label == "X509 CRL" || label == "CRL")
+            .find(|(label, _)| label == "X509 CRL")
             .map(|(_, der)| der)
             .ok_or_else(|| CertError::manifest("PEM file contains no X509 CRL block"))
     } else {

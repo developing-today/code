@@ -32,6 +32,11 @@ exit with status `0`.
   active compiler pin in `pkgs/id/nix/roc-version` and the resolved Roc
   entrypoint.
 
+For automation, `check <bundle> --json` writes the validated schema-1 receipt
+as one JSON line only after every check passes. A failure still returns status
+`1` and reports its reason on stderr with no stdout. Without `--json`,
+the success message remains human-readable. JSON output is not an attestation.
+
 The expected compiler version pin is read from `pkgs/id/nix/roc-version`.
 Version checks enforce a 15-second timeout and `roc build` enforces a
 240-second timeout; the compiler binary's SHA-256 is re-checked after both

@@ -16,12 +16,12 @@ Declared in `app.toml`:
 
 ## Hosts and checks
 
-Use `example` to try it, `help` for usage, and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it, `help` for usage, and `reset` to start over. `core/App.roc` also includes `id-utility-kit` workspace commands (`samples`, `sample suv-plus1|sedan|truck|winter`, `preset save|load|del <name>`, `presets`, `history [clear]`, `pin a|b [<seq>]|clear`, `compare` with no arguments to compare pinned slots, `undo`, `redo`, and `export csv|md|json|graph`). Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original `compare` inputs in plain text.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory (`pkgs/id/apps/tyre-size-compare/`):
 
 ```sh
-roc test core/main.roc        # 6 expect checks in core/App.roc
+roc test core/main.roc        # 20 expect checks in core/App.roc
 bash program/build.sh         # builds program/tyre-size-compare.wasm
 bash web/build.sh             # builds web/tyre-size-compare-web.wasm
 bash stdio/build.sh           # builds stdio/tyre-size-compare-stdio

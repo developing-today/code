@@ -44,6 +44,13 @@ Every view is a projection for one viewer, picked with `as p1` to `as p6` or `as
 | `new <seed> [players] [stack]` | Start a match of 2 to 6 seats with stacks of 100 to 100000 |
 | `help`, `quit`                 | Show the commands, or end the session                      |
 
+## Manifest (`app.toml`)
+
+- **App**: `id = "holdem"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
+- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `mode = "adapter"`, `route = "/holdem"`, `wasm_bundle = "web/holdem-web.wasm"`
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:

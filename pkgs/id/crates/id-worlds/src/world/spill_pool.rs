@@ -124,6 +124,27 @@ impl PoolMember {
             && journal_tip.saturating_sub(self.replay_position) <= max_catch_up_lag
             && self.tip_observation_cycles >= READER_OBSERVATION_CYCLES
     }
+
+    /// Observed replay lag behind `journal_tip`, or `None` if the reported
+    /// replay position exceeds the observed journal tip.
+    #[must_use]
+    pub const fn lag(&self) -> Option<u64> {
+        self.journal_tip.checked_sub(self.replay_position)
+    }
+
+    /// Whether this member is authenticated, reachable, and replayed to the
+    /// exact observed journal tip.
+    #[must_use]
+    pub const fn is_caught_up(&self) -> bool {
+        self.authenticated && self.reachable && self.replay_position == self.journal_tip
+    }
+
+    /// Additional consecutive within-bound observation cycles needed before
+    /// this member satisfies the reader-join observation window.
+    #[must_use]
+    pub const fn remaining_observation_cycles(&self) -> u8 {
+        READER_OBSERVATION_CYCLES.saturating_sub(self.tip_observation_cycles)
+    }
 }
 
 /// Grantor-side roster. Only explicitly configured identities can be
@@ -204,6 +225,31 @@ impl SpillPool {
     /// Iterate configured members in deterministic lexical identity order.
     pub fn members(&self) -> impl Iterator<Item = &PoolMember> {
         self.members.values()
+    }
+
+    /// Whether `identity` is present in the grantor roster.
+    #[must_use]
+    pub fn contains(&self, identity: &str) -> bool {
+        self.members.contains_key(identity)
+    }
+
+    /// Count configured members currently reported as authenticated and reachable.
+    #[must_use]
+    pub fn reachable_count(&self) -> usize {
+        self.members
+            .values()
+            .filter(|member| member.authenticated && member.reachable)
+            .count()
+    }
+
+    /// Count configured members currently reported as authenticated, reachable,
+    /// and healthy.
+    #[must_use]
+    pub fn healthy_count(&self) -> usize {
+        self.members
+            .values()
+            .filter(|member| member.authenticated && member.reachable && member.healthy)
+            .count()
     }
 
     /// Count configured members currently eligible for a grant at `journal_tip`.
@@ -346,6 +392,32 @@ impl FailoverPlan {
     #[must_use]
     pub const fn pre_grant_tip(&self) -> u64 {
         self.pre_grant_tip
+    }
+
+    /// Whether this failover plan fences a standing holder before granting.
+    #[must_use]
+    pub fn requires_revoke(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|action| matches!(action, LeaseAction::Revoke { .. }))
+    }
+
+    /// The successor holder identity named by the plan's grant action.
+    #[must_use]
+    pub fn successor(&self) -> Option<&str> {
+        self.actions.iter().find_map(|action| match action {
+            LeaseAction::Grant { holder, .. } => Some(holder.as_str()),
+            LeaseAction::Revoke { .. } => None,
+        })
+    }
+
+    /// The epoch established by the plan's grant action.
+    #[must_use]
+    pub fn grant_epoch(&self) -> Option<u64> {
+        self.actions.iter().find_map(|action| match action {
+            LeaseAction::Grant { epoch, .. } => Some(*epoch),
+            LeaseAction::Revoke { .. } => None,
+        })
     }
 }
 
@@ -1240,5 +1312,34 @@ mod tests {
         pool.configure("node-a");
         assert_eq!(pool.len(), 2);
         assert_eq!(pool.eligible_count(20, 0), 1);
+        assert!(pool.contains("node-a"));
+        assert!(!pool.contains("node-z"));
+        assert_eq!(pool.reachable_count(), 1);
+        assert_eq!(pool.healthy_count(), 1);
+
+        let a = pool.member("node-a").unwrap();
+        assert_eq!(a.remaining_observation_cycles(), READER_OBSERVATION_CYCLES);
+        assert!(!a.is_caught_up());
+
+        let b = pool.member("node-b").unwrap();
+        assert_eq!(b.lag(), Some(0));
+        assert!(b.is_caught_up());
+        assert_eq!(b.remaining_observation_cycles(), 0);
+    }
+
+    #[test]
+    fn failover_plan_introspection_reports_revoke_successor_and_epoch() {
+        let mut pool = SpillPool::default();
+        eligible_member(&mut pool, "node-b", 12, 0);
+
+        let mut lease = WriteLease::bootstrap();
+        lease
+            .apply_handoff(DO_WRITE_LEASE_HOLDER, "node-a", 1, Some(30_000), 0)
+            .unwrap();
+        let plan = pool.plan_failover(&lease, 40_000, 12, 0).unwrap();
+        assert!(plan.requires_revoke());
+        assert_eq!(plan.successor(), Some("node-b"));
+        assert_eq!(plan.grant_epoch(), Some(3));
+        assert_eq!(plan.pre_grant_tip(), 12);
     }
 }

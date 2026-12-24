@@ -90,6 +90,26 @@ Cursor := {}.{
     ## Inclusive event count in a replay window `{ first, last }` (0 if inverted).
     window_len : { first : U64, last : U64 } -> U64
     window_len = |window| if window.last < window.first { 0 } else { window.last - window.first + 1 }
+
+    ## Next sequence ID expected after `committed`, saturating at `U64` max.
+    next_expected : U64 -> U64
+    next_expected = |committed| if committed == 18446744073709551615 { committed } else { committed + 1 }
+
+    ## True when `sequence` lies within the inclusive window `[first, last]`.
+    is_in_window : U64, { first : U64, last : U64 } -> Bool
+    is_in_window = |sequence, window| window.first <= window.last and sequence >= window.first and sequence <= window.last
+
+    ## Ceiling number of replay pages of size `limit` required to reach `head`.
+    ## Returns `0` when already caught up or when `limit == 0`.
+    replay_pages : U64, U64, U64 -> U64
+    replay_pages = |committed, head, limit| {
+        remaining = lag(committed, head)
+        if remaining == 0 or limit == 0 {
+            0
+        } else {
+            ((remaining - 1) / limit) + 1
+        }
+    }
 }
 
 expect Cursor.lag(3, 10) == 7
@@ -104,3 +124,12 @@ expect !Cursor.needs_snapshot(2, 12, 10)
 expect Cursor.window_len({ first: 4, last: 7 }) == 4
 expect Cursor.window_len({ first: 4, last: 4 }) == 1
 expect Cursor.window_len({ first: 8, last: 4 }) == 0
+expect Cursor.next_expected(0) == 1
+expect Cursor.next_expected(18446744073709551615) == 18446744073709551615
+expect Cursor.is_in_window(5, { first: 4, last: 7 })
+expect !Cursor.is_in_window(3, { first: 4, last: 7 })
+expect !Cursor.is_in_window(5, { first: 8, last: 4 })
+expect Cursor.replay_pages(3, 10, 3) == 3
+expect Cursor.replay_pages(4, 10, 3) == 2
+expect Cursor.replay_pages(10, 10, 3) == 0
+expect Cursor.replay_pages(3, 10, 0) == 0

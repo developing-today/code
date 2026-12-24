@@ -9,7 +9,7 @@
 
 ## Implementation
 
-At the counter, seven standard jacket colors are always available. House lights is the default. Winter glass and Lantern parade replace selected furniture colors, cabinet lighting, fixture names, room arrangements of music, sound cues and beverage labels when chosen. The house garden melody remains editable. Reverting a look does not remove a jacket. Skin selection reloads the view through the host callback. The view is personal and the rest of the room remains shared.
+At the counter, seven standard jacket colors are always available. House lights is the default. Winter glass and Lantern parade replace selected furniture colors, cabinet lighting, fixture names, room arrangements of music, sound cues and beverage labels when chosen. The house garden melody remains editable. Reverting a look does not remove a jacket. `wardrobe.mjs` exports `skin(api)`, `visit(api, room)`, `tailor(api, action, id)`, `stitch(c, color)`, and `wardrobe(api)`. `skin(api)` maps the active pack (`house`, `frost`, `parade`) to its `themeId` and attaches `overrides` adapted from `api.marks` (`S15.10`–`S15.14`, including `spriteOverrides`, `audioStems` with BPM clamped to `[50, 180]`, `sfxOverrides`, `itemNames`, `skyboxTint`, and `uiChrome`). Skin selection reloads the view through the host callback. The view is personal and the rest of the room remains shared.
 
 | Pattern       | Required stamps     | Pin       |
 | ------------- | ------------------- | --------- |
@@ -23,4 +23,4 @@ A recipe can be sewn once per theme. Each design has one distinct six-digit jack
 
 ## Evidence and open checks
 
-The three named tests in `wardrobe.test.mjs` exercise all 256 room subsets, fifteen jacket and stitch combinations, arrangement lengths, pack switching and cache failure. The parent ledger tracks Fleet runs. Manual keyboard, small-screen, screen-reader, offline reload and multi-client appearance checks remain to be recorded. Track #27668 for online event scheduling, sharing across devices, richer materials, server-awarded achievements and trusted exchanges. Stamps are local progress and not evidence of play to a remote observer.
+The six named tests in `wardrobe.test.mjs` exercise all 256 room subsets, fifteen jacket and stitch combinations, arrangement lengths, pack switching, cache failure, the `S15.10`–`S15.14` theme-registry adapter (`house`/`frost`/`parade` to `themeId`, SFX adaptation, BPM `[50, 180]` clamping), `music-jukebox.mjs` (`id.super.song/v1` and `jukebox-managers`), and `cabinet.mjs` / `curation.mjs` front-arcade classification and ranking. The parent ledger tracks Fleet runs. Manual keyboard, small-screen, screen-reader, offline reload and multi-client appearance checks remain to be recorded. Track #27668 for online event scheduling, sharing across devices, richer materials, server-awarded achievements and trusted exchanges. Stamps are local progress and not evidence of play to a remote observer.

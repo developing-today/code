@@ -1,5 +1,8 @@
 import hash.Sha256
 import rng.Rng
+import json.JsonText
+import lib.RocText
+import midway.CommandLog
 
 ## Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment
 ## (via id-hash) and a solvable-by-construction Shanghai Solitaire mode.
@@ -180,11 +183,11 @@ tile_code = |t| {
 }
 
 tile_code_lower : U64 -> Str
-tile_code_lower = |t| ascii_lower(tile_code(t))
+tile_code_lower = |t| RocText.lowercase(tile_code(t))
 
 parse_tile_code : Str -> Try(U64, [Invalid])
 parse_tile_code = |raw| {
-    s = ascii_lower(Str.trim(raw))
+    s = RocText.lowercase(Str.trim(raw))
     bytes = Str.to_utf8(s)
     if List.len(bytes) == 2 {
         a = List.get(bytes, 0) ?? 0
@@ -1162,31 +1165,9 @@ shanghai_tile_by_id = |tiles, target_id| {
 # Command Dispatch
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -1208,7 +1189,7 @@ split_words = |s| List.keep_if(Str.split_on(Str.trim(s), " "), |w| w != "")
 
 resolve_discard_arg : List(U64), Str -> Try(U64, [Invalid])
 resolve_discard_arg = |hand, arg| {
-    match parse_canonical_u64(arg) {
+    match RocText.canonical_u64(arg) {
         Ok(idx1) => if idx1 >= 1 and idx1 <= List.len(hand) { Ok(idx1 - 1) } else { Err(Invalid) }
         Err(_) => match parse_tile_code(arg) {
             Ok(code) => {
@@ -1418,9 +1399,19 @@ handle_pass = |m| {
     }
 }
 
+## The board numbers its tiles 00 to 35, so accept "05" as well as "5".
+shanghai_id : Str -> Try(U64, [BadNumber])
+shanghai_id = |text| {
+    digits = if Str.count_utf8_bytes(text) == 2 { Str.drop_prefix(text, "0") } else { text }
+    match RocText.canonical_u64(digits) {
+        Ok(id) => Ok(id)
+        Err(_) => Err(BadNumber)
+    }
+}
+
 handle_shanghai_pair : Model, Str, Str -> Model
 handle_shanghai_pair = |m, a_str, b_str| {
-    match (parse_canonical_u64(a_str), parse_canonical_u64(b_str)) {
+    match (shanghai_id(a_str), shanghai_id(b_str)) {
         (Ok(id_a), Ok(id_b)) => {
             if id_a == id_b {
                 { ..m, notice: "Pick two different tile IDs." }
@@ -1502,7 +1493,7 @@ handle_shanghai_undo = |m| {
 
 dispatch : Model, Str -> Model
 dispatch = |m, raw_cmd| {
-    words = split_words(ascii_lower(Str.trim(raw_cmd)))
+    words = split_words(RocText.lowercase(Str.trim(raw_cmd)))
     verb = List.get(words, 0) ?? ""
     arg1 = List.get(words, 1) ?? ""
     arg2 = List.get(words, 2) ?? ""
@@ -1578,7 +1569,7 @@ dispatch = |m, raw_cmd| {
 update : Model, U64, Str -> Model
 update = |m, _dt, raw| {
     trimmed = Str.trim(raw)
-    lower = ascii_lower(trimmed)
+    lower = RocText.lowercase(trimmed)
     words = split_words(lower)
     verb = List.get(words, 0) ?? ""
     arg1 = List.get(words, 1) ?? ""
@@ -1586,7 +1577,7 @@ update = |m, _dt, raw| {
         fresh = init(m.seed)
         { ..fresh, mode: m.mode, notice: "Reset ${if m.mode == Shanghai { "Shanghai" } else { "Riichi" }} (seed ${m.seed.to_str()})." }
     } else if verb == "seed" {
-        match parse_canonical_u64(arg1) {
+        match RocText.canonical_u64(arg1) {
             Ok(n) => init(n)
             Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
         }
@@ -1600,7 +1591,7 @@ update = |m, _dt, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1792,7 +1783,7 @@ view_verify = |m| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 format_shanghai_row : List(ShanghaiTile), U64, U64 -> Str
 format_shanghai_row = |tiles, z, y| {
@@ -1901,28 +1892,6 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 # JSON Records Export
 # ---------------------------------------------------------------------------
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 score_of : Model -> U64
 score_of = |m| {
     e_pts = get_i64(m.points, 0)
@@ -1944,15 +1913,15 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${sc.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     Str.join_with([
         "{\"app_id\":\"riichi-mahjong\"",
-        "\"mode\":${json_quote(mode_str)}",
+        "\"mode\":${JsonText.quote(mode_str)}",
         "\"seed\":${m.seed.to_str()}",
         "\"round\":${m.round.to_str()}",
-        "\"wall_commit\":${json_quote(m.wall_commit)}",
+        "\"wall_commit\":${JsonText.quote(m.wall_commit)}",
         "\"wall_verified\":${if verified { "true" } else { "false" }}",
         "\"wall_revealed\":${if m.wall_revealed { "true" } else { "false" }}",
         "\"live_wall\":${live.to_str()}",
@@ -1963,7 +1932,7 @@ records = |m| {
         "\"score\":${sc.to_str()}",
         "\"shanghai_cleared\":${m.shanghai_cleared.to_str()}",
         "\"shanghai_remaining\":${shanghai_remaining(m).to_str()}",
-        "\"phase\":${json_quote(m.phase)}",
+        "\"phase\":${JsonText.quote(m.phase)}",
         "\"app_result\":${app_result}}",
     ], ",")
 }
@@ -1973,38 +1942,10 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "RM1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("RM1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["RM1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "RM1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 # ---------------------------------------------------------------------------
 # Test Helpers
@@ -2444,4 +2385,16 @@ expect {
         layout(m0, 80, 24) == view(m0) and
         Str.contains(wants(m0), "\"v\":1") and
         List.all(all_views, |v| !has_escape(v) and max_line_len(v) <= 78)
+}
+
+# The two-digit ids drawn on the solitaire board are accepted as written.
+expect {
+    m0 = update(init(5), 1, "mode shanghai")
+    two = |id| if id < 10 { "0${id.to_str()}" } else { id.to_str() }
+    free = List.keep_if(m0.shanghai_tiles, |t| shanghai_is_free(m0.shanghai_tiles, t))
+    outcome = |x, y| {
+        m = update(m0, 1, "pair ${x} ${y}")
+        { cleared: m.shanghai_cleared, notice: m.notice }
+    }
+    List.len(free) > 0 and List.all(free, |a| List.all(free, |b| outcome(two(a.id), two(b.id)) == outcome(a.id.to_str(), b.id.to_str()))) and shanghai_id("007") == Err(BadNumber) and shanghai_id("0") == Ok(0) and shanghai_id("00") == Ok(0)
 }

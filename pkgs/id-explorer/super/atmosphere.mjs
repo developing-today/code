@@ -25,7 +25,7 @@ export const AUTO_CLOSE_MS = 1000
 export const AUTO_CLOSE_GATES = Object.freeze(['gate1w','gate1s','gate1e','gate2w','gate2s','gate2e'])
 const ROOM_RECTS = Object.freeze({
   arcade: Object.freeze({ name:'Arcade', x:-1460, y:220, w:1388, h:1620 }),
-  den: Object.freeze({ name:'Den', x:1900, y:220, w:1172, h:1080 }),
+  den: Object.freeze({ name:'Den', x:840, y:220, w:2232, h:1080 }),
 })
 
 export const CHAT_CHANNELS = Object.freeze({

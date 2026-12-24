@@ -343,6 +343,9 @@ pub enum BundleUpdateError {
     /// account's F12.10 storage quota (#1067, #8546). Nothing changed.
     #[error("update_quota_exceeded (storage): {0}")]
     QuotaExceeded(crate::account_charge::AccountStorageRefusal),
+    /// The candidate bundle matches an active tombstone and cannot be applied.
+    #[error(transparent)]
+    Tombstoned(crate::program_gallery_admission::TombstoneError),
     /// The world refused the verified candidate exactly as it would refuse
     /// the same signed install.
     #[error("the verified update was not installed: {0:?}")]

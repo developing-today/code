@@ -2,6 +2,7 @@ import rpg.Health
 import rogue.RunHistory
 import rogue.Progression
 import replay.Overlay
+import lib.RocText
 
 ## Horde Vanguard — Bullet-Heaven Arena Survivors-Like.
 ##
@@ -242,12 +243,6 @@ rng_range = |state, bound| {
     { rng: next, val }
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 is_ws_byte : U8 -> Bool
 is_ws_byte = |b| b == 32 or b == 9 or b == 10 or b == 13
 
@@ -256,7 +251,7 @@ trim_str = |s| {
     bytes = Str.to_utf8(s)
     start = trim_left_idx(bytes, 0)
     end = trim_right_len(bytes, List.len(bytes))
-    if start >= end { "" } else { as_text(List.sublist(bytes, { start, len: end - start })) }
+    if start >= end { "" } else { RocText.text_of(List.sublist(bytes, { start, len: end - start })) }
 }
 
 trim_left_idx : List(U8), U64 -> U64
@@ -277,19 +272,19 @@ trim_right_len = |bytes, len|
 
 lower_str : Str -> Str
 lower_str = |s|
-    as_text(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+    RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 split_on_byte : Str, U8 -> List(Str)
 split_on_byte = |s, sep| {
     bytes = Str.to_utf8(s)
     acc = List.fold(bytes, { cur: [], parts: [] }, |st, b|
         if b == sep {
-            { cur: [], parts: List.append(st.parts, as_text(st.cur)) }
+            { cur: [], parts: List.append(st.parts, RocText.text_of(st.cur)) }
         } else {
             { ..st, cur: List.append(st.cur, b) }
         }
     )
-    List.append(acc.parts, as_text(acc.cur))
+    List.append(acc.parts, RocText.text_of(acc.cur))
 }
 
 is_all_digits : Str -> Bool
@@ -325,7 +320,7 @@ quote_json = |text| {
             List.append(out, b)
         }
     })
-    as_text(List.append(escaped, 34))
+    RocText.text_of(List.append(escaped, 34))
 }
 
 hex_nibble : U8 -> U8
@@ -1901,7 +1896,7 @@ replay_token = |m, tok| {
         match List.get(bytes, 0) {
             Err(_) => Err(BadToken)
             Ok(head) => {
-                tail = as_text(List.drop_first(bytes, 1))
+                tail = RocText.text_of(List.drop_first(bytes, 1))
                 if head == 68 { # 'D' + dir
                     match dir_from_code(tail) {
                         Ok(d) => Ok(update(m, 1, "dash ${dir_code(d)}"))

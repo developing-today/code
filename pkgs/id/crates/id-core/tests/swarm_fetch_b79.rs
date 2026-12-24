@@ -27,10 +27,11 @@ async fn drive_to_completion_and_accounting_finish_with_complete_holder() {
     assert!(stats.verified_groups >= 1);
 
     let mut sched2 = Scheduler::new(blob_size, vec![("h1".to_owned(), HeldRanges::Complete)]);
-    let (stats2, log) = drive_with_accounting(&mut sched2, blob_size, |_holder, range| async move {
-        (FetchOutcome::Verified, range.end - range.start)
-    })
-    .await;
+    let (stats2, log) =
+        drive_with_accounting(&mut sched2, blob_size, |_holder, range| async move {
+            (FetchOutcome::Verified, range.end - range.start)
+        })
+        .await;
     assert!(stats2.complete);
     assert!(!log.is_empty());
 }

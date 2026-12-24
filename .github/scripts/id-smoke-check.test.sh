@@ -19,6 +19,22 @@ if bash "$script" --print core anything >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print reach reach >/dev/null 2>&1; then exit 1; fi
 if bash "$script" --print >/dev/null 2>&1; then exit 1; fi
 if GITHUB_ACTIONS=false bash "$script" core >/dev/null 2>&1; then exit 1; fi
+# Only full checks may publish the watched workflow name. Distinct groups
+# also keep a manual smoke dispatch from displacing a queued full run.
+workflows="$(cd -- "$(dirname -- "$script")/../workflows" && pwd -P)"
+full="$workflows/id-check.yml"
+smoke_workflow="$workflows/id-smoke.yml"
+grep -Fxq 'name: id' "$full"
+grep -Fxq '  full-flake-check:' "$full"
+if grep -Eq 'smoke_checks|fast-smoke' "$full"; then exit 1; fi
+grep -Fxq 'name: id smoke' "$smoke_workflow"
+grep -Fxq '  workflow_dispatch:' "$smoke_workflow"
+grep -Fq 'smoke_checks:' "$smoke_workflow"
+grep -Fq 'bash .github/scripts/id-smoke-check.test.sh' "$smoke_workflow"
+grep -Fq 'ID_SMOKE_CHECKS: ${{ inputs.smoke_checks }}' "$smoke_workflow"
+for workflow in "$full" "$smoke_workflow"; do
+  grep -Fq 'group: ${{ github.workflow }}-' "$workflow"
+done
 # Fake cargo only to exercise the wrapper outcome and avoid accidental builds.
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT

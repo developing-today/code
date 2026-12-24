@@ -41,11 +41,11 @@ Each browser, Plaza and terminal instance runs the same pure Roc rules. `records
 
 The `AR1` checkpoint contains only the current leg, counters and three port IDs. It is bounded to 128 bytes and never includes remote identities or network traffic. Personal scores are for play, with no proof of authorship. The counters saturate at one billion deliveries or steps per leg and 300 billion points.
 
-Run `roc test apps/aurora-reach/program/main.roc` from `pkgs/id` on Fleet. After `bash apps/aurora-reach/web/build.sh`, run `node apps/aurora-reach/test-web.mjs` for generated routes, cross-instance restores, malformed inputs and seam crossings.
+Run `roc test apps/aurora-reach/core/main.roc` from `pkgs/id` on Fleet. After `bash apps/aurora-reach/web/build.sh`, run `node apps/aurora-reach/test-web.mjs` for generated routes, cross-instance restores, malformed inputs and seam crossings.
 
 ## Manifest and platforms
 
-`app.toml` declares `id = "aurora-reach"`, `version = "0.3.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/aurora-reach`.
+`app.toml` declares `id = "aurora-reach"`, `name = "Aurora Reach"`, `version = "0.3.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "adventure"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/aurora-reach` (`mode = "adapter"`).
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
@@ -57,7 +57,7 @@ Run `roc test apps/aurora-reach/program/main.roc` from `pkgs/id` on Fleet. After
 From `pkgs/id`, inside `nix develop` on Fleet (`21` `expect` checks across `core/App.roc` [13], `core/Rescue.roc` [5], and `core/Surf.roc` [3]):
 
 ```sh
-roc test apps/aurora-reach/program/main.roc
+roc test apps/aurora-reach/core/main.roc
 bash apps/aurora-reach/program/build.sh
 bash apps/aurora-reach/web/build.sh
 bash apps/aurora-reach/stdio/build.sh

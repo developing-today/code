@@ -733,9 +733,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
           // frame is sent — until every field validates. A retry of a
           // persisted attempt skips this gate: its values were already
           // accepted for delivery by the first attempt.
-          const errors = validateWorldFormFields(current, values, (field) =>
-            fieldVisible(current, field.id, values),
-          );
+          const errors = validateWorldFormFields(current, values, (field) => fieldVisible(current, field.id, values));
           if (errors.length > 0) {
             showFieldErrors(errors);
             return;

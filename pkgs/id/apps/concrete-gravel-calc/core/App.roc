@@ -51,14 +51,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Lengths are metres, depths, widths and diameters are millimetres. For a bag count, add the litres of mixed concrete one bag makes, from its label. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Lengths are metres, depths, widths and diameters are millimetres. For a bag count, add the litres of mixed concrete one bag makes, from its label. ${help}", { reset: init, example, apply })
 
 ## `lines` holds the last result and `command` the input that made it.
 Model : { lines : List(Str), command : Str, message : Str, ok : Bool }

@@ -1,4 +1,6 @@
 # Compass Flip
+import lib.RocText
+
 
 Model : {
     board : List(U64), choices : List(U64), turns : List(U64),
@@ -257,7 +259,7 @@ records = |m| {
 }
 
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 snapshot : Model -> Str
 snapshot = |m| {

@@ -32,16 +32,20 @@ its own iroh (or paired-node) transport.
 - `src/lib.rs`: the F13.1 shell contract adapter (`HwShell`,
   `HwUpdate`, `HwError`, `PresentedChoice`, `SelectableField`, and
   `capability_statement()`).
-- `src/thin_profile.rs` (`pub mod thin_profile`, `S3.16`, #27689):
-  pure-Rust `WireProfile::Thin` postcard-v1 wire codec and
-  single-room client state machine, avoiding an `id-sync` dependency
-  while maintaining byte-for-byte identity with
-  `id_sync::thin_codec` and `FrameV1` (1 KiB `THIN_MAX_FRAME_BYTES`,
-  768-byte `THIN_MAX_DISPLAY_STRIP_BYTES`, 9,600-byte
-  `ESP32_MAX_FRAME_RAM_STRIP_BYTES`, 32 `THIN_MAX_PRESENCE_ITEMS`,
-  and `FrameV1` TLV keys `0x0020`–`0x0023`). Currently uses `std`
-  pending future `#![no_std]` / `alloc` extraction and is not yet
-  wired to an embedded radio, serial, or live iroh transport.
+- `src/thin_profile.rs` (`pub mod thin_profile`, `S3.16`, #27689,
+  #28004): `WireProfile::Thin` postcard-v1 wire adapter and
+  single-room client state machine (`ThinError`, `ThinClient`,
+  `encode_thin_frame`, `decode_thin_frame`, plus `id_wire`
+  re-exports). All thin wire types, constants, validation, varint
+  helpers, and postcard-v1 encoding/decoding live in the
+  `#![no_std]` + `alloc` `id-wire` leaf crate (1 KiB
+  `THIN_MAX_FRAME_BYTES`, 768-byte `THIN_MAX_DISPLAY_STRIP_BYTES`,
+  9,600-byte `ESP32_MAX_FRAME_RAM_STRIP_BYTES`, 32
+  `THIN_MAX_PRESENCE_ITEMS`, and `FrameV1` TLV keys
+  `0x0020`–`0x0023`), shared by `id-hw-shell`, `id-sync`, and
+  `id-firmware` without pulling `tokio`, `iroh`, or `reqwest`. This
+  client wrapper itself uses `std` and is not yet wired to an
+  embedded radio, serial, or live iroh transport.
 
 ## Tests
 
@@ -51,6 +55,9 @@ its own iroh (or paired-node) transport.
 - unit tests in `src/thin_profile.rs`: pinned golden hex vectors
   matching `id_sync::thin_codec`, frame/RAM bounds, and client
   state-machine transitions;
+- `tests/hw_shell_contract.rs`: contract check on `CONTRACT_NAME`,
+  `CONTRACT_VERSION`, `capability_statement()`, initial `HwShell`
+  state, and `join_frame()` / `resume_frame()` behavior;
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the
