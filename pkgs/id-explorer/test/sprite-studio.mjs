@@ -519,7 +519,11 @@ async function publish(page, label, resume = false) {
 
 async function openGalleryItem(page, name) {
   await page.click("#galleryBtn");
-  await page.locator(`#community button[title="${name}"]`).click();
+  const card=page.locator(`#community button[title="${name}"]:enabled`);
+  await card.waitFor();
+  assert.match(await card.textContent(),/By [A-Za-z ]+ \d+/);
+  assert.doesNotMatch(await card.innerHTML(),/u-[a-f0-9]{8}/,"no actor ID in gallery credits or tooltip");
+  await card.click();
   await page.locator("#gallery").waitFor({ state: "hidden" });
 }
 
@@ -631,6 +635,75 @@ async function checkCatalog() {
   return id;
 }
 
+// Oracle: the game must see a late private restore without being reopened,
+// survive a failed first read, and refuse stale pixels after a name is reused.
+async function checkLateDrawing(){
+  const page=await openPage(home,true,null);
+  const name="user/late-arrival";
+  const before=[queries.length,published.length,references.length];
+  await page.evaluate(async name=>{
+    const { mountPicker,localPilot,pilotPatch }=await import("./pilot.mjs");
+    const button=document.createElement("button");
+    document.body.prepend(button);
+    window.applied=[];
+    window.idSaveSuffix="/picker-test";
+    // The real IndexedDB open can fail transiently on a mobile device.
+    const open=indexedDB.open;
+    indexedDB.open=function(...args){
+      if(args[0]==="id.sprite-studio/picker-test"){
+        delete indexedDB.open;
+        throw new DOMException("Temporary failure","UnknownError");
+      }
+      return open.apply(this,args);
+    };
+    window.picker=mountPicker(button,{
+      label:"pilot",base:"hero/pilot",key:"pacifism/resume",
+      prepare:pilotPatch,adaptDevice:localPilot,
+      apply:(raw,choice)=>window.applied.push({choice,patch:JSON.parse(raw)}),
+    });
+    window.picker.open("device",name);
+  },name);
+  const modal=page.locator("dialog.id-skins");
+  await modal.locator(".skin-retry").tap();
+  await modal.locator(".skin-status").filter({hasText:"No matches"}).waitFor();
+  const save=async (color,notify)=>page.evaluate(async ({color,notify,name})=>{
+    const db=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open("id.sprite-studio/picker-test",1);
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(req.error);
+    });
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction("drawings","readwrite");
+      tx.objectStore("drawings").put({name,artwork:{name,slot:"icon",width:2,height:1,
+        frames:[{ms:100,pixels:[color,""]}]}});
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error);
+    });
+    db.close();
+    if(notify)window.dispatchEvent(new CustomEvent("id-saves-restored",
+      {detail:{kind:"sprite",names:[name]}}));
+  },{color,notify,name});
+  await save("#ffc94c",true);
+  await modal.locator('.skin-card[aria-pressed="true"]').waitFor();
+  assert.equal(await modal.locator(".skin-search").inputValue(),name);
+  await save("#3388ff",false);
+  await modal.locator(".skin-use").tap();
+  await modal.locator(".skin-status").filter({hasText:"changed or is missing"}).waitFor();
+  assert.equal(await page.evaluate(()=>window.applied.length),0);
+  await modal.locator(".skin-retry").tap();
+  await modal.locator('.skin-card[aria-pressed="true"]').waitFor();
+  await modal.locator(".skin-use").tap();
+  await modal.waitFor({state:"hidden"});
+  const applied=await page.evaluate(()=>window.applied);
+  assert.equal(applied.length,1);
+  assert.equal(applied[0].choice.name,name);
+  assert.equal(applied[0].choice.source,"device");
+  assert.equal(applied[0].patch.v,"IDSP1");
+  assert.deepEqual([queries.length,published.length,references.length],before,
+    "a private restore and equip must make no graph requests");
+  await page.context().close();
+}
+
 async function mountPicker(page) {
   // Exercise the shipped picker and the actual Pacifism patch adapter. Only
   // the game loop is replaced by a collector for the resulting IDSP1 events.
@@ -681,6 +754,8 @@ async function checkPicker(page, patch, stockId, sharedId) {
   await modal.locator('[data-source="public"]').tap();
   await modal.locator('.skin-card[title^="user/moonrise"]:enabled').waitFor();
   assert.equal(await modal.locator('.skin-card[title^="user/twilight"]').count(), 0);
+  assert.doesNotMatch(await modal.locator(".skin-grid").innerHTML(),/u-[a-f0-9]{8}/,
+    "picker cards must not expose account IDs in captions, tooltips or accessible names");
   await modal.locator(".skin-search").fill("sunri");
   const shared = await select("user/sunrise");
   assert.deepEqual(shared.patch, patch);
@@ -813,6 +888,7 @@ try {
   assert.equal(published.length,0);
   await importer.context().close();
   await checkPackWorkflow();
+  await checkLateDrawing();
   const stockId = await checkCatalog();
   const page = await openPage(home, true, actor);
   await checkKenney(page);

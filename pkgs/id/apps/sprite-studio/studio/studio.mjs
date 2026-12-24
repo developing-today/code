@@ -3,7 +3,7 @@ import {kenneyCatalog} from '../../../../id-explorer/graph/kenney/catalog.mjs';
 import {matches,searchWords,createCatalog} from '../../../../id-explorer/graph/sdk.mjs';
 import {discussionURL} from '../../../../id-explorer/community/discussion.mjs';
 import {readShelf,keepDrawing,deleteDrawing} from './shelf.mjs';
-import {spriteLink,loadSprite,listSprites,publishSprite,referenceSprite,resolveCatalog} from '../../../../id-explorer/graph/sprites.mjs';
+import {spriteAuthor,spriteLink,loadSprite,listSprites,publishSprite,referenceSprite,resolveCatalog} from '../../../../id-explorer/graph/sprites.mjs';
 import {art,palettes} from '../../../packages/id-sprites/web/art.mjs';
 import {Library,validate,verified,readURL,hashOf,diff,fileBytes,encode,frameIndex,sliceSheet,compatible} from '../../../packages/id-sprites/web/assets.mjs';
 import {paint,paintAtlas,shade,effects,fromPixels,decodeImage} from '../../../packages/id-sprites/web/paint.mjs';
@@ -999,8 +999,8 @@ async function gallery(pages){
         if(token!==pageToken)return;
         const pic=el('canvas');paint(pic,s);
         b.replaceChildren(pic,el('span',s.name),el('small',s.slot+' · '+s.frames.length+' frames'));
-        const credit=el('small','By '+String(item.actor).slice(0,12)+'…');
-        credit.title=String(item.actor);b.append(credit);
+        const credit=el('small','By '+spriteAuthor(item.actor));
+        b.append(credit);
         b.disabled=false;
         b.onclick=()=>{
           select(s,s,undefined,item.id,true);
