@@ -129,7 +129,7 @@ proptest! {
         prop_assert_eq!(next.effective.len(), 1);
         prop_assert_eq!(next.effective[0].source, IntentSource::FallbackRepeat);
         prop_assert_eq!(
-            next.effective[0].action,
+            next.effective[0].action.clone(),
             Some(json!({ "move": human_dir }))
         );
     }

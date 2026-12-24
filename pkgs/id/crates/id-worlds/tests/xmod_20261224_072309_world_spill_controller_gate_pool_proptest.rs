@@ -104,8 +104,8 @@ proptest! {
     ) {
         let holder = "spill-node-alpha";
         let mut lease = WriteLease::bootstrap();
-        if let Err(err) = lease.apply_grant(holder, 1, Some(expires_at_ms), grant_pos) {
-            return Err(TestCaseError::fail(format!("apply_grant failed: {err}")));
+        if let Err(err) = lease.apply_handoff("do", holder, 1, Some(expires_at_ms), grant_pos) {
+            return Err(TestCaseError::fail(format!("apply_handoff failed: {err}")));
         }
 
         let verifier = AllowAllVerifier;
@@ -142,8 +142,8 @@ proptest! {
         payload in prop::collection::vec(any::<u8>(), 1..32),
     ) {
         let mut lease = WriteLease::bootstrap();
-        if let Err(err) = lease.apply_grant("holder-a", 1, Some(50_000), grant_pos) {
-            return Err(TestCaseError::fail(format!("apply_grant failed: {err}")));
+        if let Err(err) = lease.apply_handoff("do", "holder-a", 1, Some(50_000), grant_pos) {
+            return Err(TestCaseError::fail(format!("apply_handoff failed: {err}")));
         }
         let verifier = AllowAllVerifier;
 
@@ -269,8 +269,8 @@ proptest! {
         };
 
         let mut lease = WriteLease::bootstrap();
-        if let Err(err) = lease.apply_grant(cursor.holder(), cursor.epoch(), Some(60_000), journal_tip) {
-            return Err(TestCaseError::fail(format!("grant failed: {err}")));
+        if let Err(err) = lease.apply_handoff("do", cursor.holder(), cursor.epoch(), Some(60_000), journal_tip) {
+            return Err(TestCaseError::fail(format!("handoff failed: {err}")));
         }
         let verifier = AllowAllVerifier;
         let decision = evaluate_spill(

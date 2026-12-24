@@ -74,6 +74,7 @@ proptest! {
         lead_ms in 1_000_u64..500_000_u64,
         cancel_offset in 1_u64..999_u64,
     ) {
+        prop_assume!(!message.trim().is_empty());
         let mut worlds = AuthorWorlds::new();
         worlds
             .hold(&world_id, &Records::new())

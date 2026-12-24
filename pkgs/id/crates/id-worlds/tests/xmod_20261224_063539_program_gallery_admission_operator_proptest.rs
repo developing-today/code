@@ -114,7 +114,10 @@ proptest! {
             })
             .map_err(|err| TestCaseError::fail(format!("search after failed: {err}")))?;
         prop_assert_eq!(after_search.len(), 1);
-        prop_assert_eq!(after_search[0].manifest().content_hash.as_str(), hash.as_str());
+        let found_manifest = after_search[0]
+            .verify()
+            .map_err(|err| TestCaseError::fail(format!("verify found failed: {err}")))?;
+        prop_assert_eq!(found_manifest.content_hash.as_str(), hash.as_str());
     }
 
     #[test]
