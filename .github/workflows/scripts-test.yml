@@ -230,6 +230,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run stream-metadata/blake3/sync-worktree/backup-plan tests (#28171 #27756 #27582 #24149 lane-NP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_stream_metadata_bound_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_blake3_hot_path_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sync_worktree_cleanup_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_github_backup_plan_coverage_guard.py' -v
+          python3 scripts/stream_metadata_bound_guard.py
+          python3 scripts/blake3_hot_path_guard.py
+          python3 scripts/sync_worktree_cleanup_guard.py
+          python3 scripts/github_backup_plan_coverage_guard.py
       - name: Run deploy-rollback/shard-coverage/release-channel/queue-age tests (#30740 #29822 #28813 #28781 lane-NQ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_id_explorer_deploy_rollback_guard.py' -v
