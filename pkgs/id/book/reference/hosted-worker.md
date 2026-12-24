@@ -21,6 +21,45 @@ Two operational consequences follow:
 1. The deploy workflow runs `npm test` on Node 24, deploys when Cloudflare credentials are present, and smoke-checks fail-closed responses on `https://id-hosted-worker.developing-today.workers.dev` (`/v1/objects/smoke` returning `503 front_door_auth_unconfigured` or `401`, and `/v1/internal/migrations/status` returning `503 migration_operator_disabled`).
 2. Local `workerd` does not implement jurisdiction restrictions. The app worker therefore **fails closed** locally: every fully-valid request run under local `wrangler dev` is answered `503` with `jurisdiction_unavailable`, by design. A local `503 jurisdiction_unavailable` is the expected result of a correct local request, not a bug.
 
+## Check the standard hosted edition (#28660)
+
+The standard deployment supports US and EU user and world storage. It excludes
+FedRAMP storage and per-tenant script dispatch. Keep that boundary when adding
+tenants. A request that needs either excluded feature must fail closed. Never
+move it to another jurisdiction or a shared UserDO to make it succeed.
+
+Read the deployed configuration without sending a credential or a tenant ID.
+
+```sh
+curl -fsS --max-time 15 https://id-hosted-worker.developing-today.workers.dev/v1/capabilities |
+  jq -e '
+    .schema == "id-hosted-worker/capabilities/v1" and
+    (.available_jurisdictions | sort) == ["eu", "us"] and
+    .bindings.tenancy_db.configured == true and
+    ([.jurisdictions.us, .jurisdictions.eu] |
+      all(.user_blobs.configured == true and .world_blobs.configured == true)) and
+    ([.jurisdictions.fedramp.user_blobs, .jurisdictions.fedramp.world_blobs,
+      .bindings.tenant_workers] |
+      all(.status == "unconfigured" and .fail_closed == true))
+  '
+```
+
+A result of `true` confirms that the bindings match this edition. Other optional
+features can still make the top-level `overall` value `fail_closed`. Check the
+specific capability for the operation you need.
+
+| Observation | Operator action |
+| --- | --- |
+| `unconfigured` with `known_entitlement_code` | Compare the deployed bindings with the intended edition. Codes 10121 and 10003 describe earlier provisioning failures. Confirm current account access separately before adding a binding. |
+| A configured binding and a failed request | Check authentication, routing and the provider response for that request. Binding presence alone cannot verify a data read, write or storage location. |
+| An unexpected binding, missing US/EU bucket or unreadable response | Check the serving version and its deployment configuration before directing traffic to the affected feature. Keep the jurisdiction boundary intact. |
+
+For an expanded deployment, first verify account access, provision the matching
+resources, and exercise authorized reads and writes in each intended jurisdiction.
+Confirm that an unavailable bucket or tenant script still fails closed. The
+[front-door tests](https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/test/front-door.test.ts)
+cover the diagnostic fields and error paths with fixtures.
+
 ## Verify the storage boundaries without a Cloudflare account
 
 Use the repository's Fleet GitHub Actions runner against the exact checkout.
@@ -56,7 +95,7 @@ The hosted data plane for bound hosted-edition users. There is one `UserDO` Dura
 
 Request handling, in order (when `TENANT_DB_ID` is set inside a per-tenant WFP script, `fetch` dispatches directly to `tenantWorkerFetch` instead of the front-door pipeline):
 
-1. **Capabilities diagnostic branch (#28660).** `GET /v1/capabilities` (`src/capabilities.ts`) returns read-only, non-secret runtime capability diagnostics (`id-hosted-worker/capabilities/v1`) and is exempt from caller authentication so operators can distinguish unentitled Cloudflare tiers (`10121` WFP, `10003` R2 FedRAMP) from outages.
+1. **Capabilities diagnostic branch (#28660).** `GET /v1/capabilities` (`src/capabilities.ts`) returns read-only, non-secret runtime capability diagnostics (`id-hosted-worker/capabilities/v1`) and is exempt from caller authentication and reports binding configuration. It does not query the provider’s entitlement or service health APIs.
 2. **Signed rebind branch (#15480).** `/v1/internal/bindings/*` (`src/rebind-route.ts`) serves `POST /v1/internal/bindings/rebind`, authenticated by the pinned `REBIND_SERVICE_PUBLIC_KEY` service signature and new-key countersignature (unconfigured fails closed with `503 rebind_service_unconfigured`); on `200`, the front door drops the cached registry stamp in the binding's `UserDO`.
 3. **Initial-binding / tenancy-registry branch (#15480).** `/v1/internal/tenancy/*` (`src/initial-binding-route.ts`) serves trusted login-service calls (`POST /v1/internal/tenancy/initial-binding`, `GET /v1/internal/tenancy/account`, `GET /v1/internal/tenancy/binding`), gated by `TENANCY_REGISTRY_WRITE_TOKEN`.
 4. **Migration-operator branch.** A path under `/v1/internal/migrations/` is handled by the migration-operator handler and is exempt from caller authentication: it carries its own dedicated credential (`MIGRATION_OPERATOR_TOKEN`, below). The branch fails closed when the operator credential is unset (`503 migration_operator_disabled`) or the directory is not configured (`503 directory_unavailable`).
