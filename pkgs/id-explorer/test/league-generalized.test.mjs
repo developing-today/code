@@ -9,6 +9,7 @@ import { catalogDb } from "./catalog-db.mjs";
 import {
   POOL_EXCLUDED_IDS,
   compareLeaderboardRows,
+  invalidateLeagueCache,
   isPoolExcluded,
   leagueResponse,
   mergeShardStandings,
@@ -851,6 +852,7 @@ test("R2 remediation oracle: VETO-1 D1 outage 503, VETO-2/HIGH-1 mode x trust & 
   assert.equal((await ask(null, undefined, "scope=shogi")).rows.length, 0);
   const postWd = Date.now() + 5000;
   d1.insertRun({ run_id: "run_post_wd_1", owner: wActor.id, app_id: "shogi", settings_hash: "default", score: 456, started_at: postWd, ended_at: postWd, updated_at: postWd });
+  invalidateLeagueCache(storage);
   assert.deepEqual((await ask(null, undefined, "scope=shogi")).rows.map(r => r.runId), ["run_post_wd_1"]);
 
   // H-2: NULL flags and string/hex/space/negative/huge scores in runs_public fail closed (real SQLite + corrupt JS D1 shim).
@@ -936,7 +938,7 @@ test("R2 remediation oracle: VETO-1 D1 outage 503, VETO-2/HIGH-1 mode x trust & 
 });
 
 test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000-row latency benchmark", async t => {
-  const { ask, d1 } = harness(t);
+  const { ask, d1, storage } = harness(t);
   const flagship = [
     "shogi", "rhythm-lanes", "connect-four", "reversi", "mancala",
     "checkers", "chess", "metronome-tap-tempo", "pool-chemistry",
@@ -965,10 +967,23 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
   assert.deepEqual(ten.rows.slice(0, 4).map(r => r.rank), [1, 1, 1, 4]);
 
   const measure = async (label, count, hash) => {
-    for (let w = 0; w < 5; w++) {
+    const pct = (arr, p) => arr[Math.min(arr.length - 1, Math.ceil(p * arr.length) - 1)];
+    const statsOf = arr => {
+      const s = [...arr].sort((a, b) => a - b);
+      return { p50: pct(s, 0.5), p95: pct(s, 0.95), p99: pct(s, 0.99), max: s[s.length - 1] };
+    };
+    const coldSamples = [];
+    for (let k = 0; k < 5; k++) {
+      invalidateLeagueCache(storage);
+      const start = performance.now();
       const res = await ask(null, undefined, `scope=bricks&cohort=${hash}`);
+      const elapsed = performance.now() - start;
       assert.equal(res.rows.length, 100);
+      coldSamples.push(elapsed);
     }
+    const cold = statsOf(coldSamples);
+    console.log(`M2b ${label} cold (N=${count}, 5 samples) ms: p50=${cold.p50.toFixed(2)} p95=${cold.p95.toFixed(2)} p99=${cold.p99.toFixed(2)} max=${cold.max.toFixed(2)}`);
+
     const samples = [];
     for (let k = 0; k < 25; k++) {
       const start = performance.now();
@@ -977,12 +992,15 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
       assert.equal(res.rows.length, 100);
       samples.push(elapsed);
     }
-    samples.sort((a, b) => a - b);
-    const pct = p => samples[Math.min(samples.length - 1, Math.ceil(p * samples.length) - 1)];
-    const stats = { p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), max: samples[samples.length - 1] };
-    console.log(`M2b ${label} (N=${count}, 25 samples) ms: p50=${stats.p50.toFixed(2)} p95=${stats.p95.toFixed(2)} p99=${stats.p99.toFixed(2)} max=${stats.max.toFixed(2)}`);
-    return stats;
+    const stats = statsOf(samples);
+    console.log(`M2b ${label} warm (N=${count}, 25 samples) ms: p50=${stats.p50.toFixed(2)} p95=${stats.p95.toFixed(2)} p99=${stats.p99.toFixed(2)} max=${stats.max.toFixed(2)}`);
+    return { cold, warm: stats };
   };
+
+  // Verify mock D1 schema creates the partial index runs_public_board_rank (src/runs.mjs:101).
+  const idxRows = d1.db.prepare("SELECT name, sql FROM sqlite_master WHERE type='index' AND name='runs_public_board_rank'").all();
+  assert.equal(idxRows.length, 1, "mock D1 schema must create runs_public_board_rank partial index");
+  assert.match(idxRows[0].sql, /WHERE status='ended' AND score IS NOT NULL/i);
 
   // 1000-row benchmark in `runs_public`.
   const benchHash = "f".repeat(64);
@@ -997,9 +1015,10 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
     });
   }
   const s1000 = await measure("1000-row leaderboard latency", 1000, benchHash);
-  assert.ok(s1000.p95 < 100, `expected N=1000 p95 < 100ms, got ${s1000.p95.toFixed(2)}ms`);
+  assert.ok(s1000.warm.p50 < 5, `expected N=1000 warm p50 < 5ms, got ${s1000.warm.p50.toFixed(2)}ms`);
+  assert.ok(s1000.warm.p95 < 100, `expected N=1000 warm p95 < 100ms, got ${s1000.warm.p95.toFixed(2)}ms`);
 
-  // 2000-row benchmark (reported honestly; covering index tracked in #27962 item 5).
+  // 2000-row benchmark (reported honestly; covering index + partial index from runsPublicSchemaSql).
   for (let i = 1001; i <= 2000; i++) {
     d1.insertRun({
       run_id: `run_bench_${i.toString().padStart(4, "0")}`,
@@ -1010,6 +1029,7 @@ test("#27669 & #27700 oracle: all flagship apps + 10+ accounts + 1000-row & 2000
       updated_at: 5000 + i,
     });
   }
+  invalidateLeagueCache(storage);
   await measure("2000-row leaderboard latency", 2000, benchHash);
 });
 
@@ -1268,6 +1288,7 @@ test("R3 regression oracle: R2-H1 offlineStepMap, R2-M4 watermark ended_at/updat
     [bob.id, 300, "2"],
   ]);
   sSolo.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", alice.id, "player", "bricks", "abuse", 1);
+  invalidateLeagueCache(sSolo);
   const soloMod = await soloAsk(null, undefined, "game=bricks&difficulty=2");
   assert.deepEqual(soloMod.rows.map(r => [r.id, r.rank]), [[bob.id, 1]]);
   const soloGenMod = await soloAsk(null, undefined, "scope=bricks&trust=self_reported");
@@ -1437,4 +1458,349 @@ test("Unicode dash pool scope normalization oracle (#28234) • GET 200 disabled
   assert.equal(normalizeScopeToken("super-backroom-pool"), "super-backroom-pool");
   assert.equal(isPoolExcluded("midway"), false);
   assert.equal(isPoolExcluded("asteroids-web"), false);
+});
+
+test("officialProof & d1TableExists cache isolation (#27962 item 5 / #28328): hits valid entries, misses every tampered key/issuer/validator field, never caches failures or missing tables", async t => {
+  const storage = catalogDb();
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    storage.close();
+    db.close();
+  });
+
+  let verifyCalls = 0;
+  let verifyAllow = true;
+  let tableCheckCalls = 0;
+  const currentRelease = { buildSha256: "a".repeat(64), validatorSha256: "a".repeat(64) };
+  const env = {
+    RUN_ISSUER: "https://id.test",
+    RUN_VALIDATORS: { bricks: currentRelease },
+    verifyRunReceipt: async (_msg, signature) => {
+      verifyCalls++;
+      return verifyAllow && signature === "fixture";
+    },
+    GRAPH: {
+      prepare(sql) {
+        if (/sqlite_master/i.test(sql)) tableCheckCalls++;
+        const make = args => ({
+          async all() {
+            return { results: db.prepare(sql).all(...args) };
+          },
+        });
+        return {
+          bind: (...args) => make(args),
+          all: () => make([]).all(),
+        };
+      },
+    },
+  };
+
+  const getBoard = (scope = "bricks", query = "") =>
+    read(leagueResponse(new Request(`${endpoint}scope=${scope}${query}`), storage, null, () => true, env), 200);
+
+  // 1. d1TableExists must NOT cache false: missing table is re-checked and picked up as soon as created.
+  const beforeTable = await getBoard();
+  assert.equal(beforeTable.sources.runsPublic, false);
+  assert.equal(tableCheckCalls, 1);
+  const beforeTable2 = await getBoard();
+  assert.equal(beforeTable2.sources.runsPublic, false);
+  assert.equal(tableCheckCalls, 2, "false d1TableExists must never be cached");
+
+  for (const stmt of runsPublicSchemaSql) db.exec(stmt);
+  const baseRow = {
+    run_id: "run_cache_001",
+    owner: actor(1).id,
+    app_id: "bricks",
+    app_version: "1.0.0",
+    build_sha256: "a".repeat(64),
+    mode_root: "standard",
+    world_id: null,
+    cabinet_id: null,
+    instance_id: null,
+    seed: "1",
+    settings_hash: "default",
+    started_at: 1000,
+    ended_at: 2000,
+    status: "ended",
+    frame_count: 10,
+    total_bytes: 512,
+    ticks: 10,
+    rounds: 1,
+    offline: 0,
+    next_tick_assisted: 0,
+    settings_changed: 0,
+    restarted: 0,
+    trust: "verified",
+    replayed: 1,
+    score: 500,
+    metric: "points",
+    final_state_hash: "c".repeat(64),
+    graph_action_id: null,
+    header_json: "{}",
+    updated_at: 2000,
+  };
+  baseRow.header_json = JSON.stringify({ scoreProof: receiptFor(baseRow) });
+
+  const putRow = r => {
+    invalidateLeagueCache(storage);
+    db.exec("DELETE FROM runs_public");
+    db.prepare(`INSERT INTO runs_public(
+      run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+      seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+      offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+      final_state_hash, graph_action_id, header_json, updated_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      r.run_id, r.owner, r.app_id, r.app_version, r.build_sha256, r.mode_root, r.world_id, r.cabinet_id, r.instance_id,
+      r.seed, r.settings_hash, r.started_at, r.ended_at, r.status, r.frame_count, r.total_bytes, r.ticks, r.rounds,
+      r.offline, r.next_tick_assisted, r.settings_changed, r.restarted, r.trust, r.replayed, r.score, r.metric,
+      r.final_state_hash, r.graph_action_id, r.header_json, r.updated_at,
+    );
+  };
+  putRow(baseRow);
+
+  // 2. Negative receipt verification is never cached.
+  verifyAllow = false;
+  const failFirst = await getBoard();
+  assert.equal(failFirst.sources.runsPublic, true);
+  assert.equal(tableCheckCalls, 3, "table creation noticed immediately");
+  assert.equal(failFirst.rows.length, 0, "failed verification must fail closed");
+  assert.equal(verifyCalls, 1);
+
+  verifyAllow = true;
+  invalidateLeagueCache(storage);
+  const passSecond = await getBoard();
+  assert.equal(tableCheckCalls, 3, "true d1TableExists must be cached per db");
+  assert.equal(passSecond.rows.length, 1, "negative verification must not be cached");
+  assert.equal(verifyCalls, 2);
+
+  // 3. Repeated identical verified row hits officialProof cache (no repeat verifyRunReceipt call).
+  const passThird = await getBoard();
+  assert.equal(tableCheckCalls, 3);
+  assert.equal(passThird.rows.length, 1);
+  assert.equal(verifyCalls, 2, "valid receipt should hit officialProof cache");
+
+  // 4. Tampering ANY signed field misses cache and fails closed.
+  const tamperedProof = JSON.parse(baseRow.header_json);
+  tamperedProof.scoreProof.receipt.signature = "tampered";
+  const tampers = [
+    ["run_id", { run_id: "run_cache_999" }],
+    ["owner", { owner: actor(2).id }],
+    ["app_id", { app_id: "shogi" }, "shogi"],
+    ["trust", { trust: "audited" }],
+    ["score", { score: 999 }],
+    ["settings_hash", { settings_hash: "d".repeat(64) }, "bricks", "&cohort=" + "d".repeat(64)],
+    ["build_sha256", { build_sha256: "e".repeat(64) }],
+    ["final_state_hash", { final_state_hash: "f".repeat(64) }],
+    ["proof_json", { header_json: JSON.stringify(tamperedProof) }],
+  ];
+  for (const [field, patch, scope = "bricks", query = ""] of tampers) {
+    putRow({ ...baseRow, ...patch });
+    const res = await getBoard(scope, query);
+    assert.equal(res.rows.length, 0, `tampering ${field} must miss cache and fail closed`);
+  }
+
+  // 5. Changing env.RUN_ISSUER misses cache and fails closed.
+  putRow(baseRow);
+  env.RUN_ISSUER = "https://other.test";
+  assert.equal((await getBoard()).rows.length, 0, "issuer change must miss cache and fail closed");
+  env.RUN_ISSUER = "https://id.test";
+  assert.equal((await getBoard()).rows.length, 1);
+  assert.equal(verifyCalls, 3, "tampered proof_json caused 1 extra signature check; issuer miss failed claim check first");
+
+  // 6. Changing installed validatorSha256 or buildSha256 misses cache and fails closed.
+  env.RUN_VALIDATORS = { bricks: { buildSha256: "a".repeat(64), validatorSha256: "9".repeat(64) } };
+  assert.equal((await getBoard()).rows.length, 0, "validatorSha256 change must miss cache and fail closed");
+  assert.equal(verifyCalls, 4, "validatorSha256 miss re-ran verification before rejecting");
+
+  env.RUN_VALIDATORS = { bricks: { buildSha256: "8".repeat(64), validatorSha256: "a".repeat(64) } };
+  assert.equal((await getBoard()).rows.length, 0, "buildSha256 change must miss cache and fail closed");
+  assert.equal(verifyCalls, 5, "buildSha256 miss re-ran verification before rejecting");
+
+  // Restoring original installed release serves cached valid entry cleanly.
+  env.RUN_VALIDATORS = { bricks: currentRelease };
+  assert.equal((await getBoard()).rows.length, 1);
+  assert.equal(verifyCalls, 5, "original key remains cached without redundant verification");
+});
+
+
+test("shard oracle: keep each build, mode and cohort's high score with its original receipt", () => {
+  const make = (runId, score, trust, build, gameMode, cohort = "standard") => ({
+    playerId: actor(1).id, scope: "bricks", cohort, score, trust, runId, updatedAt: 10,
+    receipt: { runId, score, buildSha256: build.repeat(64), gameMode, mode: trust === "audited" ? "live" : "replay" },
+  });
+  const best = make("best", 90, "verified", "a", "solo");
+  const live = make("live", 80, "audited", "a", "solo");
+  const older = make("older", 70, "verified", "b", "solo");
+  const duo = make("duo", 60, "verified", "a", "duo");
+  const fast = make("fast", 50, "verified", "a", "solo", "fast");
+  const shards = [[best, older], [live, duo], [fast, best]];
+  const expected = [best, older, duo, fast].map((row, i) => ({
+    ...row, rank: i + 1, adjusted: false, nextTickAssisted: false, offline: false,
+  }));
+  for (const order of [shards, [...shards].reverse(), [mergeShardStandings(shards.slice(0, 2)), shards[2]]]) {
+    assert.deepEqual(mergeShardStandings(order), expected);
+  }
+  assert.deepEqual(mergeShardStandings(shards, {trust: "audited"}).map(r => r.runId), ["live"]);
+  const tied = make("witness", 90, "audited", "a", "solo");
+  assert.equal(mergeShardStandings([[best], [tied]])[0].receipt, tied.receipt);
+});
+
+test("same executable keeps separate winners across signed competition boundaries", () => {
+  const make = (runId, score, patch = {}) => ({
+    playerId: actor(1).id, scope: "bricks", cohort: "standard", score, runId, updatedAt: 10,
+    trust: patch.mode === "live" ? "audited" : "verified",
+    receipt: { runId, score, appId: "bricks", issuer: "https://one.test", mode: "replay", gameMode: "solo",
+      buildSha256: "a".repeat(64), validatorSha256: "b".repeat(64), revision: "c".repeat(40),
+      abi: "id.roc-web-wasm/v1", settingsHash: "d".repeat(64), ...patch },
+  });
+  const rows = [
+    make("best", 90), make("validator", 80, { validatorSha256: "e".repeat(64) }),
+    make("source", 70, { revision: "f".repeat(40) }), make("abi", 60, { abi: "id.roc-web-wasm/v2" }),
+    make("rules", 50, { settingsHash: "1".repeat(64) }), make("server", 40, { issuer: "https://two.test" }),
+    make("old", 30, { settingsHash: undefined, settings: { speed: 1 } }),
+    make("fast", 20, { settingsHash: undefined, settings: { speed: 2 } }),
+  ];
+  const shards = [rows.slice(1, 4), [make("lower", 45, { mode: "live" }), ...rows.slice(4)], [rows[0]]];
+  for (const order of [shards, [...shards].reverse(), [mergeShardStandings(shards.slice(0, 2)), shards[2]]]) {
+    assert.deepEqual(mergeShardStandings(order).map(r => r.receipt), rows.map(r => r.receipt));
+  }
+});
+
+test("materialized top-100 board cache (#27962 item 5 / #28328 item 3): hits anonymous global reads (<5ms p50, 0 redundant D1 queries), invalidates on every write/withdraw/profile/moderation, bypasses personalized & Pool scopes", async t => {
+  const storage = catalogDb();
+  const d1 = d1Shim();
+  t.after(() => {
+    storage.close();
+    d1.close();
+  });
+
+  let d1QueryCount = 0;
+  const origPrepare = d1.env.GRAPH.prepare.bind(d1.env.GRAPH);
+  const env = {
+    ...d1.env,
+    GRAPH: {
+      prepare(sql) {
+        d1QueryCount++;
+        return origPrepare(sql);
+      },
+    },
+  };
+
+  const ask = (viewer, data, params, status = 200) => {
+    const req = new Request(endpoint + params, data === undefined ? undefined : send(data));
+    return read(leagueResponse(req, storage, viewer, () => true, env), status);
+  };
+
+  // Seed runs_public with 120 verified rows so board returns top-100 and uses runs_public_board_rank.
+  const idx = d1.db.prepare("SELECT sql FROM sqlite_master WHERE type='index' AND name='runs_public_board_rank'").get();
+  assert.ok(idx, "runs_public_board_rank index must exist");
+  for (let i = 1; i <= 120; i++) {
+    d1.insertRun({
+      run_id: `run_mat_${i.toString().padStart(3, "0")}`,
+      owner: actor(i).id,
+      app_id: "bricks",
+      settings_hash: "default",
+      score: 1000 + i,
+      updated_at: 2000 + i,
+    });
+  }
+
+  // 1. Cold anonymous global read hits D1 and populates the cache.
+  const cold = await ask(null, undefined, "scope=bricks");
+  assert.equal(cold.rows.length, 100);
+  assert.equal(cold.sources.runsPublic, true);
+  assert.ok(d1QueryCount >= 2, `expected D1 table check + board read, got ${d1QueryCount}`);
+  const afterCold = d1QueryCount;
+
+  // 2. Warm anonymous global reads hit materialized cache: zero redundant D1 queries & <5ms p50.
+  const warmSamples = [];
+  for (let k = 0; k < 25; k++) {
+    const start = performance.now();
+    const res = await ask(null, undefined, "scope=bricks");
+    warmSamples.push(performance.now() - start);
+    assert.equal(res.rows.length, 100);
+    assert.equal(res.rows[0].score, 1120);
+  }
+  assert.equal(d1QueryCount, afterCold, "warm anonymous global GET must issue zero redundant D1 queries");
+  warmSamples.sort((a, b) => a - b);
+  const warmP50 = warmSamples[Math.ceil(0.5 * warmSamples.length) - 1];
+  assert.ok(warmP50 < 5, `expected warm p50 < 5ms, got ${warmP50.toFixed(2)}ms`);
+
+  // 3. Different cache-key parameters miss cleanly and keep separate entries.
+  const allTrust = await ask(null, undefined, "scope=bricks&trust=all");
+  assert.equal(allTrust.trustFilter, "all");
+  assert.equal(d1QueryCount, afterCold + 1, "trust=all must miss verified_tier cache entry");
+
+  // 4. Bypass rules: authenticated global, filter=mine, filter=friends, Pool-excluded scopes never hit cache.
+  const p1 = actor(120);
+  const beforeBypass = d1QueryCount;
+  const authGlobal = await ask(p1, undefined, "scope=bricks");
+  assert.equal(authGlobal.viewer, p1.id);
+  assert.equal(d1QueryCount, beforeBypass + 1, "authenticated global view must bypass cache");
+
+  const mine = await ask(p1, undefined, "scope=bricks&filter=mine");
+  assert.equal(mine.viewer, p1.id);
+  assert.equal(d1QueryCount, beforeBypass + 2, "filter=mine must bypass cache");
+
+  const friends = await ask(p1, undefined, "scope=bricks&filter=friends");
+  assert.equal(friends.viewer, p1.id);
+  assert.equal(d1QueryCount, beforeBypass + 3, "filter=friends must bypass cache");
+
+  const poolRes = await ask(null, undefined, "scope=super-backroom-pool");
+  assert.equal(poolRes.disabled, true);
+  assert.equal(poolRes.reason, "pool_has_no_score");
+  assert.equal(d1QueryCount, beforeBypass + 3, "Pool-excluded scope must veto before D1/cache");
+
+  // 5. Mutations immediately invalidate cached standings (zero stale reads).
+  // 5a. Profile write invalidates cache immediately and new displayName appears.
+  const beforeProfile = d1QueryCount;
+  await ask(p1, profile("ChampUpdated"), "scope=bricks");
+  assert.ok(d1QueryCount > beforeProfile);
+  const afterProfileQueries = d1QueryCount;
+  const afterProfileGet = await ask(null, undefined, "scope=bricks");
+  assert.equal(afterProfileGet.rows[0].displayName, "ChampUpdated");
+  assert.equal(d1QueryCount, afterProfileQueries + 1, "profile write must invalidate cached board");
+
+  // 5b. Score write invalidates cache immediately.
+  const afterScoreWarm = d1QueryCount;
+  await ask(p1, { action: "score", score: 5000 }, "scope=bricks&trust=self_reported");
+  const afterScorePost = d1QueryCount;
+  const selfBoard = await ask(null, undefined, "scope=bricks&trust=self_reported");
+  assert.equal(selfBoard.rows[0].score, 5000);
+  assert.equal(d1QueryCount, afterScorePost + 1, "score write must invalidate cached board");
+  assert.ok(afterScorePost > afterScoreWarm);
+
+  // 5c. Withdraw immediately invalidates cache (top row disappears).
+  await ask(p1, { action: "withdraw" }, "scope=bricks");
+  const afterWithdraw = d1QueryCount;
+  const afterWithdrawGet = await ask(null, undefined, "scope=bricks");
+  assert.equal(afterWithdrawGet.rows[0].score, 1119, "withdraw must immediately drop player from cached board");
+  assert.equal(d1QueryCount, afterWithdraw + 1, "withdraw must invalidate cached board");
+
+  // 5d. External moderation write + invalidateLeagueCache(storage) immediately hides player.
+  storage.sql.exec("INSERT INTO league_moderation VALUES(?,?,?,?,?)", actor(119).id, "player", "bricks", "test", Date.now());
+  invalidateLeagueCache(storage);
+  const afterMod = d1QueryCount;
+  const afterModGet = await ask(null, undefined, "scope=bricks");
+  assert.equal(afterModGet.rows[0].score, 1118, "moderation + invalidateLeagueCache must immediately hide player");
+  assert.equal(d1QueryCount, afterMod + 1);
+
+  // 5e. TTL expiry (5s) forces a fresh read automatically without explicit invalidation.
+  const realNow = Date.now;
+  const baseNow = realNow();
+  try {
+    Date.now = () => baseNow + 6000;
+    const afterTtlGet = await ask(null, undefined, "scope=bricks");
+    assert.equal(afterTtlGet.rows[0].score, 1118);
+    assert.equal(d1QueryCount, afterMod + 2, "expired 5s TTL must re-query D1");
+  } finally {
+    Date.now = realNow;
+  }
+
+  // 6. Legacy POST also invalidates generalized cached board (e.g., player profile update on ?game=).
+  const beforeLegacy = d1QueryCount;
+  await ask(actor(118), profile("LegacyAlias"), "game=pacifism&difficulty=21");
+  const afterLegacyGet = await ask(null, undefined, "scope=bricks");
+  assert.equal(afterLegacyGet.rows[0].displayName, "LegacyAlias");
+  assert.equal(d1QueryCount, beforeLegacy + 1, "legacy POST must invalidate generalized board cache");
 });

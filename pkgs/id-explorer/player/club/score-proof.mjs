@@ -128,6 +128,19 @@ export function matchesRunIssuer(issuer, origin) {
   }
 }
 
+// Older Launchpad WebViews block /.well-known/ subresources. Prefer the
+// equivalent player endpoint there. A server still on the previous release
+// may lack the alias. Never retry a registry that fails receipt validation.
+export async function readRunKeys(read, agent = globalThis.navigator?.userAgent) {
+  if (agent?.includes("IDLaunchpadAndroid/")) {
+    try { return await read("/try/player/run-keys.json"); }
+    catch (error) {
+      if (error?.name === "AbortError" || error?.name === "TimeoutError") throw error;
+    }
+  }
+  return read("/.well-known/id-run-keys.json");
+}
+
 // Use the host's id.run/v1 serializer for both identity and signing. Keys
 // come from the active site's HTTPS endpoint, never from a result or peer.
 const bytes = text => new TextEncoder().encode(text);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {advance,claim,decode,hoop,idle,over,passTurn,rallyGame,release,replayRally,serve,snapshot} from './rally.mjs'
+import {courtExplanation,advance,claim,decode,hoop,idle,over,passTurn,rallyGame,release,replayRally,serve,snapshot} from './rally.mjs'
 import {createRun,verifyRun} from './sdk.mjs'
 
 test('Rally physics oracle • ceiling, rail, hoop, paddle, miss and terminal states',()=>{
@@ -341,4 +341,14 @@ test('ORA-RALLY-POINTER • real practice run exercises throwing setPointerCaptu
     closeFn?.()
     for(const set of winListeners.values()) assert.equal(set.size,0,'window pointer listeners cleaned up on close')
   }
+})
+
+test('Court explanation oracle • guest totals, sharing, paused and practice turns never imply a public rank',()=>{
+  const valid={team:'Rose',signed:true,shared:true}
+  assert.match(courtExplanation({...valid,signed:false}),/Guest turn/)
+  assert.match(courtExplanation({...valid,shared:false}),/Sharing was off/)
+  assert.match(courtExplanation({...valid,team:''}),/Practice/)
+  assert.match(courtExplanation({...valid,paused:true}),/Paused/)
+  assert.match(courtExplanation({...valid,offline:true}),/Disconnected/)
+  assert.match(courtExplanation(valid),/server checks/)
 })

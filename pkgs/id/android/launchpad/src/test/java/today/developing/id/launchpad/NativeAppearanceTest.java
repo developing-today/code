@@ -5,6 +5,9 @@ import android.view.WindowInsetsController;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import today.developing.id.launchpad.AppearanceChoice.Palette;
+import today.developing.id.launchpad.AppearanceChoice.Role;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 
@@ -41,5 +44,41 @@ public final class NativeAppearanceTest {
         assertEquals(AppearanceChoice.DEFAULT.palette(false).background, dayDefault.background);
         assertEquals(AppearanceChoice.DEFAULT.palette(true).background, nightDefault.background);
         assertEquals(0, NativeAppearance.systemBarAppearance(null));
+        assertEquals(AppearanceChoice.DEFAULT.palette(true).link, NativeAppearance.link(null));
+    }
+
+    @Test public void classifyRoleDistinguishesLabelsButtonsAndInputs() {
+        assertEquals(Role.TITLE, NativeAppearance.classifyRole(false, false, true, false, 18f));
+        assertEquals(Role.CODE, NativeAppearance.classifyRole(false, false, false, true, 16f));
+        assertEquals(Role.CODE, NativeAppearance.classifyRole(false, false, false, false, 12.5f));
+        assertEquals(Role.BODY, NativeAppearance.classifyRole(false, false, false, false, 16f));
+        assertEquals(Role.BODY, NativeAppearance.classifyRole(true, false, true, true, 11f));
+        assertEquals(Role.BODY, NativeAppearance.classifyRole(false, true, true, true, 11f));
+    }
+
+    @Test public void remapFillAndForegroundTranslateBaseTokensAndTerminalCodeAccent() throws Exception {
+        Palette base = AppearanceChoice.DEFAULT.palette(true);
+        Palette oled = AppearanceChoice.decode(
+                new JSONObject(AppearanceChoice.DEFAULT.encode()).put("theme", "oled").toString()).palette(true);
+        Palette paper = AppearanceChoice.decode(
+                new JSONObject(AppearanceChoice.DEFAULT.encode()).put("theme", "paper").toString()).palette(false);
+        assertNotNull(oled);
+        assertNotNull(paper);
+
+        assertEquals(paper.background, NativeAppearance.remapFill(base.background, base, paper));
+        assertEquals(paper.panel, NativeAppearance.remapFill(base.panel, base, paper));
+        assertEquals(paper.raised, NativeAppearance.remapFill(base.raised, base, paper));
+        assertEquals(paper.accent, NativeAppearance.remapFill(base.accent, base, paper));
+        assertEquals(0xff123456, NativeAppearance.remapFill(0xff123456, base, paper));
+        assertEquals(0xff123456, NativeAppearance.remapFill(0xff123456, null, paper));
+
+        assertEquals(paper.onAccent, NativeAppearance.remapForeground(base.background, false, Role.BODY, base, paper));
+        assertEquals(paper.muted, NativeAppearance.remapForeground(base.muted, false, Role.BODY, base, paper));
+        assertEquals(paper.link, NativeAppearance.remapForeground(base.link, false, Role.BODY, base, paper));
+        assertEquals(paper.accent, NativeAppearance.remapForeground(base.accent, false, Role.CODE, base, paper));
+        assertEquals(oled.warm, NativeAppearance.remapForeground(base.accent, false, Role.CODE, base, oled));
+        assertEquals(oled.accent, NativeAppearance.remapForeground(base.accent, false, Role.BODY, base, oled));
+        assertEquals(paper.text, NativeAppearance.remapForeground(0xff123456, true, Role.BODY, base, paper));
+        assertEquals(0xff123456, NativeAppearance.remapForeground(0xff123456, false, Role.BODY, base, paper));
     }
 }

@@ -3,6 +3,8 @@ id = "data-schema-format"
 name = "JSON, KDL & TOML Formatter"
 version = "0.1.0"
 description = "Format, minify and validate JSON, KDL and TOML documents, report the first error with its line and column, and convert between the three where lossless."
+primary_genre = "dev-tool"
+genres = ["dev-tool", "productivity"]
 
 [program]
 kind = "roc-world"

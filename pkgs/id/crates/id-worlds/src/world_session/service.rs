@@ -309,6 +309,7 @@ impl WorldService {
             resume_baselines: Arc::new(Mutex::new(super::resume::BaselineCache::default())),
             storage_quota: Arc::new(std::sync::Mutex::new(None)),
             storage_account: None,
+            tombstones: Arc::new(std::sync::RwLock::new(None)),
         }
     }
 
@@ -399,6 +400,39 @@ impl WorldService {
         {
             *slot = Some(quota);
         }
+    }
+
+    /// Replace the optional tombstone set enforced on direct bundle sideloads
+    /// and updates (#28216 item 3). Passing `None` clears the check.
+    pub fn set_tombstones(&self, set: Option<crate::program_gallery_admission::TombstoneSet>) {
+        *self
+            .tombstones
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = set;
+    }
+
+    /// Attach a tombstone set enforced on direct bundle sideloads and updates
+    /// (#28216 item 3).
+    #[must_use]
+    pub fn with_tombstones(mut self, set: crate::program_gallery_admission::TombstoneSet) -> Self {
+        self.tombstones = Arc::new(std::sync::RwLock::new(Some(set)));
+        self
+    }
+
+    /// Refuse a verified bundle covered by the attached [`TombstoneSet`], if
+    /// any (#28216 item 3).
+    pub(crate) fn check_bundle_tombstone(
+        &self,
+        bundle: &crate::program_bundle::ProgramBundle,
+    ) -> Result<(), crate::program_gallery_admission::TombstoneError> {
+        let guard = self
+            .tombstones
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(tombstones) = guard.as_ref() {
+            tombstones.check_install_allowed(bundle)?;
+        }
+        Ok(())
     }
 
     /// A snapshot of the world's retained audit records (F12.6),
@@ -882,8 +916,9 @@ impl WorldService {
     /// # Errors
     ///
     /// [`BundleInstallError::Bundle`] naming the failed check when the file
-    /// does not verify, or [`BundleInstallError::Install`] when the world
-    /// refuses the verified payload.
+    /// does not verify, [`BundleInstallError::Tombstoned`] when an attached
+    /// tombstone set delists the bundle, or [`BundleInstallError::Install`]
+    /// when the world refuses the verified payload.
     #[cfg(feature = "sandbox-exec")]
     pub async fn install_bundle(
         &self,
@@ -962,6 +997,8 @@ impl WorldService {
         use crate::program_bundle::{BundleInstallError, ProgramBundle};
 
         let bundle = ProgramBundle::decode(bundle).map_err(BundleInstallError::Bundle)?;
+        self.check_bundle_tombstone(&bundle)
+            .map_err(BundleInstallError::Tombstoned)?;
         let signature = bundle.module_signature();
         let mut record = match scan {
             Some((used, analyzer)) => bundle
@@ -1096,6 +1133,8 @@ impl WorldService {
             })
         })?;
         let bundle = ProgramBundle::decode(bundle).map_err(BundleUpdateError::Bundle)?;
+        self.check_bundle_tombstone(&bundle)
+            .map_err(BundleUpdateError::Tombstoned)?;
         // Serialize provenance reads, `decide_update`, `already_stored`, F12.10
         // quota charging, disk persistence, commit, and rollback under one
         // unbroken `profile_operation` critical section so concurrent updates

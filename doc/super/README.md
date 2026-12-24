@@ -17,6 +17,12 @@ The five supplied drawings control the route, orientation and proportions. Imple
 - [ ] #27667 — Graph capacity, large objects and query latency. Measure object and byte throughput and p50/p95/p99. Test 1M, 10M and 100M per shard, then target 10× observed ceiling. Compare sub-10 and sub-1ms local reads with distant network paths. Validate streaming, indexing, replication, quotas, fault recovery, and cost before load.
 - [ ] #27668 — Skins, events, social services and instance access. Cover festival assets, music, item names, shop and crafting, reception feedback and mail, configurable booths, scheduled layouts, roles without NPCs, and isolated named instances with password/group, friend, allow and block policies.
 
+## Routing new issues
+
+#27657 has 100 direct children. Use `node doc/super/issue-tree.mjs audit` with an authenticated GitHub CLI to read native descendants, per-parent counts and open items. This inventory excludes issues linked only in text. Refresh before changing a link.
+
+Use `node doc/super/issue-tree.mjs route graph 28171` to inspect the path for #28171. For new work, replace the area and issue number. The available areas are controls, presence, warehouse, backroom, atmosphere, cabinets, replay, offline, graph, rooms, delivery and profiles. Choose the closest matching area. Add `--apply` to attach a reviewed, unparented issue. The command checks the native path after writing, including after an ambiguous response. It never replaces a parent or changes dependency edges. An existing assignment to the selected area is a successful no-op. A full area or a conflicting assignment requires review.
+
 ## Walkthrough and release checks
 
 An unchecked line is pending evidence, including where code already exists. Record the platform, exact revision, run or reproduction and any observed bound. For every limit, compare single-node optimization with partitioning, then attempt a tenfold improvement. Keep the issue open if a target has only a design.
