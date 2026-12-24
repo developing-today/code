@@ -319,6 +319,12 @@ jobs:
       - name: Paddle Ball tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/paddle-ball/program/main.roc
 
+      - name: Snake Arena tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/snake-arena/game/main.roc
+
+      - name: Tetromino Well tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/tetromino-well/game/main.roc
+
       - name: Bricks tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bricks/program/main.roc
 
