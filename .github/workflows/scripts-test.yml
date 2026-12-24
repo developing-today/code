@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OW effort/m tranche 22 guards (#9492 #9489 #9487 #9477)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_claim_revalidation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_migration_backfill_rollback_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_monotone_fence_mutation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hosted_projection_parity_guard.py' -v
+          python3 scripts/typed_claim_revalidation_guard.py
+          python3 scripts/migration_backfill_rollback_guard.py
+          python3 scripts/monotone_fence_mutation_guard.py
+          python3 scripts/hosted_projection_parity_guard.py
+          echo LANE-OW-VERIFY-PASS
       - name: lane-OV kind/feature tranche 49 guards (#14718 #9853 #19836 #9098)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_iroh_pilot_measure_guard.py' -v
