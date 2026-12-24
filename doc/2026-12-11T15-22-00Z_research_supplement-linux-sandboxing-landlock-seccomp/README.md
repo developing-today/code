@@ -58,3 +58,9 @@ Capsicum extends Unix with genuine OS-level object capabilities (see [Capsicum R
 3. [Linux Kernel seccomp-bpf Documentation](https://docs.kernel.org/userspace-api/seccomp_filter.html)
 4. [containers/bubblewrap Repository](https://github.com/containers/bubblewrap)
 5. [Capsicum Research Project](https://www.cl.cam.ac.uk/research/security/capsicum/)
+| Mechanism | Platform | Requires Root | Primary Confinement Axis | Key Limitation |
+| --- | --- | --- | --- | --- |
+| Landlock | Linux 5.13+ | No | File hierarchies + TCP ports | Kernel ABI version varies across distros |
+| seccomp-bpf | Linux | No | Syscall numbers and scalar args | Cannot inspect pointer contents safely |
+| bubblewrap | Linux | No (unpriv userns) | Mount, PID, net, IPC namespaces | Disabled on some hardened kernels without userns |
+| Capsicum | FreeBSD | No | Pre-opened FD capabilities | Requires refactoring code around `*at()` FD APIs |

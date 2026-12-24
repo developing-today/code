@@ -61,3 +61,11 @@ All COSE message objects are CBOR arrays whose first three elements are always
   https://www.rfc-editor.org/info/rfc9052/
 - IANA Registry -- Concise Binary Object Representation (CBOR) Tags:
   https://www.iana.org/assignments/cbor-tags
+| CBOR Tag | Structure | Semantics |
+| --- | --- | --- |
+| **`18`** | `COSE_Sign1` | Single-signer signed data object (`[protected, unprotected, payload, signature]`) |
+| **`98`** | `COSE_Sign` | Multi-signer signed data object carrying an array of `COSE_Signature` structs |
+| **`16`** | `COSE_Encrypt0` | Single-recipient encrypted object (implicit/shared key) |
+| **`96`** | `COSE_Encrypt` | Multi-recipient encrypted object with per-recipient key wrapping |
+| **`17`** | `COSE_Mac0` | Single-recipient MAC object without recipient list |
+| **`97`** | `COSE_Mac` | Multi-recipient MAC object |

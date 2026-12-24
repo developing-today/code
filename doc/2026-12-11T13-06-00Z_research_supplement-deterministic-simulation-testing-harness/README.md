@@ -37,3 +37,14 @@ Track I §1.4 proposes **`id-sim`**, a deterministic multiplayer simulation harn
 - **S3:** TigerBeetle Documentation — _VOPR (Viewstamped Operation Replication Simulator)_: <https://docs.tigerbeetle.com/about/vopr/>
 - **S4:** Jepsen — _Consistency Models_: <https://jepsen.io/consistency>
 - **S5:** `proptest-rs` — _Property-Based Testing for Rust_: <https://github.com/proptest-rs/proptest>
+| `id-sim` Layer | Concrete Mechanism | Invariant Verified | Source |
+| :--- | :--- | :--- | :--- |
+| **Virtual clock & RNG** | Single seeded PRNG + monotonic virtual clock injected via host traits | Identical replay of any failing multiplayer run from one `u64` seed | S1, S3 |
+| **Simulated network** | `turmoil`-style host mesh with asymmetric partitions, jitter, and drops | Reconnect consistency proofs, cursor resume, and CRDT/journal convergence | S2 |
+| **History oracle** | Recorded `(client, op, invoke_t, ok_t, result)` transcript checked per session | Causal ordering of journal tips, zero-leak capability filtering, no lost writes | S4 |
+| **Shrinking harness** | `proptest` strategy over scripted peer joins, offline edits, and revocations | Minimal reproducible failure transcript saved as a CI regression test | S5 |
+- **S1:** FoundationDB Documentation — *Testing & Deterministic Simulation*: <https://apple.github.io/foundationdb/testing.html>
+- **S2:** Tokio — *`turmoil` (Framework for Developing and Testing Distributed Systems)*: <https://github.com/tokio-rs/turmoil>
+- **S3:** TigerBeetle Documentation — *VOPR (Viewstamped Operation Replication Simulator)*: <https://docs.tigerbeetle.com/about/vopr/>
+- **S4:** Jepsen — *Consistency Models*: <https://jepsen.io/consistency>
+- **S5:** `proptest-rs` — *Property-Based Testing for Rust*: <https://github.com/proptest-rs/proptest>
