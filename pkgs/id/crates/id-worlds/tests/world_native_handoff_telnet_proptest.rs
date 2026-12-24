@@ -4,12 +4,10 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::net::UnixStream;
 
-use id_worlds::world::{
-    HandoffFrame, HandoffRefusal, MirrorPositionReceipt, NativeLink,
-};
+use id_worlds::world::{HandoffFrame, HandoffRefusal, MirrorPositionReceipt, NativeLink};
 use id_worlds::world_telnet::{
-    DO, IAC, OPT_NAWS, OPT_TTYPE, SB, SE, TTYPE_IS, TelnetClientState, TelnetSecurityPolicy,
-    WILL, format_telnet_view, initial_iac_greeting, parse_iac_stream,
+    DO, IAC, OPT_NAWS, OPT_TTYPE, SB, SE, TTYPE_IS, TelnetClientState, TelnetSecurityPolicy, WILL,
+    format_telnet_view, initial_iac_greeting, parse_iac_stream,
 };
 use proptest::prelude::*;
 
@@ -43,15 +41,17 @@ fn arb_handoff_frame() -> impl Strategy<Value = HandoffFrame> {
             prop::option::of(any::<u64>()),
             prop::option::of(any::<u64>()),
         )
-            .prop_map(|(to_holder, epoch, expires_at_ms, mirror_confirmed_position)| {
-                HandoffFrame::Initiate {
-                    to_holder,
-                    epoch,
-                    expires_at_ms,
-                    journal_prefix: Vec::new(),
-                    mirror_confirmed_position,
+            .prop_map(
+                |(to_holder, epoch, expires_at_ms, mirror_confirmed_position)| {
+                    HandoffFrame::Initiate {
+                        to_holder,
+                        epoch,
+                        expires_at_ms,
+                        journal_prefix: Vec::new(),
+                        mirror_confirmed_position,
+                    }
                 }
-            }),
+            ),
         (
             any::<u64>(),
             any::<u64>(),
@@ -70,10 +70,8 @@ fn arb_handoff_frame() -> impl Strategy<Value = HandoffFrame> {
                     mirror_receipt,
                 }
             }),
-        (any::<u64>(), arb_handoff_refusal()).prop_map(|(epoch, reason)| HandoffFrame::Refuse {
-            epoch,
-            reason,
-        }),
+        (any::<u64>(), arb_handoff_refusal())
+            .prop_map(|(epoch, reason)| HandoffFrame::Refuse { epoch, reason }),
     ]
 }
 
