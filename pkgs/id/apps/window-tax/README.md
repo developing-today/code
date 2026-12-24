@@ -14,7 +14,7 @@ A solve scores 500, plus 25 for every shutter press under twice the shutter coun
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, web route `/window-tax`, `wasm_bundle = "web/window-tax-web.wasm"`, `purity = "pure"`, and `permissions = []` (empty `wants` envelope).
+`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, web route `/window-tax`, `wasm_bundle = "web/window-tax-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, and 29 inline `expect` tests in `game/Game.roc`.
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
