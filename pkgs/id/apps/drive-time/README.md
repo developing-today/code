@@ -13,4 +13,3 @@ Use `example` for the sample or `reset` to clear it. Saved inputs restore the la
 - `pin a` / `pin b` / `compare`
 - `undo` / `redo`
 - `export csv` / `export md` / `export json` / `export graph`
-

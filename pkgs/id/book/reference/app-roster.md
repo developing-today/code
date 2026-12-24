@@ -6,6 +6,7 @@ Tracked app manifests: **373**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
+<!-- prettier-ignore -->
 | App ID | Program source | Declared hosts |
 | --- | --- | --- |
 | `abyss-ledger` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

@@ -15,23 +15,23 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 
 ## Scoring
 
-| During pegging                         | Points |
-| -------------------------------------- | ------ |
-| Count of 15                            | 2      |
-| Count of 31                            | 2      |
-| Pair, pair royal, double pair royal    | 2, 6, 12 |
-| Run of three or more (any order)       | its length |
-| Go, or last card (when not 31)         | 1      |
+| During pegging                      | Points     |
+| ----------------------------------- | ---------- |
+| Count of 15                         | 2          |
+| Count of 31                         | 2          |
+| Pair, pair royal, double pair royal | 2, 6, 12   |
+| Run of three or more (any order)    | its length |
+| Go, or last card (when not 31)      | 1          |
 
-| In the show                            | Points |
-| -------------------------------------- | ------ |
-| Each combination making 15             | 2      |
-| Each pair                              | 2      |
-| Each run of three or more              | its length |
-| Four-card flush in the hand            | 4, or 5 with the starter |
-| Crib flush (all five cards)            | 5      |
-| Jack of the starter's suit (nobs)      | 1      |
-| Jack cut as the starter (his heels)    | 2 to the dealer |
+| In the show                         | Points                   |
+| ----------------------------------- | ------------------------ |
+| Each combination making 15          | 2                        |
+| Each pair                           | 2                        |
+| Each run of three or more           | its length               |
+| Four-card flush in the hand         | 4, or 5 with the starter |
+| Crib flush (all five cards)         | 5                        |
+| Jack of the starter's suit (nobs)   | 1                        |
+| Jack cut as the starter (his heels) | 2 to the dealer          |
 
 Aces are low. Court cards count 10.
 
@@ -46,13 +46,13 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 ## Commands
 
-| Command                      | Effect                                    |
-| ---------------------------- | ----------------------------------------- |
-| `as p1\|p2\|spectator`       | Choose the viewer                         |
-| `discard <card> <card>`      | Lay two cards away to the crib            |
-| `play <card>`                | Peg a card on your turn                   |
-| `new <seed>`                 | Start a new match                         |
-| `help`, `quit`               | Show the commands, or end the session     |
+| Command                 | Effect                                |
+| ----------------------- | ------------------------------------- |
+| `as p1\|p2\|spectator`  | Choose the viewer                     |
+| `discard <card> <card>` | Lay two cards away to the crib        |
+| `play <card>`           | Peg a card on your turn               |
+| `new <seed>`            | Start a new match                     |
+| `help`, `quit`          | Show the commands, or end the session |
 
 Cards are written rank then suit, in either case: `AC`, `10D` or `TD`, `QS`, `5H`.
 
