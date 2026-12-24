@@ -30,6 +30,45 @@ use super::{
 /// it.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Upper bound on JSON-RPC messages parsed from a single HTTP or SSE reply body
+/// so a replayed or malformed stream cannot trigger unbounded fanout.
+const MAX_REPLY_MESSAGES: usize = 1024;
+
+/// Maximum byte length accepted for an `Mcp-Session-Id` header value.
+const MAX_SESSION_ID_BYTES: usize = 512;
+
+/// Validate a server-supplied `Mcp-Session-Id` header value: non-empty,
+/// bounded in length, and restricted to visible ASCII (`0x21..=0x7e`) so
+/// replayed headers cannot inject whitespace or control characters.
+fn sanitize_session_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_SESSION_ID_BYTES
+        || !trimmed.bytes().all(|b| (0x21..=0x7e).contains(&b))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Extract the unique JSON-RPC response matching `id` from `messages`.
+/// Fails closed if a replayed batch or SSE stream carries duplicate responses
+/// for the same request id.
+fn select_reply_answer(messages: &[Value], id: u64) -> Result<Option<Value>, String> {
+    let mut answer: Option<Value> = None;
+    for message in messages {
+        if message.get("id").and_then(Value::as_u64) == Some(id)
+            && message.get("method").is_none()
+        {
+            if answer.is_some() {
+                return Err(format!("duplicate JSON-RPC response for request {id}"));
+            }
+            answer = Some(message.clone());
+        }
+    }
+    Ok(answer)
+}
+
 /// One HTTP response, as far as this client reads it.
 struct Reply {
     status: u16,
@@ -138,7 +177,7 @@ impl HttpUpstream {
             .headers()
             .get("mcp-session-id")
             .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
+            .and_then(sanitize_session_id);
         let body = response
             .body_mut()
             .read_to_string()
@@ -178,15 +217,16 @@ impl HttpUpstream {
         if !(200..300).contains(&reply.status) {
             return Err(UpstreamError::Transport(format!("HTTP {}", reply.status)));
         }
-        let mut answer = None;
-        for message in reply_messages(&reply.body) {
+        let messages = reply_messages(&reply.body);
+        let answer = select_reply_answer(&messages, id)
+            .map_err(|detail| UpstreamError::Transport(format!("{method}: {detail}")))?;
+        for message in &messages {
             if message.get("id").and_then(Value::as_u64) == Some(id)
                 && message.get("method").is_none()
             {
-                answer = Some(message);
                 continue;
             }
-            self.server_message(&message);
+            self.server_message(message);
         }
         match answer {
             Some(response) => match response.get("error") {
@@ -224,10 +264,18 @@ impl HttpUpstream {
 /// flattened. Anything that does not parse is skipped.
 fn reply_messages(body: &str) -> Vec<Value> {
     let mut messages = Vec::new();
-    let mut push = |text: &str| match serde_json::from_str::<Value>(text) {
-        Ok(Value::Array(items)) => messages.extend(items),
-        Ok(value) => messages.push(value),
-        Err(_) => {}
+    let mut push = |text: &str| {
+        if messages.len() >= MAX_REPLY_MESSAGES {
+            return;
+        }
+        match serde_json::from_str::<Value>(text) {
+            Ok(Value::Array(items)) => {
+                let remaining = MAX_REPLY_MESSAGES.saturating_sub(messages.len());
+                messages.extend(items.into_iter().take(remaining));
+            }
+            Ok(value) => messages.push(value),
+            Err(_) => {}
+        }
     };
     let trimmed = body.trim_start();
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
@@ -331,5 +379,50 @@ mod tests {
     fn an_sse_event_without_its_blank_line_still_counts() {
         let messages = reply_messages("data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}");
         assert_eq!(messages.len(), 1);
+    }
+
+    #[test]
+    fn sanitize_session_id_rejects_blank_control_chars_and_oversized_values() {
+        assert_eq!(sanitize_session_id("  sess-abc_123  "), Some("sess-abc_123".to_string()));
+        assert_eq!(sanitize_session_id(""), None);
+        assert_eq!(sanitize_session_id("   "), None);
+        assert_eq!(sanitize_session_id("sess\r\nX-Injected: 1"), None);
+        assert_eq!(sanitize_session_id("sess with space"), None);
+        assert_eq!(sanitize_session_id("sess\0nul"), None);
+        let too_long = "a".repeat(MAX_SESSION_ID_BYTES + 1);
+        assert_eq!(sanitize_session_id(&too_long), None);
+    }
+
+    #[test]
+    fn select_reply_answer_rejects_duplicate_response_ids() {
+        let dup = vec![
+            json!({"jsonrpc": "2.0", "id": 7, "result": {"ok": true}}),
+            json!({"jsonrpc": "2.0", "id": 7, "result": {"ok": false}}),
+        ];
+        let err = select_reply_answer(&dup, 7).expect_err("duplicate response id must fail closed");
+        assert!(err.contains("duplicate JSON-RPC response"));
+
+        let single = vec![
+            json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}),
+            json!({"jsonrpc": "2.0", "id": 7, "result": {"ok": true}}),
+        ];
+        let found = select_reply_answer(&single, 7)
+            .expect("single response")
+            .expect("present");
+        assert_eq!(found["result"]["ok"], true);
+    }
+
+    #[test]
+    fn reply_messages_caps_fanout_at_max_reply_messages() {
+        let mut body = String::from("[");
+        for i in 0..(MAX_REPLY_MESSAGES + 25) {
+            if i > 0 {
+                body.push(',');
+            }
+            body.push_str(&format!(r#"{{"jsonrpc":"2.0","id":{i},"result":{{}}}}"#));
+        }
+        body.push(']');
+        let messages = reply_messages(&body);
+        assert_eq!(messages.len(), MAX_REPLY_MESSAGES);
     }
 }
