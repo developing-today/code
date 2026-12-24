@@ -1340,6 +1340,7 @@ Tick duration and sanitized failure reasons appear in the existing quota UI.
 Heartbeat-only provider failures have no measurement timestamp; successes do
 not invent fresh measurements or pools. Quota measurement precedence, refresh
 behavior and the existing current-file read retry remain unchanged.
+
 ## Schedule Registry
 
 All recurring loops owned by the live aggregator process are inventoried in

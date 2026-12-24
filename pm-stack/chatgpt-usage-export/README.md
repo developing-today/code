@@ -63,6 +63,7 @@ python3 -m unittest discover -s pm-stack/chatgpt-usage-export -p 'test_*.py'
 `install-laptop.sh` installs the user units and enables the weekly timer.
 It does not request or download an export; the account export remains a
 manual input.
+
 ## Schedule Registry
 
 `chatgpt-usage-export.timer` (`OnCalendar=Mon *-*-* 08:00:00`,

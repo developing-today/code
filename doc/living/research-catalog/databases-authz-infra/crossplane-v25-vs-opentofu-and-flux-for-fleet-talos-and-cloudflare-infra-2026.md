@@ -13,9 +13,9 @@
 
 ## Control-Plane Decision Sketch
 
-| Dimension | Crossplane `v2.5` | OpenTofu (CI/CLI) | Flux / ArgoCD |
-| :--- | :--- | :--- | :--- |
-| **Reconciliation Model** | Continuous Kubernetes controller loop | Explicit `plan`/`apply` in CI | Continuous Git → K8s sync |
-| **Multi-Tenant Self-Service** | Native (namespaced XRs/MRs + K8s RBAC) | Requires wrapper (Atlantis/Terragrunt) | Namespace-scoped K8s manifests |
-| **Cluster Overhead** | Medium–high (providers + functions) | Zero in-cluster overhead | Low |
-| **Best Role for Us** | Future `fleet` app-level self-service XRs | Cloudflare DNS/R2, GCP IAM, Talos bootstrap | In-cluster K8s workload GitOps |
+| Dimension                     | Crossplane `v2.5`                         | OpenTofu (CI/CLI)                           | Flux / ArgoCD                  |
+| :---------------------------- | :---------------------------------------- | :------------------------------------------ | :----------------------------- |
+| **Reconciliation Model**      | Continuous Kubernetes controller loop     | Explicit `plan`/`apply` in CI               | Continuous Git → K8s sync      |
+| **Multi-Tenant Self-Service** | Native (namespaced XRs/MRs + K8s RBAC)    | Requires wrapper (Atlantis/Terragrunt)      | Namespace-scoped K8s manifests |
+| **Cluster Overhead**          | Medium–high (providers + functions)       | Zero in-cluster overhead                    | Low                            |
+| **Best Role for Us**          | Future `fleet` app-level self-service XRs | Cloudflare DNS/R2, GCP IAM, Talos bootstrap | In-cluster K8s workload GitOps |

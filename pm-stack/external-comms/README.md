@@ -96,6 +96,7 @@ systemctl --user enable --now external-comms-pusher.timer
 The units execute the script from the deployed primary clone
 (`%h/git/code/pm-stack/external-comms/record-external-send`), so a
 merge to main + pm-git-sync is the deploy.
+
 ## Schedule Registry
 
 `external-comms-pusher.timer` (`OnBootSec=2min`, `OnUnitActiveSec=1min`,

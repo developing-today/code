@@ -18,13 +18,13 @@ Between late 2024 and November 2026, **Delta Chat** evolved from a traditional A
 
 ## 2024–2026 Architecture & Release Timeline
 
-| Milestone | Date | Core Technical Shift |
-| :--- | :--- | :--- |
-| Iroh Realtime Integration | Nov 2024 | Embedded **Iroh** QUIC P2P networking inside `libdeltachat` for ephemeral Webxdc realtime state sync and local multi-device account transfer |
-| JSON-RPC Core Bindings | Feb 2025 | Added language-agnostic JSON-RPC interface to Rust `chatmail/core` alongside legacy CFFI, decoupling UI shells (Desktop/Electron, Android, iOS, TUI) |
-| Delta Chat V2 | Aug 2025 | Enforced E2EE always-on by default, retiring legacy unencrypted email-compatibility flows for Chatmail profiles |
-| FOSDEM 2026 & `2.48+` | Feb–Mar 2026 | Announced **AutoCrypt v2** (adding forward secrecy and post-quantum cryptography); shipped near-zero server metadata, multi-path multi-relay delivery, group descriptions, and native WebRTC calls over `chatmail-turn` |
-| `2.65.0`–`2.69.1` | Nov 2026 | Pinned messages, resilient decentralized onboarding, Webxdc security hardening (blocking unfocused dialog triggers and empty-name locale leaks), Electron 45, and Core `2.69.0` (Nov 18, 2026) |
+| Milestone                 | Date         | Core Technical Shift                                                                                                                                                                                                    |
+| :------------------------ | :----------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Iroh Realtime Integration | Nov 2024     | Embedded **Iroh** QUIC P2P networking inside `libdeltachat` for ephemeral Webxdc realtime state sync and local multi-device account transfer                                                                            |
+| JSON-RPC Core Bindings    | Feb 2025     | Added language-agnostic JSON-RPC interface to Rust `chatmail/core` alongside legacy CFFI, decoupling UI shells (Desktop/Electron, Android, iOS, TUI)                                                                    |
+| Delta Chat V2             | Aug 2025     | Enforced E2EE always-on by default, retiring legacy unencrypted email-compatibility flows for Chatmail profiles                                                                                                         |
+| FOSDEM 2026 & `2.48+`     | Feb–Mar 2026 | Announced **AutoCrypt v2** (adding forward secrecy and post-quantum cryptography); shipped near-zero server metadata, multi-path multi-relay delivery, group descriptions, and native WebRTC calls over `chatmail-turn` |
+| `2.65.0`–`2.69.1`         | Nov 2026     | Pinned messages, resilient decentralized onboarding, Webxdc security hardening (blocking unfocused dialog triggers and empty-name locale leaks), Electron 45, and Core `2.69.0` (Nov 18, 2026)                          |
 
 ## Chatmail Relays: Email Infrastructure as Dumb Encrypted Packet Routers
 

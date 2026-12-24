@@ -13,9 +13,11 @@
   - [`wgpu` & Naga Pure-Rust WebGPU/Vulkan/Metal/DX12 Layer](./wgpu-and-naga-2025-2026-pure-rust-webgpu-vulkan-metal-dx12-msrv-187-and-wgsl-spirv-translation-2026.md)
 
 ## Key Takeaways
+
 - **Miniquad** proves a pure-Rust cross-platform GPU/window host can compile in ~5s and run on Wasm with a tiny hand-written JS bridge (`gl.js`) and zero `wasm-bindgen` toolchain overhead.
 - However, **Macroquad** carries unresolved global-mutable-static soundness issues (`GHSA-GG76-HG3V-5Q6C`), lacks headless server/CI separation, and omits Vulkan/WebGPU/compute.
 - **ROC Arcade Takeaway**: Use `wgpu` (or `sokol` via C-ABI) for the production multi-backend host shell, while borrowing Miniquad's **minimalist JS import bridge** for lightweight browser cartridge previews and Nix-reproducible fast-compile dev loops.
 
 ## Open Gaps
+
 - Measure `.wasm` gzip size delta between a `miniquad`-style raw JS bridge and a `wgpu` WebGL2/WebGPU ROC Arcade shell.

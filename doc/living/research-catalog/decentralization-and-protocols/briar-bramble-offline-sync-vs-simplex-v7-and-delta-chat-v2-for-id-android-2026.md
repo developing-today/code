@@ -13,9 +13,9 @@
 
 ## Comparison Matrix
 
-| Dimension | Briar (`1.5.24`, Maintenance Mode) | SimpleX Chat (`v7.1.4`) | Delta Chat V2 (`2.69.1`) |
-| :--- | :--- | :--- | :--- |
-| **Offline / No-Internet Sync** | Native (Bluetooth, Wi-Fi, SD card) | No (requires SMP relay reachability) | Limited (chatmail/SMTP-IMAP + Webxdc Iroh LAN) |
-| **Async Mobile Delivery** | Requires self-hosted Briar Mailbox | Native unidirectional SMP queues | Native IMAP/chatmail push |
-| **Platform Coverage** | Android + Desktop (no iOS) | Android, iOS, Desktop | Android, iOS, Desktop |
-| **Lesson for `id`** | Transport-agnostic Bramble sync + file-drop export | Zero-ID encrypted async relay queues | Pragmatic hybrid relay + direct Iroh P2P |
+| Dimension                      | Briar (`1.5.24`, Maintenance Mode)                 | SimpleX Chat (`v7.1.4`)              | Delta Chat V2 (`2.69.1`)                       |
+| :----------------------------- | :------------------------------------------------- | :----------------------------------- | :--------------------------------------------- |
+| **Offline / No-Internet Sync** | Native (Bluetooth, Wi-Fi, SD card)                 | No (requires SMP relay reachability) | Limited (chatmail/SMTP-IMAP + Webxdc Iroh LAN) |
+| **Async Mobile Delivery**      | Requires self-hosted Briar Mailbox                 | Native unidirectional SMP queues     | Native IMAP/chatmail push                      |
+| **Platform Coverage**          | Android + Desktop (no iOS)                         | Android, iOS, Desktop                | Android, iOS, Desktop                          |
+| **Lesson for `id`**            | Transport-agnostic Bramble sync + file-drop export | Zero-ID encrypted async relay queues | Pragmatic hybrid relay + direct Iroh P2P       |

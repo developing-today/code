@@ -13,8 +13,10 @@
   - [Libretro & RetroArch Core ABI](./libretro-and-retroarch-core-abi-2025-2026-retro-serialize-serialization-quirks-run-ahead-latency-and-arcade-frontend-patterns-2026.md)
 
 ## Key Takeaways
+
 - ScummVM's 25-year longevity across 100+ engines rests on three strict boundaries: **`OSystem`** (platform HAL), **`MetaEngine` + `detection.cpp`** (zero-overhead catalog discovery decoupled from runtime plugin loading), and **`Event Recorder`** (deterministic replay backed by mandatory `RandomSource` registration and `skipRecord` pause isolation).
 - **ROC Arcade Catalog (`#28437`) Takeaway**: Standardize a `CartridgeMeta` manifest table (detection, input bindings, extended save capabilities) separate from cartridge execution, require every cartridge to draw randomness from a host-registered `RandomSource`, and expose a `skipRecord` flag for host overlay/pause menus so every game gets deterministic attract-mode demos and CI replay tests for free.
 
 ## Open Gaps
+
 - Draft a concrete Roc/Rust `CartridgeMeta` + `EventRecorder` binary format RFC aligned with `doc/roc-arcade-program/REQUIREMENTS.md`.

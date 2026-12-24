@@ -16,6 +16,7 @@
 **ElectricSQL** ("Electric Next") is an open-source **Elixir/OTP read-path sync engine** that connects to PostgreSQL's logical replication stream and fans out filtered table subsets (**Shapes**) as CDN-cacheable HTTP/JSON logs to web and mobile clients ([Electric 1.1 Blog](https://electric.ax/blog/2025/08/13/electricsql-v1.1-released), [Neon Electric Guide](https://neon.com/guides/electric-sql)).
 
 Its 2025–2026 timeline includes both major technical strides and a pivotal governance shift:
+
 - **Mar 17, 2025**: Electric `1.0` GA (read-path Shapes over HTTP; write path intentionally delegated to app APIs).
 - **Aug 13, 2025**: Electric `1.1` replaced CubDB with a custom immutable **chunked shape-log storage engine** (up to 100x faster writes, ~1.63x faster shape creation, zero-downtime Postgres switchover) ([Electric 1.1 Blog](https://electric.ax/blog/2025/08/13/electricsql-v1.1-released)).
 - **Apr 2, 2026**: Electric `1.5.0` patched critical **`GHSA-h5rg-pxx7-r2hj`** (`ORDER BY` SQL injection in `/v1/shape`) ([`GHSA-h5rg-pxx7-r2hj`](https://github.com/electric-sql/electric/security/advisories/GHSA-h5rg-pxx7-r2hj)).

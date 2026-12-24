@@ -14,24 +14,28 @@
 
 ## 1. Executive Summary & `v2.0`–`v2.5` Evolution (2025–Dec 2026)
 
-**Crossplane** (CNCF) turns Kubernetes into a continuous reconciliation control plane for cloud and application resources. Starting with **`v2.0` (August 2025)** and maturing through **`v2.2`–`v2.5` (late 2026)**, Crossplane underwent its biggest architectural simplification since launch — removing the awkward v1 `Claim` indirection, moving both Composite Resources (XRs) and Managed Resources (MRs) into standard Kubernetes namespaces, allowing compositions to compose *any* Kubernetes resource natively, and introducing **Operations** for one-shot/scheduled/event-driven workflows ([Crossplane What's New in v2](https://docs.crossplane.io/latest/whats-new/), [Crossplane v2.2 — Medium](https://medium.com/todea-engineering/what-platform-teams-can-expect-from-crossplane-v2-2-1cc7bbec57d4), [Upbound Crossplane Release Notes](https://docs.upbound.io/reference/release-notes/uxp/)).
+**Crossplane** (CNCF) turns Kubernetes into a continuous reconciliation control plane for cloud and application resources. Starting with **`v2.0` (August 2025)** and maturing through **`v2.2`–`v2.5` (late 2026)**, Crossplane underwent its biggest architectural simplification since launch — removing the awkward v1 `Claim` indirection, moving both Composite Resources (XRs) and Managed Resources (MRs) into standard Kubernetes namespaces, allowing compositions to compose _any_ Kubernetes resource natively, and introducing **Operations** for one-shot/scheduled/event-driven workflows ([Crossplane What's New in v2](https://docs.crossplane.io/latest/whats-new/), [Crossplane v2.2 — Medium](https://medium.com/todea-engineering/what-platform-teams-can-expect-from-crossplane-v2-2-1cc7bbec57d4), [Upbound Crossplane Release Notes](https://docs.upbound.io/reference/release-notes/uxp/)).
 
 Meanwhile, upstream Crossplane **ended support for the `v1.20` line** (`v1.20.15`, Nov 2026), as well as `v2.0` and `v2.1` patches, making `v2.3+` / `v2.5` the active baseline ([Upbound Release Notes](https://docs.upbound.io/reference/release-notes/uxp/)).
 
 ## 2. Core `v2` Architectural Changes
 
 ### 2.1 Namespaced XRs, Namespaced MRs & Selective Activation
+
 - **Namespaced XRs & No More Claims**: Modern v2 XRDs default to `scope: Namespaced`, moving Crossplane's internal fields under `spec.crossplane` (and reserving `status.crossplane` in `v2.5`). Because XRs are now namespaced directly, v1 `Claim`s are dropped on v2 XRs (preserved only under `LegacyCluster` mode for backward compatibility) ([Crossplane What's New in v2](https://docs.crossplane.io/latest/whats-new/)).
 - **Namespaced Managed Resources (MRs)**: Enables standard Kubernetes namespace RBAC over who can provision cloud resources; cluster-scoped MRs are marked legacy for future removal.
 - **Selective Managed Resource Definitions**: Addresses Crossplane's notorious Kubernetes API-server CRD bloat (where installing a single cloud provider used to register hundreds of unused CRDs) by letting operators activate only the MRs they actually use.
 - **Compose Any Kubernetes Resource**: Compositions can now natively emit standard `Deployment`, `ConfigMap`, `Certificate`, or third-party CRDs without wrapping them inside `provider-kubernetes` `Object` boilerplate.
 
 ### 2.2 Operations (`Operation`, `CronOperation`, `WatchOperation` — Alpha in `v2.5`)
+
 Unlike continuous compositions, **Operations** run a function pipeline once to completion (like a Kubernetes `Job`) for rolling upgrades, certificate checks, backups, or event-driven annotations via `--enable-operations` ([Crossplane v2.5 Operations](https://docs.crossplane.io/latest/operations/operation/)).
+
 - Supports OCI function references (`--enable-pipeline-oci-references`) and response caching (`--enable-function-response-cache`).
 - **Alpha Caveats**: Uses server-side apply with **force ownership** (can fight other controllers), **cannot delete resources**, does **not** set owner references for GC, and invalid OCI function references retry forever without incrementing the failure limit.
 
 ### 2.3 Breaking Changes & Security Hardening (`v2.0`–`v2.5`)
+
 - **Removed in v2**: Native patch-and-transform composition (use Composition Functions), `ControllerConfig`, external secret stores, composite resource connection details, and default package registry.
 - **UXP `2.5` Trimming**: Removed the local Web UI (`uxp-webui`), `uxp-apollo` + Postgres sidecar, and bundled Prometheus.
 - **RBAC & Scope Hardening (Nov 2026)**: Namespaced XRs can no longer compose or hijack cluster-scoped objects; provider `ServiceAccount` bindings require the Deployment to run in the package runtime namespace owned by that `ProviderRevision`; generated `ClusterRole`s are recomputed on every reconcile from live owned CRDs only ([Upbound Release Notes](https://docs.upbound.io/reference/release-notes/uxp/)).

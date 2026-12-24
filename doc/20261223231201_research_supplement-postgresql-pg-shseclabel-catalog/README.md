@@ -16,12 +16,12 @@ Unlike most PostgreSQL system catalogs, `pg_shseclabel` is shared across all dat
 
 `pg_shseclabel` defines four columns (Table 52.50):
 
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `objoid` | `oid` | OID of the shared object this security label pertains to (references the relevant shared catalog OID column). |
-| `classoid` | `oid` | OID of the system catalog (`pg_class.oid`) in which the labeled object appears. |
-| `provider` | `text` | Name of the security label provider associated with this label. |
-| `label` | `text` | Security label text applied to the object. |
+| Column     | Type   | Description                                                                                                   |
+| :--------- | :----- | :------------------------------------------------------------------------------------------------------------ |
+| `objoid`   | `oid`  | OID of the shared object this security label pertains to (references the relevant shared catalog OID column). |
+| `classoid` | `oid`  | OID of the system catalog (`pg_class.oid`) in which the labeled object appears.                               |
+| `provider` | `text` | Name of the security label provider associated with this label.                                               |
+| `label`    | `text` | Security label text applied to the object.                                                                    |
 
 Notice that unlike `pg_seclabel`, `pg_shseclabel` does not include an `objsubid` column because shared cluster objects (databases, roles, tablespaces) do not have sub-object column identifiers.
 

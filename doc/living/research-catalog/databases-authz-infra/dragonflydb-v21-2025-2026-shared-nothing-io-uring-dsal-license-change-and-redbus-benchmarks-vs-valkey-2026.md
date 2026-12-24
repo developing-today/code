@@ -16,6 +16,7 @@
 **DragonflyDB** (`dragonflydb/dragonfly`) is a modern C++ Redis- and Memcached-compatible in-memory datastore built on a **shared-nothing, thread-per-core** architecture using Linux `io_uring`, user-space fibers, a cache-friendly **Dash** hashtable, and forkless snapshots ([DragonflyDB Releases](https://github.com/dragonflydb/dragonfly/releases), [AurigaIT DragonflyDB Overview](https://aurigait.com/blog/dragonflydb-vs-redis/)).
 
 In late 2026 (`v2.1`, Dec 2026), Dragonfly shipped two major developments:
+
 1. **License Change (`#8739`)**: Changed from **BSL 1.1** to **DSAL** (Dragonfly Source Available License) starting with `v2.1` — moving further away from OSI-approved open source at the exact moment BSD-licensed **Valkey `9.2`** closed the forkless-snapshot and memory-efficiency gap ([DragonflyDB Releases](https://github.com/dragonflydb/dragonfly/releases)).
 2. **Engine Upgrades**: Enabled the new **RESP `IoLoopV2`** by default (`#8576`), added `FT.ALIAS*` / multi-attribute search queries (`#8556`, `#8649`, `#8604`), AVX2/NEON kernels, and upstream `CVE-2025-32023` fixes.
 
@@ -24,15 +25,15 @@ In late 2026 (`v2.1`, Dec 2026), Dragonfly shipped two major developments:
 - **Vendor / Headline Claim**: Up to **3.8M QPS** on a single AWS `c6gn.16xlarge` node (~25x single-threaded Redis) with 30–80% lower RAM ([AurigaIT](https://aurigait.com/blog/dragonflydb-vs-redis/)).
 - **Independent Production Evaluation (Redbus Engineering, Apr 3, 2026)** comparing DragonflyDB vs. Valkey and Redis ([Redbus DragonflyDB Evaluation](https://medium.com/redbus-in/redbus-journey-dragonflydb-evaluation-adoption-2025-2026-a06ac0ea4d24)):
 
-| Workload | Dragonfly vs. Valkey Throughput / RAM | Critical Nuance / Where Valkey Won |
-| :--- | :--- | :--- |
-| **String `SET` / `GET`** | +64% `SET` / +44% `GET` ops/s; -29% RAM; -76% snapshot size | Valkey won **p99.9 latency** by 7% (`SET`) and 16% (`GET`) |
-| **Sorted Set `ZADD` / `ZRANGEBYSCORE`** | +61% `ZADD` / +30% `ZRANGEBYSCORE` ops/s; -45–50% RAM | Valkey won `ZADD` **p99 by 97%** and **p99.9 by ~645%** |
-| **Hash `HSET` / `HMGET`** | +95.3% `HSET` ops/s; -8% RAM; -83% snapshot size & -94% time | Dragonfly +3–14% CPU |
-| **List `LPUSH` / `LRANGE`** | +31% `LPUSH` ops/s | Valkey won `LRANGE` (+23% ops/s); Dragonfly snapshot was **~1,862% larger** & **~2,937% slower** |
-| **Set `SADD` / `SISMEMBER`** | +26% `SADD` / +13% `SISMEMBER`; -7–12% RAM | Valkey won `SADD` p99 by 17% & snapshot time by 47–51% |
+| Workload                                | Dragonfly vs. Valkey Throughput / RAM                        | Critical Nuance / Where Valkey Won                                                               |
+| :-------------------------------------- | :----------------------------------------------------------- | :----------------------------------------------------------------------------------------------- |
+| **String `SET` / `GET`**                | +64% `SET` / +44% `GET` ops/s; -29% RAM; -76% snapshot size  | Valkey won **p99.9 latency** by 7% (`SET`) and 16% (`GET`)                                       |
+| **Sorted Set `ZADD` / `ZRANGEBYSCORE`** | +61% `ZADD` / +30% `ZRANGEBYSCORE` ops/s; -45–50% RAM        | Valkey won `ZADD` **p99 by 97%** and **p99.9 by ~645%**                                          |
+| **Hash `HSET` / `HMGET`**               | +95.3% `HSET` ops/s; -8% RAM; -83% snapshot size & -94% time | Dragonfly +3–14% CPU                                                                             |
+| **List `LPUSH` / `LRANGE`**             | +31% `LPUSH` ops/s                                           | Valkey won `LRANGE` (+23% ops/s); Dragonfly snapshot was **~1,862% larger** & **~2,937% slower** |
+| **Set `SADD` / `SISMEMBER`**            | +26% `SADD` / +13% `SISMEMBER`; -7–12% RAM                   | Valkey won `SADD` p99 by 17% & snapshot time by 47–51%                                           |
 
-*(Note: Redbus tested prior to Valkey `9.2`'s Nov 2026 B+ tree sorted sets and forkless `BGSAVE`, which narrow Dragonfly's sorted-set RAM and snapshot lead further.)*
+_(Note: Redbus tested prior to Valkey `9.2`'s Nov 2026 B+ tree sorted sets and forkless `BGSAVE`, which narrow Dragonfly's sorted-set RAM and snapshot lead further.)_
 
 ## 3. Failure Modes & Compatibility Gaps
 

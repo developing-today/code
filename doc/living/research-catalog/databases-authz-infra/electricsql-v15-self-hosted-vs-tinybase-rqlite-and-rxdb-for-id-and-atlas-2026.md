@@ -13,8 +13,8 @@
 
 ## Sync Architecture Comparison
 
-| Engine | Read Sync | Offline Write Sync | Backend Requirement | Best Fit in Our Stack |
-| :--- | :--- | :--- | :--- | :--- |
-| **ElectricSQL `1.5+`** | CDN-cacheable HTTP Shape logs | App-implemented | PostgreSQL + Elixir sync daemon | Read-heavy Postgres-backed dashboards |
-| **RxDB** | Pull/push HTTP replication | Built-in client DB + conflict hooks | Any backend (bring your own endpoints) | Browser/JS NoSQL local-first apps |
-| **rqlite `v10.10`** | Server-side Raft SQLite + CDC | Not a browser sync engine | Self-contained Go binary | `fleet` / homelab HA control-plane tables |
+| Engine                 | Read Sync                     | Offline Write Sync                  | Backend Requirement                    | Best Fit in Our Stack                     |
+| :--------------------- | :---------------------------- | :---------------------------------- | :------------------------------------- | :---------------------------------------- |
+| **ElectricSQL `1.5+`** | CDN-cacheable HTTP Shape logs | App-implemented                     | PostgreSQL + Elixir sync daemon        | Read-heavy Postgres-backed dashboards     |
+| **RxDB**               | Pull/push HTTP replication    | Built-in client DB + conflict hooks | Any backend (bring your own endpoints) | Browser/JS NoSQL local-first apps         |
+| **rqlite `v10.10`**    | Server-side Raft SQLite + CDC | Not a browser sync engine           | Self-contained Go binary               | `fleet` / homelab HA control-plane tables |

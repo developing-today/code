@@ -13,10 +13,10 @@
 
 ## Head-to-Head Summary (Dec 2026)
 
-| Dimension | Valkey `9.2.2` | DragonflyDB `v2.1` |
-| :--- | :--- | :--- |
-| **License** | BSD-3-Clause (Linux Foundation) | DSAL (Source-Available, changed from BSL 1.1 in `v2.1`) |
-| **Snapshotting** | Forkless `BGSAVE` + LZ4/Zstd compression | Forkless `io_uring` snapshots (watch LIST snapshot bloat) |
-| **Scaling Model** | Single-thread core + I/O threads; mature Cluster + atomic slot migration | Shared-nothing thread-per-core vertical scaling (>1M QPS/node) |
-| **Tail Latency & Parity** | Stronger p99.9 on `ZADD`/`SET`/`GET`; 100% RESP/Lua/eviction parity | Higher avg throughput; narrower eviction policies & cluster Lua gaps |
-| **Recommendation** | **Default choice** for `id`, `fleet`, `launchpad` & homelab | Niche single-node ultra-high-QPS cache only |
+| Dimension                 | Valkey `9.2.2`                                                           | DragonflyDB `v2.1`                                                   |
+| :------------------------ | :----------------------------------------------------------------------- | :------------------------------------------------------------------- |
+| **License**               | BSD-3-Clause (Linux Foundation)                                          | DSAL (Source-Available, changed from BSL 1.1 in `v2.1`)              |
+| **Snapshotting**          | Forkless `BGSAVE` + LZ4/Zstd compression                                 | Forkless `io_uring` snapshots (watch LIST snapshot bloat)            |
+| **Scaling Model**         | Single-thread core + I/O threads; mature Cluster + atomic slot migration | Shared-nothing thread-per-core vertical scaling (>1M QPS/node)       |
+| **Tail Latency & Parity** | Stronger p99.9 on `ZADD`/`SET`/`GET`; 100% RESP/Lua/eviction parity      | Higher avg throughput; narrower eviction policies & cluster Lua gaps |
+| **Recommendation**        | **Default choice** for `id`, `fleet`, `launchpad` & homelab              | Niche single-node ultra-high-QPS cache only                          |

@@ -13,9 +13,9 @@
 
 ## Protocol Selection Sketch
 
-| Dimension | `capnp-rust 0.25.6` | Cap'n Web (Cloudflare) | gRPC / Tonic (Protobuf) | Iroh QUIC Streams |
-| :--- | :--- | :--- | :--- | :--- |
-| **Promise Pipelining** | Native (1 RTT chained calls) | Native (JS/HTTP/WS ocap) | No (1 RTT per dependent call) | App-layer choice |
-| **Zero-Copy Decode** | Yes (strict traversal limits required) | No (JSON/JS objects) | No (allocating parse) | Depends on framing |
-| **Tokio `Send` Ergonomics** | `!Send` (`LocalSet` reactor) | Browser/Workers single-threaded | Multi-threaded `Send` native | Multi-threaded `Send` native |
-| **Best Fit in Our Stack** | High-RTT ocap RPC & IPC across `fleet`/homelab | Browser ↔ Cloudflare Workers RPC | Standard K8s/AuthZ (SpiceDB/OpenFGA) | NAT-traversed P2P transport for `id` |
+| Dimension                   | `capnp-rust 0.25.6`                            | Cap'n Web (Cloudflare)           | gRPC / Tonic (Protobuf)              | Iroh QUIC Streams                    |
+| :-------------------------- | :--------------------------------------------- | :------------------------------- | :----------------------------------- | :----------------------------------- |
+| **Promise Pipelining**      | Native (1 RTT chained calls)                   | Native (JS/HTTP/WS ocap)         | No (1 RTT per dependent call)        | App-layer choice                     |
+| **Zero-Copy Decode**        | Yes (strict traversal limits required)         | No (JSON/JS objects)             | No (allocating parse)                | Depends on framing                   |
+| **Tokio `Send` Ergonomics** | `!Send` (`LocalSet` reactor)                   | Browser/Workers single-threaded  | Multi-threaded `Send` native         | Multi-threaded `Send` native         |
+| **Best Fit in Our Stack**   | High-RTT ocap RPC & IPC across `fleet`/homelab | Browser ↔ Cloudflare Workers RPC | Standard K8s/AuthZ (SpiceDB/OpenFGA) | NAT-traversed P2P transport for `id` |

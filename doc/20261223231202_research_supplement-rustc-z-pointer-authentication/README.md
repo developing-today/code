@@ -4,8 +4,8 @@
 - **Batch**: `21513-b605` (`code-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - The Rust Unstable Book, *`pointer_authentication`*: https://doc.rust-lang.org/beta/unstable-book/compiler-flags/pointer-authentication.html
-  - The Rust Unstable Book, *`branch_protection`* (related ARM64 PAC/BTI return-address signing): https://doc.rust-lang.org/beta/unstable-book/compiler-flags/branch-protection.html
+  - The Rust Unstable Book, _`pointer_authentication`_: https://doc.rust-lang.org/beta/unstable-book/compiler-flags/pointer-authentication.html
+  - The Rust Unstable Book, _`branch_protection`_ (related ARM64 PAC/BTI return-address signing): https://doc.rust-lang.org/beta/unstable-book/compiler-flags/branch-protection.html
 
 ## 1. Purpose and Syntax
 
