@@ -87,6 +87,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run spacebank-meter/captp-export/filtered-sync-pow/wasi-guest-budget tests (#22841 #22843 #22845 #22853 lane-LT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_spacebank_meter_lease_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_captp_export_table_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_filtered_sync_pow_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_wasi_guest_budget_guard.py' -v
+          python3 scripts/spacebank_meter_lease_guard.py
+          python3 scripts/captp_export_table_guard.py
+          python3 scripts/filtered_sync_pow_guard.py
+          python3 scripts/wasi_guest_budget_guard.py
       - name: Run card-shoe-composition/hidden-view-reveal-window/rng-seed-entropy/roc-catalogue-deprecation tests (#26157 #26103 #26099 #26105 lane-LX)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_card_shoe_composition_guard.py' -v
