@@ -12,7 +12,9 @@ fn inventory_classifies_journal_modules_and_other_files() {
     fs::write(dir.path().join(JOURNAL_FILE), b"{\"entry\":1}\n").unwrap();
     let mods = dir.path().join(MODULES_DIR);
     fs::create_dir(&mods).unwrap();
-    fs::write(mods.join("a.wasm"), b"12345678").unwrap();
+    // Module classification now requires a 64-hex content-hash filename
+    // (`classify`, src/world_storage.rs); a plain `a.wasm` counts as other.
+    fs::write(mods.join(format!("{}.wasm", "a".repeat(64))), b"12345678").unwrap();
     fs::write(dir.path().join("notes.txt"), b"hello").unwrap();
 
     let inv = inventory(dir.path(), WalkLimits::default()).unwrap();
@@ -23,7 +25,10 @@ fn inventory_classifies_journal_modules_and_other_files() {
     assert_eq!(inv.other.files, 1);
     assert_eq!(inv.other.bytes, 5);
     assert_eq!(inv.total_bytes, 25);
-    assert!(inv.exact);
+    // `exact` is always false by design: a walk is a point-in-time
+    // observation that may race with writes (src/world_storage.rs,
+    // `StorageInventory::exact` doc).
+    assert!(!inv.exact);
     assert!(!inv.truncated);
 }
 

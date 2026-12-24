@@ -2,10 +2,10 @@
 
 use ed25519_dalek::SigningKey;
 use id_worlds::world::{
-    MAX_REPLICATION_FRAME_BYTES, MAX_REPLICATION_PAYLOAD_BYTES, REPLICATION_DOMAIN,
+    JournalEntry, MAX_REPLICATION_FRAME_BYTES, MAX_REPLICATION_PAYLOAD_BYTES, REPLICATION_DOMAIN,
     REPLICATION_ENVELOPE_VERSION, REPLICATION_FRAME_MAGIC, ReplicationEnvelope, ReplicationKind,
     SESSION_NONCE_BYTES, SignedReplicationEnvelope, advance_cursor, chain_base_cursor,
-    frame_digest, payload_digest, split_entry_payload,
+    frame_digest, journal_entry_line, payload_digest, split_entry_payload,
 };
 
 fn signing_key(seed: u8) -> SigningKey {
@@ -38,24 +38,29 @@ fn signed_replication_envelope_round_trips_and_verifies_signature() {
     let source = key.verifying_key().to_bytes();
     let base = chain_base_cursor("world-rep", &source, 1);
     let nonce = [0xAB_u8; SESSION_NONCE_BYTES];
-    let payload = b"{\"kind\":\"created\"}\n".to_vec();
-    let after = advance_cursor(base, b"{\"kind\":\"created\"}");
+    // A snapshot payload must be a real journal whose first entry is the
+    // `Created` header for this world at the envelope's header version
+    // (src/world/replication.rs `validate_payload_journal_header`), and
+    // `ReplicationEnvelope::snapshot` now computes both cursors from the
+    // payload itself. Build the payload from a real entry line, exactly
+    // as the production tests do.
+    let payload = journal_entry_line(&JournalEntry::Created {
+        version: 1,
+        world_id: "world-rep".to_owned(),
+    });
+    let after = advance_cursor(base, &payload);
 
-    let env = ReplicationEnvelope::snapshot(
-        "world-rep".to_owned(),
-        source,
-        nonce,
-        1,
-        base,
-        after,
-        1,
-        payload.clone(),
-    );
+    let env = ReplicationEnvelope::snapshot("world-rep", source, 1, nonce, [0; 32], payload.clone())
+        .unwrap();
     assert_eq!(env.kind, ReplicationKind::Snapshot);
-    assert_eq!(env.entry_count, 1);
+    assert_eq!(env.cursor_before, base);
+    assert_eq!(env.cursor_after, after);
+    assert_eq!(env.entry_count(), 1);
     assert_eq!(env.payload_digest, payload_digest(&payload));
 
-    let signed = SignedReplicationEnvelope::sign(&key, env);
+    // `sign` now takes the envelope first and returns `Option` (it refuses
+    // envelopes that fail the envelope-local rules).
+    let signed = SignedReplicationEnvelope::sign(env, &key).unwrap();
     let frame = signed.encode_frame().unwrap();
     assert_ne!(frame_digest(&frame), [0_u8; 32]);
 
