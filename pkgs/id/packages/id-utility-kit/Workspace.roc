@@ -468,25 +468,25 @@ Workspace := {}.{
     encode_lines : Str, State -> Str
     encode_lines = |command, ws| {
         entry_line = |tag, e| "${tag}\t${e.seq.to_str()}\t${line_escape(e.label)}\t${line_escape(e.input)}\t${line_escape(e.summary)}"
-        header = [
+        header_lines = [
             "ws1",
             "state\t${line_escape(command)}",
             "caps\t${ws.history_cap.to_str()}\t${ws.undo_cap.to_str()}\t${ws.next_seq.to_str()}",
             "active\t${line_escape(ws.active.input)}\t${line_escape(ws.active.summary)}",
         ]
-        presets = List.map(ws.presets, |p| "preset\t${line_escape(p.name)}\t${line_escape(p.input)}\t${line_escape(p.summary)}")
-        history = List.map(ws.history, |e| entry_line("history", e))
-        slot_a = match ws.slot_a {
+        presets_lines = List.map(ws.presets, |p| "preset\t${line_escape(p.name)}\t${line_escape(p.input)}\t${line_escape(p.summary)}")
+        history_lines = List.map(ws.history, |e| entry_line("history", e))
+        slot_a_lines = match ws.slot_a {
             Empty => []
             Pinned(e) => [entry_line("slot_a", e)]
         }
-        slot_b = match ws.slot_b {
+        slot_b_lines = match ws.slot_b {
             Empty => []
             Pinned(e) => [entry_line("slot_b", e)]
         }
-        undo = List.map(ws.undo_stack, |snap| "undo\t${line_escape(snap.input)}\t${line_escape(snap.summary)}")
-        redo = List.map(ws.redo_stack, |snap| "redo\t${line_escape(snap.input)}\t${line_escape(snap.summary)}")
-        Str.join_with(List.join([header, presets, history, slot_a, slot_b, undo, redo]), "\n")
+        undo_lines = List.map(ws.undo_stack, |snap| "undo\t${line_escape(snap.input)}\t${line_escape(snap.summary)}")
+        redo_lines = List.map(ws.redo_stack, |snap| "redo\t${line_escape(snap.input)}\t${line_escape(snap.summary)}")
+        Str.join_with(List.join([header_lines, presets_lines, history_lines, slot_a_lines, slot_b_lines, undo_lines, redo_lines]), "\n")
     }
 
     ## Read a save written by `encode_lines`, starting from `base` for anything
