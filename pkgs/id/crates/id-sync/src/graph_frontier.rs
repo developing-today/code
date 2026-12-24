@@ -513,9 +513,7 @@ mod tests {
         );
         assert_eq!(
             frontier.roster_cache_payload_bytes(),
-            shared
-                .read(|s| Ok(s.roster_cache_payload_bytes()))
-                .unwrap()
+            shared.read(|s| Ok(s.roster_cache_payload_bytes())).unwrap()
         );
     }
 }
