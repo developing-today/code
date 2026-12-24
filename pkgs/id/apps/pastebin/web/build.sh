@@ -19,3 +19,5 @@ mv pastebin-web.wasm.opt pastebin-web.wasm
 mv pastebin-web.wasm.s pastebin-web.wasm
 "$WASM_TOOLS" validate pastebin-web.wasm
 echo "Built pastebin-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pastebin pastebin-web.wasm

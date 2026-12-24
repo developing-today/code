@@ -282,7 +282,7 @@ play_card = |model, seat, card_word, suit_word| {
 end_hand : Model, U64, Str -> Model
 end_hand = |model, winner, how| {
     points = List.fold(seat_list(model.seats), 0, |acc, s| if s == winner { acc } else { acc + hand_value(hand_of(model, s)) })
-    scores = set_at(model.scores, winner, at(model.scores, winner) + points)
+    scores = RocList.replace_at(model.scores, winner, at(model.scores, winner) + points)
     seat_text = (winner + 1).to_str()
     hand_text = model.hand_no.to_str()
     result = "hand ${hand_text} ${how} by seat ${seat_text} for ${points.to_str()} points"
@@ -564,7 +564,7 @@ snapshot = |model| {
 }
 
 cards_text : List(U64) -> Str
-cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${pad(card, 2)}")
+cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${RocText.zero_pad(card, 2)}")
 
 ## A snapshot is only taken back if play could leave it: two to four seats,
 ## a full deck, every card once across the stock, the pile and the hands, a
@@ -708,13 +708,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 
 at : List(U64), U64 -> U64
@@ -724,18 +717,11 @@ at = |counts, index|
         Err(_) => 0
     }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
-    }
-
 swap_at : List(U64), U64, U64 -> List(U64)
 swap_at = |cards, i, j| {
     a = at(cards, i)
     b = at(cards, j)
-    set_at(set_at(cards, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(cards, i, b), j, a)
 }
 
 # --- Tests ---------------------------------------------------------------------

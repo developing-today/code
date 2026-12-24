@@ -1,6 +1,8 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Killer Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds
 ## the digits 1 to 9 once each, and the digits inside each dashed cage add
@@ -73,13 +75,6 @@ no_cell = 81
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
@@ -90,7 +85,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             { items: swap(acc.items, i, j), state: s }
         }
@@ -101,7 +96,7 @@ swap : List(U64), U64, U64 -> List(U64)
 swap = |list, i, j| {
     a = List.get(list, i) ?? 0
     b = List.get(list, j) ?? 0
-    set_at(set_at(list, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(list, i, b), j, a)
 }
 
 ## Three permutations of 0..2, one per band or stack.
@@ -134,7 +129,7 @@ deal : U64, U64 -> Model
 deal = |seed, level| {
     solution = solved_grid(seed)
     cages = make_cages(seed, solution)
-    order = shuffle(RocList.range(0, 81), rng_next(U64.bitwise_xor(seed, 6364136223846793005)))
+    order = shuffle(RocList.range(0, 81), Rng.step(U64.bitwise_xor(seed, 6364136223846793005)))
     fresh(seed, level, solution, cages, carve(solution, cages, order.items, clue_target(level)))
 }
 
@@ -166,12 +161,12 @@ cages_of = |model| { cage_of: model.cage_of, sums: model.sums }
 ## transpose. Each of these keeps every row, column and box a permutation.
 solved_grid : U64 -> List(U64)
 solved_grid = |seed| {
-    digits = shuffle(RocList.range(0, 9), rng_next(U64.bitwise_xor(seed, 11400714819323198485)))
+    digits = shuffle(RocList.range(0, 9), Rng.step(U64.bitwise_xor(seed, 11400714819323198485)))
     bands = shuffle(RocList.range(0, 3), digits.state)
     stacks = shuffle(RocList.range(0, 3), bands.state)
     rows = three_perms(stacks.state)
     cols = three_perms(rows.state)
-    flip = rng_next(cols.state) % 2 == 1
+    flip = Rng.step(cols.state) % 2 == 1
     pick = |perm, i| List.get(perm, i) ?? 0
     within = |perms, band, i| List.get(List.get(perms, band) ?? [], i) ?? 0
     List.map(RocList.range(0, 81), |i| {
@@ -204,16 +199,16 @@ neighbours = |i| {
 ## holds. A cage that runs out of room stays smaller, down to one cell.
 make_cages : U64, List(U64) -> Cages
 make_cages = |seed, solution| {
-    order = shuffle(RocList.range(0, 81), rng_next(U64.bitwise_xor(seed, 7046029254386353131)))
+    order = shuffle(RocList.range(0, 81), Rng.step(U64.bitwise_xor(seed, 7046029254386353131)))
     digit = |i| List.get(solution, i) ?? 0
     done = List.fold(order.items, { cage_of: List.repeat(no_cell, 81), sums: [], state: order.state }, |acc, i| {
         if (List.get(acc.cage_of, i) ?? 0) != no_cell {
             acc
         } else {
             k = List.len(acc.sums)
-            s0 = rng_next(acc.state)
+            s0 = Rng.step(acc.state)
             size = 2 + s0 % 3
-            grown = List.fold(RocList.range(0, 3), { members: [i], cage_of: set_at(acc.cage_of, i, k), state: s0 }, |g, _step| {
+            grown = List.fold(RocList.range(0, 3), { members: [i], cage_of: RocList.replace_at(acc.cage_of, i, k), state: s0 }, |g, _step| {
                 if List.len(g.members) >= size {
                     g
                 } else {
@@ -222,9 +217,9 @@ make_cages = |seed, solution| {
                     if List.is_empty(options) {
                         g
                     } else {
-                        s = rng_next(g.state)
+                        s = Rng.step(g.state)
                         j = List.get(options, s % List.len(options)) ?? 0
-                        { members: List.append(g.members, j), cage_of: set_at(g.cage_of, j, k), state: s }
+                        { members: List.append(g.members, j), cage_of: RocList.replace_at(g.cage_of, j, k), state: s }
                     }
                 }
             })
@@ -243,7 +238,7 @@ carve = |solution, cages, order, target| {
         if acc.clues <= target {
             acc
         } else {
-            trial = set_at(acc.grid, i, 0)
+            trial = RocList.replace_at(acc.grid, i, 0)
             if count_solutions(trial, cages, 2) == 1 { { grid: trial, clues: acc.clues - 1 } } else { acc }
         }
     })
@@ -277,7 +272,7 @@ start_masks = |grid, cages| {
         v = List.get(grid, i) ?? 0
         if v == 0 {
             k = List.get(cages.cage_of, i) ?? 0
-            { ..m, open: set_at(m.open, k, (List.get(m.open, k) ?? 0) + 1) }
+            { ..m, open: RocList.replace_at(m.open, k, (List.get(m.open, k) ?? 0) + 1) }
         } else {
             with_digit(m, cages, i, v, Bool.False)
         }
@@ -290,14 +285,14 @@ with_digit : Masks, Cages, U64, U64, Bool -> Masks
 with_digit = |m, cages, i, d, fills| {
     b = bit(d)
     k = List.get(cages.cage_of, i) ?? 0
-    or_at = |list, j| set_at(list, j, U64.bitwise_or(List.get(list, j) ?? 0, b))
+    or_at = |list, j| RocList.replace_at(list, j, U64.bitwise_or(List.get(list, j) ?? 0, b))
     {
         rows: or_at(m.rows, i / 9),
         cols: or_at(m.cols, i % 9),
         boxes: or_at(m.boxes, box_of(i)),
         used: or_at(m.used, k),
-        left: set_at(m.left, k, minus(List.get(m.left, k) ?? 0, d)),
-        open: if fills { set_at(m.open, k, minus(List.get(m.open, k) ?? 0, 1)) } else { m.open },
+        left: RocList.replace_at(m.left, k, minus(List.get(m.left, k) ?? 0, d)),
+        open: if fills { RocList.replace_at(m.open, k, minus(List.get(m.open, k) ?? 0, 1)) } else { m.open },
     }
 }
 
@@ -373,7 +368,7 @@ count_with = |grid, cages, m, cap| {
             if total >= cap or U64.bitwise_and(best.cand, bit(d)) == 0 {
                 total
             } else {
-                total + count_with(set_at(grid, best.idx, d), cages, with_digit(m, cages, best.idx, d, Bool.True), cap - total)
+                total + count_with(RocList.replace_at(grid, best.idx, d), cages, with_digit(m, cages, best.idx, d, Bool.True), cap - total)
             }
         })
     }
@@ -513,10 +508,10 @@ next_state = |model, move| {
         if given or !(is_digit_text(d_text)) or current == d {
             Err(Illegal)
         } else {
-            cells = set_at(model.cells, i, d)
+            cells = RocList.replace_at(model.cells, i, d)
             cages = cages_of(model)
             mistake = conflicted(cells, cages, i)
-            Ok({ ..model, cells, notes: set_at(model.notes, i, 0), mistakes: if mistake { model.mistakes + 1 } else { model.mistakes }, won: solved(cells, cages) })
+            Ok({ ..model, cells, notes: RocList.replace_at(model.notes, i, 0), mistakes: if mistake { model.mistakes + 1 } else { model.mistakes }, won: solved(cells, cages) })
         }
     } else if command == "note" and List.len(args) == 4 {
         d_text = List.get(args, 3) ?? ""
@@ -524,15 +519,15 @@ next_state = |model, move| {
         if given or current != 0 or !(is_digit_text(d_text)) {
             Err(Illegal)
         } else {
-            Ok({ ..model, notes: set_at(model.notes, i, U64.bitwise_xor(note, bit(d))) })
+            Ok({ ..model, notes: RocList.replace_at(model.notes, i, U64.bitwise_xor(note, bit(d))) })
         }
     } else if command == "clear" and List.len(args) == 3 {
         if given {
             Err(Illegal)
         } else if current != 0 {
-            Ok({ ..model, cells: set_at(model.cells, i, 0) })
+            Ok({ ..model, cells: RocList.replace_at(model.cells, i, 0) })
         } else if note != 0 {
-            Ok({ ..model, notes: set_at(model.notes, i, 0) })
+            Ok({ ..model, notes: RocList.replace_at(model.notes, i, 0) })
         } else {
             Err(Illegal)
         }
@@ -553,10 +548,11 @@ coord = |text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         if !valid or x >= 9 or y >= 9 {
             model
         } else {
@@ -652,16 +648,16 @@ grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(Lis
 ## The public projection: the givens, the cage map and totals, the
 ## player's digits and notes, and which cells clash. The solution itself is never included.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("killer-sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
-        { key: "givens", value: json_strings(grid_rows(model.givens)) },
+        { key: "givens", value: RocJson.from_strings(grid_rows(model.givens)) },
         { key: "cage_of", value: RocJson.Array(List.map(model.cage_of, |k| RocJson.Number(k.to_str()))) },
         { key: "cage_sums", value: RocJson.Array(List.map(model.sums, |t| RocJson.Number(t.to_str()))) },
-        { key: "cells", value: json_strings(grid_rows(model.cells)) },
-        { key: "notes", value: json_strings(List.map(model.notes, note_digits)) },
+        { key: "cells", value: RocJson.from_strings(grid_rows(model.cells)) },
+        { key: "notes", value: RocJson.from_strings(List.map(model.notes, note_digits)) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "conflicts", value: RocJson.Array(List.map(conflicts(model.cells, cages_of(model)), |i| RocJson.Number(i.to_str()))) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
@@ -678,6 +674,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -688,17 +685,18 @@ snapshot : Model -> Str
 snapshot = |model| snapshot_with(model, grid_rows(model.givens))
 
 snapshot_with : Model, List(Str) -> Str
-snapshot_with = |model, givens_rows| encode(
+snapshot_with = |model, givens_rows| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
-        { key: "givens", value: json_strings(givens_rows) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "cells", value: json_strings(grid_rows(model.cells)) },
+        { key: "givens", value: RocJson.from_strings(givens_rows) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "cells", value: RocJson.from_strings(grid_rows(model.cells)) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Rebuild the seed's solution and cages and the saved givens, then replay.
@@ -708,26 +706,26 @@ snapshot_with = |model, givens_rows| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        level = level_of(string_field(doc, "level"))
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and level != 0
+        level = level_of(RocJson.get_string_or(doc, "level", ""))
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and level != 0
         if !well_formed {
             init(0)
         } else {
-            seed = number_field(doc, "seed")
+            seed = RocJson.get_number_u64_or(doc, "seed", 0)
             solution = solved_grid(seed)
             cages = make_cages(seed, solution)
-            givens = parse_grid(strings_field(doc, "givens"))
+            givens = parse_grid(RocJson.get_strings_or(doc, "givens", []))
             clues_fit = List.len(givens) == 81 and List.len(List.keep_if(givens, |v| v != 0)) >= clue_target(level) and List.all(RocList.range(0, 81), |i| {
                 v = List.get(givens, i) ?? 0
                 v == 0 or v == (List.get(solution, i) ?? 0)
             })
             base = fresh(seed, level, solution, cages, givens)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = clues_fit and replayed.ok and strings_field(doc, "cells") == grid_rows(m.cells) and has_numeric_field(doc, "mistakes") and number_field(doc, "mistakes") == m.mistakes and bool_field(doc, "won") == m.won
+            consistent = clues_fit and replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_rows(m.cells) and RocJson.has_number_u64(doc, "mistakes") and RocJson.get_number_u64_or(doc, "mistakes", 0) == m.mistakes and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -744,27 +742,6 @@ parse_grid = |rows| {
     ok = List.len(rows) == 9 and List.len(bytes) == 81 and List.all(bytes, |b| b == 46 or (b >= 49 and b <= 57))
     if ok { List.map(bytes, |b| if b == 46 { 0 } else { (b - 48).to_u64() }) } else { [] }
 }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -824,8 +801,8 @@ expect solved_grid(1) != solved_grid(2) and make_cages(1, solved_grid(1)) != mak
 expect {
     g = solved_grid(4)
     cages = make_cages(4, g)
-    clash = set_at(set_at(List.repeat(0, 81), 0, 5), 1, 5)
-    count_solutions(g, cages, 2) == 1 and count_solutions(set_at(set_at(g, 0, 0), 1, 0), cages, 2) == 1 and count_solutions(set_at(g, 0, 0), { ..cages, sums: List.map(cages.sums, |t| t + 1) }, 2) == 0 and count_solutions(clash, cages, 2) == 0
+    clash = RocList.replace_at(RocList.replace_at(List.repeat(0, 81), 0, 5), 1, 5)
+    count_solutions(g, cages, 2) == 1 and count_solutions(RocList.replace_at(RocList.replace_at(g, 0, 0), 1, 0), cages, 2) == 1 and count_solutions(RocList.replace_at(g, 0, 0), { ..cages, sums: List.map(cages.sums, |t| t + 1) }, 2) == 0 and count_solutions(clash, cages, 2) == 0
 }
 
 ## Candidates respect the cage: the last empty cell of a cage can only
@@ -833,7 +810,7 @@ expect {
 expect {
     g = solved_grid(5)
     cages = make_cages(5, g)
-    trial = set_at(g, 40, 0)
+    trial = RocList.replace_at(g, 40, 0)
     candidates_at(start_masks(trial, cages), cages, 40) == bit(List.get(g, 40) ?? 0)
 }
 
@@ -931,7 +908,7 @@ expect {
     d = List.get(g.solution, i) ?? 1
     others = List.map(List.keep_if(members(cages, k), |j| j != i), |j| List.get(g.solution, j) ?? 0)
     swapped = first_where(digit_list, 0, |e| e != d and !(List.contains(others, e)))
-    tweaked = set_at(g.solution, i, swapped)
+    tweaked = RocList.replace_at(g.solution, i, swapped)
     swapped != 0 and cage_broken(tweaked, cages, k) and !(cage_broken(g.solution, cages, k)) and !(solved(tweaked, cages)) and play(g, solving_moves(g)).won
 }
 

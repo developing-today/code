@@ -1,3 +1,8 @@
+//! Contract tests for `plaza_sdk::cap::CapSession` (`../src/cap.rs`) against
+//! the Plaza guest ABI v1 capability protocol (`../roc-world/ABI.md`,
+//! `## Capability protocol`): sequential request IDs, `time.now` / `chat.say`
+//! JSON request envelopes, and replay-safe `from_pending` counter resumption.
+
 use plaza_sdk::cap::CapSession;
 
 #[test]

@@ -4,17 +4,17 @@ Four players share a 24-card deck. P1 partners with P3, and P2 partners with P4.
 
 ## Controls
 
-| Key | Action |
-| --- | --- |
-| `u` | Cycle the human count before the first bid or pass |
-| `v` | Cycle Easy, Normal and Hard before the first bid or pass |
-| `x` | Reveal your hand after a handoff, order up, name trump, discard or play the selected card |
-| `a`, `d` | Move left or right through the allowed suits or cards |
-| `z` | Pass during bidding, unless the dealer must call |
-| `f` | Call the displayed suit and play alone |
-| `c` | Advance a computer seat by one action |
-| `b` | Let the computer choose one action for the current seat, even a human one |
-| `reset` | Return to the opening deal with one human and Normal opponents |
+| Key      | Action                                                                                    |
+| -------- | ----------------------------------------------------------------------------------------- |
+| `u`      | Cycle the human count before the first bid or pass                                        |
+| `v`      | Cycle Easy, Normal and Hard before the first bid or pass                                  |
+| `x`      | Reveal your hand after a handoff, order up, name trump, discard or play the selected card |
+| `a`, `d` | Move left or right through the allowed suits or cards                                     |
+| `z`      | Pass during bidding, unless the dealer must call                                          |
+| `f`      | Call the displayed suit and play alone                                                    |
+| `c`      | Advance a computer seat by one action                                                     |
+| `b`      | Let the computer choose one action for the current seat, even a human one                 |
+| `reset`  | Return to the opening deal with one human and Normal opponents                            |
 
 The public browser player advances computer seats automatically and disables the `b` practice shortcut for ranked play. The development player and line host support single-step practice.
 

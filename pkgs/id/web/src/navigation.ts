@@ -19,6 +19,8 @@
  * the whole shell (importing main.ts runs init()).
  */
 
+import { fetchWorldRequest } from "./world-http";
+
 /** The slice of the app object navigation needs (main.ts's IdApp). */
 type IdAppLike = {
   collab: unknown;
@@ -71,7 +73,7 @@ export function createNavigation(deps: NavigationDeps): Navigation {
     const generation = pageGeneration;
     const isCurrent = (): boolean => partialTokens.get(targetSelector) === token && generation === pageGeneration;
     try {
-      const response = await fetch(url, {
+      const response = await fetchWorldRequest(fetch, url, {
         headers: { "X-Partial-Request": "true" },
       });
       if (!isCurrent()) return;
@@ -120,7 +122,7 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       if (closeEditorBeforeFetch && app?.collab) {
         app.closeEditor();
       }
-      const response = await fetch(url, {
+      const response = await fetchWorldRequest(fetch, url, {
         headers: { "X-Partial-Request": "true" },
       });
       if (!isCurrent()) return;

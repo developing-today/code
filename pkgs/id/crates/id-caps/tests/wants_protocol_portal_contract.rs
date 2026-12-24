@@ -273,7 +273,14 @@ fn portal_rate_window_boundary_rollover_and_saturation() {
     assert_eq!(window.admit(start + PORTAL_RATE_WINDOW_MS), Ok(()));
     assert_eq!(window.admitted(), 1);
 
-    // Early-epoch window (now_ms < PORTAL_RATE_WINDOW_MS) anchors at 0 and rolls at PORTAL_RATE_WINDOW_MS.
+    // Early-epoch window: the window anchors on the FIRST admitted message
+    // (production contract after the rate-window-init hardening in
+    // portal.rs `PortalRateWindow::admit`: `admitted == 0` re-anchors
+    // `window_start_ms = now_ms`; pinned by production's own unit test
+    // `rate_window_anchors_first_admit_for_early_clocks_and_handles_rollback`).
+    // Admits at t=500 therefore roll at 500 + PORTAL_RATE_WINDOW_MS, not at
+    // PORTAL_RATE_WINDOW_MS — the pre-hardening "anchors at 0" expectation
+    // allowed a 2x burst at the epoch boundary and is superseded.
     let mut early = PortalRateWindow::new();
     for _ in 0..PORTAL_RATE_LIMIT {
         assert_eq!(early.admit(500), Ok(()));
@@ -285,7 +292,14 @@ fn portal_rate_window_boundary_rollover_and_saturation() {
             window_ms: PORTAL_RATE_WINDOW_MS,
         })
     );
-    assert_eq!(early.admit(PORTAL_RATE_WINDOW_MS), Ok(()));
+    assert_eq!(
+        early.admit(PORTAL_RATE_WINDOW_MS),
+        Err(PortalRefusal::RateLimited {
+            limit: PORTAL_RATE_LIMIT,
+            window_ms: PORTAL_RATE_WINDOW_MS,
+        })
+    );
+    assert_eq!(early.admit(500 + PORTAL_RATE_WINDOW_MS), Ok(()));
     assert_eq!(early.admitted(), 1);
 
     // u64::MAX saturating addition never panics or wraps.

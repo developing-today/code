@@ -963,18 +963,9 @@ phase_slug = |phase| match phase {
     Lost => "lost"
 }
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -1123,7 +1114,7 @@ cmd_hint = |m| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = ascii_lower(Str.trim(raw))
+    cmd = RocText.lowercase(Str.trim(raw))
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -1146,7 +1137,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1214,20 +1205,6 @@ dispatch = |m, cmd, verb, arg1| {
 # Escape-Free ASCII View (0x1B-free, <= 78 cols)
 # ---------------------------------------------------------------------------
 
-pad_right : Str, U64 -> Str
-pad_right = |s, width| {
-    len = List.len(Str.to_utf8(s))
-    if len >= width {
-        s
-    } else {
-        spaces = match Str.from_utf8(List.repeat(32, width - len)) {
-            Ok(sp) => sp
-            Err(_) => ""
-        }
-        "${s}${spaces}"
-    }
-}
-
 render_cell : Model, U64, U64 -> Str
 render_cell = |m, col, row| {
     if m.phase == InProgress and col == m.active.col and row == m.active.row {
@@ -1267,7 +1244,7 @@ side_panel_lines = |m| {
         "         # Stone  . Empty",
         "PIVOT    r*/g*/b*/y* active",
         "(${m.active.col.to_str()},${m.active.row.to_str()})    Top-out: col 2 row 0",
-        "${pad_right(dir_name(m.active.dir), 9)}Attempts: ${U64.to_str(List.len(m.overlay.attempts))}",
+        "${RocText.pad_right(dir_name(m.active.dir), 9)}Attempts: ${U64.to_str(List.len(m.overlay.attempts))}",
         "",
         "KEYS",
         "a/d l/r: move  w/q: cw/ccw",

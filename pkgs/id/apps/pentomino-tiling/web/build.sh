@@ -14,3 +14,5 @@ mv pentomino-tiling-web.wasm.opt pentomino-tiling-web.wasm
 $WASM_TOOLS strip pentomino-tiling-web.wasm -o pentomino-tiling-web.wasm.stripped
 mv pentomino-tiling-web.wasm.stripped pentomino-tiling-web.wasm
 $WASM_TOOLS validate pentomino-tiling-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget pentomino-tiling pentomino-tiling-web.wasm

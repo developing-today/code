@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -240,7 +241,7 @@ at_least : Ratio, U64, U64 -> Bool
 at_least = |q, top, bottom| q.hi * bottom >= q.lo * top
 
 two : U64 -> Str
-two = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+two = |n| RocText.zero_pad(n, 2)
 
 ratio_text : Ratio -> Str
 ratio_text = |q| {

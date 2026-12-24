@@ -17,6 +17,12 @@ public class IrohRemoteBridgeTest {
         int lastAction = -1;
         double lastVx = Double.NaN;
         double lastVy = Double.NaN;
+        String lastText;
+        int lastKey = -1;
+        double lastWidthPx = Double.NaN;
+        double lastHeightPx = Double.NaN;
+        double lastCellWidthPx = Double.NaN;
+        double lastCellHeightPx = Double.NaN;
 
         FakeTransport(boolean available) {
             this.available = available;
@@ -48,6 +54,29 @@ public class IrohRemoteBridgeTest {
         @Override public boolean fling(long sessionId, int x, int y, double vx, double vy) {
             lastVx = vx;
             lastVy = vy;
+            return true;
+        }
+
+        @Override public boolean text(long sessionId, String text) {
+            lastText = text;
+            return true;
+        }
+
+        @Override public boolean key(long sessionId, int key) {
+            lastKey = key;
+            return true;
+        }
+
+        @Override public boolean resize(
+                long sessionId,
+                double widthPx,
+                double heightPx,
+                double cellWidthPx,
+                double cellHeightPx) {
+            lastWidthPx = widthPx;
+            lastHeightPx = heightPx;
+            lastCellWidthPx = cellWidthPx;
+            lastCellHeightPx = cellHeightPx;
             return true;
         }
     }
@@ -216,5 +245,190 @@ public class IrohRemoteBridgeTest {
         assertEquals("invalid_json", bridge.handleMessage("{bad").getString("code"));
         bridge.stopAll();
         assertEquals(0, bridge.activeSessionCount());
+    }
+
+    @Test public void isolatesTransportRuntimeExceptionsAndRejectsDuplicateSessionIds() throws Exception {
+        IrohRemoteBridge.Transport flaky = new IrohRemoteBridge.Transport() {
+            boolean throwOnStart = true;
+            @Override public boolean isAvailable() { return true; }
+            @Override public long start(String address, String world, String capability) {
+                if (throwOnStart) throw new IllegalStateException("jni boom");
+                return 42L;
+            }
+            @Override public String snapshot(long sessionId) { throw new IllegalStateException("snap boom"); }
+            @Override public void stop(long sessionId) { throw new IllegalStateException("stop boom"); }
+            @Override public String validateIdUri(String candidate) { throw new IllegalStateException("uri boom"); }
+            @Override public boolean touch(long sessionId, int action, int pointerId, int x, int y) {
+                throw new IllegalStateException("touch boom");
+            }
+            @Override public boolean fling(long sessionId, int x, int y, double vx, double vy) {
+                throw new IllegalStateException("fling boom");
+            }
+            @Override public boolean text(long sessionId, String text) {
+                throw new IllegalStateException("text boom");
+            }
+            @Override public boolean key(long sessionId, int key) {
+                throw new IllegalStateException("key boom");
+            }
+            @Override public boolean resize(
+                    long sessionId,
+                    double widthPx,
+                    double heightPx,
+                    double cellWidthPx,
+                    double cellHeightPx) {
+                throw new IllegalStateException("resize boom");
+            }
+        };
+        IrohRemoteBridge bridge = new IrohRemoteBridge(null, flaky);
+
+        JSONObject failedStart = bridge.handleMessage(new JSONObject()
+                .put("type", "start")
+                .put("address", "peer-1")
+                .put("world", "chess")
+                .put("capability", "cap-1")
+                .toString());
+        assertEquals("error", failedStart.getString("type"));
+        assertEquals("transport_failed", failedStart.getString("code"));
+        assertEquals(0, bridge.activeSessionCount());
+
+        JSONObject failedUri = bridge.handleMessage(new JSONObject()
+                .put("type", "validateUri")
+                .put("uri", "id://demo/app/chess")
+                .toString());
+        assertEquals("transport_failed", failedUri.getString("code"));
+
+        // Allow start to return a fixed session ID and verify duplicate rejection + fault-tolerant stop.
+        IrohRemoteBridge dupBridge = new IrohRemoteBridge(null, new IrohRemoteBridge.Transport() {
+            @Override public boolean isAvailable() { return true; }
+            @Override public long start(String address, String world, String capability) { return 77L; }
+            @Override public String snapshot(long sessionId) { throw new IllegalStateException("snap boom"); }
+            @Override public void stop(long sessionId) { throw new IllegalStateException("stop boom"); }
+            @Override public String validateIdUri(String candidate) { return candidate; }
+            @Override public boolean touch(long sessionId, int action, int pointerId, int x, int y) {
+                throw new IllegalStateException("touch boom");
+            }
+            @Override public boolean fling(long sessionId, int x, int y, double vx, double vy) {
+                throw new IllegalStateException("fling boom");
+            }
+            @Override public boolean text(long sessionId, String text) {
+                throw new IllegalStateException("text boom");
+            }
+            @Override public boolean key(long sessionId, int key) {
+                throw new IllegalStateException("key boom");
+            }
+            @Override public boolean resize(
+                    long sessionId,
+                    double widthPx,
+                    double heightPx,
+                    double cellWidthPx,
+                    double cellHeightPx) {
+                throw new IllegalStateException("resize boom");
+            }
+        });
+        JSONObject first = dupBridge.handleMessage(new JSONObject()
+                .put("type", "start")
+                .put("address", "peer-a")
+                .put("world", "chess")
+                .put("capability", "cap-a")
+                .toString());
+        assertEquals("started", first.getString("type"));
+        JSONObject second = dupBridge.handleMessage(new JSONObject()
+                .put("type", "start")
+                .put("address", "peer-b")
+                .put("world", "chess")
+                .put("capability", "cap-b")
+                .toString());
+        assertEquals("duplicate_session", second.getString("code"));
+        assertEquals(1, dupBridge.activeSessionCount());
+
+        assertEquals("transport_failed", dupBridge.handleMessage(new JSONObject()
+                .put("type", "snapshot").put("sessionId", 77L).toString()).getString("code"));
+        assertEquals("transport_failed", dupBridge.handleMessage(new JSONObject()
+                .put("type", "touch").put("sessionId", 77L).put("action", NativeBridge.TOUCH_DOWN)
+                .put("pointerId", 0).put("x", 1).put("y", 2).toString()).getString("code"));
+        assertEquals("transport_failed", dupBridge.handleMessage(new JSONObject()
+                .put("type", "fling").put("sessionId", 77L).put("x", 1).put("y", 2)
+                .put("vx", 1.0).put("vy", 2.0).toString()).getString("code"));
+
+        assertEquals("transport_failed", dupBridge.handleMessage(new JSONObject()
+                .put("type", "text").put("sessionId", 77L).put("text", "hi").toString()).getString("code"));
+        assertEquals("transport_failed", dupBridge.handleMessage(new JSONObject()
+                .put("type", "key").put("sessionId", 77L).put("key", NativeBridge.KEY_ENTER).toString()).getString("code"));
+        assertEquals("transport_failed", dupBridge.handleMessage(new JSONObject()
+                .put("type", "resize").put("sessionId", 77L)
+                .put("widthPx", 1080.0).put("heightPx", 1500.0)
+                .put("cellWidthPx", 22.5).put("cellHeightPx", 50.0).toString()).getString("code"));
+
+        JSONObject stopped = dupBridge.handleMessage(new JSONObject()
+                .put("type", "stop").put("sessionId", 77L).toString());
+        assertEquals("stopped", stopped.getString("type"));
+        assertEquals(0, dupBridge.activeSessionCount());
+    }
+
+    @Test public void textKeyAndResizeValidateBoundsAndForwardToTransport() throws Exception {
+        FakeTransport transport = new FakeTransport(true);
+        IrohRemoteBridge bridge = new IrohRemoteBridge(null, transport);
+
+        long sid = bridge.handleMessage(new JSONObject()
+                .put("type", "start")
+                .put("address", "peer-text")
+                .put("world", "terminal")
+                .put("capability", "cap-text")
+                .toString()).getLong("sessionId");
+
+        // Text: empty and >4096 UTF-8 bytes rejected; exact 4096 UTF-8 bytes accepted.
+        assertEquals("invalid_text", bridge.handleMessage(new JSONObject()
+                .put("type", "text").put("sessionId", sid).put("text", "").toString()).getString("code"));
+        String exactUtf8 = "é".repeat(IrohRemoteBridge.MAX_TEXT_BYTES / 2);
+        JSONObject okText = bridge.handleMessage(new JSONObject()
+                .put("type", "text").put("sessionId", sid).put("text", exactUtf8).toString());
+        assertEquals("text", okText.getString("type"));
+        assertTrue(okText.getBoolean("accepted"));
+        assertEquals(exactUtf8, transport.lastText);
+        assertEquals("invalid_text", bridge.handleMessage(new JSONObject()
+                .put("type", "text").put("sessionId", sid).put("text", exactUtf8 + "x").toString()).getString("code"));
+
+        // Keys: 0..=7 accepted; -1 and 8 rejected.
+        assertEquals("invalid_key", bridge.handleMessage(new JSONObject()
+                .put("type", "key").put("sessionId", sid).put("key", -1).toString()).getString("code"));
+        assertEquals("invalid_key", bridge.handleMessage(new JSONObject()
+                .put("type", "key").put("sessionId", sid).put("key", NativeBridge.KEY_LEFT + 1).toString()).getString("code"));
+        JSONObject okKey = bridge.handleMessage(new JSONObject()
+                .put("type", "key").put("sessionId", sid).put("key", NativeBridge.KEY_LEFT).toString());
+        assertEquals("key", okKey.getString("type"));
+        assertTrue(okKey.getBoolean("accepted"));
+        assertEquals(NativeBridge.KEY_LEFT, transport.lastKey);
+
+        // Resize: non-positive or non-finite rejected; positive finite accepted.
+        assertEquals("invalid_resize", bridge.handleMessage(new JSONObject()
+                .put("type", "resize").put("sessionId", sid)
+                .put("widthPx", 0.0).put("heightPx", 1500.0)
+                .put("cellWidthPx", 22.5).put("cellHeightPx", 50.0).toString()).getString("code"));
+        assertEquals("invalid_resize", bridge.handleMessage(new JSONObject()
+                .put("type", "resize").put("sessionId", sid)
+                .put("widthPx", 1080.0).put("heightPx", "nan")
+                .put("cellWidthPx", 22.5).put("cellHeightPx", 50.0).toString()).getString("code"));
+        JSONObject okResize = bridge.handleMessage(new JSONObject()
+                .put("type", "resize").put("sessionId", sid)
+                .put("widthPx", 1080.0).put("heightPx", 1500.0)
+                .put("cellWidthPx", 22.5).put("cellHeightPx", 50.0).toString());
+        assertEquals("resize", okResize.getString("type"));
+        assertTrue(okResize.getBoolean("accepted"));
+        assertEquals(1080.0, transport.lastWidthPx, 0.0);
+        assertEquals(1500.0, transport.lastHeightPx, 0.0);
+        assertEquals(22.5, transport.lastCellWidthPx, 0.0);
+        assertEquals(50.0, transport.lastCellHeightPx, 0.0);
+
+        // Unknown sessions are rejected across all three message types.
+        assertEquals("unknown_session", bridge.handleMessage(new JSONObject()
+                .put("type", "text").put("sessionId", 9999L).put("text", "hi").toString()).getString("code"));
+        assertEquals("unknown_session", bridge.handleMessage(new JSONObject()
+                .put("type", "key").put("sessionId", 9999L).put("key", NativeBridge.KEY_ENTER).toString()).getString("code"));
+        assertEquals("unknown_session", bridge.handleMessage(new JSONObject()
+                .put("type", "resize").put("sessionId", 9999L)
+                .put("widthPx", 100.0).put("heightPx", 100.0)
+                .put("cellWidthPx", 10.0).put("cellHeightPx", 10.0).toString()).getString("code"));
+
+        bridge.stopAll();
     }
 }

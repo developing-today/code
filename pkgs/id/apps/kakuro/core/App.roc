@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Panel
 
 ## kakuro: a cross-sum puzzle. Black clue cells give the sum of the white
 ## run to their right and the run below them; fill each white cell with a
@@ -205,7 +206,7 @@ fill = |seed, salt, white, runs| {
             free = List.keep_if(List.map(seq(9), |d| d + 1), |d| !(holds(used, d)))
             next = Rng.step(acc.rng)
             pick = if List.is_empty(free) { 1 } else { List.get(free, (next / 1024) % List.len(free)) ?? 1 }
-            { digits: put_at(acc.digits, i, pick), rng: next }
+            { digits: RocList.replace_at(acc.digits, i, pick), rng: next }
         }
     })
     filled.digits
@@ -339,7 +340,7 @@ do_set = |model, row_text, col_text, digit_text| {
     } else if d > 9 {
         fail(model, "digit_1_to_9")
     } else {
-        placed = { ..model, entries: put_at(model.entries, i, d), marks: if d > 0 { put_at(model.marks, i, 0) } else { model.marks } }
+        placed = { ..model, entries: RocList.replace_at(model.entries, i, d), marks: if d > 0 { RocList.replace_at(model.marks, i, 0) } else { model.marks } }
         said = if d == 0 { "CLEAR ${spot(model, i)}" } else { "SET ${spot(model, i)} ${U64.to_str(d)}" }
         settle(placed, said)
     }
@@ -360,7 +361,7 @@ do_mark = |model, row_text, col_text, digits_text| {
         fail(model, "cell_is_filled")
     } else {
         bits = List.fold(wanted, at(model.marks, i), |acc, d| U64.bitwise_xor(acc, bit(d)))
-        marked = { ..model, marks: put_at(model.marks, i, bits) }
+        marked = { ..model, marks: RocList.replace_at(model.marks, i, bits) }
         { ..marked, last_msg: "MARK ${spot(model, i)} ${marks_text(bits)}" }
     }
 }
@@ -426,7 +427,7 @@ do_hint = |model| {
         fail(model, "nothing_to_hint")
     } else {
         d = at(model.digits, target)
-        hinted = log({ ..model, entries: put_at(model.entries, target, d), marks: put_at(model.marks, target, 0), hints: model.hints + 1 }, "hint at ${spot(model, target)}")
+        hinted = log({ ..model, entries: RocList.replace_at(model.entries, target, d), marks: RocList.replace_at(model.marks, target, 0), hints: model.hints + 1 }, "hint at ${spot(model, target)}")
         settle(hinted, "HINT ${spot(model, target)} ${U64.to_str(d)}")
     }
 }
@@ -435,12 +436,6 @@ do_next : Model -> Model
 do_next = |model| if model.phase == "solve" { fail(model, "puzzle_in_progress") } else { deal(model) }
 
 # --- Projection ----------------------------------------------------------------
-
-pad : Str, U64 -> Str
-pad = |text, width| {
-    n = List.len(Str.to_utf8(text))
-    if n >= width { text } else { "${spaces(width - n)}${text}" }
-}
 
 ## One cell, five characters wide.
 cell_text : Model, U64 -> Str
@@ -456,7 +451,7 @@ cell_text = |model, i| {
         if List.is_empty(across) and List.is_empty(down) {
             "  #  "
         } else {
-            left = if List.is_empty(down) { "  " } else { pad(U64.to_str(dn.sum), 2) }
+            left = if List.is_empty(down) { "  " } else { RocText.pad_left(U64.to_str(dn.sum), 2) }
             right = if List.is_empty(across) { "  " } else { "${U64.to_str(a.sum)}${spaces(2 - List.len(Str.to_utf8(U64.to_str(a.sum))))}" }
             "${left}\\${right}"
         }
@@ -465,8 +460,8 @@ cell_text = |model, i| {
 
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.width), |c| "${pad(U64.to_str(c), 3)}  "), "|")
-    rows = List.map(seq(model.height), |r| "${pad(U64.to_str(r), 2)} ${Str.join_with(List.map(seq(model.width), |c| cell_text(model, r * model.width + c)), "|")}")
+    header = Str.join_with(List.map(seq(model.width), |c| "${RocText.pad_left(U64.to_str(c), 3)}  "), "|")
+    rows = List.map(seq(model.height), |r| "${RocText.pad_left(U64.to_str(r), 2)} ${Str.join_with(List.map(seq(model.width), |c| cell_text(model, r * model.width + c)), "|")}")
     List.prepend(rows, "   ${header}")
 }
 
@@ -517,10 +512,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -602,17 +594,11 @@ restore = |raw| match RocJson.decode(raw) {
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
 
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
-
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
 
 bool_at : List(Bool), U64 -> Bool
 bool_at = |list, idx| List.get(list, idx) ?? Bool.False
-
-spaces : U64 -> Str
-spaces = |n| Str.join_with(List.repeat(" ", n), "")
 
 ## The bit that stands for pencil mark `d`.
 bit : U64 -> U64
@@ -818,3 +804,6 @@ expect {
     and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
     and run(m, ["", "help"]).steps == 1
 }
+
+spaces : U64 -> Str
+spaces = |n| Str.join_with(List.repeat(" ", n), "")

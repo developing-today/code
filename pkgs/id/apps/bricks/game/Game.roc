@@ -106,7 +106,7 @@ update = |model, _pid, ev| {
     } else {
         match RocJson.decode(trimmed) {
             Ok(doc) =>
-                if string_field(doc, "cap") == "time.tick" {
+                if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
                     tick(model)
                 } else {
                     pointer(model, doc)
@@ -132,11 +132,11 @@ update = |model, _pid, ev| {
 ## paddle on the pointer's column.
 pointer : Model, RocJson -> Model
 pointer = |model, doc| {
-    is_pointer = string_field(doc, "type") == "pointer"
-    event = string_field(doc, "event")
-    is_click = event == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+    is_pointer = RocJson.get_string_or(doc, "type", "") == "pointer"
+    event = RocJson.get_string_or(doc, "event", "")
+    is_click = event == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
     if is_pointer and (event == "move" or is_click) {
-        column = u64_field(doc, "x")
+        column = RocJson.get_number_u64_or(doc, "x", 255)
         left = if column < 3 { 0 } else { column - 3 }
         clamped = if left > paddle_max { paddle_max } else { left }
         { ..model, paddle: clamped }
@@ -298,7 +298,7 @@ snapshot = |model| {
     right = if model.rightward { "1" } else { "0" }
     down = if model.downward { "1" } else { "0" }
     wall = List.fold(model.bricks, "", |acc, b| if b { "${acc}1" } else { "${acc}0" })
-    "${pad(model.paddle, 2)}${pad(model.x, 2)}${pad(model.y, 2)}${right}${down}${model.lives.to_str()}${pad(model.score, 3)}${pad(model.ticks, 10)}${wall}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${RocText.zero_pad(model.paddle, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.lives.to_str()}${RocText.zero_pad(model.score, 3)}${RocText.zero_pad(model.ticks, 10)}${wall}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: the paddle and
@@ -349,32 +349,7 @@ field = |value, name|
         Err(_) => RocJson.Null
     }
 
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 ## A decimal digit at `index`; 99 when it is not a digit.
 digit_at : List(U8), U64 -> U64
@@ -400,13 +375,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

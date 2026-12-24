@@ -261,7 +261,7 @@ async fn bundle_handler(
         HeaderValue::from_static("application/octet-stream"),
     );
     let content_disposition = match HeaderValue::from_str(&format!(
-        "attachment; filename=\"id-gallery-bundle-{content_hash}.bundle\""
+        "attachment; filename=\"id-bundle-{content_hash}.idbundle\""
     )) {
         Ok(value) => value,
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -540,6 +540,7 @@ mod tests {
         );
         assert_eq!(headers[header::CACHE_CONTROL], BUNDLE_CACHE);
         assert_eq!(headers[header::ETAG], format!("\"{hash}\"").as_str());
+        // Oracle: gallery ProgramBundle downloads use attachment filename id-bundle-<hash>.idbundle with nosniff.
         assert_eq!(
             headers[header::CONTENT_DISPOSITION],
             format!("attachment; filename=\"id-bundle-{hash}.idbundle\"").as_str()

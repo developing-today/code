@@ -1,6 +1,8 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Mahjong Solitaire on the 144-tile Turtle layout.
 ##
@@ -73,13 +75,6 @@ gone = 99
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
@@ -90,7 +85,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             { items: swap(acc.items, i, j), state: s }
         }
@@ -101,7 +96,7 @@ swap : List(U64), U64, U64 -> List(U64)
 swap = |list, i, j| {
     a = List.get(list, i) ?? 0
     b = List.get(list, j) ?? 0
-    set_at(set_at(list, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(list, i, b), j, a)
 }
 
 ## ---- layout --------------------------------------------------------------------
@@ -270,12 +265,12 @@ removal_order = |faces, state| {
             if n < 2 {
                 { ..acc, ok: Bool.False }
             } else {
-                s1 = rng_next(acc.state)
+                s1 = Rng.step(acc.state)
                 i = List.get(free, s1 % n) ?? 0
                 rest = List.keep_if(free, |k| k != i)
-                s2 = rng_next(s1)
+                s2 = Rng.step(s1)
                 j = List.get(rest, s2 % (n - 1)) ?? 0
-                { faces: set_at(set_at(acc.faces, i, gone), j, gone), pairs: List.append(acc.pairs, { a: i, b: j }), ok: Bool.True, state: s2 }
+                { faces: RocList.replace_at(RocList.replace_at(acc.faces, i, gone), j, gone), pairs: List.append(acc.pairs, { a: i, b: j }), ok: Bool.True, state: s2 }
             }
         }
     })
@@ -296,7 +291,7 @@ arrange = |faces, face_pairs, state| {
                 dealt = List.fold(RocList.range(0, List.len(order.pairs)), faces, |fs, k| {
                     spot = List.get(order.pairs, k) ?? { a: 0, b: 0 }
                     pair = List.get(face_pairs, List.get(idx.items, k) ?? 0) ?? { a: gone, b: gone }
-                    set_at(set_at(fs, spot.a, pair.a), spot.b, pair.b)
+                    RocList.replace_at(RocList.replace_at(fs, spot.a, pair.a), spot.b, pair.b)
                 })
                 { done: Bool.True, faces: dealt, plan: order.pairs, state: idx.state }
             } else {
@@ -320,7 +315,7 @@ deal = |seed| {
 }
 
 deal_state : U64 -> U64
-deal_state = |seed| rng_next(U64.bitwise_xor(seed, 11400714819323198485))
+deal_state = |seed| Rng.step(U64.bitwise_xor(seed, 11400714819323198485))
 
 ## The faces still on the layout, grouped into matching pairs: sorted, so
 ## identical faces sit together and flowers and seasons stay in their class.
@@ -332,7 +327,7 @@ remaining_pairs = |faces| {
 
 ## The generator for the n-th shuffle of a deal (counting from 0).
 shuffle_state : U64, U64 -> U64
-shuffle_state = |seed, n| rng_next(U64.bitwise_xor(U64.bitwise_xor(seed, 7046029254386353131), U64.shl_wrap(n + 1, 32)))
+shuffle_state = |seed, n| Rng.step(U64.bitwise_xor(U64.bitwise_xor(seed, 7046029254386353131), U64.shl_wrap(n + 1, 32)))
 
 reshuffle : Model -> Try(List(U64), [Stuck])
 reshuffle = |model| {
@@ -409,7 +404,7 @@ remove = |model, i, j| {
     fi = List.get(model.faces, i) ?? gone
     fj = List.get(model.faces, j) ?? gone
     if i != j and is_free(model.faces, i) and is_free(model.faces, j) and matches(fi, fj) {
-        Ok({ ..model, faces: set_at(set_at(model.faces, i, gone), j, gone), undo: List.append(model.undo, model.faces), selected: no_tile })
+        Ok({ ..model, faces: RocList.replace_at(RocList.replace_at(model.faces, i, gone), j, gone), undo: List.append(model.undo, model.faces), selected: no_tile })
     } else {
         Err(Illegal)
     }
@@ -471,12 +466,13 @@ tile_at = |faces, x, y| List.fold(RocList.range(0, tile_count), no_tile, |best, 
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click
         if !valid {
             model
         } else if button == "primary" {
-            i = tile_at(model.faces, number_field(event, "x"), number_field(event, "y"))
+            i = tile_at(model.faces, tap.x, tap.y)
             if i == no_tile { model } else { apply_move(model, "select ${(i + 1).to_str()}") }
         } else if button == "secondary" {
             apply_move(model, "deselect")
@@ -561,7 +557,7 @@ records = |model| {
         { key: "free", value: RocJson.Bool(is_free(model.faces, i)) },
     ])
     outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("mahjong-solitaire") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -585,6 +581,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -594,17 +591,18 @@ records = |model| {
 ## the moves; the tiles left, selection, shuffles and end flags are kept as
 ## checks. Faces are not stored, so covered faces stay out of saves too.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "left", value: RocJson.Number(List.len(List.keep_if(model.faces, |f| f != gone)).to_str()) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "shuffles", value: RocJson.Number(model.shuffles.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "lost", value: RocJson.Bool(model.lost) },
     ]),
+    "{}",
 )
 
 ## Re-deal the seed and replay. Any move that does not apply, or a check
@@ -612,17 +610,17 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"))
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
             left = List.len(List.keep_if(m.faces, |f| f != gone))
-            consistent = replayed.ok and has_numeric_field(doc, "left") and number_field(doc, "left") == left and number_field(doc, "selected") == m.selected and has_numeric_field(doc, "shuffles") and number_field(doc, "shuffles") == m.shuffles and bool_field(doc, "won") == m.won and bool_field(doc, "lost") == m.lost
+            consistent = replayed.ok and RocJson.has_number_u64(doc, "left") and RocJson.get_number_u64_or(doc, "left", 0) == left and RocJson.get_number_u64_or(doc, "selected", 0) == m.selected and RocJson.has_number_u64(doc, "shuffles") and RocJson.get_number_u64_or(doc, "shuffles", 0) == m.shuffles and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost
             if consistent { m } else { init(0) }
         }
     }
@@ -630,27 +628,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -677,7 +654,7 @@ count_of = |list, v| List.len(List.keep_if(list, |x| x == v))
 ## A model holding only the given faces at the given positions.
 crafted : List({ i : U64, f : U64 }) -> Model
 crafted = |spots| {
-    faces = List.fold(spots, List.repeat(gone, tile_count), |fs, spot| set_at(fs, spot.i, spot.f))
+    faces = List.fold(spots, List.repeat(gone, tile_count), |fs, spot| RocList.replace_at(fs, spot.i, spot.f))
     { ..deal(0), faces }
 }
 

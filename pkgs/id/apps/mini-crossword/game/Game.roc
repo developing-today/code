@@ -899,8 +899,8 @@ restore_v2_json = |doc|
         if p < 1 or p > puzzle_count {
             init(0)
         } else {
-            cells_b = Str.to_utf8(string_field(doc, "cells"))
-            marks_b = Str.to_utf8(string_field(doc, "marks"))
+            cells_b = Str.to_utf8(RocJson.get_string_or(doc, "cells", ""))
+            marks_b = Str.to_utf8(RocJson.get_string_or(doc, "marks", ""))
             if List.len(cells_b) != 25 or List.len(marks_b) != 25 {
                 init(0)
             } else {
@@ -911,12 +911,12 @@ restore_v2_json = |doc|
                     cells,
                     marks,
                     cursor: u64_field(doc, "cursor"),
-                    across: bool_field(doc, "across"),
+                    across: RocJson.get_bool_or(doc, "across", Bool.False),
                     checks: u64_field(doc, "checks"),
                     reveals: u64_field(doc, "reveals"),
                     streak: u64_field(doc, "streak"),
                     total_solved: u64_field(doc, "total_solved"),
-                    solved_counted: bool_field(doc, "solved_counted"),
+                    solved_counted: RocJson.get_bool_or(doc, "solved_counted", Bool.False),
                     seed: u64_field(doc, "seed"),
                     message: "Restored puzzle ${p.to_str()} of ${puzzle_count.to_str()}.",
                     ok: Bool.True,
@@ -963,30 +963,9 @@ encode_or_crash = |val|
         Err(_) => crash "mini-crossword attempted to encode an invalid JSON value"
     }
 
-field : RocJson, Str -> RocJson
-field = |val, key|
-    match RocJson.get(val, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |val, key|
-    match RocJson.as_string(field(val, key)) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |val, key|
-    match RocJson.as_bool(field(val, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 u64_field : RocJson, Str -> U64
 u64_field = |val, key|
-    match RocJson.as_number(field(val, key)) {
+    match RocJson.as_number(RocJson.get_or_null(val, key)) {
         Ok(s) => U64.from_str(s) ?? 0
         Err(_) => 0
     }

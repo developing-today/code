@@ -451,18 +451,9 @@ apply_undo = |m, frame, rest| {
 # String & Command Parsing
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 sanitize_log_cmd : Str -> Str
 sanitize_log_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(out) => out
         Err(_) => ""
@@ -894,9 +885,9 @@ update = |m, _pid, raw| {
     if trimmed == "" {
         m
     } else {
-        lower = ascii_lower(trimmed)
+        lower = RocText.lowercase(trimmed)
         raw_parts = List.keep_if(Str.split_on(trimmed, " "), |p| p != "")
-        parts = List.map(raw_parts, ascii_lower)
+        parts = List.map(raw_parts, RocText.lowercase)
         verb = List.get(parts, 0) ?? ""
         args = List.drop_first(parts, 1)
 
@@ -960,7 +951,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    if ascii_lower(Str.trim(line)) == "records" {
+    if RocText.lowercase(Str.trim(line)) == "records" {
         toggle_inspect(m, "records")
     } else {
         update(m, 1, line)
