@@ -107,3 +107,15 @@ of public parent relationships.
   - Types & constants: `RunHeader`, `RunFrame`, `LeaderboardClaim`, `max_run_frames`.
   - Eligibility & label helpers: `is_leaderboard_excluded`, `is_valid_provenance`, `check_leaderboard_eligibility` (`[Eligible, LeaderboardExcluded, AssistedRun, InvalidProvenance]`), `can_claim_leaderboard`, `run_doc_label`, `frame_doc_label`, `leaderboard_doc_label`.
   - Planning: `plan_run_header`, `plan_run_frames`, `plan_leaderboard_entry`.
+
+## Backup
+
+`Backup` writes the `id.backup/v2` node backup manifest for one app instance,
+the format that `crates/id-core/src/idbundle_v2.rs` verifies.
+
+- `Backup.artifact(name, media_type, text)` is an `instance_artifact` entry
+  with the text's UTF-8 length and BLAKE3 hash.
+- `Backup.manifest_json(app_id, backup_id, entries)` is the manifest JSON on
+  `local-node`, created at 0, with no stores or worlds and the app as its one
+  instance. Pass entries sorted by name.
+- `Backup.digest(backup_id, instances, entries)` is its `manifest_digest`.
