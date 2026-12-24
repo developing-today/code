@@ -3,9 +3,7 @@
 //! Covers `RelaySinks` URL normalization/validation invariants and
 //! `PublishReport` outcome classification (`succeeded` / `contested`).
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use proptest::prelude::*;
 
 fn arb_host() -> impl Strategy<Value = String> {
@@ -20,8 +18,7 @@ fn arb_optional_path() -> impl Strategy<Value = String> {
     prop_oneof![
         Just(String::new()),
         "[a-z0-9_-]{1,10}".prop_map(|seg| format!("/{seg}")),
-        ("[a-z0-9_-]{1,8}", "[a-z0-9_-]{1,8}")
-            .prop_map(|(a, b)| format!("/{a}/{b}")),
+        ("[a-z0-9_-]{1,8}", "[a-z0-9_-]{1,8}").prop_map(|(a, b)| format!("/{a}/{b}")),
     ]
 }
 
