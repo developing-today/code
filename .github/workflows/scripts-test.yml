@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OH oldest normal tranche 22 guards (#9162 #9165 #9430 #9474)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_ca_generator_adapter_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_ca_ops_evidence_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_managed_comment_recovery_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_session_capability_panel_guard.py' -v
+          python3 scripts/fleet_ca_generator_adapter_guard.py
+          python3 scripts/fleet_ca_ops_evidence_guard.py
+          python3 scripts/managed_comment_recovery_guard.py
+          python3 scripts/session_capability_panel_guard.py
+          echo LANE-OH-VERIFY-PASS
       - name: lane-OE priority/high tranche 28 guards (#9513 #9204 #2154 #2227)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_receipt_replay_window_guard.py' -v
