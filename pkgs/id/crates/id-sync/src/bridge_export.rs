@@ -194,11 +194,12 @@ impl BridgeHttpClient {
     }
 }
 
-/// Reads a whole export a page at a time over `http`, `page_limit`
-/// objects a page, and each cited blob over `blob_http` (a transport
-/// whose response bound fits the largest blob). Starts again, up to
-/// [`EXPORT_RESTARTS`] times, if the store's watermark moves between
-/// pages or the pages do not add up to it.
+/// Reads a whole export a page at a time.
+///
+/// Pages of `page_limit` objects come over `http`, and each cited blob
+/// over `blob_http` (a transport whose response bound fits the largest
+/// blob). Starts again, up to [`EXPORT_RESTARTS`] times, if the store's
+/// watermark moves between pages or the pages do not add up to it.
 pub async fn export_paged<H: BridgeHttp, B: BridgeHttp>(
     client: &BridgeHttpClient,
     http: &mut H,
