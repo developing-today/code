@@ -195,14 +195,22 @@ expect match Outbox.restore(10, ["a", "b"], 2) {
 }
 
 expect match Outbox.enqueue_all(Outbox.empty(3), ["x", "y"]) {
-    Ok(q) =>
+    Ok(q) => {
+        full = match Outbox.enqueue_all(q, ["z", "w"]) {
+            Err(Full) => Bool.True
+            _ => Bool.False
+        }
+        below = match Outbox.resize_capacity(q, 1) {
+            Err(BelowPending) => Bool.True
+            _ => Bool.False
+        }
         Outbox.pending_count(q) == 2
             and Outbox.peek_oldest(q) == Ok({ sequence: 1, item: "x" })
             and Outbox.peek_newest(q) == Ok({ sequence: 2, item: "y" })
             and Outbox.has_unsent(q, 1) == Ok(Bool.True)
             and Outbox.has_unsent(q, 2) == Ok(Bool.False)
-            and Outbox.enqueue_all(q, ["z", "w"]) == Err(Full)
-            and Outbox.resize_capacity(q, 1) == Err(BelowPending)
+            and full
+            and below
             and match Outbox.resize_capacity(q, 5) {
                 Ok(resized) => Outbox.remaining_capacity(resized) == 3
                 Err(_) => Bool.False
@@ -211,6 +219,7 @@ expect match Outbox.enqueue_all(Outbox.empty(3), ["x", "y"]) {
                 Ok(drained) => Outbox.is_empty(drained) and Outbox.tail_sequence(drained) == Ok(2)
                 Err(_) => Bool.False
             }
+    }
     Err(_) => Bool.False
 }
 expect {
