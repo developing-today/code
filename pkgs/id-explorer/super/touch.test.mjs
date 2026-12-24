@@ -20,10 +20,17 @@ function pad(settings={}){
       },
     }
   }
-  const doc={defaultView:{addEventListener:(key,fn)=>{listeners[key]=fn}},getElementById:id=>items[id]}
+  const removed=[]
+  const doc={
+    defaultView:{
+      addEventListener:(key,fn)=>{listeners[key]=fn},
+      removeEventListener:(key,fn)=>{if(listeners[key]===fn){delete listeners[key];removed.push(key)}},
+    },
+    getElementById:id=>items[id],
+  }
   const inputs=touchControls({doc,joy,settings,log:(_,entry)=>events.push(entry),
     enabled:()=>allowed,jump:()=>events.push({action:'jump',fast:inputs.running()}),act:()=>events.push({action:'use'})})
-  return {...items,...inputs,joy,events,listeners,disable:()=>{allowed=false}}
+  return {...items,...inputs,joy,events,listeners,removed,disable:()=>{allowed=false}}
 }
 
 test('thumbstick has a dead zone, gradual response and a bounded diagonal',()=>{
@@ -191,4 +198,20 @@ test('An action touch opens its panel once without forwarding a tap into it',()=
   assert.deepEqual(p.events,[{action:'use'}])
   p.act.onclick({detail:0})
   assert.deepEqual(p.events,[{action:'use'},{action:'use'}])
+})
+test('window blur releases active controls, destroy unregisters listeners, and controlBox guards invalid inputs',()=>{
+  const p=pad({runMode:'hold'})
+  p.stick.send('pointerdown',1,40,0)
+  p.run.send('pointerdown',2)
+  assert.equal(p.joy.x,1)
+  assert.ok(p.running())
+  p.listeners.blur()
+  assert.deepEqual(p.joy,{x:0,y:0})
+  assert.ok(!p.running())
+  p.stick.send('pointerdown',3,-40,0)
+  p.destroy()
+  assert.deepEqual(p.joy,{x:0,y:0})
+  assert.deepEqual(p.removed.sort(),['blur','pagehide','resize'])
+  const fallback=controlBox('stick',null,Number.NaN,0)
+  assert.ok(Number.isFinite(fallback.left)&&Number.isFinite(fallback.top)&&fallback.size>=1)
 })

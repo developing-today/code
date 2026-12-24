@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Telnet Viewer — RFC 854 / 857 / 858 / 1073 / 1091 IAC state machine.
 ##
@@ -317,7 +318,7 @@ handle_resize = |model, cmd| {
 
 handle_ttype : Model, Line.Command -> Model
 handle_ttype = |model, cmd| {
-    name = Line.format_line(tail_after_first_space(cmd.raw))
+    name = Line.format_line(RocText.split_first_word(cmd.raw).rest)
     if name == "" {
         {
             ..model,
@@ -339,7 +340,7 @@ handle_ttype = |model, cmd| {
 
 handle_send : Model, Line.Command -> Model
 handle_send = |model, cmd| {
-    payload = Line.sanitize(tail_after_first_space(cmd.raw))
+    payload = Line.sanitize(RocText.split_first_word(cmd.raw).rest)
     echo_line = "ECHO:${payload}"
     next_echo = append_capped(model.echo_log, echo_line, 32)
     {
@@ -356,7 +357,7 @@ is_loopback_host : Str -> Bool
 is_loopback_host = |raw_host| {
     bytes = trim_spaces_bytes(Str.to_utf8(raw_host))
     unwrapped = strip_ipv6_brackets(bytes)
-    low = bytes_to_str(lowercase_ascii_bytes(unwrapped))
+    low = RocText.text_of(lowercase_ascii_bytes(unwrapped))
     low == "127.0.0.1"
     or low == "::1"
     or low == "0:0:0:0:0:0:0:1"
@@ -614,27 +615,9 @@ parse_digits = |bytes, idx, len, acc, fallback| {
     }
 }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {
@@ -649,19 +632,13 @@ trim_end_idx = |bytes, end|
     if end == 0 { 0 } else if byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_ascii_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_ascii_bytes(Str.to_utf8(s)))
 
 lowercase_ascii_bytes : List(U8) -> List(U8)
 lowercase_ascii_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

@@ -1,7 +1,10 @@
-import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocText
+import lib.RocList
+import cards.Cards
+import kit.Panel
 
 ## gin-rummy: two-player Gin Rummy to 100 with per-viewer hands.
 ##
@@ -144,18 +147,7 @@ wants = |_model| "{}"
 # --- Dealing -------------------------------------------------------------------
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    start = { left: seq(52), out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 29) }
-    mixed = List.fold(seq(52), start, |acc, _| {
-        roll = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (roll / 1024) % n
-        card = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, card), rng: roll }
-    })
-    mixed.out
-}
+shuffled = |seed, hand_no| Cards.draw_shuffle(Rng.step(seed * 2654435761 + hand_no * 40503 + 29)).deck
 
 ## Deal the next hand: ten cards to each player, the non-dealer's first,
 ## then the upcard.
@@ -167,7 +159,7 @@ deal = |model| {
     mine = sort_cards(List.take_first(deck, 10))
     theirs = sort_cards(List.sublist(deck, { start: 10, len: 10 }))
     upcard = at(deck, 20)
-    hands = put_at(put_at([[], []], first, mine), model.dealer, theirs)
+    hands = RocList.replace_at(RocList.replace_at([[], []], first, mine), model.dealer, theirs)
     dealt = {
         ..model,
         hand_no: hand_no,
@@ -227,8 +219,8 @@ handle_as = |model, who| {
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = parse_u64_or(arg(args, 0), 0)
-    target = if List.len(args) >= 2 { parse_u64_or(arg(args, 1), 0) } else { default_target }
+    seed = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    target = if List.len(args) >= 2 { RocText.digits_u64_or(arg(args, 1), 12, 0) } else { default_target }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if target < 10 or target > 1000 {
@@ -308,7 +300,7 @@ apply = |model, seat, action, card| {
         top = top_discard(model)
         took = {
             ..model,
-            hands: put_at(model.hands, seat, sort_cards(List.append(hand, top))),
+            hands: RocList.replace_at(model.hands, seat, sort_cards(List.append(hand, top))),
             discard: List.take_first(model.discard, List.len(model.discard) - 1),
             phase: "discard",
             taken: top,
@@ -330,7 +322,7 @@ apply = |model, seat, action, card| {
         drew = {
             ..model,
             used: model.used + 1,
-            hands: put_at(model.hands, seat, sort_cards(List.append(hand, card_drawn))),
+            hands: RocList.replace_at(model.hands, seat, sort_cards(List.append(hand, card_drawn))),
             phase: "discard",
             passes: 3,
             taken: no_card,
@@ -340,7 +332,7 @@ apply = |model, seat, action, card| {
     } else {
         thrown = {
             ..model,
-            hands: put_at(model.hands, seat, without(hand, card)),
+            hands: RocList.replace_at(model.hands, seat, without(hand, card)),
             discard: List.append(model.discard, card),
             passes: 3,
             taken: no_card,
@@ -393,8 +385,8 @@ end_hand = |model, knocker| {
 
 score_hand : Model, U64, U64, Str -> Model
 score_hand = |model, winner, points, note| {
-    scores = put_at(model.scores, winner, at(model.scores, winner) + points)
-    boxes = put_at(model.boxes, winner, at(model.boxes, winner) + 1)
+    scores = RocList.replace_at(model.scores, winner, at(model.scores, winner) + points)
+    boxes = RocList.replace_at(model.boxes, winner, at(model.boxes, winner) + 1)
     scored = log({ ..model, scores: scores, boxes: boxes }, "${note}; scores p1 ${U64.to_str(at(scores, 0))}, p2 ${U64.to_str(at(scores, 1))}")
     if at(scores, winner) >= model.target {
         totals = List.map(seq(2), |s| at(scores, s) + 25 * at(boxes, s) + (if s == winner { 100 } else { 0 }))
@@ -526,7 +518,7 @@ lay = |melds, loose, laid| {
         if idx == 99 {
             { ..acc, left: List.append(acc.left, c) }
         } else {
-            { ..acc, melds: put_at(acc.melds, idx, sort_cards(List.append(list_at(acc.melds, idx), c))), laid: List.append(acc.laid, c) }
+            { ..acc, melds: RocList.replace_at(acc.melds, idx, sort_cards(List.append(list_at(acc.melds, idx), c))), laid: List.append(acc.laid, c) }
         }
     })
     if List.len(step.left) == List.len(loose) { step } else { lay(step.melds, step.left, step.laid) }
@@ -601,31 +593,10 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |model, width, height| {
-    w = if width == 0 { 80 } else { width }
-    h = if height == 0 { 24 } else { height }
-    n = List.len(model.journal)
-    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
-    root = Ui.document([
-        Ui.page("Gin Rummy", [
-            Ui.heading(1, "Gin Rummy as seen by ${model.viewer}"),
-            Ui.alert("info", model.last_msg),
-            Ui.panel("Table", [Ui.list("unordered", List.map(projection(model, model.viewer), Ui.item_text))]),
-            Ui.panel("Journal", [Ui.list("ordered", journal)]),
-            Ui.status_bar_text("gin-rummy", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
-        ]),
-    ])
-    Ui.render_json(Ui.doc("Gin Rummy", root, [
-        Ui.action("new", "new 1", "New match"),
-        Ui.action("help", "help", "Help"),
-    ]))
-}
+layout = |model, width, height| Panel.seated_table({ title: "Gin Rummy", app_id: "gin-rummy", viewer: model.viewer, message: model.last_msg, table: projection(model, model.viewer), journal: model.journal, status: status_line(model), width, height })
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore -------------------------------------------------
 
@@ -692,7 +663,7 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "GIN1" {
+        if RocJson.get_string_or(obj, "v", "") != "GIN1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
@@ -700,14 +671,14 @@ restore = |raw| match RocJson.decode(raw) {
             hand_no = RocJson.get_u64_or(obj, "hand_no", 0)
             dealer = RocJson.get_u64_or(obj, "dealer", 9)
             used = RocJson.get_u64_or(obj, "used", 99)
-            phase = json_str_or(obj, "phase", "")
+            phase = RocJson.get_string_or(obj, "phase", "")
             passes = RocJson.get_u64_or(obj, "passes", 9)
             turn = RocJson.get_u64_or(obj, "turn", 9)
             taken = RocJson.get_u64_or(obj, "taken", 99)
             winner = RocJson.get_u64_or(obj, "winner", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             hands = List.map(RocJson.get_array_or(obj, "hands", []), |v| cards_in(json_as_str(v)))
-            discard = cards_in(json_str_or(obj, "discard", ""))
+            discard = cards_in(RocJson.get_string_or(obj, "discard", ""))
             scores = List.map(RocJson.get_array_or(obj, "scores", []), json_num)
             boxes = List.map(RocJson.get_array_or(obj, "boxes", []), json_num)
             header_ok = seed > 0 and seed < 1000000007 and target >= 10 and target <= 1000 and hand_no >= 1 and hand_no <= 100000 and dealer < 2 and turn < 2 and passes <= 3 and used <= 52 - dealt_count - wash_at
@@ -746,7 +717,7 @@ restore = |raw| match RocJson.decode(raw) {
                         viewer: if seat_index(viewer) < 2 or viewer == "spectator" { viewer } else { "p1" },
                         journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
-                        last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY gin-rummy")),
+                        last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY gin-rummy")),
                     }
                 }
             }
@@ -770,29 +741,18 @@ suit_chars : List(U8)
 suit_chars = Str.to_utf8("CDHS")
 
 card_name : U64 -> Str
-card_name = |card| if card >= 52 { "none" } else { bytes_to_str([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63]) }
+card_name = |card| if card >= 52 { "none" } else { Cards.name_in(card, rank_chars, suit_chars) }
 
 deck_text : List(U64) -> Str
 deck_text = |cards| Str.join_with(List.map(cards, card_name), " ")
 
 ## `QS`, `10h`, `ah`: a rank then a suit, either case. 52 when it is not one.
 parse_card : Str -> U64
-parse_card = |text| {
-    bytes = List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
-    len = List.len(bytes)
-    suit_byte = List.last(bytes) ?? 0
-    rank_bytes = List.take_first(bytes, if len > 0 { len - 1 } else { 0 })
-    st = index_of(suit_chars, suit_byte)
-    rk = if rank_bytes == [49, 48] { 9 } else if List.len(rank_bytes) == 1 { index_of(rank_chars, List.first(rank_bytes) ?? 0) } else { 13 }
-    if st < 4 and rk < 13 { st * 13 + rk } else { no_card }
-}
+parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? no_card
 
 ## The cards named in `text`, skipping anything that is not a card.
 cards_in : Str -> List(U64)
 cards_in = |text| List.keep_if(List.map(List.keep_if(Str.split_on(text, " "), |w| w != ""), parse_card), |c| c < 52)
-
-index_of : List(U8), U8 -> U64
-index_of = |bytes, b| List.fold(seq(List.len(bytes)), List.len(bytes), |found, i| if found == List.len(bytes) and (List.get(bytes, i) ?? 0) == b { i } else { found })
 
 sort_cards : List(U64) -> List(U64)
 sort_cards = |cards| List.keep_if(seq(52), |c| holds(cards, c))
@@ -815,8 +775,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -829,62 +787,17 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
-}
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 0)
+    Ok(s) => RocText.digits_u64_or(s, 12, 0)
     Err(_) => 0
 }
 
@@ -1052,7 +965,7 @@ expect {
     took = run(m, ["take"])
     drew = run(m, ["pass", "as p2", "pass", "as p1", "draw"])
     knocked = run(table("AC 2C 3C 7H 7S 7D 9S TS JS 2D KH", "4C 5C 9D 9H QD QH 3S 4S 6D 8H"), ["knock KH"])
-    stolen = { ..took, hands: put_at(took.hands, 1, put_at(list_at(took.hands, 1), 0, at(took.deck, 40))) }
+    stolen = { ..took, hands: RocList.replace_at(took.hands, 1, RocList.replace_at(list_at(took.hands, 1), 0, at(took.deck, 40))) }
     List.all([m, took, drew, knocked, run(m, ["as spectator"])], |s| restore(snapshot(s)) == s)
     and restore(snapshot(stolen)) == init(0)
     and restore("junk") == init(0)

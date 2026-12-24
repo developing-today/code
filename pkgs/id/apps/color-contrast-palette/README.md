@@ -57,7 +57,7 @@ accepts only that canonical form.
 
 `app.toml` declares `id = "color-contrast-palette"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/color-contrast-palette`.
 
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web bundle:** `web/color-contrast-palette-web.wasm`
 - **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:56` returns `wants = |_model| "{}"`)
