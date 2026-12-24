@@ -25,6 +25,13 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-LZ guards
+        run: |
+          python3 -m unittest tests.test_pm_item_resolution_guard tests.test_pm_launch_receipt_guard tests.test_pm_recovery_race_guard tests.test_hydration_generation_guard -v
+          python3 scripts/pm_item_resolution_guard.py
+          python3 scripts/pm_launch_receipt_guard.py
+          python3 scripts/pm_recovery_race_guard.py
+          python3 scripts/hydration_generation_guard.py
       - name: lane-LV priority/high tranche 20 guards (#9155 #8983 #12694 #14043)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_fleet_ca_design_mill_guard.py' -v
