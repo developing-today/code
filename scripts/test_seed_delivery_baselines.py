@@ -84,7 +84,9 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
         )
 
     def _minimal_files(self) -> tuple[Path, Path, Path, Path]:
-        reg = _write_json(self.tmp / "units.json", _registry([("alpha", "worker", None)]))
+        reg = _write_json(
+            self.tmp / "units.json", _registry([("alpha", "worker", None)])
+        )
         wj = _write_json(
             self.tmp / "workers.json",
             {"checked": "2026-11-23", "workers": []},
@@ -97,10 +99,14 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
         """Oracle: #3352 strict CLI rejects unknown/duplicate/empty/abbrev/positional args with exit 2 and writes no output file."""
         reg, wj, ledger, out = self._minimal_files()
         base = [
-            "--registry", str(reg),
-            "--workers-json", str(wj),
-            "--ledger-records", str(ledger),
-            "--out", str(out),
+            "--registry",
+            str(reg),
+            "--workers-json",
+            str(wj),
+            "--ledger-records",
+            str(ledger),
+            "--out",
+            str(out),
         ]
         bad_invocations = [
             [*base, "--unknown-flag"],
@@ -108,27 +114,42 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
             [*base, "stray-positional"],
             [*base, "--registry", str(reg)],  # duplicate flag
             [
-                "--registry", "",
-                "--workers-json", str(wj),
-                "--ledger-records", str(ledger),
-                "--out", str(out),
+                "--registry",
+                "",
+                "--workers-json",
+                str(wj),
+                "--ledger-records",
+                str(ledger),
+                "--out",
+                str(out),
             ],
             [
-                "--registry", str(reg),
-                "--workers-json", str(wj),
-                "--ledger-records", str(ledger),
-                "--releases-json", "   ",
-                "--out", str(out),
+                "--registry",
+                str(reg),
+                "--workers-json",
+                str(wj),
+                "--ledger-records",
+                str(ledger),
+                "--releases-json",
+                "   ",
+                "--out",
+                str(out),
             ],
             [
-                "--registry", str(reg),
-                "--workers-json", str(wj),
-                "--ledger-records", str(ledger),
+                "--registry",
+                str(reg),
+                "--workers-json",
+                str(wj),
+                "--ledger-records",
+                str(ledger),
             ],  # missing required --out
             [
-                "--registry", str(reg),
-                "--workers-json", str(wj),
-                "--ledger-records", str(ledger),
+                "--registry",
+                str(reg),
+                "--workers-json",
+                str(wj),
+                "--ledger-records",
+                str(ledger),
                 "--out",
             ],  # valueless option
         ]
@@ -136,7 +157,9 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
             with self.subTest(argv=argv):
                 res = self._run_cli(*argv)
                 self.assertEqual(res.returncode, 2, res.stderr)
-                self.assertFalse(out.exists(), "output file must not be written on usage error")
+                self.assertFalse(
+                    out.exists(), "output file must not be written on usage error"
+                )
 
     def test_help_flag_exits_zero_without_writing(self) -> None:
         """Oracle: -h/--help exits 0 with usage text and creates no output."""
@@ -175,7 +198,9 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
             {
                 "svc-a": {"last_released": ledger_lr, "last_attempt": ledger_att},
                 "svc-b": {"last_released": None, "last_attempt": ledger_att},
-                "unregistered-legacy": {"last_released": {"sha": _sha("3"), "tag": "legacy/v1"}},
+                "unregistered-legacy": {
+                    "last_released": {"sha": _sha("3"), "tag": "legacy/v1"}
+                },
                 "fleet": {"last_released": {"sha": _sha("4"), "tag": "fleet/v9.9.9"}},
             },
             ledger_tip=_sha("f"),
@@ -226,8 +251,18 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
         codes = [d["code"] for d in result["diagnostics"]]
         self.assertIn("baseline-seeded-workers-json", codes)
         self.assertIn("baseline-seeded-github-releases", codes)
-        self.assertTrue(any("seeded 1 baseline(s) from workers-json" in d["detail"] for d in result["diagnostics"]))
-        self.assertTrue(any("seeded 0 baseline(s) from github-releases" in d["detail"] for d in result["diagnostics"]))
+        self.assertTrue(
+            any(
+                "seeded 1 baseline(s) from workers-json" in d["detail"]
+                for d in result["diagnostics"]
+            )
+        )
+        self.assertTrue(
+            any(
+                "seeded 0 baseline(s) from github-releases" in d["detail"]
+                for d in result["diagnostics"]
+            )
+        )
 
     def test_invalid_shas_are_ignored(self) -> None:
         """Oracle: null, missing, short, uppercase, non-hex, and all-zero SHAs are never seeded (fleet-units is_valid_oid)."""
@@ -278,11 +313,19 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
         """Oracle: atlas-search -> atlas-search-worker, mcpx -> mcpx-worker (NOT binary mcpx), id-launchpad -> id-launchpad-worker (NOT android id-launchpad)."""
         reg = _registry(
             [
-                ("atlas-search-worker", "worker", [{"type": "cf-worker", "id": "atlas-search"}]),
+                (
+                    "atlas-search-worker",
+                    "worker",
+                    [{"type": "cf-worker", "id": "atlas-search"}],
+                ),
                 ("mcpx", "binary", []),
                 ("mcpx-worker", "worker", [{"type": "cf-worker", "id": "mcpx"}]),
                 ("id-launchpad", "android", []),
-                ("id-launchpad-worker", "worker", [{"type": "cf-worker", "id": "id-launchpad"}]),
+                (
+                    "id-launchpad-worker",
+                    "worker",
+                    [{"type": "cf-worker", "id": "id-launchpad"}],
+                ),
                 ("custom-live", "worker", [{"type": "cf-worker", "id": "live-name"}]),
             ]
         )
@@ -298,14 +341,27 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
         result = sdb.seed_baselines(reg, workers, _ledger())
         self.assertEqual(
             sorted(result["units"]),
-            ["atlas-search-worker", "custom-live", "id-launchpad-worker", "mcpx-worker"],
+            [
+                "atlas-search-worker",
+                "custom-live",
+                "id-launchpad-worker",
+                "mcpx-worker",
+            ],
         )
         self.assertNotIn("mcpx", result["units"])
         self.assertNotIn("id-launchpad", result["units"])
-        self.assertEqual(result["units"]["atlas-search-worker"]["last_released"]["sha"], _sha("1"))
-        self.assertEqual(result["units"]["mcpx-worker"]["last_released"]["sha"], _sha("2"))
-        self.assertEqual(result["units"]["id-launchpad-worker"]["last_released"]["sha"], _sha("3"))
-        self.assertEqual(result["units"]["custom-live"]["last_released"]["sha"], _sha("4"))
+        self.assertEqual(
+            result["units"]["atlas-search-worker"]["last_released"]["sha"], _sha("1")
+        )
+        self.assertEqual(
+            result["units"]["mcpx-worker"]["last_released"]["sha"], _sha("2")
+        )
+        self.assertEqual(
+            result["units"]["id-launchpad-worker"]["last_released"]["sha"], _sha("3")
+        )
+        self.assertEqual(
+            result["units"]["custom-live"]["last_released"]["sha"], _sha("4")
+        )
         self.assertEqual(
             result["units"]["atlas-search-worker"]["last_released"]["at"],
             "1970-01-01T00:00:00Z",
@@ -434,19 +490,27 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
         result = sdb.seed_baselines(
             reg, {"checked": "2026-11-23", "workers": []}, _ledger(), releases
         )
-        self.assertEqual(result["units"]["fleet"]["last_released"]["tag"], "fleet-static-2")
+        self.assertEqual(
+            result["units"]["fleet"]["last_released"]["tag"], "fleet-static-2"
+        )
         self.assertEqual(result["units"]["fleet"]["last_released"]["sha"], _sha("2"))
 
     def test_duplicate_ledger_unit_key_rejected(self) -> None:
         """Oracle: duplicate JSON key in ledger-records is rejected (exit 2) matching fleet-units."""
         reg, wj, _ledger_path, out = self._minimal_files()
         dup = self.tmp / "dup-ledger.json"
-        dup.write_text('{"schema":"deploy-records/v1","units":{"a":{},"a":{}}}', encoding="utf-8")
+        dup.write_text(
+            '{"schema":"deploy-records/v1","units":{"a":{},"a":{}}}', encoding="utf-8"
+        )
         res = self._run_cli(
-            "--registry", str(reg),
-            "--workers-json", str(wj),
-            "--ledger-records", str(dup),
-            "--out", str(out),
+            "--registry",
+            str(reg),
+            "--workers-json",
+            str(wj),
+            "--ledger-records",
+            str(dup),
+            "--out",
+            str(out),
         )
         self.assertEqual(res.returncode, 2, res.stderr)
         self.assertFalse(out.exists())
@@ -456,10 +520,14 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
         empty_ledger = _write_json(self.tmp / "empty-ledger.json", _ledger())
         out = self.tmp / "deploy-records.json"
         res = self._run_cli(
-            "--registry", str(REAL_REGISTRY),
-            "--workers-json", str(REAL_WORKERS),
-            "--ledger-records", str(empty_ledger),
-            "--out", str(out),
+            "--registry",
+            str(REAL_REGISTRY),
+            "--workers-json",
+            str(REAL_WORKERS),
+            "--ledger-records",
+            str(empty_ledger),
+            "--out",
+            str(out),
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         doc = json.loads(out.read_text(encoding="utf-8"))
@@ -494,7 +562,11 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
         reg = _registry(
             [
                 ("alpha", "worker", None),
-                ("atlas-search-worker", "worker", [{"type": "cf-worker", "id": "atlas-search"}]),
+                (
+                    "atlas-search-worker",
+                    "worker",
+                    [{"type": "cf-worker", "id": "atlas-search"}],
+                ),
                 ("mcpx-worker", "worker", [{"type": "cf-worker", "id": "mcpx"}]),
                 ("mcpx", "binary", []),
                 ("fleet", "binary", []),
@@ -509,12 +581,42 @@ class TestSeedDeliveryBaselines(unittest.TestCase):
             {"name": "ignored", "lastDeployedCommit": None},
         ]
         base_releases = [
-            {"tag_name": "fleet/v1.0.0", "draft": False, "target_commitish": _sha("4"), "published_at": "2026-12-10T00:00:00Z"},
-            {"tag_name": "fleet/v1.1.0", "draft": False, "target_commitish": _sha("5"), "published_at": "2026-12-10T00:00:00Z"},
-            {"tag_name": "fleet-static-99", "draft": False, "target_commitish": _sha("6"), "published_at": "2026-12-20T00:00:00Z"},
-            {"tag_name": "mcpx/v0.1.0", "draft": False, "target_commitish": _sha("7"), "published_at": "2026-12-11T00:00:00Z"},
-            {"tag_name": "id-launchpad-v0.2.0", "draft": False, "target_commitish": _sha("8"), "created_at": "2026-12-12T00:00:00Z"},
-            {"tag_name": "pm-console-android-v0.3.0", "draft": False, "target_commitish": _sha("9"), "published_at": "2026-12-13T00:00:00Z"},
+            {
+                "tag_name": "fleet/v1.0.0",
+                "draft": False,
+                "target_commitish": _sha("4"),
+                "published_at": "2026-12-10T00:00:00Z",
+            },
+            {
+                "tag_name": "fleet/v1.1.0",
+                "draft": False,
+                "target_commitish": _sha("5"),
+                "published_at": "2026-12-10T00:00:00Z",
+            },
+            {
+                "tag_name": "fleet-static-99",
+                "draft": False,
+                "target_commitish": _sha("6"),
+                "published_at": "2026-12-20T00:00:00Z",
+            },
+            {
+                "tag_name": "mcpx/v0.1.0",
+                "draft": False,
+                "target_commitish": _sha("7"),
+                "published_at": "2026-12-11T00:00:00Z",
+            },
+            {
+                "tag_name": "id-launchpad-v0.2.0",
+                "draft": False,
+                "target_commitish": _sha("8"),
+                "created_at": "2026-12-12T00:00:00Z",
+            },
+            {
+                "tag_name": "pm-console-android-v0.3.0",
+                "draft": False,
+                "target_commitish": _sha("9"),
+                "published_at": "2026-12-13T00:00:00Z",
+            },
         ]
         baseline = json.dumps(
             sdb.seed_baselines(

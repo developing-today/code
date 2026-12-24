@@ -14,10 +14,10 @@ name: id hosted-worker tests
 # could regress with no signal.
 #
 # This workflow runs the package's own test script (npm test =
-# node --test test/routing.test.ts) on pushes to main that touch
-# pkgs/id/hosted-worker/ and on dispatch, following the house
-# pattern for test workflows (bin-tests.yml). Main tier only: not
-# a merge gate.
+# node --test test/routing.test.ts) on a nightly schedule
+# (17 7 * * *, 07:17 UTC) and on workflow_dispatch (switched off
+# push triggers on 2026-11-16 per .github/ci-policy.md "Nightly
+# main CI"). Main tier only: not a merge gate.
 #
 # The smoke step (#6370) runs smoke/smoke.mjs - the only coverage
 # for the UserDO and the worker fail-closed matrix (it boots local
@@ -40,7 +40,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: id-hosted-worker-tests-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: id-hosted-worker-tests-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

@@ -121,7 +121,7 @@ fn model_verify(body: &ExistsAck, signature: &[u8; 64], now: u64) -> Result<(), 
     Ok(())
 }
 
-fn err_class(error: &AckError) -> &'static str {
+const fn err_class(error: &AckError) -> &'static str {
     match error {
         AckError::Malformed => "malformed",
         AckError::UnknownAssertion(_) => "unknown_assertion",
@@ -143,7 +143,7 @@ fn responder() -> Responder {
     Responder::new("responder-a", SigningKey::from_bytes(&[3u8; 32]), [9u8; 32])
 }
 
-fn ctx() -> AckContext {
+const fn ctx() -> AckContext {
     AckContext {
         receipt_id: [1u8; 32],
         recipient_key: [5u8; 32],

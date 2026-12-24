@@ -886,3 +886,136 @@ body:has(#compose:not([hidden])) .goto-banner {
   white-space: nowrap;
 }
 
+/* Leave room for downward travel above the Android gesture area. */
+#controls {
+  bottom: max(34px, calc(env(safe-area-inset-bottom) + 20px));
+}
+#controls[data-size="normal"] {
+  --pad: 108px;
+}
+#controls[data-size="compact"] {
+  --pad: 88px;
+}
+#controls[data-size="large"] {
+  --pad: 124px;
+}
+#stick[data-speed]:not([data-speed=""])::after {
+  content: attr(data-speed);
+  position: absolute;
+  top: -26px;
+  padding: 2px 10px;
+  background: #171029ed;
+  color: white;
+  border-radius: 14px;
+  font: 700 13px / 20px system-ui;
+}
+#stick[data-speed="Sprint"] i {
+  background: var(--hot);
+}
+#layout-editor {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: none;
+  background: #151127a8;
+  color: white;
+  overflow: hidden;
+}
+#layout-editor > div {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  max-width: 440px;
+  margin: auto;
+  background: var(--ink);
+  padding: 3px 6px;
+  gap: 3px;
+  font-size: 12px;
+}
+#layout-editor input {
+  grid-column: span 2;
+  width: 100%;
+  accent-color: var(--mint);
+}
+#layout-editor button {
+  min-height: 42px;
+  padding: 0;
+  font-size: 12px;
+}
+#layout-editor > button {
+  touch-action: none;
+  user-select: none;
+  border-radius: 50%;
+  background: #231937ef;
+  color: white;
+  border: 2px solid #fff8;
+}
+#layout-editor > button[aria-pressed="true"] {
+  background: var(--mint);
+  color: var(--ink);
+}
+#layout-editor button:disabled {
+  opacity: 0.45;
+}
+
+/* Keep the actual game at viewport size when opening a cabinet. */
+#panel.game-view.framed {
+  padding: 0;
+  width: 100vw;
+}
+#panel.game-view.framed > header {
+  position: absolute;
+  top: 30%;
+  right: env(safe-area-inset-right);
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border-radius: 15px 0 0 15px;
+  background: #100e20af;
+}
+#panel.game-view.framed:not(.tools-open) > header > :not(.cabinet-tools, #exit),
+#panel.game-view.framed > header > :is(h2, img, a),
+#panel.game-view:not(.framed) .cabinet-tools {
+  display: none;
+}
+#panel.game-view.framed.tools-open > header {
+  top: max(4px, env(safe-area-inset-top));
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: end;
+  background: #18132cf7;
+  border-radius: 14px;
+}
+#panel.game-view > header button {
+  min-height: 44px;
+}
+.cabinet-scores {
+  position: absolute;
+  top: calc(56px + env(safe-area-inset-top));
+  right: max(6px, env(safe-area-inset-right));
+  width: min(410px, 96vw);
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid #53456c;
+  max-height: 65dvh;
+  overflow: auto;
+  background: #141024;
+  box-shadow: 0 12px 50px #0503169c;
+  z-index: 4;
+}
+.cabinet-scores > div {
+  flex-wrap: wrap;
+}
+.cabinet-scores button[aria-pressed="true"] {
+  background: var(--mint);
+  color: #141024;
+}
+.cabinet-score-row {
+  display: block;
+  padding: 12px 0;
+  border-top: 1px solid #53456c;
+}

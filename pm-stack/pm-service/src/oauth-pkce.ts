@@ -1,4 +1,4 @@
-import { resolveFrontDoor, type FrontDoorDeps } from "./front-door.ts";
+import { resolveBrowserToken, type FrontDoorDeps } from "./front-door.ts";
 import {
   createBrowserSession,
   type BrowserSessionStore,
@@ -18,6 +18,8 @@ export interface PendingLogin {
 
 export interface PendingLoginStore {
   put(login: PendingLogin): Promise<void>;
+  /** D1 implements atomic single-use consumption, even for concurrent callbacks. */
+  consume?(state: string): Promise<PendingLogin | null>;
   get(state: string): Promise<PendingLogin | null>;
   delete(state: string): Promise<void>;
 }
@@ -32,6 +34,8 @@ export interface OAuthProvider {
 
 export interface BrowserOAuthDeps {
   provider: OAuthProvider;
+  googleBinding?: string;
+  tenantPin?: import("./tenant-routing.ts").BrowserTenantPin;
   pending: PendingLoginStore;
   sessions: BrowserSessionStore;
   resolveLivePrincipal: ResolveLivePrincipal;
@@ -106,8 +110,8 @@ export async function completeBrowserLogin(req: Request, deps: BrowserOAuthDeps)
   if (!state || !code || !cookieState || state !== cookieState)
     return redirect("/login?error=invalid_state", 303, clearState);
 
-  const pending = await deps.pending.get(state);
-  await deps.pending.delete(state);
+  const pending = deps.pending.consume ? await deps.pending.consume(state) : await deps.pending.get(state);
+  if (!deps.pending.consume) await deps.pending.delete(state);
   const now = (deps.now ?? Date.now)();
   if (!pending || pending.state !== state || now - pending.createdAt >= MAX_PENDING_MS || now < pending.createdAt)
     return redirect("/login?error=expired_state", 303, clearState);
@@ -118,10 +122,13 @@ export async function completeBrowserLogin(req: Request, deps: BrowserOAuthDeps)
       verifier: pending.verifier,
       redirectUri: deps.provider.redirectUri,
     });
-    const result = await resolveFrontDoor(idToken, { ...deps.frontDoor, now: () => now / 1000 });
+    const result = await resolveBrowserToken(
+      idToken,
+      { ...deps.frontDoor, now: () => now / 1000 },
+      pending.nonce,
+      deps.googleBinding,
+    );
     if (!result.ok) return redirect("/login?error=authentication_failed", 303, clearState);
-    const claims = readJwtClaims(idToken);
-    if (!claims || claims.nonce !== pending.nonce) return redirect("/login?error=invalid_nonce", 303, clearState);
     const sessionCookie = await createBrowserSession(result.principal, {
       store: deps.sessions,
       now: () => now,
@@ -132,22 +139,5 @@ export async function completeBrowserLogin(req: Request, deps: BrowserOAuthDeps)
     return response;
   } catch {
     return redirect("/login?error=authentication_failed", 303, clearState);
-  }
-}
-
-function readJwtClaims(token: string): Record<string, unknown> | null {
-  const parts = token.split(".");
-  if (parts.length !== 3 || !/^[A-Za-z0-9_-]+$/.test(parts[1] ?? "")) return null;
-  try {
-    const encoded = (parts[1] as string).replaceAll("-", "+").replaceAll("_", "/");
-    const bytes = Uint8Array.from(atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "=")), (char) =>
-      char.charCodeAt(0),
-    );
-    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
   }
 }

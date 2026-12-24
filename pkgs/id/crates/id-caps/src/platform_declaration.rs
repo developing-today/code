@@ -162,6 +162,42 @@ impl PlatformDeclaration {
         hasher.update(self.canonical_bytes());
         to_hex(&hasher.finalize())
     }
+
+    /// Whether this platform offers `capability`.
+    #[must_use]
+    pub fn offers_capability(&self, capability: &str) -> bool {
+        self.offered_capabilities
+            .iter()
+            .any(|offered| offered == capability)
+    }
+
+    /// Whether this platform provides `component`.
+    #[must_use]
+    pub fn provides_component(&self, component: &str) -> bool {
+        self.components.iter().any(|item| item == component)
+    }
+
+    /// Whether this declaration is expired at `now_unix_secs` (inclusive of
+    /// `expires_at`). Declarations without `expires_at` never expire.
+    #[must_use]
+    pub const fn is_expired_at(&self, now_unix_secs: u64) -> bool {
+        match self.expires_at {
+            Some(at) => now_unix_secs >= at,
+            None => false,
+        }
+    }
+
+    /// Number of components declared by this platform.
+    #[must_use]
+    pub fn component_count(&self) -> usize {
+        self.components.len()
+    }
+
+    /// Number of capabilities offered by this platform.
+    #[must_use]
+    pub fn capability_count(&self) -> usize {
+        self.offered_capabilities.len()
+    }
 }
 
 /// Why a platform declaration was refused.
@@ -313,6 +349,12 @@ impl SignedPlatformDeclaration {
     pub fn verify_and_validate(&self, previous_epoch: Option<u64>) -> Result<(), PlatformRefusal> {
         self.verify_signature()?;
         validate_platform_declaration(&self.declaration, previous_epoch)
+    }
+
+    /// Content-addressed digest of the signed declaration.
+    #[must_use]
+    pub fn digest(&self) -> String {
+        self.declaration.digest()
     }
 }
 
@@ -561,5 +603,25 @@ mod tests {
             validate_platform_declaration(&declaration, None),
             Err(PlatformRefusal::EmptyList("components"))
         );
+    }
+
+    #[test]
+    fn declaration_query_helpers_and_expiry_checks() {
+        let mut declaration = gemini();
+        assert!(declaration.offers_capability("layout.self"));
+        assert!(!declaration.offers_capability("time.now"));
+        assert!(declaration.provides_component("gemini-tls-server"));
+        assert!(!declaration.provides_component("missing-component"));
+        assert_eq!(declaration.component_count(), 2);
+        assert_eq!(declaration.capability_count(), 3);
+        assert!(!declaration.is_expired_at(u64::MAX));
+
+        declaration.expires_at = Some(declaration.issued_at + 60);
+        assert!(!declaration.is_expired_at(declaration.issued_at + 59));
+        assert!(declaration.is_expired_at(declaration.issued_at + 60));
+
+        let key = SigningKey::from_bytes(&[7u8; 32]);
+        let signed = SignedPlatformDeclaration::sign(declaration.clone(), &key);
+        assert_eq!(signed.digest(), declaration.digest());
     }
 }

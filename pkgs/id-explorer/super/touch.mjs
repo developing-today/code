@@ -31,7 +31,7 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   const footer=get('controls'),stick=get('stick'),knob=stick.firstElementChild
   const run=get('run'),leap=get('jump'),use=get('act'),verb=use.lastElementChild
   const owners=new Map()
-  let mode,latch=false,edge=false,fast=false,slid=false,riding=false
+  let sprint=false,mode,latch=false,edge=false,fast=false,slid=false,riding=false
   const available=()=>!riding&&enabled()
   function update(){
     const next=latch||edge||(mode!=='toggle'&&owners.has(run))
@@ -50,19 +50,23 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   }
   function move(e){
     const rect=stick.getBoundingClientRect()
-    const v=stickVector(e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2,rect.width/2,edge)
-    edge=!riding&&mode==='edge'&&v.edge
+    const radius=rect.width/2
+    const dx=e.clientX-rect.left-radius,dy=e.clientY-rect.top-rect.height/2
+    const v=stickVector(dx,dy,radius,edge)
+    const distance=Number.isFinite(radius)&&radius>0 ? Math.hypot(dx,dy)/radius : 0
+    edge=!riding&&mode==='edge'&&distance>=(edge ? .46 : .56)
+    sprint=edge&&distance>=(sprint ? .76 : .86)
     steer(v.x,v.y)
     update()
   }
   function release(){
     for(const [el,id] of owners){
       owners.delete(el)
-      if(el.hasPointerCapture(id))el.releasePointerCapture(id)
+      if(el.hasPointerCapture?.(id))el.releasePointerCapture(id)
     }
     use.classList.remove('active')
     leap.classList.remove('active')
-    slid=latch=edge=false
+    slid=latch=sprint=edge=false
     steer(0,0)
     update()
   }
@@ -114,7 +118,7 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
     const r=el.getBoundingClientRect()
     return e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom
   }
-  bind(stick,move,move,()=>{edge=false;steer(0,0);update()})
+  bind(stick,move,move,()=>{sprint=edge=false;steer(0,0);update()})
   bind(run,()=>{
     slid=false
     if(mode!=='toggle'){latch=false;update()}
@@ -133,6 +137,11 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   bind(leap,()=>{leap.classList.add('active');jump()},null,()=>{
     if(!slid)leap.classList.remove('active')
   })
+  // A native compatibility click can be retargeted to a dialog opened on
+  // pointerup. Suppress it for touches already owned by this action button.
+  use.ontouchstart=e=>{
+    if(e.cancelable&&owners.has(use))e.preventDefault()
+  }
   bind(use,()=>use.classList.add('active'),null,(e,ok)=>{
     use.classList.remove('active')
     if(ok&&inside(use,e))act()
@@ -143,5 +152,111 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   configure(settings)
   doc.defaultView?.addEventListener('resize',release)
   doc.defaultView?.addEventListener('pagehide',release)
-  return {running:()=>fast,release,configure,context}
+  doc.defaultView?.addEventListener('blur',release)
+  function destroy(){
+    release()
+    doc.defaultView?.removeEventListener?.('resize',release)
+    doc.defaultView?.removeEventListener?.('pagehide',release)
+    doc.defaultView?.removeEventListener?.('blur',release)
+  }
+  return {sprinting:()=>sprint,edgeActive:()=>edge,running:()=>fast,release,destroy,configure,context}
+}
+
+// Coordinates are fractions of the free travel area, not screen pixels.
+// Leave thumb clearance below the stick even at its lowest setting.
+export function controlBox(id,value,w,h){
+  const v=value&&typeof value==='object'?value:{}
+  const vw=Number.isFinite(w)&&w>0?w:320
+  const vh=Number.isFinite(h)&&h>0?h:568
+  const min=id==='stick'?76:id==='act'?56:46
+  const rawSize=Number.isFinite(v.size)?v.size:min
+  const size=Math.max(1,Math.min(Math.max(min,rawSize),id==='stick'?190:124,vw-24,vh-120))
+  const bottom=id==='stick'?32:16
+  const dx=Math.max(0,vw-size-24),dy=Math.max(0,vh-size-bottom-84)
+  const clamp=n=>Number.isFinite(n)?Math.max(0,Math.min(1,n)):0
+  return {left:12+dx*clamp(v.x),top:84+dy*clamp(v.y),size,dx,dy}
+}
+
+export function layoutControls(api,prefs){
+  const ids=['stick','jump','act','run']
+  const names={stick:'Joystick',jump:'Jump',act:'Action',run:'Run'}
+  const get=id=>document.getElementById(id)
+  const slot=()=>['touchLayout',innerWidth>innerHeight?'wide':'tall',prefs.leftHanded?'left':'right',prefs.runMode].join('.')
+  const visible=()=>ids.filter(id=>id!=='run'||prefs.runMode!=='edge')
+  function place(el,id,v){
+    const b=controlBox(id,v,innerWidth,innerHeight)
+    Object.assign(el.style,{position:'fixed',left:b.left+'px',top:b.top+'px',width:b.size+'px',height:b.size+'px'})
+    el.style.setProperty(id==='act'?'--action':id==='stick'?'--pad':'--key',b.size+'px')
+    return b
+  }
+  function apply(){
+    const saved=api.local(slot(),null)
+    for(const id of ids){
+      const el=get(id),v=saved?.[id]
+      el.removeAttribute('style')
+      if(v&&[v.x,v.y,v.size].every(Number.isFinite))place(el,id,v)
+    }
+  }
+  function reset(){api.save(slot(),null);apply()}
+  function edit(){
+    const key=slot(),controls=visible(),dots={},draft={}
+    const modal=document.createElement('dialog')
+    modal.id='layout-editor'
+    modal.setAttribute('aria-label','Move and resize controls')
+    const bar=document.createElement('div')
+    modal.append(bar)
+    const info=document.createElement('strong'),slider=document.createElement('input')
+    slider.type='range';slider.setAttribute('aria-label','Selected control size')
+    bar.append(info,slider)
+    let selected='stick'
+    function button(label,fn){
+      const el=document.createElement('button')
+      el.textContent=label;el.onclick=fn;bar.append(el)
+      return el
+    }
+    const save=button('Save',()=>{api.save(key,draft);modal.close()})
+    button('Reset',()=>{reset();modal.close()})
+    button('Cancel',()=>modal.close())
+    function render(){
+      const boxes=controls.map(id=>place(dots[id],id,draft[id]))
+      save.disabled=boxes.some((a,i)=>boxes.slice(i+1).some(b=>
+        Math.hypot(a.left+a.size/2-b.left-b.size/2,a.top+a.size/2-b.top-b.size/2)<(a.size+b.size)/2+2))
+      for(const id of controls)dots[id].setAttribute('aria-pressed',String(selected===id))
+      slider.min=selected==='stick'?76:selected==='act'?56:46
+      slider.max=selected==='stick'?190:124
+      slider.value=draft[selected].size
+      info.textContent=save.disabled?'Separate controls':names[selected]+' · '+slider.value+' px'
+    }
+    slider.oninput=()=>{draft[selected].size=Number(slider.value);render()}
+    for(const id of controls){
+      const dot=dots[id]=document.createElement('button')
+      dot.textContent=names[id];modal.append(dot)
+      const r=get(id).getBoundingClientRect()
+      const size=r.width||104
+      const b=controlBox(id,{x:0,y:0,size},innerWidth,innerHeight)
+      const unit=(n,max)=>Math.min(1,Math.max(0,n/Math.max(1,max)))
+      draft[id]={x:unit(r.left-12,b.dx),y:unit(r.width?r.top-84:b.dy,b.dy),size}
+      dot.onclick=()=>{selected=id;render()}
+      dot.onpointerdown=e=>{
+        selected=id;render()
+        dot.setPointerCapture(e.pointerId)
+        const box=dot.getBoundingClientRect()
+        const ox=e.clientX-box.left,oy=e.clientY-box.top
+        dot.onpointermove=p=>{
+          if(p.pointerId!==e.pointerId||!dot.hasPointerCapture(p.pointerId))return
+          const v=draft[id],bounds=controlBox(id,v,innerWidth,innerHeight)
+          v.x=unit(p.clientX-ox-12,bounds.dx)
+          v.y=unit(p.clientY-oy-84,bounds.dy)
+          render()
+        }
+      }
+    }
+    const cancel=()=>modal.close()
+    window.addEventListener('resize',cancel)
+    modal.onclose=()=>{window.removeEventListener('resize',cancel);modal.remove();apply()}
+    document.body.append(modal);modal.showModal();render()
+  }
+  window.addEventListener('resize',apply)
+  apply()
+  return {apply,edit,reset}
 }

@@ -1,6 +1,6 @@
 # Spades (spades)
 
-Four-seat partnership Spades for `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
+Four-seat partnership Spades for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform.
 
@@ -56,8 +56,15 @@ Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/spades/program/main.roc
+roc test apps/spades/core/main.roc
 bash apps/spades/program/build.sh
 bash apps/spades/web/build.sh
 bash apps/spades/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/spades/app.toml` (`id = "spades"`, `version = "0.1.0"`, `route = "/spades"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spades-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (13 `expect` checks via `roc test pkgs/id/apps/spades/core/main.roc`)

@@ -6,7 +6,7 @@ use id_core::world_definition::{
     CoreKind, RECORD_VERSION, SignedWorldDefinition, WORLD_DEFINITION_DOMAIN, WorldDefinition,
 };
 
-fn cid(seed: u8) -> ContentId {
+const fn cid(seed: u8) -> ContentId {
     ContentId::new(HashProfile::RawBlake3_256, [seed; 32])
 }
 

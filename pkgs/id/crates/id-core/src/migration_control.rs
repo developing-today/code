@@ -94,8 +94,8 @@ pub enum MigrationPhase {
 
 impl MigrationPhase {
     /// Terminal phases admit no further transitions.
-    pub fn is_terminal(self) -> bool {
-        matches!(self, MigrationPhase::Switched | MigrationPhase::Aborted)
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Switched | Self::Aborted)
     }
 }
 
@@ -170,8 +170,8 @@ pub enum WriteDecision {
 
 impl WriteDecision {
     /// Whether the write may proceed.
-    pub fn is_allowed(&self) -> bool {
-        matches!(self, WriteDecision::Allowed)
+    pub const fn is_allowed(&self) -> bool {
+        matches!(self, Self::Allowed)
     }
 }
 
@@ -191,19 +191,14 @@ pub struct Lease {
 
 impl Lease {
     /// Whether the lease is still live at `now_ms`.
-    pub fn is_live(&self, now_ms: u64) -> bool {
+    pub const fn is_live(&self, now_ms: u64) -> bool {
         now_ms < self.expires_at_ms
     }
 
     /// Return the migration operator lease in the unified relative-time wire
     /// form. The durable migration record keeps its absolute deadline for
     /// recovery and CAS; only this boundary value crosses machines.
-    pub fn wire_form(
-        &self,
-        migration_id: &MigrationId,
-        account: &str,
-        now_ms: u64,
-    ) -> WireLease {
+    pub fn wire_form(&self, migration_id: &MigrationId, account: &str, now_ms: u64) -> WireLease {
         let mut scope_hasher = blake3::Hasher::new();
         scope_hasher.update(b"id/migration-operator-lease/scope/v1\0");
         scope_hasher.update(&(account.len() as u64).to_be_bytes());
@@ -420,7 +415,7 @@ impl MigrationRecord {
     }
 
     /// The durable migration id.
-    pub fn id(&self) -> &MigrationId {
+    pub const fn id(&self) -> &MigrationId {
         &self.id
     }
 
@@ -430,46 +425,46 @@ impl MigrationRecord {
     }
 
     /// The jurisdiction being left.
-    pub fn source(&self) -> &Jurisdiction {
+    pub const fn source(&self) -> &Jurisdiction {
         &self.source
     }
 
     /// The jurisdiction being moved to.
-    pub fn target(&self) -> &Jurisdiction {
+    pub const fn target(&self) -> &Jurisdiction {
         &self.target
     }
 
     /// The current phase.
-    pub fn phase(&self) -> MigrationPhase {
+    pub const fn phase(&self) -> MigrationPhase {
         self.phase
     }
 
     /// The CAS version. Every applied mutation increases it by exactly one.
-    pub fn version(&self) -> u64 {
+    pub const fn version(&self) -> u64 {
         self.version
     }
 
     /// The current routing epoch. Writers present the epoch they read; the
     /// record admits only this one.
-    pub fn routing_epoch(&self) -> u64 {
+    pub const fn routing_epoch(&self) -> u64 {
         self.routing_epoch
     }
 
     /// The current lease, if one is recorded (live or expired).
-    pub fn lease(&self) -> Option<&Lease> {
+    pub const fn lease(&self) -> Option<&Lease> {
         self.lease.as_ref()
     }
 
     /// Whether the source's freeze acknowledgement has been recorded — the
     /// fact the export gate stands on.
-    pub fn freeze_acknowledged(&self) -> bool {
+    pub const fn freeze_acknowledged(&self) -> bool {
         self.freeze_acknowledged
     }
 
     /// The side currently serving writes, if any. During the freeze window
     /// (freeze requested through activation) neither side serves: that gap
     /// is what makes the switch safe.
-    pub fn serving_side(&self) -> Option<WriteSide> {
+    pub const fn serving_side(&self) -> Option<WriteSide> {
         match self.phase {
             MigrationPhase::Pending | MigrationPhase::Aborted => Some(WriteSide::Source),
             MigrationPhase::Switched => Some(WriteSide::Target),
@@ -484,7 +479,7 @@ impl MigrationRecord {
     /// Decide whether a write on `side` presenting `presented_epoch` may
     /// proceed. The epoch is checked first: a writer holding a pre-freeze or
     /// pre-switch epoch is fenced before any phase logic runs.
-    pub fn admit_write(&self, side: WriteSide, presented_epoch: u64) -> WriteDecision {
+    pub const fn admit_write(&self, side: WriteSide, presented_epoch: u64) -> WriteDecision {
         if presented_epoch != self.routing_epoch {
             return WriteDecision::Denied(WriteDeny::StaleEpoch {
                 presented: presented_epoch,
@@ -1088,9 +1083,11 @@ mod tests {
         assert_eq!(first.granted_ttl_ms, original.expires_at_ms - 2_500);
         assert_eq!(first.epoch, original.fencing_token);
         assert_eq!(first.holder, original.holder);
-        assert!(!serde_json::to_string(&first)
-            .unwrap()
-            .contains("expires_at_ms"));
+        assert!(
+            !serde_json::to_string(&first)
+                .unwrap()
+                .contains("expires_at_ms")
+        );
 
         let new_lease = rec
             .acquire_lease(rec.version(), "op-b", 1_000 + TTL, TTL)
@@ -1099,7 +1096,10 @@ mod tests {
         assert!(second.epoch > first.epoch);
         assert_eq!(second.granted_ttl_ms, TTL);
         assert_eq!(first.scope, second.scope);
-        assert_ne!(first.scope, original.wire_form(&rec.id, "acct-2", 2_500).scope);
+        assert_ne!(
+            first.scope,
+            original.wire_form(&rec.id, "acct-2", 2_500).scope
+        );
         assert_eq!(rec.lease().unwrap().expires_at_ms, 1_000 + 2 * TTL);
     }
 

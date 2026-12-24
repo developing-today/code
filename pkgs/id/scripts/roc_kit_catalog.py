@@ -82,6 +82,16 @@ def manifest_exports(source, path):
     return modules
 
 
+def module_summary(source):
+    """The first sentence of a module's opening `##` block, across wrapped lines."""
+    block = re.search(r"^## (.+(?:\n## .+)*)", source, re.M)
+    if not block:
+        return None
+    text = " ".join(line.removeprefix("## ").strip() for line in block[1].splitlines())
+    sentence = re.match(r"(.+?[.!?])(?:\s|$)", text)
+    return sentence[1] if sentence else text
+
+
 def catalog(root, include_all=False, *, package=None):
     """Read manifest exports and signatures inside the matching module type."""
     for path, bundled in manifests(root, include_all):
@@ -117,10 +127,21 @@ def catalog(root, include_all=False, *, package=None):
                 )
                 members = [" ".join(line.strip() for line in annotation.splitlines())
                            for annotation in annotations]
-            doc = re.search(r"^## (.+)", source, re.M)
+                # Open-record functions cannot be annotated in this Roc, so list
+                # an unannotated member by its parameters instead of hiding it.
+                annotated = {member.split(" :", 1)[0] for member in members}
+                members += [
+                    f"{name} = |{params.strip()}|"
+                    for name, params in re.findall(
+                        r"^    ([a-z][a-z0-9_]*) = \|([^|\n]*)\|",
+                        uncomment_manifest(block[1]), re.M,
+                    )
+                    if name not in annotated
+                ]
+            doc = module_summary(source)
             if bundled and (not doc or not members):
                 raise ValueError(f"missing module summary or signatures for {module}")
-            summary = doc[1] if doc else f"See {folder.name}/{module}.roc"
+            summary = doc or f"See {folder.name}/{module}.roc"
             yield dict(package=folder.name, module=module, summary=summary,
                        path=path.relative_to(root).as_posix(), alias=alias,
                        signatures=members, bundled=bundled)
@@ -142,9 +163,10 @@ def fixture_package_aliases(source):
 
 def package_inventory(root):
     """Report package manifests and observed fixture paths, not test verdicts."""
-    from roc_package_import_policy import inspect_packages
+    from roc_package_import_policy import inspect_packages, required_package_findings
 
-    inspected, violations = inspect_packages(root / "packages")
+    inspected, scan_findings = inspect_packages(root / "packages")
+    violations = [*scan_findings, *required_package_findings(inspected)]
     if violations:
         raise ValueError("Roc package inventory found policy or manifest issues:\n" + "\n".join(violations))
     observations = {name: (policy, imports) for name, policy, imports in inspected}
@@ -195,6 +217,7 @@ def show_packages(root, args):
                   file=sys.stderr)
             return 1
         rows = selected
+    missing = [row["package"] for row in rows if not row["consumer_manifests"]] if args.require_consumers else []
     if args.without_consumers:
         rows = [row for row in rows if not row["consumer_manifests"]]
     elif args.consumer_manifest:
@@ -207,6 +230,9 @@ def show_packages(root, args):
             witness = ", ".join(fixtures) if fixtures else "no consumer manifest found"
             print(f"{row['package']}: {', '.join(row['modules'])} ({row['import_policy']})")
             print(f"    {row['manifest']} | {witness}")
+    if missing:
+        print("No Roc consumer manifest found for: " + ", ".join(missing), file=sys.stderr)
+        return 1
     return 0
 
 
@@ -230,7 +256,14 @@ def matching_members(row, terms):
             selected.append(signature)
     if not selected and all(term in summary for term in remaining):
         return row["signatures"]
-    return selected or None
+    # A qualified member query ("History.undo") names one member exactly, so
+    # prefer it over members that merely start with it (undo_depth).
+    exact = [
+        signature for signature in selected
+        if any(f"{name}.{signature}".casefold().startswith((f"{term} :", f"{term} ="))
+               for name in names for term in remaining)
+    ]
+    return exact or selected or None
 
 
 def show(root, args):
@@ -346,13 +379,19 @@ def _inspect_roc_support(app_dir, program):
         ("snapshot :" in blob and "restore :" in blob)
         or ("RunEnvelope.encode_snapshot" in blob and "RunEnvelope.decode_snapshot" in blob)
     )
-    has_app_result = bool(
+    # Midway games delegate the app_result JSON to the shared record encoder.
+    midway_completion = (
+        "packages/id-midway-kit/package.roc" in blob
+        and "import kit.Record" in blob
+        and "Record.completion(" in blob
+    )
+    has_app_result = midway_completion or bool(
         re.search(
             r'(?:key:\s*"app_result"|\\"app_result\\":|"app_result":|RunEnvelope\.encode_run_records)',
             blob,
         )
     )
-    result_kind = _inspect_result_kind(blob, has_app_result)
+    result_kind = "completion" if midway_completion else _inspect_result_kind(blob, has_app_result)
     return {
         "has_seed": has_seed,
         "has_settings": has_settings,

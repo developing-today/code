@@ -10,3 +10,16 @@ Tilt a two-marble table under the lights of a seaside pier. Score 16 points befo
 This is a solo game. Commands queue until the next 430 ms beat. Any valid key starts play. On line hosts send **tick** manually. Send **reset** to reopen the same table. The P1 checkpoint keeps a pending command and at most 64 completed beats.
 
 For a seed-zero jackpot, serve straight and flip on beats 7 and 23. Each period in `s......x................x.` stands for a tick. This earns 16 points with all three rounds intact.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/pinwheel-pier` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/pinwheel-pier-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
