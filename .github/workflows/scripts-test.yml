@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-LY CI tranche 11 guards (#30740 #30724 #28813 #30093)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_score_verifier_oracle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_e2e_nightly_staleness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_voice_worker_env_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_cutover_evidence_guard.py' -v
+          python3 scripts/score_verifier_oracle_guard.py
+          python3 scripts/id_e2e_nightly_staleness_guard.py
+          python3 scripts/voice_worker_env_guard.py
+          python3 scripts/queue_cutover_evidence_guard.py
+          echo LANE-LY-VERIFY-PASS
       - name: lane-LU kind/bug tranche 29 guards (#16840 #10724 #12200 #6992)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_conductor_enrollment_freshness_guard.py' -v
