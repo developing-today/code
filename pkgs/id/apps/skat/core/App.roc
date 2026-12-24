@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import cards.Cards
 
 ## skat: three-seat Skat with the 32-card deck, the bidding auction, the
 ## skat exchange, suit, grand and null contracts, a ramsch round when every
@@ -228,18 +229,7 @@ hand_text : List(U64) -> Str
 hand_text = |list| if List.is_empty(list) { "(empty)" } else { Str.join_with(List.map(list, card_name), " ") }
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    start = { left: seq(32), out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 31) }
-    done_shuffle = List.fold(seq(32), start, |acc, _| {
-        next = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        c = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, c), rng: next }
-    })
-    done_shuffle.out
-}
+shuffled = |seed, hand_no| Cards.draw_order(seq(32), Rng.step(seed * 2654435761 + hand_no * 40503 + 31)).deck
 
 # --- Contracts -------------------------------------------------------------------
 

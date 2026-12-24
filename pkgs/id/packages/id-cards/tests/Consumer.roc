@@ -79,3 +79,14 @@ expect {
     Cards.project(hands, 1) == [{ seat: 0, count: 2, cards: [] }, { seat: 1, count: 1, cards: [3] }, { seat: 2, count: 3, cards: [] }]
     and List.all(Cards.project(hands, 9), |row| row.cards == [])
 }
+
+## draw_order over the 52 numbers is draw_shuffle; over a short deck it is a
+## permutation of that deck and nothing else.
+expect {
+    skat = List.map_with_index(List.repeat(0, 32), |_z, i| i)
+    out = Cards.draw_order(skat, 99).deck
+    Cards.draw_order(Cards.fresh_deck, 42) == Cards.draw_shuffle(42)
+        and List.len(out) == 32
+        and List.all(skat, |c| List.contains(out, c))
+        and Cards.draw_order([], 5) == { state: 5, deck: [] }
+}

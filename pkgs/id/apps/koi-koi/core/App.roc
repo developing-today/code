@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import cards.Cards
 
 ## koi-koi: two-seat Koi-Koi on the 48-card hanafuda deck. Match a card
 ## from the hand, then the top of the draw pile, to a field card of the
@@ -243,18 +244,7 @@ cards_text : List(U64) -> Str
 cards_text = |list| if List.is_empty(list) { "(none)" } else { Str.join_with(List.map(list, shown), " ") }
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, salt| {
-    start = { left: seq(48), out: [], rng: Rng.step(seed * 2654435761 + salt * 40503 + 17) }
-    done_shuffle = List.fold(seq(48), start, |acc, _| {
-        next = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        c = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, c), rng: next }
-    })
-    done_shuffle.out
-}
+shuffled = |seed, salt| Cards.draw_order(seq(48), Rng.step(seed * 2654435761 + salt * 40503 + 17)).deck
 
 ## A field holding all four cards of one month.
 has_four : List(U64) -> Bool

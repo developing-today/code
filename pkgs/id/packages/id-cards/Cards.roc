@@ -46,8 +46,14 @@ Cards := {}.{
     ## Hearts, Spades and Bridge deal; those apps mix their seed and hand
     ## number and step once before passing the state here.
     draw_shuffle : U64 -> Shuffled
-    draw_shuffle = |state| {
-        done = List.fold(count_up(52), { left: count_up(52), out: [], state }, |acc, _| {
+    draw_shuffle = |state| draw_order(count_up(52), state)
+
+    ## The same draw without replacement over any list of card numbers, such
+    ## as a 32-card Skat deck or a doubled Pinochle deck: one step per card,
+    ## each taking (next / 1024) % remaining from what is left.
+    draw_order : List(U64), U64 -> Shuffled
+    draw_order = |cards, state| {
+        done = List.fold(cards, { left: cards, out: [], state }, |acc, _| {
             next = Rng.step(acc.state)
             pick = (next / 1024) % List.len(acc.left)
             card = List.get(acc.left, pick) ?? 0
