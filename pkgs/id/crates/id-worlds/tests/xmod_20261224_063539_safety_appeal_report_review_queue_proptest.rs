@@ -231,7 +231,7 @@ proptest! {
         )
         .map_err(|err| TestCaseError::fail(format!("sign future failed: {err}")))?;
         let res = reports.file(too_future, &scope, now_ms, None);
-        prop_assert!(matches!(res, Err(ReportError::FromTheFuture { .. })));
+        prop_assert!(matches!(res, Err(ReportError::FromTheFuture { .. })), "expected Err");
         prop_assert!(reports.is_empty());
     }
 
@@ -372,7 +372,7 @@ proptest! {
             now_ms,
             &reporter,
         )
-        .is_err());
+        .is_err(), "expected match");
 
         let oversize_appeal = "y".repeat(MAX_APPEAL_DETAIL_BYTES + 1);
         prop_assert!(matches!(

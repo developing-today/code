@@ -33,11 +33,11 @@ proptest! {
         prop_assert!(matches!(
             HostAttestation::sign(&key, "   ", epoch, policy_digest, true, issued_at_ms, ttl_ms),
             Err(CrossHostTrustError::EmptyField { field: "world_id" })
-        ));
+        ), "expected Err");
         prop_assert!(matches!(
             HostAttestation::sign(&key, &world_id, epoch, policy_digest, true, issued_at_ms, 0),
             Err(CrossHostTrustError::InvalidTtl { .. })
-        ));
+        ), "expected Err");
 
         let Ok(att) = HostAttestation::sign(
             &key,
@@ -135,7 +135,7 @@ proptest! {
         prop_assert!(matches!(
             store.verify_cross_world_frame(&same_world, true, CarrierKind::Https, &route_policy, now_ms),
             Err(CrossHostTrustError::SameWorldCrossFrame { .. })
-        ));
+        ), "expected Err");
 
         // Valid cross-world frame with nonce 1 succeeds when target allows writes, fails when disallowed.
         let Ok(frame1) = CrossWorldFrame::sign(

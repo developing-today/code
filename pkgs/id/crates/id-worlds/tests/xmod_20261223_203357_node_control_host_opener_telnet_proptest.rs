@@ -173,7 +173,7 @@ proptest! {
             let opener = HostedOpener::new(NoopOpener, Arc::clone(&host));
             prop_assert!(Arc::ptr_eq(opener.host(), &host));
             let _storage_ref: &NoopOpener = opener.storage();
-            prop_assert!(!format!("{opener:?}").is_empty());
+            prop_assert!(!format!("{opener:?}").is_empty(), "expected match");
 
             let Ok(core) = WorldCore::new("main", WorldLimits::default()) else {
                 return Err(TestCaseError::fail("failed to construct WorldCore"));

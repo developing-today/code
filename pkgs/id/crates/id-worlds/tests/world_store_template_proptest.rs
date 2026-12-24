@@ -225,7 +225,7 @@ proptest! {
         prop_assert!(matches!(
             import_template(&bad_fmt, &world_id, &[]),
             Err(TemplateImportError::UnsupportedFormat { .. })
-        ));
+        ), "expected Err");
 
         // Duplicate role is refused.
         let mut dup_role = bundle.clone();
@@ -234,7 +234,7 @@ proptest! {
             prop_assert!(matches!(
                 import_template(&dup_role, &world_id, &[]),
                 Err(TemplateImportError::DuplicateRole { .. })
-            ));
+            ), "expected Err");
         }
 
         // Duplicate program is refused.
@@ -244,7 +244,7 @@ proptest! {
             prop_assert!(matches!(
                 import_template(&dup_prog, &world_id, &[]),
                 Err(TemplateImportError::DuplicateProgram { .. })
-            ));
+            ), "expected Err");
         }
 
         // Tampered retained accounting is refused.
@@ -275,7 +275,7 @@ proptest! {
         prop_assert!(matches!(
             entries1.first(),
             Some(JournalEntry::Created { world_id: wid, .. }) if wid == &world_id
-        ));
+        ), "expected Some");
         drop(journal1);
 
         let (journal2, entries2) = match FileJournal::open(&path, &world_id) {
@@ -287,7 +287,7 @@ proptest! {
         prop_assert!(matches!(
             entries2.first(),
             Some(JournalEntry::Created { world_id: wid, .. }) if wid == &world_id
-        ));
+        ), "expected Some");
     }
 
     #[test]

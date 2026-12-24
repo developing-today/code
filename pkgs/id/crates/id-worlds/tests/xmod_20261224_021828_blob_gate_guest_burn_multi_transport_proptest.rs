@@ -164,7 +164,7 @@ proptest! {
         } else if allow_ro {
             prop_assert_eq!(res.ok(), Some(JoinAccess::ReadOnly));
         } else {
-            prop_assert!(matches!(res, Err(TransportError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(res, Err(TransportError::CarrierDowngrade { .. })), "expected Err");
         }
     }
 }

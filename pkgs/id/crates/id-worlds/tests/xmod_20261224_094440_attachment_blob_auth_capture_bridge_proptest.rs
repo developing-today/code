@@ -210,6 +210,6 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("recreate ring failed: {err}")))?;
         let oversized = vec![0u8; MAX_FRAME_BYTES.saturating_add(1)];
         let over_err = ring_for_cap.append(&oversized, start_ms);
-        prop_assert!(matches!(over_err, Err(CaptureError::FrameTooLarge { .. })));
+        prop_assert!(matches!(over_err, Err(CaptureError::FrameTooLarge { .. })), "expected Err");
     }
 }

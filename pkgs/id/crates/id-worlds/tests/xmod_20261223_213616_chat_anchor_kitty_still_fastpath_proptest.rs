@@ -54,7 +54,7 @@ proptest! {
         };
         prop_assert!(!line.contains('\n'));
         prop_assert!(!line.contains('\r'));
-        prop_assert!(line.contains(&format!("id://{target_id}")));
+        prop_assert!(line.contains(&format!("id://{target_id}")), "expected match");
         if state == LinkState::Tombstoned {
             prop_assert!(line.contains("[deleted]"));
             prop_assert!(line.ends_with(" [tombstoned]"));

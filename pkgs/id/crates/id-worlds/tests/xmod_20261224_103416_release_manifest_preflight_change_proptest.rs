@@ -81,7 +81,7 @@ proptest! {
         prop_assert!(err.is_err());
         if let Err(unverified) = err {
             prop_assert!(!unverified.reason().is_empty());
-            prop_assert!(format!("{unverified}").contains("release unavailable:"));
+            prop_assert!(format!("{unverified}").contains("release unavailable:"), "expected match");
         }
 
         let verified = VerifiedRelease {

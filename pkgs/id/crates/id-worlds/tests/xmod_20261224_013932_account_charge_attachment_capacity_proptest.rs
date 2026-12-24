@@ -52,7 +52,7 @@ proptest! {
         prop_assert!(matches!(
             resolve_charge_account(&world, &cfg_creator, None, Some(&caller)),
             Err(ChargeResolutionError::CreatorNotRecorded { .. })
-        ));
+        ), "expected Err");
 
         let cfg_caller = WorldChargeConfig { account: None, mode: ChargeMode::Caller };
         prop_assert_eq!(
@@ -168,7 +168,7 @@ proptest! {
         prop_assert!(matches!(
             fc_nocap.status,
             ForecastStatus::Unavailable { reason: UnavailableReason::NoCap, .. }
-        ));
+        ), "expected Unavailable");
 
         let empty = CapacityCurve {
             dimension: CapacityDimension::FanOut,
@@ -179,7 +179,7 @@ proptest! {
         prop_assert!(matches!(
             fc_empty.status,
             ForecastStatus::Unavailable { reason: UnavailableReason::NoSamples, .. }
-        ));
+        ), "expected Unavailable");
 
         let measured = CapacityCurve {
             dimension: CapacityDimension::StorageBytes,

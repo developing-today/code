@@ -110,7 +110,7 @@ proptest! {
 
         let installed = parent.provenance();
         let line_res = check_line(&installed, forked.manifest());
-        prop_assert!(matches!(line_res, Err(UpdateRefusal::WrongLine { .. })));
+        prop_assert!(matches!(line_res, Err(UpdateRefusal::WrongLine { .. })), "expected Err");
     }
 
     /// `program_update::decide_update` distinguishes `Track` vs `Pin`,

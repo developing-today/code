@@ -158,7 +158,7 @@ proptest! {
                 "roc-test",
             )
             .map_err(|err| TestCaseError::fail(format!("cache store: {err}")))?;
-        prop_assert!(matches!(outcome, StoreOutcome::Stored { .. }));
+        prop_assert!(matches!(outcome, StoreOutcome::Stored { .. }), "expected Stored");
 
         let hit_a = cache
             .lookup(&c_input, &verified_a.binding_id)
@@ -166,7 +166,7 @@ proptest! {
         let miss_b = cache
             .lookup(&c_input, &verified_b.binding_id)
             .map_err(|err| TestCaseError::fail(format!("cache lookup b: {err}")))?;
-        prop_assert!(matches!(hit_a, Lookup::Hit { .. }));
+        prop_assert!(matches!(hit_a, Lookup::Hit { .. }), "expected Hit");
         prop_assert!(matches!(miss_b, Lookup::Miss));
 
         let m_input = MemoKeyInput {
@@ -185,7 +185,7 @@ proptest! {
         let m_store = memo
             .store(&m_input, &verified_a.binding_id, CacheScope::Author, &elig, &val)
             .map_err(|err| TestCaseError::fail(format!("memo store: {err}")))?;
-        prop_assert!(matches!(m_store, MemoStoreOutcome::Stored { .. }));
+        prop_assert!(matches!(m_store, MemoStoreOutcome::Stored { .. }), "expected Stored");
 
         let m_hit_a = memo
             .lookup(&m_input, &verified_a.binding_id, &elig)
@@ -315,7 +315,7 @@ proptest! {
         let stored = cache
             .store(&c_input, &caller, CacheScope::Author, &artifact, "roc-1")
             .map_err(|err| TestCaseError::fail(format!("cache store: {err}")))?;
-        prop_assert!(matches!(stored, StoreOutcome::Stored { .. }));
+        prop_assert!(matches!(stored, StoreOutcome::Stored { .. }), "expected Stored");
 
         let ineligible = if certified_pure {
             MemoEligibility::new(true, [cap_name])
@@ -350,7 +350,7 @@ proptest! {
                 .lookup(&c_input, &caller)
                 .map_err(|err| TestCaseError::fail(format!("cache lookup: {err}")))?,
             Lookup::Hit { .. }
-        ));
+        ), "expected Hit");
     }
 
     #[test]

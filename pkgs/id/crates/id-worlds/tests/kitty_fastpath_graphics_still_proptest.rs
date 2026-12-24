@@ -145,7 +145,7 @@ proptest! {
             },
             Action::Store,
         );
-        prop_assert!(matches!(bad, Err(KittyGraphicsError::SizeMismatch { .. })));
+        prop_assert!(matches!(bad, Err(KittyGraphicsError::SizeMismatch { .. })), "expected Err");
     }
 }
 

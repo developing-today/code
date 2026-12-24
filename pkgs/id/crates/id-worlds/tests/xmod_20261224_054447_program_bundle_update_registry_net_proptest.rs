@@ -141,10 +141,10 @@ proptest! {
                 prop_assert_eq!(summary.breaches.len(), 2);
                 prop_assert!(summary.breaches.iter().any(|b| {
                     matches!(b, EnvelopeBreach::CapabilitiesWidened { added } if added.contains(&extra_cap))
-                }));
+                }), "expected CapabilitiesWidened");
                 prop_assert!(summary.breaches.iter().any(|b| {
                     matches!(b, EnvelopeBreach::MigrationFailed { reason: r } if r == &reason)
-                }));
+                }), "expected MigrationFailed");
             }
             UpdateDecision::Applies(other) => {
                 return Err(TestCaseError::fail(format!(
@@ -180,11 +180,11 @@ proptest! {
 
         let installed = parent.provenance();
         let wrong_line = check_line(&installed, forked.manifest());
-        prop_assert!(matches!(wrong_line, Err(UpdateRefusal::WrongLine { .. })));
+        prop_assert!(matches!(wrong_line, Err(UpdateRefusal::WrongLine { .. })), "expected Err");
 
         let older = export_bundle(&key_a, &name, v1 - 1, b"older".to_vec())?;
         let not_newer = check_line(&installed, older.manifest());
-        prop_assert!(matches!(not_newer, Err(UpdateRefusal::NotNewer { .. })));
+        prop_assert!(matches!(not_newer, Err(UpdateRefusal::NotNewer { .. })), "expected Err");
     }
 
     #[test]

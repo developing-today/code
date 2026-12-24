@@ -73,14 +73,14 @@ proptest! {
         prop_assert!(matches!(
             verify_graduation_invariants(&before, &changed_world),
             Err(GraduationError::WorldIdChanged { .. })
-        ));
+        ), "expected Err");
 
         let mut changed_schema = after.clone();
         changed_schema.journal_schema = format!("{journal_schema}-mut");
         prop_assert!(matches!(
             verify_graduation_invariants(&before, &changed_schema),
             Err(GraduationError::JournalSchemaChanged { .. })
-        ));
+        ), "expected Err");
 
         let mut changed_caps = after;
         let mut drifted: BTreeSet<String> = caps;
@@ -122,7 +122,7 @@ proptest! {
             prop_assert!(matches!(
                 validate_hosted_backup_url(&bad),
                 Err(WorldPersistenceError::InvalidHostedUrl { .. })
-            ));
+            ), "expected Err");
         }
     }
 }

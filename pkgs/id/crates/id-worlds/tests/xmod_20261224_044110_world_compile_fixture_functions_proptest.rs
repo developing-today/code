@@ -169,7 +169,7 @@ proptest! {
         let (binding, artifact) = make_artifact(&fn_name, &module_bytes);
 
         let err = reg.publish(&owner, &fn_name, &artifact, InstantiateOutcome::Ready);
-        prop_assert!(matches!(err, Err(RejectionReason::NoExpectation { .. })));
+        prop_assert!(matches!(err, Err(RejectionReason::NoExpectation { .. })), "expected Err");
         prop_assert_eq!(reg.rejections(&owner, &fn_name).len(), 1);
 
         let exp_ver = reg.set_expectation(&owner, binding);

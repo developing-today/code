@@ -57,7 +57,7 @@ proptest! {
         } else if allow_ro {
             prop_assert_eq!(join_res, Ok(JoinAccess::ReadOnly));
         } else {
-            prop_assert!(matches!(join_res, Err(TransportError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(join_res, Err(TransportError::CarrierDowngrade { .. })), "expected Err");
         }
 
         let route_policy = AsymmetricRoutePolicy {
@@ -90,7 +90,7 @@ proptest! {
         } else if is_write && !incoming_carrier.supports_writes() {
             prop_assert_eq!(receipt_res, Err(TransportError::ReadOnlyCarrier(incoming_carrier)));
         } else if incoming_carrier.security_tier() < min_carrier.security_tier() {
-            prop_assert!(matches!(receipt_res, Err(TransportError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(receipt_res, Err(TransportError::CarrierDowngrade { .. })), "expected Err");
         } else {
             prop_assert_eq!(receipt_res, Ok(()));
         }
@@ -115,11 +115,11 @@ proptest! {
         prop_assert!(matches!(
             HostAttestation::sign(&signing_key, "   ", epoch, policy_digest, true, issued_at_ms, ttl_ms),
             Err(CrossHostTrustError::EmptyField { field: "world_id" })
-        ));
+        ), "expected Err");
         prop_assert!(matches!(
             HostAttestation::sign(&signing_key, &world_id, epoch, policy_digest, true, issued_at_ms, 0),
             Err(CrossHostTrustError::InvalidTtl { ttl_ms: 0, .. })
-        ));
+        ), "expected Err");
 
         let att = HostAttestation::sign(
             &signing_key,
@@ -198,11 +198,11 @@ proptest! {
         prop_assert!(matches!(
             router.mint_world_join_cap("world-b", cap_a),
             Err(MultiNodeSessionError::CrossWorldCapabilityReuse { .. })
-        ));
+        ), "expected Err");
         prop_assert!(matches!(
             router.attach_participant("alice", "world-b", cap_a, CarrierKind::Https, "tok-b"),
             Err(MultiNodeSessionError::CrossWorldCapabilityReuse { .. })
-        ));
+        ), "expected Err");
 
         // Attach, disconnect, refuse wrong token, and resume cleanly on world-a.
         let link = router
@@ -217,7 +217,7 @@ proptest! {
         prop_assert!(matches!(
             router.resume_world_link("alice", "world-a", "wrong-tok", CarrierKind::Https),
             Err(MultiNodeSessionError::InvalidResumeToken { .. })
-        ));
+        ), "expected Err");
         let resumed = router
             .resume_world_link("alice", "world-a", "tok-a", CarrierKind::IrohQuic)
             .map_err(|err| TestCaseError::fail(format!("resume failed: {err}")))?;

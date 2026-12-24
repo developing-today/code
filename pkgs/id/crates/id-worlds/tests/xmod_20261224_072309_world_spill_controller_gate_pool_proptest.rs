@@ -65,7 +65,7 @@ proptest! {
         prop_assert!(matches!(
             wrong_epoch,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        ), "expected Err");
 
         let wrong_pos = AuthenticatedReplayCursor::authenticate(
             &auth,
@@ -77,7 +77,7 @@ proptest! {
         prop_assert!(matches!(
             wrong_pos,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        ), "expected Err");
 
         let mut tampered = proof;
         tampered[flip_index] ^= 0x01;
@@ -91,7 +91,7 @@ proptest! {
         prop_assert!(matches!(
             bad_sig,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]

@@ -204,7 +204,7 @@ proptest! {
         prop_assert!(matches!(
             parse_line(&format!("/logs\t{seconds}")),
             Some(WorldLine::Message(_))
-        ));
+        ), "expected Some");
     }
 
     #[test]

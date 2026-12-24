@@ -128,8 +128,8 @@ proptest! {
         host in valid_ident(),
         overflow_port in 65536_u32..=131_072_u32,
     ) {
-        prop_assert!(SshTarget::from_str(&format!("{host}:0")).is_err());
-        prop_assert!(SshTarget::from_str(&format!("{host}:{overflow_port}")).is_err());
+        prop_assert!(SshTarget::from_str(&format!("{host}:0")).is_err(), "expected match");
+        prop_assert!(SshTarget::from_str(&format!("{host}:{overflow_port}")).is_err(), "expected match");
     }
 
     #[test]

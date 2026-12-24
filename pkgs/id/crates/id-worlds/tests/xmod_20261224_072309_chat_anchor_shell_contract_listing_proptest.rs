@@ -69,7 +69,7 @@ proptest! {
                 None => format!("id://{target_id}"),
             };
             prop_assert!(line.contains(&expected_ref));
-            prop_assert!(line.contains(&format!("({relation})")));
+            prop_assert!(line.contains(&format!("({relation})")), "expected match");
 
             match state {
                 LinkState::Tombstoned => {

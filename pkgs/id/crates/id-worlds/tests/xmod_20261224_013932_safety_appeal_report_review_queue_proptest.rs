@@ -88,7 +88,7 @@ proptest! {
         prop_assert!(matches!(
             SignedReport::sign(ReportTarget::HostedWorld { world_id }, reason, &too_long, filed_at_ms, &key),
             Err(ReportError::Malformed(_))
-        ));
+        ), "expected Err");
     }
 
     /// `ReportLog::file` enforces `HostedScope`, rejects future-skewed filings,
@@ -138,7 +138,7 @@ proptest! {
         prop_assert!(matches!(
             log.file(future_report, &scope, now_ms, None),
             Err(ReportError::FromTheFuture { .. })
-        ));
+        ), "expected Err");
     }
 
     /// `SignedClosure::sign` -> `verify` round-trips decision and note, and

@@ -47,7 +47,7 @@ proptest! {
         if let Err(err) = window.check(probe) {
             prop_assert_eq!(err.version, probe);
             prop_assert_eq!(err.window, window);
-            prop_assert!(!format!("{err}").is_empty());
+            prop_assert!(!format!("{err}").is_empty(), "expected match");
         }
 
         let current = JournalFormatWindow::current();

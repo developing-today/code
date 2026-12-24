@@ -207,8 +207,8 @@ proptest! {
         prop_assert_eq!(plan.name, valid_name.clone());
         let expected_b64 = base64::engine::general_purpose::STANDARD.encode(valid_name.as_bytes());
         prop_assert!(plan.sequence.starts_with("\x1b_Ga=t,f="));
-        prop_assert!(plan.sequence.contains(&format!("t=s,s={width},v={height},i={image_id};")));
-        prop_assert!(plan.sequence.ends_with(&format!("{expected_b64}\x1b\\")));
+        prop_assert!(plan.sequence.contains(&format!("t=s,s={width},v={height},i={image_id};")), "expected match");
+        prop_assert!(plan.sequence.ends_with(&format!("{expected_b64}\x1b\\")), "expected match");
 
         // Nested slash must be rejected.
         let nested = format!("/{stem}/nested");
@@ -255,7 +255,7 @@ proptest! {
         if valid {
             let seq = res.map_err(|err| TestCaseError::fail(format!("valid rect failed: {err}")))?;
             prop_assert!(seq.contains(&format!("a=f,f=")));
-            prop_assert!(seq.contains(&format!(",i={image_id},x={x},y={y},s={w},v={h};AAAA\x1b\\")));
+            prop_assert!(seq.contains(&format!(",i={image_id},x={x},y={y},s={w},v={h};AAAA\x1b\\")), "expected match");
         } else {
             prop_assert!(matches!(res, Err(FastpathError::InvalidRect(_))));
         }
@@ -264,11 +264,11 @@ proptest! {
         let compose = encode_compose(image_id, 1, x, y);
         prop_assert_eq!(compose, format!("\x1b_Ga=c,i={image_id},r=1,x={x},y={y}\x1b\\"));
         let del = encode_delete(image_id);
-        prop_assert!(del.contains(&format!("i={image_id}")));
+        prop_assert!(del.contains(&format!("i={image_id}")), "expected match");
         let place = encode_placement(image_id, Placement::default());
-        prop_assert!(place.contains(&format!("i={image_id}")));
+        prop_assert!(place.contains(&format!("i={image_id}")), "expected match");
         let vplace = encode_virtual_placement(image_id, image_id, image_id);
-        prop_assert!(vplace.contains(&format!("i={image_id}")));
+        prop_assert!(vplace.contains(&format!("i={image_id}")), "expected match");
 
         // Placeholder query & reply correlation.
         let query = encode_placeholder_query(image_id);

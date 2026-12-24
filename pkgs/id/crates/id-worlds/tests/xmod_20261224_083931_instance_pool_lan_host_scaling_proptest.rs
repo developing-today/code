@@ -77,14 +77,14 @@ proptest! {
         prop_assert!(matches!(
             verify_graduation_invariants(&before, &bad_world),
             Err(GraduationError::WorldIdChanged { .. })
-        ));
+        ), "expected Err");
 
         let mut bad_schema = after_same.clone();
         bad_schema.journal_schema = format!("{schema}-alt");
         prop_assert!(matches!(
             verify_graduation_invariants(&before, &bad_schema),
             Err(GraduationError::JournalSchemaChanged { .. })
-        ));
+        ), "expected Err");
 
         let mut bad_caps = after_same;
         bad_caps.capabilities.insert("extra_cap_drift".to_owned());

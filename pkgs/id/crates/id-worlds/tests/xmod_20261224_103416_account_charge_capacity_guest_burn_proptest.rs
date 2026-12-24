@@ -59,7 +59,7 @@ proptest! {
                 None => prop_assert!(matches!(
                     resolved,
                     Err(ChargeResolutionError::CreatorNotRecorded { ref world: w }) if w == &world
-                )),
+                ), "expected Err"),
             }
         } else {
             let expected = caller.unwrap_or_else(|| world.clone());

@@ -152,7 +152,7 @@ proptest! {
         );
         let formatted = format_telnet_view(&raw, true);
         prop_assert!(!formatted.contains('\x1b'));
-        prop_assert!(!formatted.contains('\u{009b}'));
+        prop_assert!(!formatted.contains('\u{009b}'), "expected match");
         prop_assert!(!formatted.contains('\x07'));
         // Every newline must be CRLF (never bare LF).
         for (idx, b) in formatted.as_bytes().iter().enumerate() {

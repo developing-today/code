@@ -143,7 +143,7 @@ proptest! {
         prop_assert!(matches!(
             outcomes[0],
             EvaluationOutcome::FiredDeliveryPending { .. }
-        ));
+        ), "expected FiredDeliveryPending");
         let entry = log
             .get(&id)
             .ok_or_else(|| TestCaseError::fail("evaluated entry missing"))?;

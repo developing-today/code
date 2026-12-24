@@ -120,7 +120,7 @@ proptest! {
             scheduled_at_ms,
             None,
         );
-        prop_assert!(matches!(res, Err(AnnouncementError::MessageTooLong { .. })));
+        prop_assert!(matches!(res, Err(AnnouncementError::MessageTooLong { .. })), "expected Err");
     }
 
     #[test]
@@ -181,12 +181,12 @@ proptest! {
         let outcomes2 = log
             .evaluate(eval_at.saturating_add(1), &subjects, &mut rec, None)
             .map_err(|e| TestCaseError::fail(format!("evaluate RecordingDelivery failed: {e}")))?;
-        prop_assert!(outcomes2.iter().any(|o| matches!(o, EvaluationOutcome::Delivered { .. })));
+        prop_assert!(outcomes2.iter().any(|o| matches!(o, EvaluationOutcome::Delivered { .. })), "expected Delivered");
         prop_assert_eq!(rec.accepted, vec![id.clone()]);
         let Some(final_entry) = log.get(&id) else {
             return Err(TestCaseError::fail("missing entry after delivery"));
         };
-        prop_assert!(matches!(final_entry.state, AnnouncementState::Delivered { .. }));
+        prop_assert!(matches!(final_entry.state, AnnouncementState::Delivered { .. }), "expected Delivered");
     }
 
     #[test]

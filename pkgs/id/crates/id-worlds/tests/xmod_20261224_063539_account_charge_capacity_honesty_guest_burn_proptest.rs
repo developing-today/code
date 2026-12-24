@@ -155,7 +155,7 @@ proptest! {
         prop_assert!(matches!(
             missing_creator,
             Err(ChargeResolutionError::CreatorNotRecorded { .. })
-        ));
+        ), "expected Err");
 
         // 3. Caller mode uses caller if present, else falls back to world id.
         let cfg_caller = WorldChargeConfig::default();
@@ -221,7 +221,7 @@ proptest! {
                 reason: UnavailableReason::NoCap,
                 ..
             }
-        ));
+        ), "expected Unavailable");
 
         let stale = CapacityCurve {
             dimension: CapacityDimension::StorageBytes,
@@ -239,6 +239,6 @@ proptest! {
                 reason: UnavailableReason::Stale,
                 ..
             }
-        ));
+        ), "expected Unavailable");
     }
 }

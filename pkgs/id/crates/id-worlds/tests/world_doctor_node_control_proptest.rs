@@ -58,7 +58,7 @@ proptest! {
         for f in &report.findings {
             prop_assert!(rendered.contains(&f.check));
             if !f.fix.is_empty() {
-                prop_assert!(rendered.contains(&format!("fix: {}", f.fix)));
+                prop_assert!(rendered.contains(&format!("fix: {}", f.fix)), "expected match");
             }
         }
 
