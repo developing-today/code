@@ -49,11 +49,14 @@ fn valid_thin_message_strategy(
     let ss_byte = sync_state.wire();
 
     prop_oneof![
-        prop::option::of(prop::collection::vec(any::<u8>(), 0..=THIN_MAX_RESUME_TOKEN_BYTES))
-            .prop_map(move |resume_token| ThinMessage::SubscribeRoom {
-                room_id: r0.clone(),
-                resume_token,
-            }),
+        prop::option::of(prop::collection::vec(
+            any::<u8>(),
+            0..=THIN_MAX_RESUME_TOKEN_BYTES
+        ))
+        .prop_map(move |resume_token| ThinMessage::SubscribeRoom {
+            room_id: r0.clone(),
+            resume_token,
+        }),
         Just(ThinMessage::UnsubscribeRoom { room_id: r1 }),
         (
             any::<u64>(),
@@ -76,14 +79,16 @@ fn valid_thin_message_strategy(
             prop::collection::vec(valid_label_strategy(), 0..=6),
             prop::collection::vec(valid_label_strategy(), 0..=6),
         )
-            .prop_map(move |(epoch, seq, joined, left)| ThinMessage::PresenceDelta {
-                room_id: r3.clone(),
-                epoch,
-                seq,
-                joined,
-                left,
-                sync_state: ss_byte,
-            }),
+            .prop_map(
+                move |(epoch, seq, joined, left)| ThinMessage::PresenceDelta {
+                    room_id: r3.clone(),
+                    epoch,
+                    seq,
+                    joined,
+                    left,
+                    sync_state: ss_byte,
+                }
+            ),
         (any::<u64>(), any::<u64>()).prop_map(move |(epoch, head_seq)| ThinMessage::JournalHead {
             room_id: r4.clone(),
             epoch,

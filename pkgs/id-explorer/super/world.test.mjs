@@ -37,7 +37,8 @@ test('floor oracle • cannot cross walls, service door remains walkable, closin
   assert.ok(cross(1310))
   room.arcade=true
   assert.equal(cross(1310),null)
-  assert.ok(blocked({x:2700,y:480}))
+  assert.ok(blocked({x:470,y:480}))
+  assert.ok(!blocked({x:2700,y:480}))
   assert.ok(!blocked({x:0,y:225}))
 })
 

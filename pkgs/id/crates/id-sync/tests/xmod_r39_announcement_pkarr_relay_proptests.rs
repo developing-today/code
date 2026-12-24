@@ -5,8 +5,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::announcement::{
-    Announcement, MAX_DESCRIPTION_CHARS, MAX_LIFETIME_SECONDS, MAX_NAME_CHARS, MAX_TAGS,
-    Occupancy, SignedAnnouncement, Subject, Visibility,
+    Announcement, MAX_DESCRIPTION_CHARS, MAX_LIFETIME_SECONDS, MAX_NAME_CHARS, MAX_TAGS, Occupancy,
+    SignedAnnouncement, Subject, Visibility,
 };
 use id_sync::announcement_pkarr::{
     DEFAULT_LIFETIME_SECONDS, PkarrItem, Publisher, resolve, z32_encode,

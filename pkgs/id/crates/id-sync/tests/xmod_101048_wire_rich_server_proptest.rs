@@ -8,7 +8,9 @@ use id_sync::rich_profile::{
     InterpolationCadence, MAX_EXTRAPOLATION_MS, MAX_JITTER_BUFFER_FRAMES, PrefetchHint,
     RICH_MAX_HZ, RICH_MIN_HZ,
 };
-use id_sync::server_profile::{BackpressureCredit, ChunkHeader, FlowController, ServerProfileError};
+use id_sync::server_profile::{
+    BackpressureCredit, ChunkHeader, FlowController, ServerProfileError,
+};
 use id_sync::wire_frame::{FrameKind, FrameV1, SCHEMA_MAJOR, carrier};
 use proptest::prelude::*;
 
