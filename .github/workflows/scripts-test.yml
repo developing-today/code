@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run quota-scrape/atlas-frontend/prompt-widget/atlas-query-record tests (#10630 #5773 #10032 #9099 lane-IL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_scrape_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_query_frontend.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_prompt_widget_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_query_record.py' -v
+          python3 scripts/quota_scrape_guard.py
+          python3 scripts/atlas_query_frontend.py
+          python3 scripts/prompt_widget_policy.py
+          python3 scripts/atlas_query_record.py
       - name: Run cargo-target-discovery/deprecated-semver/feature-hygiene/cddl-rfc9682 tests (#26999 #27130 #27059 #26994 lane-IC)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_target_discovery_lint.py' -v
