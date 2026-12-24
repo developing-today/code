@@ -977,7 +977,7 @@ body:has(#compose:not([hidden])) .goto-banner {
   border-radius: 15px 0 0 15px;
   background: #100e20af;
 }
-#panel.game-view.framed:not(.tools-open) > header > :not(.cabinet-tools, #exit),
+#panel.game-view.framed:not(.tools-open) > header > :not(.cabinet-tools, .cabinet-finished, #exit),
 #panel.game-view.framed > header > :is(h2, img, a),
 #panel.game-view:not(.framed) .cabinet-tools {
   display: none;
@@ -1018,4 +1018,29 @@ body:has(#compose:not([hidden])) .goto-banner {
   display: block;
   padding: 12px 0;
   border-top: 1px solid #53456c;
+}
+
+.cabinet-score-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.cabinet-score-tabs button {
+  min-height: 44px;
+  padding-inline: 10px;
+}
+.cabinet-scores h3 {
+  margin: 16px 0 6px;
+  color: var(--mint);
+  font-size: 1rem;
+}
+.cabinet-scores button.cabinet-score-row {
+  width: 100%;
+  text-align: start;
+  margin-top: 4px;
+  padding-inline: 10px;
+}
+#panel.game-view.framed .cabinet-finished {
+  color: var(--mint);
 }
