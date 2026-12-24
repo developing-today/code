@@ -27,6 +27,7 @@ use super::apps_knowledge_io::{
 const MAX_INTERCHANGE_ID_CHARS: usize = 128;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterchangeObject {
     id: String,
     namespace: String,
@@ -42,6 +43,7 @@ struct InterchangeObject {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterchangeSignedEvent {
     object_id: String,
     #[serde(default)]
@@ -49,6 +51,7 @@ struct InterchangeSignedEvent {
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterchangeInner {
     #[serde(default)]
     objects: BTreeMap<String, InterchangeObject>,
@@ -102,6 +105,7 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterchangeAttachmentIn {
     name: String,
     #[serde(alias = "data")]
@@ -109,6 +113,7 @@ struct InterchangeAttachmentIn {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterchangeObjectPostReq {
     id: String,
     namespace: Option<String>,
@@ -227,6 +232,7 @@ async fn api_interchange_object_post(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterchangeEventPostReq {
     event_id: Option<String>,
     object_id: String,
@@ -303,6 +309,7 @@ async fn api_interchange_event_post(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterchangeExportReq {
     actor: Option<String>,
     out_dir: String,
@@ -415,6 +422,7 @@ async fn api_interchange_export(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct InterchangeImportReq {
     in_dir: String,
 }
@@ -468,6 +476,7 @@ async fn api_interchange_import(Json(req): Json<InterchangeImportReq>) -> Respon
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NativeExportReq {
     actor: Option<String>,
     out_dir: String,
@@ -620,6 +629,7 @@ async fn api_interchange_native_export(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NativeImportReq {
     archive: Value,
     signature: String,
