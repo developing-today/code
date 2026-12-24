@@ -246,6 +246,7 @@ test("each sweep reclaims a bounded batch of aged tombstones and re-arms until n
   // and the alarm is cleared once the last batch is gone.
   const {send,state,sql} = fixture(t,{delete:async ()=>{}});
   assert.equal((await send({op:"write",name:"keep",base:null},bytes("keep"))).status,200);
+  await state.storage.put("private-save-tenant",true);
   const total = TOMBSTONE_SWEEP_STEP*2 + 5, aged = Date.now() - 400*24*3600*1000;
   const rows = Array.from({length:total},(_,i)=>`('app','gone/${i}','00000000-0000-4000-9000-${String(i).padStart(12,"0")}',NULL,'${digest(new Uint8Array())}',0,${aged},1)`);
   for (let i = 0; i < rows.length; i += 1000)
