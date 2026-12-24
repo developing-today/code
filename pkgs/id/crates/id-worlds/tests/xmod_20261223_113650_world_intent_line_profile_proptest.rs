@@ -147,7 +147,7 @@ proptest! {
         );
         prop_assert_eq!(
             parse_line(&chat_word),
-            Some(WorldLine::Chat(chat_word.trim().to_owned()))
+            Some(WorldLine::Chat(chat_word.clone()))
         );
     }
 

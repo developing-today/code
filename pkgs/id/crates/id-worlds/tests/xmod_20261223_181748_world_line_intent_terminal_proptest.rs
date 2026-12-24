@@ -320,7 +320,10 @@ proptest! {
         // TextDelta::between -> apply reconstructs next exactly from prev.
         let delta = TextDelta::between(&prev, &next);
         prop_assert_eq!(delta.apply(&prev), next.clone());
-        prop_assert_eq!(delta.is_empty(), prev == next);
+        // TextDelta::is_empty means "no changed lines": true exactly
+        // when `next` is a prefix of `prev` (world_terminal.rs between /
+        // is_empty) — a pure truncation is an empty delta too.
+        prop_assert_eq!(delta.is_empty(), prev.starts_with(&next));
 
         // TierPresenter::for_mode produces a consistent delta and updates frame counters.
         let mut presenter = TierPresenter::for_mode(profile, mode);
