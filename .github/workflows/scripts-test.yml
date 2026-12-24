@@ -38,6 +38,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run remote-proof-v2/two-plane-ecs/pool-support-line/agent-sampling tests (#21543 #21542 #18689 #18542 lane-JT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_remote_proof_v2_binding.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_two_plane_ecs_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_support_line.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_agent_sampling_variants.py' -v
+          python3 scripts/remote_proof_v2_binding.py
+          python3 scripts/two_plane_ecs_policy.py
+          python3 scripts/pool_support_line.py
+          python3 scripts/agent_sampling_variants.py
       - name: Run ledger-surface/front-door/keyless-custody/atlas-provenance guard tests (#14968 #14944 #13710 #3125 lane-JW)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_ledger_surface_freshness_guard.py' -v
