@@ -1,5 +1,5 @@
 import { MAX_PACK, descriptor, digest, merge, pack, unpack } from "./pack.mjs";
-import { discussionURL } from "../community/discussion.mjs";
+import { conversationURL, discussionURL } from "../community/discussion.mjs";
 import { hasOverride } from "../community/target.mjs";
 import { publicHost, loadPack, publishPack } from "./remote.mjs";
 
@@ -490,7 +490,7 @@ if (publicEnabled()) {
               commit(delta, null, "Public collection verified and merged.");
             });
           } else if (hit.room) {
-            window.open(discussionURL(hit.room, hit.id, hit.room === "forum"), "_blank", "noopener,noreferrer");
+            location.assign(conversationURL(hit.room, hit.id, hit.room === "forum"));
           }
         };
         card.append(btn);

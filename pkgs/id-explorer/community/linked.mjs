@@ -52,7 +52,7 @@ export function linkTools(app, forum) {
     try {
       const href = discussionURL(input.value,forum);
       status.replaceChildren(link("Go to discussion ↗",href));
-      window.open(href,"_blank","noopener,noreferrer");
+      location.assign(href);
     } catch (error) { status.textContent = error.message; }
   };
   return box;

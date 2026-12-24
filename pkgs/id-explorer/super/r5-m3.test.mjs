@@ -430,7 +430,7 @@ test('R5-M3 • app-services verifiedStandings accepts trust=all, aroundViewer, 
   assert.equal(res.rawCount, 123)
 })
 
-test('R5-M3 • static invariants: zero target=_blank, zero manual publish buttons, SW v41, auto-sync defaults, mobile polish', () => {
+test('R5-M3 • static invariants: zero target=_blank, zero manual publish buttons, SW v42, auto-sync defaults, mobile polish', () => {
   const cabinet = read('./cabinet.mjs')
   const main = read('./main.mjs')
   const sw = read('./sw.mjs')
