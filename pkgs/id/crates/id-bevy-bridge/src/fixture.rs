@@ -352,7 +352,8 @@ mod tests {
             },
         }
         .to_input_frame();
-        let admitted = judge_intent(&journal, &denied, &fresh_frame).expect("fresh intent admitted");
+        let admitted =
+            judge_intent(&journal, &denied, &fresh_frame).expect("fresh intent admitted");
         assert_eq!(admitted.id(), "entity-ada");
         assert!(admitted.is_upsert());
 
