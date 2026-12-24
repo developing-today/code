@@ -175,6 +175,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run e2e-triage/secret-gate/circuit-breaker/dispatch-receipt tests (#30724 #30093 #6992 #30376 lane-MZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_e2e_nightly_failure_triage_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_cutover_secret_gate_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dispatch_circuit_breaker_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_org_run_dispatch_receipt_guard.py' -v
+          python3 scripts/id_e2e_nightly_failure_triage_guard.py
+          python3 scripts/queue_cutover_secret_gate_guard.py
+          python3 scripts/pm_dispatch_circuit_breaker_guard.py
+          python3 scripts/org_run_dispatch_receipt_guard.py
+          echo LANE-MZ-VERIFY-PASS
       - name: Run github-effect/projector-webhook/work-complete/lifecycle-projection tests (#9516 #9454 #9518 #9469 lane-MY)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_github_effect_readback_guard.py' -v
