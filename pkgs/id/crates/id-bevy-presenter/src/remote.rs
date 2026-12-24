@@ -1026,8 +1026,18 @@ mod tests {
             .op_name(),
             "hello"
         );
-        assert_eq!(Request::ReadAfter { after: None, max: 1 }.op_name(), "read_after");
-        assert_eq!(Request::PendingAfter { after: Some(2) }.op_name(), "pending_after");
+        assert_eq!(
+            Request::ReadAfter {
+                after: None,
+                max: 1
+            }
+            .op_name(),
+            "read_after"
+        );
+        assert_eq!(
+            Request::PendingAfter { after: Some(2) }.op_name(),
+            "pending_after"
+        );
         assert_eq!(
             Request::Submit {
                 frame: serde_json::json!({}),
