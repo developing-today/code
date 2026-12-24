@@ -74,7 +74,7 @@ proptest! {
         );
         prop_assert_eq!(PinPolicy::default(), PinPolicy::StrictPin);
 
-        let ns_id = LogicalGraphId::from_bytes(graph_bytes);
+        let ns_id = LogicalGraphId::new(graph_bytes);
         let manifest = PinnedBuildManifest::new(ns_id);
         prop_assert_eq!(manifest.namespace_id(), &ns_id);
         prop_assert!(manifest.is_empty());
@@ -103,7 +103,7 @@ proptest! {
             Err(NameCandidateError::Invalid(_))
         ); prop_assert!(__pa); };
 
-        let ns_id = LogicalGraphId::from_bytes(graph_bytes);
+        let ns_id = LogicalGraphId::new(graph_bytes);
         { let __pa = matches!(
             resolve_quorum_bindings(&ns_id, &query, now, &[], policy),
             Err(NameCandidateError::Invalid(_))

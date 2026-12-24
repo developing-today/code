@@ -325,33 +325,30 @@ proptest! {
             prop_assert!(redb.check_commit(scope, condition_met).is_ok());
         }
 
-        // turso is remote, single-record unconditional, single-namespace conditional,
-        // whole-database unsupported, ambiguous until readback.
+        // turso is remote, single-namespace unconditional, whole-database
+        // conditional on an explicit interactive transaction, ambiguous
+        // until readback.
         prop_assert!(!turso.is_local());
-        prop_assert_eq!(turso.atomic_scope(), AtomicScope::SingleRecord);
+        prop_assert_eq!(turso.atomic_scope(), AtomicScope::SingleNamespace);
         prop_assert_eq!(turso.commit_ambiguity(), CommitAmbiguity::UnknownUntilReadback);
         prop_assert_eq!(turso.retry_rule(), RetryRule::ReadbackBeforeRetry);
         prop_assert!(turso.declares_scope(AtomicScope::SingleRecord, condition_met));
         prop_assert!(turso.check_commit(AtomicScope::SingleRecord, condition_met).is_ok());
 
+        prop_assert!(turso.declares_scope(AtomicScope::SingleNamespace, condition_met));
+        prop_assert!(turso.check_commit(AtomicScope::SingleNamespace, condition_met).is_ok());
         prop_assert_eq!(
-            turso.declares_scope(AtomicScope::SingleNamespace, condition_met),
+            turso.declares_scope(AtomicScope::WholeDatabase, condition_met),
             condition_met
         );
         if condition_met {
-            prop_assert!(turso.check_commit(AtomicScope::SingleNamespace, true).is_ok());
+            prop_assert!(turso.check_commit(AtomicScope::WholeDatabase, true).is_ok());
         } else {
             { let __pa = matches!(
-                turso.check_commit(AtomicScope::SingleNamespace, false),
-                Err(PortError::Conditional { capability, .. }) if capability == TXN_MULTI_RECORD
+                turso.check_commit(AtomicScope::WholeDatabase, false),
+                Err(PortError::Conditional { capability, .. }) if capability == TXN_WHOLE_DATABASE
             ); prop_assert!(__pa); };
         }
-        prop_assert!(!turso.declares_scope(AtomicScope::WholeDatabase, condition_met));
-        { let __pa = matches!(
-            turso.check_commit(AtomicScope::WholeDatabase, condition_met),
-            Err(PortError::UnsupportedCapability { capability, .. })
-                if capability == TXN_WHOLE_DATABASE
-        ); prop_assert!(__pa); };
 
         // Outcome resolution: definitive passes through; ambiguous resolves Unknown via readback.
         for outcome in [
@@ -440,7 +437,7 @@ proptest! {
         let turso = turso_profile();
         prop_assert!(redb.check_commit(AtomicScope::WholeDatabase, false).is_ok());
         prop_assert!(turso.check_commit(AtomicScope::SingleNamespace, true).is_ok());
-        prop_assert!(turso.check_commit(AtomicScope::SingleNamespace, false).is_err());
+        prop_assert!(turso.check_commit(AtomicScope::SingleNamespace, false).is_ok());
         prop_assert_eq!(
             turso.resolve_outcome(CommitOutcome::Unknown, Some(true)),
             CommitOutcome::Committed

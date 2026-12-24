@@ -258,7 +258,7 @@ proptest! {
         } else {
             let err = reg.admit(dec_val);
             prop_assert_eq!(
-                err,
+                err.clone(),
                 Err(NumericRegistryError::KindNotAllowed { kind: KIND_DECIMAL })
             );
             if let Err(e) = &err {

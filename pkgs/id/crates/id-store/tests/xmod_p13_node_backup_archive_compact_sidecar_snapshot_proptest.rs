@@ -54,11 +54,22 @@ proptest! {
         let archive_dir = tempdir().unwrap();
         let restore_dir = tempdir().unwrap();
 
-        let file_rel = format!("{stem}.bin");
-        fs::write(src_dir.path().join(&file_rel), &data).unwrap();
+        let file_rel = format!("{stem}.redb");
+        {
+            let db = redb::Database::create(src_dir.path().join(&file_rel)).unwrap();
+            let txn = db.begin_write().unwrap();
+            {
+                let mut table = txn
+                    .open_table(redb::TableDefinition::<&str, &[u8]>::new("payload"))
+                    .unwrap();
+                table.insert("data", data.as_slice()).unwrap();
+            }
+            txn.commit().unwrap();
+        }
 
         let compact_report = compact_node_redb_stores(src_dir.path()).unwrap();
-        prop_assert_eq!(compact_report.stores.len(), 0);
+        prop_assert_eq!(compact_report.stores.len(), 1);
+        let data = fs::read(src_dir.path().join(&file_rel)).unwrap();
 
         let archive_path = archive_dir.path().join("node-backup.tar.gz");
         create_node_backup(src_dir.path(), &archive_path, &NodeBackupOptions::new("p13-node", 1_700_000_000_000)).unwrap();

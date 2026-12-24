@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use cbor_core::Value;
+use id_core::canonical_cbor::Value;
 use ed25519_dalek::SigningKey;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::hash_profile::ProfileDispatch;
@@ -109,12 +109,12 @@ proptest! {
         created_at in any::<u64>(),
     ) {
         let mut view = BTreeMap::new();
-        view.insert(k, Value::TextString(std::borrow::Cow::Owned(v)));
+        view.insert(k, Value::Text(v));
         let payload = encode_view(&view).unwrap();
         prop_assert_eq!(decode_view(&payload).unwrap(), view);
 
         let signing_key = SigningKey::from_bytes(&seed);
-        let subject_id = ContentId::of(HashProfile::RawBlake3_256, &subject_bytes).unwrap();
+        let subject_id = ContentId::of_bytes(HashProfile::RawBlake3_256, &subject_bytes).unwrap();
         let body = SidecarBodyV1::for_payload(
             subject_id,
             "ns-default".to_owned(),
