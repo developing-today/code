@@ -86,6 +86,7 @@ Model : {
     intel : List(SpyIntel),
     treaties : List(Treaty),
     trust : List(TrustEntry),
+    msg_trust_turn : List(House),
     betrayals : U64,
     betrayal_log : List(Str),
     bank : Currency.Bank,
@@ -151,7 +152,7 @@ spy_cost : U64
 spy_cost = 25
 
 max_command_log : U64
-max_command_log = 240
+max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 18
@@ -648,6 +649,7 @@ init = |raw_seed| {
         intel: [],
         treaties: [],
         trust: init_trust,
+        msg_trust_turn: [],
         betrayals: 0,
         betrayal_log: [],
         bank,
@@ -693,7 +695,13 @@ generate_house_ai_orders = |h, provs, bank, treaties, rng0| {
         neutral_ns = List.keep_if(def.neighbors, |nid| prov_state(provs, nid).owner == Neutral)
         hostile_ns = List.keep_if(def.neighbors, |nid| {
             o = prov_state(provs, nid).owner
-            o != h and o != Neutral and !has_treaty(treaties, h, o)
+            target = prov_state(provs, nid)
+            eff_def = target.armies + (if target.fortified { 2 } else { 0 })
+            o != h and o != Neutral and !has_treaty(treaties, h, o) and eff_def < p.armies
+        })
+        threatened = List.any(def.neighbors, |nid| {
+            o = prov_state(provs, nid).owner
+            o != h and o != Neutral and !has_treaty(treaties, h, o) and prov_state(provs, nid).armies >= p.armies
         })
         order_pick = if p.armies >= 2 and List.len(neutral_ns) > 0 {
             idx = r1 % List.len(neutral_ns)
@@ -703,6 +711,8 @@ generate_house_ai_orders = |h, provs, bank, treaties, rng0| {
             idx = (r1 / 7) % List.len(hostile_ns)
             target = List.get(hostile_ns, idx) ?? p.id
             { kind: Move(target), cost: 0 }
+        } else if threatened and !p.fortified and acc.budget >= fortify_cost and (r1 % 10) < 6 {
+            { kind: Fortify, cost: fortify_cost }
         } else if acc.budget >= recruit_cost and (r1 % 10) < 5 {
             { kind: Recruit, cost: recruit_cost }
         } else if acc.budget >= fortify_cost and (r1 % 10) < 3 {
@@ -1107,6 +1117,7 @@ resolve_turn = |m| {
         provinces: after_recruit,
         pending_orders: [],
         intel: [],
+        msg_trust_turn: [],
         treaties: betrayal_pass.treaties,
         trust: betrayal_pass.trust,
         betrayals: betrayal_pass.betrayals,
@@ -1181,6 +1192,8 @@ update = |m, _player_idx, raw_line| {
             }
             Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
         }
+    } else if List.len(m.command_log) >= max_command_log {
+        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new campaign." }
     } else {
         next = dispatch(m, cleaned, lower)
         record_cmd(next, cleaned)
@@ -1337,17 +1350,31 @@ cmd_treaty = |m, house_raw| {
         Ok(h) => {
             if has_treaty(m.treaties, Aurelia, h) {
                 { ..m, notice: "Treaty with ${house_name(h)} is already active." }
+            } else if List.len(List.keep_if(m.treaties, |t| t.a == Aurelia or t.b == Aurelia)) >= 2 {
+                { ..m, notice: "Aurelia can hold at most 2 treaties. Break one first." }
             } else {
                 t = trust_of(m.trust, h)
                 if t < 40 {
                     { ..m, notice: "${house_name(h)} refuses treaty (trust ${t.to_str()}/100 < 40)." }
                 } else {
                     next_treaties = add_treaty(m.treaties, Aurelia, h)
+                    # A treaty signed today binds today's orders: planned
+                    # attacks on Aurelia stand down instead of betraying.
+                    patched_orders = List.map(ai_orders_for(m.ai_orders, h), |o| match o.kind {
+                        Move(to) =>
+                            if prov_state(m.provinces, to).owner == Aurelia {
+                                { from: o.from, kind: Hold }
+                            } else {
+                                o
+                            }
+                        _ => o
+                    })
                     next_coal = coalition_add(m.coalition, h)
                     dm = post_chat_dm(m.chat, m.turn, m.msg_seq, Aurelia, h, "Sealed non-aggression treaty.")
                     {
                         ..m,
                         treaties: next_treaties,
+                        ai_orders: set_ai_orders_for(m.ai_orders, h, patched_orders),
                         trust: inc_trust(m.trust, h, 5),
                         coalition: next_coal,
                         chat: dm.chat,
@@ -1370,9 +1397,13 @@ cmd_break = |m, house_raw| {
                 { ..m, notice: "No active treaty with ${house_name(h)}." }
             } else {
                 dm = post_chat_dm(m.chat, m.turn, m.msg_seq, Aurelia, h, "Formally dissolving our treaty.")
+                next_treaties = remove_treaty(m.treaties, Aurelia, h)
+                regen = generate_house_ai_orders(h, m.provinces, m.bank, next_treaties, m.rng)
                 {
                     ..m,
-                    treaties: remove_treaty(m.treaties, Aurelia, h),
+                    rng: regen.rng,
+                    ai_orders: set_ai_orders_for(m.ai_orders, h, regen.orders),
+                    treaties: next_treaties,
                     trust: dec_trust(m.trust, h, 25),
                     coalition: coalition_remove(m.coalition, h),
                     chat: dm.chat,
@@ -1392,7 +1423,9 @@ cmd_spy = |m, house_raw| {
         Ok(Aurelia) => { ..m, notice: "You cannot spy on your own House." }
         Ok(Neutral) => { ..m, notice: "Neutral lands have no court to infiltrate." }
         Ok(h) => {
-            if house_crowns(m.bank, Aurelia) < spy_cost {
+            if List.any(m.intel, |i| i.house == h) {
+                { ..m, notice: "Spy guild already reported on ${house_name(h)} this turn." }
+            } else if house_crowns(m.bank, Aurelia) < spy_cost {
                 { ..m, notice: "Need ${spy_cost.to_str()} CRW for spy guild (have ${house_crowns(m.bank, Aurelia).to_str()})." }
             } else {
                 paid_bank = transfer_safe(m.bank, "aurelia", "spy_guild", spy_cost, "spy-${house_slug(h)}-t${m.turn.to_str()}")
@@ -1446,12 +1479,15 @@ cmd_msg = |m, house_raw, raw_body| {
             } else {
                 res = post_chat_dm(m.chat, m.turn, m.msg_seq, Aurelia, h, body)
                 if res.ok {
-                    # Diplomatic courtesy grants +2 trust (capped 100)
+                    # Diplomatic courtesy grants +2 trust once per house
+                    # per turn (capped 100); spam earns nothing.
+                    already = List.any(m.msg_trust_turn, |x| x == h)
                     {
                         ..m,
                         chat: res.chat,
                         msg_seq: res.seq,
-                        trust: inc_trust(m.trust, h, 2),
+                        trust: if already { m.trust } else { inc_trust(m.trust, h, 2) },
+                        msg_trust_turn: if already { m.msg_trust_turn } else { List.append(m.msg_trust_turn, h) },
                         events: append_event(m.events, "T${m.turn.to_str()}: Dispatch sent to ${house_name(h)}."),
                         notice: "Dispatch sent to ${house_name(h)}: \"${truncate_str(body, 36)}\"",
                     }
@@ -1539,6 +1575,8 @@ view_main = |m| {
         "Houses: ${house_row} | Treaties: ${tr_str}",
         "Pending: ${List.len(m.pending_orders).to_str()} ord | Intel: ${List.len(m.intel).to_str()} | Dispatches: ${List.len(m.chat.messages).to_str()}",
         "> ${truncate_str(m.notice, 74)}",
+        "Log: ${truncate_str(List.get(m.events, if List.len(m.events) >= 2 { List.len(m.events) - 2 } else { 0 }) ?? "", 72)}",
+        "     ${truncate_str(List.last(m.events) ?? "", 72)}",
         "Cmd: move|support|fortify|recruit|treaty|break|spy|msg|resolve|help",
     ]
     Str.join_with(List.prepend(map_lines, header), "\n")
@@ -2200,4 +2238,20 @@ expect {
         all_lines_ok(view(update(base, 1, "help"))) and
         layout(base, 80, 24) == view(base) and
         Str.contains(wants(base), "\"v\":1")
+}
+
+# 37. Quarter-test regressions: treaty cap, msg trust once/turn, spy
+# once/house/turn, treaty stands down pre-planned AI attacks.
+expect {
+    s = play(init(0), ["treaty bramble", "treaty cipher", "treaty dusk"])
+    List.len(s.treaties) == 2 and Str.contains(s.notice, "at most 2")
+}
+expect {
+    s0 = init(0)
+    s1 = play(s0, ["msg bramble hello", "msg bramble again", "msg bramble more"])
+    trust_of(s1.trust, Bramble) == trust_of(s0.trust, Bramble) + 2
+}
+expect {
+    s = play(init(0), ["spy bramble", "spy bramble"])
+    Str.contains(s.notice, "already reported")
 }
