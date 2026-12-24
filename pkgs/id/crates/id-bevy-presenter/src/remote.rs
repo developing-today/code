@@ -1047,3 +1047,73 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn remote_request_rejects_unknown_fields() {
+        let valid: Request =
+            serde_json::from_str(r#"{"op":"hello","device":{}}"#).unwrap();
+        assert_eq!(valid.op_name(), "hello");
+
+        let extra_hello = serde_json::from_str::<Request>(
+            r#"{"op":"hello","device":{},"grant_override":["admin"]}"#,
+        )
+        .unwrap_err();
+        assert!(
+            extra_hello.to_string().contains("unknown field"),
+            "unexpected error: {extra_hello}"
+        );
+
+        let extra_read = serde_json::from_str::<Request>(
+            r#"{"op":"read_after","after":1,"max":10,"extra":true}"#,
+        )
+        .unwrap_err();
+        assert!(
+            extra_read.to_string().contains("unknown field"),
+            "unexpected error: {extra_read}"
+        );
+
+        let extra_submit = serde_json::from_str::<Request>(
+            r#"{"op":"submit","frame":{},"bypass_gate":true}"#,
+        )
+        .unwrap_err();
+        assert!(
+            extra_submit.to_string().contains("unknown field"),
+            "unexpected error: {extra_submit}"
+        );
+    }
+
+    #[test]
+    fn remote_reply_rejects_unknown_fields() {
+        let valid: Reply =
+            serde_json::from_str(r#"{"reply":"welcome","granted":["world"]}"#).unwrap();
+        assert_eq!(
+            valid,
+            Reply::Welcome {
+                granted: vec!["world".to_owned()],
+            }
+        );
+
+        let extra_welcome = serde_json::from_str::<Reply>(
+            r#"{"reply":"welcome","granted":[],"injected_cap":"root"}"#,
+        )
+        .unwrap_err();
+        assert!(
+            extra_welcome.to_string().contains("unknown field"),
+            "unexpected error: {extra_welcome}"
+        );
+
+        let extra_refused = serde_json::from_str::<Reply>(
+            r#"{"reply":"refused","reason":"denied","extra":1}"#,
+        )
+        .unwrap_err();
+        assert!(
+            extra_refused.to_string().contains("unknown field"),
+            "unexpected error: {extra_refused}"
+        );
+    }
+}
