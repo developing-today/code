@@ -49,8 +49,9 @@ class PetnameResolutionTests(unittest.TestCase):
     def test_publisher_key_flip_alone_halts(self):
         pin = Pin("chess", "up1", "world-a", b"key-a", frozenset({"play"}))
         flipped = Candidate("up1", "world-a", b"key-evil", frozenset({"play"}))
-        self.assertEqual(resolve("chess", [[flipped]], pin=pin).status,
-                         "halted-target-flip")
+        self.assertEqual(
+            resolve("chess", [[flipped]], pin=pin).status, "halted-target-flip"
+        )
 
 
 if __name__ == "__main__":

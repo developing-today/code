@@ -7,6 +7,7 @@ window (not only its stream window), and both client-sent and
 server-emitted RST_STREAM frames count toward one per-connection reset
 budget; exceeding it terminates the connection.
 """
+
 from dataclasses import dataclass, field
 
 INITIAL_WINDOW = 65535

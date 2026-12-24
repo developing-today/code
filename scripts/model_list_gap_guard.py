@@ -44,12 +44,14 @@ def evaluate(state):
 
 
 def _self_check():
-    ok = {"providers": [{"name": "a", "models": 3}],
-          "config_catalog_models": 3, "picker_models": 3,
-          "account_checked": True}
+    ok = {
+        "providers": [{"name": "a", "models": 3}],
+        "config_catalog_models": 3,
+        "picker_models": 3,
+        "account_checked": True,
+    }
     assert evaluate(ok) == []
-    gap = {**ok, "providers": [{"name": "a", "models": 0}],
-           "picker_models": 0}
+    gap = {**ok, "providers": [{"name": "a", "models": 0}], "picker_models": 0}
     assert evaluate(gap) == ["provider-models-not-surfaced"]
     print("model_list_gap_guard self-check ok")
 

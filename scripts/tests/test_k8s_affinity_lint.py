@@ -2,9 +2,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import k8s_affinity_lint as lint
 
@@ -31,9 +29,7 @@ def anti_pod(term):
         "spec": {
             "affinity": {
                 "podAntiAffinity": {
-                    "requiredDuringSchedulingIgnoredDuringExecution": [
-                        term
-                    ]
+                    "requiredDuringSchedulingIgnoredDuringExecution": [term]
                 }
             }
         }
@@ -64,23 +60,17 @@ class AffinityLintTest(unittest.TestCase):
         self.assertEqual(lint.audit_affinity(p), [])
 
     def test_in_without_values_and_exists_with_values(self):
-        findings = lint.audit_affinity(
-            node_pod([{"key": "zone", "operator": "In"}])
-        )
+        findings = lint.audit_affinity(node_pod([{"key": "zone", "operator": "In"}]))
         self.assertTrue(any("values" in f for f in findings))
         findings = lint.audit_affinity(
-            node_pod(
-                [{"key": "gpu", "operator": "Exists", "values": ["x"]}]
-            )
+            node_pod([{"key": "gpu", "operator": "Exists", "values": ["x"]}])
         )
         self.assertTrue(any("must not carry" in f for f in findings))
 
     def test_gt_lt_need_one_integer(self):
         for values in ([], ["1", "2"], ["many"]):
             findings = lint.audit_affinity(
-                node_pod(
-                    [{"key": "cores", "operator": "Lt", "values": values}]
-                )
+                node_pod([{"key": "cores", "operator": "Lt", "values": values}])
             )
             self.assertTrue(findings, values)
 
@@ -122,9 +112,7 @@ class AffinityLintTest(unittest.TestCase):
             anti_pod(
                 {
                     "topologyKey": "kubernetes.io/hostname",
-                    "labelSelector": {
-                        "matchLabels": {"version": "v2"}
-                    },
+                    "labelSelector": {"matchLabels": {"version": "v2"}},
                     "matchLabelKeys": ["version", "version"],
                 }
             )

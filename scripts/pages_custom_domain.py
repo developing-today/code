@@ -67,15 +67,16 @@ def assess(
         if cname is not None:
             if _norm(cname.value) != target:
                 errors.append(
-                    f"explicit CNAME points at {_norm(cname.value)}, not {target}")
+                    f"explicit CNAME points at {_norm(cname.value)}, not {target}"
+                )
         else:
             wildcard = _wildcard_covering(host, records)
             if wildcard is not None and _norm(wildcard.value).endswith(".github.io"):
                 errors.append(
-                    "wildcard points at GitHub Pages: subdomain takeover risk")
+                    "wildcard points at GitHub Pages: subdomain takeover risk"
+                )
             elif wildcard is not None:
-                steps.append(
-                    "add explicit CNAME (wildcard parking currently answers)")
+                steps.append("add explicit CNAME (wildcard parking currently answers)")
             else:
                 steps.append("add explicit CNAME to the Pages target")
 
@@ -105,8 +106,13 @@ def _self_check() -> None:
         Record("mcpx.drewrypope.com", "CNAME", "dezren39.github.io"),
     ]
     result = assess(
-        "mcpx.drewrypope.com", records, "dezren39.github.io",
-        ["drewrypope.com"], cert_ready=True, enforce_https=True)
+        "mcpx.drewrypope.com",
+        records,
+        "dezren39.github.io",
+        ["drewrypope.com"],
+        cert_ready=True,
+        enforce_https=True,
+    )
     assert result["ready"], result
     print("pages_custom_domain self-check ok")
 

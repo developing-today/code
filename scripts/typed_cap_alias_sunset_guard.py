@@ -36,8 +36,7 @@ def check_aliases(aliases, registry, profiles, now_day):
         while cur in aliases:
             nxt = aliases[cur].get("target")
             if nxt in chain:
-                findings.append(
-                    "alias-cycle:" + "->".join(chain + [str(nxt)]))
+                findings.append("alias-cycle:" + "->".join(chain + [str(nxt)]))
                 break
             if nxt not in aliases:
                 if nxt not in known:
@@ -59,15 +58,14 @@ def check_aliases(aliases, registry, profiles, now_day):
 
 
 def _self_check():
-    aliases = {"network": {"target": "net", "sunset_day": 200,
-                           "owner": "felix"}}
+    aliases = {"network": {"target": "net", "sunset_day": 200, "owner": "felix"}}
     profiles = {"app": {"typed": True, "caps": ["net"]}}
     assert check_aliases(aliases, ["net"], profiles, 100) == []
-    assert "expired-alias:network" in check_aliases(
-        aliases, ["net"], profiles, 300)
+    assert "expired-alias:network" in check_aliases(aliases, ["net"], profiles, 300)
     bad = {"app": {"typed": True, "caps": ["network"]}}
     assert "raw-alias-in-typed-profile:app:network" in check_aliases(
-        aliases, ["net"], bad, 100)
+        aliases, ["net"], bad, 100
+    )
     print("typed_cap_alias_sunset_guard self-check ok")
 
 

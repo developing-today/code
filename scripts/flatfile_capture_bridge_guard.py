@@ -6,6 +6,7 @@ local flat-file ring / MAC-authenticated stream; segments are periodically
 sealed into compressed BlobObjects committed by a single signed
 graph-journal segment entry. Loss is never silent.
 """
+
 from __future__ import annotations
 
 MIN_RATE = 1000
@@ -43,7 +44,8 @@ def seal_decision(segment, now_ms):
     if segment.get("last_event", 0) < segment.get("first_event", 0):
         findings.append("segment event range is inverted")
     due = now_ms - segment.get("opened_ms", now_ms) >= segment.get(
-        "seal_interval_ms", 0)
+        "seal_interval_ms", 0
+    )
     if findings:
         return "refuse", findings
     return ("seal" if due or segment.get("full") else "open"), []
@@ -68,13 +70,17 @@ def _self_check():
     assert bridge_warranted(5000, 16)
     assert bridge_warranted(10, 0.5)
     assert not bridge_warranted(10, 16)
-    good = {"ring_capacity_bytes": 1 << 20, "mac_authenticated": True,
-            "seal_interval_ms": 250, "compression": "zstd",
-            "entries_per_segment": 1, "signed_entries": True,
-            "drop_policy": "block"}
+    good = {
+        "ring_capacity_bytes": 1 << 20,
+        "mac_authenticated": True,
+        "seal_interval_ms": 250,
+        "compression": "zstd",
+        "entries_per_segment": 1,
+        "signed_entries": True,
+        "drop_policy": "block",
+    }
     assert validate_config(good) == []
-    assert audit_sequence([{"seq": 1, "blob_ref": "b1"},
-                           {"seq": 3, "blob_ref": "b3"}])
+    assert audit_sequence([{"seq": 1, "blob_ref": "b1"}, {"seq": 3, "blob_ref": "b3"}])
     print("flatfile_capture_bridge_guard self-check ok")
 
 

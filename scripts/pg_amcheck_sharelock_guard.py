@@ -7,11 +7,16 @@ outside a maintenance window. Online primary checks use
 bt_index_check(..., heapallindexed := true). After an OS upgrade,
 standby collation verification is required.
 """
+
 import re
 import sys
 
-PARENT_RE = re.compile(r"bt_index_parent_check|--parent-check\b|parent_check\s*=\s*true", re.I)
-HEAPALL_RE = re.compile(r"bt_index_check\s*\([^)]*heapallindexed\s*:?=\s*true", re.I | re.S)
+PARENT_RE = re.compile(
+    r"bt_index_parent_check|--parent-check\b|parent_check\s*=\s*true", re.I
+)
+HEAPALL_RE = re.compile(
+    r"bt_index_check\s*\([^)]*heapallindexed\s*:?=\s*true", re.I | re.S
+)
 
 
 def audit(plan):
@@ -29,34 +34,45 @@ def audit(plan):
     if parent and role == "primary" and not plan.get("maintenance_window"):
         findings.append(
             "parent-check on primary without maintenance window: ShareLock "
-            "blocks concurrent DML")
-    if parent and role == "primary" and plan.get("maintenance_window") \
-            and not plan.get("dml_quiesced"):
+            "blocks concurrent DML"
+        )
+    if (
+        parent
+        and role == "primary"
+        and plan.get("maintenance_window")
+        and not plan.get("dml_quiesced")
+    ):
         findings.append(
             "parent-check on primary in window but DML not quiesced: "
-            "ShareLock will queue/block writers")
+            "ShareLock will queue/block writers"
+        )
     if role == "primary" and "bt_index_check" in text and not HEAPALL_RE.search(text):
         findings.append(
             "online primary bt_index_check without heapallindexed := true "
-            "misses heap/index inconsistency class")
+            "misses heap/index inconsistency class"
+        )
     if plan.get("os_upgraded") and not plan.get("standby_collation_verified"):
         findings.append(
             "post-OS-upgrade: standby collation verification not recorded "
-            "(glibc collation change can corrupt indexes silently)")
+            "(glibc collation change can corrupt indexes silently)"
+        )
     if parent and not plan.get("lock_timeout_set"):
-        findings.append("parent-check without lock_timeout: ShareLock wait is unbounded")
+        findings.append(
+            "parent-check without lock_timeout: ShareLock wait is unbounded"
+        )
     if plan.get("runs_on_primary_by_default"):
         findings.append("amcheck defaults to primary: default target must be a standby")
     return findings
 
 
 def _self_check():
-    good = {"target_role": "standby",
-            "commands": ["SELECT bt_index_parent_check('i')"],
-            "lock_timeout_set": True}
+    good = {
+        "target_role": "standby",
+        "commands": ["SELECT bt_index_parent_check('i')"],
+        "lock_timeout_set": True,
+    }
     assert audit(good) == [], audit(good)
-    bad = {"target_role": "primary",
-           "commands": ["pg_amcheck --parent-check db"]}
+    bad = {"target_role": "primary", "commands": ["pg_amcheck --parent-check db"]}
     assert len(audit(bad)) >= 2
     print("pg_amcheck_sharelock_guard self-check OK")
     return 0

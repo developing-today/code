@@ -14,11 +14,11 @@
 
 ## Runs (`.github/workflows/pm-search-release.yml`)
 
-| run | trigger | result |
-|---|---|---|
+| run                                                                              | trigger                         | result                                                                                                                                                             |
+| -------------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [51637823193](https://github.com/developing-today/code/actions/runs/51637823193) | dispatch on main, publish=false | **failed** at `:app:processReleaseMainManifest` — `src/main` sources missing from the checkout (root `.gitignore` `**/main` rule; fixed by force-add in PR #30625) |
-| [51638440292](https://github.com/developing-today/code/actions/runs/51638440292) | dispatch on main, publish=false | **green** — build, sign, verify, artifact (commit `ef652498`) |
-| [51639039063](https://github.com/developing-today/code/actions/runs/51639039063) | tag push `pm/v0.1.0` | **green** — build, sign, verify, publish |
+| [51638440292](https://github.com/developing-today/code/actions/runs/51638440292) | dispatch on main, publish=false | **green** — build, sign, verify, artifact (commit `ef652498`)                                                                                                      |
+| [51639039063](https://github.com/developing-today/code/actions/runs/51639039063) | tag push `pm/v0.1.0`            | **green** — build, sign, verify, publish                                                                                                                           |
 
 ## Signer + badging evidence (from run 51638440292's build record)
 

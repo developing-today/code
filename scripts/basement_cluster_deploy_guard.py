@@ -8,6 +8,7 @@ ceiling), power events are ordinary host restarts, a world is
 added by copying its directory in while asleep, and capacity
 is read from the per-state census.
 """
+
 from __future__ import annotations
 
 WORLD_STATES = ("awake", "asleep")
@@ -19,7 +20,9 @@ def audit(pack: dict) -> list:
         findings.append("exactly one public main endpoint")
     for backend in pack.get("backends", []):
         if backend.get("reach") != "private-tunnel":
-            findings.append(f"backend {backend.get('name')} must be private-tunnel only")
+            findings.append(
+                f"backend {backend.get('name')} must be private-tunnel only"
+            )
     if not pack.get("data_root"):
         findings.append("data-root layout declared")
     if not pack.get("restart_recovery"):
@@ -46,9 +49,13 @@ def capacity(census: dict, *, awake_ceiling: int) -> tuple:
 
 
 def _self_check() -> None:
-    good = {"public_endpoints": 1, "data_root": "/srv/id",
-            "restart_recovery": True, "operator_cli": True,
-            "backends": [{"name": "iroh", "reach": "private-tunnel"}]}
+    good = {
+        "public_endpoints": 1,
+        "data_root": "/srv/id",
+        "restart_recovery": True,
+        "operator_cli": True,
+        "backends": [{"name": "iroh", "reach": "private-tunnel"}],
+    }
     assert audit(good) == []
     assert audit(dict(good, public_endpoints=2))
     assert may_add_world(world_state="asleep")[0]

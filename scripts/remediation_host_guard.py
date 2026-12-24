@@ -6,6 +6,7 @@ injected runner; decideRemediation remains the only gate (deploy lock,
 caps, cooldowns, breakers) -- the host adds no second gate. Stateful
 facets are refused; escalation reads persisted state, never empty state.
 """
+
 from __future__ import annotations
 
 STATEFUL_FACETS = {"pad", "grist", "database"}
@@ -31,10 +32,12 @@ def host_tick(facets, state, catalogue, decide):
             findings.append(f"{name}: action {action!r} not in catalogue, refused")
             continue
         executions.append({"facet": name, "action": action})
-        attempts.append({"facet": name, "action": action,
-                         "phase": "attempted"})
-    new_state = dict(state, attempts=attempts,
-                     phase="attempted" if executions else state.get("phase", "detected"))
+        attempts.append({"facet": name, "action": action, "phase": "attempted"})
+    new_state = dict(
+        state,
+        attempts=attempts,
+        phase="attempted" if executions else state.get("phase", "detected"),
+    )
     return executions, new_state, findings
 
 
@@ -65,14 +68,21 @@ def _self_check():
     decide = lambda f, s, c: "restart-collector" if f.get("bad") else None
     ex, st, fi = host_tick(
         [{"name": "feed", "bad": True}, {"name": "pad", "bad": True}],
-        {"attempts": []}, {"restart-collector"}, decide)
+        {"attempts": []},
+        {"restart-collector"},
+        decide,
+    )
     assert ex == [{"facet": "feed", "action": "restart-collector"}]
     assert st["attempts"] and escalation_phase(st) == "attempted"
     assert any("stateful" in f for f in fi)
-    good = {"persists_state_durably": True, "loads_state_on_tick": True,
-            "injected_runner": True, "adds_second_gate": False,
-            "escalation_reads_empty_state": False,
-            "live_enablement_in_issue": False}
+    good = {
+        "persists_state_durably": True,
+        "loads_state_on_tick": True,
+        "injected_runner": True,
+        "adds_second_gate": False,
+        "escalation_reads_empty_state": False,
+        "live_enablement_in_issue": False,
+    }
     assert validate_host(good) == []
     print("remediation_host_guard self-check ok")
 

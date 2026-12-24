@@ -10,6 +10,7 @@ one root field; and every selected field must be inside the
 querier's capability set, with a refusal that does not distinguish
 "field exists but is not yours" from "no such field".
 """
+
 from __future__ import annotations
 
 MAX_DEPTH = 12
@@ -43,8 +44,9 @@ def _walk(selection, depth, stats, fragments, seen_fragments):
             stats["spreads"] += 1
             if stats["spreads"] > MAX_FRAGMENT_SPREADS:
                 raise GraphqlCapError("too many fragment spreads")
-            fields += _walk(fragments[name], depth + 1, stats,
-                            fragments, seen_fragments | {name})
+            fields += _walk(
+                fragments[name], depth + 1, stats, fragments, seen_fragments | {name}
+            )
             continue
         if kind != "field":
             raise GraphqlCapError(f"unsupported selection kind {kind!r}")
@@ -67,8 +69,7 @@ def _walk(selection, depth, stats, fragments, seen_fragments):
         fields.append(name)
         children = node.get("selection")
         if children is not None:
-            fields += _walk(children, depth + 1, stats,
-                            fragments, seen_fragments)
+            fields += _walk(children, depth + 1, stats, fragments, seen_fragments)
     return fields
 
 
@@ -86,32 +87,46 @@ def admit(document, capability_fields):
     operation = document.get("operation")
     if operation not in OPERATIONS:
         raise GraphqlCapError(
-            f"operation {operation!r} refused: read/subscription only")
+            f"operation {operation!r} refused: read/subscription only"
+        )
     fragments = document.get("fragments") or {}
     if not isinstance(fragments, dict):
         raise GraphqlCapError("fragments must be an object")
     stats = {"fields": 0, "aliases": 0, "directives": 0, "spreads": 0}
     fields = _walk(document.get("selection"), 1, stats, fragments, set())
     if operation == "subscription":
-        roots = [n for n in document["selection"]
-                 if isinstance(n, dict) and n.get("kind") == "field"]
+        roots = [
+            n
+            for n in document["selection"]
+            if isinstance(n, dict) and n.get("kind") == "field"
+        ]
         if len(roots) != 1 or len(document["selection"]) != 1:
-            raise GraphqlCapError(
-                "subscription must have exactly one root field")
+            raise GraphqlCapError("subscription must have exactly one root field")
     allowed = set(capability_fields)
     outside = sorted(set(fields) - allowed)
     if outside:
         # One indistinguishable refusal: never confirm whether a
         # field exists outside the querier's capability.
         raise GraphqlCapError("selection outside querier capability")
-    return {"operation": operation, "fields": fields, "stats": stats,
-            "capability_filtered": True}
+    return {
+        "operation": operation,
+        "fields": fields,
+        "stats": stats,
+        "capability_filtered": True,
+    }
 
 
 def self_check():
-    doc = {"operation": "query", "selection": [
-        {"kind": "field", "name": "world", "selection": [
-            {"kind": "field", "name": "title"}]}]}
+    doc = {
+        "operation": "query",
+        "selection": [
+            {
+                "kind": "field",
+                "name": "world",
+                "selection": [{"kind": "field", "name": "title"}],
+            }
+        ],
+    }
     plan = admit(doc, {"world", "title"})
     assert plan["fields"] == ["world", "title"]
     try:

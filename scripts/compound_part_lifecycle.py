@@ -8,10 +8,10 @@ crash containment (a part fault never takes siblings down), and
 focus/shortcut negotiation (exactly one part owns focus; global
 shortcuts win over part-local ones).
 """
+
 from __future__ import annotations
 
-STATES = {"created", "running", "suspended", "faulted",
-          "quarantined", "stopped"}
+STATES = {"created", "running", "suspended", "faulted", "quarantined", "stopped"}
 TRANSITIONS = {
     ("created", "start"): "running",
     ("running", "suspend"): "suspended",
@@ -40,17 +40,24 @@ def transition(state, event):
     return TRANSITIONS[(state, event)]
 
 
-def restart_decision(fault_times_s, now_s, max_restarts=MAX_RESTARTS,
-                     window_s=RESTART_WINDOW_S):
+def restart_decision(
+    fault_times_s, now_s, max_restarts=MAX_RESTARTS, window_s=RESTART_WINDOW_S
+):
     """Restart while the fault count inside the window is under
     budget; at budget the part quarantines and siblings keep
     running (containment)."""
     recent = [t for t in fault_times_s if now_s - t < window_s]
     if len(recent) >= max_restarts:
-        return {"action": "quarantine", "siblings": "keep-running",
-                "recent_faults": len(recent)}
-    return {"action": "restart", "siblings": "keep-running",
-            "recent_faults": len(recent)}
+        return {
+            "action": "quarantine",
+            "siblings": "keep-running",
+            "recent_faults": len(recent),
+        }
+    return {
+        "action": "restart",
+        "siblings": "keep-running",
+        "recent_faults": len(recent),
+    }
 
 
 def negotiate_focus(parts, requested):
@@ -60,9 +67,10 @@ def negotiate_focus(parts, requested):
     if requested not in by_id:
         raise LifecycleError("unknown part")
     if by_id[requested]["state"] != "running":
-        return {"focus": next((p["id"] for p in parts
-                               if p.get("focused")), None),
-                "granted": False}
+        return {
+            "focus": next((p["id"] for p in parts if p.get("focused")), None),
+            "granted": False,
+        }
     return {"focus": requested, "granted": True}
 
 

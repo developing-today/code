@@ -9,14 +9,17 @@ tells downstream users nothing about when the item went away or what to use
 instead.  This module audits Rust source text for the same rules so the
 check can run over a tree without a compiler.
 """
+
 from __future__ import annotations
 
 import re
 
 _ATTR = re.compile(r"#\[\s*deprecated\s*(?:\((?P<args>[^)]*)\))?\s*\]")
 _KV = re.compile(r'(\w+)\s*=\s*"([^"]*)"')
-_SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-                     r"(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+_SEMVER = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$"
+)
 
 
 def parse_version(text):
@@ -32,8 +35,13 @@ def find_deprecated(source):
     out = []
     for m in _ATTR.finditer(source):
         args = dict(_KV.findall(m.group("args") or ""))
-        out.append({"since": args.get("since"), "note": args.get("note"),
-                    "line": source.count("\n", 0, m.start()) + 1})
+        out.append(
+            {
+                "since": args.get("since"),
+                "note": args.get("note"),
+                "line": source.count("\n", 0, m.start()) + 1,
+            }
+        )
     return out
 
 
@@ -47,23 +55,30 @@ def audit(source, crate_version=None):
         where = f"line {item['line']}"
         since, note = item["since"], item["note"]
         if since is None:
-            findings.append(("error",
-                             f"{where}: #[deprecated] without since = \"x.y.z\""))
+            findings.append(
+                ("error", f'{where}: #[deprecated] without since = "x.y.z"')
+            )
         else:
             parsed = parse_version(since)
             if parsed is None:
-                findings.append((
-                    "error",
-                    f"{where}: deprecated since {since!r} is not valid SemVer"))
+                findings.append(
+                    (
+                        "error",
+                        f"{where}: deprecated since {since!r} is not valid SemVer",
+                    )
+                )
             elif current is not None and parsed > current:
-                findings.append((
-                    "error",
-                    f"{where}: deprecated since {since} is after crate "
-                    f"version {crate_version} (future deprecation)"))
+                findings.append(
+                    (
+                        "error",
+                        f"{where}: deprecated since {since} is after crate "
+                        f"version {crate_version} (future deprecation)",
+                    )
+                )
         if not note or not note.strip():
-            findings.append((
-                "warning",
-                f"{where}: #[deprecated] without a migration note"))
+            findings.append(
+                ("warning", f"{where}: #[deprecated] without a migration note")
+            )
     return findings
 
 

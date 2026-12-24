@@ -33,11 +33,9 @@ def check_ratchet(baseline, current):
                 findings.append(f"new-app:{kind}:{app}")
         for app in sorted(set(base_apps) & set(cur_apps)):
             if cur_apps[app] > base_apps[app]:
-                findings.append(
-                    f"grew:{kind}:{app}:{base_apps[app]}->{cur_apps[app]}")
+                findings.append(f"grew:{kind}:{app}:{base_apps[app]}->{cur_apps[app]}")
             elif cur_apps[app] < base_apps[app]:
-                shrinks.append(
-                    f"shrank:{kind}:{app}:{base_apps[app]}->{cur_apps[app]}")
+                shrinks.append(f"shrank:{kind}:{app}:{base_apps[app]}->{cur_apps[app]}")
         for app in sorted(set(base_apps) - set(cur_apps)):
             if base_apps[app] > 0:
                 shrinks.append(f"migrated:{kind}:{app}:{base_apps[app]}->0")
@@ -52,7 +50,8 @@ def _self_check():
     base = {"private_lcg": {"chess": 2}, "private_splitmix": {"dice": 1}}
     assert check_ratchet(base, base) == ([], [])
     findings, shrinks = check_ratchet(
-        base, {"private_lcg": {"chess": 1}, "test_context_hits": 5})
+        base, {"private_lcg": {"chess": 1}, "test_context_hits": 5}
+    )
     assert findings == [] and len(shrinks) == 2
     findings, _ = check_ratchet(base, {"private_lcg": {"chess": 2, "go": 1}})
     assert "new-app:private_lcg:go" in findings

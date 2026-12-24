@@ -4,11 +4,11 @@
 - **Track / Cells**: Track A (`A853-A855`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - Richard Bellman, *On a Routing Problem*, Quarterly of Applied Mathematics, Vol. 16, No. 1 (April 1958), pp. 87-90 (The RAND Corporation): https://www.cs.yale.edu/homes/lans/readings/routing/bellman-routing-1958.pdf
+  - Richard Bellman, _On a Routing Problem_, Quarterly of Applied Mathematics, Vol. 16, No. 1 (April 1958), pp. 87-90 (The RAND Corporation): https://www.cs.yale.edu/homes/lans/readings/routing/bellman-routing-1958.pdf
 
 ## Overview
 
-In *On a Routing Problem* (1958), Richard Bellman formulates the discrete shortest-path problem across `N` cities with an asymmetric directed travel-time matrix `T = (t_ij)` (`t_ij > 0`) as a dynamic programming functional equation and derives a finite-step iterative relaxation method that became a foundational component of the Bellman-Ford shortest-path algorithm and distance-vector routing protocols.
+In _On a Routing Problem_ (1958), Richard Bellman formulates the discrete shortest-path problem across `N` cities with an asymmetric directed travel-time matrix `T = (t_ij)` (`t_ij > 0`) as a dynamic programming functional equation and derives a finite-step iterative relaxation method that became a foundational component of the Bellman-Ford shortest-path algorithm and distance-vector routing protocols.
 
 ## Mathematical Formulation & Convergence
 

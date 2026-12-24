@@ -315,7 +315,11 @@ pub(super) fn reject_empty_command(job: &Job) -> R<()> {
         return Err(Die(format!(
             "refusing dispatch: empty command for {}@{} — the dispatch producer must supply a non-empty command (#30376)",
             job.repo,
-            if job.git_ref.is_empty() { "(default branch)" } else { &job.git_ref }
+            if job.git_ref.is_empty() {
+                "(default branch)"
+            } else {
+                &job.git_ref
+            }
         )));
     }
     Ok(())

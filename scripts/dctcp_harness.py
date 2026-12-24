@@ -60,7 +60,11 @@ class ReceiverEce:
             self._pending_transition = True
             self._last_marked = ce_marked
         self._since_ack += 1
-        if self._since_ack >= self.ack_every or self._pending_transition and self._since_ack >= self.ack_every:
+        if (
+            self._since_ack >= self.ack_every
+            or self._pending_transition
+            and self._since_ack >= self.ack_every
+        ):
             self._since_ack = 0
             self._pending_transition = False
             return self._last_marked

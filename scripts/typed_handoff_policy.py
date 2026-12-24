@@ -9,6 +9,7 @@ the minimal allowed fields, commit at most once, and support decline,
 cancel, revoke and retry. Imported commands are never executed; a
 missing handler degrades to a portable file offer.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -43,8 +44,9 @@ def resolve_handlers(sel, handlers):
     _check_selection(sel)
     out = []
     for h in handlers or []:
-        if h.get("content_type") == sel["content_type"] and \
-                sel["action"] in h.get("actions", []):
+        if h.get("content_type") == sel["content_type"] and sel["action"] in h.get(
+            "actions", []
+        ):
             out.append(h)
     return out
 
@@ -73,8 +75,7 @@ class Handoff:
 
     def __init__(self, sel, handler, now, ttl=300):
         self.preview = preview(sel, handler, now, ttl)
-        self._payload = {f: sel["fields"][f]
-                         for f in self.preview["allowed_fields"]}
+        self._payload = {f: sel["fields"][f] for f in self.preview["allowed_fields"]}
         self.source_draft = dict(sel["fields"])
         self.state = "previewed"
         self._committed_digest = None
@@ -124,24 +125,34 @@ def plan(sel, handlers, now, chosen=None):
     choice required (never silently pick)."""
     found = resolve_handlers(sel, handlers)
     if not found:
-        return {"kind": "portable_file",
-                "filename": sel["content_type"].replace("/", "-") + ".json",
-                "fields": sorted(sel["fields"])}
+        return {
+            "kind": "portable_file",
+            "filename": sel["content_type"].replace("/", "-") + ".json",
+            "fields": sorted(sel["fields"]),
+        }
     if len(found) > 1 and chosen is None:
         return {"kind": "choose", "handlers": [h["id"] for h in found]}
-    handler = next((h for h in found if h["id"] == chosen), found[0]) \
-        if chosen else found[0]
+    handler = (
+        next((h for h in found if h["id"] == chosen), found[0]) if chosen else found[0]
+    )
     if chosen and handler["id"] != chosen:
         raise HandoffError("chosen handler does not match selection")
     return {"kind": "handoff", "preview": preview(sel, handler, now)}
 
 
 def _self_check():
-    sel = {"content_type": "date/1", "action": "open-draft",
-           "fields": {"date": "2026-12-25", "title": "Dinner",
-                      "private_note": "secret"}}
-    cal = {"id": "calendar", "surface": "web", "content_type": "date/1",
-           "actions": ["open-draft"], "allowed_fields": ["date", "title"]}
+    sel = {
+        "content_type": "date/1",
+        "action": "open-draft",
+        "fields": {"date": "2026-12-25", "title": "Dinner", "private_note": "secret"},
+    }
+    cal = {
+        "id": "calendar",
+        "surface": "web",
+        "content_type": "date/1",
+        "actions": ["open-draft"],
+        "allowed_fields": ["date", "title"],
+    }
     assert plan(sel, [], 0)["kind"] == "portable_file"
     h = Handoff(sel, cal, 100)
     assert h.preview["withheld_fields"] == ["private_note"]

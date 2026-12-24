@@ -16,33 +16,30 @@ import sys
 
 OPTIONS = {
     "DEBUG": {
-        "adds": ["Disabled Nodes", "Parallel Safe", "extParam",
-                 "allParam"],
-        "safe_when": ["interactive session", "replica",
-                      "quiet primary"],
-        "unsafe_when": ["shared_preload_libraries",
-                        "hot OLTP path", "untrusted SQL"],
+        "adds": ["Disabled Nodes", "Parallel Safe", "extParam", "allParam"],
+        "safe_when": ["interactive session", "replica", "quiet primary"],
+        "unsafe_when": ["shared_preload_libraries", "hot OLTP path", "untrusted SQL"],
     },
     "RANGE_TABLE": {
         "adds": ["Range Table"],
-        "safe_when": ["interactive session", "replica",
-                      "quiet primary"],
-        "unsafe_when": ["shared_preload_libraries",
-                        "hot OLTP path", "untrusted SQL"],
+        "safe_when": ["interactive session", "replica", "quiet primary"],
+        "unsafe_when": ["shared_preload_libraries", "hot OLTP path", "untrusted SQL"],
     },
 }
 
 WORKED_EXAMPLE = {
     "query": "EXPLAIN (DEBUG) SELECT * FROM t WHERE id = $1;",
-    "plan": ("Seq Scan on t\n"
-             "  Filter: (id = $1)\n"
-             "  Disabled Nodes: Index Scan\n"
-             "  Parallel Safe: true\n"
-             "  extParam: $1\n"
-             "  allParam: $1"),
+    "plan": (
+        "Seq Scan on t\n"
+        "  Filter: (id = $1)\n"
+        "  Disabled Nodes: Index Scan\n"
+        "  Parallel Safe: true\n"
+        "  extParam: $1\n"
+        "  allParam: $1"
+    ),
     "interpretation": "The index path exists but is disabled in this "
-                      "session; $1 is an external parameter, so the "
-                      "plan is the generic shape for any id value.",
+    "session; $1 is an external parameter, so the "
+    "plan is the generic shape for any id value.",
 }
 
 
@@ -66,20 +63,30 @@ def validate_example(option, plan_text):
     """A worked example must show every section the option adds."""
     spec = OPTIONS.get(option.upper())
     if spec is None:
-        return {"valid": False,
-                "findings": [{"code": "unknown-option",
-                              "detail": option}]}
-    findings = [{"code": "missing-section", "detail": section}
-                for section in spec["adds"] if section not in plan_text]
+        return {
+            "valid": False,
+            "findings": [{"code": "unknown-option", "detail": option}],
+        }
+    findings = [
+        {"code": "missing-section", "detail": section}
+        for section in spec["adds"]
+        if section not in plan_text
+    ]
     return {"valid": not findings, "findings": findings}
 
 
 def check_version(major):
     """pg_overexplain ships with PostgreSQL 18 contrib."""
     if major < 18:
-        return {"valid": False, "findings": [
-            {"code": "version-too-old",
-             "detail": f"pg_overexplain needs PostgreSQL 18+, got {major}"}]}
+        return {
+            "valid": False,
+            "findings": [
+                {
+                    "code": "version-too-old",
+                    "detail": f"pg_overexplain needs PostgreSQL 18+, got {major}",
+                }
+            ],
+        }
     return {"valid": True, "findings": []}
 
 

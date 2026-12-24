@@ -8,6 +8,7 @@ Q16.16 fixed-point math. All operations are integer-only and
 platform-independent, so identical inputs step identically anywhere.
 The Roc package port remains on the umbrella.
 """
+
 from __future__ import annotations
 
 MASK64 = (1 << 64) - 1
@@ -67,7 +68,9 @@ class BitBoard:
 class DenseGrid:
     """Checked row-major grid with an explicit cell budget."""
 
-    def __init__(self, width: int, height: int, fill: int = 0, max_cells: int = 1 << 20):
+    def __init__(
+        self, width: int, height: int, fill: int = 0, max_cells: int = 1 << 20
+    ):
         if width <= 0 or height <= 0:
             raise SimError("grid dimensions must be positive")
         if width * height > max_cells:
@@ -173,7 +176,9 @@ def fx_add(a: int, b: int) -> int:
 def fx_mul(a: int, b: int) -> int:
     # Round half away from zero on the discarded fraction.
     product = a * b
-    rounded = (product + (1 << 15)) >> 16 if product >= 0 else -((-product + (1 << 15)) >> 16)
+    rounded = (
+        (product + (1 << 15)) >> 16 if product >= 0 else -((-product + (1 << 15)) >> 16)
+    )
     return _fx_clamp_check(rounded)
 
 
@@ -192,6 +197,7 @@ def fx_sqrt(a: int) -> int:
     if a < 0:
         raise SimError("sqrt of negative fixed-point")
     import math
+
     return math.isqrt(a << 16)
 
 

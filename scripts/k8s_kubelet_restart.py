@@ -6,6 +6,7 @@ probe state must be preserved so pods do not flap NotReady (and drop
 out of Service endpoints) merely because kubelet restarted. A real
 container exit is different -- readiness may legitimately drop then.
 """
+
 from __future__ import annotations
 
 import sys
@@ -33,7 +34,8 @@ def assess_restart(before, after, kubelet_restart_only: bool = True) -> list[str
         if kubelet_restart_only and a.restart_count != b.restart_count:
             errors.append(
                 f"{b.name}: restartCount changed {b.restart_count} -> "
-                f"{a.restart_count} on kubelet restart alone")
+                f"{a.restart_count} on kubelet restart alone"
+            )
         if not a.running:
             continue  # real exit: readiness drop is legitimate
         if b.started and not a.started:
@@ -41,7 +43,8 @@ def assess_restart(before, after, kubelet_restart_only: bool = True) -> list[str
         if b.ready and not a.ready:
             errors.append(
                 f"{b.name}: Ready flapped True -> False across kubelet "
-                "restart; pod would leave Service endpoints")
+                "restart; pod would leave Service endpoints"
+            )
         if a.ready and not a.started:
             errors.append(f"{b.name}: Ready=True while Started=False")
     for a in after:

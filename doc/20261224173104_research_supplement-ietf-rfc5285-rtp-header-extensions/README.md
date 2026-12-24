@@ -4,7 +4,7 @@
 - **Track / Cells**: Track B (`B850-B852`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - D. Singer, H. Desineni, *A General Mechanism for RTP Header Extensions*, IETF Proposed Standard, July 2008: https://www.rfc-editor.org/rfc/rfc5285.html
+  - D. Singer, H. Desineni, _A General Mechanism for RTP Header Extensions_, IETF Proposed Standard, July 2008: https://www.rfc-editor.org/rfc/rfc5285.html
   - Successor specification: RFC 8285 (D. Singer, H. Desineni, R. Even, Ed., October 2017, obsoletes RFC 5285): https://www.rfc-editor.org/info/rfc8285/
 
 ## Overview
@@ -21,7 +21,7 @@ RFC 5285 defines a general, multiplexed framing mechanism inside the RTP fixed h
 ## Transmission Guidance & Evolution to RFC 8285
 
 - **Send only when needed**: To avoid unnecessary MTU expansion, extensions should only be included when required (for example, at most once per independently decodable set of media frames when packets share fate).
-- **IANA Registry**: Established the *RTP Compact Header Extensions* registry mapping extension URIs to formal specifications.
+- **IANA Registry**: Established the _RTP Compact Header Extensions_ registry mapping extension URIs to formal specifications.
 - **RFC 8285 update**: RFC 8285 obsoleted RFC 5285 in October 2017 primarily to permit mixing one-byte and two-byte header extension packets within the same RTP stream (though still never within the same packet), negotiated via the SDP `a=extmap-allow-mixed` attribute.
 
 ## Applicability to `developing-today/code`

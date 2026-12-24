@@ -11,6 +11,7 @@ read-authority resolution object -> user default -> server config
 Two-way sync, database views, and formula re-execution are v1
 non-goals and are refused, not silently approximated.
 """
+
 from __future__ import annotations
 import hashlib, json
 
@@ -27,12 +28,14 @@ def to_ir(page):
     Identity is the Notion id; provenance and raw are preserved."""
     if not isinstance(page, dict) or not page.get("id"):
         raise ImportError_("page without id cannot be imported")
-    return {"source_id": page["id"], "title": page.get("title", ""),
-            "blocks": list(page.get("blocks", [])),
-            "links": list(page.get("links", [])),
-            "provenance": {"source": "notion",
-                           "reader": page.get("reader", "api")},
-            "raw": page.get("raw")}
+    return {
+        "source_id": page["id"],
+        "title": page.get("title", ""),
+        "blocks": list(page.get("blocks", [])),
+        "links": list(page.get("links", [])),
+        "provenance": {"source": "notion", "reader": page.get("reader", "api")},
+        "raw": page.get("raw"),
+    }
 
 
 def plan_import(existing, incoming):
@@ -41,15 +44,16 @@ def plan_import(existing, incoming):
     creates, updates, unchanged = [], [], []
     for item in incoming:
         sid = item["source_id"]
-        digest = hashlib.sha256(json.dumps([item["title"], item["blocks"]]).encode()).hexdigest()
+        digest = hashlib.sha256(
+            json.dumps([item["title"], item["blocks"]]).encode()
+        ).hexdigest()
         if sid not in existing:
             creates.append(sid)
         elif existing[sid] != digest:
             updates.append(sid)
         else:
             unchanged.append(sid)
-    return {"creates": creates, "updates": updates,
-            "unchanged": unchanged}
+    return {"creates": creates, "updates": updates, "unchanged": unchanged}
 
 
 def rewrite_links(item, id_map):
@@ -70,19 +74,23 @@ def fidelity_manifest(items, dropped):
     for entry in dropped:
         if not entry.get("page") or not entry.get("feature"):
             raise ImportError_("dropped feature must name page+feature")
-    named = [{**e, "reason": "v1 non-goal"} if e["feature"] in NON_GOALS
-             else dict(e) for e in dropped]
-    return {"pages": len(items), "dropped": named,
-            "lossless": not dropped}
+    named = [
+        {**e, "reason": "v1 non-goal"} if e["feature"] in NON_GOALS else dict(e)
+        for e in dropped
+    ]
+    return {"pages": len(items), "dropped": named, "lossless": not dropped}
 
 
-def resolve_read_authority(object_rule=None, user_default=None,
-                           server_config=None, notion_sharing=None):
+def resolve_read_authority(
+    object_rule=None, user_default=None, server_config=None, notion_sharing=None
+):
     """First set rule in AUTHORITY_ORDER wins. Notion sharing never
     creates an ID grant in v1, so it is ignored by construction."""
-    for name, rule in (("object", object_rule),
-                       ("user-default", user_default),
-                       ("server-config", server_config)):
+    for name, rule in (
+        ("object", object_rule),
+        ("user-default", user_default),
+        ("server-config", server_config),
+    ):
         if rule:
             return {"rule": rule, "from": name, "grants_created": 0}
     return {"rule": "public", "from": "public", "grants_created": 0}

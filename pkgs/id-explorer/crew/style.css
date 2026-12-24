@@ -8,8 +8,7 @@
   --rule: var(--id-border, #cbdedc);
   color: var(--ink);
   background: var(--id-bg, #e7f1ed);
-  font:
-    100% / 1.5 var(--id-font, system-ui, sans-serif);
+  font: 100% / 1.5 var(--id-font, system-ui, sans-serif);
 }
 body {
   margin: 0;
@@ -18,11 +17,8 @@ body {
     linear-gradient(#102942 0 24rem, transparent 24rem);
   min-height: 100vh;
   min-height: 100dvh;
-  padding:
-    max(0px, env(safe-area-inset-top, 0px))
-    max(0px, env(safe-area-inset-right, 0px))
-    max(0px, env(safe-area-inset-bottom, 0px))
-    max(0px, env(safe-area-inset-left, 0px));
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
 }
 header,
 main {

@@ -49,12 +49,19 @@ def evaluate(apps):
 
 
 def _self_check():
-    good = [{
-        "name": "battleship", "migrated": True, "uses_commit": True,
-        "uses_reveal": True, "legacy_commitment": False, "salt_bytes": 32,
-        "salt_source": "csprng", "plaintext_in_projection": False,
-        "per_viewer_projection": True,
-    }]
+    good = [
+        {
+            "name": "battleship",
+            "migrated": True,
+            "uses_commit": True,
+            "uses_reveal": True,
+            "legacy_commitment": False,
+            "salt_bytes": 32,
+            "salt_source": "csprng",
+            "plaintext_in_projection": False,
+            "per_viewer_projection": True,
+        }
+    ]
     assert evaluate(good) == []
     bad = [dict(good[0], salt_bytes=8)]
     assert evaluate(bad), "short salt must be a finding"

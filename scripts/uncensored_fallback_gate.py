@@ -71,9 +71,15 @@ def missing_evidence(candidate: dict) -> list[str]:
     return missing
 
 
-def fallback_decision(*, rejection: dict, candidate: dict, data_class: str,
-                      lawful_work_attested: bool, already_failed_over: bool = False,
-                      explicit_sensitive_approval: bool = False) -> dict:
+def fallback_decision(
+    *,
+    rejection: dict,
+    candidate: dict,
+    data_class: str,
+    lawful_work_attested: bool,
+    already_failed_over: bool = False,
+    explicit_sensitive_approval: bool = False,
+) -> dict:
     """Allow at most one per-request failover, and only on full evidence."""
     reasons: list[str] = []
     classification = classify_rejection(rejection)
@@ -88,8 +94,7 @@ def fallback_decision(*, rejection: dict, candidate: dict, data_class: str,
     elif data_class == "secret":
         reasons.append("secret data never leaves for a fallback lane")
     elif data_class == "sensitive" and not (
-        candidate.get("zero_retention_verified") is True
-        and explicit_sensitive_approval
+        candidate.get("zero_retention_verified") is True and explicit_sensitive_approval
     ):
         reasons.append("sensitive data requires verified zero retention and approval")
     missing = missing_evidence(candidate)
@@ -105,8 +110,9 @@ def fallback_decision(*, rejection: dict, candidate: dict, data_class: str,
     }
 
 
-def telemetry_record(*, provider: str, model_id: str, rejection_kind: str,
-                     outcome: str) -> dict:
+def telemetry_record(
+    *, provider: str, model_id: str, rejection_kind: str, outcome: str
+) -> dict:
     """Telemetry names the route and outcome, never prompt content."""
     if outcome not in ("accepted", "refused", "failed", "not_attempted"):
         raise ValueError("unknown fallback outcome")

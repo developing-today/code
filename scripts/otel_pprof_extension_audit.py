@@ -11,6 +11,7 @@ An extension that is defined but never enabled, or enabled but
 never defined, is also a finding: both mean the operator's intent
 and the running collector disagree.
 """
+
 from __future__ import annotations
 
 import re
@@ -33,7 +34,7 @@ def split_endpoint(endpoint):
         end = endpoint.find("]")
         if end < 0:
             raise PprofAuditError(f"endpoint {endpoint!r}: unclosed '['")
-        host, rest = endpoint[1:end], endpoint[end + 1:]
+        host, rest = endpoint[1:end], endpoint[end + 1 :]
         if rest == "":
             return host, DEFAULT_PORT
         if not rest.startswith(":") or not rest[1:].isdigit():
@@ -71,8 +72,7 @@ def audit_config(config, environment="production"):
     findings = []
     name, block = _pprof_block(config)
     enabled = _enabled_extensions(config)
-    enabled_pprof = [e for e in enabled
-                     if e == "pprof" or e.startswith("pprof/")]
+    enabled_pprof = [e for e in enabled if e == "pprof" or e.startswith("pprof/")]
     if block is None:
         if enabled_pprof:
             findings.append("pprof-enabled-not-defined")
@@ -134,31 +134,44 @@ def audit_text(text, environment="production"):
                 if km:
                     raw = km.group(2).strip("'\"")
                     try:
-                        block[km.group(1)] = float(raw) \
-                            if km.group(1) in FRACTION_KEYS else raw
+                        block[km.group(1)] = (
+                            float(raw) if km.group(1) in FRACTION_KEYS else raw
+                        )
                     except ValueError:
                         block[km.group(1)] = raw
                 continue
         em = re.match(r"extensions:\s*\[(.*)\]\s*$", stripped)
         if em:
-            enabled = [e.strip().strip("'\"")
-                       for e in em.group(1).split(",") if e.strip()]
-    config = {"extensions": {"pprof": block} if block else {},
-              "service": {"extensions": enabled}}
+            enabled = [
+                e.strip().strip("'\"") for e in em.group(1).split(",") if e.strip()
+            ]
+    config = {
+        "extensions": {"pprof": block} if block else {},
+        "service": {"extensions": enabled},
+    }
     if not block and "pprof" not in text:
         return findings
     return audit_config(config, environment)
 
 
 def _self_check():
-    good = {"extensions": {"pprof": {"endpoint": "localhost:1777",
-                                     "block_profile_fraction": 0,
-                                     "mutex_profile_fraction": 0}},
-            "service": {"extensions": ["pprof"]}}
+    good = {
+        "extensions": {
+            "pprof": {
+                "endpoint": "localhost:1777",
+                "block_profile_fraction": 0,
+                "mutex_profile_fraction": 0,
+            }
+        },
+        "service": {"extensions": ["pprof"]},
+    }
     assert audit_config(good) == []
-    bad = {"extensions": {"pprof": {"endpoint": "0.0.0.0:1777",
-                                    "block_profile_fraction": 0.5}},
-           "service": {"extensions": ["pprof"]}}
+    bad = {
+        "extensions": {
+            "pprof": {"endpoint": "0.0.0.0:1777", "block_profile_fraction": 0.5}
+        },
+        "service": {"extensions": ["pprof"]},
+    }
     got = audit_config(bad)
     assert "pprof-bound-all-interfaces" in got, got
     assert "pprof-block_profile_fraction-nonzero-in-production" in got

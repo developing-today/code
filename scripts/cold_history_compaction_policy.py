@@ -9,6 +9,7 @@ manifest last, readers never see a partial seal), and how the
 monthly PUT/storage budget bounds a compaction pass. No Parquet,
 Iceberg or S3 wiring here; this decides, the compactor executes.
 """
+
 from __future__ import annotations
 
 MIN_SEGMENT_BYTES = 64 * 1024 * 1024
@@ -44,8 +45,9 @@ def plan_pass(segments, now, budget_puts=MAX_PUTS_PER_PASS):
     if budget_puts <= 0 or budget_puts > MAX_PUTS_PER_PASS:
         raise CompactionError("PUT budget out of bounds")
     cold = [s for s in segments if eligible(s, now)]
-    cold.sort(key=lambda s: (s["tenant"], s["graph"], s["predicate"],
-                             s["subject"], s["seq"]))
+    cold.sort(
+        key=lambda s: (s["tenant"], s["graph"], s["predicate"], s["subject"], s["seq"])
+    )
     groups, current, size = [], [], 0
     for seg in cold:
         if seg["bytes"] <= 0:
@@ -62,10 +64,14 @@ def plan_pass(segments, now, budget_puts=MAX_PUTS_PER_PASS):
         groups.append(current)
     if len(groups) > budget_puts:
         raise CompactionError(
-            f"pass needs {len(groups)} PUTs over budget {budget_puts}")
-    return {"groups": groups, "puts": len(groups),
-            "commit_order": ["data_objects", "signed_manifest"],
-            "partial_seal_visible": False}
+            f"pass needs {len(groups)} PUTs over budget {budget_puts}"
+        )
+    return {
+        "groups": groups,
+        "puts": len(groups),
+        "commit_order": ["data_objects", "signed_manifest"],
+        "partial_seal_visible": False,
+    }
 
 
 def cost_ok(tb, monthly_usd):
@@ -76,10 +82,20 @@ def cost_ok(tb, monthly_usd):
 
 def self_check():
     now = MIN_COLD_AGE_SECONDS + 100
-    segs = [{"id": f"s{i}", "tenant": "t", "graph": "g",
-             "predicate": "p", "subject": "x", "seq": i,
-             "bytes": 32 * 1024 * 1024, "signed": True,
-             "newest_event_at": 0} for i in range(4)]
+    segs = [
+        {
+            "id": f"s{i}",
+            "tenant": "t",
+            "graph": "g",
+            "predicate": "p",
+            "subject": "x",
+            "seq": i,
+            "bytes": 32 * 1024 * 1024,
+            "signed": True,
+            "newest_event_at": 0,
+        }
+        for i in range(4)
+    ]
     plan = plan_pass(segs, now)
     assert plan["puts"] == 2 and not plan["partial_seal_visible"]
     assert cost_ok(2, 25) and not cost_ok(1, 20)

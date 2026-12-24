@@ -9,6 +9,7 @@ fleet placement send producer=fleet-queue-placement and refuse empty
 commands; this guard pins the dispatch-record contract every producer
 must satisfy before any network call.
 """
+
 import re
 import sys
 
@@ -38,7 +39,9 @@ def findings(record):
     run_name = record.get("run_name")
     if isinstance(producer, str) and producer.strip() and isinstance(run_name, str):
         if producer.strip() not in run_name:
-            out.append("run_name does not carry the producer: failure cannot be routed back")
+            out.append(
+                "run_name does not carry the producer: failure cannot be routed back"
+            )
     if record.get("dispatched") is True and out:
         out.append("record was dispatched despite contract violations")
     return out

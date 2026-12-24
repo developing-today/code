@@ -8,6 +8,7 @@ authorizer never possesses or can use the ID key; an authenticated
 OIDC session or a password reset is never sufficient to update a
 binding; login success alone never authorises an ID operation.
 """
+
 from __future__ import annotations
 
 BINDING_DOMAIN = "id/login-binding/v1"
@@ -18,13 +19,18 @@ def check_binding(binding: dict) -> list[str]:
     findings: list[str] = []
     if binding.get("domain") != BINDING_DOMAIN:
         findings.append("bad-binding-domain")
-    for field in ("id_public_key", "custody_profile",
-                  "recovery_commitment_hash", "signature"):
+    for field in (
+        "id_public_key",
+        "custody_profile",
+        "recovery_commitment_hash",
+        "signature",
+    ):
         if not binding.get(field):
             findings.append(f"binding-missing-{field}")
     pointer = binding.get("account_pointer") or {}
-    if not (pointer.get("issuer") and pointer.get("subject_hash")) \
-            and not pointer.get("opaque_account_id"):
+    if not (pointer.get("issuer") and pointer.get("subject_hash")) and not pointer.get(
+        "opaque_account_id"
+    ):
         findings.append("binding-missing-account-pointer")
     if binding.get("authorizer_holds_id_key"):
         findings.append("authorizer-holds-id-key")
@@ -74,12 +80,20 @@ def check_opaque_flow(flow: dict) -> list[str]:
 
 
 def main() -> int:
-    assert check_binding({
-        "domain": BINDING_DOMAIN, "id_public_key": "pk",
-        "custody_profile": "user-held-blob",
-        "recovery_commitment_hash": "h", "signature": "sig",
-        "account_pointer": {"issuer": "iss", "subject_hash": "sh"},
-        "authorizer_holds_id_key": False}) == []
+    assert (
+        check_binding(
+            {
+                "domain": BINDING_DOMAIN,
+                "id_public_key": "pk",
+                "custody_profile": "user-held-blob",
+                "recovery_commitment_hash": "h",
+                "signature": "sig",
+                "account_pointer": {"issuer": "iss", "subject_hash": "sh"},
+                "authorizer_holds_id_key": False,
+            }
+        )
+        == []
+    )
     assert check_binding_update({"authority": "id-key-signature"}) == []
     print("keyless_custody_login_guard self-check ok")
     return 0

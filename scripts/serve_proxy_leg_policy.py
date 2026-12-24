@@ -9,6 +9,7 @@ PING after 25s (+-20% jitter), dead after three unanswered
 PINGs, silent legs close into the resume window.  The proxy
 forwards ciphertext only -- it never holds plaintext.
 """
+
 from __future__ import annotations
 
 LEG_CLASSES = ("connect", "websocket")

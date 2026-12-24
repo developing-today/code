@@ -8,6 +8,7 @@ judges a launch ledger: one task gets one live session per window, every
 launch carries a claim and an idempotency key, and an ambiguous timeout
 must be verified before any relaunch.
 """
+
 from __future__ import annotations
 
 
@@ -42,11 +43,27 @@ def evaluate(launches, window_s=300):
 
 
 def _self_check():
-    ok = [{"task_id": "t1", "session_id": "s1", "launched_at": 0,
-           "claim_id": "c1", "idempotency_key": "k1", "prompt_status": "acked"}]
+    ok = [
+        {
+            "task_id": "t1",
+            "session_id": "s1",
+            "launched_at": 0,
+            "claim_id": "c1",
+            "idempotency_key": "k1",
+            "prompt_status": "acked",
+        }
+    ]
     assert evaluate(ok) == []
-    dup = ok + [{"task_id": "t1", "session_id": "s2", "launched_at": 60,
-                 "claim_id": "c1", "idempotency_key": "k2", "prompt_status": "acked"}]
+    dup = ok + [
+        {
+            "task_id": "t1",
+            "session_id": "s2",
+            "launched_at": 60,
+            "claim_id": "c1",
+            "idempotency_key": "k2",
+            "prompt_status": "acked",
+        }
+    ]
     assert {f["code"] for f in evaluate(dup)} == {"duplicate-launch"}
     print("dispatch_duplicate_launch_guard self-check ok")
 

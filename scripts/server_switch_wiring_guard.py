@@ -43,8 +43,11 @@ def check_wiring(wiring):
     present = [s for s in steps if s in REQUIRED_STEPS]
     if present != sorted(present, key=REQUIRED_STEPS.index):
         findings.append("steps-out-of-order")
-    if present and present[-1] != "reload-changed-assets" \
-            and "reload-changed-assets" in present:
+    if (
+        present
+        and present[-1] != "reload-changed-assets"
+        and "reload-changed-assets" in present
+    ):
         findings.append("asset-reload-not-last")
     rollback = wiring.get("rollback")
     if not rollback or not str(rollback).strip():
@@ -53,16 +56,24 @@ def check_wiring(wiring):
 
 
 def _self_check():
-    good = {"steps": list(REQUIRED_STEPS),
-            "hooks": {s: True for s in REQUIRED_STEPS},
-            "rollback": "stay on origin server; drafts already preserved",
-            "target_validated": True}
+    good = {
+        "steps": list(REQUIRED_STEPS),
+        "hooks": {s: True for s in REQUIRED_STEPS},
+        "rollback": "stay on origin server; drafts already preserved",
+        "target_validated": True,
+    }
     assert check_wiring(good) == []
     bad = dict(good, hooks={**good["hooks"], "preserve-drafts": False})
     assert check_wiring(bad) == ["missing-hook:preserve-drafts"]
-    swapped = dict(good, steps=["refresh-identity", "preserve-drafts",
-                                "reconnect-world-socket",
-                                "reload-changed-assets"])
+    swapped = dict(
+        good,
+        steps=[
+            "refresh-identity",
+            "preserve-drafts",
+            "reconnect-world-socket",
+            "reload-changed-assets",
+        ],
+    )
     assert "steps-out-of-order" in check_wiring(swapped)
     print("server_switch_wiring_guard self-check ok")
 

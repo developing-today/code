@@ -14,6 +14,7 @@ source host is retired or unreachable past the adoption window --
 never while the source is healthy, which would split-brain).
 Pure policy core; host state-machine wiring remains on #22236.
 """
+
 import hashlib
 import sys
 
@@ -30,9 +31,12 @@ def _jitter(world_id, cadence):
 
 
 class DrillPolicy:
-    def __init__(self, cadence=DEFAULT_CADENCE_SECONDS,
-                 grace=DEFAULT_GRACE_SECONDS,
-                 adopt_window=DEFAULT_ADOPT_WINDOW_SECONDS):
+    def __init__(
+        self,
+        cadence=DEFAULT_CADENCE_SECONDS,
+        grace=DEFAULT_GRACE_SECONDS,
+        adopt_window=DEFAULT_ADOPT_WINDOW_SECONDS,
+    ):
         if min(cadence, grace, adopt_window) <= 0:
             raise ValueError("cadence, grace and adopt_window positive")
         self.cadence = cadence
@@ -44,16 +48,17 @@ class DrillPolicy:
         (signalled by returning None)."""
         if last_success_at is None:
             return None
-        return last_success_at + self.cadence + _jitter(world_id,
-                                                         self.cadence)
+        return last_success_at + self.cadence + _jitter(world_id, self.cadence)
 
-    def status(self, world_id, last_success_at, last_attempt_at,
-               last_attempt_ok, now):
+    def status(self, world_id, last_success_at, last_attempt_at, last_attempt_ok, now):
         """One of 'ok', 'due', 'alarm' with a named reason."""
         if last_success_at is None:
             return "alarm", "no successful restore drill on record"
-        if last_attempt_at is not None and not last_attempt_ok \
-                and last_attempt_at > last_success_at:
+        if (
+            last_attempt_at is not None
+            and not last_attempt_ok
+            and last_attempt_at > last_success_at
+        ):
             if now - last_attempt_at > self.grace:
                 return "alarm", "failed drill not followed by success"
             return "due", "retry after failed drill"
@@ -64,9 +69,16 @@ class DrillPolicy:
             return "due", "cadence reached"
         return "ok", "drill current"
 
-    def may_adopt(self, world_id, last_success_at, drill_checksum,
-                  head_checksum, source_state, source_unreachable_since,
-                  now):
+    def may_adopt(
+        self,
+        world_id,
+        last_success_at,
+        drill_checksum,
+        head_checksum,
+        source_state,
+        source_unreachable_since,
+        now,
+    ):
         """Cross-host adoption gate. Returns (bool, reason)."""
         if last_success_at is None:
             return False, "no successful drill to adopt from"
@@ -79,8 +91,10 @@ class DrillPolicy:
         if source_state == "retired":
             return True, "source retired, drill current and matching"
         if source_state == "unreachable":
-            if source_unreachable_since is None or \
-                    now - source_unreachable_since < self.adopt_window:
+            if (
+                source_unreachable_since is None
+                or now - source_unreachable_since < self.adopt_window
+            ):
                 return False, "source unreachable but adoption window open"
             return True, "source unreachable past adoption window"
         return False, f"unknown source state {source_state!r}"

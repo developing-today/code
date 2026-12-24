@@ -13,6 +13,7 @@ usage from an expired window never leaks into the next. Pure policy
 core; host wiring (provider metering, ceilings, audit log) remains
 on #22152.
 """
+
 import sys
 
 DEFAULT_WINDOW_SECONDS = 3600
@@ -23,8 +24,12 @@ GUEST_SHARE = 0.5
 
 
 class QuotaLedger:
-    def __init__(self, budget=DEFAULT_ACCOUNT_BUDGET,
-                 window=DEFAULT_WINDOW_SECONDS, guest_share=GUEST_SHARE):
+    def __init__(
+        self,
+        budget=DEFAULT_ACCOUNT_BUDGET,
+        window=DEFAULT_WINDOW_SECONDS,
+        guest_share=GUEST_SHARE,
+    ):
         if budget <= 0 or window <= 0:
             raise ValueError("budget and window must be positive")
         if not 0 < guest_share <= 1:
@@ -70,11 +75,16 @@ class QuotaLedger:
             return False, "account budget exhausted for window"
         self._account_used += amount
         self._guest_used[guest] = self._guest_used.get(guest, 0) + amount
-        self.audit.append({
-            "account": account, "guest": guest, "grant_id": grant_id,
-            "amount": amount, "at": now,
-            "window_start": self._window_start,
-        })
+        self.audit.append(
+            {
+                "account": account,
+                "guest": guest,
+                "grant_id": grant_id,
+                "amount": amount,
+                "at": now,
+                "window_start": self._window_start,
+            }
+        )
         return True, "admitted"
 
     def remaining(self, now):

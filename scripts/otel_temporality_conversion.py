@@ -8,6 +8,7 @@ series must be evicted (``max_staleness``) or state leaks forever. This module
 models both conversions (including counter-reset handling) and audits config
 bounds.
 """
+
 from __future__ import annotations
 
 BYTES_PER_SERIES = 256  # key + last value + timestamps, order of magnitude
@@ -30,8 +31,11 @@ class DeltaToCumulative:
         return total
 
     def _evict(self, now):
-        stale = [s for s, (_, seen) in self._state.items()
-                 if now - seen > self.max_staleness_s]
+        stale = [
+            s
+            for s, (_, seen) in self._state.items()
+            if now - seen > self.max_staleness_s
+        ]
         for s in stale:
             del self._state[s]
 
@@ -62,8 +66,11 @@ class CumulativeToDelta:
         return cumulative - prev[0]
 
     def _evict(self, now):
-        stale = [s for s, (_, seen) in self._state.items()
-                 if now - seen > self.max_staleness_s]
+        stale = [
+            s
+            for s, (_, seen) in self._state.items()
+            if now - seen > self.max_staleness_s
+        ]
         for s in stale:
             del self._state[s]
 
@@ -77,15 +84,23 @@ def audit(cfg):
     findings = []
     processors = cfg.get("processors", [])
     if "deltatocumulative" in processors and "cumulativetodelta" in processors:
-        findings.append(("warning",
-                         "both temporality converters in one pipeline: "
-                         "round-tripping loses the first point of every "
-                         "series and adds state for nothing"))
+        findings.append(
+            (
+                "warning",
+                "both temporality converters in one pipeline: "
+                "round-tripping loses the first point of every "
+                "series and adds state for nothing",
+            )
+        )
     staleness = cfg.get("max_staleness_s")
     if staleness is None:
-        findings.append(("error",
-                         "max_staleness not set: state for dead series is "
-                         "never evicted and memory grows without bound"))
+        findings.append(
+            (
+                "error",
+                "max_staleness not set: state for dead series is "
+                "never evicted and memory grows without bound",
+            )
+        )
     elif staleness <= 0:
         findings.append(("error", "max_staleness must be positive"))
     series = cfg.get("expected_series")
@@ -93,9 +108,13 @@ def audit(cfg):
     if series is not None and budget is not None:
         need = series * BYTES_PER_SERIES
         if need > budget:
-            findings.append(("error",
-                             f"state for {series} series needs ~{need} bytes "
-                             f"> budget {budget}; add memory_limiter / shard"))
+            findings.append(
+                (
+                    "error",
+                    f"state for {series} series needs ~{need} bytes "
+                    f"> budget {budget}; add memory_limiter / shard",
+                )
+            )
     return findings
 
 
@@ -108,8 +127,17 @@ def _self_check():
     assert c.add("a", 100, now=0) is None
     assert c.add("a", 130, now=10) == 30
     assert c.add("a", 4, now=20) == 4  # reset
-    assert audit({"processors": ["deltatocumulative"], "max_staleness_s": 300,
-                  "expected_series": 1000, "memory_budget_bytes": 10**7}) == []
+    assert (
+        audit(
+            {
+                "processors": ["deltatocumulative"],
+                "max_staleness_s": 300,
+                "expected_series": 1000,
+                "memory_budget_bytes": 10**7,
+            }
+        )
+        == []
+    )
     print("otel_temporality_conversion self-check ok")
 
 

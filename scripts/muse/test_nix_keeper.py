@@ -214,12 +214,8 @@ class KeeperTests(unittest.TestCase):
             state.symlink_to(victim, target_is_directory=True)
             with self.assertRaises(ValueError):
                 k.check_store(db, state / "nix-validpaths.max")
-            self.assertEqual(
-                (victim / "nix-validpaths.max").read_text(), "1\n"
-            )
-            self.assertEqual(
-                [p.name for p in victim.iterdir()], ["nix-validpaths.max"]
-            )
+            self.assertEqual((victim / "nix-validpaths.max").read_text(), "1\n")
+            self.assertEqual([p.name for p in victim.iterdir()], ["nix-validpaths.max"])
 
     def test_watermark_grandparent_symlink_is_refused(self):
         """Oracle: a symlinked state dir above fleet/ never redirects."""

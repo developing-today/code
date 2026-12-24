@@ -8,6 +8,7 @@ revocation removes the source excerpt from new reads and exports, and
 the Web Annotation JSON export is bounded and round-trips. Selector /
 ambiguity handling stays with #22586; host wiring stays on #22590.
 """
+
 from __future__ import annotations
 
 import copy
@@ -18,16 +19,20 @@ MAX_EXPORT_BYTES = 512 * 1024
 
 class Shelf:
     def __init__(self):
-        self.citations = {}   # id -> {selector, source_revision, excerpt, note, revoked}
+        self.citations = {}  # id -> {selector, source_revision, excerpt, note, revoked}
         self.collections = {}  # name -> set(citation_id)
-        self.tags = {}         # citation_id -> set(tag)
+        self.tags = {}  # citation_id -> set(tag)
 
     def add_citation(self, cid, selector, source_revision, excerpt, note=None):
         if cid in self.citations:
             raise ValueError(f"duplicate citation {cid}")
-        self.citations[cid] = {"selector": selector,
-                               "source_revision": source_revision,
-                               "excerpt": excerpt, "note": note, "revoked": False}
+        self.citations[cid] = {
+            "selector": selector,
+            "source_revision": source_revision,
+            "excerpt": excerpt,
+            "note": note,
+            "revoked": False,
+        }
         self.tags[cid] = set()
 
     def add_to_collection(self, name, cid):
@@ -62,13 +67,23 @@ class Shelf:
             target = {"source": c["source_revision"], "selector": c["selector"]}
             if not c["revoked"] and c["excerpt"] is not None:
                 target["excerpt"] = c["excerpt"]
-            items.append({"id": cid, "type": "Annotation", "body": body,
-                          "target": target,
-                          "collections": sorted(n for n, m in self.collections.items()
-                                                if cid in m),
-                          "tags": sorted(self.tags[cid])})
-        blob = json.dumps({"type": "AnnotationCollection", "items": items},
-                          ensure_ascii=False, sort_keys=True)
+            items.append(
+                {
+                    "id": cid,
+                    "type": "Annotation",
+                    "body": body,
+                    "target": target,
+                    "collections": sorted(
+                        n for n, m in self.collections.items() if cid in m
+                    ),
+                    "tags": sorted(self.tags[cid]),
+                }
+            )
+        blob = json.dumps(
+            {"type": "AnnotationCollection", "items": items},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
         if len(blob.encode()) > max_bytes:
             raise ValueError("export-bound-exceeded")
         return blob
@@ -79,9 +94,13 @@ class Shelf:
         shelf = cls()
         for it in data["items"]:
             t = it["target"]
-            shelf.add_citation(it["id"], t["selector"], t["source"],
-                               t.get("excerpt"),
-                               note=(it["body"] or {}).get("value"))
+            shelf.add_citation(
+                it["id"],
+                t["selector"],
+                t["source"],
+                t.get("excerpt"),
+                note=(it["body"] or {}).get("value"),
+            )
             if "excerpt" not in t:
                 shelf.citations[it["id"]]["revoked"] = True
             for name in it["collections"]:
@@ -91,9 +110,11 @@ class Shelf:
         return shelf
 
     def snapshot(self):
-        return {"citations": copy.deepcopy(self.citations),
-                "collections": {k: sorted(v) for k, v in self.collections.items()},
-                "tags": {k: sorted(v) for k, v in self.tags.items()}}
+        return {
+            "citations": copy.deepcopy(self.citations),
+            "collections": {k: sorted(v) for k, v in self.collections.items()},
+            "tags": {k: sorted(v) for k, v in self.tags.items()},
+        }
 
     @classmethod
     def restore(cls, snap):

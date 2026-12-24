@@ -10,8 +10,7 @@
   --mono: var(--id-code-font, ui-monospace, "SFMono-Regular", Consolas, monospace);
   background: var(--id-bg, #0b111c);
   color: var(--id-text, #edf4ff);
-  font:
-    16px / 1.5 var(--id-font, system-ui, sans-serif);
+  font: 16px / 1.5 var(--id-font, system-ui, sans-serif);
 }
 [hidden] {
   display: none !important;
@@ -27,11 +26,8 @@ dd {
 body {
   min-height: 100vh;
   min-height: 100dvh;
-  padding:
-    max(0px, env(safe-area-inset-top, 0px))
-    max(0px, env(safe-area-inset-right, 0px))
-    max(0px, env(safe-area-inset-bottom, 0px))
-    max(0px, env(safe-area-inset-left, 0px));
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
 }
 a {
   color: var(--mint);

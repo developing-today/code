@@ -7,6 +7,7 @@ independently; SYSTEM samples whole blocks (cheaper, but rows are correlated
 within a block, so estimates skew on clustered data). REPEATABLE(seed) makes
 the sample reproducible for regression/QA. This module reviews one query.
 """
+
 from __future__ import annotations
 
 import re
@@ -14,16 +15,21 @@ import re
 _PATTERN = re.compile(
     r"TABLESAMPLE\s+(BERNOULLI|SYSTEM)\s*\(\s*([0-9]*\.?[0-9]+)\s*\)"
     r"(?:\s+REPEATABLE\s*\(\s*(-?[0-9]*\.?[0-9]+)\s*\))?",
-    re.IGNORECASE)
+    re.IGNORECASE,
+)
 
 
 def parse(sql):
     """Return list of {method, percent, seed} for each TABLESAMPLE clause."""
     out = []
     for m in _PATTERN.finditer(sql):
-        out.append({"method": m.group(1).upper(),
-                    "percent": float(m.group(2)),
-                    "seed": float(m.group(3)) if m.group(3) is not None else None})
+        out.append(
+            {
+                "method": m.group(1).upper(),
+                "percent": float(m.group(2)),
+                "seed": float(m.group(3)) if m.group(3) is not None else None,
+            }
+        )
     if "tablesample" in sql.lower() and not out:
         raise ValueError("TABLESAMPLE present but unparseable (custom method?)")
     return out
@@ -48,21 +54,34 @@ def review(sql, purpose="adhoc", clustered=False):
         if not 0 < pct <= 100:
             findings.append(("error", f"TABLESAMPLE percent {pct} outside (0, 100]"))
         if pct == 100:
-            findings.append(("warning",
-                             "TABLESAMPLE 100% samples everything; drop the clause"))
+            findings.append(
+                ("warning", "TABLESAMPLE 100% samples everything; drop the clause")
+            )
         if purpose in ("regression", "qa") and clause["seed"] is None:
-            findings.append(("error",
-                             f"{purpose} query without REPEATABLE(seed): sample "
-                             "is not reproducible between runs"))
+            findings.append(
+                (
+                    "error",
+                    f"{purpose} query without REPEATABLE(seed): sample "
+                    "is not reproducible between runs",
+                )
+            )
         if clause["method"] == "SYSTEM" and clustered:
-            findings.append(("warning",
-                             "SYSTEM sampling on clustered data: whole blocks "
-                             "are correlated, estimates skew; prefer BERNOULLI"))
+            findings.append(
+                (
+                    "warning",
+                    "SYSTEM sampling on clustered data: whole blocks "
+                    "are correlated, estimates skew; prefer BERNOULLI",
+                )
+            )
         if re.search(r"\bWHERE\b", sql, re.IGNORECASE):
-            findings.append(("info",
-                             "TABLESAMPLE is pre-WHERE: effective selectivity "
-                             f"is {pct}% of rows times WHERE selectivity, "
-                             "not a refilled sample"))
+            findings.append(
+                (
+                    "info",
+                    "TABLESAMPLE is pre-WHERE: effective selectivity "
+                    f"is {pct}% of rows times WHERE selectivity, "
+                    "not a refilled sample",
+                )
+            )
     return findings
 
 
@@ -71,8 +90,12 @@ def _self_check():
     assert parse(sql) == [{"method": "BERNOULLI", "percent": 10.0, "seed": 42.0}]
     assert expected_rows(1_000_000, 10, 0.5) == 50_000
     assert [s for s, _ in review(sql, purpose="qa")] == ["info"]
-    assert review("SELECT * FROM t TABLESAMPLE SYSTEM (5)", purpose="qa",
-                  clustered=True)[0][0] == "error"
+    assert (
+        review("SELECT * FROM t TABLESAMPLE SYSTEM (5)", purpose="qa", clustered=True)[
+            0
+        ][0]
+        == "error"
+    )
     print("pg_tablesample_review self-check ok")
 
 

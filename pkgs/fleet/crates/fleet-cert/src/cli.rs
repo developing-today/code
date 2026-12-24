@@ -1808,13 +1808,14 @@ fn inspect_cmd(args: &[String], json_out: bool, want: Option<BundleType>) -> Res
         .ok_or_else(|| CertError::usage("inspect needs a bundle directory"))?;
     let bundle = load_bundle(&PathBuf::from(&dir))?;
     if let Some(w) = want
-        && bundle.manifest.bundle_type != w {
-            return Err(CertError::usage(format!(
-                "{dir} is a {} bundle, not a {}",
-                bundle.manifest.bundle_type.as_str(),
-                w.as_str()
-            )));
-        }
+        && bundle.manifest.bundle_type != w
+    {
+        return Err(CertError::usage(format!(
+            "{dir} is a {} bundle, not a {}",
+            bundle.manifest.bundle_type.as_str(),
+            w.as_str()
+        )));
+    }
     let m = &bundle.manifest;
     let mut text = manifest_text("Bundle", m, &dir);
     text.push_str(&format!(

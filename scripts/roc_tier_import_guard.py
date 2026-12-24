@@ -42,8 +42,7 @@ def check_imports(graph):
                 seen.add(target)
                 target_tier = graph[target][0]
                 if target_tier in TIERS and TIERS[target_tier] > limit:
-                    findings.append(
-                        "tier-violation:" + "->".join(path + [target]))
+                    findings.append("tier-violation:" + "->".join(path + [target]))
                 else:
                     queue.append((target, path + [target]))
     # Cycle detection (iterative DFS, grey = on stack).
@@ -61,7 +60,7 @@ def check_imports(graph):
                 if target not in graph:
                     continue
                 if colour.get(target) == 1:
-                    cycle = path[path.index(target):] + [target]
+                    cycle = path[path.index(target) :] + [target]
                     findings.append("import-cycle:" + "->".join(cycle))
                 elif not colour.get(target):
                     colour[target] = 1
@@ -80,8 +79,7 @@ def _self_check():
     ok = {"a": ("pure", ["b"]), "b": ("zero-dependency", [])}
     assert check_imports(ok) == []
     bad = {"a": ("pure", ["b"]), "b": ("pure", ["c"]), "c": ("host", [])}
-    assert check_imports(bad) == ["tier-violation:a->b->c",
-                                   "tier-violation:b->c"]
+    assert check_imports(bad) == ["tier-violation:a->b->c", "tier-violation:b->c"]
     print("roc_tier_import_guard self-check ok")
 
 
