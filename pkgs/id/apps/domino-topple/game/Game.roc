@@ -80,12 +80,6 @@ flag = 9
 downed : U64
 downed = 10
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## ---- the course ----------------------------------------------------------------
 
 width : U64 -> U64
@@ -128,7 +122,7 @@ lay_flags = |difficulty, starter, s|
         s
     } else {
         w = width(difficulty)
-        pick = sample(s.rng, w * height(difficulty))
+        pick = Rng.park_miller_sample(s.rng, w * height(difficulty))
         c = pick.index
         far = gap(c % w, starter % w) + gap(c / w, starter / w) >= 3
         if (List.get(s.field, c) ?? 1) == 0 and far {
@@ -144,7 +138,7 @@ lay_rocks = |difficulty, s|
     if s.placed >= rock_count(difficulty) {
         s
     } else {
-        pick = sample(s.rng, width(difficulty) * height(difficulty))
+        pick = Rng.park_miller_sample(s.rng, width(difficulty) * height(difficulty))
         c = pick.index
         near = List.any([0, 1, 2, 3], |d| {
             n = step(difficulty, c, d)
@@ -161,10 +155,10 @@ start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
     w = width(difficulty)
-    sx = sample(s + 1, w - 4)
-    sy = sample(sx.rng, height(difficulty) - 4)
+    sx = Rng.park_miller_sample(s + 1, w - 4)
+    sy = Rng.park_miller_sample(sx.rng, height(difficulty) - 4)
     starter = (sy.index + 2) * w + sx.index + 2
-    sd = sample(sy.rng, 4)
+    sd = Rng.park_miller_sample(sy.rng, 4)
     blank = List.set(List.repeat(0, w * height(difficulty)), starter, domino) ?? []
     flagged = lay_flags(difficulty, starter, { rng: sd.rng, field: blank, placed: 0 })
     rocked = lay_rocks(difficulty, { ..flagged, placed: 0 })

@@ -10,7 +10,9 @@ Your first move starts the clock. The ribbon keeps moving in the last direction.
 
 ## Hosts and checks
 
-Supports the three platforms declared in `app.toml`: `roc-world`, `roc-web-wasm`, and `roc-stdio`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ribbon-rush-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]` (600 ms on Easy, 420 ms on Normal, and 300 ms on Hard via `RocCap.beat_subscription` in `game/Game.roc`).
+`app.toml` registers `id = "ribbon-rush"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/ribbon-rush"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ribbon-rush-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`.
+
+In `game/Game.roc`, `wants` calls `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)` with `600` ms on Easy, `420` ms on Normal, and `300` ms on Hard. `game/Game.roc` contains 28 inline `expect` tests.
 
 From `pkgs/id/apps/ribbon-rush` inside the pinned ID build environment on a Fleet runner:
 

@@ -32,9 +32,7 @@ export interface ServerSwitchPlan {
   steps: ServerSwitchStep[];
 }
 
-export type ServerSwitchDecision =
-  | { ok: true; plan: ServerSwitchPlan }
-  | { ok: false; reason: ServerSwitchRefusal };
+export type ServerSwitchDecision = { ok: true; plan: ServerSwitchPlan } | { ok: false; reason: ServerSwitchRefusal };
 
 function isLoopback(hostname: string): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";

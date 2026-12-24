@@ -363,7 +363,7 @@ mod tests {
     /// deployment planes; transport is required by the policy too, and must
     /// not block a deployment admission.
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for (plane, resources) in [
             (
                 Plane::Storage,

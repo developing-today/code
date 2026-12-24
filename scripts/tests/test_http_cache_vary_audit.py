@@ -25,9 +25,7 @@ class HttpCacheVaryAuditTest(unittest.TestCase):
             {"Cache-Control": "no-store, public"}, authenticated=True
         )
         self.assertEqual(1, len(errors))
-        errors, _ = audit_response(
-            {"Cache-Control": "public", "Set-Cookie": "sid=1"}
-        )
+        errors, _ = audit_response({"Cache-Control": "public", "Set-Cookie": "sid=1"})
         self.assertEqual(1, len(errors))
 
     def test_negotiated_fields_must_be_in_vary(self):

@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Harden Piraeus `2.11` (`LINSTOR 1.35.2` / `CSI 1.13.1` / `DRBD 9.3.4`) on our Talos Threadripper cluster:
+
 1. **Multi-PVC Crash Consistency**: Apply `linstor.csi.linbit.com/consistency-group` to stateful workloads with separate data and WAL volumes.
 2. **Evacuation & QoS Limits**: Configure `maxConcurrentEvacuations: 1` and baseline per-volume I/O QoS classes so maintenance drains and noisy VMs never saturate cluster NVMe links.

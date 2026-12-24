@@ -1,245 +1,245 @@
 [
- {
-  "id": "agent-inbox",
-  "created_on": "2026-10-23T22:58:24.933719Z",
-  "modified_on": "2026-10-23T22:58:25.771388Z",
-  "routes": null
- },
- {
-  "id": "atlas-search",
-  "created_on": "2026-11-07T05:19:51.577816Z",
-  "modified_on": "2026-12-24T04:04:25.842455Z",
-  "routes": null
- },
- {
-  "id": "bedside-and-away-backend",
-  "created_on": "2026-11-13T07:12:55.437084Z",
-  "modified_on": "2026-11-13T08:31:58.25441Z",
-  "routes": null
- },
- {
-  "id": "cf-container-hello",
-  "created_on": "2026-10-26T00:40:42.032576Z",
-  "modified_on": "2026-12-23T16:51:18.867154Z",
-  "routes": null
- },
- {
-  "id": "cold-store-reaper",
-  "created_on": "2026-10-25T22:14:46.65003Z",
-  "modified_on": "2026-10-25T22:15:15.411349Z",
-  "routes": null
- },
- {
-  "id": "cold-store-rehydrator",
-  "created_on": "2026-10-26T01:16:01.49171Z",
-  "modified_on": "2026-12-23T17:12:54.9099Z",
-  "routes": null
- },
- {
-  "id": "d1-gateway",
-  "created_on": "2026-11-25T03:25:27.005326Z",
-  "modified_on": "2026-12-23T15:43:34.394888Z",
-  "routes": null
- },
- {
-  "id": "decision-events",
-  "created_on": "2026-11-13T05:27:52.229079Z",
-  "modified_on": "2026-12-23T15:45:15.139179Z",
-  "routes": null
- },
- {
-  "id": "desktop-commander",
-  "created_on": "2026-11-23T16:24:13.974826Z",
-  "modified_on": "2026-12-24T04:18:36.091254Z",
-  "routes": [
-   {
-    "id": "a3afa0951b11497d833f94992fc913d1",
-    "pattern": "commander.security.cab/*",
-    "script": "desktop-commander",
-    "request_limit_fail_open": false
-   }
-  ]
- },
- {
-  "id": "developing-today-backup",
-  "created_on": "2026-11-01T01:30:00.272603Z",
-  "modified_on": "2026-12-24T04:32:48.290602Z",
-  "routes": null
- },
- {
-  "id": "drive-door",
-  "created_on": "2026-12-08T09:35:05.26631Z",
-  "modified_on": "2026-12-08T09:35:18.513576Z",
-  "routes": null
- },
- {
-  "id": "fleet-conductor-hosted",
-  "created_on": "2026-12-01T17:01:29.237834Z",
-  "modified_on": "2026-12-24T04:23:37.18289Z",
-  "routes": null
- },
- {
-  "id": "fleet-gh-cache",
-  "created_on": "2026-11-29T15:45:38.200841Z",
-  "modified_on": "2026-11-29T16:01:09.70668Z",
-  "routes": null
- },
- {
-  "id": "fleet-git-rehost",
-  "created_on": "2026-11-24T10:35:34.828044Z",
-  "modified_on": "2026-12-12T03:57:09.340423Z",
-  "routes": null
- },
- {
-  "id": "fleet-hosted",
-  "created_on": "2026-11-25T06:48:51.024785Z",
-  "modified_on": "2026-12-24T09:29:27.096928Z",
-  "routes": null
- },
- {
-  "id": "github-ci",
-  "created_on": "2026-11-07T16:57:06.821247Z",
-  "modified_on": "2026-12-24T03:59:55.247627Z",
-  "routes": null
- },
- {
-  "id": "id-explorer",
-  "created_on": "2026-12-08T05:16:25.885823Z",
-  "modified_on": "2026-12-24T12:23:03.120962Z",
-  "routes": null
- },
- {
-  "id": "id-hosted-worker",
-  "created_on": "2026-12-20T23:24:15.420319Z",
-  "modified_on": "2026-12-24T12:42:51.596648Z",
-  "routes": null
- },
- {
-  "id": "id-launchpad",
-  "created_on": "2026-12-12T06:34:06.277341Z",
-  "modified_on": "2026-12-24T12:21:54.414928Z",
-  "routes": null
- },
- {
-  "id": "lab-ops-hub",
-  "created_on": "2026-10-20T18:34:23.3445Z",
-  "modified_on": "2026-12-24T04:34:12.860495Z",
-  "routes": null
- },
- {
-  "id": "ledger-svc",
-  "created_on": "2026-11-06T06:40:39.661228Z",
-  "modified_on": "2026-11-06T06:40:40.725781Z",
-  "routes": null
- },
- {
-  "id": "mail",
-  "created_on": "2026-10-10T02:03:40.452165Z",
-  "modified_on": "2026-10-10T02:16:30.43896Z",
-  "routes": null
- },
- {
-  "id": "mcpx",
-  "created_on": "2026-11-23T21:00:57.378752Z",
-  "modified_on": "2026-12-24T04:07:50.21547Z",
-  "routes": [
-   {
-    "id": "fb1cf6df39264e3ea6fccb362650b5e5",
-    "pattern": "mcpx.security.cab/*",
-    "script": "mcpx",
-    "request_limit_fail_open": false
-   }
-  ]
- },
- {
-  "id": "message-bridge",
-  "created_on": "2026-11-19T04:42:41.484419Z",
-  "modified_on": "2026-12-24T05:16:23.114456Z",
-  "routes": null
- },
- {
-  "id": "message-bridge-cf11-drill-20261125-a1",
-  "created_on": "2026-11-25T13:53:34.248165Z",
-  "modified_on": "2026-11-25T13:53:35.360205Z",
-  "routes": null
- },
- {
-  "id": "muse-agent-handoff",
-  "created_on": "2026-11-22T04:19:09.755157Z",
-  "modified_on": "2026-11-22T04:33:39.536975Z",
-  "routes": null
- },
- {
-  "id": "nix-cache",
-  "created_on": "2026-10-05T18:51:15.458491Z",
-  "modified_on": "2026-10-07T08:31:33.063712Z",
-  "routes": null
- },
- {
-  "id": "pkarr",
-  "created_on": "2026-10-31T23:22:13.027907Z",
-  "modified_on": "2026-12-21T05:51:26.264485Z",
-  "routes": null
- },
- {
-  "id": "pm-console-edge",
-  "created_on": "2026-11-22T11:23:23.234366Z",
-  "modified_on": "2026-12-24T03:59:02.76065Z",
-  "routes": [
-   {
-    "id": "68b8787363da4d608394563b41bee346",
-    "pattern": "pm.security.cab/*",
-    "script": "pm-console-edge",
-    "request_limit_fail_open": false
-   }
-  ]
- },
- {
-  "id": "pm-dispatch-hosted",
-  "created_on": "2026-12-01T16:51:44.604079Z",
-  "modified_on": "2026-12-24T04:24:53.452482Z",
-  "routes": null
- },
- {
-  "id": "pm-notify",
-  "created_on": "2026-11-26T10:55:22.40595Z",
-  "modified_on": "2026-12-24T04:34:41.948308Z",
-  "routes": null
- },
- {
-  "id": "pm-service",
-  "created_on": "2026-11-25T11:27:23.152987Z",
-  "modified_on": "2026-12-24T03:50:45.837001Z",
-  "routes": null
- },
- {
-  "id": "private-laptop-bridge-smoke",
-  "created_on": "2026-11-23T02:59:28.55861Z",
-  "modified_on": "2026-11-23T03:39:28.241771Z",
-  "routes": null
- },
- {
-  "id": "queue-transport-alert",
-  "created_on": "2026-11-19T03:42:06.562527Z",
-  "modified_on": "2026-11-19T05:46:10.841353Z",
-  "routes": null
- },
- {
-  "id": "voice-line",
-  "created_on": "2026-11-16T10:22:39.377725Z",
-  "modified_on": "2026-12-21T11:22:15.748927Z",
-  "routes": null
- },
- {
-  "id": "webhook-gateway",
-  "created_on": "2026-10-23T22:50:34.118351Z",
-  "modified_on": "2026-12-08T05:34:23.632215Z",
-  "routes": null
- },
- {
-  "id": "webhook-gateway-sink",
-  "created_on": "2026-10-23T22:50:16.275391Z",
-  "modified_on": "2026-10-23T22:57:06.441072Z",
-  "routes": null
- }
+  {
+    "id": "agent-inbox",
+    "created_on": "2026-10-23T22:58:24.933719Z",
+    "modified_on": "2026-10-23T22:58:25.771388Z",
+    "routes": null
+  },
+  {
+    "id": "atlas-search",
+    "created_on": "2026-11-07T05:19:51.577816Z",
+    "modified_on": "2026-12-24T04:04:25.842455Z",
+    "routes": null
+  },
+  {
+    "id": "bedside-and-away-backend",
+    "created_on": "2026-11-13T07:12:55.437084Z",
+    "modified_on": "2026-11-13T08:31:58.25441Z",
+    "routes": null
+  },
+  {
+    "id": "cf-container-hello",
+    "created_on": "2026-10-26T00:40:42.032576Z",
+    "modified_on": "2026-12-23T16:51:18.867154Z",
+    "routes": null
+  },
+  {
+    "id": "cold-store-reaper",
+    "created_on": "2026-10-25T22:14:46.65003Z",
+    "modified_on": "2026-10-25T22:15:15.411349Z",
+    "routes": null
+  },
+  {
+    "id": "cold-store-rehydrator",
+    "created_on": "2026-10-26T01:16:01.49171Z",
+    "modified_on": "2026-12-23T17:12:54.9099Z",
+    "routes": null
+  },
+  {
+    "id": "d1-gateway",
+    "created_on": "2026-11-25T03:25:27.005326Z",
+    "modified_on": "2026-12-23T15:43:34.394888Z",
+    "routes": null
+  },
+  {
+    "id": "decision-events",
+    "created_on": "2026-11-13T05:27:52.229079Z",
+    "modified_on": "2026-12-23T15:45:15.139179Z",
+    "routes": null
+  },
+  {
+    "id": "desktop-commander",
+    "created_on": "2026-11-23T16:24:13.974826Z",
+    "modified_on": "2026-12-24T04:18:36.091254Z",
+    "routes": [
+      {
+        "id": "a3afa0951b11497d833f94992fc913d1",
+        "pattern": "commander.security.cab/*",
+        "script": "desktop-commander",
+        "request_limit_fail_open": false
+      }
+    ]
+  },
+  {
+    "id": "developing-today-backup",
+    "created_on": "2026-11-01T01:30:00.272603Z",
+    "modified_on": "2026-12-24T04:32:48.290602Z",
+    "routes": null
+  },
+  {
+    "id": "drive-door",
+    "created_on": "2026-12-08T09:35:05.26631Z",
+    "modified_on": "2026-12-08T09:35:18.513576Z",
+    "routes": null
+  },
+  {
+    "id": "fleet-conductor-hosted",
+    "created_on": "2026-12-01T17:01:29.237834Z",
+    "modified_on": "2026-12-24T04:23:37.18289Z",
+    "routes": null
+  },
+  {
+    "id": "fleet-gh-cache",
+    "created_on": "2026-11-29T15:45:38.200841Z",
+    "modified_on": "2026-11-29T16:01:09.70668Z",
+    "routes": null
+  },
+  {
+    "id": "fleet-git-rehost",
+    "created_on": "2026-11-24T10:35:34.828044Z",
+    "modified_on": "2026-12-12T03:57:09.340423Z",
+    "routes": null
+  },
+  {
+    "id": "fleet-hosted",
+    "created_on": "2026-11-25T06:48:51.024785Z",
+    "modified_on": "2026-12-24T09:29:27.096928Z",
+    "routes": null
+  },
+  {
+    "id": "github-ci",
+    "created_on": "2026-11-07T16:57:06.821247Z",
+    "modified_on": "2026-12-24T03:59:55.247627Z",
+    "routes": null
+  },
+  {
+    "id": "id-explorer",
+    "created_on": "2026-12-08T05:16:25.885823Z",
+    "modified_on": "2026-12-24T12:23:03.120962Z",
+    "routes": null
+  },
+  {
+    "id": "id-hosted-worker",
+    "created_on": "2026-12-20T23:24:15.420319Z",
+    "modified_on": "2026-12-24T12:42:51.596648Z",
+    "routes": null
+  },
+  {
+    "id": "id-launchpad",
+    "created_on": "2026-12-12T06:34:06.277341Z",
+    "modified_on": "2026-12-24T12:21:54.414928Z",
+    "routes": null
+  },
+  {
+    "id": "lab-ops-hub",
+    "created_on": "2026-10-20T18:34:23.3445Z",
+    "modified_on": "2026-12-24T04:34:12.860495Z",
+    "routes": null
+  },
+  {
+    "id": "ledger-svc",
+    "created_on": "2026-11-06T06:40:39.661228Z",
+    "modified_on": "2026-11-06T06:40:40.725781Z",
+    "routes": null
+  },
+  {
+    "id": "mail",
+    "created_on": "2026-10-10T02:03:40.452165Z",
+    "modified_on": "2026-10-10T02:16:30.43896Z",
+    "routes": null
+  },
+  {
+    "id": "mcpx",
+    "created_on": "2026-11-23T21:00:57.378752Z",
+    "modified_on": "2026-12-24T04:07:50.21547Z",
+    "routes": [
+      {
+        "id": "fb1cf6df39264e3ea6fccb362650b5e5",
+        "pattern": "mcpx.security.cab/*",
+        "script": "mcpx",
+        "request_limit_fail_open": false
+      }
+    ]
+  },
+  {
+    "id": "message-bridge",
+    "created_on": "2026-11-19T04:42:41.484419Z",
+    "modified_on": "2026-12-24T05:16:23.114456Z",
+    "routes": null
+  },
+  {
+    "id": "message-bridge-cf11-drill-20261125-a1",
+    "created_on": "2026-11-25T13:53:34.248165Z",
+    "modified_on": "2026-11-25T13:53:35.360205Z",
+    "routes": null
+  },
+  {
+    "id": "muse-agent-handoff",
+    "created_on": "2026-11-22T04:19:09.755157Z",
+    "modified_on": "2026-11-22T04:33:39.536975Z",
+    "routes": null
+  },
+  {
+    "id": "nix-cache",
+    "created_on": "2026-10-05T18:51:15.458491Z",
+    "modified_on": "2026-10-07T08:31:33.063712Z",
+    "routes": null
+  },
+  {
+    "id": "pkarr",
+    "created_on": "2026-10-31T23:22:13.027907Z",
+    "modified_on": "2026-12-21T05:51:26.264485Z",
+    "routes": null
+  },
+  {
+    "id": "pm-console-edge",
+    "created_on": "2026-11-22T11:23:23.234366Z",
+    "modified_on": "2026-12-24T03:59:02.76065Z",
+    "routes": [
+      {
+        "id": "68b8787363da4d608394563b41bee346",
+        "pattern": "pm.security.cab/*",
+        "script": "pm-console-edge",
+        "request_limit_fail_open": false
+      }
+    ]
+  },
+  {
+    "id": "pm-dispatch-hosted",
+    "created_on": "2026-12-01T16:51:44.604079Z",
+    "modified_on": "2026-12-24T04:24:53.452482Z",
+    "routes": null
+  },
+  {
+    "id": "pm-notify",
+    "created_on": "2026-11-26T10:55:22.40595Z",
+    "modified_on": "2026-12-24T04:34:41.948308Z",
+    "routes": null
+  },
+  {
+    "id": "pm-service",
+    "created_on": "2026-11-25T11:27:23.152987Z",
+    "modified_on": "2026-12-24T03:50:45.837001Z",
+    "routes": null
+  },
+  {
+    "id": "private-laptop-bridge-smoke",
+    "created_on": "2026-11-23T02:59:28.55861Z",
+    "modified_on": "2026-11-23T03:39:28.241771Z",
+    "routes": null
+  },
+  {
+    "id": "queue-transport-alert",
+    "created_on": "2026-11-19T03:42:06.562527Z",
+    "modified_on": "2026-11-19T05:46:10.841353Z",
+    "routes": null
+  },
+  {
+    "id": "voice-line",
+    "created_on": "2026-11-16T10:22:39.377725Z",
+    "modified_on": "2026-12-21T11:22:15.748927Z",
+    "routes": null
+  },
+  {
+    "id": "webhook-gateway",
+    "created_on": "2026-10-23T22:50:34.118351Z",
+    "modified_on": "2026-12-08T05:34:23.632215Z",
+    "routes": null
+  },
+  {
+    "id": "webhook-gateway-sink",
+    "created_on": "2026-10-23T22:50:16.275391Z",
+    "modified_on": "2026-10-23T22:57:06.441072Z",
+    "routes": null
+  }
 ]

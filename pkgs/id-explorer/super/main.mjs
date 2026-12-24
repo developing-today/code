@@ -19,7 +19,7 @@ import {art,seatedActor} from './art.mjs'
 import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehouseDirectory,layoutForStation,address as warehouseAddress} from './tube.mjs'
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
-import {connect} from './sync.mjs'
+import {connect,movementOnly} from './sync.mjs'
 import {history as journal, createIdentityWatcher, privatePage} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
 import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
@@ -778,6 +778,8 @@ export function computeOffscreenIndicator(speaker,camX,camY,viewW,viewH,margin=2
 // device sign-in. On a fresh visit the preload runs before openDeviceSession()
 // mints __Host-launchpad, so reusing it leaves scope='guest' while the WebSocket
 // upgrade authenticates as u-*, causing 4002 Account changed.
+// Chrome answers a matching fetch() from the preload even with cache:'no-store',
+// so a read that must see the new session needs a URL the preload cannot match.
 export async function fetchBootStore({
   fetchFn=fetch,
   openSession=null,
@@ -787,7 +789,7 @@ export async function fetchBootStore({
   const signal=()=>AbortSignal.timeout(timeoutMs)
   const readStore=async(noStore)=>{
     const opts=noStore?{cache:'no-store',credentials:'same-origin',signal:signal()}:{signal:signal()}
-    const res=await fetchFn('/try/store/api',opts)
+    const res=await fetchFn(noStore?'/try/store/api?session=fresh':'/try/store/api',opts)
     return res&&typeof res.json==='function'?await res.json():null
   }
   let sessionOpened=false
@@ -1057,7 +1059,15 @@ if (HAS_DOM) {
     return identityWatcher
   }
   function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
-  function save(k,v){if(identityLocked&&scope!=='guest')return;try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
+  function save(k,v){
+    if(identityLocked&&scope!=='guest'){
+      if(roomClosed||k!=='room.v1')return false
+      v=movementOnly(local(k,null),v)
+      if(!v)return false
+    }
+    try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}
+    catch{say('Device storage full');return false}
+  }
   function clearIdlePoll(){if(idleTimer){clearTimeout(idleTimer);idleTimer=0}}
   function scheduleIdlePoll(){
     if(!idleTimer&&!rafId&&!roomClosed&&!document.hidden&&scheduler){
@@ -1211,7 +1221,7 @@ if (HAS_DOM) {
   const graphRecorder=createGraphRecorder({
     canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
   })
-  const api={place,roomDenied,owner:()=>scope,applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
+  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
     seat:()=>travel?.seat?.()??player.seat??null,
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>{
@@ -1851,7 +1861,7 @@ if (HAS_DOM) {
     if(roomClosed||document.hidden)return
     const now=performance.now()
     const dt=previous?Math.max(0,Math.min(.05,(t-previous)/1000)):0
-    previous=t
+    previous=Math.max(previous,t)
     const curReduced=isReduced()
     if(curReduced!==lastReduced){lastReduced=curReduced;scheduler?.setReducedMotion(curReduced)}
     const p=player
@@ -1885,6 +1895,9 @@ if (HAS_DOM) {
     if(!tube.step(dt,effectiveInput)&&!tube.riding()&&!api.validating()&&!dialog.open&&compose.hidden){
       if(!walker.active())atmo.approachDoor(effectiveInput)
       travel.step(dt,effectiveInput,nearby)
+      // Sample offline corners before the next 150 ms network tick can
+      // replace a valid turn around an obstacle with a chord through it.
+      if(!api.online())api.pose(dt)
     }else p.moving=false
     if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
     else if((emoteUntil&&now>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){

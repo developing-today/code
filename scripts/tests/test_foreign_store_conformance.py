@@ -1,0 +1,61 @@
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from foreign_store_conformance import MemoryStore, run_conformance
+
+
+class BrokenStore(MemoryStore):
+    def get(self, key):
+        value = super().get(key)
+        if value is None:
+            raise KeyError(key)
+        return value
+
+
+class TestConformance(unittest.TestCase):
+    def test_reference_adapter_admitted(self):
+        row = run_conformance(MemoryStore)
+        self.assertTrue(row["admitted"], row)
+
+    def test_all_checks_present(self):
+        row = run_conformance(MemoryStore)
+        self.assertEqual(len(row["checks"]), 9)
+
+    def test_broken_adapter_not_admitted(self):
+        row = run_conformance(BrokenStore)
+        self.assertFalse(row["admitted"])
+        self.assertTrue(row["checks"]["missing_none"].startswith("fail"))
+
+    def test_partial_pass_recorded(self):
+        row = run_conformance(BrokenStore)
+        self.assertEqual(row["checks"]["round_trip"], "pass")
+
+    def test_memory_round_trip_binary(self):
+        store = MemoryStore()
+        store.put("k", bytes(range(256)))
+        self.assertEqual(store.get("k"), bytes(range(256)))
+
+    def test_memory_prefix_isolation(self):
+        store = MemoryStore()
+        store.put("app/x", b"1")
+        store.put("apple/x", b"2")
+        self.assertEqual(store.list("app/"), ["app/x"])
+
+    def test_memory_bad_key_refused(self):
+        store = MemoryStore()
+        for bad in ("", None, 42):
+            with self.assertRaises(ValueError):
+                store.put(bad, b"v")
+
+    def test_memory_delete_idempotent(self):
+        store = MemoryStore()
+        store.delete("nope")
+        store.put("k", b"v")
+        store.delete("k")
+        self.assertIsNone(store.get("k"))
+
+
+if __name__ == "__main__":
+    unittest.main()

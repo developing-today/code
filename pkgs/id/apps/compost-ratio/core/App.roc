@@ -87,9 +87,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "Mix materials by volume parts. ${help} ${extra_help} ${workspace_help}", { reset: init, example, apply: run_words })
 
@@ -107,7 +104,7 @@ example = |model| apply(model, ["mix", "grass", "2", "leaves", "1"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     if verb == "materials" and List.len(words) == 1 {
         { ..model, ok: Bool.True, message: "C:N ratios — Greens: grass 19:1, coffee 20:1, scraps 15:1, manure 15:1 | Browns: leaves 60:1, straw 80:1, cardboard 350:1, wood 400:1." }
     } else if verb == "scale" {
@@ -139,7 +136,7 @@ apply_scale = |model, words| {
     } else if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Use scale <total-parts> (1 to 10000)." }
     } else {
-        target = Portions.amount(arg(words, 1), 0)
+        target = Portions.amount(Commands.arg(words, 1), 0)
         if target == Portions.invalid or target == 0 or target > 10000 {
             { ..model, ok: Bool.False, message: "Enter target total parts from 1 to 10000." }
         } else {
@@ -319,7 +316,7 @@ apply_domain_only = |model, text| {
     } else {
         words = Str.split_on(text, " ")
         pairs = List.drop_first(words, 1)
-        if arg(words, 0) != "mix" or List.len(pairs) < 2 or List.len(pairs) % 2 != 0 or !valid_pairs(pairs) {
+        if Commands.arg(words, 0) != "mix" or List.len(pairs) < 2 or List.len(pairs) % 2 != 0 or !valid_pairs(pairs) {
             Err(BadState)
         } else {
             Ok({ words, message: "Mix estimated.", ok: Bool.True, workspace: model.workspace })
@@ -329,7 +326,7 @@ apply_domain_only = |model, text| {
 
 apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 apply_workspace = |model, words| {
-    cmd = arg(words, 0)
+    cmd = Commands.arg(words, 0)
     if cmd == "presets" {
         if List.len(words) != 1 {
             Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
@@ -365,7 +362,7 @@ apply_workspace = |model, words| {
 
 handle_preset : Model, List(Str) -> Model
 handle_preset = |model, words| {
-    sub = arg(words, 1)
+    sub = Commands.arg(words, 1)
     name = Str.join_with(List.drop_first(words, 2), " ")
     if sub == "" {
         { ..model, ok: Bool.False, message: "Use preset <1-4|name>, preset save|load|del <name>, or presets." }
@@ -427,7 +424,7 @@ handle_history = |model, words| {
             "History (newest first): ${Str.join_with(rows, "; ")}"
         }
         { ..model, ok: Bool.True, message: msg }
-    } else if List.len(words) == 2 and arg(words, 1) == "clear" {
+    } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
         { ..model, workspace: Workspace.clear_history(model.workspace), ok: Bool.True, message: "History cleared." }
     } else {
         { ..model, ok: Bool.False, message: "Use history or history clear." }
@@ -436,7 +433,7 @@ handle_history = |model, words| {
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         { ..model, workspace: Workspace.clear_slots(model.workspace), ok: Bool.True, message: "Cleared comparison slots." }
     } else if List.len(words) > 2 or (List.len(words) == 2 and slot != "a" and slot != "b") {
@@ -503,7 +500,7 @@ handle_redo = |model, words| {
 
 handle_export : Model, List(Str) -> Model
 handle_export = |model, words| {
-    fmt = arg(words, 1)
+    fmt = Commands.arg(words, 1)
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." }
     } else if fmt == "csv" {

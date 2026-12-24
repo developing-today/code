@@ -1,4 +1,5 @@
 """Masstree slice index tests (#27014)."""
+
 import importlib.util
 import sys
 import unittest
@@ -13,8 +14,9 @@ spec.loader.exec_module(mod)
 
 class SliceIndexTest(unittest.TestCase):
     def test_slices_8_byte(self):
-        self.assertEqual(mod.slices(b"0123456789abcdefX"),
-                         [b"01234567", b"89abcdef", b"X"])
+        self.assertEqual(
+            mod.slices(b"0123456789abcdefX"), [b"01234567", b"89abcdef", b"X"]
+        )
         self.assertEqual(mod.slices(b""), [b""])
 
     def test_put_get_shared_prefix(self):

@@ -10,12 +10,13 @@ Missing, unset, and zero capacity are uniformly unschedulable; when
 capacity tracking is disabled the scheduler falls back to ignoring
 these objects entirely.
 """
+
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class CapacityObject:
-    capacity_bytes: int | None = None        # aggregate; None = unset
+    capacity_bytes: int | None = None  # aggregate; None = unset
     maximum_volume_bytes: int | None = None  # per-volume bound
 
 
@@ -26,17 +27,21 @@ def check_object(obj: CapacityObject) -> list[str]:
     if obj.maximum_volume_bytes is not None:
         if obj.maximum_volume_bytes < 0:
             violations.append("maximumVolumeSize cannot be negative")
-        elif (obj.capacity_bytes is not None
-              and obj.maximum_volume_bytes > obj.capacity_bytes):
+        elif (
+            obj.capacity_bytes is not None
+            and obj.maximum_volume_bytes > obj.capacity_bytes
+        ):
             violations.append(
                 "maximumVolumeSize exceeds aggregate capacity; the two "
                 "fields bound different things and a per-volume bound "
-                "above the aggregate is a modelling error")
+                "above the aggregate is a modelling error"
+            )
     return violations
 
 
-def schedule(request_bytes: int, storage_capacity_enabled: bool,
-             obj: CapacityObject | None) -> str:
+def schedule(
+    request_bytes: int, storage_capacity_enabled: bool, obj: CapacityObject | None
+) -> str:
     """Return 'schedulable', 'unschedulable', or 'fallback'.
 
     'fallback' = capacity tracking disabled, so the scheduler does
@@ -52,8 +57,10 @@ def schedule(request_bytes: int, storage_capacity_enabled: bool,
         return "unschedulable"
     if request_bytes > obj.capacity_bytes:
         return "unschedulable"
-    if (obj.maximum_volume_bytes is not None
-            and request_bytes > obj.maximum_volume_bytes):
+    if (
+        obj.maximum_volume_bytes is not None
+        and request_bytes > obj.maximum_volume_bytes
+    ):
         # Aggregate room exists, but no single volume that large can
         # be created in this segment.
         return "unschedulable"

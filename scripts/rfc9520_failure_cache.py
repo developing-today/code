@@ -66,57 +66,75 @@ def validate(config):
     """Return the RFC 9520 findings for one resolver config."""
     findings = []
     if not TTL_MIN_SECONDS <= config.failure_ttl_seconds <= TTL_MAX_SECONDS:
-        findings.append(Finding(
-            "failure-ttl-out-of-bounds",
-            f"{config.name}: failure-cache TTL "
-            f"{config.failure_ttl_seconds}s outside "
-            f"[{TTL_MIN_SECONDS}s, {TTL_MAX_SECONDS}s] (RFC 9520)",
-        ))
+        findings.append(
+            Finding(
+                "failure-ttl-out-of-bounds",
+                f"{config.name}: failure-cache TTL "
+                f"{config.failure_ttl_seconds}s outside "
+                f"[{TTL_MIN_SECONDS}s, {TTL_MAX_SECONDS}s] (RFC 9520)",
+            )
+        )
     if config.backoff_kind not in BACKOFF_KINDS:
-        findings.append(Finding(
-            "backoff-kind",
-            f"{config.name}: backoff {config.backoff_kind!r} is not "
-            f"one of {BACKOFF_KINDS}; persistent SERVFAIL/DNSSEC "
-            "failures need exponential or linear backoff",
-        ))
+        findings.append(
+            Finding(
+                "backoff-kind",
+                f"{config.name}: backoff {config.backoff_kind!r} is not "
+                f"one of {BACKOFF_KINDS}; persistent SERVFAIL/DNSSEC "
+                "failures need exponential or linear backoff",
+            )
+        )
     if config.backoff_initial_seconds < TTL_MIN_SECONDS:
-        findings.append(Finding(
-            "backoff-initial-too-small",
-            f"{config.name}: backoff starts at "
-            f"{config.backoff_initial_seconds}s, below the "
-            f"{TTL_MIN_SECONDS}s floor",
-        ))
+        findings.append(
+            Finding(
+                "backoff-initial-too-small",
+                f"{config.name}: backoff starts at "
+                f"{config.backoff_initial_seconds}s, below the "
+                f"{TTL_MIN_SECONDS}s floor",
+            )
+        )
     if config.backoff_max_seconds < config.backoff_initial_seconds:
-        findings.append(Finding(
-            "backoff-max-below-initial",
-            f"{config.name}: backoff max {config.backoff_max_seconds}s "
-            f"is below its initial {config.backoff_initial_seconds}s",
-        ))
+        findings.append(
+            Finding(
+                "backoff-max-below-initial",
+                f"{config.name}: backoff max {config.backoff_max_seconds}s "
+                f"is below its initial {config.backoff_initial_seconds}s",
+            )
+        )
     if config.backoff_max_seconds > TTL_MAX_SECONDS:
-        findings.append(Finding(
-            "backoff-max-too-large",
-            f"{config.name}: backoff max {config.backoff_max_seconds}s "
-            f"exceeds the {TTL_MAX_SECONDS}s failure-cache bound",
-        ))
+        findings.append(
+            Finding(
+                "backoff-max-too-large",
+                f"{config.name}: backoff max {config.backoff_max_seconds}s "
+                f"exceeds the {TTL_MAX_SECONDS}s failure-cache bound",
+            )
+        )
     if config.failure_cache_bytes <= 0:
-        findings.append(Finding(
-            "failure-cache-uncapped",
-            f"{config.name}: failure cache has no positive memory cap",
-        ))
+        findings.append(
+            Finding(
+                "failure-cache-uncapped",
+                f"{config.name}: failure cache has no positive memory cap",
+            )
+        )
     if not config.failure_cache_isolated:
-        findings.append(Finding(
-            "failure-cache-not-isolated",
-            f"{config.name}: failure cache shares the main cache "
-            "budget; a failure flood can evict positive answers",
-        ))
-    elif config.main_cache_bytes > 0 and \
-            config.failure_cache_bytes >= config.main_cache_bytes:
-        findings.append(Finding(
-            "failure-cache-cap-not-smaller",
-            f"{config.name}: isolated failure-cache cap "
-            f"{config.failure_cache_bytes} is not smaller than the "
-            f"main cache {config.main_cache_bytes}",
-        ))
+        findings.append(
+            Finding(
+                "failure-cache-not-isolated",
+                f"{config.name}: failure cache shares the main cache "
+                "budget; a failure flood can evict positive answers",
+            )
+        )
+    elif (
+        config.main_cache_bytes > 0
+        and config.failure_cache_bytes >= config.main_cache_bytes
+    ):
+        findings.append(
+            Finding(
+                "failure-cache-cap-not-smaller",
+                f"{config.name}: isolated failure-cache cap "
+                f"{config.failure_cache_bytes} is not smaller than the "
+                f"main cache {config.main_cache_bytes}",
+            )
+        )
     return findings
 
 

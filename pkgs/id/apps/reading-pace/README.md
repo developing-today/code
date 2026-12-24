@@ -20,14 +20,15 @@ The web, world and line hosts share the same pure Roc logic. Use `example` to lo
 
 ## Platforms & build
 
-`app.toml` declares all eight supported platforms: `roc-world`, `roc-web-wasm`,
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
-(`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/reading-pace-web.wasm"`,
-`purity = "pure"`, `permissions = []`).
+Declared in `app.toml` (`id = "reading-pace"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/reading-pace"`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/reading-pace-web.wasm"`).
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Build & test:** From `pkgs/id/apps/reading-pace/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+roc test core/main.roc  # 13 inline expect checks in core/App.roc
+bash program/build.sh   # outputs program/reading-pace.wasm
+bash web/build.sh       # outputs web/reading-pace-web.wasm
+bash stdio/build.sh     # outputs stdio/reading-pace-stdio
 ```

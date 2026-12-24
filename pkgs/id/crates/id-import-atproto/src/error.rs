@@ -157,11 +157,7 @@ impl Error {
     pub const fn is_decode_failure(&self) -> bool {
         matches!(
             self,
-            Self::InvalidCid(_)
-                | Self::Cbor { .. }
-                | Self::Car(_)
-                | Self::Mst(_)
-                | Self::Json(_)
+            Self::InvalidCid(_) | Self::Cbor { .. } | Self::Car(_) | Self::Mst(_) | Self::Json(_)
         )
     }
 }
