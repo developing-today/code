@@ -206,6 +206,14 @@ Workspace := {}.{
     clear_slots = |ws| { ..ws, slot_a: Empty, slot_b: Empty }
 
     ## True when both comparison slots A and B hold pinned entries.
+    ## A pinned slot as one line: `Slot A: (empty)`, or the entry's number,
+    ## input and summary.
+    format_slot : Str, Slot -> Str
+    format_slot = |label, slot| match slot {
+        Empty => "Slot ${label}: (empty)"
+        Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
+    }
+
     has_comparison : State -> Bool
     has_comparison = |ws| match (ws.slot_a, ws.slot_b) {
         (Pinned(_), Pinned(_)) => Bool.True

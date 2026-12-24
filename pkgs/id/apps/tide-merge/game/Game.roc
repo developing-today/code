@@ -259,7 +259,7 @@ records = |m| {
 # Two header digits per field, then successful slides and surges
 # only. A complete easy run needs at most 36 + 3 action bytes.
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 snapshot : Model -> Str
 snapshot = |m| "T1${pair(m.seed)}${pair(m.difficulty)}${m.path}"

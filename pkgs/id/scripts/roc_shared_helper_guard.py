@@ -259,6 +259,30 @@ CANON = {
         "sample : U64, U64 -> Draw\nsample = |rng, span| {\n    next_rng = (rng * 48271) % 2147483647\n    raw = next_rng - 1\n    if raw >= 2147483646 - (2147483646 % span) {\n        sample(next_rng, span)\n    } else { { rng: next_rng, index: raw % span } }\n}\n",
         "Rng.park_miller_draw",
     ),
+    "str_field": (
+        'str_field : RocJson, Str -> Str\nstr_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {\n    Ok(s) => s\n    Err(_) => ""\n}\n',
+        "RocJson.get_string_or",
+    ),
+    "json_u64_or": (
+        "json_u64_or : RocJson, Str, U64 -> U64\njson_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {\n    Ok(v) => match RocJson.as_number(v) {\n        Ok(s) => RocText.digits_u64_or(s, 19, fallback)\n        Err(_) => fallback\n    }\n    Err(_) => fallback\n}\n",
+        "RocJson.get_digits_u64_or",
+    ),
+    "format_slot": (
+        'format_slot : Str, Workspace.Slot -> Str\nformat_slot = |label, slot| match slot {\n    Empty => "Slot ${label}: (empty)"\n    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"\n}\n',
+        "Workspace.format_slot",
+    ),
+    "pair": (
+        'pair : U64 -> Str\npair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }\n',
+        "RocText.zero_pad",
+    ),
+    "pad2": (
+        'pad2 : U64 -> Str\npad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }\n',
+        "RocText.zero_pad",
+    ),
+    "two": (
+        'two : U64 -> Str\ntwo = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }\n',
+        "RocText.zero_pad",
+    ),
 }
 
 # File, helper: why the copy stays.

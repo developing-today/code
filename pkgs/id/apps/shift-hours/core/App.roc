@@ -3,6 +3,7 @@ import kit.Panel
 import shared.Portions
 import util.Workspace
 import util.WorkspaceCommands
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -215,10 +216,7 @@ handle_pin = |model, words| {
 }
 
 format_slot : Str, Workspace.Slot -> Str
-format_slot = |label, slot| match slot {
-    Empty => "Slot ${label}: (empty)"
-    Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
-}
+format_slot = |label, slot| Workspace.format_slot(label, slot)
 
 handle_compare : Model, List(Str) -> Model
 handle_compare = |model, words| {
@@ -250,7 +248,7 @@ handle_export : Model, List(Str) -> Model
 handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 time_text : U64 -> Str
 time_text = |n| "${pair(n / 60)}:${pair(n % 60)}"

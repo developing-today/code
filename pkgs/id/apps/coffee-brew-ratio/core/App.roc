@@ -74,7 +74,7 @@ update = |model, _pid, raw| match Commands.read(raw, 160) {
 }
 
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 hundredths : U64 -> Str
 hundredths = |n| {

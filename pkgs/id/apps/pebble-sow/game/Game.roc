@@ -173,7 +173,7 @@ records = |m| {
 # Two decimal digits per code. Replaying a canonical transcript also
 # validates moves that depend on earlier turns and rejects trailing data.
 pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pair = |n| RocText.zero_pad(n, 2)
 
 snapshot : Model -> Str
 snapshot = |m| {
