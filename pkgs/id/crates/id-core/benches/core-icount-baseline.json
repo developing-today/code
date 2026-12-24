@@ -1,0 +1,11 @@
+{
+  "counts": {
+    "cbor_decode": 10392830,
+    "cbor_encode": 4839727,
+    "content_id": 1033972,
+    "envelope_decode_verify": 55932897,
+    "graph_query": 1155541
+  },
+  "format": 1,
+  "unit": "instructions"
+}

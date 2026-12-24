@@ -2,9 +2,11 @@
 
 Issue #23063. `core_icount.rs` runs five fixed CPU workloads, and
 `scripts/core_icount.py` counts the instructions each one executes
-under Valgrind's cachegrind. Instruction counts are the same on every
-run of the same binary, so a shared CI runner can hold them to a 2%
-tolerance. Wall time on the same runner varies by far more than that.
+under Valgrind's cachegrind. Instruction counts barely move between runs
+of the same binary (under 0.4% across three runs on a GitHub-hosted
+runner, from allocator and hashing noise), so a shared CI runner can
+hold them to a 2% tolerance. Wall time on the same runner varies by far
+more than that.
 
 | Workload                 | What it measures                                              |
 | ------------------------ | ------------------------------------------------------------- |

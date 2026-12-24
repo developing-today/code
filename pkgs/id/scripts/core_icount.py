@@ -4,8 +4,8 @@
 Builds the id-core `core_icount` bench binary, runs each workload under
 `valgrind --tool=cachegrind --cache-sim=no`, subtracts the `noop` run (input
 setup and process start-up), and compares the result with the committed
-baseline. Instruction counts are deterministic for a given binary, so a
-shared CI runner gives the same number on every run; wall time does not.
+baseline. Instruction counts for a given binary move by well under 1% between
+runs, so a shared CI runner can hold them to 2%; wall time cannot.
 
 Argument contract: every argument is parsed before any subprocess runs, and
 unknown flags exit with code 2.

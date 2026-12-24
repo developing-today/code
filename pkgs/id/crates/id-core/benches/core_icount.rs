@@ -2,9 +2,9 @@
 //! checks (#23063).
 //!
 //! Each workload runs a fixed amount of work with fixed inputs, so the
-//! instruction count Valgrind's cachegrind reports for one run is the
-//! same on every machine that runs the same binary. Wall time on shared
-//! CI runners is too noisy for a 2% gate; instruction counts are not.
+//! instruction count Valgrind's cachegrind reports for one run of the same
+//! binary moves by well under 1% between runs and machines. Wall time on
+//! shared CI runners is too noisy for a 2% gate; instruction counts are not.
 //!
 //! Usage: `core_icount <workload>`, where `<workload>` is one of the
 //! names in [`WORKLOADS`] or `noop`. `noop` builds every input and runs
@@ -37,7 +37,9 @@ use id_core::graph::query::{
 use id_core::graph::term::{Term, Triple};
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
-use id_core::signed_envelope::{Body, Envelope, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519};
+use id_core::signed_envelope::{
+    Body, Envelope, EnvelopeId, LogicalGraphId, PayloadId, SUITE_ED25519,
+};
 
 /// Workload names, in report order.
 const WORKLOADS: [&str; 5] = [
@@ -85,9 +87,18 @@ fn sample_value() -> Value {
         .map(|index| {
             Value::Map(vec![
                 (Value::Text("id".to_owned()), Value::UInt(index)),
-                (Value::Text("name".to_owned()), Value::Text(format!("row-{index:04}"))),
-                (Value::Text("tags".to_owned()), Value::Array(vec![Value::Bool(index % 2 == 0), Value::Null])),
-                (Value::Text("blob".to_owned()), Value::Bytes(vec![u8::try_from(index).unwrap(); 16])),
+                (
+                    Value::Text("name".to_owned()),
+                    Value::Text(format!("row-{index:04}")),
+                ),
+                (
+                    Value::Text("tags".to_owned()),
+                    Value::Array(vec![Value::Bool(index % 2 == 0), Value::Null]),
+                ),
+                (
+                    Value::Text("blob".to_owned()),
+                    Value::Bytes(vec![u8::try_from(index).unwrap(); 16]),
+                ),
             ])
         })
         .collect();
@@ -118,7 +129,9 @@ fn sample_snapshot() -> Snapshot {
     let graph = LogicalGraphId::new([7; 32]);
     let assertions = (0..GRAPH_ASSERTIONS)
         .map(|index| StoredAssertion {
-            record: EnvelopeId::from_content_id(ContentId::of_bytes(RAW, &index.to_le_bytes()).unwrap()),
+            record: EnvelopeId::from_content_id(
+                ContentId::of_bytes(RAW, &index.to_le_bytes()).unwrap(),
+            ),
             index: 0,
             graph,
             triple: Triple {
@@ -135,7 +148,9 @@ fn sample_snapshot() -> Snapshot {
 fn inputs() -> Inputs {
     let value = sample_value();
     let cbor = encode_canonical(&value).unwrap();
-    let payload: Vec<u8> = (0..4_096_u32).map(|index| u8::try_from(index % 251).unwrap()).collect();
+    let payload: Vec<u8> = (0..4_096_u32)
+        .map(|index| u8::try_from(index % 251).unwrap())
+        .collect();
     let envelope_bytes = sample_envelope(&payload).canonical_bytes().unwrap();
     let query = Query {
         patterns: vec![TriplePattern {
@@ -175,8 +190,11 @@ fn run_workload(name: &str, inputs: &Inputs) {
                 black_box(ContentId::of_bytes(RAW, black_box(&inputs.payload)).unwrap());
             }
             "graph_query" => {
-                let page = run(&inputs.query, &inputs.snapshot, &ReadAll, &Profile::INITIAL).unwrap();
-                assert!(!page.rows.is_empty());
+                let page =
+                    run(&inputs.query, &inputs.snapshot, &ReadAll, &Profile::INITIAL).unwrap();
+                if page.rows.is_empty() {
+                    panic!("graph_query matched no rows");
+                }
                 black_box(page);
             }
             other => panic!("unknown workload {other}"),
@@ -186,7 +204,10 @@ fn run_workload(name: &str, inputs: &Inputs) {
 
 fn main() {
     // `cargo bench` appends `--bench` to a harness-less binary; ignore it.
-    let args: Vec<String> = std::env::args().skip(1).filter(|arg| arg != "--bench").collect();
+    let args: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|arg| arg != "--bench")
+        .collect();
     let [name] = args.as_slice() else {
         eprintln!("usage: core_icount <noop|{}>", WORKLOADS.join("|"));
         std::process::exit(2);
@@ -198,7 +219,10 @@ fn main() {
         return;
     }
     if name != "noop" && !WORKLOADS.contains(&name.as_str()) {
-        eprintln!("unknown workload {name}; expected noop or one of {}", WORKLOADS.join(", "));
+        eprintln!(
+            "unknown workload {name}; expected noop or one of {}",
+            WORKLOADS.join(", ")
+        );
         std::process::exit(2);
     }
     let inputs = black_box(inputs());
