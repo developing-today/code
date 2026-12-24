@@ -28,6 +28,6 @@ Comparable to git email patch workflows (`git send-email` / `b4` / Lore), Gerrit
 
 ## Supplemental: Relevance to `developing-today/code`
 
-- Normative contract: [`doc/living/patch-series-exchange.md`](../patch-series-exchange.md) (r5).
+- Normative contract: [`doc/living/patch-series-exchange.md`](../../patch-series-exchange.md) (r5).
 - Tooling: `scripts/drive_patch_tools.py` + `.agents/skills/drive-patch-integrator/SKILL.md`.
 - As of 2026-12-20: `published/` holds 5,676 folders (596 post-Wave-20: 264 post-STOP-CLOSED `#21513` `b398–b463` + 332 Lane A/B/C/other series).

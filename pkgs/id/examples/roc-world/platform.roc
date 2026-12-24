@@ -1,3 +1,14 @@
+## Plaza world platform (`roc-world`): full capability-enabled Roc platform.
+##
+## Implements Plaza guest ABI v1 (see `ABI.md`): builds either a native
+## `x64musl` worker (`crt1.o` + `libhost.a`) or an import-free `wasm32` shared
+## module exporting linear `memory` and all 16 `plaza_*` symbols, including the
+## v1 startup getters (`plaza_abi_version() -> 1`,
+## `plaza_compiler_dialect_version() -> 1` for `roc-v1`, and
+## `plaza_state_codec_version() -> 1` for `utf8-text-v1`).
+##
+## For capability-free worlds that omit `RocCap`, `wants`, `roc_wants`, and
+## `plaza_wants`, see the sibling `platform-pure.roc`.
 platform ""
     requires {
         [Model : model] for program : {

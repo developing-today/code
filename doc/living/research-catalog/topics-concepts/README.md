@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-20
-revision: 2
+last-modified: 2026-12-23
+revision: 3
 ---
 
 # Topics & Concepts
@@ -15,8 +15,11 @@ revision: 2
 | [`version-algebra-git-tags.md`](version-algebra-git-tags.md)               | `Active Baseline` | Semver derivation over repo, unit, and build-feature tag domains       | `#25896`, `#25899`, `#25900` |
 | [`crdts-vs-operational-transform.md`](crdts-vs-operational-transform.md)   | `Starter Draft`   | P2P algebraic convergence vs authoritative server-sequenced OT         | `#28668`, `#28659`, `#28444` |
 | [`zkvm-lockstep-replay-formats.md`](zkvm-lockstep-replay-formats.md)       | `Starter Draft`   | Re-execution of pure input transcripts vs succinct ZK execution proofs | `#28669`, `#28659`, `#28438` |
+| [`ecs-archetype-rollback.md`](ecs-archetype-rollback.md)                   | `Starter Draft`   | SoA archetype snapshots and rollback netcode for deterministic replay  | `#29321`, `#28659`, `#28438` |
+| [`content-addressed-bao-merkle.md`](content-addressed-bao-merkle.md)       | `Starter Draft`   | BLAKE3/Bao verified streaming and O(log N) byte-range integrity proofs | `#29321`, `#28659`, `#28444` |
 
 ## Change log
 
 - r1 (2026-12-20): Initial category index with 5 topic entries.
 - r2 (2026-12-20): Added 2 Wave 5 Pass 1 starter drafts (`crdts-vs-operational-transform`, `zkvm-lockstep-replay-formats`).
+- r3 (2026-12-23): Added 2 Pass 3 starter drafts (`ecs-archetype-rollback`, `content-addressed-bao-merkle`) under `#29321`.
