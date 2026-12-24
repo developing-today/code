@@ -103,3 +103,7 @@ The windows table is unchanged. Tenant Worker scripts have no `TENANCY_DB` bindi
 - The front door marks a request it routed on a cached row with `x-hosted-registry-cached`, stripped from clients. The UserDO trusts its verified stamp for such a write for at most 1 second (`REGISTRY_WRITE_VERIFY_MAX_AGE_MS`), not 10. Writes that the front door routed on a fresh read keep the 10-second rule, so nothing changes while the cache is off.
 - The window for writes after a suspension, an export-only switch or a delete is therefore about a second, where it was none. The stamp check runs before any route, so a write refused as stale has had no effect, and its retry on the fresh row is refused by the lifecycle check.
 - The central database is now read for writes about once a second for each busy tenant object, rather than once per write.
+
+## 2026-12-24T12-40-00Z Update: what is left
+
+With #30042, every data-plane request that production routes to the hosted worker's UserDO can use the cache: bodyless ones, and writes with a declared body of at most 1 MiB. The central registry is read on a cache miss, after a drop or a stale route, and about once a second for a busy object's writes. Slice 5, tenant Worker scripts, is tracked in #30203; production binds no tenant Worker namespace yet, so no live tenant takes that path.
