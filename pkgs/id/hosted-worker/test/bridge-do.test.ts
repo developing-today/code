@@ -845,6 +845,25 @@ test("pull budgets the encoded batch size, not the payload sum", async () => {
     pulled,
     events.map((e) => e.bytes),
   );
+  // A caller that reads heads only at the end gets them on the last
+  // page alone (#29894).
+  const marks: [string | null, string | null][] = [];
+  for (const next_seq of [0, 63]) {
+    const pullBody = new TextEncoder().encode(JSON.stringify({ positions: [{ author: author.publicHex, next_seq }] }));
+    const pullNonce = await challenge(doA, key.publicHex);
+    const pull = await doA.fetch(
+      routed("/v1/bridge/pull", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, pullNonce, "pull", pullBody)), "x-bridge-heads-at-end": "1" },
+        body: pullBody as BodyInit,
+      }),
+    );
+    assert.equal(pull.status, 200);
+    marks.push([pull.headers.get("x-bridge-heads-omitted"), pull.headers.get("x-bridge-heads")]);
+  }
+  assert.deepEqual(marks[0], ["1", null], "a page with more leaves the heads out");
+  assert.equal(marks[1][0], null);
+  assert.ok(marks[1][1]?.includes(events[63].id), "the last page carries them");
 });
 
 // ----- authoritative B02 snapshots (#19800) -----
