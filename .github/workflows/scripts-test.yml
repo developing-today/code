@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NU oldest normal tranche 21 guards (#9135 #9164 #9359 #9539)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_tenant_store_placement_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_ca_issuer_lifecycle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_design_mill_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_prompt_surface_guard.py' -v
+          python3 scripts/atlas_tenant_store_placement_guard.py
+          python3 scripts/fleet_ca_issuer_lifecycle_guard.py
+          python3 scripts/bedside_design_mill_guard.py
+          python3 scripts/pm_prompt_surface_guard.py
+          echo LANE-NU-VERIFY-PASS
       - name: lane-NN effort/m tranche 20 guards (#9461 #9462 #9464 #9473)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_bounded_hydration_summary_guard.py' -v
