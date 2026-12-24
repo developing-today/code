@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run uri-scheme/client-auth-jwt/serve-stale/pvc-datasourceref tests (#27211 #27209 #27141 #27132 lane-GO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_uri_scheme_rfc7595_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_oauth_client_auth_jwt_rfc10070.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_serve_stale_rfc8767.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pvc_datasourceref_check.py' -v
+          python3 scripts/uri_scheme_rfc7595_lint.py
+          python3 scripts/oauth_client_auth_jwt_rfc10070.py
+          python3 scripts/dns_serve_stale_rfc8767.py
+          python3 scripts/k8s_pvc_datasourceref_check.py
       - name: Run cargo-profile/otel-span-status/quic-tls13/cargo-auditable tests (#24741 #24739 #24672 #24670 lane-GK)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_profile_tuning_audit.py' -v
