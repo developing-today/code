@@ -524,11 +524,10 @@ export function isPoolExcludedId(value, opts = { failClosedPercent: true }) {
   return POOL_IDS.has(norm) || POOL_IDS_FLAT.has(norm.replace(/-/g, ""));
 }
 
-// Score-eligible hosted runs sync automatically to Cloudflare (private archive +
-// public leaderboard projection unless explicitly opted out or excluded like Pool).
+// Public replay and leaderboard publication requires an explicit opt-in.
 export function normalizeRunConsent(value, { publicEligible = true } = {}) {
   const privateArchive = value?.privateArchive === true;
-  const publicGraph = publicEligible && privateArchive && value?.publicGraph !== false;
+  const publicGraph = publicEligible && privateArchive && value?.publicGraph === true;
   return { privateArchive, publicGraph };
 }
 
@@ -541,7 +540,7 @@ export function readRunConsent({
   prefix = "",
   defaultPrivate = false,
   publicEligible = true,
-  defaultPublic = publicEligible,
+  defaultPublic = false,
 } = {}) {
   const eligible = publicEligible !== false;
   try {
@@ -549,13 +548,17 @@ export function readRunConsent({
     if (value == null) {
       if (defaultPrivate === true) {
         return normalizeRunConsent(
-          { privateArchive: true, publicGraph: defaultPublic !== false },
+          { privateArchive: true, publicGraph: defaultPublic === true },
           { publicEligible: eligible },
         );
       }
       return normalizeRunConsent(null, { publicEligible: eligible });
     }
-    return normalizeRunConsent(JSON.parse(value), { publicEligible: eligible });
+    const saved = JSON.parse(value);
+    return normalizeRunConsent({
+      ...saved,
+      publicGraph: saved?.publicGraphExplicit === true && saved?.publicGraph === true,
+    }, { publicEligible: eligible });
   } catch {
     return normalizeRunConsent(null, { publicEligible: eligible });
   }
@@ -564,7 +567,7 @@ export function readRunConsent({
 export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true } = {}) {
   const clean = normalizeRunConsent(next, { publicEligible });
   try {
-    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(clean));
+    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify({ ...clean, publicGraphExplicit: true }));
   } catch { /* ignore quota */ }
   return clean;
 }
@@ -1299,25 +1302,37 @@ export function mountReplayPanel({
   const summary = el(doc, "summary", "", "Replays & Verification");
   const stack = el(doc, "div", "replay-stack");
 
-  // Sync toggle when hosted (enabled automatically for score-eligible apps)
+  // Keep private archival and public publication as separate choices.
   const consentRow = el(doc, "div", "replay-row");
   const publicEligible = !isPoolExcludedId(appId);
-  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: defaultPrivate && publicEligible });
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate, publicEligible, defaultPublic: false });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";
   privCheck.id = "replay-consent-private";
   privCheck.checked = consent.privateArchive;
   privLabel.append(privCheck, "Sync runs automatically to Cloudflare");
+  const publicLabel = el(doc, "label");
+  const publicCheck = el(doc, "input");
+  publicCheck.type = "checkbox";
+  publicCheck.id = "replay-consent-public";
+  publicCheck.checked = consent.publicGraph;
+  publicCheck.disabled = !publicEligible;
+  publicLabel.append(publicCheck, "Publish runs and scores publicly");
   consentRow.hidden = !hosted;
-  consentRow.append(privLabel);
+  consentRow.append(privLabel, publicLabel);
 
-  privCheck.onchange = () => {
+  const saveConsent = () => {
     consent = writeRunConsent(
-      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && publicEligible },
+      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && publicCheck.checked && publicEligible },
       { storage, prefix: consentPrefix, publicEligible },
     );
+    publicCheck.checked = consent.publicGraph;
+    publicCheck.disabled = !publicEligible || !consent.privateArchive;
   };
+  privCheck.onchange = saveConsent;
+  publicCheck.onchange = saveConsent;
+  publicCheck.disabled = !publicEligible || !consent.privateArchive;
 
   // Source row
   const sourceRow = el(doc, "div", "replay-row");

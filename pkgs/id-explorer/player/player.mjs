@@ -496,8 +496,8 @@ function activeRunConsent() {
   }
   const publicEligible = !isPoolApp(id);
   const auto = automaticGameArchive();
-  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, publicEligible, defaultPublic: auto && publicEligible });
-  return { privateArchive: Boolean(base?.privateArchive), publicGraph: Boolean(publicEligible && base?.privateArchive && base?.publicGraph !== false) };
+  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, publicEligible, defaultPublic: false });
+  return { privateArchive: Boolean(base?.privateArchive), publicGraph: Boolean(publicEligible && base?.privateArchive && base?.publicGraph === true) };
 }
 
 async function persistLocalRun(finalized = false) {
@@ -733,6 +733,8 @@ function flushQueuedRuns() {
     try {
       if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) return;
       const all = await runStore.listRuns({ limit: 50 }).catch(() => []);
+      const publicConsent = replayPanel?.getConsent?.()?.publicGraph === true ||
+        readRunConsent({ prefix: manualPrefix }).publicGraph;
       const pendingRuns = all.filter((r) => {
         const p0 = r?.header?.participants?.[0]?.playerId;
         if (p0 !== owner) return false;
@@ -759,7 +761,7 @@ function flushQueuedRuns() {
         const pool = isPoolApp(full.appId);
         const runConsent = {
           privateArchive: true,
-          publicGraph: !pool && savedConsent?.publicGraph !== false,
+          publicGraph: !pool && publicConsent && savedConsent?.publicGraph === true,
         };
         activeSyncRunId = runId;
         try {
@@ -900,7 +902,7 @@ function archiveDetachedSession(prevSession, reason) {
       const pool = isPoolApp(bundle.header.appId);
       const consent = {
         privateArchive: true,
-        publicGraph: !pool && savedConsent?.publicGraph !== false,
+        publicGraph: !pool && savedConsent?.publicGraph === true,
       };
       runSyncPromise = runSyncPromise.then(async () => {
         if (navigator.onLine === false) {

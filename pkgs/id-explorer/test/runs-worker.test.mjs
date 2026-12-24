@@ -1131,13 +1131,13 @@ test("Oracle: Iteration 6 R5-CHAL2-VERIFY-RAW worker /try/runs/:id/frames reject
   }
 });
 
-test("Oracle: R5-M1 omitted consent defaults publicGraph=true (Pool=false), explicit opt-out stays private, and /frames auto-verifies inline", async (t) => {
+test("Oracle: omitted public consent stays private while /frames still auto-verifies inline", async (t) => {
   const wasmBytes = buildSyntheticRocWasmBytes();
   const mf = await launchWorker(t, wasmBytes);
   const alice = await signIn(mf);
   const bob = await signIn(mf);
 
-  // 1. Omitted consent on non-Pool app defaults publicGraph=true and auto-verifies on run end
+  // 1. Omitted consent on a non-Pool app auto-verifies but stays private.
   const rallyId = "r5m1-auto-rally-001";
   const settings = { hz: 60, mode: "practice" };
   const s = new RunSession({
@@ -1175,19 +1175,16 @@ test("Oracle: R5-M1 omitted consent defaults publicGraph=true (Pool=false), expl
   assert.equal(endRes.syncState, "synced");
   assert.equal(endRes.run.trust, "verified");
   assert.equal(endRes.run.replayed, true);
-  assert.ok(endRes.graphActionId, "auto-verify should publish app.run.v1 graphActionId");
+  assert.equal(endRes.graphActionId, undefined, "private auto-verification must not publish a graph action");
 
-  // Visible immediately to anonymous reader without manual /verify
-  const anonGet = await ok(api(mf, `/try/runs/${rallyId}`));
-  const anonBundle = await anonGet.json();
-  assert.equal(anonBundle.header.consent.publicGraph, true);
-  assert.equal(anonBundle.summary.trust, "verified");
+  assert.equal(endRes.run.consent.publicGraph, false);
+  assert.equal((await api(mf, `/try/runs/${rallyId}`)).status, 404);
 
   const pubList = await (await ok(api(mf, "/try/runs?appId=rally"))).json();
-  assert.ok(pubList.items.some((r) => r.runId === rallyId && r.trust === "verified"));
+  assert.ok(!pubList.items.some((r) => r.runId === rallyId));
 
   const actions = await (await ok(api(mf, `/try/graph/api?actionsFor=${encodeURIComponent(subjectOf("id:app/rally"))}&verb=app.run.v1`))).json();
-  assert.ok(actions.items.length >= 1, "auto-verify must publish app.run.v1");
+  assert.ok(!actions.items.some((r) => r.runId === rallyId), "private auto-verification must not publish app.run.v1");
 
   // Calling /verify afterwards is idempotent
   const vAgain = await (await ok(api(mf, `/try/runs/${rallyId}/verify`, {

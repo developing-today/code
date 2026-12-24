@@ -312,7 +312,7 @@ function validateStartHeader(body) {
     }
   }
   const isPool = isPoolApp(raw.appId);
-  const publicGraph = isPool ? false : (raw.consent?.publicGraph ?? true);
+  const publicGraph = isPool ? false : (raw.consent?.publicGraph ?? false);
   const consent = {
     privateArchive: raw.consent?.privateArchive ?? true,
     publicGraph,

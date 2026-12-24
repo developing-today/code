@@ -342,23 +342,25 @@ test('R5-M3 • fetchCabinetScores queries trust=all, aroundViewer=1, returns vi
   assert.equal(isPoolExcludedId('asteroids'), false)
 })
 
-test('R5-M3 • replay-viewer consent defaults publicGraph=true for eligible apps and false for Pool/opt-out', async () => {
-  assert.deepEqual(normalizeRunConsent({privateArchive: true}), {privateArchive: true, publicGraph: true})
+test('R5-M3 • replay-viewer requires explicit public consent and excludes Pool', async () => {
+  assert.deepEqual(normalizeRunConsent({privateArchive: true}), {privateArchive: true, publicGraph: false})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: false}), {privateArchive: true, publicGraph: false})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: true}, {publicEligible: false}), {privateArchive: true, publicGraph: false})
   assert.deepEqual(normalizeRunConsent({privateArchive: false, publicGraph: true}), {privateArchive: false, publicGraph: false})
 
   const emptyStorage = {getItem: () => null, setItem() {}}
-  assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true}), {privateArchive: true, publicGraph: true})
+  assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true}), {privateArchive: true, publicGraph: false})
   assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true, defaultPublic: false}), {privateArchive: true, publicGraph: false})
 
-  // defaultPrivate: false with publicEligible: true preserves saved publicGraph: true
-  const savedStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: true}), setItem() {}}
+  // Only the new explicit-consent marker preserves public publication.
+  const savedStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: true, publicGraphExplicit: true}), setItem() {}}
   assert.deepEqual(readRunConsent({storage: savedStorage, defaultPrivate: false, publicEligible: true}), {privateArchive: true, publicGraph: true})
+  const legacyStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: true}), setItem() {}}
+  assert.deepEqual(readRunConsent({storage: legacyStorage, publicEligible: true}), {privateArchive: true, publicGraph: false})
   // undefined storage shim behaves identically to null
   const undefStorage = {getItem: () => undefined, setItem() {}}
-  assert.deepEqual(readRunConsent({storage: undefStorage, defaultPrivate: true, publicEligible: true}), {privateArchive: true, publicGraph: true})
+  assert.deepEqual(readRunConsent({storage: undefStorage, defaultPrivate: true, publicEligible: true}), {privateArchive: true, publicGraph: false})
 
   const sent = []
   const client = createRunSyncClient({

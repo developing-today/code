@@ -15,10 +15,12 @@ test("Oracle: only an explicit private opt-in survives legacy replay preferences
       values.set(key, JSON.stringify(stale));
       const expected = { privateArchive: privateArchive === true, publicGraph: false };
       assert.deepEqual(readRunConsent(options), expected);
-      assert.deepEqual(writeRunConsent(stale, options), expected);
-      assert.deepEqual(JSON.parse(values.get(key)), expected);
     }
   }
+  assert.deepEqual(writeRunConsent({privateArchive:true, publicGraph:false}, options), {privateArchive:true, publicGraph:false});
+  assert.deepEqual(JSON.parse(values.get(key)), {privateArchive:true, publicGraph:false, publicGraphExplicit:true});
+  values.set(key, JSON.stringify({privateArchive: true, publicGraph: true, publicGraphExplicit: true}));
+  assert.deepEqual(readRunConsent(options), {privateArchive: true, publicGraph: true});
 });
 
 test("Oracle: automatic starts and manual uploads never send public or replication consent", async () => {
