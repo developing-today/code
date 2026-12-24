@@ -10,8 +10,7 @@
 //!   `#[serde(deny_unknown_fields)]` enforcement.
 
 use id_caps::abuse_terms::{
-    AbuseTerms, DEFAULT_CHAT_BURST, DEFAULT_CHAT_WINDOW_SECS, MAX_BURST, MAX_WINDOW_SECS,
-    RateTerms,
+    AbuseTerms, DEFAULT_CHAT_BURST, DEFAULT_CHAT_WINDOW_SECS, MAX_BURST, MAX_WINDOW_SECS, RateTerms,
 };
 use proptest::prelude::*;
 
@@ -41,8 +40,16 @@ fn abuse_terms_constants_and_default_policy_are_pinned() {
 #[test]
 fn rate_terms_and_abuse_terms_validate_boundaries() {
     assert!(RateTerms::new(1, 1).validate().is_ok());
-    assert!(RateTerms::new(MAX_BURST, MAX_WINDOW_SECS).validate().is_ok());
-    assert!(RateTerms::new(MAX_WINDOW_SECS, MAX_WINDOW_SECS).validate().is_ok());
+    assert!(
+        RateTerms::new(MAX_BURST, MAX_WINDOW_SECS)
+            .validate()
+            .is_ok()
+    );
+    assert!(
+        RateTerms::new(MAX_WINDOW_SECS, MAX_WINDOW_SECS)
+            .validate()
+            .is_ok()
+    );
 
     for (burst, window, needle) in [
         (0, 1, "at least 1"),

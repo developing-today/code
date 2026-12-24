@@ -89,6 +89,11 @@ export async function verifyOpenDesignServer(
     return fail("provider-answer");
   }
   if (!answer) return fail("provider-answer");
+  // An error result (HTTP failure, invalid JSON, or a providerId mismatch
+  // normalized by fetchOpenCodeProviderQuota) carries no credential
+  // attribution; naming it answered-credential would blame the binding
+  // for the provider not answering (#30828).
+  if (answer.providerId !== "opendesign" || answer.error) return fail("provider-answer");
   if (answer.credentialId !== cookies[0].id) return fail("answered-credential");
   const now = options.now ?? Date.now();
   const windows = record(answer.usage) && answer.usage.windows;

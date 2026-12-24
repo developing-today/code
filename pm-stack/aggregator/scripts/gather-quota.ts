@@ -739,9 +739,9 @@ function parseSubcommandResults(stdout: string, label: string): QuotaProviderRes
 
 /**
  * Prefer the provider-only OpenCode server surface for OpenDesign when
- * the deployed server has it and holds the session-cookie credential.
- * Missing auth, an older server, or an unbound credential returns null
- * so the existing quota subcommand remains the rollout fallback.
+ * the deployed server holds the session-cookie credential. Only a
+ * transport failure returns null so the existing quota subcommand is used
+ * as fallback; missing local auth configuration is an authoritative error.
  */
 async function fetchServerOpenDesignQuota(): Promise<QuotaProviderResult | null> {
   const authPath = process.env.OPENCODE_AUTH_FILE ?? join(HOME, ".local/state/opencode/service-prod.json");
@@ -749,9 +749,27 @@ async function fetchServerOpenDesignQuota(): Promise<QuotaProviderResult | null>
   try {
     auth = JSON.parse(await readFile(authPath, "utf8")) as { username?: unknown; password?: unknown };
   } catch {
-    return null;
+    return {
+      providerId: "opendesign",
+      providerName: "Open Design",
+      ok: false,
+      configured: true,
+      usage: null,
+      fetchedAt: Date.now(),
+      error: "OpenCode server auth is not available",
+    };
   }
-  if (typeof auth.password !== "string" || auth.password.length === 0) return null;
+  if (typeof auth.password !== "string" || auth.password.length === 0) {
+    return {
+      providerId: "opendesign",
+      providerName: "Open Design",
+      ok: false,
+      configured: true,
+      usage: null,
+      fetchedAt: Date.now(),
+      error: "OpenCode server auth is not configured",
+    };
+  }
   return fetchOpenCodeProviderQuota({
     baseUrl: process.env.OPENCODE_URL ?? "http://127.0.0.1:13420",
     auth: {
@@ -1214,7 +1232,7 @@ export async function main(): Promise<number> {
   // Only when it is unavailable do we maintain the legacy managed
   // credential that the CLI compatibility fallback still needs.
   const serverT0 = Date.now();
-  const serverOpenDesign = await fetchServerOpenDesignQuota().catch(() => null);
+  const serverOpenDesign = await fetchServerOpenDesignQuota();
   const serverOpenDesignRead = { result: serverOpenDesign, ms: Date.now() - serverT0 };
   if (shouldRunOpenDesignRenewal(serverOpenDesign)) await runOpenDesignRenewal(tickAt);
   else console.log("quota-gatherer: opendesign managed-store keeper skipped — OpenCode server answered");

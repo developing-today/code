@@ -1909,3 +1909,119 @@ impl WorldService {
         Ok(crate::program_update::discover(&installed, offered))
     }
 }
+
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use crate::world::{WorldCore, WorldLimits};
+    use proptest::prelude::*;
+    use std::collections::HashSet;
+
+    proptest! {
+        #[test]
+        fn authorize_admin_enforces_exact_match_and_disabled_empty_secret(
+            world_id in "[a-z0-9-]{1,20}",
+            secret in "[A-Za-z0-9_-]{1,64}",
+            wrong in "[A-Za-z0-9_-]{1,64}",
+            extra_len in 1usize..=16usize
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            prop_assert!(rt.is_ok());
+            if let Ok(rt) = rt {
+                let _guard = rt.enter();
+                let core_disabled = WorldCore::new(world_id.clone(), WorldLimits::default());
+                prop_assert!(core_disabled.is_ok());
+                if let Ok(core) = core_disabled {
+                    let svc_none = WorldService::new(WorldHandle::spawn(core), None);
+                    prop_assert_eq!(svc_none.authorize_admin(None), Err(InviteError::Disabled));
+                    prop_assert_eq!(
+                        svc_none.authorize_admin(Some(secret.as_str())),
+                        Err(InviteError::Disabled)
+                    );
+                }
+
+                let core_empty = WorldCore::new(world_id.clone(), WorldLimits::default());
+                prop_assert!(core_empty.is_ok());
+                if let Ok(core) = core_empty {
+                    let svc_empty =
+                        WorldService::new(WorldHandle::spawn(core), Some(String::new()));
+                    prop_assert_eq!(
+                        svc_empty.authorize_admin(Some("")),
+                        Err(InviteError::Disabled)
+                    );
+                }
+
+                let core_enabled = WorldCore::new(world_id, WorldLimits::default());
+                prop_assert!(core_enabled.is_ok());
+                if let Ok(core) = core_enabled {
+                    let svc = WorldService::new(WorldHandle::spawn(core), Some(secret.clone()));
+                    prop_assert_eq!(svc.admin_token(), Some(secret.as_str()));
+                    prop_assert_eq!(svc.authorize_admin(Some(secret.as_str())), Ok(()));
+                    prop_assert_eq!(svc.authorize_admin(None), Err(InviteError::Unauthorized));
+
+                    if wrong != secret {
+                        prop_assert_eq!(
+                            svc.authorize_admin(Some(wrong.as_str())),
+                            Err(InviteError::Unauthorized)
+                        );
+                    }
+
+                    let oversized = "x".repeat(MAX_ADMIN_TOKEN_BYTES + extra_len);
+                    prop_assert_eq!(
+                        svc.authorize_admin(Some(oversized.as_str())),
+                        Err(InviteError::Unauthorized)
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn next_session_id_allocates_unique_identities(
+            world_id in "[a-z0-9-]{1,20}",
+            count in 2usize..=32usize
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            prop_assert!(rt.is_ok());
+            if let Ok(rt) = rt {
+                let _guard = rt.enter();
+                let core = WorldCore::new(world_id, WorldLimits::default());
+                prop_assert!(core.is_ok());
+                if let Ok(core) = core {
+                    let svc = WorldService::new(WorldHandle::spawn(core), None);
+                    let mut seen = HashSet::with_capacity(count);
+                    for _ in 0..count {
+                        let id = svc.next_session_id();
+                        prop_assert!(seen.insert(id));
+                    }
+                    prop_assert_eq!(seen.len(), count);
+                }
+            }
+        }
+
+        #[test]
+        fn with_member_read_replica_rejects_non_read_only_handle(
+            primary_id in "[a-z0-9-]{1,20}",
+            replica_id in "[a-z0-9-]{1,20}"
+        ) {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            prop_assert!(rt.is_ok());
+            if let Ok(rt) = rt {
+                let _guard = rt.enter();
+                let p_core = WorldCore::new(primary_id, WorldLimits::default());
+                let r_core = WorldCore::new(replica_id, WorldLimits::default());
+                prop_assert!(p_core.is_ok() && r_core.is_ok());
+                if let (Ok(p_core), Ok(r_core)) = (p_core, r_core) {
+                    let primary = WorldService::new(WorldHandle::spawn(p_core), None);
+                    let non_ro_replica = WorldService::new(WorldHandle::spawn(r_core), None);
+                    prop_assert!(primary.with_member_read_replica(non_ro_replica).is_err());
+                }
+            }
+        }
+    }
+}

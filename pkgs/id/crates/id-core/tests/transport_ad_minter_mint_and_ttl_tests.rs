@@ -15,7 +15,7 @@ use id_core::transport_advertisement::{
 fn sample_transports() -> Vec<TransportEntry> {
     vec![TransportEntry {
         kind: TransportKind::Tcp,
-        endpoint: "203.0.113.20:443".to_string(),
+        endpoint: "203.0.113.20:443".to_owned(),
         priority: 20,
         broker: None,
     }]

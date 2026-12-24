@@ -505,9 +505,6 @@ xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## One 64-byte block, read in place at `base` so long texts are not copied.
 
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 ## ---- views -----------------------------------------------------------------
 
 view : Model -> Str

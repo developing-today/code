@@ -59,7 +59,7 @@ impl ProvenanceManifest {
     /// Build the manifest for a verified ingest of a resolved identity.
     #[must_use]
     pub fn from_ingest(identity: &ResolvedIdentity, repo: &VerifiedRepo) -> Self {
-        let records = repo
+        let mut records: Vec<ProvenanceRecord> = repo
             .records
             .iter()
             .map(|(key, cid)| {
@@ -75,6 +75,7 @@ impl ProvenanceManifest {
                 }
             })
             .collect();
+        records.sort_by(|a, b| (&a.collection, &a.rkey).cmp(&(&b.collection, &b.rkey)));
         Self {
             did: identity.did.clone(),
             handle: identity.document.handles().into_iter().next(),
@@ -101,7 +102,8 @@ impl ProvenanceManifest {
                 .iter()
                 .find(|r| r.collection == record.collection && r.rkey == record.rkey)
             {
-                Some(existing) if existing.cid == record.cid && !record.deleted => {}
+                Some(existing)
+                    if existing.deleted == record.deleted && existing.cid == record.cid => {}
                 _ => changes.push(record.clone()),
             }
         }
@@ -109,11 +111,11 @@ impl ProvenanceManifest {
             if record.deleted {
                 continue;
             }
-            let still_present = next
+            let mentioned_in_next = next
                 .records
                 .iter()
-                .any(|r| r.collection == record.collection && r.rkey == record.rkey && !r.deleted);
-            if !still_present {
+                .any(|r| r.collection == record.collection && r.rkey == record.rkey);
+            if !mentioned_in_next {
                 changes.push(ProvenanceRecord {
                     collection: record.collection.clone(),
                     rkey: record.rkey.clone(),
@@ -195,5 +197,32 @@ mod tests {
         let json = serde_json::to_string(&m).unwrap();
         let back: ProvenanceManifest = serde_json::from_str(&json).unwrap();
         assert_eq!(back, m);
+    }
+
+    #[test]
+    fn diff_emits_resurrection_after_deletion_mark_even_with_same_cid() {
+        let prev = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
+        let next = manifest(vec![record("app.bsky.feed.post", "a", b"a1", false)]);
+        let changes = prev.diff(&next);
+        assert_eq!(changes.len(), 1);
+        assert!(!changes[0].deleted);
+        assert_eq!(changes[0].cid, Cid::for_bytes(b"a1"));
+    }
+
+    #[test]
+    fn diff_does_not_duplicate_explicit_deletion_mark_in_next() {
+        let prev = manifest(vec![record("app.bsky.feed.post", "a", b"a1", false)]);
+        let next = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
+        let changes = prev.diff(&next);
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].deleted);
+        assert_eq!(changes[0].cid, Cid::for_bytes(b"a1"));
+    }
+
+    #[test]
+    fn diff_does_not_reemit_unchanged_deletion_mark() {
+        let prev = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
+        let next = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
+        assert!(prev.diff(&next).is_empty());
     }
 }

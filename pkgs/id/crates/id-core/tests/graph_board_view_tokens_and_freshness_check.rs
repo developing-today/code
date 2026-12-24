@@ -12,7 +12,7 @@ use id_core::graph::social::{SocialObject, SocialObjectKind};
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn cref(n: u8) -> ObjectRef {
+const fn cref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 

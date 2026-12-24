@@ -165,7 +165,7 @@ mod parse_uid_tests {
 
     #[test]
     fn empty_or_whitespace_uid_is_rejected_as_malformed() {
-        let id = InviteId::from_hex("6303ec430123456789abcdef01234567").unwrap();
+        let id = InviteId::from_hex("6303ec430123456789abcdef01234527").unwrap();
         for bad_uid in ["", "   ", "\t\n"] {
             let encoded = message(bad_uid, 1, 1_700_000_000_000, &id).unwrap();
             assert_eq!(parse(&encoded), Err(ProofError::Malformed));

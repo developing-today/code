@@ -24,7 +24,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -32,7 +32,7 @@ use proptest::prelude::*;
 use tempfile::TempDir;
 
 use id_core::graph::accelerator::VisibilityScope;
-use id_core::graph::live_query::{QueryFeed, SubQuerySpec};
+use id_core::graph::live_query::{QueryFeed, SubQuerySpec, row_key};
 use id_core::graph::live_sub::{DeltaOp, EndReason, GapReason, HostConfig, SubEvent, VisKey};
 use id_core::graph::live_sub_wire::{ClientFrame, HostFrame, Refusal, SubRegister};
 use id_core::graph::query::{
@@ -263,6 +263,93 @@ fn host_config() -> HostConfig {
     }
 }
 
+fn check_initial_seed(
+    specs: &[TripleSpec],
+    target_pred_idx: usize,
+    page_size: usize,
+) -> Result<(), TestCaseError> {
+    let g1 = [1u8; 32];
+    let g2 = [2u8; 32];
+    let target_pred = PREDICATES[target_pred_idx];
+
+    let (_dir, index) = open_temp_index();
+    let triples: Vec<IndexedTriple> = specs
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let rec = u32::try_from(i + 1).unwrap();
+            let g = if s.in_g1 { g1 } else { g2 };
+            make_triple(
+                rec,
+                g,
+                &format!("s{}", s.subj),
+                PREDICATES[s.pred_idx],
+                &format!("o{}", s.obj),
+            )
+        })
+        .collect();
+    index.rebuild(triples).unwrap();
+
+    let policy = DynamicPolicy::new(BTreeSet::from([g1]), 1, DisclosureProfile::LowDisclosure);
+    let ir = GraphQueryIR::new(pattern_for_predicate(g1, target_pred));
+    let ir_rows = scan_all_query_ir(&index, &policy, &ir, page_size).unwrap();
+
+    // Unreadable graph g2 must never appear in IR scan results.
+    prop_assert!(
+        ir_rows.iter().all(|(g, _, _, _)| *g == g1),
+        "assertion failed"
+    );
+
+    // Seed GraphLiveSubBridge and drain its snapshot.
+    let query = core_predicate_query(g1, target_pred);
+    let feed = QueryFeed::new(&[9u8; 32], query.clone(), 256);
+    let vis_key = feed.vis_key();
+    let mut bridge = GraphLiveSubBridge::new(host_config());
+    let sub_id = bridge
+        .subscribe_pattern(&index, &policy, vis_key, &ir, 32, None, page_size)
+        .unwrap();
+    let mut bridge_rows = BTreeSet::new();
+    drain_bridge_view(&mut bridge, sub_id, &mut bridge_rows);
+    prop_assert_eq!(&bridge_rows, &ir_rows);
+
+    // Seed GraphIndexLiveAdapter with the same query.
+    let mut adapter = GraphIndexLiveAdapter::new(host_config());
+    let (feed_vk, outcome) = adapter
+        .register_feed(&index, feed, Box::new(policy), Profile::INITIAL)
+        .unwrap();
+    prop_assert_eq!(feed_vk, vis_key);
+    // Every matching assertion supports a row. Distinct records can project
+    // to the same (subject, object), including across IR page boundaries.
+    let mut expected = BTreeMap::new();
+    for spec in specs
+        .iter()
+        .filter(|s| s.in_g1 && s.pred_idx == target_pred_idx)
+    {
+        let key = row_key(&[
+            Term::typed(1, format!("s{}", spec.subj).into_bytes()),
+            Term::typed(1, format!("o{}", spec.obj).into_bytes()),
+        ])
+        .unwrap();
+        *expected.entry(key).or_insert(0usize) += 1;
+    }
+    let rows = adapter.driver().feed(&feed_vk).unwrap().rows();
+    prop_assert_eq!(outcome.asserted, expected.values().sum::<usize>());
+    prop_assert_eq!(rows.len(), ir_rows.len());
+    prop_assert_eq!(rows.into_iter().collect::<BTreeMap<_, _>>(), expected);
+    Ok(())
+}
+
+#[test]
+fn two_supports_across_pages_seed_one_visible_row() {
+    let spec = TripleSpec {
+        in_g1: true,
+        subj: 3,
+        pred_idx: 0,
+        obj: 0,
+    };
+    check_initial_seed(&[spec.clone(), spec], 0, 1).unwrap();
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(16))]
 
@@ -272,55 +359,7 @@ proptest! {
         target_pred_idx in 0usize..3,
         page_size in 1usize..=5,
     ) {
-        let g1 = [1u8; 32];
-        let g2 = [2u8; 32];
-        let target_pred = PREDICATES[target_pred_idx];
-
-        let (_dir, index) = open_temp_index();
-        let triples: Vec<IndexedTriple> = specs
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let rec = u32::try_from(i + 1).unwrap();
-                let g = if s.in_g1 { g1 } else { g2 };
-                make_triple(
-                    rec,
-                    g,
-                    &format!("s{}", s.subj),
-                    PREDICATES[s.pred_idx],
-                    &format!("o{}", s.obj),
-                )
-            })
-            .collect();
-        index.rebuild(triples).unwrap();
-
-        let policy = DynamicPolicy::new(BTreeSet::from([g1]), 1, DisclosureProfile::LowDisclosure);
-        let ir = GraphQueryIR::new(pattern_for_predicate(g1, target_pred));
-        let ir_rows = scan_all_query_ir(&index, &policy, &ir, page_size).unwrap();
-
-        // Unreadable graph g2 must never appear in IR scan results.
-        prop_assert!(ir_rows.iter().all(|(g, _, _, _)| *g == g1), "assertion failed");
-
-        // Seed GraphLiveSubBridge and drain its snapshot.
-        let query = core_predicate_query(g1, target_pred);
-        let feed = QueryFeed::new(&[9u8; 32], query.clone(), 256);
-        let vis_key = feed.vis_key();
-        let mut bridge = GraphLiveSubBridge::new(host_config());
-        let sub_id = bridge
-            .subscribe_pattern(&index, &policy, vis_key, &ir, 32, None, page_size)
-            .unwrap();
-        let mut bridge_rows = BTreeSet::new();
-        drain_bridge_view(&mut bridge, sub_id, &mut bridge_rows);
-        prop_assert_eq!(&bridge_rows, &ir_rows);
-
-        // Seed GraphIndexLiveAdapter with the same query.
-        let mut adapter = GraphIndexLiveAdapter::new(host_config());
-        let (feed_vk, outcome) = adapter
-            .register_feed(&index, feed, Box::new(policy), Profile::INITIAL)
-            .unwrap();
-        prop_assert_eq!(feed_vk, vis_key);
-        prop_assert_eq!(outcome.asserted, ir_rows.len());
-        prop_assert_eq!(adapter.driver().feed(&feed_vk).unwrap().rows().len(), ir_rows.len());
+        check_initial_seed(&specs, target_pred_idx, page_size)?;
     }
 
     #[test]

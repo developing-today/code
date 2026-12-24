@@ -154,7 +154,10 @@ impl ResultSet {
     /// Total number of responder provenance proofs retained across all results.
     #[must_use]
     pub fn total_provenance_count(&self) -> usize {
-        self.entries.values().map(ResultEntry::provenance_count).sum()
+        self.entries
+            .values()
+            .map(ResultEntry::provenance_count)
+            .sum()
     }
 
     /// Whether the set holds no results.

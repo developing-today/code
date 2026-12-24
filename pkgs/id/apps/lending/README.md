@@ -60,4 +60,10 @@ Plaza world entry point.
 
 ## Manifest metadata
 
-`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/lending` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lending-web.wasm"` (`core/App.roc` returns `wants = |_model| "{}"` and includes 6 inline `expect` tests).
+Declared in `app.toml`:
+
+- **App metadata:** `id = "lending"`, `name = "Lending Desk"`, `version = "0.1.0"`, `primary_genre = "utility"`, `genres = ["utility", "everyday-tool"]`
+- **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/lending"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lending-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 6 inline `expect` tests)

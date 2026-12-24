@@ -60,7 +60,7 @@ Ships are the carrier (5), battleship (4), cruiser (3), submarine (3) and destro
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/battleship/program/main.roc
+roc test apps/battleship/core/main.roc
 bash apps/battleship/program/build.sh
 bash apps/battleship/web/build.sh
 bash apps/battleship/stdio/build.sh

@@ -20,7 +20,7 @@ import {
   ACHIEVEMENT_CATALOG,signAchievementProof,verifyAchievementClaim,
 } from './avatars/achievements.mjs'
 import {isNpcId,isReservedServiceId,isValidRole} from './themes/roles.mjs'
-import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,ENTRY_IRIS_OFFSET} from './tube.mjs'
+import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W,stationPoint} from './tube.mjs'
 
 export {CHAT_CHANNELS,canHearMessage,parseChatChannel}
 export const SPRINT_MAX_SPEED = 390
@@ -357,9 +357,12 @@ function matchesInterest(interest,kind,meta={}){
 
 // A time budget based on the server clock constrains the entire trace.
 // Each sample also spends its own tick budget. Never grant a free jump per packet.
-export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=false) {
+export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=false,replay=false) {
   if(!Array.isArray(points)||points.length>256||!bounds(start)) return null
-  let remaining=Math.min(120000,Math.max(0,elapsed))*SPEED/1000
+  // Reserve the longer window for a bounded offline journal. Every
+  // metre is still paid for by real time since the durable checkpoint.
+  const windowMs=replay?30*60*1000:120000
+  let remaining=Math.min(windowMs,Math.max(0,elapsed))*SPEED/1000
   let p=start
   for(const q of points) {
     if(!bounds(q)||!Number.isFinite(q.ms)||q.ms<0||!Number.isSafeInteger(q.n)||q.n<=p.n) return null
@@ -379,7 +382,7 @@ export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=
     remaining-=d
     p=q
   }
-  return {x:p.x,y:p.y,n:p.n,credit:Math.min(continuing?120000:500,remaining*1000/SPEED)}
+  return {x:p.x,y:p.y,n:p.n,credit:Math.min(continuing?windowMs:500,remaining*1000/SPEED)}
 }
 
 async function digest(s) {
@@ -467,12 +470,7 @@ export function rallyTurn(previous,next,id,now) {
   return next.turn===id&&next.until>now&&next.until<=now+45000&&
     ['a','b','round','side'].every(k=>next[k]===old[k])
 }
-function station(s,walk) {
-  if(!s||![s.x,s.y].every(n=>int(n,0,2147483647))||(s.x%4===3&&s.y%4===3)) return null
-  const entry=!(s.x%4||s.y%4)
-  if(walk&&!entry) return null
-  return {x:s.x*WAREHOUSE_W-(!walk&&entry?ENTRY_IRIS_OFFSET:0),y:-s.y*WAREHOUSE_H}
-}
+const station=stationPoint
 export function destination(p,t) {
   const from=station(t.source,!t.returning)
   return from&&distance(p,from)<300 ? station(t.target,!!t.returning) : null
@@ -569,6 +567,13 @@ export function controls(read) {
   }
   return {
     blocked,
+    // An accepted foot position can be on a raised surface. Restore its
+    // actual support height without persisting arbitrary airborne state.
+    support(p){
+      let jump=0
+      for(const o of objects)if(o.solid&&o.surfaceHeight&&gap(p,o)===0)jump=Math.max(jump,o.surfaceHeight)
+      return jump
+    },
     reachable,
     seat(actor,requested) {
       const o=chairAt(actor,chairs,requested)
@@ -610,6 +615,10 @@ export class SuperWorld {
     this.sql.exec('CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, actor TEXT, kind TEXT, payload TEXT)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS anchors(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER)')
     this.sql.exec('CREATE INDEX IF NOT EXISTS expiry ON anchors(updated)')
+    // Only unfinished multi-packet walks need a balance. Keep the five-field
+    // anchors format and ordinary grouped movement writes unchanged.
+    this.sql.exec('CREATE TABLE IF NOT EXISTS replay_balances(id TEXT PRIMARY KEY, x REAL, y REAL, n INTEGER, updated INTEGER, credit REAL NOT NULL)')
+    this.sql.exec('CREATE INDEX IF NOT EXISTS replay_expiry ON replay_balances(updated)')
     this.sql.exec('CREATE TABLE IF NOT EXISTS fixtures(key TEXT PRIMARY KEY, rev INTEGER, value TEXT)')
     this.sql.exec(`CREATE TABLE IF NOT EXISTS achievements(
       actor TEXT NOT NULL, achievement_id TEXT NOT NULL, proof_id TEXT NOT NULL UNIQUE,
@@ -1314,7 +1323,9 @@ export class SuperWorld {
   trim(seq) {
     if(!(seq%512)) {
       this.sql.exec('DELETE FROM events WHERE seq<=?',seq-WINDOW)
-      this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',Date.now()-30*86400000)
+      const expired=Date.now()-30*86400000
+      this.sql.exec('DELETE FROM anchors WHERE id IN (SELECT id FROM anchors WHERE updated<? LIMIT 512)',expired)
+      this.sql.exec('DELETE FROM replay_balances WHERE id IN (SELECT id FROM replay_balances WHERE updated<? LIMIT 512)',expired)
     }
   }
   // Experimental, separately negotiated (hi.commit=1). Bypass grouping when
@@ -1416,11 +1427,23 @@ export class SuperWorld {
     this.frame.players.push(...players)
   }
   save(ws,a,kind,data) {
-    if(kind==='pose'&&a.commit===1&&this.queueCommit(ws,a,data))return
+    // Keep the intermediate anchor and its remaining server time in one
+    // transaction, including the last packet that consumes the balance.
+    if(kind==='pose'&&a.commit===1&&!a.replayPending&&this.queueCommit(ws,a,data))return
     const p=a.player
     this.ctx.storage.transactionSync(()=>{
       this.record(p.id,kind,data)
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
+      if(a.replayPending&&kind!=='join'){
+        if(kind==='pose'&&a.replayUntil){
+          this.sql.exec('INSERT OR REPLACE INTO replay_balances VALUES(?,?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time,a.credit)
+        }else{
+          this.sql.exec('DELETE FROM replay_balances WHERE id=?',p.id)
+          delete a.replayPending
+          delete a.replayUntil
+          a.credit=Math.min(500,a.credit)
+        }
+      }
     })
     ws.serializeAttachment(a)
     if(kind==='pose'){
@@ -1888,15 +1911,24 @@ export class SuperWorld {
         if(oa?.player?.id===id)try{other.close(4001,'Another window joined')}catch{}
       }
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
-      const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
+      const jump=anchor?this.controls.support(anchor):0
+      const resume=anchor&&!this.blocked({...anchor,jump})
+      const {x,y,n,updated}=resume?anchor:{...home,n:0,updated:now}
       a.player={...profile(m,{x,y},this.controls),id,x,y,view:''}
+      if(resume&&jump)a.player.jump=jump
       const refusal=this.claimSeat(ws,a.player,m,Date.now())
       if(m.batch===1)a.batch=1
       if(a.batch===1&&m.commit===1)a.commit=1
       if(m.syncState===1)a.syncState=1
       a.n=n
       a.time=updated
-      a.credit=500
+      // A 128-step receipt advances updated. A second disconnect must not
+      // erase the unspent time, nor grant another 500 ms for each rejoin.
+      const [balance]=resume?this.sql.exec(
+        'SELECT credit FROM replay_balances WHERE id=? AND x=? AND y=? AND n=? AND updated=?',
+        id,x,y,n,updated):[]
+      a.credit=balance?.credit??500
+      if(balance)a.replayPending=true
       a.replayUntil=now+15000
       const stops=this.registry.restore(id,anchor,now)
       if(stops.rescue)a.rescue=true
@@ -2209,9 +2241,13 @@ export class SuperWorld {
     const replay=m.catchUp===true&&now<=a.replayUntil&&Array.isArray(m.points)&&m.points.length>0
     const continuing=replay&&m.more===true&&m.points.length===128
     const credit=replay?a.credit:Math.min(500,a.credit)
-    const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing)
+    const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing,replay)
     if(!continuing)delete a.replayUntil
     if(!result) return reject()
+    if(continuing){
+      a.replayUntil=now+15000
+      a.replayPending=true
+    }
     a.time=now
     a.credit=result.credit
     a.n=result.n

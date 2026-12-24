@@ -6,12 +6,13 @@ Multi-platform Roc microblog feed with 280 Unicode scalar posts, replies, quotes
 
 From `app.toml`:
 
-- **App ID / Route:** `twitter` at `/twitter`
+- **Identity:** `id = "twitter"`, `name = "Microblog"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/twitter"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Default surface / Line mode:** `semantic`, `line_mode = true`
-- **WASM bundle:** `web/twitter-web.wasm`
-- **Purity / Permissions:** `impure`, `permissions = ["feed", "stream.post"]`
-- **Wants:** `{"v":1,"subscribe":["feed"],"requests":[]}` (subscribes to `"feed"`; currently emits no `"stream.post"` requests)
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["feed", "stream.post"]`
+- **Wants & tests:** `wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"` in `core/App.roc` (subscribes to `"feed"`; emits no `"stream.post"` requests; covered by 3 inline `expect` tests)
+- **Adapter build outputs:** `program/twitter.wasm`, `web/twitter-web.wasm`, and `stdio/twitter-stdio`
 
 ## Capabilities & Implementation Notes
 

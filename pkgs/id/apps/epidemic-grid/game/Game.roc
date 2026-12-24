@@ -71,12 +71,6 @@ chart_rows = 6
 chart_columns : U64
 chart_columns = 32
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 width : U64 -> U64
 width = |size| if size == 1 { 12 } else if size == 2 { 16 } else { 20 }
 
@@ -121,9 +115,9 @@ Mixing : { people : List(Person), rng : U64 }
 mix : Model -> Mixing
 mix = |m|
     List.fold(RocList.indices(List.len(m.people)), { people: m.people, rng: m.rng }, |acc, c| {
-        roll = sample(acc.rng, 10)
+        roll = Rng.park_miller_sample(acc.rng, 10)
         if roll.index < m.mobility {
-            way = sample(roll.rng, 4)
+            way = Rng.park_miller_sample(roll.rng, 4)
             q = neighbour(m.size, c, way.index)
             if q == missing {
                 { ..acc, rng: way.rng }
@@ -150,7 +144,7 @@ spread = |m, mixed|
             if exposed == 0 {
                 { ..acc, next_people: List.append(acc.next_people, p) }
             } else {
-                roll = sample(acc.rng, 100)
+                roll = Rng.park_miller_sample(acc.rng, 100)
                 odds = exposed * m.transmission * 10
                 caught = roll.index < (if odds > 100 { 100 } else { odds })
                 { next_people: List.append(acc.next_people, if caught { { status: infected, days: 0 } } else { p }), rng: roll.rng }

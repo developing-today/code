@@ -4,6 +4,7 @@ import { hasOverride } from "./target.mjs";
 
 const NAV_ITEMS = [
   { id: "nav-store", title: "Launchpad Store", meta: "Catalog", href: "/try/store/" },
+  { id: "nav-super", title: "Super · Social Hotel & Arcade", meta: "World", href: "/try/super/" },
   { id: "nav-graph", title: "Connections · Graph Explorer", meta: "Graph", href: "/try/graph/" },
   { id: "nav-pages", title: "Pages · Collaborative Docs", meta: "Docs", href: "/try/pages/" },
   { id: "nav-community", title: "Profile, Friends & Circles", meta: "Social", href: "/try/community/" },

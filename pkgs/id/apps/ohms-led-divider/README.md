@@ -49,6 +49,14 @@ A refused command changes nothing and says why, for example `ERROR: ohm needs ex
 
 `restore` requires valid JSON with `v == "OHMS1"`, `saved` length `<= 50`, and every `input` and `saved` entry recomputing cleanly via `compute(Line.parse_line(...))`. It trims `journal` to the last `200` entries and falls back to `init(0)` on any failure.
 
+## Manifest & Platforms
+
+Declared in `app.toml` (`id = "ohms-led-divider"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, web adapter route `/ohms-led-divider`):
+
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/ohms-led-divider-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 44 `expect` checks)
+
 ## Build and test
 
 From `pkgs/id`, inside `nix develop` (`core/App.roc` contains 44 `expect` tests):

@@ -754,7 +754,10 @@ mod tests {
 
     #[test]
     fn query_and_chain_error_labels_and_indices() {
-        assert_eq!(QueryError::RequestIdMismatch.as_str(), "request_id_mismatch");
+        assert_eq!(
+            QueryError::RequestIdMismatch.as_str(),
+            "request_id_mismatch"
+        );
         assert_eq!(QueryError::BadSignature.as_str(), "bad_signature");
         assert_eq!(QueryError::HopBound.as_str(), "hop_bound");
         assert_eq!(QueryError::Expired.as_str(), "expired");
@@ -785,8 +788,14 @@ mod tests {
             ResponseError::Chain(ChainError::BrokenLink { index: 1 }).as_str(),
             "chain"
         );
-        assert_eq!(ResponseError::NotTheAskedPeer.as_str(), "not_the_asked_peer");
-        assert_eq!(ResponseError::ResponderMismatch.as_str(), "responder_mismatch");
+        assert_eq!(
+            ResponseError::NotTheAskedPeer.as_str(),
+            "not_the_asked_peer"
+        );
+        assert_eq!(
+            ResponseError::ResponderMismatch.as_str(),
+            "responder_mismatch"
+        );
         assert_eq!(ResponseError::WrongRequest.as_str(), "wrong_request");
         assert_eq!(ResponseError::ScopeMismatch.as_str(), "scope_mismatch");
         assert_eq!(

@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Harden `fleet` and homelab NATS deployments post-`2.12` EOL:
+
 1. **Version Floor & WebSocket Posture**: Enforce `nats-server >= 2.15.3` (mitigating `CVE-2026-27571`, `CVE-2026-27889`, `CVE-2025-30215`), disable unnecessary pre-auth WebSocket compression, and scope `$JS.` management permissions strictly to operator accounts.
 2. **JetStream ADR Simplifications**: Benchmark replacing custom retry/scheduler daemons with `ADR-51` (`Nats-Schedule`) and `ADR-50` atomic batch publishes.

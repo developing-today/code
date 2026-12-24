@@ -288,10 +288,7 @@ impl Membrane {
     /// Number of currently live handles in this membrane.
     #[must_use]
     pub fn live_count(&self) -> usize {
-        self.handles
-            .keys()
-            .filter(|id| self.is_live(**id))
-            .count()
+        self.handles.keys().filter(|id| self.is_live(**id)).count()
     }
 
     /// Number of revoked handles recorded in this membrane.

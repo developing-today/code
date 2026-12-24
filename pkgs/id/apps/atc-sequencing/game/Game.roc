@@ -147,11 +147,8 @@ records = |m| {
     "{\"ticks\":${m.ticks.to_str()},\"landed\":${m.landed.to_str()},\"score\":${m.points.to_str()},\"app_result\":{\"app_id\":\"atc-sequencing\",\"result_kind\":\"completion\",\"players\":[\"tower\"],\"outcome\":\"${m.outcome}\",\"score\":${m.points.to_str()},\"summary\":\"${summary}\"}}"
 }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 snapshot : Model -> Str
-snapshot = |m| "A1${pair(m.seed)}${m.tape}"
+snapshot = |m| "A1${RocText.zero_pad(m.seed, 2)}${m.tape}"
 
 as_text : List(U8) -> Str
 as_text = |bytes| match Str.from_utf8(bytes) {

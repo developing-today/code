@@ -313,10 +313,10 @@ pub fn exclusion(
     config: &SyncScopeConfig,
     now: u64,
 ) -> Option<Exclusion> {
-    if record.scope != config.scope {
+    if config.scope.trim().is_empty() || record.scope != config.scope {
         return Some(Exclusion::OutsideScope);
     }
-    if record.trust_domain != config.trust_domain {
+    if config.trust_domain.trim().is_empty() || record.trust_domain != config.trust_domain {
         return Some(Exclusion::TenantBoundary);
     }
     if !record.authorized {
@@ -695,30 +695,50 @@ pub fn plan_exchange(
                     }
                 } else if r.is_tombstone() {
                     // The remote has deleted by policy: retire local
-                    // content on receipt of the scoped tombstone.
-                    match crossing(
-                        r,
-                        ObjectKind::Tombstone,
-                        config,
-                        policy,
-                        Direction::Inbound,
-                        gate,
-                        now,
-                    ) {
-                        Crossing::Cross => {
-                            plan.retire_local.push(id.to_string());
-                            plan.divergence.push(Divergence {
-                                record_id: id.to_string(),
-                                kind: DivergenceKind::DeletedByPolicy,
-                            });
-                        }
-                        Crossing::Withhold(w) => plan.divergence.push(Divergence {
+                    // content only when the local record itself lies
+                    // inside this link's authorized bounds, so a scoped
+                    // remote tombstone can never retire another tenant's
+                    // or another scope's record that shares a record id.
+                    if let Some(excluded) = exclusion(l, ObjectKind::Content, config, now) {
+                        plan.divergence.push(Divergence {
                             record_id: id.to_string(),
-                            kind: withhold_kind(w),
-                        }),
+                            kind: excluded.divergence_kind(),
+                        });
+                    } else {
+                        match crossing(
+                            r,
+                            ObjectKind::Tombstone,
+                            config,
+                            policy,
+                            Direction::Inbound,
+                            gate,
+                            now,
+                        ) {
+                            Crossing::Cross => {
+                                plan.retire_local.push(id.to_string());
+                                plan.divergence.push(Divergence {
+                                    record_id: id.to_string(),
+                                    kind: DivergenceKind::DeletedByPolicy,
+                                });
+                            }
+                            Crossing::Withhold(w) => plan.divergence.push(Divergence {
+                                record_id: id.to_string(),
+                                kind: withhold_kind(w),
+                            }),
+                        }
                     }
                 } else if l.digest == r.digest {
                     // Both sides hold the same content: converged.
+                } else if let Some(excluded) = exclusion(l, ObjectKind::Content, config, now)
+                    .or_else(|| exclusion(r, ObjectKind::Content, config, now))
+                {
+                    // Divergent content where either side lies outside
+                    // the authorized bounds is a tolerated boundary
+                    // exclusion, never an untolerated in-scope conflict.
+                    plan.divergence.push(Divergence {
+                        record_id: id.to_string(),
+                        kind: excluded.divergence_kind(),
+                    });
                 } else {
                     // Same id, different content: detected, never
                     // auto-resolved by this slice.
@@ -839,11 +859,17 @@ mod tests {
         assert_eq!(DivergenceKind::MissingRemote.as_str(), "missing_remote");
         assert_eq!(DivergenceKind::MissingLocal.as_str(), "missing_local");
         assert_eq!(DivergenceKind::ContentMismatch.as_str(), "content_mismatch");
-        assert_eq!(DivergenceKind::DeletedByPolicy.as_str(), "deleted_by_policy");
+        assert_eq!(
+            DivergenceKind::DeletedByPolicy.as_str(),
+            "deleted_by_policy"
+        );
         assert_eq!(DivergenceKind::OutsideScope.as_str(), "outside_scope");
         assert_eq!(DivergenceKind::TenantBoundary.as_str(), "tenant_boundary");
         assert_eq!(DivergenceKind::NotAuthorized.as_str(), "not_authorized");
-        assert_eq!(DivergenceKind::ExpiredRetention.as_str(), "expired_retention");
+        assert_eq!(
+            DivergenceKind::ExpiredRetention.as_str(),
+            "expired_retention"
+        );
         assert_eq!(DivergenceKind::HeldAtCapacity.as_str(), "held_at_capacity");
         assert_eq!(DivergenceKind::LinkDenied.as_str(), "link_denied");
     }

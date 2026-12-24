@@ -19,6 +19,7 @@ pub const MAX_CONTROL_QUEUE_BYTES: usize = 1024 * 1024;
 struct ClassQueue {
     ready: VecDeque<u32>,
     frames: HashMap<u32, VecDeque<Frame>>,
+    queued_frames: usize,
 }
 
 impl ClassQueue {
@@ -28,6 +29,7 @@ impl ClassQueue {
             self.ready.push_back(stream_id);
         }
         queue.push_back(frame);
+        self.queued_frames += 1;
     }
 
     fn pop(&mut self) -> Option<Frame> {
@@ -36,6 +38,7 @@ impl ClassQueue {
                 continue;
             };
             let frame = queue.pop_front()?;
+            self.queued_frames -= 1;
             if queue.is_empty() {
                 self.frames.remove(&stream_id);
             } else {
@@ -47,8 +50,14 @@ impl ClassQueue {
     }
 
     fn remove_stream(&mut self, stream_id: u32) {
-        self.frames.remove(&stream_id);
-        self.ready.retain(|ready_id| *ready_id != stream_id);
+        if let Some(removed) = self.frames.remove(&stream_id) {
+            self.queued_frames -= removed.len();
+            self.ready.retain(|ready_id| *ready_id != stream_id);
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.queued_frames
     }
 }
 
@@ -148,16 +157,39 @@ impl Scheduler {
         self.interactive.pop().or_else(|| self.bulk.pop())
     }
 
-    /// Number of frames currently waiting across all classes.
+    /// Number of frames currently waiting across all classes, in O(1) time.
     pub fn queued_frames(&self) -> usize {
+        self.control.len() + self.interactive.len() + self.bulk.len()
+    }
+
+    /// Returns `true` when no control or DATA frames are queued.
+    pub fn is_empty(&self) -> bool {
+        self.queued_frames() == 0
+    }
+
+    /// Number of non-DATA control frames currently queued.
+    pub fn control_queued_frames(&self) -> usize {
         self.control.len()
-            + self
-                .interactive
-                .frames
-                .values()
-                .map(VecDeque::len)
-                .sum::<usize>()
-            + self.bulk.frames.values().map(VecDeque::len).sum::<usize>()
+    }
+
+    /// Aggregate header + payload bytes currently occupied by queued control frames.
+    pub fn control_queued_bytes(&self) -> usize {
+        self.control_bytes
+    }
+
+    /// Number of interactive-priority DATA frames currently queued.
+    pub fn interactive_queued_frames(&self) -> usize {
+        self.interactive.len()
+    }
+
+    /// Number of bulk-priority DATA frames currently queued.
+    pub fn bulk_queued_frames(&self) -> usize {
+        self.bulk.len()
+    }
+
+    /// Number of currently registered DATA streams across all priorities.
+    pub fn active_stream_count(&self) -> usize {
+        self.priorities.len()
     }
 }
 
@@ -221,15 +253,51 @@ mod tests {
     #[test]
     fn closing_stream_discards_its_pending_frames_without_affecting_others() {
         let mut scheduler = Scheduler::default();
+        assert!(scheduler.is_empty());
         assert!(scheduler.register_stream(1, StreamPriority::Bulk));
         assert!(scheduler.register_stream(3, StreamPriority::Bulk));
+        assert_eq!(scheduler.active_stream_count(), 2);
         scheduler.enqueue(data(1, 1)).unwrap();
         scheduler.enqueue(data(3, 1)).unwrap();
+        assert_eq!(scheduler.bulk_queued_frames(), 2);
         assert!(scheduler.close_stream(1));
         assert!(!scheduler.close_stream(1));
+        assert_eq!(scheduler.active_stream_count(), 1);
         assert_eq!(scheduler.queued_frames(), 1);
+        assert_eq!(scheduler.bulk_queued_frames(), 1);
         assert_eq!(scheduler.pop_next().unwrap().stream_id, 3);
         assert_eq!(scheduler.pop_next(), None);
+        assert!(scheduler.is_empty());
+        // Closing an already-drained stream leaves counters consistent and allows ID reuse.
+        assert!(scheduler.close_stream(3));
+        assert_eq!(scheduler.active_stream_count(), 0);
+        assert!(scheduler.register_stream(3, StreamPriority::Interactive));
+        scheduler.enqueue(data(3, 2)).unwrap();
+        assert_eq!(scheduler.interactive_queued_frames(), 1);
+        assert_eq!(scheduler.queued_frames(), 1);
+    }
+
+    #[test]
+    fn per_class_counters_track_control_and_data_accurately() {
+        let mut scheduler = Scheduler::default();
+        assert!(scheduler.register_stream(1, StreamPriority::Interactive));
+        assert!(scheduler.register_stream(2, StreamPriority::Bulk));
+        let ping = Frame::new(FrameType::Ping, 0, 0, Vec::new()).unwrap();
+        scheduler.enqueue(ping).unwrap();
+        scheduler.enqueue(data(1, 1)).unwrap();
+        scheduler.enqueue(data(2, 1)).unwrap();
+        scheduler.enqueue(data(2, 2)).unwrap();
+
+        assert_eq!(scheduler.control_queued_frames(), 1);
+        assert_eq!(scheduler.control_queued_bytes(), HEADER_BYTES);
+        assert_eq!(scheduler.interactive_queued_frames(), 1);
+        assert_eq!(scheduler.bulk_queued_frames(), 2);
+        assert_eq!(scheduler.queued_frames(), 4);
+
+        assert_eq!(scheduler.pop_next().unwrap().ty, FrameType::Ping);
+        assert_eq!(scheduler.control_queued_frames(), 0);
+        assert_eq!(scheduler.control_queued_bytes(), 0);
+        assert_eq!(scheduler.queued_frames(), 3);
     }
 
     proptest! {

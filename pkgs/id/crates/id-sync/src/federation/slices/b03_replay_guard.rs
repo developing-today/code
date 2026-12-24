@@ -64,8 +64,11 @@ impl FreshnessWindow {
 /// One presentation of a signed event to the admission gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PresentedEvent {
+    /// Digest of the complete canonical signed envelope.
     pub event_id: EventId,
+    /// Digest of the event's payload bytes.
     pub payload_digest: PayloadId,
+    /// Logical timestamp when the event was issued.
     pub issued_at: LogicalTime,
 }
 
@@ -74,7 +77,9 @@ pub struct PresentedEvent {
 /// binding under a reused ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Binding {
+    /// Payload digest bound to the event ID.
     pub payload_digest: PayloadId,
+    /// Logical issue time bound to the event ID.
     pub issued_at: LogicalTime,
 }
 
@@ -95,42 +100,60 @@ impl PresentedEvent {
 pub enum ReplayError {
     /// The new profile reserves the all-zero event ID; a presentation
     /// carrying it is structurally malformed.
-    MalformedEnvelope { event_id: EventId },
+    MalformedEnvelope {
+        /// The malformed (all-zero) event ID.
+        event_id: EventId,
+    },
     /// `issued_at` is further ahead of logical now than the window's
     /// `max_future_skew` allows.
     NotYetValid {
+        /// The event's logical issue time.
         issued_at: LogicalTime,
+        /// The caller's logical now.
         now: LogicalTime,
+        /// Configured maximum tolerated future skew.
         max_future_skew: LogicalTime,
     },
     /// The event is older than the window's `max_age`; it is not
     /// fresh, regardless of whether its ID was seen before.
     Expired {
+        /// The event's logical issue time.
         issued_at: LogicalTime,
+        /// The caller's logical now.
         now: LogicalTime,
+        /// Configured maximum tolerated age.
         max_age: LogicalTime,
     },
     /// The same signed event ID was already admitted. `first_seen_at`
     /// is the `issued_at` recorded at that admission.
     Replay {
+        /// The replayed event ID.
         event_id: EventId,
+        /// The `issued_at` recorded on first admission.
         first_seen_at: LogicalTime,
     },
     /// The event ID was already admitted, but the presented binding
     /// differs: the ID no longer names the same signed envelope.
     BindingConflict {
+        /// The conflicting event ID.
         event_id: EventId,
+        /// The `issued_at` recorded on first admission.
         first_seen_at: LogicalTime,
     },
     /// The retained replay ledger is full. New admissions are refused
     /// rather than evicting a live entry, which would re-open replay.
-    LedgerSaturated { capacity: usize },
+    LedgerSaturated {
+        /// Maximum live entries the ledger can hold.
+        capacity: usize,
+    },
     /// The caller's logical clock moved backwards: `now` is below the
     /// highest time previously presented to `admit`. Fail-closed: with
     /// a regressed clock, an event ID pruned as expired could otherwise
     /// be admitted a second time, breaking the at-most-once contract.
     ClockRegressed {
+        /// Highest logical time previously observed by `admit`.
         highest_now: LogicalTime,
+        /// The regressed logical time presented on this call.
         now: LogicalTime,
     },
 }
@@ -192,7 +215,10 @@ impl ReplayError {
     /// rather than an invalid or replayed caller envelope.
     #[must_use]
     pub const fn is_capacity_or_clock_fault(&self) -> bool {
-        matches!(self, Self::LedgerSaturated { .. } | Self::ClockRegressed { .. })
+        matches!(
+            self,
+            Self::LedgerSaturated { .. } | Self::ClockRegressed { .. }
+        )
     }
 }
 
@@ -201,8 +227,11 @@ impl std::error::Error for ReplayError {}
 /// A successful, first admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Accepted {
+    /// Admitted event ID.
     pub event_id: EventId,
+    /// Admitted payload digest.
     pub payload_digest: PayloadId,
+    /// Logical issue time of the admitted event.
     pub issued_at: LogicalTime,
     /// Last logical second at which this event is still fresh.
     pub fresh_until: LogicalTime,
@@ -364,7 +393,6 @@ impl ReplayGuard {
             .retain(|_, binding| now <= window.fresh_until(binding.issued_at));
     }
 }
-
 
 #[cfg(test)]
 mod tests {

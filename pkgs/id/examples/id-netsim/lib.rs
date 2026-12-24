@@ -281,6 +281,26 @@ impl Plan {
     /// Inspect an inclusive arrival window without cloning or consuming the plan.
     /// Copies only matching events; final order and outcomes match `trace_between`.
     pub fn observe_between(&self, first: u64, last: u64) -> Result<Vec<Observation>, PlanError> {
+        self.observe_matching(first, last, |_| true)
+    }
+
+    /// Inspect one direction within an inclusive arrival window.
+    /// Global insertion sequence numbers and arrival-time outcomes are preserved.
+    pub fn observe_direction_between(
+        &self,
+        direction: Direction,
+        first: u64,
+        last: u64,
+    ) -> Result<Vec<Observation>, PlanError> {
+        self.observe_matching(first, last, |event| event.direction == direction)
+    }
+
+    fn observe_matching(
+        &self,
+        first: u64,
+        last: u64,
+        matches: impl Fn(&Observation) -> bool,
+    ) -> Result<Vec<Observation>, PlanError> {
         if first > last {
             return Err(PlanError::InvalidTraceWindow);
         }
@@ -288,7 +308,7 @@ impl Plan {
             .pending
             .iter()
             .copied()
-            .filter(|event| first <= event.arrival && event.arrival <= last)
+            .filter(|event| first <= event.arrival && event.arrival <= last && matches(event))
             .collect();
         resolve_trace(&mut events, &self.partitions);
         Ok(events)
@@ -408,6 +428,36 @@ mod tests {
         live.send(8, B_TO_A, 12).unwrap();
         reference.send(8, B_TO_A, 12).unwrap();
         assert_eq!(live.trace(), reference.trace());
+    }
+
+    #[test]
+    fn directed_window_preserves_sequence_and_arrival_outcomes() {
+        let mut plan = Plan::new(13, 0, 0).unwrap();
+        plan.partition(A_TO_B, 5, 6).unwrap();
+        plan.send(5, B_TO_A, 9).unwrap();
+        plan.send_with_duplicate(5, A_TO_B, 10, 1).unwrap();
+        plan.send(7, A_TO_B, 11).unwrap();
+        let reference = plan.fork().trace();
+        let slots = plan.remaining_event_slots();
+
+        let selected = plan.observe_direction_between(A_TO_B, 5, 6).unwrap();
+        assert_eq!(
+            selected
+                .iter()
+                .map(|event| (event.sequence, event.outcome))
+                .collect::<Vec<_>>(),
+            [(1, Outcome::Partitioned), (2, Outcome::Delivered)]
+        );
+        assert_eq!(
+            plan.observe_direction_between(B_TO_A, 5, 5).unwrap(),
+            vec![reference[0]]
+        );
+        assert_eq!(
+            plan.observe_direction_between(A_TO_B, 6, 5),
+            Err(PlanError::InvalidTraceWindow)
+        );
+        assert_eq!(plan.remaining_event_slots(), slots);
+        assert_eq!(plan.trace(), reference);
     }
 
     #[test]

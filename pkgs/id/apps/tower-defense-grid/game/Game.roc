@@ -139,18 +139,12 @@ blockers = |m| List.concat(m.rocks, List.map(m.towers, |t| t.cell))
 
 ## ---- seeded start --------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 place_rocks : U64, List(U64) -> List(U64)
 place_rocks = |rng, rocks|
     if List.len(rocks) >= 4 {
         rocks
     } else {
-        pick = sample(rng, cells)
+        pick = Rng.park_miller_sample(rng, cells)
         c = pick.index
         cut = distance(field(List.append(rocks, c)), entry_cell) == far
         if c == entry_cell or c == exit_cell or List.any(rocks, |r| r == c) or cut {

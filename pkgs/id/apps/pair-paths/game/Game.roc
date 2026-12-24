@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import lib.RocText
@@ -335,10 +336,11 @@ letter = |color| match Str.from_utf8([if color == 0 { 63 } else { List.get(lette
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        press = Pointer.read(event)
+        button = press.button
+        valid = press.release and press.is_click and (button == "primary" or button == "secondary")
+        x = press.x
+        y = press.y
         n = model.size
         if !valid or x >= n or y >= n {
             model
@@ -406,7 +408,7 @@ wants = |_model| "{}"
 ## The public projection: endpoints, the player's own paths and progress.
 ## The routes the deal was cut from never appear.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("pair-paths") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -429,6 +431,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -436,7 +439,7 @@ records = |model| encode(
 ## Canonical complete state: the seed and size choice fix the deal, and the
 ## history replays the moves. The grid is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -445,6 +448,7 @@ snapshot = |model| encode(
         { key: "grid", value: RocJson.from_strings(grid_rows(model)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; any move that does not apply, or a grid or won field
@@ -452,18 +456,18 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        pref = number_field(doc, "size_pref")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and has_numeric_field(doc, "size_pref") and (pref == 0 or (pref >= 5 and pref <= 8))
+        pref = RocJson.get_number_u64_or(doc, "size_pref", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or (pref >= 5 and pref <= 8))
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), pref)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "grid") == grid_rows(m) and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "grid", []) == grid_rows(m) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -484,18 +488,6 @@ upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <=
     Ok(t) => t
     Err(_) => ""
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -505,9 +497,6 @@ solving_moves = |model| List.map_with_index(model.routes, |route, k| draw_move(m
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## A hand-made 3x3 board: A joins the top corners, B joins the middle-left
 ## cell to the bottom-right corner.
@@ -611,12 +600,12 @@ expect {
 ## path cell to cut back, tap the far endpoint to finish, and a secondary
 ## tap clears.
 expect {
-    a = update(tiny, 0, click("primary", 0, 0))
-    b = update(a, 0, click("primary", 1, 0))
-    c = update(b, 0, click("primary", 2, 0))
-    d = update(c, 0, click("primary", 1, 0))
-    e = update(d, 0, click("secondary", 1, 0))
-    f = update(b, 0, click("primary", 1, 1))
+    a = update(tiny, 0, Pointer.click("primary", 0, 0))
+    b = update(a, 0, Pointer.click("primary", 1, 0))
+    c = update(b, 0, Pointer.click("primary", 2, 0))
+    d = update(c, 0, Pointer.click("primary", 1, 0))
+    e = update(d, 0, Pointer.click("secondary", 1, 0))
+    f = update(b, 0, Pointer.click("primary", 1, 1))
     a.history == ["draw a 1,1"]
     and b.paths == [[0, 1], []]
     and c.paths == [[0, 1, 2], []]
@@ -625,9 +614,9 @@ expect {
     and e.paths == [[], []]
     and List.last(e.history) == Ok("clear a")
     and f.paths == [[0, 1, 4], []]
-    and update(tiny, 0, click("primary", 1, 1)) == tiny
-    and update(tiny, 0, click("middle", 0, 0)) == tiny
-    and update(tiny, 0, click("primary", 3, 0)) == tiny
+    and update(tiny, 0, Pointer.click("primary", 1, 1)) == tiny
+    and update(tiny, 0, Pointer.click("middle", 0, 0)) == tiny
+    and update(tiny, 0, Pointer.click("primary", 3, 0)) == tiny
 }
 
 ## Every size is winnable by its routes, and one route short is not a win.

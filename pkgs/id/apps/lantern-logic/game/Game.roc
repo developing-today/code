@@ -53,11 +53,6 @@ gap = |a, b| if a > b { a - b } else { b - a }
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |a, v| a + v)
 
-Draw : { rng : U64, index : U64 }
-
-## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- puzzles -----------------------------------------------------------------
 
@@ -151,7 +146,7 @@ place = |n, acc, left, tries|
     if left == 0 or tries == 0 {
         acc
     } else {
-        d = sample(acc.rng, n * n)
+        d = Rng.park_miller_sample(acc.rng, n * n)
         crowded = (List.get(acc.grid, d.index) ?? 0) == 1 or lit_around(n, acc.grid, d.index) > 0
         if crowded {
             place(n, { rng: d.rng, grid: acc.grid }, left, tries - 1)
@@ -167,7 +162,7 @@ open_windows = |pz, truth, rng|
         pz
     } else {
         n = pz.side
-        d = sample(rng, n * n)
+        d = Rng.park_miller_sample(rng, n * n)
         taken = (List.get(truth, d.index) ?? 0) == 1 or (List.get(pz.windows, d.index) ?? 0) != 0
         if taken {
             open_windows(pz, truth, d.rng)

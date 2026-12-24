@@ -80,9 +80,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Use cents for the rate, so $0.165 per kWh becomes 16.5. ${help} ${workspace_help}", { reset: init, example, apply })
 
@@ -109,11 +106,11 @@ apply = |model, words| match try_workspace(model, words) {
 
 parse_power : List(Str) -> Try(PowerParams, Str)
 parse_power = |words| {
-    watts = Portions.amount(arg(words, 1), 1)
-    hours = Portions.amount(arg(words, 2), 2)
-    days = Portions.amount(arg(words, 3), 0)
-    rate = Portions.amount(arg(words, 4), 3)
-    if arg(words, 0) != "power" or List.len(words) != 5 {
+    watts = Portions.amount(Commands.arg(words, 1), 1)
+    hours = Portions.amount(Commands.arg(words, 2), 2)
+    days = Portions.amount(Commands.arg(words, 3), 0)
+    rate = Portions.amount(Commands.arg(words, 4), 3)
+    if Commands.arg(words, 0) != "power" or List.len(words) != 5 {
         Err(help)
     } else if watts == 0 or watts > 999999 {
         Err("Enter power from 0.1 to 99999.9 watts.")

@@ -158,7 +158,7 @@ export function roomSafety(api,back,visitor,message) {
     e.onclick=action
     return e
   }
-  const label=(name,id)=>name+' · '+id.slice(-6)
+  const label=name=>name
   const status=add('p','')
   status.setAttribute('role','status')
   let busy=false

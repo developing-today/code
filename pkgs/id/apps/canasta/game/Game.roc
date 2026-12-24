@@ -735,7 +735,7 @@ records : Model -> Str
 records = |model| {
     outcome = if model.phase == "done" { "finished" } else { "in_progress" }
     winner = if model.winner == nobody { RocJson.Null } else { RocJson.String(name_at(team_names, model.winner)) }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("canasta") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "game", value: RocJson.String(model.game.to_str()) },
@@ -764,7 +764,7 @@ records = |model| {
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String(summary(model)) },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
@@ -780,7 +780,6 @@ restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 
 # --- tests -------------------------------------------------------------------------
 

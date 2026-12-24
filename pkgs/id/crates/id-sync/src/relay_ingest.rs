@@ -117,6 +117,50 @@ impl RelayIngestMetrics {
             .saturating_add(self.boundary_refused)
             .saturating_add(self.gate_refused)
     }
+
+    /// Whether no inbound frames have been observed yet.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.total_received() == 0
+    }
+
+    /// Share of received frames forwarded, in basis points (`0..=10_000`).
+    /// Returns `0` when no frames have been received.
+    #[must_use]
+    pub fn acceptance_rate_bps(&self) -> u32 {
+        let total = self.total_received();
+        if total == 0 {
+            return 0;
+        }
+        let bps = (u128::from(self.forwarded) * 10_000) / u128::from(total);
+        u32::try_from(bps).unwrap_or(10_000)
+    }
+
+    /// Share of received frames refused across all layers, in basis points (`0..=10_000`).
+    /// Returns `0` when no frames have been received.
+    #[must_use]
+    pub fn refusal_rate_bps(&self) -> u32 {
+        let total = self.total_received();
+        if total == 0 {
+            return 0;
+        }
+        let bps = (u128::from(self.total_refused()) * 10_000) / u128::from(total);
+        u32::try_from(bps).unwrap_or(10_000)
+    }
+
+    /// Saturating per-counter delta since an `earlier` snapshot for windowed scrape intervals.
+    #[must_use]
+    pub const fn delta_since(&self, earlier: &Self) -> Self {
+        Self {
+            forwarded: self.forwarded.saturating_sub(earlier.forwarded),
+            duplicates: self.duplicates.saturating_sub(earlier.duplicates),
+            decode_refused: self.decode_refused.saturating_sub(earlier.decode_refused),
+            boundary_refused: self
+                .boundary_refused
+                .saturating_sub(earlier.boundary_refused),
+            gate_refused: self.gate_refused.saturating_sub(earlier.gate_refused),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -522,6 +566,45 @@ mod tests {
         assert_eq!(m.duplicates, 1);
         assert_eq!(m.total_refused(), 3);
         assert_eq!(m.total_received(), 5);
+        assert!(!m.is_empty());
+        assert_eq!(m.acceptance_rate_bps(), 2_000);
+        assert_eq!(m.refusal_rate_bps(), 6_000);
+    }
+
+    #[test]
+    fn ingest_metrics_rates_and_window_deltas_handle_empty_and_saturation() {
+        let zero = RelayIngestMetrics::default();
+        assert!(zero.is_empty());
+        assert_eq!(zero.acceptance_rate_bps(), 0);
+        assert_eq!(zero.refusal_rate_bps(), 0);
+
+        let earlier = RelayIngestMetrics {
+            forwarded: 4,
+            duplicates: 1,
+            decode_refused: 1,
+            boundary_refused: 0,
+            gate_refused: 2,
+        };
+        let later = RelayIngestMetrics {
+            forwarded: 9,
+            duplicates: 3,
+            decode_refused: 2,
+            boundary_refused: 1,
+            gate_refused: 3,
+        };
+        let delta = later.delta_since(&earlier);
+        assert_eq!(delta.forwarded, 5);
+        assert_eq!(delta.duplicates, 2);
+        assert_eq!(delta.decode_refused, 1);
+        assert_eq!(delta.boundary_refused, 1);
+        assert_eq!(delta.gate_refused, 1);
+        assert_eq!(delta.total_received(), 10);
+        assert_eq!(delta.acceptance_rate_bps(), 5_000);
+        assert_eq!(delta.refusal_rate_bps(), 3_000);
+
+        // Reversed snapshots saturate cleanly at zero.
+        let saturated = earlier.delta_since(&later);
+        assert!(saturated.is_empty());
     }
 
     #[tokio::test]

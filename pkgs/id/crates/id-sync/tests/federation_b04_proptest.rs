@@ -38,7 +38,10 @@ fn build_body_entries(
         (text("event_id"), Value::Bytes(event_id.to_vec())),
         (text("object_id"), Value::Bytes(object_id.to_vec())),
         (text("issued_at"), Value::UInt(issued_at)),
-        (text("payload_digest"), Value::Bytes(payload_digest.to_vec())),
+        (
+            text("payload_digest"),
+            Value::Bytes(payload_digest.to_vec()),
+        ),
         (text("payload_len"), Value::UInt(payload_len)),
         (text("scope"), text(scope)),
     ];

@@ -30,9 +30,13 @@ game.
 
 ## Platforms and targets
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
-with `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, and
-`permissions = ["time.tick"]`:
+`app.toml` declares `id = "paddle-ball"` (`version = "0.1.0"`), `[interfaces.web]`
+with `mode = "adapter"` and `route = "/paddle-ball"`,
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
+`default_surface = "text"`, `line_mode = false`,
+`wasm_bundle = "web/paddle-ball-web.wasm"`, `purity = "impure"`, and
+`permissions = ["time.tick"]` (`wants` returns
+`{"v":1,"subscribe":["time.tick:100"],"requests":[]}`):
 
 - `roc-world` target: `program/main.roc` (`program/build.sh` -> `program/paddle-ball.wasm`)
 - `roc-web-wasm` target: `web/main.roc` (`web/build.sh` -> `web/paddle-ball-web.wasm`)
@@ -41,9 +45,11 @@ with `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, and
 ## Build and test
 
 ```sh
+# Run the 31 inline `expect` tests in game/Game.roc
+roc test game/main.roc
+
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
 ```
 
 For the web bundle (`web/paddle-ball-web.wasm`):

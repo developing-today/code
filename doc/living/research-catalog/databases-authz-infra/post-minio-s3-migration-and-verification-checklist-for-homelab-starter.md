@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Standardize a repeatable post-MinIO cutover checklist for homelab and `fleet`:
+
 1. Select **Garage** (small geo/homelab), **SeaweedFS** (single-to-multi-node VPS), or **RustFS 1.0+** (lakehouse S3) paired with **Cloudflare R2** for zero-egress cloud backups.
 2. Enforce `rclone sync` + object-count/byte-size parity verification + conditional-write smoke tests before retiring any legacy MinIO instance.

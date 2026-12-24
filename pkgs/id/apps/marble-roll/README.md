@@ -12,11 +12,11 @@ Reaching the goal scores 1000, plus 5 for every beat under par or less 2 for eve
 
 ## Platforms and build
 
-Declared in `app.toml`:
+Declared in `app.toml` (`id = "marble-roll"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`):
 
 - Platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - Surface: `default_surface = "text"`, `line_mode = true`, web route `/marble-roll`, bundle `web/marble-roll-web.wasm`
-- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]`
+- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` delegates to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)` for `time.tick:120` while running, and defines 13 `expect` checks)
 
 From `pkgs/id`, inside `nix develop`:
 

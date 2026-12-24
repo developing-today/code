@@ -485,7 +485,7 @@ impl MediaStream {
         if self.credit == 0 {
             return Err(StreamError::Backpressure);
         }
-        self.credit -= 1;
+        self.credit = self.credit.saturating_sub(1);
         self.buffered.extend_from_slice(frame);
         Ok(())
     }
@@ -867,5 +867,147 @@ mod tests {
             disconnected.end(),
             Some(&StreamEnd::Discarded("disconnect".to_owned()))
         );
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_sort() -> impl Strategy<Value = MediaSort> {
+        prop_oneof![
+            Just(MediaSort::Image),
+            Just(MediaSort::Audio),
+            Just(MediaSort::Video),
+        ]
+    }
+
+    fn media_type_for(sort: MediaSort, sub: &str) -> String {
+        format!("{}{}", sort.media_type_prefix(), sub)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn media_ref_for_bytes_check_and_verify_content_roundtrip(
+            sort in arb_sort(),
+            sub in "[a-z0-9.+-]{1,24}",
+            bytes in prop::collection::vec(any::<u8>(), 0..=256),
+            dims in prop::option::of((1_u32..=8192, 1_u32..=8192)),
+            dur in prop::option::of(0_u64..=3_600_000),
+            created_at in any::<u64>(),
+        ) {
+            let mime = media_type_for(sort, &sub);
+            let (w, h) = dims.map_or((None, None), |(w, h)| (Some(w), Some(h)));
+            let (width, height, duration_ms) = match sort {
+                MediaSort::Image => (w, h, None),
+                MediaSort::Audio => (None, None, dur),
+                MediaSort::Video => (w, h, dur),
+            };
+            let media = MediaRef::for_bytes(
+                sort,
+                &mime,
+                &bytes,
+                width,
+                height,
+                duration_ms,
+                created_at,
+            )
+            .unwrap();
+            prop_assert!(media.check().is_ok());
+            prop_assert!(media.verify_content(&bytes).is_ok());
+
+            let mut tampered = bytes.clone();
+            if let Some(first) = tampered.first_mut() {
+                *first ^= 0xff;
+            } else {
+                tampered.push(0x42);
+            }
+            prop_assert!(media.verify_content(&tampered).is_err());
+        }
+
+        #[test]
+        fn media_stream_credit_ceiling_and_finish_artifact(
+            frames in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..=64), 0..=8),
+            credit_window in 0_usize..=10,
+            ceiling in 0_u64..=512,
+            created_at in any::<u64>(),
+        ) {
+            let mut stream = MediaStream::new(
+                MediaSort::Audio,
+                "audio/ogg",
+                None,
+                None,
+                Some(1_000),
+                created_at,
+                credit_window,
+            )
+            .with_ceiling(ceiling);
+            prop_assert!(stream.ceiling() <= MAX_MEDIA_BYTES);
+
+            let mut expected = Vec::new();
+            let mut remaining_credit = credit_window;
+            for frame in &frames {
+                let next_len = u64::try_from(expected.len().saturating_add(frame.len())).unwrap();
+                let res = stream.push_frame(frame);
+                if next_len > ceiling {
+                    prop_assert!(matches!(res, Err(StreamError::Media(MediaError::Oversize { .. }))), "expected Oversize");
+                    prop_assert_eq!(stream.buffered_bytes(), expected.as_slice());
+                    prop_assert_eq!(stream.credit(), remaining_credit);
+                } else if remaining_credit == 0 {
+                    prop_assert_eq!(res, Err(StreamError::Backpressure));
+                    prop_assert_eq!(stream.buffered_bytes(), expected.as_slice());
+                } else {
+                    prop_assert!(res.is_ok());
+                    remaining_credit -= 1;
+                    expected.extend_from_slice(frame);
+                    prop_assert_eq!(stream.buffered_bytes(), expected.as_slice());
+                    prop_assert_eq!(stream.credit(), remaining_credit);
+                }
+            }
+
+            let media = stream.finish_artifact().unwrap();
+            prop_assert!(stream.is_terminated());
+            prop_assert!(media.verify_content(&expected).is_ok());
+            prop_assert_eq!(stream.push_frame(&[1]), Err(StreamError::AlreadyEnded));
+            prop_assert_eq!(stream.finish_artifact(), Err(StreamError::AlreadyEnded));
+        }
+
+        #[test]
+        fn media_stream_discard_and_disconnect_drop_buffered_bytes(
+            payload in prop::collection::vec(any::<u8>(), 0..=128),
+            reason in "[a-z0-9_-]{1,32}",
+            use_disconnect in any::<bool>(),
+        ) {
+            let mut stream = MediaStream::new(
+                MediaSort::Image,
+                "image/png",
+                Some(16),
+                Some(16),
+                None,
+                42,
+                2,
+            );
+            stream.push_frame(&payload).unwrap();
+            if use_disconnect {
+                stream.disconnect();
+            } else {
+                stream.finish_discarded(&reason).unwrap();
+            }
+            prop_assert!(stream.is_terminated());
+            prop_assert!(stream.buffered_bytes().is_empty());
+            prop_assert_eq!(stream.push_frame(&[0]), Err(StreamError::AlreadyEnded));
+        }
+
+        #[test]
+        fn gc_eligible_respects_saturating_grace_period(
+            zero_ref_since_ms in any::<u64>(),
+            now_ms in any::<u64>(),
+        ) {
+            let eligible = gc_eligible(zero_ref_since_ms, now_ms);
+            prop_assert_eq!(eligible, now_ms >= zero_ref_since_ms.saturating_add(GC_GRACE_MS));
+        }
     }
 }

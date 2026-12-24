@@ -15,11 +15,11 @@ A target at or below the current level reports `0.0 ppm` and `0 g` with no dose 
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "pool-chemistry"`, `version = "0.1.0"`, web adapter route `/pool-chemistry`):
+Declared in `app.toml` (`id = "pool-chemistry"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/pool-chemistry`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pool-chemistry-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- **Purity, permissions & tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 21 inline `expect` checks)
 
 ## Checks
 

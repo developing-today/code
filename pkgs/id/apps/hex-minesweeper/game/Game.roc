@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
@@ -303,10 +304,11 @@ next_state = |model, move| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        spot = "${(number_field(event, "y") + 1).to_str()} ${(number_field(event, "x") + 1).to_str()}"
-        i = cell_at(model, (number_field(event, "y") + 1).to_str(), (number_field(event, "x") + 1).to_str())
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        spot = "${(tap.y + 1).to_str()} ${(tap.x + 1).to_str()}"
+        i = cell_at(model, (tap.y + 1).to_str(), (tap.x + 1).to_str())
         if !valid or i >= List.len(model.cells) {
             model
         } else if button == "secondary" {
@@ -386,7 +388,7 @@ wants = |_model| "{}"
 ## The public projection: the board as the player sees it. Mines appear
 ## only once the game has ended.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("hex-minesweeper") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -407,6 +409,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -415,7 +418,7 @@ records = |model| encode(
 ## follow from the first reveal in the history. The board and status are
 ## kept as checks.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -424,23 +427,24 @@ snapshot = |model| encode(
         { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "status", value: RocJson.String(model.status) },
     ]),
+    "{}",
 )
 
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        radius = number_field(doc, "radius")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and List.contains(radii, radius)
+        radius = RocJson.get_number_u64_or(doc, "radius", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and List.contains(radii, radius)
         if !well_formed {
             init(0)
         } else {
-            base = board(number_field(doc, "seed"), radius)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = board(RocJson.get_number_u64_or(doc, "seed", 0), radius)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "board") == board_rows(m) and string_field(doc, "status") == m.status
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "board", []) == board_rows(m) and RocJson.get_string_or(doc, "status", "") == m.status
             if consistent { m } else { init(0) }
         }
     }
@@ -454,18 +458,6 @@ set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -488,9 +480,6 @@ clearing_moves = |model| {
 ## The centre cell of the board.
 centre : Model -> U64
 centre = |model| index_of(model.cells, model.radius, model.radius, model.radius)
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 first_where : List(U64), U64, (U64 -> Bool) -> U64
 first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, value: fallback }, |acc, k| if !acc.found and pass(k) { { found: Bool.True, value: k } } else { acc }).value
@@ -524,7 +513,7 @@ expect {
     g = update(board(3, 3), 0, "reveal 4 4")
     shown = first_where(RocList.range(0, 37), 0, |i| List.get(g.revealed, i) ?? Bool.False)
     List.all(
-        ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", click("middle", 0, 0), click("primary", 4, 0), "{\"type\":\"pointer\"}"],
+        ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", Pointer.click("middle", 0, 0), Pointer.click("primary", 4, 0), "{\"type\":\"pointer\"}"],
         |bad| update(g, 0, bad) == g,
     )
 }
@@ -537,7 +526,7 @@ expect {
     a = update(g, 0, "flag ${spot(g, hidden)}")
     b = update(a, 0, "flag ${spot(g, hidden)}")
     cell = List.get(g.cells, hidden) ?? { a: 0, b: 0 }
-    c = update(g, 0, click("secondary", cell.a - row_start(3, cell.b), cell.b))
+    c = update(g, 0, Pointer.click("secondary", cell.a - row_start(3, cell.b), cell.b))
     (List.get(a.flagged, hidden) ?? Bool.False) and update(a, 0, "reveal ${spot(g, hidden)}") == a and !(List.get(b.flagged, hidden) ?? Bool.True) and c.flagged == a.flagged
 }
 

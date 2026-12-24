@@ -198,6 +198,7 @@ web/
 │   ├── sw.ts                    # Service worker, sw-policy.ts, offline-working-set.ts
 │   ├── world.ts                 # World surface (bridge client, shell-contract.ts, screen-codec.ts, phaser-scene-adapter.ts)
 │   ├── world-*.ts               # World helpers (documents-list, form, http, keyboard, seed, snapshot-store, surface, test-connect, ticket, ticket-preflight, viewport)
+│   ├── repl-panel.ts            # In-browser shell-contract REPL panel (lazy-loaded on #shell-repl)
 │   ├── input/                   # Input handling helpers
 │   ├── test-fixtures/           # ProseMirror step corpus generator and fixtures
 │   └── *.test.ts                # Unit tests alongside the modules they cover

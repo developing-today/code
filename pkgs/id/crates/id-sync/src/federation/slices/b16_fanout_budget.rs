@@ -555,7 +555,10 @@ mod tests {
         limits.insert((Scope::Node, Dimension::PeerSlots), 10);
         let mut ledger = ScopedLedger::new(limits, 30);
         assert_eq!(ledger.grace(), 30);
-        assert_eq!(ledger.available(&Scope::Node, Dimension::PeerSlots), Some(10));
+        assert_eq!(
+            ledger.available(&Scope::Node, Dimension::PeerSlots),
+            Some(10)
+        );
         assert_eq!(ledger.available(&Scope::Node, Dimension::Bytes), None);
         assert_eq!(ledger.reservation_count(), 0);
 
@@ -567,13 +570,19 @@ mod tests {
             .expect("reserve within cap");
         assert_eq!(ledger.open_reservation_count(), 1);
         assert_eq!(ledger.tombstone_count(), 0);
-        assert_eq!(ledger.available(&Scope::Node, Dimension::PeerSlots), Some(6));
+        assert_eq!(
+            ledger.available(&Scope::Node, Dimension::PeerSlots),
+            Some(6)
+        );
 
         ledger.close(&id).expect("close open reservation");
         assert_eq!(ledger.open_reservation_count(), 0);
         assert_eq!(ledger.tombstone_count(), 1);
         assert_eq!(ledger.reservation_count(), 1);
-        assert_eq!(ledger.available(&Scope::Node, Dimension::PeerSlots), Some(10));
+        assert_eq!(
+            ledger.available(&Scope::Node, Dimension::PeerSlots),
+            Some(10)
+        );
     }
 
     #[test]

@@ -1316,17 +1316,43 @@ export class D1BridgeStore {
 
   /** Open fork reports, sorted by (author, seq). No branch is
    * selected: each report names both signed event ids. */
-  async conflictReports(): Promise<D1ConflictReport[]> {
-    const { results } = await this.db
-      .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
-      .bind()
-      .all<{ author: unknown; seq: unknown; first_id: unknown; second_id: unknown }>();
+  async conflictReports(authors?: readonly string[]): Promise<D1ConflictReport[]> {
+    type Row = { author: unknown; seq: unknown; first_id: unknown; second_id: unknown };
+    let results: Row[];
+    if (authors === undefined) {
+      ({ results } = await this.db
+        .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
+        .bind()
+        .all<Row>());
+    } else {
+      // Given authors, only theirs (#30230), in sorted chunks under
+      // D1's 100 bound parameters, so the chunks stay in author order.
+      const unique = [...new Set(authors)].sort();
+      results = [];
+      for (let i = 0; i < unique.length; i += 99) {
+        const chunk = unique.slice(i, i + 99);
+        const page = await this.db
+          .prepare(
+            `SELECT author, seq, first_id, second_id FROM bridge_forks WHERE author IN (${chunk.map(() => "?").join(", ")}) ORDER BY author, seq`,
+          )
+          .bind(...chunk)
+          .all<Row>();
+        results.push(...page.results);
+      }
+    }
     return results.map((row) => {
       const author = String(row.author);
       const seq = Number(row.seq);
       const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
       return { id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`, author, seq, event_ids };
     });
+  }
+
+  /** Whether any author has an applied event, as one row (#30230). */
+  async hasAppliedChain(): Promise<boolean> {
+    return (
+      (await this.db.prepare("SELECT 1 AS x FROM bridge_chains WHERE next_seq > 0 LIMIT 1").bind().first()) !== null
+    );
   }
 
   /** Whether the author's chain is frozen by a recorded fork. */

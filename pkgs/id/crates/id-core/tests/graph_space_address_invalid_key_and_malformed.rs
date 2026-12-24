@@ -2,6 +2,9 @@
 
 use ed25519_dalek::VerifyingKey;
 use id_core::graph::space_binding::{ED25519_PUBLIC_KEY_TAG, SpaceAddress, SpaceError};
+
+#[path = "../src/test_forgeries.rs"]
+mod test_forgeries;
 use id_core::graph::term::{ObjectRef, Term};
 use id_core::id_shape::{ArrayId, ContentId, HashProfile, Id};
 
@@ -61,4 +64,28 @@ fn non_term_slot_object_ref_slot_and_content_id_fail_as_malformed() {
         SpaceAddress::from_bytes(&[]),
         Err(SpaceError::Malformed(_))
     ));
+}
+
+#[test]
+fn weak_small_order_identity_key_fails_as_invalid_key() {
+    let weak_key = test_forgeries::IDENTITY_KEY;
+    assert!(
+        VerifyingKey::from_bytes(&weak_key).is_ok_and(|vk| vk.is_weak()),
+        "IDENTITY_KEY must be a weak Ed25519 point"
+    );
+    assert_eq!(SpaceAddress::for_key(weak_key), Err(SpaceError::InvalidKey));
+
+    let weak_term = Term::typed(ED25519_PUBLIC_KEY_TAG, weak_key.to_vec())
+        .to_bytes()
+        .unwrap();
+    let arr = ArrayId::new(vec![None, Some(weak_term)]).unwrap();
+    assert_eq!(
+        SpaceAddress::from_array_id(&arr),
+        Err(SpaceError::InvalidKey)
+    );
+    let bytes = Id::Array(arr).to_bytes();
+    assert_eq!(
+        SpaceAddress::from_bytes(&bytes),
+        Err(SpaceError::InvalidKey)
+    );
 }

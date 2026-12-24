@@ -576,7 +576,7 @@ impl BridgeBatchAdmission {
             payload_id: PayloadId::of(HashProfile::RawBlake3_256, wire_batch).map_err(|error| {
                 LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Id(error)))
             })?,
-            payload_length: wire_batch.len() as u64,
+            payload_length: u64::try_from(wire_batch.len()).unwrap_or(u64::MAX),
         };
         let envelope = Envelope {
             body,
@@ -726,7 +726,7 @@ fn bridge_operation_id(
         claims.topic(),
         digest,
     ] {
-        hasher.update(&(part.len() as u32).to_be_bytes());
+        hasher.update(&u32::try_from(part.len()).unwrap_or(u32::MAX).to_be_bytes());
         hasher.update(part.as_bytes());
     }
     OperationId::new(format!(
@@ -1320,5 +1320,77 @@ mod tests {
         let bridge_adm = bridge_batch_admission(TENANT, revocations);
         assert!(format!("{sync_adm:?}").contains("SyncAdmission"));
         assert!(format!("{bridge_adm:?}").contains("BridgeBatchAdmission"));
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { cases: 96, ..ProptestConfig::default() })]
+
+            #[test]
+            fn bridge_operation_id_is_deterministic_and_sensitive_to_all_parts(
+                peer_id in "[a-z0-9_-]{1,16}",
+                binding_id in "[a-z0-9/_-]{1,16}",
+                topic in prop_oneof![Just("ws".to_owned()), Just("http/pull".to_owned())],
+                digest in "[0-9a-f]{16,64}",
+            ) {
+                let claims = AdmissionClaims::bridge(
+                    &peer_id,
+                    &binding_id,
+                    &topic,
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+                let op_a = bridge_operation_id(&claims, &digest).unwrap();
+                let op_b = bridge_operation_id(&claims, &digest).unwrap();
+                prop_assert_eq!(&op_a, &op_b);
+
+                let other_digest = format!("{digest}0");
+                let op_diff_digest = bridge_operation_id(&claims, &other_digest).unwrap();
+                prop_assert_ne!(&op_a, &op_diff_digest);
+
+                let other_claims = AdmissionClaims::bridge(
+                    format!("{peer_id}x"),
+                    &binding_id,
+                    &topic,
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+                let op_diff_peer = bridge_operation_id(&other_claims, &digest).unwrap();
+                prop_assert_ne!(&op_a, &op_diff_peer);
+            }
+
+            #[test]
+            fn bridge_operation_id_length_prefixing_prevents_boundary_collisions(
+                prefix in "[a-z0-9]{1,8}",
+                mid in "[a-z0-9]{1,8}",
+                suffix in "[a-z0-9]{1,8}",
+                digest in "[0-9a-f]{16,32}",
+            ) {
+                let claims_a = AdmissionClaims::bridge(
+                    format!("{prefix}{mid}"),
+                    &suffix,
+                    "ws",
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+                let claims_b = AdmissionClaims::bridge(
+                    &prefix,
+                    format!("{mid}{suffix}"),
+                    "ws",
+                    None,
+                    Vec::new(),
+                )
+                .unwrap();
+                let op_a = bridge_operation_id(&claims_a, &digest).unwrap();
+                let op_b = bridge_operation_id(&claims_b, &digest).unwrap();
+                prop_assert_ne!(op_a, op_b);
+            }
+        }
     }
 }

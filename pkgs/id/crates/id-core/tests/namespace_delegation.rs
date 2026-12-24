@@ -9,7 +9,7 @@ use id_core::graph::namespace_delegation::{
     NamespaceDelegationError, open,
 };
 use id_core::hash_profile::ProfileDispatch;
-use id_core::id_shape::HashProfile;
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{Envelope, LogicalGraphId, PayloadId};
 
 // Oracle: issue #21508 / the dated delegation-lease design record. The
@@ -276,4 +276,29 @@ fn delegation_open_rejects_wrong_graph_and_unknown_payload_fields() {
     assert!(
         matches!(NamespaceDelegation::from_payload(&changed), Err(NamespaceDelegationError::UnknownField { field }) if field == "future")
     );
+}
+
+#[test]
+fn delegation_open_rejects_unexpected_envelope_subject() {
+    let authority = SigningKey::from_bytes(&[0x11; 32]);
+    let delegate = SigningKey::from_bytes(&[0x22; 32]);
+    let opened = grant(
+        &authority,
+        &delegate,
+        vec!["Worlds", "Chess"],
+        BindingComparison::Exact,
+        200,
+    );
+    let mut subject_body = opened.envelope().body.clone();
+    subject_body.subject =
+        Some(ContentId::of_bytes(HashProfile::RawBlake3_256, b"smuggled-subject").unwrap());
+    let smuggled =
+        Envelope::sign(subject_body, opened.envelope().payload.clone(), &authority).unwrap();
+    assert!(matches!(
+        open(smuggled, &ProfileDispatch::default()),
+        Err(NamespaceDelegationError::Invalid {
+            field: "subject",
+            ..
+        })
+    ));
 }

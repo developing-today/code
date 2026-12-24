@@ -140,10 +140,10 @@ fn ref_exclusion(
     cfg: &SyncScopeConfig,
     now: u64,
 ) -> Option<RefKind> {
-    if r.scope != cfg.scope {
+    if cfg.scope.trim().is_empty() || r.scope != cfg.scope {
         return Some(RefKind::OutsideScope);
     }
-    if r.trust_domain != cfg.trust_domain {
+    if cfg.trust_domain.trim().is_empty() || r.trust_domain != cfg.trust_domain {
         return Some(RefKind::TenantBoundary);
     }
     if !r.authorized {
@@ -294,17 +294,25 @@ fn ref_plan(
                         Some(kind) => out.divergence.push((id.to_string(), kind)),
                     }
                 } else if r.digest.is_none() {
-                    // Remote tombstone, local content: retire local.
-                    match ref_crossing(r, false, cfg, policy, true, gate, now) {
-                        None => {
-                            out.retire_local.push(id.to_string());
-                            out.divergence
-                                .push((id.to_string(), RefKind::DeletedByPolicy));
+                    // Remote tombstone, local content: retire local only if local is in-bounds.
+                    if let Some(kind) = ref_exclusion(l, true, cfg, now) {
+                        out.divergence.push((id.to_string(), kind));
+                    } else {
+                        match ref_crossing(r, false, cfg, policy, true, gate, now) {
+                            None => {
+                                out.retire_local.push(id.to_string());
+                                out.divergence
+                                    .push((id.to_string(), RefKind::DeletedByPolicy));
+                            }
+                            Some(kind) => out.divergence.push((id.to_string(), kind)),
                         }
-                        Some(kind) => out.divergence.push((id.to_string(), kind)),
                     }
                 } else if l.digest == r.digest {
                     // Converged.
+                } else if let Some(kind) =
+                    ref_exclusion(l, true, cfg, now).or_else(|| ref_exclusion(r, true, cfg, now))
+                {
+                    out.divergence.push((id.to_string(), kind));
                 } else {
                     out.divergence
                         .push((id.to_string(), RefKind::ContentMismatch));
@@ -997,4 +1005,111 @@ fn config_builder_and_capacity_helper_agree_on_the_bounds() {
         ["old", "mid"]
     );
     assert_eq!(held_back, vec!["new".to_string()]);
+}
+
+#[test]
+fn remote_tombstone_cannot_retire_local_record_in_another_tenant_or_scope() {
+    let mut other_tenant = live("shared-id", "local-secret", 10);
+    other_tenant.trust_domain = "d-other".to_string();
+    let mut other_scope = live("scope-id", "local-other-scope", 10);
+    other_scope.scope = "s-other".to_string();
+    let local = vec![other_tenant, other_scope];
+    let remote = vec![tomb("shared-id", 20), tomb("scope-id", 20)];
+    let policy = both_ops_policy();
+
+    let plan = plan_exchange(&cfg(), &local, &remote, Some(&policy), &all_pass(), NOW);
+    assert!(
+        plan.retire_local.is_empty(),
+        "scoped remote tombstone must never retire a local record outside the link bounds"
+    );
+    assert_eq!(
+        plan.divergence,
+        vec![
+            Divergence {
+                record_id: "scope-id".to_string(),
+                kind: DivergenceKind::OutsideScope,
+            },
+            Divergence {
+                record_id: "shared-id".to_string(),
+                kind: DivergenceKind::TenantBoundary,
+            },
+        ]
+    );
+    assert!(plan.converged());
+    check_against_reference(&cfg(), &local, &remote, Some(&policy), &all_pass(), NOW);
+}
+
+#[test]
+fn cross_tenant_digest_mismatch_reports_boundary_exclusion_not_content_mismatch() {
+    let mut other_tenant = live("collide", "tenant-a-digest", 10);
+    other_tenant.trust_domain = "d-other".to_string();
+    let remote = vec![live("collide", "tenant-b-digest", 20)];
+    let policy = both_ops_policy();
+
+    let plan = plan_exchange(
+        &cfg(),
+        &[other_tenant.clone()],
+        &remote,
+        Some(&policy),
+        &all_pass(),
+        NOW,
+    );
+    assert!(plan.is_empty());
+    assert_eq!(
+        plan.divergence,
+        vec![Divergence {
+            record_id: "collide".to_string(),
+            kind: DivergenceKind::TenantBoundary,
+        }]
+    );
+    assert!(plan.converged());
+    check_against_reference(
+        &cfg(),
+        &[other_tenant],
+        &remote,
+        Some(&policy),
+        &all_pass(),
+        NOW,
+    );
+}
+
+#[test]
+fn blank_config_scope_or_trust_domain_fails_closed() {
+    let blank_scope_cfg = SyncScopeConfig::new("   ", DOMAIN);
+    let blank_scope_record = ScopedRecord::live("r1", "   ", DOMAIN, "d1", 10);
+    let plan = plan_exchange(
+        &blank_scope_cfg,
+        &[blank_scope_record.clone()],
+        &[],
+        Some(&both_ops_policy()),
+        &all_pass(),
+        NOW,
+    );
+    assert!(plan.push_content.is_empty());
+    assert_eq!(
+        plan.divergence,
+        vec![Divergence {
+            record_id: "r1".to_string(),
+            kind: DivergenceKind::OutsideScope,
+        }]
+    );
+
+    let blank_domain_cfg = SyncScopeConfig::new(SCOPE, " ");
+    let blank_domain_record = ScopedRecord::live("r2", SCOPE, " ", "d2", 10);
+    let plan = plan_exchange(
+        &blank_domain_cfg,
+        &[blank_domain_record],
+        &[],
+        Some(&both_ops_policy()),
+        &all_pass(),
+        NOW,
+    );
+    assert!(plan.push_content.is_empty());
+    assert_eq!(
+        plan.divergence,
+        vec![Divergence {
+            record_id: "r2".to_string(),
+            kind: DivergenceKind::TenantBoundary,
+        }]
+    );
 }

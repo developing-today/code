@@ -19,13 +19,13 @@ By **late 2026**, **MinIO Community Edition** is formally dead as a maintained s
 
 ## 2. Post-MinIO Replacement Matrix (Late 2026)
 
-| Engine | License | Best Fit | Maturity & Operational Notes |
-| --- | --- | --- | --- |
+| Engine                              | License    | Best Fit                                              | Maturity & Operational Notes                                                                                                                                                                                                                                                                        |
+| ----------------------------------- | ---------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **RustFS (`1.0 GA`, Sep 16, 2026)** | Apache 2.0 | Closest MinIO drop-in for Iceberg/DuckLake lakehouses | Fast Rust S3 server endorsed by Iceberg's test suite; brand-new 1.0—wait for soak time on irreplaceable single-box data ([DataLakehouseHub](https://datalakehousehub.com/blog/self-hosted-object-storage-after-minio/), [SSD Nodes](https://www.ssdnodes.com/learn/self-hosted-minio-alternatives)) |
-| **SeaweedFS (`4.x`)** | Apache 2.0 | Single-box to multi-node VPS/homelab + POSIX/S3 | Battle-tested Haystack volume store, active tagged releases, clean scaling from 1 to N nodes |
-| **Garage (`v2.x`)** | AGPL-3.0 | Small, geo-distributed / homelab multi-site clusters | CRDT metadata (no consensus leader bottleneck), lightweight footprint, great for Nix caches & static/backup buckets |
-| **Ceph RGW** | LGPL | Large multi-rack bare-metal clusters | Full enterprise S3 feature depth, but heavy RAM/ops footprint overkill for 1–3 node homelabs |
-| **Cloudflare R2** | Managed | Zero-egress cloud / hybrid edge backups | Zero maintenance; pair with local Garage/SeaweedFS for local-first/air-gapped tiers |
+| **SeaweedFS (`4.x`)**               | Apache 2.0 | Single-box to multi-node VPS/homelab + POSIX/S3       | Battle-tested Haystack volume store, active tagged releases, clean scaling from 1 to N nodes                                                                                                                                                                                                        |
+| **Garage (`v2.x`)**                 | AGPL-3.0   | Small, geo-distributed / homelab multi-site clusters  | CRDT metadata (no consensus leader bottleneck), lightweight footprint, great for Nix caches & static/backup buckets                                                                                                                                                                                 |
+| **Ceph RGW**                        | LGPL       | Large multi-rack bare-metal clusters                  | Full enterprise S3 feature depth, but heavy RAM/ops footprint overkill for 1–3 node homelabs                                                                                                                                                                                                        |
+| **Cloudflare R2**                   | Managed    | Zero-egress cloud / hybrid edge backups               | Zero maintenance; pair with local Garage/SeaweedFS for local-first/air-gapped tiers                                                                                                                                                                                                                 |
 
 ## 3. Migration Mechanics & Failure Modes
 

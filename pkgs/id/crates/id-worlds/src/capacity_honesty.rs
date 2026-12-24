@@ -126,6 +126,25 @@ pub enum CapacityLevel {
     AtCap,
 }
 
+impl CapacityLevel {
+    /// The level's stable wire name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Watch => "watch",
+            Self::Warn => "warn",
+            Self::AtCap => "at_cap",
+        }
+    }
+
+    /// Whether this level warrants operator attention (`Watch`, `Warn`, or `AtCap`).
+    #[must_use]
+    pub const fn requires_attention(self) -> bool {
+        !matches!(self, Self::Ok)
+    }
+}
+
 /// Why a dimension's level was raised.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -242,6 +261,21 @@ impl DimensionForecast {
             ForecastStatus::Unavailable { .. } => None,
         }
     }
+
+    /// Whether this dimension produced a measured forecast rather than an unavailability gap.
+    #[must_use]
+    pub const fn is_available(&self) -> bool {
+        matches!(self.status, ForecastStatus::Measured(_))
+    }
+
+    /// Borrow the measured forecast details when available.
+    #[must_use]
+    pub const fn measured(&self) -> Option<&MeasuredForecast> {
+        match &self.status {
+            ForecastStatus::Measured(measured) => Some(measured),
+            ForecastStatus::Unavailable { .. } => None,
+        }
+    }
 }
 
 /// The operator's capacity report.
@@ -283,6 +317,26 @@ impl CapacityReport {
         self.dimensions
             .iter()
             .filter(|dimension| dimension.level().is_none())
+    }
+
+    /// Highest urgency level across all measured dimensions, if any.
+    #[must_use]
+    pub fn highest_level(&self) -> Option<CapacityLevel> {
+        self.most_urgent().and_then(DimensionForecast::level)
+    }
+
+    /// Whether any dimension in this report could not be measured.
+    #[must_use]
+    pub fn has_unavailable(&self) -> bool {
+        self.unavailable().next().is_some()
+    }
+
+    /// Look up one dimension's forecast by [`CapacityDimension`].
+    #[must_use]
+    pub fn dimension(&self, dimension: CapacityDimension) -> Option<&DimensionForecast> {
+        self.dimensions
+            .iter()
+            .find(|entry| entry.dimension == dimension)
     }
 }
 
@@ -343,7 +397,7 @@ pub fn forecast(
     let Some(latest) = samples.last().copied() else {
         return unavailable(UnavailableReason::NoSamples, None);
     };
-    if now - latest.at_unix > thresholds.stale_after_secs {
+    if now.saturating_sub(latest.at_unix) > thresholds.stale_after_secs {
         return unavailable(UnavailableReason::Stale, Some(latest.at_unix));
     }
 
@@ -409,7 +463,7 @@ fn least_squares_slope(samples: &[CapacitySample]) -> Option<(i128, i128)> {
     let count = i128::try_from(samples.len()).ok()?;
     let (mut sum_t, mut sum_v, mut sum_tt, mut sum_tv) = (0_i128, 0_i128, 0_i128, 0_i128);
     for sample in samples {
-        let t = i128::from(sample.at_unix - first);
+        let t = i128::from(sample.at_unix.saturating_sub(first));
         let v = i128::from(sample.value);
         sum_t = sum_t.checked_add(t)?;
         sum_v = sum_v.checked_add(v)?;
@@ -441,7 +495,7 @@ fn trend_of(numerator: i128, denominator: i128) -> Trend {
             per_day: per_day(numerator),
         },
         -1 => Trend::Falling {
-            per_day: per_day(-numerator),
+            per_day: per_day(numerator.saturating_neg()),
         },
         _ => Trend::Flat,
     }
@@ -454,7 +508,7 @@ fn eta(remaining: u64, numerator: i128, denominator: i128) -> Option<u64> {
         return None;
     }
     let scaled = i128::from(remaining).checked_mul(denominator)?;
-    let seconds = scaled / numerator + i128::from(scaled % numerator != 0);
+    let seconds = (scaled / numerator).saturating_add(i128::from(scaled % numerator != 0));
     Some(u64::try_from(seconds).unwrap_or(u64::MAX))
 }
 
@@ -726,5 +780,152 @@ mod tests {
         let report = capacity_report(&[], NOW, &HonestyThresholds::default());
         assert!(report.most_urgent().is_none());
         assert_eq!(report.unavailable().count(), 0);
+        assert_eq!(report.highest_level(), None);
+        assert!(!report.has_unavailable());
+        assert!(report.dimension(CapacityDimension::Members).is_none());
+    }
+
+    #[test]
+    fn capacity_level_and_report_query_helpers() {
+        assert_eq!(CapacityLevel::Ok.as_str(), "ok");
+        assert!(!CapacityLevel::Ok.requires_attention());
+        assert_eq!(CapacityLevel::Watch.as_str(), "watch");
+        assert!(CapacityLevel::Watch.requires_attention());
+        assert_eq!(CapacityLevel::Warn.as_str(), "warn");
+        assert!(CapacityLevel::Warn.requires_attention());
+        assert_eq!(CapacityLevel::AtCap.as_str(), "at_cap");
+        assert!(CapacityLevel::AtCap.requires_attention());
+
+        let thresholds = HonestyThresholds::default();
+        let report = capacity_report(
+            &[
+                CapacityCurve {
+                    dimension: CapacityDimension::Members,
+                    cap: 100,
+                    samples: vec![CapacitySample {
+                        at_unix: NOW - 60,
+                        value: 95,
+                    }],
+                },
+                CapacityCurve {
+                    dimension: CapacityDimension::StorageBytes,
+                    cap: 1_000,
+                    samples: Vec::new(),
+                },
+            ],
+            NOW,
+            &thresholds,
+        );
+        assert_eq!(report.highest_level(), Some(CapacityLevel::Warn));
+        assert!(report.has_unavailable());
+
+        let members = report.dimension(CapacityDimension::Members).unwrap();
+        assert!(members.is_available());
+        assert_eq!(members.measured().unwrap().current, 95);
+
+        let storage = report.dimension(CapacityDimension::StorageBytes).unwrap();
+        assert!(!storage.is_available());
+        assert!(storage.measured().is_none());
+    }
+}
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn forecast_zero_cap_always_reports_no_cap(
+            now in any::<u64>(),
+            pairs in prop::collection::vec((any::<u64>(), any::<u64>()), 0..16),
+        ) {
+            let samples = pairs
+                .into_iter()
+                .map(|(at_unix, value)| CapacitySample { at_unix, value })
+                .collect();
+            let curve = CapacityCurve {
+                dimension: CapacityDimension::Members,
+                cap: 0,
+                samples,
+            };
+            let result = forecast(&curve, now, &HonestyThresholds::default());
+            prop_assert_eq!(
+                result.status,
+                ForecastStatus::Unavailable {
+                    reason: UnavailableReason::NoCap,
+                    measured_at_unix: None,
+                }
+            );
+        }
+
+        #[test]
+        fn forecast_never_panics_on_arbitrary_unsorted_samples(
+            cap in any::<u64>(),
+            now in any::<u64>(),
+            pairs in prop::collection::vec((any::<u64>(), any::<u64>()), 0..24),
+        ) {
+            let samples = pairs
+                .into_iter()
+                .map(|(at_unix, value)| CapacitySample { at_unix, value })
+                .collect();
+            let curve = CapacityCurve {
+                dimension: CapacityDimension::StorageBytes,
+                cap,
+                samples,
+            };
+            let result = forecast(&curve, now, &HonestyThresholds::default());
+            prop_assert_eq!(result.dimension, CapacityDimension::StorageBytes);
+            prop_assert_eq!(result.cap, cap);
+            if let ForecastStatus::Measured(measured) = result.status {
+                prop_assert!(measured.measured_at_unix <= now);
+                prop_assert_eq!(measured.remaining, cap.saturating_sub(measured.current));
+                if measured.current >= cap {
+                    prop_assert_eq!(measured.eta_secs, Some(0));
+                    prop_assert_eq!(measured.level, CapacityLevel::AtCap);
+                }
+            }
+        }
+
+        #[test]
+        fn capacity_report_most_urgent_has_maximal_level(
+            cap in 1u64..10_000,
+            now in 10_000u64..1_000_000,
+            v1 in 0u64..12_000,
+            v2 in 0u64..12_000,
+            v3 in 0u64..12_000,
+        ) {
+            let thresholds = HonestyThresholds::default();
+            let curves = vec![
+                CapacityCurve {
+                    dimension: CapacityDimension::Members,
+                    cap,
+                    samples: vec![CapacitySample { at_unix: now, value: v1 }],
+                },
+                CapacityCurve {
+                    dimension: CapacityDimension::StorageBytes,
+                    cap,
+                    samples: vec![CapacitySample { at_unix: now, value: v2 }],
+                },
+                CapacityCurve {
+                    dimension: CapacityDimension::FanOut,
+                    cap,
+                    samples: vec![CapacitySample { at_unix: now, value: v3 }],
+                },
+            ];
+            let report = capacity_report(&curves, now, &thresholds);
+            let max_level = report
+                .dimensions
+                .iter()
+                .filter_map(|d| match &d.status {
+                    ForecastStatus::Measured(m) => Some(m.level),
+                    ForecastStatus::Unavailable { .. } => None,
+                })
+                .max();
+            let urgent_level = report.most_urgent().and_then(|d| match &d.status {
+                ForecastStatus::Measured(m) => Some(m.level),
+                ForecastStatus::Unavailable { .. } => None,
+            });
+            prop_assert_eq!(urgent_level, max_level);
+        }
     }
 }

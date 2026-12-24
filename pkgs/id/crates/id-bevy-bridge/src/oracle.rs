@@ -263,7 +263,11 @@ mod tests {
     use crate::map::WorldPosition;
     use std::collections::BTreeMap;
 
-    fn sample_entity(mapped_at: u64, name: Option<&str>, pos: Option<(f64, f64)>) -> CanonicalEntity {
+    fn sample_entity(
+        mapped_at: u64,
+        name: Option<&str>,
+        pos: Option<(f64, f64)>,
+    ) -> CanonicalEntity {
         CanonicalEntity {
             mapped_at,
             name: name.map(str::to_owned),
@@ -299,8 +303,10 @@ mod tests {
             entities: BTreeMap::new(),
             unmapped_world_state: 0,
         };
-        base.entities
-            .insert("e1".to_owned(), sample_entity(1, Some("a"), Some((0.0, 0.0))));
+        base.entities.insert(
+            "e1".to_owned(),
+            sample_entity(1, Some("a"), Some((0.0, 0.0))),
+        );
         assert!(compare(&base, &base).is_ok());
 
         let mut applied_diff = base.clone();

@@ -81,7 +81,7 @@ fn key_type_vectors() {
         ),
         (
             CoseKey::Okp {
-                crv: Curve::Name("X25519-custom".to_string()),
+                crv: Curve::Name("X25519-custom".to_owned()),
                 x: vec![0; 32],
             },
             "a30101206d5832353531392d637573746f6d2158200000000000000000000000000000000000000000000000000000000000000000",
@@ -123,7 +123,7 @@ fn unreducible_keys_are_refused() {
         (Value::UInt(1), ThumbprintError::NotAMap),
         (map(vec![]), ThumbprintError::MissingKeyType),
         (
-            map(vec![(Value::UInt(1), Value::Text("OKP".to_string()))]),
+            map(vec![(Value::UInt(1), Value::Text("OKP".to_owned()))]),
             ThumbprintError::MissingKeyType,
         ),
         (

@@ -13,9 +13,12 @@ Records are published as JSON: `{"board": "XXXOO----", "plays": 5,
 "winner": "X"}`, so `id world records` and `id world mirror` show the board
 and can replicate it peer-to-peer.
 
-## Build
+## Build and test
 
 ```sh
+# Run the 17 inline `expect` tests in game/Game.roc
+roc test game/main.roc
+
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
 ```
@@ -34,7 +37,7 @@ id world join HOST_NODE --capability TOKEN       # then: /input 34  (plays cell 
 - **Web Interface**: `mode = "adapter"`, `route = "/tic-tac-toe"`, `wasm_bundle = "web/tic-tac-toe-web.wasm"`
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "text"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
 
 ## Adapters (`roc-web-wasm` and `roc-stdio`)
 
@@ -46,8 +49,8 @@ and `stdio/main.roc` (`../../examples/roc-stdio/` for line-oriented native stdio
 ```sh
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
-# Or build and stage browser games together:
-bash ../../examples/roc-web-wasm/build-apps.sh
+# Or build and stage tic-tac-toe via the multi-app browser builder (omit `tic-tac-toe` to build all apps):
+bash ../../examples/roc-web-wasm/build-apps.sh tic-tac-toe
 
 # Native line-oriented stdio binary:
 cd ../stdio

@@ -400,7 +400,6 @@ impl Search {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,7 +408,10 @@ mod tests {
     fn skip_and_stop_reason_labels_and_plan_outcome_helpers() {
         assert_eq!(SkipReason::NoPolicy.as_str(), "no_policy");
         assert_eq!(SkipReason::PolicyNotInForce.as_str(), "policy_not_in_force");
-        assert_eq!(SkipReason::ClassForbidsQuery.as_str(), "class_forbids_query");
+        assert_eq!(
+            SkipReason::ClassForbidsQuery.as_str(),
+            "class_forbids_query"
+        );
         assert_eq!(SkipReason::Disabled.as_str(), "disabled");
         assert_eq!(SkipReason::DuplicateEntry.as_str(), "duplicate_entry");
         assert_eq!(StopReason::LimitReached.as_str(), "limit_reached");

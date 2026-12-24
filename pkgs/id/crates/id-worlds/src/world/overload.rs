@@ -63,6 +63,14 @@ pub struct OverloadActions {
     pub refuse_new_guest_work: bool,
 }
 
+impl OverloadActions {
+    /// Whether any degradation shedding action is currently active.
+    #[must_use]
+    pub const fn any_active(self) -> bool {
+        self.coalesce_replaceable_presence || self.bound_history || self.refuse_new_guest_work
+    }
+}
+
 impl OverloadLevel {
     /// Ordered actions enabled by this level.
     #[must_use]
@@ -88,6 +96,35 @@ impl OverloadLevel {
                 bound_history: true,
                 refuse_new_guest_work: true,
             },
+        }
+    }
+
+    /// Whether the world and host are at the healthy rung.
+    #[must_use]
+    pub const fn is_healthy(self) -> bool {
+        matches!(self, Self::Healthy)
+    }
+
+    /// Whether any overload degradation rung is active.
+    #[must_use]
+    pub const fn is_degraded(self) -> bool {
+        !self.is_healthy()
+    }
+
+    /// Whether new guest work is currently being refused before dispatch.
+    #[must_use]
+    pub const fn is_refusing_new_work(self) -> bool {
+        matches!(self, Self::RefusingNewWork)
+    }
+
+    /// Canonical snake-case label matching the serialized representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Healthy => "healthy",
+            Self::Warning => "warning",
+            Self::Critical => "critical",
+            Self::RefusingNewWork => "refusing_new_work",
         }
     }
 }
@@ -117,6 +154,28 @@ impl Default for OverloadReport {
             actions: OverloadActions::default(),
             hotness_samples: 0,
         }
+    }
+}
+
+impl OverloadReport {
+    /// Whether this report reflects any degraded overload rung.
+    #[must_use]
+    pub const fn is_degraded(&self) -> bool {
+        self.level.is_degraded()
+    }
+
+    /// Whether a live host outbound backlog contributed to this report.
+    #[must_use]
+    pub fn has_host_backlog(&self) -> bool {
+        self.signals
+            .iter()
+            .any(|signal| matches!(signal, OverloadSignal::HostOutboundBacklog))
+    }
+
+    /// Count of contributing overload signals in this report.
+    #[must_use]
+    pub fn signal_count(&self) -> usize {
+        self.signals.len()
     }
 }
 
@@ -204,6 +263,18 @@ impl OverloadController {
     #[must_use]
     pub fn report(&self) -> OverloadReport {
         self.last.clone()
+    }
+
+    /// Whether the controller is currently in any degraded overload rung.
+    #[must_use]
+    pub const fn is_degraded(&self) -> bool {
+        self.level.is_degraded()
+    }
+
+    /// Whether the controller is currently refusing new guest work.
+    #[must_use]
+    pub const fn is_refusing_new_work(&self) -> bool {
+        self.level.is_refusing_new_work()
     }
 }
 
@@ -338,6 +409,38 @@ mod tests {
         assert_eq!(controller.actions(), report.actions);
         assert_eq!(controller.report_ref(), &report);
         assert_eq!(controller.report(), report);
+    }
+
+    #[test]
+    fn observability_predicates_track_levels_actions_and_backlog() {
+        let mut controller = OverloadController::default();
+        assert!(controller.level().is_healthy());
+        assert!(!controller.is_degraded());
+        assert!(!controller.is_refusing_new_work());
+        assert!(!controller.actions().any_active());
+        assert_eq!(controller.level().as_str(), "healthy");
+        assert!(!controller.report_ref().is_degraded());
+        assert!(!controller.report_ref().has_host_backlog());
+        assert_eq!(controller.report_ref().signal_count(), 0);
+
+        let warning = controller.observe(
+            &hotness(HotnessBand::Warning, 3),
+            &HostCapacitySnapshot::default(),
+        );
+        assert!(warning.is_degraded());
+        assert!(!warning.has_host_backlog());
+        assert_eq!(warning.signal_count(), 1);
+        assert_eq!(warning.level.as_str(), "warning");
+        assert!(warning.actions.any_active());
+        assert!(controller.is_degraded());
+        assert!(!controller.is_refusing_new_work());
+
+        let refusing = controller.observe(&hotness(HotnessBand::Critical, 8), &backlog());
+        assert!(refusing.is_degraded());
+        assert!(refusing.has_host_backlog());
+        assert_eq!(refusing.signal_count(), 2);
+        assert_eq!(refusing.level.as_str(), "refusing_new_work");
+        assert!(controller.is_refusing_new_work());
     }
 }
 

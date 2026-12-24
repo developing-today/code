@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocList
 import lib.RocText
 
@@ -308,10 +309,11 @@ number_arg = |text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         if !valid or x >= model.size or y >= model.size {
             model
         } else {
@@ -377,7 +379,7 @@ grid_text = |grid, n| List.map(RocList.range(0, n), |r| Str.join_with(List.map(L
 ## The public projection: the clues and the player's own numbers. The
 ## solution never appears.
 records : Model -> Str
-records = |model| encode(
+records = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("fillomino") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -398,6 +400,7 @@ records = |model| encode(
             ]),
         },
     ]),
+    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -405,7 +408,7 @@ records = |model| encode(
 ## Canonical complete state: the seed and size choice fix the deal, and the
 ## history replays the moves. The cells are kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -414,6 +417,7 @@ snapshot = |model| encode(
         { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Re-deal and replay; any move that does not apply, or a cells or won
@@ -421,18 +425,18 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        pref = number_field(doc, "size_pref")
-        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and has_numeric_field(doc, "size_pref") and (pref == 0 or pref == 5 or pref == 6 or pref == 7)
+        pref = RocJson.get_number_u64_or(doc, "size_pref", 0)
+        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "size_pref") and (pref == 0 or pref == 5 or pref == 6 or pref == 7)
         if !well_formed {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"), pref)
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), pref)
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and strings_field(doc, "cells") == grid_text(m.cells, m.size) and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_strings_or(doc, "cells", []) == grid_text(m.cells, m.size) and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -440,18 +444,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -469,9 +461,6 @@ set_moves = |model| {
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## Every bank puzzle, under every transform, has a valid solution that
 ## agrees with its clues, and the clues alone are not already a solution.
@@ -514,16 +503,16 @@ expect update(deal(0, 5), 0, "row 1 14455").cells == List.concat([0, 4, 4, 5, 5]
 expect update(deal(0, 5), 0, "row 1 .4.5.").cells == List.concat([0, 4, 0, 5, 0], List.repeat(0, 20))
 expect {
     g = deal(0, 5)
-    a = update(g, 0, click("primary", 1, 0))
-    b = update(a, 0, click("primary", 1, 0))
-    c = update(b, 0, click("secondary", 1, 0))
-    d = update(c, 0, click("secondary", 1, 0))
-    e = update(d, 0, click("secondary", 1, 0))
+    a = update(g, 0, Pointer.click("primary", 1, 0))
+    b = update(a, 0, Pointer.click("primary", 1, 0))
+    c = update(b, 0, Pointer.click("secondary", 1, 0))
+    d = update(c, 0, Pointer.click("secondary", 1, 0))
+    e = update(d, 0, Pointer.click("secondary", 1, 0))
     a.history == ["set 1 2 1"] and value_at(b.cells, 1) == 2 and c.cells == a.cells and d.cells == g.cells and List.last(e.history) == Ok("set 1 2 9")
 }
-expect update(deal(0, 5), 0, click("primary", 0, 0)) == deal(0, 5)
-expect update(deal(0, 5), 0, click("middle", 1, 0)) == deal(0, 5)
-expect update(deal(0, 5), 0, click("primary", 5, 0)) == deal(0, 5)
+expect update(deal(0, 5), 0, Pointer.click("primary", 0, 0)) == deal(0, 5)
+expect update(deal(0, 5), 0, Pointer.click("middle", 1, 0)) == deal(0, 5)
+expect update(deal(0, 5), 0, Pointer.click("primary", 5, 0)) == deal(0, 5)
 
 ## Win detection, for every size, and no moves after the win.
 expect List.all([5, 6, 7], |size| {
@@ -567,7 +556,7 @@ expect update(deal(2, 5), 0, "new 7 7") == deal(7, 7)
 expect {
     g = deal(8, 6)
     steps = List.fold(List.drop_last(set_moves(g), 1), [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
-    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), encode(RocJson.from_strings(grid_text(s.cells, 6)))) and Str.contains(records(s), "\"won\":false"))
+    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), RocJson.encode_or(RocJson.from_strings(grid_text(s.cells, 6)), "{}")) and Str.contains(records(s), "\"won\":false"))
 }
 expect Str.contains(records(play(deal(8, 6), solving_moves(deal(8, 6)))), "\"outcome\":\"won\"")
 expect Str.contains(view(play(deal(8, 6), solving_moves(deal(8, 6)))), "SOLVED: every region")

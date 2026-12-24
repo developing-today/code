@@ -174,9 +174,9 @@ impl WorldPowers {
     /// Powers named on the wire, or `None` if a name is unknown.
     #[must_use]
     pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        names
-            .into_iter()
-            .try_fold(Self::EMPTY, |acc, name| Self::from_name(name).map(|p| acc.union(p)))
+        names.into_iter().try_fold(Self::EMPTY, |acc, name| {
+            Self::from_name(name).map(|p| acc.union(p))
+        })
     }
 
     /// The wire names of the powers in this set, in bit order.
@@ -331,7 +331,10 @@ mod tests {
             mod_powers.difference(WorldPowers::BOOT),
             WorldPowers::REVOKE.union(WorldPowers::MUTE)
         );
-        assert_eq!(WorldPowers::from_name("see_locks"), Some(WorldPowers::SEE_LOCKS));
+        assert_eq!(
+            WorldPowers::from_name("see_locks"),
+            Some(WorldPowers::SEE_LOCKS)
+        );
         assert_eq!(WorldPowers::from_name("superadmin"), None);
     }
 }

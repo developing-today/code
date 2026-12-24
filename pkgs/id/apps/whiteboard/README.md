@@ -44,7 +44,7 @@ Coordinates run from -10000 to 10000. Colours are yellow, blue, green, pink, ora
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/whiteboard/program/main.roc
+roc test apps/whiteboard/core/main.roc
 bash apps/whiteboard/program/build.sh
 bash apps/whiteboard/web/build.sh
 bash apps/whiteboard/stdio/build.sh

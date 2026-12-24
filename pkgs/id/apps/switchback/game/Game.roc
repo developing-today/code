@@ -218,12 +218,6 @@ restore = |text| {
     }
 }
 
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 run : List(Str) -> Model
 run = |events| List.fold(events, init(0), |m, ev| update(m, 1, ev))
 

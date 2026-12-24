@@ -7,8 +7,10 @@
 //! Extracted from the facade in split step 7b (#4411). The facade
 //! re-exports these modules at their historical `id::` paths and
 //! keeps `main.rs`; this crate depends only downward on the member
-//! crates (id-core, id-caps, id-store, id-events, id-groups,
-//! id-sync, id-worlds, id-directory, and id-web under `web`).
+//! crates (`id-core`, `id-caps`, `id-store`, `id-events`, `id-groups`,
+//! `id-sync`, `id-worlds`, `id-directory`, plus `id-platform-gemini`,
+//! `id-platform-gopher`, and `id-platform-html` under `world-state`,
+//! and `id-web` under `web`).
 
 use anyhow::Result;
 use std::path::PathBuf;
@@ -153,7 +155,7 @@ pub fn parse_stdin_items() -> Result<Vec<String>> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use id_cli::read_input;
 ///
 /// # async fn example() -> anyhow::Result<()> {
@@ -228,7 +230,7 @@ where
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use id_cli::{open_store, export_blob};
 /// use iroh_blobs::Hash;
 ///
