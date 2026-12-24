@@ -3,6 +3,8 @@ id = "compost-ratio"
 name = "Compost Ratio Calculator"
 version = "0.1.0"
 description = "Carbon-to-nitrogen mix estimator from common greens and browns by volume, with moisture and pile guidance."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

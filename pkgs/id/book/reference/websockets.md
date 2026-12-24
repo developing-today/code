@@ -34,13 +34,9 @@ Implementation: `crates/id-web/src/collab.rs`. Frames are MessagePack arrays of 
 
 Compatibility: a legacy Init frame without the `mode` field still decodes; `mode` defaults to `raw`.
 
-### The route parameter (WEB-6)
+### Alignment with `WEB.md` and `web/README.md`
 
-The route is `/ws/collab/{doc_id}`. The `web/README` connection flow names the parameter `{file_path}`. That is disagreement WEB-6: the registered route, and `WEB.md`'s own table, both use `{doc_id}`.
-
-### The documented tag table is six tags behind (WEB-5)
-
-The `web/README` wire table lists tags 0–5 only, and gives Init as `[0, version, doc]`. The code defines tags 0–11, and Init is `[0, version, doc, mode]`. CursorRemove (6), NewVersion (7), Auth (8), AuthOk (9), Checkpoint (10) and Checkpointed (11) are absent from that README. The `collab.rs` module documentation is complete; the README is the stale copy. That is disagreement WEB-5.
+The registered route is `/ws/collab/{doc_id}`, and the wire table above covers all 12 tags (`0`–`11`) plus empty text frames, with `Init` as `[0, version, doc, mode]`. Both `WEB.md` and `web/README.md` now match `collab.rs` (resolving former disagreements WEB-5 and WEB-6).
 
 ### Keepalive, timeouts and cleanup
 
@@ -52,9 +48,9 @@ The `web/README` wire table lists tags 0–5 only, and gives Init as `[0, versio
 | Cursor removal                     | 5 min after disconnect           | A disconnected client's cursor is removed.                                          |
 | Document cleanup                   | 1 h after the last client leaves | The document's in-memory collab state is cleaned up.                                |
 
-### The empty-text cadence (WEB-8)
+### The empty-text cadence
 
-The `web/README` timeout section states that the server sends empty text messages _instead of_ Ping frames. The code sends both: a Ping frame on each 30 s idle cycle, with every 2nd cycle's Ping replaced by the empty text message. A client must therefore handle Ping frames and empty text frames on the same socket. That is disagreement WEB-8; the cadence in the table above is the code behaviour.
+The server sends a Ping frame on each 30 s idle cycle, with every 2nd cycle's Ping replaced by an empty text message (`""`), so a client must handle both Ping frames and empty text frames on the same socket. `web/README.md` now matches this cadence (resolving former disagreement WEB-8).
 
 ### Worked example
 
@@ -90,9 +86,9 @@ Route: `/ws/tags`. Implementation: `crates/id-web/src/tags_ws.rs`; the event typ
 
 Namespaces: `ns` is `global` (the default), `node`, or a custom paired (α/Ω) namespace. Tag values are arbitrary bytes on the store side; the REST surface in [The web UI: pages and HTTP API](web-ui.md) carries binary values as `value_b64`.
 
-### The documented field names do not parse (WEB-7)
+### Wire format notes
 
-Both `WEB.md` and `web/README` show the event types capitalised — `{"type":"Set"|"Del"|"DelAll"|"Transfer", …}` — and name the transfer fields `from_subject` and `to_subject`. The code serialises lowercase type names (`set`, `del`, `del_all`, `transfer`), and the transfer fields are `from`, `to` and `count`. There are no `from_subject` or `to_subject` fields. A client written to the documents cannot parse real frames. That is disagreement WEB-7; the table above is the wire format.
+`TagEvent` serialises lowercase type names (`set`, `del`, `del_all`, `transfer`), and transfer events carry `from`, `to`, and `count` (never `from_subject` or `to_subject`). Both `WEB.md` and `web/README.md` now match this wire format (resolving former disagreement WEB-7).
 
 ### Worked example
 
@@ -110,6 +106,8 @@ Toy data: a file named `report.txt` in the `global` namespace.
 
 Socket: `/ws/world` by default. The path is the app's `[interfaces.web]` `socket` value; see [Configuration and environment](configuration.md). The adapter is `crates/id-web/src/world_ws.rs`. The protocol itself is owned by `id_worlds::world_session` and is shared with the Iroh transport, so the same frames travel over both.
 
+`world_ws.rs` also exposes an HTTPS fallback carrier on the world HTTP router for environments where WebSockets are unavailable: `POST /id/session/{id}` sends client→server frame batches, `DELETE /id/session/{id}` leaves and closes the session, and `GET /id/session/{id}/stream` streams server→client frames over Server-Sent Events (SSE). It carries the same `ClientFrame` and `ServerFrame` JSON frames as `/ws/world`.
+
 Rules that apply to every frame:
 
 - Frames are JSON text.
@@ -119,7 +117,7 @@ Rules that apply to every frame:
 - Ping/Pong traffic is connection keepalive only: it does **not** count as activity for the session idle timeout (10 minutes, `SessionConfig::idle_timeout`). The idle timeout is a presence rule — a peer that sends no frames for the whole window is reaped even if it answers every Ping.
 - Client frames are the `ClientFrame` type, server frames the `ServerFrame` type, both in `crates/id-worlds/src/world_session/types.rs`, serialised with the serde tag `type` in snake_case.
 
-### Client frames: 51 kinds
+### Client frames: 56 kinds
 
 | Kind                       | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -159,7 +157,7 @@ Rules that apply to every frame:
 | `presentation_policy_info` | Presentation policy request. Needs no token.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `caps`                     | Capability query.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `chat`                     | Chat post. May carry `screen_revision`, the stale-decision token checked by the policy layer in [The MCP bridge](mcp.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `form_result`              | A submitted form result. Browser retries include `attempt_id` and the pinned `revision`; the host echoes both in `form_result_status` and returns the recorded acknowledgement without delivering a duplicate event.                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `form_result`              | A submitted form result. Browser retries include `attempt_id` and the pinned `revision`; the host echoes both in `form_result_status` and returns the recorded acknowledgement without delivering a duplicate event.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `attenuate`                | Attenuate a capability.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `delegate_to_friend`       | Delegate to a friend.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `input`                    | Program input; the payload travels as `data_hex`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -174,52 +172,63 @@ Rules that apply to every frame:
 | `revoke`                   | Revoke a capability.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `provider_offer`           | After join, an ephemeral list of client providers the shell locally grants for this world; replaces that session’s previous offer. See [Add a client capability provider](../development/add-a-provider.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `provider_reply`           | Ephemeral response to a `provider_request`: nonce plus result bytes as hex or a stable refusal code; accepted only from the requesting session before its deadline.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `preflight_query`          | Read-only pre-connect capability pre-flight query (`capability`, optional `surface`); never creates a world or journals, and keeps the stream open in the `query` phase so the client may immediately `join`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `blob_put`                 | Upload a small content-addressed blob during a joined session (`hash` 64-hex, `data_base64` up to 5464 bytes).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `selected_records`         | Request-scoped selected working-set record query (`capability`, `requestId`, `ids`, `maxObjects`, `maxBytes`); valid in `opening`, `query`, or `joined` phases. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `discover_updates`         | Admin-only read-only discovery over offered signed bundle records (`admin_token?`, `offered`); reports newer verified releases on the active author/name line and indexed verification errors.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `apply_update`             | Admin-only one-shot signed program bundle update (`admin_token?`, `bundle_hex`, optional `seed`, optional `approved`); verifies bundle, quota, and update envelope with byte-identical rollback on failure.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
-### Server frames: 41 kinds
+### Server frames: 47 kinds
 
-| Kind                  | Notes                                                                                                                                            |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `snapshot`            | Full world snapshot.                                                                                                                             |
-| `event`               | A world event.                                                                                                                                   |
-| `provider_request`    | Ephemeral request routed only to the originating offering session: nonce, `client.` provider, object arguments and reply budget in milliseconds. |
-| `form_result_status`  | Status of a form result; echoes browser `attempt_id` and pinned `revision` when supplied.                                                                                                                         |
-| `view`                | Screen view: `data`/`surface`/`patch`, plus `view_revision` and `resume_token`.                                                                  |
-| `semantic_diff`       | A semantic diff of the screen state.                                                                                                             |
-| `screen_subscription` | A screen subscription delivery.                                                                                                                  |
-| `module_info`         | Module information.                                                                                                                              |
-| `metrics`             | Metrics reply.                                                                                                                                   |
-| `records`             | Records reply.                                                                                                                                   |
-| `records_ticket`      | Records ticket reply.                                                                                                                            |
-| `documents`           | Documents reply.                                                                                                                                 |
-| `document`            | Document reply.                                                                                                                                  |
-| `module_begin`        | Begin a module download.                                                                                                                         |
-| `module_chunk`        | One module chunk.                                                                                                                                |
-| `module_end`          | End a module download.                                                                                                                           |
-| `event_history_begin` | Begin an event history download.                                                                                                                 |
-| `event_history_event` | One event history entry.                                                                                                                         |
-| `invite`              | Invite reply.                                                                                                                                    |
-| `worlds`              | World list reply.                                                                                                                                |
-| `world_created`       | A world was created.                                                                                                                             |
-| `isolation`           | Isolation state.                                                                                                                                 |
-| `policy`              | Policy state.                                                                                                                                    |
-| `world_lock`          | An admission lock was set, with its new `version`.                                                                                               |
-| `world_lock_cleared`  | An admission lock was cleared; `cleared` is false when the verb had none.                                                                        |
-| `world_locks`         | The world's admission locks, each `{verb, lock, version}`.                                                                                       |
-| `world_lock_test`     | A lock dry run: `locked`, `admitted`, and the `deciding` atom (null when none).                                                                  |
-| `tag`                 | A tag change: `carried` says whether the account now carries the tag, `changed` whether this frame changed it.                                   |
-| `caps`                | Capability reply.                                                                                                                                |
-| `execution_profile`   | Execution profile reply.                                                                                                                         |
-| `presentation_policy` | Presentation policy reply.                                                                                                                       |
-| `caps_ceiling`        | Capability ceiling reply.                                                                                                                        |
-| `schedules`           | Schedules reply.                                                                                                                                 |
-| `world_state`         | World state reply.                                                                                                                               |
-| `compiled`            | A compile finished.                                                                                                                              |
-| `upload_ready`        | The host is ready for an install upload.                                                                                                         |
-| `module_installed`    | A module was installed.                                                                                                                          |
-| `revoked`             | A capability was revoked.                                                                                                                        |
-| `program_changed`     | The program changed.                                                                                                                             |
-| `error`               | An error. May carry a stable `code`, for example `actor_denied`.                                                                                 |
-| `input_refused`       | An `input` frame was refused.                                                                                                                    |
+| Kind                       | Notes                                                                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `snapshot`                 | Full world snapshot.                                                                                                                             |
+| `event`                    | A world event.                                                                                                                                   |
+| `provider_request`         | Ephemeral request routed only to the originating offering session: nonce, `client.` provider, object arguments and reply budget in milliseconds. |
+| `form_result_status`       | Status of a form result; echoes browser `attempt_id` and pinned `revision` when supplied.                                                        |
+| `view`                     | Screen view: `data`/`surface`/`patch`, plus `view_revision` and `resume_token`.                                                                  |
+| `semantic_diff`            | A semantic diff of the screen state.                                                                                                             |
+| `screen_subscription`      | A screen subscription delivery.                                                                                                                  |
+| `module_info`              | Module information.                                                                                                                              |
+| `metrics`                  | Metrics reply.                                                                                                                                   |
+| `records`                  | Records reply.                                                                                                                                   |
+| `records_ticket`           | Records ticket reply.                                                                                                                            |
+| `documents`                | Documents reply.                                                                                                                                 |
+| `document`                 | Document reply.                                                                                                                                  |
+| `module_begin`             | Begin a module download.                                                                                                                         |
+| `module_chunk`             | One module chunk.                                                                                                                                |
+| `module_end`               | End a module download.                                                                                                                           |
+| `event_history_begin`      | Begin an event history download.                                                                                                                 |
+| `event_history_event`      | One event history entry.                                                                                                                         |
+| `invite`                   | Invite reply.                                                                                                                                    |
+| `worlds`                   | World list reply.                                                                                                                                |
+| `world_created`            | A world was created.                                                                                                                             |
+| `isolation`                | Isolation state.                                                                                                                                 |
+| `policy`                   | Policy state.                                                                                                                                    |
+| `world_lock`               | An admission lock was set, with its new `version`.                                                                                               |
+| `world_lock_cleared`       | An admission lock was cleared; `cleared` is false when the verb had none.                                                                        |
+| `world_locks`              | The world's admission locks, each `{verb, lock, version}`.                                                                                       |
+| `world_lock_test`          | A lock dry run: `locked`, `admitted`, and the `deciding` atom (null when none).                                                                  |
+| `tag`                      | A tag change: `carried` says whether the account now carries the tag, `changed` whether this frame changed it.                                   |
+| `caps`                     | Capability reply.                                                                                                                                |
+| `execution_profile`        | Execution profile reply.                                                                                                                         |
+| `presentation_policy`      | Presentation policy reply.                                                                                                                       |
+| `caps_ceiling`             | Capability ceiling reply.                                                                                                                        |
+| `schedules`                | Schedules reply.                                                                                                                                 |
+| `world_state`              | World state reply.                                                                                                                               |
+| `compiled`                 | A compile finished.                                                                                                                              |
+| `upload_ready`             | The host is ready for an install upload.                                                                                                         |
+| `module_installed`         | A module was installed.                                                                                                                          |
+| `revoked`                  | A capability was revoked.                                                                                                                        |
+| `program_changed`          | The program changed.                                                                                                                             |
+| `error`                    | An error. May carry a stable `code`, for example `actor_denied`.                                                                                 |
+| `input_refused`            | An `input` frame was refused.                                                                                                                    |
+| `preflight_manifest`       | Read-only reply to `preflight_query`: canonical `manifest`, `manifest_digest`, `etag`, and optional `agreement_digest` / `parity_card`.          |
+| `selected_records`         | Request-scoped reply to `selected_records`: `requestId`, optional `sequence`, per-ID `selection` statuses, and granted `records`.                |
+| `updates_discovered`       | Reply to `discover_updates`: verified `candidates` and indexed `unverified` error pairs.                                                         |
+| `update_applied`           | Reply to `apply_update`: verified bundle applied (`module_hash`, `sequence`, `summary`), preserving install policy.                              |
+| `update_approval_required` | Reply to `apply_update` when the install is pinned or the candidate breached the update envelope; carries `summary` for explicit approval.       |
+| `blob_stored`              | Reply to `blob_put`: confirms stored blob `hash` (64-hex) and `size` (up to 4096 bytes).                                                         |
 
 ### Selected working-set records
 

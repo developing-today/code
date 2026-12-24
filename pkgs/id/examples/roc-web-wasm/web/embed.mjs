@@ -1,7 +1,8 @@
 /**
  * Embeddable `<roc-wasm-app>` custom element, fail-closed capability bridge
  * (`CapBridge`), and persistent live session pool (`WasmSessionPool`) for
- * `roc-web-wasm`.
+ * `roc-web-wasm` (driving the `web_*` ABI v1 and `web_wants`/`web_update`
+ * capability protocol specified in `../ABI.md`).
  *
  * Safe to import in Node.js (without `HTMLElement` or `customElements`) as well
  * as browsers. All DOM construction uses `createElement` / `textContent` only.

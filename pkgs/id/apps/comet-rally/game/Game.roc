@@ -1,6 +1,10 @@
 import lib.RocCap
 import replay.Overlay
 import graph.Graph
+import lib.RocText
+import json.JsonText
+import midway.Record
+import midway.Tape
 
 # Three ghost racers run the same six sectors. Every intermediate
 # cell counts even at boost speed. Cars can pass through each other.
@@ -39,7 +43,7 @@ wants = |m| {
 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -53,28 +57,6 @@ update = |m, _pid, key|
         { ..m, difficulty: 1 + m.difficulty % 3, inspect: "" }
     }
     else { { ..step(m, key), inspect: "" } }
-
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
 
 pilot_frame : U64, Pilot, Str -> Overlay.Frame
 pilot_frame = |turn, p, state| {
@@ -97,7 +79,7 @@ trace_race = |seed, difficulty, path, attempt_num| {
         if acc.sim.phase != "in_progress" {
             acc
         } else {
-            key = as_text([b])
+            key = RocText.text_of([b])
             next = step(acc.sim, key)
             if next.turns == acc.sim.turns {
                 acc
@@ -222,18 +204,12 @@ records : Model -> Str
 records = |m| {
     points = score(m).to_str()
     summary = "Comet Rally ${m.phase} on ${level(m)}, ${points} points"
-    result = "{\"app_id\":\"comet-rally\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${json_quote(m.phase)},\"summary\":${json_quote(summary)}}"
+    result = "{\"app_id\":\"comet-rally\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, as_text([key])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.
@@ -241,7 +217,7 @@ snapshot : Model -> Str
 snapshot = |m| "CR1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
 
 digit : List(U8), U64 -> U64
-digit = |bytes, offset| match U64.from_str(as_text(List.sublist(bytes, { start: offset, len: 1 }))) {
+digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: offset, len: 1 }))) {
     Ok(n) => n
     Err(_) => 0
 }
@@ -257,7 +233,7 @@ restore = |text| {
         if difficulty < 1 or difficulty > 3 {
             init(0)
         } else {
-            replay = play({ ..start, difficulty: difficulty }, as_text(List.drop_first(bytes, 5)))
+            replay = play({ ..start, difficulty: difficulty }, RocText.text_of(List.drop_first(bytes, 5)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }
@@ -452,5 +428,5 @@ expect {
         Str.contains(rec, "\"replay_trace\":{\"schema\":\"id.replay-overlay/v1\"") and
         Str.contains(rec, "\"graph_records\":{\"operations\":[")
 }
-expect json_quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
 

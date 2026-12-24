@@ -165,7 +165,11 @@ impl OracleTracker {
         total_len: usize,
     ) {
         let ora = OracleId::OraBaoStream.as_str();
-        assert_eq!(status, 416, "[{}] {ora}: expected HTTP 416, got {status}", self.case_id);
+        assert_eq!(
+            status, 416,
+            "[{}] {ora}: expected HTTP 416, got {status}",
+            self.case_id
+        );
         assert_eq!(
             accept_ranges.map(str::to_ascii_lowercase).as_deref(),
             Some("bytes"),
@@ -185,7 +189,11 @@ impl OracleTracker {
             "[{}] {ora}: 416 Content-Length must be 0 (got {content_length:?})",
             self.case_id,
         );
-        assert!(body.is_empty(), "[{}] {ora}: 416 body must be empty", self.case_id);
+        assert!(
+            body.is_empty(),
+            "[{}] {ora}: 416 body must be empty",
+            self.case_id
+        );
         assert_eq!(
             nosniff.map(str::to_ascii_lowercase).as_deref(),
             Some("nosniff"),
@@ -270,12 +278,7 @@ impl OracleTracker {
 
     /// Verify a measured child/server peak RSS record stays strictly under `max_kib`
     /// and never measures PID `0` or the test process itself (`ORA-SCALE-LAT`).
-    pub fn assert_peak_rss_ceiling(
-        &mut self,
-        rss: &ChildPeakRss,
-        max_kib: u64,
-        context: &str,
-    ) {
+    pub fn assert_peak_rss_ceiling(&mut self, rss: &ChildPeakRss, max_kib: u64, context: &str) {
         let ora = OracleId::OraScaleLat.as_str();
         assert!(
             rss.pid != 0,
@@ -395,7 +398,9 @@ where
         if let Some(val) = get_env(key) {
             let text = val.to_string_lossy();
             if text.trim().is_empty() {
-                return Err(format!("Explicit {key} is empty or whitespace-only: {text:?}"));
+                return Err(format!(
+                    "Explicit {key} is empty or whitespace-only: {text:?}"
+                ));
             }
             let p = PathBuf::from(&val);
             if !is_executable_file(&p) {
@@ -540,7 +545,9 @@ fn parse_proc_status_kib_field(status_text: &str, field: &str) -> Result<u64, St
                 return Err(format!("missing unit on {field} line: {line:?}"));
             };
             if parts.next().is_some() {
-                return Err(format!("unexpected trailing tokens on {field} line: {line:?}"));
+                return Err(format!(
+                    "unexpected trailing tokens on {field} line: {line:?}"
+                ));
             }
             if unit != "kB" {
                 return Err(format!("expected unit 'kB' on {field} line, got {unit:?}"));
@@ -584,8 +591,8 @@ pub fn read_child_status_rss(pid: u32) -> Result<(u64, Option<u64>), String> {
     #[cfg(target_os = "linux")]
     {
         let path = format!("/proc/{pid}/status");
-        let text = std::fs::read_to_string(&path)
-            .map_err(|err| format!("read {path} failed: {err}"))?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|err| format!("read {path} failed: {err}"))?;
         let vm_hwm = parse_proc_status_vm_hwm_kib(&text)?;
         let vm_rss = if text.split('\n').any(|line| line.starts_with("VmRSS:")) {
             Some(parse_proc_status_vm_rss_kib(&text)?)
@@ -627,7 +634,8 @@ const fn decode_wait_status(status: libc::c_int) -> i32 {
 #[allow(unsafe_code)]
 pub fn wait4_child_ru_maxrss_kib(pid: u32) -> Result<(i32, Option<u64>), String> {
     validate_child_pid(pid)?;
-    let raw_pid = i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
+    let raw_pid =
+        i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
     let mut status: libc::c_int = 0;
     // SAFETY: `libc::rusage` is a plain C struct where all-zero bytes is valid.
     let mut rusage: libc::rusage = unsafe { std::mem::zeroed() };
@@ -654,7 +662,8 @@ pub fn wait4_child_ru_maxrss_kib(pid: u32) -> Result<(i32, Option<u64>), String>
 #[allow(unsafe_code)]
 fn try_wait4_child_ru_maxrss_kib(pid: u32) -> Result<Option<(i32, Option<u64>)>, String> {
     validate_child_pid(pid)?;
-    let raw_pid = i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
+    let raw_pid =
+        i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
     let mut status: libc::c_int = 0;
     // SAFETY: `libc::rusage` is a plain C struct where all-zero bytes is valid.
     let mut rusage: libc::rusage = unsafe { std::mem::zeroed() };
@@ -672,7 +681,9 @@ fn try_wait4_child_ru_maxrss_kib(pid: u32) -> Result<Option<(i32, Option<u64>)>,
         return Err(format!("wait4({pid}, WNOHANG) failed: {err}"));
     }
     if rc != raw_pid {
-        return Err(format!("wait4({pid}, WNOHANG) returned unexpected pid {rc}"));
+        return Err(format!(
+            "wait4({pid}, WNOHANG) returned unexpected pid {rc}"
+        ));
     }
     let maxrss = u64::try_from(rusage.ru_maxrss).ok().filter(|&v| v > 0);
     Ok(Some((decode_wait_status(status), maxrss)))
@@ -685,7 +696,8 @@ fn terminate_child_gracefully_with_wait4(
     grace: Duration,
 ) -> Result<(i32, Option<u64>), String> {
     validate_child_pid(pid)?;
-    let raw_pid = i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
+    let raw_pid =
+        i32::try_from(pid).map_err(|err| format!("child pid {pid} overflows pid_t: {err}"))?;
     // SAFETY: `raw_pid` is a validated positive child PID owned by this process.
     let _ = unsafe { libc::kill(raw_pid, libc::SIGTERM) };
     let deadline = Instant::now() + grace;
@@ -717,7 +729,9 @@ pub fn run_child_with_peak_rss(
     } else {
         cmd.stdin(Stdio::null());
     }
-    let mut child = cmd.spawn().map_err(|err| format!("spawn child failed: {err}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("spawn child failed: {err}"))?;
     let pid = child.id();
     if let Err(err) = validate_child_pid(pid) {
         let _ = child.kill();
@@ -774,9 +788,7 @@ pub fn run_child_with_peak_rss(
                         last_rss = Some((vm_hwm, vm_rss));
                         missing_hwm_polls = 0;
                     } else {
-                        if has_rss
-                            && let Err(err) = parse_proc_status_vm_rss_kib(&text)
-                        {
+                        if has_rss && let Err(err) = parse_proc_status_vm_rss_kib(&text) {
                             break Err(err);
                         }
                         let is_zombie_or_dead = text.split('\n').any(|l| {
@@ -936,12 +948,7 @@ impl SuperIdServer {
         Self::spawn_in_dir(dummy, data_dir, false, extra_args)
     }
 
-    fn spawn_in_dir(
-        dir: TempDir,
-        data_dir: PathBuf,
-        ephemeral: bool,
-        extra_args: &[&str],
-    ) -> Self {
+    fn spawn_in_dir(dir: TempDir, data_dir: PathBuf, ephemeral: bool, extra_args: &[&str]) -> Self {
         let mut args: Vec<String> = vec![
             "--data-dir".to_owned(),
             data_dir.display().to_string(),
@@ -1045,7 +1052,8 @@ impl SuperIdServer {
         }
 
         let err = decode_stderr_buf(&stderr_buf);
-        let node_id = node_id.unwrap_or_else(|| panic!("id serve did not emit node ID\nstderr:\n{err}"));
+        let node_id =
+            node_id.unwrap_or_else(|| panic!("id serve did not emit node ID\nstderr:\n{err}"));
         if expect_web && web_port.is_none() {
             panic!("id serve --web did not emit web port\nstderr:\n{err}");
         }

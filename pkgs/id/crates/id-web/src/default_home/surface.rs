@@ -720,12 +720,27 @@ pub async fn static_roc_web_wasm_handler(Path(file): Path<String>) -> Response {
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/roc-web-wasm/web/styles.css"
     ));
+    const HOSTING_CLIENT_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/hosting-persistence-client.mjs"
+    ));
+    const HOSTING_CONSOLE_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/hosting-console.mjs"
+    ));
+    const RUN_REPLAY_MJS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/roc-web-wasm/web/run-replay.mjs"
+    ));
 
     let (content_type, body) = match file.as_str() {
         "embed.mjs" => ("text/javascript; charset=utf-8", EMBED_MJS),
         "runtime.mjs" => ("text/javascript; charset=utf-8", RUNTIME_MJS),
         "renderer.mjs" => ("text/javascript; charset=utf-8", RENDERER_MJS),
         "styles.css" => ("text/css; charset=utf-8", STYLES_CSS),
+        "hosting-persistence-client.mjs" => ("text/javascript; charset=utf-8", HOSTING_CLIENT_MJS),
+        "hosting-console.mjs" => ("text/javascript; charset=utf-8", HOSTING_CONSOLE_MJS),
+        "run-replay.mjs" => ("text/javascript; charset=utf-8", RUN_REPLAY_MJS),
         _ => {
             return (
                 StatusCode::NOT_FOUND,

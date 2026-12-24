@@ -14,4 +14,15 @@ Enter one command at a time. The same commands work on the web, stdio and progra
 
 Worked example: 192.168.1.0/26 has netmask 255.255.255.192, wildcard mask 0.0.0.63, broadcast 192.168.1.63 and 62 usable hosts from 192.168.1.1 to 192.168.1.62. A /24 splits into four /26 subnets.
 
-A /31 has two usable addresses and no broadcast, as RFC 3021 allows on point-to-point links, and a /32 is a single host. IPv6 addresses with embedded IPv4 notation or a zone index are rejected with a message. A rejected command keeps the last result, and a saved session stores only the last command that worked.
+A /31 has two usable addresses and no broadcast, as RFC 3021 allows on point-to-point links, and a /32 is a single host. IPv6 addresses with embedded IPv4 notation or a zone index are rejected with a message. A rejected command keeps the last result.
+
+## Persistence & Hosts
+
+`pin` and `unpin` toggle `persistence_hint` between `auto_saved` and `pinned_permanent` (starting at `ephemeral` on an untouched workspace). Snapshots use `id.workspace/v1` JSON (with legacy command-string restore migration) and bounded `RocJson.decode_bounded(raw, 65536)` validation failing closed to the initial state on corrupt, wrong-schema, wrong-`app_id`, or oversized payloads. `records` emits `workspace_schema`, `persistence_hint`, `workspace_export`, `graph_proposal` (`Graph.plan_with_limits` 64 ops / 65,536 bytes), and a byte-exact `id.backup/v2` BLAKE3 manifest (`developing-today/id/node-backup-manifest/v2\0`). Supports all 8 platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/subnet-cidr/app.toml` (`id = "subnet-cidr"`, `name = "Subnet Calculator"`, `version = "0.1.0"`, `route = "/subnet-cidr"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/subnet-cidr-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (47 `expect` checks via `roc test pkgs/id/apps/subnet-cidr/core/main.roc`)

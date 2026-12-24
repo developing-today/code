@@ -14,7 +14,15 @@ MotionBatch := {}.{
     max_replay_controls : U64
     max_replay_controls = 16384
 
+    ## Zero 2D acceleration vector shared by idle controls and coast steps.
+    zero_vec : Kinematics.Vec2
+    zero_vec = { x: Fixed.from_raw(0), y: Fixed.from_raw(0) }
+
     Control := { handle : Entities.Handle, acceleration : Kinematics.Vec2 }.{}
+
+    ## Construct a zero-acceleration control for one live body handle.
+    idle_control : Entities.Handle -> Control
+    idle_control = |handle| { handle, acceleration: zero_vec }
     Failure := [
         OverBudget, NegativeDuration, Duplicate(U64), Stale(U64),
         MissingBody(U64), Overflow(U64), UnexpectedCapacity(U64),
@@ -113,8 +121,7 @@ MotionBatch := {}.{
     step_idle = |world, handles, duration, max_controls| match step_budget(List.len(handles), duration, max_controls) {
         Err(reason) => Err(reason)
         Ok(_) => {
-            zero = { x: Fixed.from_raw(0), y: Fixed.from_raw(0) }
-            controls = List.map(handles, |handle| { handle, acceleration: zero })
+            controls = List.map(handles, idle_control)
             step(world, controls, duration, max_controls)
         }
     }
@@ -122,6 +129,24 @@ MotionBatch := {}.{
     ## Count total control entries across all frames in a replay tape.
     total_controls : List(Frame) -> U64
     total_controls = |frames| List.fold(frames, 0, |total, frame| total + List.len(frame.controls))
+
+    ## Return Bool.True iff a replay frame carries no per-body controls.
+    is_empty_frame : Frame -> Bool
+    is_empty_frame = |frame| List.is_empty(frame.controls)
+
+    ## Return the peak control count of any single frame in a replay tape.
+    max_frame_controls : List(Frame) -> U64
+    max_frame_controls = |frames| List.fold(frames, 0, |peak, frame| {
+        count = List.len(frame.controls)
+        if count > peak { count } else { peak }
+    })
+
+    ## Return Bool.True iff every frame in a replay tape has a non-negative duration.
+    has_non_negative_durations : List(Frame) -> Bool
+    has_non_negative_durations = |frames| List.fold_until(frames, Bool.True, |_, frame| {
+        if Fixed.to_raw(frame.duration) < 0 { Break(Bool.False) }
+        else { Continue(Bool.True) }
+    })
 
     ## Sum non-negative frame durations across a replay tape without overflow.
     total_duration : List(Frame) -> Try(Fixed, [NegativeDuration, Overflow])
@@ -246,4 +271,23 @@ expect {
             Err(_) => Bool.False
         }
     }
+}
+
+expect {
+    seeded = replay_origin()
+    idle = MotionBatch.idle_control(seeded.handle)
+    empty_frame = { controls: [], duration: Fixed.from_raw(0) }
+    single_frame = { controls: [idle], duration: Fixed.from_raw(32768) }
+    double_frame = { controls: [idle, replay_control(seeded.handle)], duration: Fixed.from_raw(16384) }
+    neg_frame = { controls: [], duration: Fixed.from_raw(-1) }
+    Fixed.to_raw(MotionBatch.zero_vec.x) == 0
+        and Fixed.to_raw(MotionBatch.zero_vec.y) == 0
+        and Fixed.to_raw(idle.acceleration.x) == 0
+        and Fixed.to_raw(idle.acceleration.y) == 0
+        and MotionBatch.is_empty_frame(empty_frame)
+        and !MotionBatch.is_empty_frame(single_frame)
+        and MotionBatch.max_frame_controls([]) == 0
+        and MotionBatch.max_frame_controls([empty_frame, double_frame, single_frame]) == 2
+        and MotionBatch.has_non_negative_durations([empty_frame, single_frame, double_frame])
+        and !MotionBatch.has_non_negative_durations([single_frame, neg_frame])
 }

@@ -1,3 +1,5 @@
+// Pure browser `IDSKY001` save codec and IndexedDB helper for `engine.mjs`;
+// invokes no Wasm guest ABI exports (see `../../roc-web-wasm/ABI.md` for ABI v1).
 import { WIDTH, HEIGHT, MAX_BIRDS, MAX_FLOCKS, validateConfig } from "./engine.mjs";
 
 // IDSKY001 | CRC32 of the remaining bytes | padded JSON length | JSON | (x,y,vx,vy)*.

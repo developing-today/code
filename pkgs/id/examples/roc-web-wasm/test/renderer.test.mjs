@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// ABI reference: tests `../web/runtime.mjs` and `../web/renderer.mjs` against
+// `../ABI.md` (`../platform.roc`, Web Wasm ABI v1, `web_abi_version() -> 1`,
+// 14 `web_*` exports + linear `memory`; peer to `../../roc-world/ABI.md`).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";

@@ -36,6 +36,9 @@ test("Ed25519 proof, session, logout and independent publishers",async t=>{
       const cookie = result.headers.get("set-cookie").split(";")[0];
       assert.equal((await who(cookie)).id,"u-"+id);
       assert.equal((await who(cookie)).admin,false);
+      assert.equal((await post({op:"key",automatic:true},cookie)).status,409);
+      assert.equal((await post({...command,automatic:true},cookie)).status,409);
+      assert.equal((await who(cookie)).id,"u-"+id);
       assert.equal((await post(command)).status,401);
       await post({op:"logout"},cookie);
       assert.equal((await who(cookie)).guest,true);

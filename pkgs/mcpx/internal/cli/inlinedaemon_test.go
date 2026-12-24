@@ -96,11 +96,12 @@ func TestInlineDaemonCancelledWhileWaiting(t *testing.T) {
 	a := inlineDaemonApp(t)
 	before := inlineTempDirs(t)
 	ctx, cancel := context.WithCancel(context.Background())
+	cancelledAt := make(chan time.Time, 1)
 	go func() {
 		time.Sleep(200 * time.Millisecond)
+		cancelledAt <- time.Now()
 		cancel()
 	}()
-	start := time.Now()
 	c, err := a.inlineDaemon(ctx)
 	if c != nil {
 		t.Fatalf("inlineDaemon(cancelled while waiting) returned a client %v, want none", c)
@@ -108,8 +109,8 @@ func TestInlineDaemonCancelledWhileWaiting(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("inlineDaemon(cancelled while waiting) = %v, want context.Canceled", err)
 	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("inlineDaemon took %v after cancellation, want a prompt return well under the 5s start timeout", elapsed)
+	if elapsed := time.Since(<-cancelledAt); elapsed > 2*time.Second {
+		t.Fatalf("inlineDaemon took %v to return after cancellation, want a prompt return well under the 5s start timeout", elapsed)
 	}
 	for dir := range inlineTempDirs(t) {
 		if !before[dir] {
