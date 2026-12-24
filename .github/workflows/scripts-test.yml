@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run reindexdb/init-container/hardening/affinity tests (#27356 #27338 #27315 #27311 lane-GH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_reindexdb_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_init_container_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_hardening_profile_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_affinity_lint.py' -v
+          python3 scripts/pg_reindexdb_lint.py
+          python3 scripts/k8s_init_container_audit.py
+          python3 scripts/rustc_hardening_profile_audit.py
+          python3 scripts/k8s_affinity_lint.py
       - name: Run dns-tcp/uri-3986/set-8417/dot-7858 tests (#27274 #27271 #27270 #27213 lane-GL)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_dns_tcp_pipelining.py' -v
