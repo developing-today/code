@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 
 # Boids Flock: an emergent flocking sandbox. Every boid steers by separation,
@@ -278,9 +279,10 @@ event = |raw| match RocJson.decode(raw) {
         if string_field(doc, "cap") == "time.tick" {
             Tick
         } else {
-            valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-            x = number_field(doc, "x")
-            y = number_field(doc, "y")
+            press = Pointer.read(doc)
+            valid = press.release and press.button == "primary" and press.is_click
+            x = press.x
+            y = press.y
             if valid and x < 48 and y < 24 { Goal(x.to_i64_wrap(), y.to_i64_wrap()) } else { Invalid }
         }
     Err(_) => Invalid
@@ -581,7 +583,6 @@ field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => 
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False

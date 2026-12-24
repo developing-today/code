@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import rng.Rng
 import lib.RocList
 import midway.HistorySave
@@ -475,9 +476,10 @@ parse_command = |raw| {
 event : Str -> Command
 event = |raw| match RocJson.decode(raw) {
     Ok(doc) => {
-        valid = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release" and string_field(doc, "button") == "primary" and bool_field(doc, "is_click") and has_numeric_field(doc, "x") and has_numeric_field(doc, "y")
-        x = number_field(doc, "x")
-        y = number_field(doc, "y")
+        tap = Pointer.read(doc)
+        valid = tap.release and tap.button == "primary" and tap.is_click
+        x = tap.x
+        y = tap.y
         if valid and x >= 4 and y >= 1 and (x - 4) / 2 < side and y - 1 < side {
             Cycle((y - 1) * side + (x - 4) / 2)
         } else {
@@ -580,16 +582,6 @@ bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text E
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
 
 # --- tests -------------------------------------------------------------------------
 

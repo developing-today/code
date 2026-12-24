@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 
 # Single-player word search. Board coordinates are row-major indices (0..99).
 Placement : { word : Str, start : U64, direction : U64, cells : List(U64) }
@@ -86,9 +87,10 @@ update = |model, _player, raw| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid_release = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and string_field(event, "button") == "primary" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid_release = tap.release and tap.button == "primary" and tap.is_click
+        x = tap.x
+        y = tap.y
         if !valid_release or x >= 10 or y >= 10 {
             model
         } else {
@@ -357,8 +359,6 @@ json_placements = |items| RocJson.Array(List.map(items, |p| RocJson.Object([
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
