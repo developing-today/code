@@ -14,24 +14,29 @@
 
 ## 1. Executive Summary & 2025–2026 Velocity
 
-**shadPS4** is an open-source C++ PlayStation 4 emulator targeting Windows, Linux, macOS, and FreeBSD ([`shadps4-emu/shadPS4`](https://github.com/shadps4-emu/shadps4)). What began as an early-stage project capable of booting 2D titles accelerated dramatically across 2025–2026, shipping rapid milestone releases — `v0.18.0` (*UltraPersona*, Aug 18, 2026), `v0.19.0` (*The Shadoween special*, Oct 2, 2026), `v0.20.0` (*Dead Or Stephen 5 - The Comeback*, Oct 14, 2026), **`v0.21.0` (*Until Mavethee Dawn*, Oct 30, 2026)**, and active December 2026 pre-releases (`Pre-release-shadPS4-2026-12-17-620a7e1`) ([`shadPS4` Releases](https://github.com/shadps4-emu/shadPS4/releases), [Bezel Tracker](https://retrobezel.com/retro-news/emulators/shadps4/)).
+**shadPS4** is an open-source C++ PlayStation 4 emulator targeting Windows, Linux, macOS, and FreeBSD ([`shadps4-emu/shadPS4`](https://github.com/shadps4-emu/shadps4)). What began as an early-stage project capable of booting 2D titles accelerated dramatically across 2025–2026, shipping rapid milestone releases — `v0.18.0` (_UltraPersona_, Aug 18, 2026), `v0.19.0` (_The Shadoween special_, Oct 2, 2026), `v0.20.0` (_Dead Or Stephen 5 - The Comeback_, Oct 14, 2026), **`v0.21.0` (_Until Mavethee Dawn_, Oct 30, 2026)**, and active December 2026 pre-releases (`Pre-release-shadPS4-2026-12-17-620a7e1`) ([`shadPS4` Releases](https://github.com/shadps4-emu/shadPS4/releases), [Bezel Tracker](https://retrobezel.com/retro-news/emulators/shadps4/)).
 
-Verified playable/bootable flagship titles cited directly by upstream include *Bloodborne*, *Dark Souls Remastered*, and *Red Dead Redemption* (using legally dumped PS4 system modules), while Linux retrogaming distributions such as Batocera have already switched from forks like ShadPS4 Plus to upstream shadPS4 with `.zar` archive support ([Batocera Changelog](https://batocera.org/changelog)).
+Verified playable/bootable flagship titles cited directly by upstream include _Bloodborne_, _Dark Souls Remastered_, and _Red Dead Redemption_ (using legally dumped PS4 system modules), while Linux retrogaming distributions such as Batocera have already switched from forks like ShadPS4 Plus to upstream shadPS4 with `.zar` archive support ([Batocera Changelog](https://batocera.org/changelog)).
 
 ## 2. Core Architecture & 2026 Engineering Advances
 
 ### 2.1 Direct x86-64 Execution, CPU Patching & Rosetta 2 Workarounds
+
 Because the PlayStation 4 uses an AMD Jaguar x86-64 APU, shadPS4 executes guest x86-64 code directly (Wine/compatibility-layer style) with targeted binary patching (`cpu_patches`) and HLE/LLE OrbisOS syscall & library shims rather than full instruction-set interpretation:
+
 - **Memory & Address Space**: Guest modules are loaded below 4 GiB, with reserved-region coalescing in POSIX address spaces, lock-free `region_manager` bypass checks when no state update is needed, and `page_manager` fault probing constrained within faulting pages ([`shadPS4` Releases](https://github.com/shadps4-emu/shadPS4/releases)).
 - **Apple Silicon / Rosetta 2**: Intel Macs are explicitly unsupported and macOS builds require **macOS 26.0+** ([`shadps4-emu/shadPS4`](https://github.com/shadps4-emu/shadps4)). Dec 2026 nightlies added targeted `cpu_patches` working around a Rosetta 2 crash on `VMASKMOVPS`/`PD` and fixing register clobbering in that workaround.
 
 ### 2.2 GCN / Liverpool PM4 & Vulkan Shader Recompiler
+
 Translating the PS4's AMD GCN (Liverpool) GPU command streams and low-level `libSceGnm` calls onto host Vulkan is shadPS4's primary engineering challenge:
+
 - **PM4 & GNM Driver**: Implements `CE`/`DE` counter synchronization in PM4 packets, `sceGnmSetGsRingSizes`, `sceGnmSetupMipStatsReport`, `sceGnmRequestFlipAndSubmitDone`, `sceGnmDrawIndirectCountMulti`, and `sceGnmComputeWaitSemaphore`.
 - **Texture Cache & Video Core**: Stencil-only depth targets with decoupled stencil sizing, `FMask` formats, `STENCILOPVAL` for GCN `ReplaceOp` stencil writes, zero/one `MIN`/`MAX` blend factors, and shader lowering of `ballot` + `MBCNT` as a pair.
 - **Diagnostics**: Frame info overlay now exposes per-frame draw call and compute dispatch counts, plus RenderDoc integration on macOS.
 
 ### 2.3 OrbisOS Libraries, `sceNet` P2P & Core/GUI Split
+
 - **Core vs. `QtLauncher` Split**: Upstream explicitly decoupled the `shadPS4` emulator core from the graphical frontend (`QtLauncher`), while also shipping a clean-process **Big Picture Mode** supporting recursive folder scanning, `.zar` compressed game archives, `play_time.txt` tracking, and `shadnet` notifications ([`shadps4-emu/shadPS4`](https://github.com/shadps4-emu/shadps4), [`shadPS4` Releases](https://github.com/shadps4-emu/shadPS4/releases)).
 - **Networking & Input**: `sceNet` was rewritten with **P2P support** (plus HTTP credential redaction in logs), and a notable input bug that accidentally applied **33 ms of analog smoothing** to controller sticks and triggers was fixed.
 - **System Modules**: Still requires legally dumped PS4 LLE system modules (and supports RIF entitlements and `sceLibcInternalMemoryMutexEnable` LLE at startup).

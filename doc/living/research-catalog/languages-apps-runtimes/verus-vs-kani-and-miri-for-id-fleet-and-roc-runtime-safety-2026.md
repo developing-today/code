@@ -13,8 +13,8 @@
 
 ## Layered Rust Assurance Strategy
 
-| Tool | Technique | Proof Strength | Effort | Best Target in `developing-today/code` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Miri** | Dynamic UB interpreter (Stacked/Tree Borrows) | Concrete test inputs only | Very low | Every `unsafe` FFI/allocator test suite in CI |
-| **Kani** | Bounded model checking (CBMC/SAT) | Exhaustive up to unwind bound | Low–medium | Wire parsers, QUIC/Cap'n Proto bounds, state-machine panic freedom |
+| Tool      | Technique                                     | Proof Strength                   | Effort                        | Best Target in `developing-today/code`                                           |
+| :-------- | :-------------------------------------------- | :------------------------------- | :---------------------------- | :------------------------------------------------------------------------------- |
+| **Miri**  | Dynamic UB interpreter (Stacked/Tree Borrows) | Concrete test inputs only        | Very low                      | Every `unsafe` FFI/allocator test suite in CI                                    |
+| **Kani**  | Bounded model checking (CBMC/SAT)             | Exhaustive up to unwind bound    | Low–medium                    | Wire parsers, QUIC/Cap'n Proto bounds, state-machine panic freedom               |
 | **Verus** | Deductive SMT verification (Z3 + ghost state) | Unbounded functional correctness | High (shrinking via `KVerus`) | Core lock-free data structures, capability/AuthZ kernels, Roc runtime allocators |

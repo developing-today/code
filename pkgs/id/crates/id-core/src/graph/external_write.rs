@@ -238,6 +238,23 @@ impl SchemaRegistry {
         Ok(())
     }
 
+    /// One registered schema version, if any.
+    #[must_use]
+    pub fn get(&self, type_name: &str, version: u32) -> Option<&SchemaDef> {
+        self.types
+            .get(type_name)
+            .and_then(|versions| versions.get(&version))
+    }
+
+    /// Every registered version of a type, oldest first. An unknown
+    /// type has none.
+    pub fn versions(&self, type_name: &str) -> impl Iterator<Item = &SchemaDef> {
+        self.types
+            .get(type_name)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+    }
+
     /// The highest registered version of a type, if any.
     #[must_use]
     pub fn latest_version(&self, type_name: &str) -> Option<u32> {
