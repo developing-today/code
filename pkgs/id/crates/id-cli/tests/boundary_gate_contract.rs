@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use id_cli::boundary_evidence::AppEvidenceVerifier;
-use id_core::residency::EvidenceVerifier;
 use id_cli::boundary_gate::ServerBoundaryGate;
 use id_cli::server_config::Boundaries;
+use id_core::residency::EvidenceVerifier;
 
 #[test]
 fn server_boundary_gate_constructs_with_and_without_hop_evidence() {

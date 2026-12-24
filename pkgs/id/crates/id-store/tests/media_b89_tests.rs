@@ -29,7 +29,10 @@ fn media_sort_and_ref_content_verification() {
     .unwrap();
     mref.check().unwrap();
     mref.verify_content(bytes).unwrap();
-    assert_eq!(mref.verify_content(b"other-bytes-xx"), Err(MediaError::Hash));
+    assert_eq!(
+        mref.verify_content(b"other-bytes-xx"),
+        Err(MediaError::Hash)
+    );
     assert!(matches!(
         mref.verify_content(b"short"),
         Err(MediaError::Size { .. })
@@ -68,8 +71,16 @@ fn derived_refcount_and_gc_grace_window() {
 
 #[test]
 fn media_stream_enforces_credit_frame_size_and_termination() {
-    let mut stream = MediaStream::new(MediaSort::Audio, "audio/mpeg", None, None, Some(100), 1_000, 0)
-        .with_ceiling(128);
+    let mut stream = MediaStream::new(
+        MediaSort::Audio,
+        "audio/mpeg",
+        None,
+        None,
+        Some(100),
+        1_000,
+        0,
+    )
+    .with_ceiling(128);
     assert_eq!(stream.ceiling(), 128);
     assert_eq!(stream.credit(), 0);
     assert_eq!(stream.push_frame(b"chunk"), Err(StreamError::Backpressure));

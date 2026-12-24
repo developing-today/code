@@ -38,10 +38,21 @@ fn media_ref_validation_and_gc_grace_window() {
     .unwrap();
     assert!(mref.check().is_ok());
     assert!(mref.verify_content(bytes).is_ok());
-    assert_eq!(mref.verify_content(b"other-png-byte"), Err(MediaError::Hash));
+    assert_eq!(
+        mref.verify_content(b"other-png-byte"),
+        Err(MediaError::Hash)
+    );
 
     assert!(matches!(
-        MediaRef::for_bytes(MediaSort::Audio, "image/png", bytes, None, None, Some(100), 1),
+        MediaRef::for_bytes(
+            MediaSort::Audio,
+            "image/png",
+            bytes,
+            None,
+            None,
+            Some(100),
+            1
+        ),
         Err(MediaError::BadArgs(_))
     ));
 

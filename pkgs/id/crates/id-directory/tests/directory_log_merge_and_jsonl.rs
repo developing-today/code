@@ -23,12 +23,8 @@ fn log_sign_merge_jsonl_and_skip_corrupt_lines() {
     rec1.verify().unwrap();
 
     let mut log_b = Log::default();
-    let rec2 = LogRecord::sign(
-        &key,
-        2,
-        DirectoryEntry::AccountVerified { id: pk.clone() },
-    )
-    .unwrap();
+    let rec2 =
+        LogRecord::sign(&key, 2, DirectoryEntry::AccountVerified { id: pk.clone() }).unwrap();
     assert!(log_b.insert(rec2).unwrap());
 
     let merged = merge(&log_a, &log_b);

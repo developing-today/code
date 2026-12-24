@@ -2,8 +2,7 @@
 
 use id_worlds::world::WriteLease;
 use id_worlds::world::spill_pool::{
-    FailoverCause, FailoverPlanError, LeaseAction, PoolMember, READER_OBSERVATION_CYCLES,
-    SpillPool,
+    FailoverCause, FailoverPlanError, LeaseAction, PoolMember, READER_OBSERVATION_CYCLES, SpillPool,
 };
 
 #[test]
@@ -13,7 +12,16 @@ fn pool_member_requires_observation_cycles_for_eligibility() {
         member.observe(cycle, true, true, true, 100, 100, 5, 0);
         assert!(!member.eligible(100, 5));
     }
-    member.observe(u64::from(READER_OBSERVATION_CYCLES), true, true, true, 100, 100, 5, 0);
+    member.observe(
+        u64::from(READER_OBSERVATION_CYCLES),
+        true,
+        true,
+        true,
+        100,
+        100,
+        5,
+        0,
+    );
     assert!(member.eligible(100, 5));
 }
 
@@ -39,6 +47,14 @@ fn spill_pool_plans_failover_only_after_lease_expiry() {
     ));
 
     let plan = pool.plan_failover(&lease, 10_001, 50, 5).unwrap();
-    assert!(plan.actions().iter().any(|a| matches!(a, LeaseAction::Revoke { .. })));
-    assert!(plan.actions().iter().any(|a| matches!(a, LeaseAction::Grant { holder, .. } if holder == "node-b")));
+    assert!(
+        plan.actions()
+            .iter()
+            .any(|a| matches!(a, LeaseAction::Revoke { .. }))
+    );
+    assert!(
+        plan.actions()
+            .iter()
+            .any(|a| matches!(a, LeaseAction::Grant { holder, .. } if holder == "node-b"))
+    );
 }

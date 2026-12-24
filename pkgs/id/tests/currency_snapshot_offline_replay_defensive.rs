@@ -181,8 +181,16 @@ fn balance_root_is_order_independent_and_isolated_across_currencies() {
     let c1 = Hash::digest(b"currency-1");
     let c2 = Hash::digest(b"currency-2");
 
-    let forward = [([1_u8; 32], 100_u128), ([2_u8; 32], 250_u128), ([3_u8; 32], 0)];
-    let reversed = [([3_u8; 32], 0), ([2_u8; 32], 250_u128), ([1_u8; 32], 100_u128)];
+    let forward = [
+        ([1_u8; 32], 100_u128),
+        ([2_u8; 32], 250_u128),
+        ([3_u8; 32], 0),
+    ];
+    let reversed = [
+        ([3_u8; 32], 0),
+        ([2_u8; 32], 250_u128),
+        ([1_u8; 32], 100_u128),
+    ];
 
     assert_eq!(balance_root(&c1, &forward), balance_root(&c1, &reversed));
     assert_ne!(balance_root(&c1, &forward), balance_root(&c2, &forward));
@@ -244,7 +252,12 @@ fn verify_snapshot_rejects_bad_body_anchored_not_issuer_and_mismatches() {
     )
     .unwrap();
     assert_eq!(
-        verify_snapshot(&anchored_event, Some(&anchored_bytes), &fx.events, &fx.bodies),
+        verify_snapshot(
+            &anchored_event,
+            Some(&anchored_bytes),
+            &fx.events,
+            &fx.bodies
+        ),
         Err(SnapshotFinding::AnchoredBody)
     );
 

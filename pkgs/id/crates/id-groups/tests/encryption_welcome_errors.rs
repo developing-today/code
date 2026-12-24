@@ -60,8 +60,9 @@ impl MiniCast {
         let sessions = keys
             .into_iter()
             .map(|(key, (verifying, state))| {
-                let session = Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
-                    .expect("session init");
+                let session =
+                    Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
+                        .expect("session init");
                 (key, session)
             })
             .collect();
@@ -118,7 +119,10 @@ fn reassembly_rejects_out_of_sequence_other_welcome_and_incomplete() {
 
     let mut mixed = Reassembly::default();
     assert!(mixed.push(&chunks1[0]).expect("chunk 0").is_none());
-    assert_eq!(mixed.push(&chunks2[1]).err(), Some(WelcomeError::OtherWelcome));
+    assert_eq!(
+        mixed.push(&chunks2[1]).err(),
+        Some(WelcomeError::OtherWelcome)
+    );
 
     assert_eq!(
         mixed.finish(),

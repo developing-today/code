@@ -447,7 +447,7 @@
       "protected_environments": [],
       "health_url": "https://fleet-hosted.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "578268acb51e1b3f7f26c5b5e2255985b456d025",
+      "last_deployed_commit": "61f4d2c7b92ef4d7ca23e330214c6a145e3cb3b9",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",

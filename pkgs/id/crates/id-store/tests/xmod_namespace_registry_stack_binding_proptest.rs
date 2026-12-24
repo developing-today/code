@@ -21,6 +21,7 @@ use ed25519_dalek::SigningKey;
 use id_core::graph::namespace_binding::{
     BindingComparison, BindingMode, LogicalObjectId, NamespaceBinding, OpenedNamespaceBinding,
 };
+use id_core::id_namespace::ServerAuthority;
 use id_core::namespace_definition::{
     CoreKind, NamespaceDefinition, NamespaceId, RegistryId, Token,
 };
@@ -29,7 +30,6 @@ use id_store::name_candidates::{ComparisonProfile, NamePath};
 use id_store::namespace_binding_resolution::{
     BindingUpstream, resolve_priority_bindings, resolve_quorum_bindings,
 };
-use id_core::id_namespace::ServerAuthority;
 use id_store::namespace_registry::{
     AdminScopeAuthorizer, MutationContext, RegistryState, ResolutionCache,
 };

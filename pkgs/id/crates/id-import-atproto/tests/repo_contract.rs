@@ -11,8 +11,9 @@ fn commit_from_value_and_ingest_car_reject_invalid_inputs() {
     assert!(Commit::from_value(&Value::Map(Vec::new())).is_err());
 
     // Valid compressed P-256 generator point encoded as did:key
-    let key = AtprotoKey::parse_did_key("did:key:zDnaerDaTF5BXEavCrfRZEk316dpbLsfPDZ3WJ5hRTPFU2169")
-        .unwrap();
+    let key =
+        AtprotoKey::parse_did_key("did:key:zDnaerDaTF5BXEavCrfRZEk316dpbLsfPDZ3WJ5hRTPFU2169")
+            .unwrap();
     assert!(ingest_car(&[], "did:plc:example", &key, None).is_err());
     assert!(ingest_car(b"not-a-car-file", "did:plc:example", &key, None).is_err());
 }

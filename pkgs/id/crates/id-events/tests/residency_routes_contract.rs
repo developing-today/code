@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::residency::{Evidence, EvidenceVerifier, Plane, Policy, ResourceId, Scope};
 use id_events::residency_routes::{
@@ -40,10 +35,11 @@ fn federation_gate_denies_empty_projection_and_allows_unscoped_non_empty() {
     // residency_routes.rs FederationGate::scope). The scoped gate denies
     // the empty projection before any evidence evaluation.
     let scoped_gate = FederationGate {
-        scope: Scope::Scoped(
-            Policy::new(["operator-ca".to_owned()])
-                .allow(Plane::Storage, &["eu"], &["store-eu-1"]),
-        ),
+        scope: Scope::Scoped(Policy::new(["operator-ca".to_owned()]).allow(
+            Plane::Storage,
+            &["eu"],
+            &["store-eu-1"],
+        )),
         destination_store: ResourceId("store-eu-1".to_owned()),
         destination_evidence: Vec::new(),
         cross_boundary: None,

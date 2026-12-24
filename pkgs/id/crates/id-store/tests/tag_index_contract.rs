@@ -37,7 +37,9 @@ fn tag_index_queries_by_subject_name_value_and_author() {
     assert_eq!(index.subject(&subject_a).len(), 1);
     assert_eq!(index.subject_name(&subject_a, "status").len(), 1);
     assert_eq!(
-        index.subject_name_value(&subject_a, "status", Some("open")).len(),
+        index
+            .subject_name_value(&subject_a, "status", Some("open"))
+            .len(),
         1
     );
     assert!(

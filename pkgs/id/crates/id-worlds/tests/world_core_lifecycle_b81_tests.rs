@@ -12,7 +12,12 @@ fn world_core_issues_attenuates_sequences_and_revokes_tree() {
         .issue_capability("alice", WorldScopes::ALL, CapabilityBounds::default())
         .unwrap();
     let (child, child_tok) = core
-        .attenuate(&owner_tok, WorldScopes::JOIN.union(WorldScopes::CHAT), CapabilityBounds::default(), "bob")
+        .attenuate(
+            &owner_tok,
+            WorldScopes::JOIN.union(WorldScopes::CHAT),
+            CapabilityBounds::default(),
+            "bob",
+        )
         .unwrap();
 
     let ev1 = core.chat(&owner_tok, "hello world").unwrap();

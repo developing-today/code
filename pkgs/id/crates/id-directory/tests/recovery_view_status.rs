@@ -32,7 +32,9 @@ fn relay_view_tracks_open_ready_then_completed_status() {
         None,
     )
     .unwrap();
-    relay.relay(RelayedRecord::Keyset(g1_gen.clone()), 10).unwrap();
+    relay
+        .relay(RelayedRecord::Keyset(g1_gen.clone()), 10)
+        .unwrap();
 
     let alice_key = SigningKey::from_bytes(&[80u8; 32]);
     let alice_gen = KeysetRecord::sign(
@@ -60,7 +62,9 @@ fn relay_view_tracks_open_ready_then_completed_status() {
         None,
     )
     .unwrap();
-    relay.relay(RelayedRecord::Keyset(alice_gen.clone()), 20).unwrap();
+    relay
+        .relay(RelayedRecord::Keyset(alice_gen.clone()), 20)
+        .unwrap();
     relay.relay(RelayedRecord::Keyset(set_g), 30).unwrap();
 
     let view0 = RelayView::new(&relay, &pub_hex(&alice_key)).unwrap();
@@ -71,8 +75,12 @@ fn relay_view_tracks_open_ready_then_completed_status() {
     let succ_dev = SigningKey::from_bytes(&[83u8; 32]);
     let req = request(&succ_admin, &pub_hex(&succ_dev), &head, 1_000, "lost").unwrap();
     let appr = approve(&g1_key, &pub_hex(&g1_key), &req, 1_100).unwrap();
-    relay.relay(RelayedRecord::Annex(req.clone()), 1_000).unwrap();
-    relay.relay(RelayedRecord::Annex(appr.clone()), 1_100).unwrap();
+    relay
+        .relay(RelayedRecord::Annex(req.clone()), 1_000)
+        .unwrap();
+    relay
+        .relay(RelayedRecord::Annex(appr.clone()), 1_100)
+        .unwrap();
 
     let ready_time = 1_000 + RECOVERY_DELAY_SECONDS;
     let view1 = RelayView::new(&relay, &pub_hex(&alice_key)).unwrap();
@@ -84,9 +92,18 @@ fn relay_view_tracks_open_ready_then_completed_status() {
         })
     );
 
-    let rot = rotate(&succ_admin, &req, vec![appr.hash], view1.next_lamport().unwrap()).unwrap();
+    let rot = rotate(
+        &succ_admin,
+        &req,
+        vec![appr.hash],
+        view1.next_lamport().unwrap(),
+    )
+    .unwrap();
     relay.relay(RelayedRecord::Keyset(rot), ready_time).unwrap();
 
     let view2 = RelayView::new(&relay, &pub_hex(&alice_key)).unwrap();
-    assert_eq!(view2.status(&req.hash, ready_time + 1).unwrap(), Status::Completed);
+    assert_eq!(
+        view2.status(&req.hash, ready_time + 1).unwrap(),
+        Status::Completed
+    );
 }

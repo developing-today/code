@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_events::groups::{
-    DEVICE_ADD_KIND, DEVICE_REVOKE_KIND, Delegate, Pair, Role, friendship_id,
-};
+use id_events::groups::{DEVICE_ADD_KIND, DEVICE_REVOKE_KIND, Delegate, Pair, Role, friendship_id};
 
 #[test]
 fn pair_of_canonicalizes_member_order_and_rejects_self_pair() {

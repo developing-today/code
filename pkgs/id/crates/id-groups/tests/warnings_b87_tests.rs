@@ -40,7 +40,13 @@ fn evaluator_warns_once_per_size_threshold_and_skips_non_client_groups() {
         readds: &[],
     };
     let w1 = eval.observe(&obs_96, 1_000);
-    assert_eq!(w1, vec![Warning::Size { threshold: 96, members: 96 }]);
+    assert_eq!(
+        w1,
+        vec![Warning::Size {
+            threshold: 96,
+            members: 96
+        }]
+    );
     assert!(w1[0].message().contains("96"));
 
     let obs_small = Observation {

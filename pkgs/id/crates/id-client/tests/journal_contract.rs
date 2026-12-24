@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use p2panda_core::SigningKey;
 use id_client::{ClientJournal, SyncReport, SyncState};
+use p2panda_core::SigningKey;
 
 #[tokio::test]
 async fn client_journal_saves_locally_and_tracks_unsynchronized() {

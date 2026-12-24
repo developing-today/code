@@ -27,5 +27,9 @@ fn vfs_manifest_epoch_key_round_trip_and_layout_keys() {
     let prefix = layout.manifests_prefix();
     let mkey = layout.manifest_key(e1);
     assert!(mkey.starts_with(&prefix));
-    assert!(layout.snapshot_object_key(e1).starts_with(&layout.manifests_prefix()));
+    assert!(
+        layout
+            .snapshot_object_key(e1)
+            .starts_with(&layout.manifests_prefix())
+    );
 }

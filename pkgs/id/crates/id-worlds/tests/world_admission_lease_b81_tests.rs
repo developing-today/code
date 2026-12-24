@@ -34,7 +34,10 @@ fn signed_admission_lease_rejects_excessive_duration_and_wrong_bindings() {
     let other = signing_key(13);
     let now = 1_700_000_000_000_u64;
 
-    assert!(SignedAdmissionLease::issue("world-a", &key, now, MAX_ADMISSION_LEASE_DURATION_MS + 1).is_none());
+    assert!(
+        SignedAdmissionLease::issue("world-a", &key, now, MAX_ADMISSION_LEASE_DURATION_MS + 1)
+            .is_none()
+    );
     assert!(SignedAdmissionLease::issue("world-a", &key, now, 0).is_none());
 
     let lease = SignedAdmissionLease::issue("world-a", &key, now, 30_000).unwrap();

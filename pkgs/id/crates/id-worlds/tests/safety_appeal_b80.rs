@@ -2,8 +2,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_worlds::safety_appeal::{
-    APPEAL_DOMAIN, APPEALS_FILE, AppealError, AppealLog, AppealStanding, QueueDecided,
-    SignedAppeal,
+    APPEAL_DOMAIN, APPEALS_FILE, AppealError, AppealLog, AppealStanding, QueueDecided, SignedAppeal,
 };
 use id_worlds::safety_transparency::{
     TRANSPARENCY_SCHEMA_VERSION, TransparencyAction, TransparencyEntry, TransparencyView,
@@ -61,13 +60,21 @@ fn signs_files_and_prevents_duplicate_open_appeal() {
     };
 
     let appellant = SigningKey::from_bytes(&[41_u8; 32]);
-    let signed = SignedAppeal::sign(&hash, "Please review this revocation", 2_000, &appellant).unwrap();
+    let signed =
+        SignedAppeal::sign(&hash, "Please review this revocation", 2_000, &appellant).unwrap();
     let verified = signed.verify().unwrap();
     assert_eq!(verified.action_hash, hash);
 
     let mut log = AppealLog::new();
     let fact = log
-        .file(signed.clone(), &view, &AllowAllStanding, &NoneDecided, 2_500, None)
+        .file(
+            signed.clone(),
+            &view,
+            &AllowAllStanding,
+            &NoneDecided,
+            2_500,
+            None,
+        )
         .unwrap();
     assert_eq!(log.len(), 1);
     assert!(log.get(&fact.id).is_some());
@@ -81,9 +88,13 @@ fn signs_files_and_prevents_duplicate_open_appeal() {
 
     // A distinct second appeal by the same appellant on the same action
     // is refused while the first is still open.
-    let second =
-        SignedAppeal::sign(&hash, "Please review this revocation again", 2_100, &appellant)
-            .unwrap();
+    let second = SignedAppeal::sign(
+        &hash,
+        "Please review this revocation again",
+        2_100,
+        &appellant,
+    )
+    .unwrap();
     let dup2 = log.file(second, &view, &AllowAllStanding, &NoneDecided, 2_600, None);
     assert!(matches!(dup2, Err(AppealError::AlreadyOpen(_))));
 }

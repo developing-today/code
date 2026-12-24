@@ -34,9 +34,16 @@ fn pds_client_builds_expected_xrpc_endpoints() {
     assert_eq!(desc["did"], "did:plc:alice");
 
     let _ = client
-        .list_records("did:plc:alice", "app.bsky.feed.post", Some(25), Some("cur1"))
+        .list_records(
+            "did:plc:alice",
+            "app.bsky.feed.post",
+            Some(25),
+            Some("cur1"),
+        )
         .unwrap();
-    let _ = client.get_record("did:plc:alice", "app.bsky.feed.post", "rkey1").unwrap();
+    let _ = client
+        .get_record("did:plc:alice", "app.bsky.feed.post", "rkey1")
+        .unwrap();
     let _ = client.get_repo_car("did:plc:alice").unwrap();
     let blob_cid = Cid::for_bytes(b"blob");
     let _ = client.get_blob("did:plc:alice", &blob_cid).unwrap();

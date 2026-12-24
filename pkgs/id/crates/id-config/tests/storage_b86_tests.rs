@@ -46,11 +46,26 @@ fn empty_storage_section_resolves_to_default_redb_fsync() {
 #[test]
 fn unadvertised_store_adapter_or_durability_fails_closed() {
     let bad_adapter = doc_with_storage(r#"{"local_store": {"adapter": "sqlite"}}"#);
-    assert!(ConfigDocument::parse(&bad_adapter).unwrap().resolve().is_err());
+    assert!(
+        ConfigDocument::parse(&bad_adapter)
+            .unwrap()
+            .resolve()
+            .is_err()
+    );
 
     let bad_durability = doc_with_storage(r#"{"local_store": {"durability": "memory"}}"#);
-    assert!(ConfigDocument::parse(&bad_durability).unwrap().resolve().is_err());
+    assert!(
+        ConfigDocument::parse(&bad_durability)
+            .unwrap()
+            .resolve()
+            .is_err()
+    );
 
     let bad_object = doc_with_storage(r#"{"object_store": {"adapter": "s3"}}"#);
-    assert!(ConfigDocument::parse(&bad_object).unwrap().resolve().is_err());
+    assert!(
+        ConfigDocument::parse(&bad_object)
+            .unwrap()
+            .resolve()
+            .is_err()
+    );
 }

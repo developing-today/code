@@ -4,9 +4,7 @@ use std::collections::BTreeMap;
 
 use id_import_atproto::did::AtprotoKey;
 use id_import_atproto::error::Error;
-use id_import_atproto::resolve::{
-    DnsTxt, Fetcher, PLC_DIRECTORY, resolve_did_web, resolve_handle,
-};
+use id_import_atproto::resolve::{DnsTxt, Fetcher, PLC_DIRECTORY, resolve_did_web, resolve_handle};
 
 struct MapFetcher(BTreeMap<String, Vec<u8>>);
 

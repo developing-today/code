@@ -11,10 +11,7 @@ use serde_json::json;
 #[test]
 fn schema_version_and_measured_helpers() {
     assert_eq!(OWNER_REPORT_SCHEMA_VERSION, 1);
-    assert_eq!(
-        check_schema_version(&json!({ "schema_version": 1 })),
-        Ok(1)
-    );
+    assert_eq!(check_schema_version(&json!({ "schema_version": 1 })), Ok(1));
     assert_eq!(
         check_schema_version(&json!({ "schema_version": 99 })),
         Err(Some(99))

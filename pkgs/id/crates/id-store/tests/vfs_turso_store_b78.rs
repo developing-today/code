@@ -11,7 +11,9 @@ struct FailingTransport;
 
 impl PipelineTransport for FailingTransport {
     fn pipeline(&self, _body: &[u8]) -> Result<Vec<u8>, TursoError> {
-        Err(TursoError::Transport(String::from("simulated offline endpoint")))
+        Err(TursoError::Transport(String::from(
+            "simulated offline endpoint",
+        )))
     }
 }
 

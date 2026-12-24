@@ -20,10 +20,37 @@ fn vector_job_queue_enforces_idempotency_and_dead_letters_after_max_attempts() {
     };
     let idem = [9u8; 32];
 
-    assert_eq!(queue.enqueue(key.content_id, key.source_version, key.pipeline.clone(), idem).unwrap(), EnqueueOutcome::Queued(key.clone()));
-    assert_eq!(queue.enqueue(key.content_id, key.source_version, key.pipeline.clone(), idem).unwrap(), EnqueueOutcome::Duplicate(key.clone()));
     assert_eq!(
-        queue.enqueue(key.content_id, key.source_version, key.pipeline.clone(), [8u8; 32]).unwrap(),
+        queue
+            .enqueue(
+                key.content_id,
+                key.source_version,
+                key.pipeline.clone(),
+                idem
+            )
+            .unwrap(),
+        EnqueueOutcome::Queued(key.clone())
+    );
+    assert_eq!(
+        queue
+            .enqueue(
+                key.content_id,
+                key.source_version,
+                key.pipeline.clone(),
+                idem
+            )
+            .unwrap(),
+        EnqueueOutcome::Duplicate(key.clone())
+    );
+    assert_eq!(
+        queue
+            .enqueue(
+                key.content_id,
+                key.source_version,
+                key.pipeline.clone(),
+                [8u8; 32]
+            )
+            .unwrap(),
         EnqueueOutcome::Duplicate(key.clone())
     );
     assert!(matches!(

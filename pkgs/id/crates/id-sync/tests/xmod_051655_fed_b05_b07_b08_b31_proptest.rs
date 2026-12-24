@@ -22,9 +22,7 @@ use id_sync::federation::slices::b05_signer_binding::{
     BindingRegistry, key_fingerprint, verify_bound_signature,
 };
 use id_sync::federation::slices::b07_conflict_report::{VersionHeader, conflict_key};
-use id_sync::federation::slices::b08_sync_scope::{
-    ScopedRecord, SyncScopeConfig, plan_exchange,
-};
+use id_sync::federation::slices::b08_sync_scope::{ScopedRecord, SyncScopeConfig, plan_exchange};
 use id_sync::federation::slices::b31_peer_classes::{
     Decision, DenyReason, Direction, GateEvidence, Operation, PeerClass, PeerPolicy, decide,
 };

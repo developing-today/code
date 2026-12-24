@@ -28,7 +28,10 @@ impl ReadAuthority for SingleReader {
     }
 }
 
-fn make_genesis(seed: u8, session_id: &str) -> Result<(SigningKey, OpenedJournalGenesis), TestCaseError> {
+fn make_genesis(
+    seed: u8,
+    session_id: &str,
+) -> Result<(SigningKey, OpenedJournalGenesis), TestCaseError> {
     let writer = SigningKey::from_bytes(&[seed; 32]);
     let writer_set = WriterSetSpec {
         epoch: 0,

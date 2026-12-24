@@ -6,9 +6,18 @@ use id_web::{ContentMode, MediaType, detect_mode, detect_mode_with_content};
 fn detect_mode_classifies_markdown_media_and_plain_extensions() {
     assert_eq!(detect_mode("README.md"), ContentMode::Markdown);
     assert_eq!(detect_mode("notes.txt"), ContentMode::Plain);
-    assert_eq!(detect_mode("photo.png"), ContentMode::Media(MediaType::Image));
-    assert_eq!(detect_mode("clip.mp4"), ContentMode::Media(MediaType::Video));
-    assert_eq!(detect_mode("track.mp3"), ContentMode::Media(MediaType::Audio));
+    assert_eq!(
+        detect_mode("photo.png"),
+        ContentMode::Media(MediaType::Image)
+    );
+    assert_eq!(
+        detect_mode("clip.mp4"),
+        ContentMode::Media(MediaType::Video)
+    );
+    assert_eq!(
+        detect_mode("track.mp3"),
+        ContentMode::Media(MediaType::Audio)
+    );
     assert_eq!(detect_mode("paper.pdf"), ContentMode::Media(MediaType::Pdf));
 }
 

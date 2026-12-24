@@ -25,13 +25,18 @@ fn export_archive_indexes_markdown_and_match_naming_rules() {
         b"# Home
 
 Welcome
-".to_vec(),
+"
+        .to_vec(),
     );
     let archive = ExportArchive::from_files(files).unwrap();
     assert_eq!(archive.entries().len(), 1);
     assert_eq!(archive.entries()[0].kind, ExportKind::Page);
     assert_eq!(archive.entries()[0].title, "Home");
-    assert!(archive.file("Home 0123456789abcdef0123456789abcdef.md").is_some());
+    assert!(
+        archive
+            .file("Home 0123456789abcdef0123456789abcdef.md")
+            .is_some()
+    );
 
     let exact = ExportMatch {
         kind: ExportKind::Page,

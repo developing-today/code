@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! Integration tests for `id_groups::encryption::ordering` (Refs #10192).
 
-use id_groups::encryption::ordering::{MAX_PARENTS, Orderer, OrdererError};
 use id_groups::encryption::SCHEME_V1;
+use id_groups::encryption::ordering::{MAX_PARENTS, Orderer, OrdererError};
 use p2panda_core::SigningKey;
 
 #[test]

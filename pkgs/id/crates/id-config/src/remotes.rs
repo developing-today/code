@@ -223,8 +223,14 @@ mod tests {
     #[test]
     fn effective_timeout_follows_precedence_and_clamps_to_deadline() {
         let explicit = sample_remote(Some(2_000), None, false);
-        assert_eq!(explicit.effective_timeout_ms(Some(500), 1_000, 5_000), 2_000);
-        assert_eq!(explicit.effective_timeout_ms(Some(500), 1_000, 1_200), 1_200);
+        assert_eq!(
+            explicit.effective_timeout_ms(Some(500), 1_000, 5_000),
+            2_000
+        );
+        assert_eq!(
+            explicit.effective_timeout_ms(Some(500), 1_000, 1_200),
+            1_200
+        );
 
         let inherited = sample_remote(None, None, false);
         assert_eq!(inherited.effective_timeout_ms(Some(800), 1_500, 5_000), 800);
@@ -240,7 +246,10 @@ mod tests {
         assert_eq!(explicit.scope_or(None), Some("docs:read"));
 
         let inherited = sample_remote(None, None, false);
-        assert_eq!(inherited.scope_or(Some("peer:default")), Some("peer:default"));
+        assert_eq!(
+            inherited.scope_or(Some("peer:default")),
+            Some("peer:default")
+        );
         assert_eq!(inherited.scope_or(None), None);
     }
 }

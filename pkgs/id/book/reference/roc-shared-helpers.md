@@ -80,6 +80,8 @@ A seated table game's whole `layout` is
 `Panel.seated_table({ title, app_id, viewer, message, table, journal, status, width, height })`,
 which shows the viewer's table, the last 12 journal lines and the viewport
 size, with New match and Help actions.
+Its terminal view is `Panel.table_text(status, rows, message)`: the status
+line, each row indented by two spaces, then the last message.
 
 ## Utility workspaces (`util`)
 

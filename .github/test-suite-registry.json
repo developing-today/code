@@ -695,6 +695,7 @@
         "pkgs/id/apps/seed-germination-planner/**",
         "pkgs/id/packages/**",
         "pkgs/id/examples/roc-kit-starter/**",
+        "pkgs/id/examples/roc-kit-game/**",
         "pkgs/id/apps/stitch-row-counter/**"
       ],
       "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, Stitch & Row Counter and other generated app and utility cores, the documented zero-dependency package import guard, the shared-helper copy guard, the app host shape check and generated host ABI drift gate",

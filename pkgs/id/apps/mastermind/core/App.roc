@@ -3,6 +3,7 @@ import lib.Line
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import kit.Panel
 
 ## mastermind: four-peg code breaking with black and white key pegs.
 ##
@@ -318,10 +319,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore -------------------------------------------------
 

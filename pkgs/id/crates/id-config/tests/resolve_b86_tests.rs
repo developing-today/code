@@ -52,7 +52,10 @@ fn resolve_applies_layer_overrides_and_records_provenance() {
 fn resolve_rejects_empty_authority_and_authority_exceeded() {
     let mut empty_auth = base_input();
     empty_auth.authority_sync_scopes.clear();
-    assert!(matches!(resolve(&empty_auth), Err(ResolveError::EmptyAuthority)));
+    assert!(matches!(
+        resolve(&empty_auth),
+        Err(ResolveError::EmptyAuthority)
+    ));
 
     let mut narrow_auth = base_input();
     narrow_auth.authority_sync_scopes = vec![SyncScope::Metadata];
@@ -84,7 +87,10 @@ fn resolve_rejects_ceiling_widening_and_resource_exceeded() {
             ..CeilingOverride::default()
         },
     });
-    assert!(matches!(resolve(&widen), Err(ResolveError::CeilingWidened { .. })));
+    assert!(matches!(
+        resolve(&widen),
+        Err(ResolveError::CeilingWidened { .. })
+    ));
 
     let mut over_hops = base_input();
     over_hops.resource_ceiling.max_hops = 2;

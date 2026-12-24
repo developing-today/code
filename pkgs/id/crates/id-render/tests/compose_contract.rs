@@ -21,7 +21,10 @@ fn target_spec_and_element_path_behave_as_documented() {
     };
     assert!(web.is_web());
     assert!(!mac.is_web());
-    assert_eq!(element_path("document", "section", 0), "document/section[0]");
+    assert_eq!(
+        element_path("document", "section", 0),
+        "document/section[0]"
+    );
 }
 
 #[test]

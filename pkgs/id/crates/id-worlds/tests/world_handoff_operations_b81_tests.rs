@@ -23,7 +23,8 @@ fn handoff_operations_gates_begin_and_routes_client_requests() {
         owner_epoch: 1,
     };
     assert!(matches!(
-        ops.route_operation("ent-op", Some(&fresh), OperationKind::Write, 100).unwrap(),
+        ops.route_operation("ent-op", Some(&fresh), OperationKind::Write, 100)
+            .unwrap(),
         RouteDecision::Serve { .. }
     ));
 
@@ -32,12 +33,14 @@ fn handoff_operations_gates_begin_and_routes_client_requests() {
         owner_epoch: 0,
     };
     assert!(matches!(
-        ops.route_operation("ent-op", Some(&stale), OperationKind::Read, 100).unwrap(),
+        ops.route_operation("ent-op", Some(&stale), OperationKind::Read, 100)
+            .unwrap(),
         RouteDecision::StaleRoute { .. }
     ));
 
     ops.set_enabled(true);
-    ops.begin_handoff("hf-op", "ent-op", "r2", "m1", "s1", 200).unwrap();
+    ops.begin_handoff("hf-op", "ent-op", "r2", "m1", "s1", 200)
+        .unwrap();
     // Routing stays at the source until the export is observed.
     let exp = ExportReceipt {
         handoff_id: "hf-op".to_owned(),
@@ -54,7 +57,8 @@ fn handoff_operations_gates_begin_and_routes_client_requests() {
         .reconcile("hf-op", Some(&exp), None, 200)
         .unwrap();
     assert!(matches!(
-        ops.route_operation("ent-op", Some(&fresh), OperationKind::Write, 250).unwrap(),
+        ops.route_operation("ent-op", Some(&fresh), OperationKind::Write, 250)
+            .unwrap(),
         RouteDecision::InTransit(_)
     ));
     let snap = ops.ops_snapshot(250);

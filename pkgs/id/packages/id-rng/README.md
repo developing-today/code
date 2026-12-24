@@ -73,6 +73,18 @@ does not provide secret randomness or read clocks, files, or the host.
   `Err(RejectionLimit)` if the attempt budget expires.
 - `Rng.choose(state, items)` picks one element from a non-empty list using
   `draw_index`, returning `Err(EmptyList)` on an empty list.
+- `Rng.choose_balanced(state, items)` picks one element from a non-empty list
+  using `draw_balanced_index`, returning `Err(EmptyList)` on an empty list or
+  `Err(RejectionLimit)` if the attempt budget expires.
+- `Rng.flip_coins(state, count)` flips up to 64 coins using the legacy
+  xorshift replay stream in draw order (`Err(TooManyFlips)` above 64); zero
+  flips preserve even a raw zero state.
+- `Rng.roll_die(state, sides)` rolls an N-sided die (`1..=sides`) via
+  `draw_index` (legacy modulo stream), returning `Err(InvalidSides)` when
+  `sides` is zero.
+- `Rng.roll_balanced_die(state, sides)` rolls an N-sided die (`1..=sides`)
+  via `draw_balanced_index`, returning `Err(InvalidSides)` when `sides` is
+  zero or `Err(RejectionLimit)` if the attempt budget expires.
 
 The [external consumer](tests/Consumer.roc) pins fixed seed and step
 vectors, split replay from a saved state, and a bounded non-repetition

@@ -16,9 +16,7 @@ use id_store::note_blocks::{
     AnchorResolution, Block, BlockAnchor, BlockId, BlockKind, BlockTree, TombstoneSet,
     resolve_anchor,
 };
-use id_store::note_projections::{
-    CalendarDate, PropertyFilter, PropertyValue, outline_entries,
-};
+use id_store::note_projections::{CalendarDate, PropertyFilter, PropertyValue, outline_entries};
 use id_store::notes::{NoteAccess, NoteGrant, NotePrincipal, NoteRole};
 use p2panda_core::Hash;
 use proptest::prelude::*;

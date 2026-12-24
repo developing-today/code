@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::world::{ModuleProvenance, SourceBuildProvenance};
-use id_worlds::world_compile::{FunctionArtifact, FunctionBinding, FunctionInterface, FunctionShape};
+use id_worlds::world_compile::{
+    FunctionArtifact, FunctionBinding, FunctionInterface, FunctionShape,
+};
 use id_worlds::world_functions::{
     BoundaryOutcome, FunctionRegistry, InstantiateOutcome, RejectionReason, RestoreOutcome,
 };
