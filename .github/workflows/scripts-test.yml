@@ -100,6 +100,9 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9535_jsonpath.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7464_json_seq.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8737_acme_tls_alpn.py' -v
+      - name: Run JOSE-OKP/RFC8707/RFC9266 validator tests (#25811 #24665 #24733 lane-CW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cw_validators.py' -v
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
