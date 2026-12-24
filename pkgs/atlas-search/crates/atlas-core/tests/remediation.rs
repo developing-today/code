@@ -259,6 +259,7 @@ fn mutation_boundary_rechecks_all_safeguards_and_fresh_inventory_before_apply() 
         &[d(1, "a", true), d(2, "b", true), d(3, "extra", true)],
     )
     .expect("valid changed fixture hashes");
+    applied = false;
     assert!(
         with_revalidated_purge_candidates(
             &plan,
