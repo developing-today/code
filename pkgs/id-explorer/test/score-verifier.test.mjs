@@ -98,7 +98,11 @@ test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and publ
   assert.equal(db.prepare("SELECT count(*) n FROM runs_public").get().n, 0);
   await post("public-replay/verify", {}, 409);
   await post("public-replay/frames", { frames: frames.slice(2), witnessToken: "forged" });
-  assert.equal((await readPublic()).status, 404);
+  const autoPublished = await readPublic();
+  assert.equal(autoPublished.status, 200);
+  const autoRun = await autoPublished.json();
+  assert.equal(autoRun.summary.receipt.mode, "replay");
+  assert.equal(db.prepare("SELECT count(*) n FROM runs_public").get().n, 1);
   const result = await post("public-replay/verify", { score: 400, mode: "live", issuer: "peer" });
   assert.equal(result.score, 30, JSON.stringify(result));
   assert.equal(result.receipt.mode, "replay");
