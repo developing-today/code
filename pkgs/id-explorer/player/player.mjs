@@ -1625,6 +1625,13 @@ function paint(preserve = false, steering = false) {
     // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
+    // Asteroids records count incoming threats but only its snapshot
+    // has their exact positions. Leave scoring and replay records intact.
+    if (id==="asteroids" && (state.ufo_active || state.ufo_shots_count)) {
+      const {ufo,ufo_shots}=JSON.parse(app.snapshot());
+      state.ufo=ufo;
+      state.ufo_shots=ufo_shots;
+    }
     pilot?.report(state);
     const over=state.phase==="lost";
     if (over!==document.body.hasAttribute("data-flight-over")) {
