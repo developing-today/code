@@ -158,7 +158,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 settle : Model -> Model
 settle = |m|

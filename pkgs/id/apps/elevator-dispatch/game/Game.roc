@@ -258,7 +258,7 @@ init : U64 -> Model
 init = |seed| start(seed, 2)
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 as_sim : Model -> Sim
 as_sim = |m| { riders: m.riders, cars: m.cars, clock: m.clock }

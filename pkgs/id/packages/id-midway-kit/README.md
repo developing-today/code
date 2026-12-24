@@ -103,3 +103,10 @@ program = Inspect.stdio(Game.program)
 
 `Inspect.stdio_resettable(game)` does the same, and also shows the records on
 `state` and starts over from seed 0 on `reset`.
+
+## Small rules
+
+- `Record.level_name(difficulty)` is the word a game shows for its level:
+  Easy for 1, Normal for 2 and Hard for anything else.
+- `Tape.capped(model, max_path)` turns a game still `in_progress` into
+  `lost` once its key path reaches `max_path` keys.
