@@ -21,9 +21,8 @@ fn arb_reject_reason() -> impl Strategy<Value = RejectReason> {
     prop_oneof![
         Just(RejectReason::Unsigned),
         Just(RejectReason::UnknownSigner),
-        ("[a-z]{1,12}", "[a-z]{1,12}").prop_map(|(claimed, bound_to)| {
-            RejectReason::SignerMismatch { claimed, bound_to }
-        }),
+        ("[a-z]{1,12}", "[a-z]{1,12}")
+            .prop_map(|(claimed, bound_to)| { RejectReason::SignerMismatch { claimed, bound_to } }),
         Just(RejectReason::InvalidSignature),
         Just(RejectReason::SemanticInvalid),
         "[a-z0-9._-]{1,16}".prop_map(|scope| RejectReason::NotAuthorized { scope }),

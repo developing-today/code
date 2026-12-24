@@ -1,7 +1,9 @@
 //! Cross-module property-based tests for `snapshot_serving`, `transfer`, and `artifact`
 //! (Refs #2087, #2128, #4406, #4973, #4975, #5800, #5802, #10146).
 
-use id_sync::artifact::{LEGACY_PROFILE, ProfileError, RecordProfile, record_profile, signed_bytes};
+use id_sync::artifact::{
+    LEGACY_PROFILE, ProfileError, RecordProfile, record_profile, signed_bytes,
+};
 use id_sync::serving_limits::{OwnerAggregateLimits, ShareServingLimits};
 use id_sync::snapshot_serving::{SnapshotReadContext, SnapshotServing};
 use proptest::prelude::*;

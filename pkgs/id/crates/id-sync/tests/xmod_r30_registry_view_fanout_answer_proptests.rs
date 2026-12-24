@@ -1,8 +1,6 @@
 //! Property-based tests for `registry_view` and `fanout_answer` (Run 30).
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use id_sync::registry_view::{RegistryFilter, SHORT_ID_CHARS, normalized_name, query};
 use proptest::prelude::*;
 
