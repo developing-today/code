@@ -1010,7 +1010,7 @@ mod proptests {
                     epoch: 0,
                     reason: HandoffRefusal::BadPrefix { .. }
                 }
-            ), "expected BadPrefix refusal"));
+            ), "expected BadPrefix refusal");
         }
 
         #[test]

@@ -654,7 +654,7 @@ mod proptests {
             prop_assert!(matches!(
                 router.attach_participant(&participant, &world, cap, downgraded, &token),
                 Err(MultiNodeSessionError::Transport(TransportError::CarrierDowngrade { .. }))
-            ), "expected CarrierDowngrade"));
+            ), "expected CarrierDowngrade");
 
             router
                 .attach_participant(&participant, &world, cap, CarrierKind::Https, &token)
@@ -662,12 +662,12 @@ mod proptests {
             prop_assert!(matches!(
                 router.update_link_carrier(&participant, &world, downgraded),
                 Err(MultiNodeSessionError::Transport(TransportError::CarrierDowngrade { .. }))
-            ), "expected CarrierDowngrade"));
+            ), "expected CarrierDowngrade");
             router.disconnect_world_link(&participant, &world).unwrap();
             prop_assert!(matches!(
                 router.resume_world_link(&participant, &world, &token, downgraded),
                 Err(MultiNodeSessionError::Transport(TransportError::CarrierDowngrade { .. }))
-            ), "expected CarrierDowngrade"));
+            ), "expected CarrierDowngrade");
             prop_assert!(!router.link(&participant, &world).unwrap().connected);
         }
 
