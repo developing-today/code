@@ -36,6 +36,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run cargo-pkgid/wrapping-arithmetic/locate-project/tablefunc tests (#25932 #25927 #25923 #25922 lane-LP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_pkgid_specifier_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_wrapping_arithmetic_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_locate_project_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_tablefunc_crosstab_guard.py' -v
+          python3 scripts/cargo_pkgid_specifier_guard.py
+          python3 scripts/rust_wrapping_arithmetic_audit.py
+          python3 scripts/cargo_locate_project_guard.py
+          python3 scripts/pg_tablefunc_crosstab_guard.py
       - name: Run openclaw-activation-proof/atlas-filter-manifest/fleet-ca-reconcile/priority-model tests (#6167 #6228 #9159 #9199 lane-LH)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_openclaw_activation_proof_guard.py' -v
