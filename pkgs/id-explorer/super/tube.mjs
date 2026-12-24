@@ -236,6 +236,7 @@ export function tubeFrame(from,to,t){
   const back=from.kind==='iris',walk=back?to:from,iris=back?from:to
   const clock=back?LEG_SEC-t:t
   const pieces=track(walk,iris)
+  if(clock>=3.6)return {x:iris.x,y:iris.y,angle:-Math.PI/2,clock}
   if(clock>=3.39){
     const end=pieces.at(-1), f=smooth((clock-3.39)/.21)
     return {x:end.u+(iris.x-end.u)*f,y:end.v+(iris.y-end.v)*f,angle:-Math.PI/2,clock}
