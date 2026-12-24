@@ -36,7 +36,7 @@ import {
 import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
-import { resolveSaveFilename } from "./save-filename";
+import { captureRenameTarget, resolveSaveFilename } from "./save-filename";
 import { type FileTag, fileOrigin, parseTagsResponse, parseTagWsEvent, shortId, tagProvenance } from "./tags-response";
 import { createEditorTagLoadGuard } from "./editor-tag-load";
 import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
@@ -44,6 +44,7 @@ import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
 import { checkAssetsAfterReconnect, loadedAssetManifest, swapStylesheet } from "./asset-reload";
 import { cycleTheme, getTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
+import { fetchWorldGet, fetchWorldRequest } from "./world-http";
 
 /**
  * The offline-draft store (#16808), opened lazily on first use.
@@ -98,6 +99,7 @@ interface IdApp {
   lastFilename: string | null;
   lastFilePath: string | null;
   autoSave: AutoSaveManager | null;
+  renameSaveLocked: boolean;
   persistDraft: (filename: string, baseHash: string, doc: unknown) => void;
   dropDraft: (filename: string) => void;
   syncDraft: (filename: string) => Promise<void>;
@@ -462,6 +464,7 @@ function onMainSwapped(): void {
     bindFileListKeyboard();
     // Populate display name input on settings page
     initSettingsIdentity();
+    initShellRepl();
   }
   initHome();
 }
@@ -496,7 +499,9 @@ function initPeersAutoRefresh(): void {
 
   const interval = parseInt(peersContent.getAttribute("data-auto-refresh") || "10", 10) * 1000;
   peersRefreshInterval = setInterval(() => {
-    if (!document.hidden && peersContent.isConnected) fetchPartial("/api/peers", "#peers-content");
+    if (!document.hidden && peersContent.isConnected) {
+      fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+    }
   }, interval);
 }
 
@@ -521,6 +526,26 @@ function refreshSettingsClientId(): void {
       clientIdEl.append(" (temporary, browser storage unavailable)");
     }
   }
+}
+
+/**
+ * Mount the shell-contract REPL panel (#26246) when the page carries a
+ * #shell-repl host. The panel module and the contract document load
+ * lazily so pages without the host pay nothing for them. No-op elsewhere.
+ */
+function initShellRepl(): void {
+  const host = document.getElementById("shell-repl");
+  if (!host) return;
+  void (async () => {
+    const [{ bindReplPanel }, { parseShellContract }, contractJson] = await Promise.all([
+      import("./repl-panel"),
+      import("./shell-contract"),
+      import("../../contract/shell-contract.v1.json"),
+    ]);
+    bindReplPanel(host, parseShellContract(contractJson.default));
+  })().catch((err: unknown) => {
+    console.warn("[id] Shell REPL unavailable:", err);
+  });
 }
 
 /**
@@ -637,6 +662,7 @@ async function init(): Promise<void> {
     lastFilename: null,
     lastFilePath: null,
     autoSave: null,
+    renameSaveLocked: false,
     _editorChangeHandler: null,
 
     /**
@@ -665,7 +691,7 @@ async function init(): Promise<void> {
         if (isReconnect) {
           void checkAssetsAfterReconnect({
             fetchManifest: async () => {
-              const res = await fetch("/assets/manifest.json", { cache: "no-store" });
+              const res = await fetchWorldGet(fetch, "/assets/manifest.json", { cache: "no-store" });
               if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
               return (await res.json()) as unknown;
             },
@@ -769,7 +795,7 @@ async function init(): Promise<void> {
       const isCurrent = beginEditorTagLoad(filename);
       if (!isCurrent) return;
       try {
-        const response = await fetch(`/api/tags?subject=${encodeURIComponent(filename)}`);
+        const response = await fetchWorldGet(fetch, `/api/tags?subject=${encodeURIComponent(filename)}`);
         if (!isCurrent()) return;
         if (!response.ok) {
           console.error(`[id] Failed to load file tags for ${filename}: HTTP ${response.status}`);
@@ -901,7 +927,7 @@ async function init(): Promise<void> {
         const body: Record<string, string> = { subject: filename, key };
         if (value) body.value = value;
 
-        const response = await fetch("/api/tags", {
+        const response = await fetchWorldRequest(fetch, "/api/tags", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -928,7 +954,7 @@ async function init(): Promise<void> {
         const body: Record<string, string | null> = { subject, key };
         if (value !== null) body.value = value;
 
-        const response = await fetch("/api/tags", {
+        const response = await fetchWorldRequest(fetch, "/api/tags", {
           method: "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -1125,10 +1151,12 @@ async function init(): Promise<void> {
         }
         this.collab = null;
       }
+      this.renameSaveLocked = false;
       updateStatus("disconnected");
     },
 
     async saveFile(): Promise<SaveResult> {
+      if (this.renameSaveLocked) return { ok: false };
       if (!this.collab?.editor) {
         console.warn("[id] No editor to save");
         return { ok: false };
@@ -1155,7 +1183,7 @@ async function init(): Promise<void> {
           saveBtn.textContent = "saving\u2026";
         }
 
-        const response = await fetch("/api/save", {
+        const response = await fetchWorldRequest(fetch, "/api/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1181,9 +1209,7 @@ async function init(): Promise<void> {
           // Offline drafts (#14774 slice 4): keep the edited doc in the
           // local store so a failed save no longer loses it.
           this.persistDraft(filename, hash, state.doc);
-          return isStaleSaveConflict(response.status, errorText)
-            ? { ok: false, staleBase: true }
-            : { ok: false };
+          return isStaleSaveConflict(response.status, errorText) ? { ok: false, staleBase: true } : { ok: false };
         }
 
         const result: unknown = await response.json();
@@ -1282,7 +1308,7 @@ async function init(): Promise<void> {
         // transient, so retry on the server's stated delay (the same
         // contract the editor's save path follows) instead of
         // stranding the draft until the next open (#14774).
-        let response = await fetch("/api/save", {
+        let response = await fetchWorldRequest(fetch, "/api/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
@@ -1294,7 +1320,7 @@ async function init(): Promise<void> {
           const match = errorText.match(/(\d+)s/);
           const serverDelaySec = match ? Number.parseInt(match[1], 10) : 5;
           await new Promise((resolve) => setTimeout(resolve, serverDelaySec * 1000 + 500));
-          response = await fetch("/api/save", {
+          response = await fetchWorldRequest(fetch, "/api/save", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ doc_id: draft.baseHash, name: filename, doc: draft.doc }),
@@ -1346,7 +1372,7 @@ async function init(): Promise<void> {
       if (!name) return;
 
       try {
-        const response = await fetch("/api/new", {
+        const response = await fetchWorldRequest(fetch, "/api/new", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ name }),
@@ -1398,7 +1424,7 @@ async function init(): Promise<void> {
       const state = getEditorState(this.collab.editor.view);
 
       try {
-        const response = await fetch("/api/download", {
+        const response = await fetchWorldRequest(fetch, "/api/download", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1454,6 +1480,19 @@ async function init(): Promise<void> {
       const archive = confirm("Archive the original name as a backup?");
 
       const renameBtn = document.getElementById("rename-btn") as HTMLButtonElement | null;
+      const page = editorContainer ?? viewerActions;
+      if (!page) return;
+      const stillHere = captureRenameTarget(page, () => this.collab?.editor?.view);
+      const editorView = this.collab?.editor?.view ?? null;
+      let navigatingAfterRename = false;
+      const showRenameError = (): void => {
+        if (!renameBtn || !stillHere()) return;
+        renameBtn.disabled = false;
+        renameBtn.textContent = "error!";
+        setTimeout(() => {
+          renameBtn.textContent = "rename";
+        }, 2000);
+      };
 
       try {
         if (renameBtn) {
@@ -1461,7 +1500,24 @@ async function init(): Promise<void> {
           renameBtn.textContent = "renaming...";
         }
 
-        const response = await fetch("/api/rename", {
+        // Freeze edits before waiting for pending saves. The destination move
+        // must not race a save that still targets the old filename.
+        editorView?.setProps({ editable: () => false });
+        const flushResult = this.autoSave
+          ? await this.autoSave.flush()
+          : editorView
+            ? await this.saveFile()
+            : { ok: true as const };
+        // The user may have opened another document while the save drained.
+        if (!stillHere()) return;
+        if (!flushResult.ok) {
+          console.error("[id] Rename cancelled: current edits could not be saved");
+          showRenameError();
+          return;
+        }
+        this.renameSaveLocked = Boolean(editorView);
+
+        const response = await fetchWorldRequest(fetch, "/api/rename", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1474,20 +1530,16 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Rename failed:", errorText);
-          if (renameBtn) renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+          showRenameError();
           return;
         }
 
         const result: unknown = await response.json();
+        // A completed move must never close a replacement editor.
+        if (!stillHere()) return;
         if (!isRenameFileResponse(result)) {
           console.error("[id] Rename failed: unexpected /api/rename response shape", result);
-          if (renameBtn) renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+          showRenameError();
           return;
         }
         console.log("[id] File renamed:", result);
@@ -1498,14 +1550,15 @@ async function init(): Promise<void> {
 
         // Navigate to the new file name
         const fileUrl = `/edit/${encodeURIComponent(result.name)}`;
-        await navigateTo(fileUrl);
+        navigatingAfterRename = true;
+        await navigateTo(fileUrl, true, true);
       } catch (err) {
         console.error("[id] Rename error:", err);
-        if (renameBtn) {
-          renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+        showRenameError();
+      } finally {
+        if (!navigatingAfterRename && stillHere()) this.renameSaveLocked = false;
+        if (!navigatingAfterRename && editorView && stillHere()) {
+          editorView.setProps({ editable: () => true });
         }
       }
     },
@@ -1533,7 +1586,7 @@ async function init(): Promise<void> {
           copyBtn.textContent = "copying...";
         }
 
-        const response = await fetch("/api/copy", {
+        const response = await fetchWorldRequest(fetch, "/api/copy", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1777,6 +1830,7 @@ async function init(): Promise<void> {
   initPeersAutoRefresh();
   // Populate display name on settings page (if direct navigation)
   initSettingsIdentity();
+  initShellRepl();
   initHome();
 
   // Check if we're on an editor page (direct navigation)

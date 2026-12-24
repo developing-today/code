@@ -128,8 +128,8 @@ impl CellBudget {
     pub fn pixel_box(&self) -> (u32, u32) {
         let (cell_width, cell_height) = self.cell_size();
         (
-            u32::from(self.columns) * cell_width,
-            u32::from(self.rows) * cell_height,
+            u32::from(self.columns).saturating_mul(cell_width),
+            u32::from(self.rows).saturating_mul(cell_height),
         )
     }
 }
@@ -703,5 +703,142 @@ mod tests {
                 len: MAX_ASSET_BYTES + 1,
             })
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::collections::HashMap;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    struct MapSource(HashMap<blake3::Hash, Vec<u8>>);
+
+    impl StillSource for MapSource {
+        fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
+            self.0
+                .get(content)
+                .map(|bytes| Cow::Borrowed(bytes.as_slice()))
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn cell_budget_cell_size_and_pixel_box_invariants(
+            columns in any::<u16>(),
+            rows in any::<u16>(),
+            cell_px in prop::option::of((any::<u16>(), any::<u16>())),
+        ) {
+            let budget = CellBudget { columns, rows, cell_px };
+            let (cw, ch) = budget.cell_size();
+            match cell_px {
+                Some((w, h)) if w > 0 && h > 0 => {
+                    prop_assert_eq!(cw, u32::from(w));
+                    prop_assert_eq!(ch, u32::from(h));
+                }
+                _ => {
+                    prop_assert_eq!(cw, u32::from(FALLBACK_CELL_WIDTH_PX));
+                    prop_assert_eq!(ch, u32::from(FALLBACK_CELL_HEIGHT_PX));
+                }
+            }
+            let (bw, bh) = budget.pixel_box();
+            prop_assert_eq!(bw, u32::from(columns).saturating_mul(cw));
+            prop_assert_eq!(bh, u32::from(rows).saturating_mul(ch));
+        }
+
+        #[test]
+        fn fit_respects_source_budget_and_pixel_cap(
+            src_w in 1_u32..=8192,
+            src_h in 1_u32..=8192,
+            box_w in 1_u32..=4096,
+            box_h in 1_u32..=4096,
+        ) {
+            let (w, h) = fit(src_w, src_h, (box_w, box_h));
+            prop_assert!(w >= 1);
+            prop_assert!(h >= 1);
+            prop_assert!(w <= src_w);
+            prop_assert!(h <= src_h);
+            prop_assert!(w <= box_w);
+            prop_assert!(h <= box_h);
+            prop_assert!(u64::from(w) * u64::from(h) <= u64::from(MAX_STILL_PIXELS));
+        }
+
+        #[test]
+        fn cells_always_within_one_and_limit(
+            px in 1_u32..=100_000,
+            cell_px in 1_u32..=256,
+            limit in 1_u16..=512,
+        ) {
+            let used = cells(px, cell_px, limit);
+            prop_assert!(used >= 1);
+            prop_assert!(used <= limit);
+        }
+
+        #[test]
+        fn prepare_still_empty_gate_always_returns_none(
+            bytes in prop::collection::vec(any::<u8>(), 0..=64),
+            columns in 1_u16..=200,
+            rows in 1_u16..=100,
+        ) {
+            let mut gate = GraphicsGate::new(true);
+            for class in PayloadClass::ALL {
+                gate.record_answer(class, false);
+            }
+            let budget = CellBudget {
+                columns,
+                rows,
+                cell_px: None,
+            };
+            prop_assert_eq!(prepare_still(&bytes, budget, &gate), Ok(None));
+        }
+
+        #[test]
+        fn prepare_still_zero_dimension_budget_is_rejected(
+            zero_cols in any::<bool>(),
+            other in 0_u16..=200,
+        ) {
+            let mut gate = GraphicsGate::new(true);
+            gate.record_answer(PayloadClass::Png, true);
+            let budget = if zero_cols {
+                CellBudget { columns: 0, rows: other, cell_px: None }
+            } else {
+                CellBudget { columns: other, rows: 0, cell_px: None }
+            };
+            prop_assert_eq!(
+                prepare_still(&[], budget, &gate),
+                Err(StillPrepError::EmptyBudget)
+            );
+        }
+
+        #[test]
+        fn lookup_still_enforces_hash_and_presence(
+            bytes in prop::collection::vec(any::<u8>(), 0..=256),
+            other in prop::collection::vec(any::<u8>(), 0..=256),
+        ) {
+            let hash = blake3::hash(&bytes);
+            let source = MapSource(HashMap::from([(hash, bytes.clone())]));
+            prop_assert_eq!(
+                lookup_still(&source, &hash),
+                Ok(Cow::Borrowed(bytes.as_slice()))
+            );
+            let other_hash = blake3::hash(&other);
+            if other_hash != hash {
+                prop_assert_eq!(
+                    lookup_still(&source, &other_hash),
+                    Err(StillLookupError::Missing(other_hash))
+                );
+                let tampered = MapSource(HashMap::from([(other_hash, bytes.clone())]));
+                prop_assert_eq!(
+                    lookup_still(&tampered, &other_hash),
+                    Err(StillLookupError::HashMismatch {
+                        expected: other_hash,
+                        actual: hash,
+                    })
+                );
+            }
+        }
     }
 }

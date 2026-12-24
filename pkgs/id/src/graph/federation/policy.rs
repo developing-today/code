@@ -117,6 +117,15 @@ impl Policy {
             self.callers.contains(caller) && self.origins.contains(origin),
             "unapproved caller or origin"
         );
+        ensure!(
+            (1..=HOP_CEILING as usize).contains(&path.len()),
+            "invalid path length"
+        );
+        let mut seen = BTreeSet::from([origin]);
+        for peer in path {
+            ensure!(seen.insert(peer.as_str()), "signed path contains a cycle");
+        }
+        ensure!(plan.issued <= plan.expires, "invalid plan validity window");
         let i = path
             .iter()
             .position(|id| id == me)
@@ -213,8 +222,8 @@ impl Policy {
                 + reliability
                 + relevance
                 + u64::from(capacity)
-                + 20 * indexes.len() as u64
-                - 2 * route.path.len() as u64;
+                + 20 * indexes.len() as u64;
+            let score = score.saturating_sub(2 * route.path.len() as u64);
             let description = json!({"path":route.path,"trust":route.trust,"objects":route.objects,"relations":scope,
                 "fragments":indexes,"attempts":tries,"successes":ok,"hits":hits,"reliability_pct":reliability,
                 "hit_pct":relevance,"score":score});
@@ -394,6 +403,70 @@ mod tests {
         expanded.routes[2].relations = BTreeSet::from(["owns".to_owned()]);
         let expanded = expanded.rank(&store, &origin, &query)?;
         assert_eq!(expanded[1].indexes, [1]);
+        Ok(())
+    }
+
+    #[test]
+    fn test_authorize_rejects_cycles_hop_overflow_and_inverted_validity() -> Result<()> {
+        let (origin, a, b, c) = (peer(1), peer(2), peer(3), peer(4));
+        let query = vec![crate::graph::syntax::parse(
+            "MATCH (a)-[e:likes]->(b) RETURN b",
+        )?];
+        let policy: Policy = serde_json::from_value(json!({
+            "origins": [origin],
+            "callers": [origin, a, b],
+            "transit": [a, b],
+            "relations": ["likes"],
+            "peers": {(a.clone()): "a", (b.clone()): "b", (c.clone()): "c"},
+            "forward": true,
+            "serve": true
+        }))?;
+
+        let cyclic = super::super::Plan {
+            issued: 5,
+            expires: 15,
+            path: vec![a.clone(), b.clone(), a.clone()],
+            query: query.clone(),
+            direct: false,
+            callback: None,
+            mode: Mode::Ids,
+        };
+        assert!(
+            policy
+                .authorize(&origin, &origin, &a, &cyclic.path, &cyclic)
+                .is_err()
+        );
+
+        let inverted = super::super::Plan {
+            issued: 20,
+            expires: 10,
+            path: vec![a.clone()],
+            query: query.clone(),
+            direct: false,
+            callback: None,
+            mode: Mode::Ids,
+        };
+        assert!(
+            policy
+                .authorize(&origin, &origin, &a, &inverted.path, &inverted)
+                .is_err()
+        );
+
+        let too_long: Vec<String> = (10u8..10u8 + (HOP_CEILING as u8) + 1).map(peer).collect();
+        let over_ceiling = super::super::Plan {
+            issued: 5,
+            expires: 15,
+            path: too_long,
+            query,
+            direct: false,
+            callback: None,
+            mode: Mode::Ids,
+        };
+        assert!(
+            policy
+                .authorize(&origin, &origin, &a, &over_ceiling.path, &over_ceiling)
+                .is_err()
+        );
         Ok(())
     }
 }

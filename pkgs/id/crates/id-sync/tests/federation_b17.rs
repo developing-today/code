@@ -735,3 +735,26 @@ proptest! {
         );
     }
 }
+
+#[test]
+fn origin_query_rejects_zero_width_and_inverted_lifetime_windows() {
+    let mut zero_width = binding(2);
+    zero_width.issued_at = 600;
+    zero_width.expires_at = 600;
+    let q_zero = OriginQuery::sign(&key(1), [8; 32], zero_width);
+    assert_eq!(q_zero.verify(NOW), Err(QueryError::Expired));
+    assert_eq!(
+        verify_chain(&q_zero, &[], NOW),
+        Err(ChainError::Query(QueryError::Expired))
+    );
+
+    let mut inverted = binding(2);
+    inverted.issued_at = 900;
+    inverted.expires_at = 600;
+    let q_inverted = OriginQuery::sign(&key(1), [9; 32], inverted);
+    assert_eq!(q_inverted.verify(NOW), Err(QueryError::Expired));
+    assert_eq!(
+        verify_chain(&q_inverted, &[], NOW),
+        Err(ChainError::Query(QueryError::Expired))
+    );
+}

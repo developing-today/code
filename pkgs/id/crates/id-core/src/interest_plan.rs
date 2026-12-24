@@ -67,7 +67,7 @@ impl Pos {
     /// Squared distance to `other` (no overflow for world-scale
     /// coordinates: differences are clamped to ±2^20 first).
     #[must_use]
-    pub fn dist2(self, other: Pos) -> i64 {
+    pub fn dist2(self, other: Self) -> i64 {
         let clamp = |d: i64| d.clamp(-(1 << 20), 1 << 20);
         let dx = clamp(self.x - other.x);
         let dy = clamp(self.y - other.y);
@@ -91,7 +91,7 @@ pub enum Tier {
 impl Tier {
     /// Updates per second for this tier (0 when out of interest).
     #[must_use]
-    pub fn hz(self) -> u32 {
+    pub const fn hz(self) -> u32 {
         match self {
             Self::Hz60 => 60,
             Self::Hz10 => 10,
@@ -101,7 +101,7 @@ impl Tier {
     }
 
     /// The squared-distance bound of this tier.
-    fn bound(self) -> i64 {
+    const fn bound(self) -> i64 {
         match self {
             Self::Hz60 => NEAR_D2,
             Self::Hz10 => MID_D2,

@@ -83,11 +83,14 @@ pm-aggregator package); the watchdog watches the document directly either
 way. `test/fixtures/fixture-producer.mjs` is the scenario-driven stub the
 acceptance tests use in place of a browser producer.
 
-`../systemd/pm-quota-watchdog.service` + `.timer` — the oneshot + timer,
-on the gatherer's 15-minute rhythm offset to `*:3/15` so each tick judges
-fresh producer documents. Installed on the laptop as user units; the
-service runs this directory as deployed under `~/pm-stack/exporters/`
-with adapters from `~/.config/quota-watchdog/adapters/`.
+`../systemd/pm-quota-watchdog.service` + `.timer` — the oneshot + timer
+(`OnCalendar=*:3/15`, `Persistent=true`, `RandomizedDelaySec=20`, service
+`TimeoutStartSec=240`), on the gatherer's 15-minute rhythm offset to
+`*:3/15` so each tick judges fresh producer documents. Installed on the
+laptop as user units (tracked in `doc/fleet-schedule-registry.md`,
+#17365); the service runs this directory as deployed under
+`~/pm-stack/exporters/` with adapters from
+`~/.config/quota-watchdog/adapters/`.
 
 ## Tests
 
@@ -105,6 +108,11 @@ recovery comments without disposing of the hand-off), cross-invocation
 persistence (every tick re-reads the state file from disk — the #5928
 oracle), the classification of missing-document / stale-read / dead-CDP
 observations, and the adapter loader's defect handling.
+
+Additional landed suites in `test/` cover rung-4 escalation hand-offs
+(`test/watchdog-escalation.test.ts`), origin allowlist boundaries
+(`test/watchdog-origin-boundary.test.ts`), and wedged-source recovery
+(`test/watchdog-wedge.test.ts`).
 
 Run them:
 

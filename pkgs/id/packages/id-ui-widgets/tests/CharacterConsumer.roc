@@ -36,3 +36,21 @@ expect {
         _ => Bool.False
     }
 }
+
+# The cap is in UTF-8 bytes, not the number of characters. Both choices
+# accept exactly 96 bytes and reject an additional three-byte character.
+expect {
+    exact_choice = Str.join_with(List.repeat("界", 32), "")
+    long_choice = Str.join_with(List.repeat("界", 33), "")
+    filled : CharacterCard.Draft
+    filled = { name: "Mina", archetype: CharacterCard.Choice.Picked(exact_choice), appearance: CharacterCard.Choice.Picked(exact_choice) }
+    match (
+        CharacterCard.project(filled),
+        CharacterCard.project({ ..filled, archetype: CharacterCard.Choice.Picked(long_choice) }),
+        CharacterCard.project({ ..filled, appearance: CharacterCard.Choice.Picked(long_choice) }),
+    ) {
+        (Ok(card), Err(CharacterCard.Failure.BadArchetype), Err(CharacterCard.Failure.BadAppearance)) =>
+            card.ready and List.is_empty(card.missing)
+        _ => Bool.False
+    }
+}

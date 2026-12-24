@@ -1,4 +1,7 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocList
+import midway.HistorySave
 
 # Canasta for four players in two partnerships (p1 and p3 against p2 and p4),
 # dealt from a seeded double deck with four jokers. Players draw or take the
@@ -222,7 +225,7 @@ shuffled : U64, U64 -> List(U64)
 shuffled = |game, hand| {
     start = { left: seq(108), out: [], rng: U64.bitwise_xor(U64.bitwise_xor(game, 1442695040888963407), hand) }
     mixed = List.fold(seq(108), start, |acc, _| {
-        roll = xorshift(acc.rng)
+        roll = Rng.step(acc.rng)
         chosen = roll % List.len(acc.left)
         card = List.get(acc.left, chosen) ?? 0
         { left: List.concat(List.take_first(acc.left, chosen), List.drop_first(acc.left, chosen + 1)), out: List.append(acc.out, card), rng: roll }
@@ -239,7 +242,7 @@ deal = |model| {
     first = (dealer + 1) % 4
     dealt = List.fold(seq(44), [[], [], [], []], |acc, k| {
         s = (first + k) % 4
-        set_at(acc, s, insert(List.get(acc, s) ?? [], List.get(deck, k) ?? 0))
+        RocList.replace_at(acc, s, insert(List.get(acc, s) ?? [], List.get(deck, k) ?? 0))
     })
     laid = List.fold(seq(4), { hands: dealt, red3: [0, 0], next: 44 }, |acc, k| replace_reds(acc, deck, (first + k) % 4))
     upturned = turn_up(deck, [List.get(deck, laid.next) ?? 0], laid.next + 1)
@@ -268,7 +271,7 @@ replace_reds = |acc, deck, s| {
             kept = List.keep_if(held, |c| c != red)
             refilled = insert(kept, List.get(deck, acc.next) ?? 0)
             t = team(s)
-            replace_reds({ hands: set_at(acc.hands, s, refilled), red3: set_at(acc.red3, t, (List.get(acc.red3, t) ?? 0) + 1), next: acc.next + 1 }, deck, s)
+            replace_reds({ hands: RocList.replace_at(acc.hands, s, refilled), red3: RocList.replace_at(acc.red3, t, (List.get(acc.red3, t) ?? 0) + 1), next: acc.next + 1 }, deck, s)
         }
         Err(_) => acc
     }
@@ -402,7 +405,7 @@ after_meld = |model, held, ms, black, msg| {
     } else if black and List.len(held) > 1 {
         model
     } else {
-        stored = { ..model, hands: set_at(model.hands, seat, held), melds: set_at(model.melds, team(seat), ms), message: msg }
+        stored = { ..model, hands: RocList.replace_at(model.hands, seat, held), melds: RocList.replace_at(model.melds, team(seat), ms), message: msg }
         if List.len(held) == 0 { end_hand({ ..stored, went: seat }, "${name_at(seats, seat)} went out.") } else { stored }
     }
 }
@@ -413,7 +416,7 @@ viewer_seat = |model| if model.viewer == "turn" { model.turn } else { List.fold(
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
-    NewGame => new_game(model.seed, xorshift(model.game))
+    NewGame => new_game(model.seed, Rng.step(model.game))
     View(who) => if who == model.viewer { model } else { { ..model, viewer: who, message: "Viewing as ${who}." } }
     NextHand => if model.phase == "over" { deal({ ..model, hand: model.hand + 1 }) } else { model }
     Invalid => model
@@ -438,7 +441,7 @@ play = |model, command| {
                 if !got.ok or (List.len(got.left) == 0 and !has_canasta(melds_of(model, t))) {
                     model
                 } else {
-                    stored = { ..model, hands: set_at(model.hands, seat, got.left), pile: List.append(model.pile, card) }
+                    stored = { ..model, hands: RocList.replace_at(model.hands, seat, got.left), pile: List.append(model.pile, card) }
                     if List.len(got.left) == 0 {
                         end_hand({ ..stored, went: seat }, "${me} discarded ${card_name(card)} and went out.")
                     } else {
@@ -465,8 +468,8 @@ draw = |model| {
         {
             ..model,
             next: drawn.next,
-            red3: set_at(model.red3, t, red3_of(model, t) + drawn.reds),
-            hands: set_at(model.hands, seat, held),
+            red3: RocList.replace_at(model.red3, t, red3_of(model, t) + drawn.reds),
+            hands: RocList.replace_at(model.hands, seat, held),
             phase: "play",
             message: msg,
         }
@@ -512,7 +515,7 @@ pickup = |model, names| {
             rest = List.drop_last(model.pile, 1)
             reds = List.count_if(rest, is_red3)
             held = List.fold(rest, got.left, |acc, c| if is_red3(c) { acc } else { insert(acc, c) })
-            taken = { ..model, pile: [], red3: set_at(model.red3, t, red3_of(model, t) + reds), phase: "play" }
+            taken = { ..model, pile: [], red3: RocList.replace_at(model.red3, t, red3_of(model, t) + reds), phase: "play" }
             after_meld(taken, held, next_melds, Bool.False, "${name_at(seats, seat)} picked up the pile of ${plural(List.len(model.pile), "card")} with ${card_name(top)}.")
         }
     }
@@ -639,9 +642,9 @@ parse_groups = |tokens| {
         if token == "/" {
             { ..acc, groups: List.append(acc.groups, []) }
         } else if c != "" {
-            { ..acc, groups: set_at(acc.groups, List.len(acc.groups) - 1, List.append(current, c)) }
+            { ..acc, groups: RocList.replace_at(acc.groups, List.len(acc.groups) - 1, List.append(current, c)) }
         } else if r != 0 {
-            { ..acc, groups: set_at(acc.groups, List.len(acc.groups) - 1, List.append(current, name_at(rank_names, r))) }
+            { ..acc, groups: RocList.replace_at(acc.groups, List.len(acc.groups) - 1, List.append(current, name_at(rank_names, r))) }
         } else {
             { ..acc, ok: Bool.False }
         }
@@ -717,11 +720,8 @@ hash = |model| {
     melds = List.fold(model.melds, [], |acc, ms| List.append(List.fold(ms, acc, |a, x| List.concat(List.append(a, x.rank + 400), x.cards)), 500))
     tail = List.concat(model.red3, List.map(model.scores, |s| s.to_u64_wrap()))
     words = List.concat(List.concat(List.concat(List.concat(head, hands), List.append(model.pile, 300)), melds), tail)
-    List.fold(words, xorshift(U64.bitwise_xor(model.game, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w)))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.game, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
 
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |item| RocJson.Number(item.to_str())))
@@ -735,7 +735,7 @@ records : Model -> Str
 records = |model| {
     outcome = if model.phase == "done" { "finished" } else { "in_progress" }
     winner = if model.winner == nobody { RocJson.Null } else { RocJson.String(name_at(team_names, model.winner)) }
-    encode(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("canasta") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "game", value: RocJson.String(model.game.to_str()) },
@@ -746,7 +746,7 @@ records = |model| {
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "scores", value: RocJson.Array(List.map(model.scores, |s| RocJson.Number(s.to_str()))) },
         { key: "red_threes", value: json_numbers(model.red3) },
-        { key: "melds", value: RocJson.Array(List.map(model.melds, |ms| json_strings(List.map(ms, meld_text)))) },
+        { key: "melds", value: RocJson.Array(List.map(model.melds, |ms| RocJson.from_strings(List.map(ms, meld_text)))) },
         { key: "hand_sizes", value: json_numbers(List.map(model.hands, List.len)) },
         { key: "stock", value: RocJson.Number((108 - model.next).to_str()) },
         { key: "pile_size", value: RocJson.Number(List.len(model.pile).to_str()) },
@@ -760,67 +760,25 @@ records = |model| {
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("canasta") },
             { key: "result_kind", value: RocJson.String("score") },
-            { key: "players", value: json_strings(seats) },
+            { key: "players", value: RocJson.from_strings(seats) },
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String(summary(model)) },
         ]) },
-    ]))
+    ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
+restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
-
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(got) => got Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
-string_value = |json| match RocJson.as_string(json) { Ok(got) => got Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(got) => got Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 
 # --- tests -------------------------------------------------------------------------
@@ -835,10 +793,7 @@ line_at = |model, i| List.get(Str.split_on(view(model), "\n"), i) ?? ""
 opening : List(Str)
 opening = List.take_first(hand_one, 30)
 
-
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect {
     m = init(0)

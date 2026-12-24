@@ -134,21 +134,51 @@ fn spec_table_id_shape_canonical_binary_and_text_bijection() {
         (
             "derived_numeric_bytes",
             Id::Derived(DerivedId::new(DerivedKind::Numeric, vec![0x00, 0x01]).unwrap()),
-            vec![0x03, ID_SHAPE_VERSION, 0x02, 0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
+            vec![
+                0x03,
+                ID_SHAPE_VERSION,
+                0x02,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0x00,
+                0x01,
+            ],
             "derived/numeric/v1.0001".to_string(),
             "id_shape.rs:36-38, 56-59, 489",
         ),
         (
             "derived_stream_bytes",
             Id::Derived(DerivedId::new(DerivedKind::Stream, vec![0xde, 0xad]).unwrap()),
-            vec![0x03, ID_SHAPE_VERSION, 0x03, 0x02, 0x00, 0x00, 0x00, 0xde, 0xad],
+            vec![
+                0x03,
+                ID_SHAPE_VERSION,
+                0x03,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0xde,
+                0xad,
+            ],
             "derived/stream/v1.dead".to_string(),
             "id_shape.rs:36-38, 56-59, 490",
         ),
         (
             "derived_signed_world_bytes",
             Id::Derived(DerivedId::new(DerivedKind::SignedWorld, vec![0xca, 0xfe]).unwrap()),
-            vec![0x03, ID_SHAPE_VERSION, 0x04, 0x02, 0x00, 0x00, 0x00, 0xca, 0xfe],
+            vec![
+                0x03,
+                ID_SHAPE_VERSION,
+                0x04,
+                0x02,
+                0x00,
+                0x00,
+                0x00,
+                0xca,
+                0xfe,
+            ],
             "derived/signed-world/v1.cafe".to_string(),
             "id_shape.rs:36-38, 56-59, 491",
         ),
@@ -268,7 +298,8 @@ fn spec_table_id_shape_profile_separation_and_refusals() {
         );
     }
     assert_eq!(
-        parse_id_text("derived/name/v2.61", &ParsePolicy::ALL).expect_err("unknown_derived_version"),
+        parse_id_text("derived/name/v2.61", &ParsePolicy::ALL)
+            .expect_err("unknown_derived_version"),
         IdShapeError::UnsupportedVersion {
             shape: IdShape::Derived,
             version: 2,

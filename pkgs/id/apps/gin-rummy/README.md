@@ -1,6 +1,6 @@
 # Gin Rummy (gin-rummy)
 
-Two-player Gin Rummy for `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#26244).
+Two-player Gin Rummy for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the hidden-information game suite (#26244).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform.
 
@@ -51,12 +51,19 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 Cards are written rank then suit, in either case: `AC`, `7D`, `10H` or `TH`, `KS`.
 
+## Manifest metadata (`app.toml`)
+
+- **App ID / Route:** `gin-rummy` (`Gin Rummy`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/gin-rummy`)
+- **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/gin-rummy-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 17 inline `expect` tests in `core/App.roc`)
+
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/gin-rummy/program/main.roc
+roc test apps/gin-rummy/core/main.roc
 bash apps/gin-rummy/program/build.sh
 bash apps/gin-rummy/web/build.sh
 bash apps/gin-rummy/stdio/build.sh
