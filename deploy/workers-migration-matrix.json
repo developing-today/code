@@ -728,7 +728,7 @@
       "protected_environments": [],
       "health_url": "https://bridge.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "ef2b3c1bc3cbab7eeccbf3c5deada4f1aad43be2",
+      "last_deployed_commit": "2a6d4f4ab510dd52416ad3f90cd1856391441ead",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
