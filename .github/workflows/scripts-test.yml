@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-MO priority/high tranche 23 guards (#9209 #9208 #9517 #9465)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lease_renewal_expiry_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dependency_cycle_admission_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_completion_partial_recovery_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_handoff_snapshot_freshness_guard.py' -v
+          python3 scripts/lease_renewal_expiry_guard.py
+          python3 scripts/dependency_cycle_admission_guard.py
+          python3 scripts/completion_partial_recovery_guard.py
+          python3 scripts/handoff_snapshot_freshness_guard.py
+          echo LANE-MO-VERIFY-PASS
       - name: lane-MJ priority/high tranche 22 guards (#1187 #30083 #6581 #24838)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_openchamber_dispatch_admission_guard.py' -v
