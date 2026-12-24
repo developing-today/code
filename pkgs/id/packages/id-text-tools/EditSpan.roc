@@ -209,6 +209,29 @@ EditSpan := {}.{
         Ok(replacement) => replace_range(old, span.start, span.old_end, replacement)
     }
 
+    ## Symmetric undo span for an applied `Span`.
+    ## `original_slice` is the text the span removed from the old string
+    ## (e.g. from `slice_exact(old, span.start, span.old_end)`); its byte
+    ## length must match the span's old range, so a length-mismatched
+    ## slice is refused instead of building a wrong undo. Only the
+    ## length is checked: a same-length slice from a stale revision
+    ## still passes, so callers must verify the text revision. Applying the
+    ## result to the new string with the old string as the source
+    ## (`apply_span(new, invert(span, original_slice), old)`) restores
+    ## the original text.
+    invert : Span, Str -> Try(Span, ReplaceFailure)
+    invert = |span, original_slice| {
+        slice_bytes = Str.count_utf8_bytes(original_slice)
+        if slice_bytes > max_bytes { Err(ReplaceFailure.TooManyBytes) }
+        else if span.old_end < span.start or span.new_end < span.start {
+            Err(ReplaceFailure.InvalidRange)
+        } else if slice_bytes != span.old_end - span.start {
+            Err(ReplaceFailure.InvalidRange)
+        } else {
+            Ok({ start: span.start, old_end: span.new_end, new_end: span.old_end })
+        }
+    }
+
     ## Smallest whole-scalar half-open byte range enclosing `[lo, hi)`.
     ## Rounds `lo` down and `hi` up to scalar boundaries without exceeding string length.
     snap_window : Str, U64, U64 -> Try(ByteRange, WindowFailure)
@@ -353,4 +376,41 @@ expect {
         _ => Bool.False
     }
     round_trip and snap_ok
+}
+
+undo_round_trip : Str, Str -> Bool
+undo_round_trip = |old, new| match EditSpan.between(old, new) {
+    Err(_) => Bool.False
+    Ok(span) => match EditSpan.slice_exact(old, span.start, span.old_end) {
+        Err(_) => Bool.False
+        Ok(original_slice) => match EditSpan.invert(span, original_slice) {
+            Err(_) => Bool.False
+            Ok(undo) => match (EditSpan.apply_span(old, span, new), EditSpan.apply_span(new, undo, old)) {
+                (Ok(applied), Ok(restored)) =>
+                    applied == new
+                        and restored == old
+                        and undo.start == span.start
+                        and undo.old_end == span.new_end
+                        and undo.new_end == span.old_end
+                _ => Bool.False
+            }
+        }
+    }
+}
+
+expect undo_round_trip("aé🙂z", "aé🚀!z")
+    and undo_round_trip("hello world", "hello brave world")
+    and undo_round_trip("hello brave world", "hello world")
+    and undo_round_trip("same", "same")
+    and undo_round_trip("", "inserted")
+    and undo_round_trip("deleted", "")
+
+expect match (
+    EditSpan.invert({ start: 1, old_end: 3, new_end: 5 }, "é"),
+    EditSpan.invert({ start: 1, old_end: 3, new_end: 5 }, "x"),
+    EditSpan.invert({ start: 3, old_end: 1, new_end: 5 }, ""),
+) {
+    (Ok(undo), Err(EditSpan.ReplaceFailure.InvalidRange), Err(EditSpan.ReplaceFailure.InvalidRange)) =>
+        undo.start == 1 and undo.old_end == 5 and undo.new_end == 3
+    _ => Bool.False
 }
