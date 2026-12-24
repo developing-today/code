@@ -6,7 +6,7 @@ Two crates carry the world system as a library: `id-worlds` owns the runtime —
 
 ## id-worlds
 
-Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 404 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (1,374). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
+Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 412 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (1,376). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
 
 ### Public modules
 
@@ -73,7 +73,7 @@ The modules fall into families:
 
 `world_limits` holds `RuntimeLimits` and the `SandboxLimits` / `NativeLimits` vocabulary. Serve-side defaults that reach these types are literal: `--world-fuel` defaults to 10000000 units, `--world-memory-mib` to 16, and `--world-message-kib` to 1024 (see [serve and publications](../reference/cli-serve.md)).
 
-On the guest side, the Roc client library for the same catalog is `RocCap`, one of the nine modules the shared platform package exposes (`Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`). `RocCap` keeps a session with request ids `r0`, `r1`, and so on, and provides `issue`, `attach`, `requests`, and `route`, plus request builders: `chat_request` (`chat.say`), `now_request` (`time.now`), `players_request` (`players.list`), `world_request` (`world.info`), `history_request` (`chat.history`), `records_request` (`records.read`), `schedule_at_request`, and `schedule_cancel_request`. The wire form is defined in [Guest apps and shells as consumers](guests-and-shells.md).
+On the guest side, the Roc client library for the same catalog is `RocCap`, one of the nine modules exposed by `pkgs/id/examples/roc-world/platform.roc` (`Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`); the platform-agnostic pure package `pkgs/id/examples/roc-world/package.roc` exposes 12 modules, adding `RocApart`, `RocList` and `Viewer`. `RocCap` keeps a session with request ids `r0`, `r1`, and so on, and provides `issue`, `attach`, `requests`, and `route`, plus request builders: `chat_request` (`chat.say`), `now_request` (`time.now`), `players_request` (`players.list`), `world_request` (`world.info`), `history_request` (`chat.history`), `records_request` (`records.read`), `schedule_at_request`, and `schedule_cancel_request`. The wire form is defined in [Guest apps and shells as consumers](guests-and-shells.md).
 
 ### Features and dependents
 
@@ -81,4 +81,4 @@ Features: `default = ["sandbox"]`; `sandbox = []` is the sandbox capability mark
 
 ### Embedding example
 
-The import gate's real call site is a test that runs production code: `crates/id-caps/tests/roc_import_policy.rs` runs the full manifest, resolution, and gate pipeline from this crate against `pkgs/id/examples/roc-import-policy/fixtures.json`; the fixture directory's README names that test as its executor. Inside the facade's own source, `id_caps::` is named 5 times, and the facade's dev-dependency enables `id-caps/test-provider` for `pkgs/id/tests/provider_registry_exit_proof.rs`.
+The import gate's real call site is a test that runs production code: `crates/id-caps/tests/roc_import_policy.rs` runs the full manifest, resolution, and gate pipeline from this crate against `pkgs/id/examples/roc-import-policy/fixtures.json`; the fixture directory's README names that test as its executor. Inside the facade's own source, `id_caps::` is named 7 times, and the facade's dev-dependency enables `id-caps/test-provider` for `pkgs/id/tests/provider_registry_exit_proof.rs`.

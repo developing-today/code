@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Bridge Builder: brace a deck across a gap, then send the truck over.
 #
@@ -73,17 +74,11 @@ broken = 3
 deck : U64
 deck = 4
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- the gap -------------------------------------------------------------------
 
@@ -110,7 +105,7 @@ start = |seed, difficulty| {
     s = seed % seed_count
     n = span(difficulty)
     joints = (n + 1) * rows
-    laid = List.map(indices(joints * 4), |i| if i / 4 < n and i % 4 == 0 { deck } else { nothing })
+    laid = List.map(RocList.indices(joints * 4), |i| if i / 4 < n and i % 4 == 0 { deck } else { nothing })
     spot = sample(s + 1, n - 3)
     {
         seed: s, difficulty, members: laid, stress: List.repeat(0, joints * 4), spire: (rows - 1) * (n + 1) + spot.index + 2,
@@ -165,7 +160,7 @@ Link : { i : U64, a : U64, b : U64 }
 
 links : Model -> List(Link)
 links = |m| {
-    all = List.map(indices(List.len(m.members)), |i| { i, a: i / 4, b: far_end(m, i) })
+    all = List.map(RocList.indices(List.len(m.members)), |i| { i, a: i / 4, b: far_end(m, i) })
     List.keep_if(all, |l| l.b != missing and live(kind_of(m, l.i)))
 }
 
@@ -175,8 +170,8 @@ at = |list, i| List.get(list, i) ?? adrift
 ## How many steps each joint is from an anchor along members that hold it.
 distances : Model, List(Link) -> List(U64)
 distances = |m, ls| {
-    first_pass = List.map(indices(joint_count(m)), |j| if anchored(m, j) { 0 } else { adrift })
-    List.fold(indices(joint_count(m)), first_pass, |dist, d|
+    first_pass = List.map(RocList.indices(joint_count(m)), |j| if anchored(m, j) { 0 } else { adrift })
+    List.fold(RocList.indices(joint_count(m)), first_pass, |dist, d|
         List.fold(ls, dist, |acc, l| {
             one = if at(acc, l.b) == d and at(acc, l.a) == adrift and props(m, l.i, l.a, l.b) { List.set(acc, l.a, d + 1) ?? acc } else { acc }
             if at(one, l.a) == d and at(one, l.b) == adrift and props(m, l.i, l.b, l.a) { List.set(one, l.b, d + 1) ?? one } else { one }
@@ -220,9 +215,9 @@ solve = |m| {
     weights = List.fold(ls, List.repeat(0, joint_count(m)), |acc, l| add_to(add_to(acc, l.a, 1), l.b, 1))
     loaded = add_to(weights, m.truck, truck_weight(m.difficulty))
     far = List.fold(dist, 0, |best, d| if d != adrift and d > best { d } else { best })
-    flowed = List.fold(indices(far), { load: loaded, stress: List.repeat(0, List.len(m.members)) }, |flow, step| {
+    flowed = List.fold(RocList.indices(far), { load: loaded, stress: List.repeat(0, List.len(m.members)) }, |flow, step| {
         d = far - step
-        List.fold(indices(joint_count(m)), flow, |acc, j| if at(dist, j) == d { pass_down(m, ls, dist, acc, j) } else { acc })
+        List.fold(RocList.indices(joint_count(m)), flow, |acc, j| if at(dist, j) == d { pass_down(m, ls, dist, acc, j) } else { acc })
     })
     { dist, stress: flowed.stress }
 }
@@ -313,7 +308,7 @@ points = |m| if m.phase == "won" { 1000 + 10 * (budget(m.difficulty) - m.used) }
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## A member over three quarters of what it holds shows !.
 strained : Model, U64 -> Bool
@@ -324,9 +319,9 @@ strained = |m, i| live(kind_of(m, i)) and 4 * (List.get(m.stress, i) ?? 0) > 3 *
 joint_line : Model, U64 -> Str
 joint_line = |m, y| {
     n = span(m.difficulty)
-    parts = List.map(indices(n + 1), |x| {
+    parts = List.map(RocList.indices(n + 1), |x| {
         j = y * (n + 1) + x
-        used = List.any(indices(4), |k| live(kind_of(m, j * 4 + k))) or (x > 0 and live(kind_of(m, (j - 1) * 4)))
+        used = List.any(RocList.indices(4), |k| live(kind_of(m, j * 4 + k))) or (x > 0 and live(kind_of(m, (j - 1) * 4)))
         mark =
             if y == 0 and x == m.truck and m.running { "T" }
             else if j == m.cursor and !m.running { "@" }
@@ -369,7 +364,7 @@ slant = |m, j| {
 brace_line : Model, U64 -> Str
 brace_line = |m, y| {
     n = span(m.difficulty)
-    Str.join_with(List.map(indices(n + 1), |x| {
+    Str.join_with(List.map(RocList.indices(n + 1), |x| {
         j = y * (n + 1) + x
         if x == n { upright(m, j * 4 + 1) } else { "${upright(m, j * 4 + 1)}${slant(m, j)}" }
     }), "")
@@ -450,7 +445,7 @@ expect {
 expect {
     out = play(init(0), "x..")
     out.phase == "lost" and out.truck == 1 and out.clock == 3 and points(out) == 50
-    and List.keep_if(indices(List.len(out.members)), |i| kind_of(out, i) == broken) == [0, 8, 12, 16, 20, 24, 28]
+    and List.keep_if(RocList.indices(List.len(out.members)), |i| kind_of(out, i) == broken) == [0, 8, 12, 16, 20, 24, 28]
 }
 expect {
     out = play(init(0), "x")

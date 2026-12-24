@@ -11,6 +11,7 @@
 import kit.Tape
 import rng.Rng
 import kit.Record
+import lib.RocList
 
 Model : {
     seed : U64, difficulty : U64, heights : List(U64), rng : U64, wind : U64,
@@ -65,9 +66,6 @@ seed_count = 90
 missing : U64
 missing = 99
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 at : List(U64), U64 -> U64
 at = |items, i| List.get(items, i) ?? 0
 
@@ -103,7 +101,7 @@ flight = |heights, col, angle, power, wind, leftward| {
         vy: speed_y,
         trail: [],
     }
-    ended = List.fold_until(indices(max_steps), { shell: first, impact: missing }, |acc, _step| {
+    ended = List.fold_until(RocList.indices(max_steps), { shell: first, impact: missing }, |acc, _step| {
         s = acc.shell
         x = s.x + s.vx
         y = s.y + s.vy
@@ -139,10 +137,7 @@ near = |a, b| gap(a, b) <= 1
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## Two seeded hills on a flat plain, each a stepped tent.
 hill : U64, U64, U64 -> U64
@@ -158,7 +153,7 @@ start = |seed, difficulty| {
     c2 = sample(c1.rng, 8)
     a1 = sample(c2.rng, 5)
     a2 = sample(a1.rng, 5)
-    heights = List.map(indices(columns), |x| {
+    heights = List.map(RocList.indices(columns), |x| {
         raised = 3 + hill(x, c1.index + 12, a1.index + 4) + hill(x, c2.index + 21, a2.index + 4)
         if raised > 13 { 13 } else { raised }
     })
@@ -176,7 +171,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 Pick : { distance : U64, angle : U64, power : U64 }
 
@@ -189,8 +184,8 @@ cpu_pick = |m, heights| {
     off = if spread > m.volley - 1 { spread - (m.volley - 1) } else { 0 }
     side = sample(m.rng, 2)
     aim = if side.index == 0 { own_column + off } else if own_column > off { own_column - off } else { 0 }
-    chosen = List.fold(indices(13), { distance: 999, angle: 6, power: 20 }, |best, a|
-        List.fold(indices(21), best, |inner, k| {
+    chosen = List.fold(RocList.indices(13), { distance: 999, angle: 6, power: 20 }, |best, a|
+        List.fold(RocList.indices(21), best, |inner, k| {
             p = k + 10
             landing = flight(heights, rival_column, a, p, m.wind, Bool.True).impact
             if landing == missing or near(landing, rival_column) { inner }
@@ -276,7 +271,7 @@ square = |m, row, col| {
 }
 
 field : Model -> Str
-field = |m| Str.join_with(List.map(indices(rows), |k| Str.join_with(List.map(indices(columns), |col| square(m, rows - 1 - k, col)), "")), "\n")
+field = |m| Str.join_with(List.map(RocList.indices(rows), |k| Str.join_with(List.map(RocList.indices(columns), |col| square(m, rows - 1 - k, col)), "")), "\n")
 
 view : Model -> Str
 view = |m| {

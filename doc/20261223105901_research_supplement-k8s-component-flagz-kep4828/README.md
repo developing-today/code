@@ -27,17 +27,17 @@ Lifecycle: introduced as Alpha in Kubernetes v1.32 behind the `ComponentFlagz` f
      - JSON: `Accept: application/json;as=Flagz;v=v1alpha1;g=config.k8s.io` (or `v=v1beta1` in Beta)
      - YAML: `Accept: application/yaml;as=Flagz;v=v1alpha1;g=config.k8s.io`
      - CBOR: `Accept: application/cbor;as=Flagz;v=v1alpha1;g=config.k8s.io` (when CBOR is enabled)
-   - **Strict Negotiation Rule**: Sending bare `Accept: application/json` *without* `as`, `v`, and `g` parameters returns **`406 Not Acceptable`**, preventing clients from accidentally coupling to an unversioned schema.
+   - **Strict Negotiation Rule**: Sending bare `Accept: application/json` _without_ `as`, `v`, and `g` parameters returns **`406 Not Acceptable`**, preventing clients from accidentally coupling to an unversioned schema.
    - Although `/flagz` reuses Kubernetes Group/Version/Kind (`config.k8s.io`, `Flagz`) for predictable unmarshaling, `Flagz` is **not** a persisted etcd API resource.
 
 ## 3. Security, Performance, and Operational Guardrails
 
-| Dimension | KEP-4828 Guarantee / Constraint |
-| --- | --- |
-| **Authorization** | Access gated to `system:monitoring` (same posture as `/metrics` and `/statusz`), served over TLS |
-| **Secret Redaction** | Sensitive flag values (tokens, passwords, keys) are redacted/omitted; only non-sensitive CLI flag state is exposed |
-| **Performance** | Serves static, in-memory parsed flag state with negligible CPU/memory overhead; instrumented via `apiserver_request_duration_seconds` |
-| **Intended Scope** | Designed for debugging, compliance auditing, and drift detection -- not as a runtime control-plane dependency for application workloads |
+| Dimension            | KEP-4828 Guarantee / Constraint                                                                                                         |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Authorization**    | Access gated to `system:monitoring` (same posture as `/metrics` and `/statusz`), served over TLS                                        |
+| **Secret Redaction** | Sensitive flag values (tokens, passwords, keys) are redacted/omitted; only non-sensitive CLI flag state is exposed                      |
+| **Performance**      | Serves static, in-memory parsed flag state with negligible CPU/memory overhead; instrumented via `apiserver_request_duration_seconds`   |
+| **Intended Scope**   | Designed for debugging, compliance auditing, and drift detection -- not as a runtime control-plane dependency for application workloads |
 
 ## 4. Relevance to `developing-today/code`
 

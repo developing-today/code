@@ -32,22 +32,22 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 ## Controls
 
-| Command | Effect |
-| --- | --- |
-| `left` / `a` / `h` | Aim left by 40 board units (1 column) |
-| `right` / `d` / `l` | Aim right by 40 board units (1 column) |
-| `col <0-20>` | Aim directly at column `n` (`x = n * 40`) |
-| `x <0-800>` | Aim directly at exact integer board coordinate `x` |
-| `drop` / `space` / `" "` | Drop the next orb at the current aim position |
-| `drop <0-800>` | Aim at `x` and drop immediately |
-| `scout` | Preview landing `y`, support (`floor` or `stack`), and merge outcome |
-| `next` | Show the 3-orb preview queue without advancing the RNG |
-| `orbs` | Toggle exact integer orb list inspector (`id:tT@x,y`) |
-| `trace` / `replay` | Toggle `id-replay-overlay` attempt timeline & failure markers |
-| `seed <n>` | Restart with normalized deterministic seed `n mod 1_000_000` |
-| `reset` / `retry` | Archive the current run into the replay overlay and restart same seed |
-| `records` | Toggle raw JSON export (`stdio_program` and `view`) |
-| `help` / `legend` | Toggle command reference or tier radius legend |
+| Command                  | Effect                                                                |
+| ------------------------ | --------------------------------------------------------------------- |
+| `left` / `a` / `h`       | Aim left by 40 board units (1 column)                                 |
+| `right` / `d` / `l`      | Aim right by 40 board units (1 column)                                |
+| `col <0-20>`             | Aim directly at column `n` (`x = n * 40`)                             |
+| `x <0-800>`              | Aim directly at exact integer board coordinate `x`                    |
+| `drop` / `space` / `" "` | Drop the next orb at the current aim position                         |
+| `drop <0-800>`           | Aim at `x` and drop immediately                                       |
+| `scout`                  | Preview landing `y`, support (`floor` or `stack`), and merge outcome  |
+| `next`                   | Show the 3-orb preview queue without advancing the RNG                |
+| `orbs`                   | Toggle exact integer orb list inspector (`id:tT@x,y`)                 |
+| `trace` / `replay`       | Toggle `id-replay-overlay` attempt timeline & failure markers         |
+| `seed <n>`               | Restart with normalized deterministic seed `n mod 1_000_000`          |
+| `reset` / `retry`        | Archive the current run into the replay overlay and restart same seed |
+| `records`                | Toggle raw JSON export (`stdio_program` and `view`)                   |
+| `help` / `legend`        | Toggle command reference or tier radius legend                        |
 
 ## Export & Save Schemas
 

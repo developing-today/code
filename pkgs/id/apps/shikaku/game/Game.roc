@@ -15,6 +15,7 @@
 import kit.Record
 import kit.Tape
 import lib.RocText
+import lib.RocList
 
 Rect : { r0 : U64, c0 : U64, r1 : U64, c1 : U64 }
 
@@ -48,9 +49,6 @@ seed_count = 90
 
 letters : List(U8)
 letters = Str.to_utf8("abcdefghijklmnopqrstuvwxyz")
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 easy_bank : List(Str)
 easy_bank = [
@@ -110,7 +108,7 @@ deal = |seed, difficulty| {
     bank = if difficulty == 1 { easy_bank } else if difficulty == 2 { normal_bank } else { hard_bank }
     text = Str.to_utf8(List.get(bank, seed % 12) ?? "")
     variant = (seed / 12 + seed) % 8
-    List.map(indices(n * n), |i| {
+    List.map(RocList.indices(n * n), |i| {
         r0 = i / n
         c0 = i % n
         r1 = if variant % 2 == 1 { c0 } else { r0 }
@@ -137,7 +135,7 @@ init = |seed| start(seed, 2)
 ## ---- rules -----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 holds : Rect, U64, U64 -> Bool
 holds = |q, r, c| r >= q.r0 and r <= q.r1 and c >= q.c0 and c <= q.c1
@@ -152,7 +150,7 @@ overlaps = |a, b| !(a.r1 < b.r0 or b.r1 < a.r0 or a.c1 < b.c0 or b.c1 < a.c0)
 rect_ok : Model, Rect -> Bool
 rect_ok = |m, q| {
     n = side(m.difficulty)
-    found = List.keep_if(List.map(indices(n * n), |i| if holds(q, i / n, i % n) { List.get(m.clues, i) ?? 0 } else { 0 }), |v| v != 0)
+    found = List.keep_if(List.map(RocList.indices(n * n), |i| if holds(q, i / n, i % n) { List.get(m.clues, i) ?? 0 } else { 0 }), |v| v != 0)
     List.len(found) == 1 and (List.first(found) ?? 0) == area(q)
 }
 
@@ -232,7 +230,7 @@ erase = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -276,7 +274,7 @@ glyph = |m, r, c| {
 board : Model -> Str
 board = |m| {
     n = side(m.difficulty)
-    Str.join_with(List.map(indices(n), |r| Str.join_with(List.map(indices(n), |c| if c == m.cx and r == m.cy { "[${glyph(m, r, c)}]" } else { " ${glyph(m, r, c)} " }), "")), "\n")
+    Str.join_with(List.map(RocList.indices(n), |r| Str.join_with(List.map(RocList.indices(n), |c| if c == m.cx and r == m.cy { "[${glyph(m, r, c)}]" } else { " ${glyph(m, r, c)} " }), "")), "\n")
 }
 
 ## The message line is worked out from the state, so a replay shows the same.

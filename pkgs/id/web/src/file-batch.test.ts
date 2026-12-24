@@ -36,6 +36,28 @@ describe("file operation receipts", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok({ ok: false })));
     expect((await submitFileAction("a", { kind: "tag", key: "x", value: "" })).ok).toBe(false);
   });
+
+  it("times out a hung POST without retrying and tells the user to check before retrying", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(
+        (_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const pending = submitFileAction("a", { kind: "send", dest });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await pending).toEqual({
+        ok: false,
+        message: "Request timed out. Check before retrying.",
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 const boxes =

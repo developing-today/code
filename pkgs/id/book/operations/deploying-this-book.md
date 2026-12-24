@@ -25,7 +25,7 @@ The flake output uses the default `siteUrl` of `/`. The Pages deploy overrides i
 
 ### `id-docs.yml` — build only
 
-This workflow runs on pushes to `main`, nightly on its schedule, on manual dispatch, and on pull requests touching app manifests, web build scripts, or the roster metadata paths listed in `.github/workflows/id-docs.yml`. It installs Nix, builds `.#id-docs` with `nix build .#id-docs --print-build-logs`, then stages the result — `cp -rL result site`, dereferencing the store symlink so the staged tree is a plain static site — and asserts `site/index.html` exists. It is the gate: a broken chapter, a missing chapter (`create-missing = false`), or a failed book check fails the build here, before anything can deploy.
+This workflow runs on pushes to `main`, nightly on its schedule (`17 7 * * *`), on manual dispatch, and on pull requests touching app manifests, web build scripts, or the roster metadata paths listed in `.github/workflows/id-docs.yml`. Before installing Nix, it runs five Python validation steps: `scripts/docs-check` unit tests (`test_*.py`), `scripts/docs-check/check_books.py --book id` (structure, links, tables, headings, and Mermaid), `pkgs/id/scripts` (`test_app_roster.py`), `pkgs/id/scripts/app_roster.py --check`, and `pkgs/id-explorer/catalog.py --write` (Launchpad browser target declarations). It then installs Nix, builds `.#id-docs` with `nix build .#id-docs --print-build-logs`, stages the result — `cp -rL result site`, dereferencing the store symlink so the staged tree is a plain static site — and asserts `site/index.html` exists. It is the gate: a broken chapter, a missing chapter (`create-missing = false`), a roster drift, or a failed book check fails the build here, before anything can deploy.
 
 It publishes nothing. Its permissions are `contents: read` only; there is no Pages deploy step in it, and adding one would be the standalone-deploy mistake described below. Its own header states the reason in full: a repository has exactly one GitHub Pages site and every Pages deployment replaces the whole site, so the id book is deployed by the `mcpx-docs` workflow's deploy job, staged under `id/` with `siteUrl` `/code/id/`.
 
@@ -60,11 +60,11 @@ Built book output arrives from the Nix store **read-only**, and a site tree asse
 The fix, applied in the workflow whenever a built book is copied into the copied site tree, is to make the staged tree writable before the next staging step touches it:
 
 ```text
-cp -rL <built-book-output> site/id
 chmod u+w site
+cp -rL result-id-docs site/id
 ```
 
-The workflow applies `chmod u+w site` to the site root before each staged book is copied in. Keep the `chmod` with the copy it belongs to. Removing it because one run happened to pass reintroduces an order-dependent failure that will return the first time the staging order or the store paths change. The id book's own build does the same thing internally for a different reason: `pkgs/id/docs.nix` copies its sources into a writable work directory (`chmod -R u+w work`) before running mdBook, because the store copy it starts from is read-only.
+The workflow applies `chmod u+rwx site` and `install -d -m 0755 site/fleet` before copying `site/fleet/`, and `chmod u+w site` before each subsequent staged book (`site/atlas`, `site/id`, `site/code`, `site/lab`, `site/pm`) is copied in. Keep the `chmod` with the copy it belongs to. Removing it because one run happened to pass reintroduces an order-dependent failure that will return the first time the staging order or the store paths change. The id book's own build does the same thing internally for a different reason: `pkgs/id/docs.nix` copies its sources into a writable work directory (`chmod -R u+w work`) before running mdBook, because the store copy it starts from is read-only.
 
 ## Verification after a deploy
 

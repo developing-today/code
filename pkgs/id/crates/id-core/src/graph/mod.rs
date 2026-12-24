@@ -44,6 +44,7 @@ pub mod navigation_wire;
 pub mod query;
 pub mod reach;
 pub mod record;
+pub mod schema_lineage;
 pub mod social;
 pub mod social_envelope;
 pub mod social_paging;

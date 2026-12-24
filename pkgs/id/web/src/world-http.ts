@@ -408,28 +408,91 @@ export class WorldRequestTimeoutError extends Error {
   }
 }
 
+function normalizeTimeoutMs(timeoutMs: number | undefined): number {
+  return typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? timeoutMs
+    : WORLD_REQUEST_TIMEOUT_MS;
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) return signal.reason;
+  if (typeof DOMException === "function") {
+    return new DOMException("The operation was aborted.", "AbortError");
+  }
+  const error = new Error("The operation was aborted.");
+  error.name = "AbortError";
+  return error;
+}
+
 /**
- * One bounded GET with a single retry. Both current-release requests are
- * idempotent GETs, so a transport failure (including a timeout abort)
- * earns exactly one retry; an HTTP response — success or error status —
- * is returned as-is and never retried.
+ * One bounded HTTP request with zero retries. Safe for non-idempotent
+ * mutations (POST/DELETE) such as invites, grants, saves, and auth so a
+ * slow response never triggers a duplicate side effect. Respects any
+ * caller-provided `init.signal` without listener leaks and never masks a
+ * caller-initiated abort as `WorldRequestTimeoutError`.
  */
-async function fetchWorldGet(
+export async function fetchWorldRequest(
   fetcher: typeof fetch,
   url: string,
-  init: RequestInit,
-  timeoutMs: number,
+  init: RequestInit = {},
+  timeoutMs: number = WORLD_REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
+  const effectiveTimeoutMs = normalizeTimeoutMs(timeoutMs);
+  const callerSignal = init.signal ?? undefined;
+  if (callerSignal?.aborted) {
+    throw abortReason(callerSignal);
+  }
+  const controller = new AbortController();
+  let timedOut = false;
+  let onCallerAbort: (() => void) | undefined;
+  if (callerSignal) {
+    onCallerAbort = () => {
+      clearTimeout(timer);
+      controller.abort(callerSignal.reason);
+    };
+    callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort(new WorldRequestTimeoutError(url, effectiveTimeoutMs));
+  }, effectiveTimeoutMs);
+  try {
+    return await fetcher(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      throw new WorldRequestTimeoutError(url, effectiveTimeoutMs);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal && onCallerAbort) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
+  }
+}
+
+/**
+ * One bounded idempotent GET with a single retry. A transport failure
+ * (including a timeout abort) earns exactly one retry; an HTTP response —
+ * success or error status — is returned as-is and never retried, and a
+ * caller-initiated abort is propagated immediately with zero retries.
+ */
+export async function fetchWorldGet(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = WORLD_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const callerSignal = init.signal ?? undefined;
   let lastError: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetcher(url, { ...init, signal: controller.signal });
+      return await fetchWorldRequest(fetcher, url, init, timeoutMs);
     } catch (error) {
-      lastError = controller.signal.aborted ? new WorldRequestTimeoutError(url, timeoutMs) : error;
-    } finally {
-      clearTimeout(timer);
+      if (callerSignal?.aborted) {
+        throw error;
+      }
+      lastError = error;
     }
   }
   throw lastError;
@@ -443,11 +506,7 @@ export async function resolveCurrentWorldRelease(
   options: { timeoutMs?: number } = {},
 ): Promise<VerifiedWorldRelease> {
   if (!capability.trim()) throw new Error("Release unavailable: a join capability is required");
-  const rawTimeout = options.timeoutMs;
-  const timeoutMs =
-    typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0
-      ? rawTimeout
-      : WORLD_REQUEST_TIMEOUT_MS;
+  const timeoutMs = normalizeTimeoutMs(options.timeoutMs);
   const query = new URLSearchParams();
   if (world) query.set("world", world);
   const headers = { authorization: `Bearer ${capability}` };
