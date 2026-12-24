@@ -591,7 +591,8 @@ mod tests {
         // while changed values are refused without adding another receipt.
         let dir = tempfile::tempdir().unwrap();
         let journal_path = dir.path().join("journal.jsonl");
-        let (capability, issued_revision) = submit_form_to_durable_host(&journal_path, None, None).await;
+        let (capability, issued_revision) =
+            submit_form_to_durable_host(&journal_path, None, None).await;
         retry_form_on_restored_host(&journal_path, &capability, issued_revision, None).await;
     }
 
@@ -652,10 +653,7 @@ mod tests {
             .env("ID_FORM_RESTART_FIXTURE_PHASE", phase);
             cmd
         };
-        let mut original = command("crash")
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut original = command("crash").stdout(Stdio::piped()).spawn().unwrap();
         let output = original.stdout.take().unwrap();
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let reader = std::thread::spawn(move || {
@@ -796,10 +794,7 @@ mod tests {
             lost_ack["reason"]
         );
         assert_eq!(results.lock().unwrap().len(), 1);
-        assert_eq!(
-            results.lock().unwrap()[0]["attempt_id"],
-            attempt_id
-        );
+        assert_eq!(results.lock().unwrap()[0]["attempt_id"], attempt_id);
         if let Some(attempt_path) = crash_attempt_path {
             // The harness keeps the synthetic client's retry input. It never
             // delivers the server's result frame to an external client.
@@ -862,15 +857,17 @@ mod tests {
             .await;
         assert_eq!(retry_peer.next().await.unwrap()["type"], "snapshot");
 
-        let mut retried = browser_frame.unwrap_or_else(|| serde_json::json!({
-            "type": "form_result",
-            "form_id": "session-form",
-            "presentation_token": "00000000000000000000000000000000",
-            "attempt_id": "host-restart-attempt-0001",
-            "revision": issued_revision,
-            "action": "submit",
-            "values": {"name": "Ada"},
-        }));
+        let mut retried = browser_frame.unwrap_or_else(|| {
+            serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": "00000000000000000000000000000000",
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": issued_revision,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            })
+        });
         let attempt_id = retried["attempt_id"].as_str().unwrap().to_owned();
         assert_eq!(retried["values"]["name"], "Ada");
         retry_peer.say(retried.clone()).await;
@@ -918,7 +915,10 @@ mod tests {
             match std::fs::read(path) {
                 Ok(bytes) => return serde_json::from_slice(&bytes).unwrap(),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    assert!(std::time::Instant::now() < deadline, "browser frame timed out");
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "browser frame timed out"
+                    );
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
                 Err(error) => panic!("reading test-only browser frame: {error}"),
@@ -5581,6 +5581,273 @@ mod tests {
             crate::world::journal_version_required_by(entry),
             crate::world::JOURNAL_VERSION_PROGRAM_BUNDLE
         );
+    }
+
+    // #28216 item 3 oracle: default WorldService has no tombstone set;
+    // with_tombstones isolates its clone while set_tombstones updates shared
+    // clones dynamically; operator tombstones match content_hash while author
+    // tombstones match only the full ProgramIdentity.
+    #[tokio::test]
+    async fn world_service_tombstone_set_builder_and_dynamic_updates_match_oracle() {
+        use crate::program_bundle::{ProgramSpec, export};
+        use crate::program_gallery_admission::{
+            ProgramTombstone, ReasonClass, SignedProgramTombstone, TombstoneError, TombstoneRole,
+            TombstoneSet,
+        };
+        use std::collections::BTreeSet;
+
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let author = SigningKey::from_bytes(&[51; 32]);
+        let operator = SigningKey::from_bytes(&[52; 32]);
+        let op_hex = crate::world_session::hex::encode_hex(operator.verifying_key().as_bytes());
+        let author_hex = crate::world_session::hex::encode_hex(author.verifying_key().as_bytes());
+        let trusted_ops = BTreeSet::from([op_hex.clone()]);
+
+        let bundle_a = export(
+            wasm.clone(),
+            ProgramSpec {
+                name: "alpha",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let bundle_b = export(
+            wasm,
+            ProgramSpec {
+                name: "beta",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+
+        let base = WorldService::new(
+            WorldHandle::spawn(WorldCore::new("tomb-cfg", WorldLimits::default()).unwrap()),
+            Some("admin".to_owned()),
+        );
+        // Default None allows both bundles.
+        assert!(base.check_bundle_tombstone(&bundle_a).is_ok());
+        assert!(base.check_bundle_tombstone(&bundle_b).is_ok());
+
+        // Author tombstone for alpha matches alpha only, not beta (same payload hash).
+        let mut author_set = TombstoneSet::default();
+        let author_tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle_a.identity(),
+                role: TombstoneRole::Author,
+                issuer: author_hex,
+                seq: 1,
+                issued_at: 1_800_000_001,
+                reason: ReasonClass::Policy,
+                note: None,
+            },
+            &author,
+        )
+        .unwrap();
+        author_set.apply(author_tomb, &trusted_ops).unwrap();
+
+        let with_author = base.clone().with_tombstones(author_set);
+        assert_eq!(
+            with_author.check_bundle_tombstone(&bundle_a),
+            Err(TombstoneError::Tombstoned(bundle_a.identity().content_hash))
+        );
+        assert!(with_author.check_bundle_tombstone(&bundle_b).is_ok());
+        // `with_tombstones` does not mutate the prior clone.
+        assert!(base.check_bundle_tombstone(&bundle_a).is_ok());
+
+        // `set_tombstones` mutates the shared slot observed by existing clones.
+        let base_clone = base.clone();
+        let mut op_set = TombstoneSet::default();
+        let op_tomb = SignedProgramTombstone::sign(
+            &ProgramTombstone {
+                record: bundle_a.identity(),
+                role: TombstoneRole::Operator,
+                issuer: op_hex,
+                seq: 1,
+                issued_at: 1_800_000_002,
+                reason: ReasonClass::Malware,
+                note: None,
+            },
+            &operator,
+        )
+        .unwrap();
+        op_set.apply(op_tomb, &trusted_ops).unwrap();
+        base.set_tombstones(Some(op_set));
+        assert_eq!(
+            base_clone.check_bundle_tombstone(&bundle_b),
+            Err(TombstoneError::Tombstoned(bundle_b.identity().content_hash)),
+            "operator tombstone covers every bundle sharing content_hash"
+        );
+        base.set_tombstones(None);
+        assert!(base_clone.check_bundle_tombstone(&bundle_b).is_ok());
+    }
+
+    // #28216 item 3 oracle: install_bundle_with_policy_and_scan refuses a
+    // tombstoned bundle strictly BEFORE try_reserve_module_upload / install,
+    // dynamic set_tombstones blocks subsequent sideloads, and update_bundle
+    // refuses a tombstoned candidate before reserving upload slots or charging
+    // storage quota.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn sideloaded_bundle_and_update_refuse_tombstoned_bundles_before_upload_reservation() {
+        use crate::program_bundle::{BundleInstallError, ProgramSpec, export};
+        use crate::program_gallery_admission::{
+            ProgramTombstone, ReasonClass, SignedProgramTombstone, TombstoneError, TombstoneRole,
+            TombstoneSet,
+        };
+        use crate::program_update::BundleUpdateError;
+        use iroh_blobs::store::mem::MemStore;
+        use std::collections::BTreeSet;
+
+        let wasm_v1 = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let mut wasm_v2 = wasm_v1.clone();
+        wasm_v2.extend_from_slice(&[0x00, 0x05, 0x03, b't', b's', b't', 0x01]);
+        let author = SigningKey::from_bytes(&[61; 32]);
+        let operator = SigningKey::from_bytes(&[62; 32]);
+        let op_hex = crate::world_session::hex::encode_hex(operator.verifying_key().as_bytes());
+        let trusted_ops = BTreeSet::from([op_hex.clone()]);
+
+        let bundle_v1 = export(
+            wasm_v1,
+            ProgramSpec {
+                name: "counter-tomb",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let bundle_v2 = export(
+            wasm_v2,
+            ProgramSpec {
+                name: "counter-tomb",
+                version: 2,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            &author,
+        )
+        .unwrap();
+        let v1_bytes = bundle_v1.to_bytes();
+        let v2_bytes = bundle_v2.to_bytes();
+
+        let make_op_set = |target: &crate::program_bundle::ProgramBundle| {
+            let mut set = TombstoneSet::default();
+            let tomb = SignedProgramTombstone::sign(
+                &ProgramTombstone {
+                    record: target.identity(),
+                    role: TombstoneRole::Operator,
+                    issuer: op_hex.clone(),
+                    seq: 1,
+                    issued_at: 1_800_000_010,
+                    reason: ReasonClass::Malware,
+                    note: None,
+                },
+                &operator,
+            )
+            .unwrap();
+            set.apply(tomb, &trusted_ops).unwrap();
+            set
+        };
+        let installs = |entries: &[crate::world::JournalEntry]| {
+            entries
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        entry,
+                        crate::world::JournalEntry::Committed { event }
+                            if matches!(event.kind, crate::world::WorldEventKind::ProgramInstalled { .. })
+                    )
+                })
+                .count()
+        };
+
+        let journal = CapturingJournal::default();
+        let world = WorldHandle::spawn_durable(
+            WorldCore::new("sideload-tomb", WorldLimits::default()).unwrap(),
+            Box::new(NoProgram),
+            Some(Box::new(journal.clone())),
+        );
+        let quota = Arc::new(std::sync::Mutex::new(
+            crate::account_charge::AccountStorageQuota::new(10_000_000),
+        ));
+        let service = WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()])
+            .with_storage_quota(Arc::clone(&quota), "acct-1")
+            .with_tombstones(make_op_set(&bundle_v1));
+
+        // Exhaust all upload slots to prove the tombstone check runs BEFORE
+        // `try_reserve_module_upload` (otherwise we would get Install(Unavailable)).
+        let mut permits = Vec::new();
+        while let Ok(permit) = service.try_reserve_module_upload() {
+            permits.push(permit);
+        }
+        assert_eq!(
+            service.install_bundle(Some("admin"), &v1_bytes, 5).await,
+            Err(BundleInstallError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v1.identity().content_hash
+            )))
+        );
+        assert_eq!(installs(&journal.entries()), 0);
+        drop(permits);
+
+        // Clear tombstones: non-delisted bundle_v1 installs cleanly.
+        service.set_tombstones(None);
+        let (installed_hash, _) = service
+            .install_bundle(Some("admin"), &v1_bytes, 5)
+            .await
+            .expect("non-delisted bundle installs cleanly");
+        assert_eq!(installed_hash, bundle_v1.identity().content_hash);
+        assert_eq!(installs(&journal.entries()), 1);
+
+        // Dynamically attach tombstone for bundle_v2 and exhaust upload slots:
+        // both direct install_bundle and update_bundle refuse before reserving
+        // an upload slot or charging storage quota.
+        service.set_tombstones(Some(make_op_set(&bundle_v2)));
+        let mut permits = Vec::new();
+        while let Ok(permit) = service.try_reserve_module_upload() {
+            permits.push(permit);
+        }
+        let used_before = quota.lock().unwrap().charged_by("acct-1");
+        assert_eq!(
+            service.install_bundle(Some("admin"), &v2_bytes, 5).await,
+            Err(BundleInstallError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v2.identity().content_hash
+            )))
+        );
+        assert_eq!(
+            service
+                .update_bundle(Some("admin"), &v2_bytes, 5, true)
+                .await,
+            Err(BundleUpdateError::Tombstoned(TombstoneError::Tombstoned(
+                bundle_v2.identity().content_hash
+            )))
+        );
+        assert_eq!(quota.lock().unwrap().charged_by("acct-1"), used_before);
+        assert_eq!(
+            service.active_module_hash().await.as_deref(),
+            Some(bundle_v1.identity().content_hash.as_str())
+        );
+        assert_eq!(installs(&journal.entries()), 1);
     }
 
     /// #8546: a counter release line for the update tests. Version 2's

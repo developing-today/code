@@ -3,6 +3,8 @@ id = "centipede-trail"
 name = "Centipede Trail"
 version = "0.1.0"
 description = "Shoot a segmented centipede winding down a seeded mushroom field. Hit segments turn into mushrooms and split the chain, while a flea, a spider and a scorpion keep their own clocks."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

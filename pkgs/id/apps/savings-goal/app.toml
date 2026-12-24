@@ -3,6 +3,8 @@ id = "savings-goal"
 name = "Savings Goal"
 version = "0.1.0"
 description = "Plan weekly deposits to reach a savings goal to the cent."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

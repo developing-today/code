@@ -43,3 +43,20 @@ card twice, an empty pile, a winner below the target) restores a new match.
 
 Build with `bash program/build.sh`; test with
 `roc test pkgs/id/apps/eights/program/main.roc`.
+
+## Platforms and Build
+
+Declared in `app.toml`:
+
+- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input:** `default_surface = "text"`, `line_mode = true`
+- **Web Interface:** `route = "/eights"`, `wasm_bundle = "web/eights-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 57 inline `expect` tests in `game/Game.roc`)
+
+Build and check from `pkgs/id/apps/eights/` (note: `stdio/main.roc` exists, while `stdio/build.sh` is currently absent):
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+```
