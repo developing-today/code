@@ -71,6 +71,7 @@ pub enum IdBundleError {
 
 /// One content-addressed entry inside an [`IdBundleV1`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdBundleEntry {
     /// Confined relative entry name (no leading `/`, no `..`).
     pub name: String,
@@ -84,6 +85,7 @@ pub struct IdBundleEntry {
 
 /// Complete, self-verifying `IDBUNDLE` v1 sneakernet archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IdBundleV1 {
     /// Magic format tag (`"IDBUNDLE/1"`).
     pub magic: String,
