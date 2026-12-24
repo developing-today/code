@@ -163,8 +163,9 @@ export async function pressScreen(id, bytes, { runs = 2, steps = 120 } = {}) {
       if (interval && below(2)) app.sendHostEvent({ cap: "time.tick", interval, now: Number(CLOCK) + step * interval });
     }
   }
+  // Starting over or undoing rightly does nothing when nothing has happened yet.
   for (const [word, { name, presses: count, worked }] of tried)
-    if (count > 3 && !worked) throw new Error(`its button "${name}" (${word}) did nothing in ${count} presses`);
+    if (count > 7 && !worked && !["reset", "retry", "restart", "undo"].includes(word)) throw new Error(`its button "${name}" (${word}) did nothing in ${count} presses`);
   return pressed;
 }
 

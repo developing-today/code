@@ -170,7 +170,7 @@ export const tables = {
       phrase: [[...code.padEnd(r.code_len, "·")].map(t => ({ t, tone: t === "·" ? "" : "gold" }))],
       groups: [group(undefined, Array.from({ length: 10 }, (_, n) => String((n + 1) % 10)).map(d => key(d, { stamp, code: code + d }, { off: code.length >= r.code_len || !r.allow_repeats && code.includes(d) })), "digits"),
         keys(key("Guess", code, { off: code.length !== r.code_len, tone: "primary", then: { code: "" } }), key("Delete", { stamp, code: code.slice(0, -1) }, { off: !code }), key("Hint", "hint", { off: r.hints_used >= r.hints_max }), key("Next code", "next", { tone: over ? "primary" : "" })),
-        group("Code", ["classic", "hard", "master"].map(name => key(title(name), `mode ${name}`, { on: r.mode === name }))), keys(key("Digits may repeat", r.allow_repeats ? "repeats off" : "repeats on", { on: r.allow_repeats }), key("Today's code", "daily"), key("Start over", "reset"))],
+        group("Code", ["classic", "hard", "master"].map(name => key(title(name), `mode ${name}`, { on: r.mode === name }))), keys(key("Digits may repeat", r.allow_repeats ? "repeats off" : "repeats on", { on: r.allow_repeats }), key("Today's code", "daily"), key("Start over", "reset", { off: !r.guesses && !r.hints_used }))],
       notes: [...past.map(([, , guess, bulls, cows]) => `${guess}: ${plural(Number(bulls), "bull")}, ${plural(Number(cows), "cow")}`), find(text, /^((?:Solved|Cracked|Out of|Round over|You win|The code|Not|Need|Hint).*)$/m)].filter(Boolean),
       guide: "A bull is a right digit in the right place. A cow is a right digit in the wrong place.",
       top,
