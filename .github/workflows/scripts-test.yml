@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run cargo-duplicates/pkce-verifier/arrow-eos/http-415 tests (#25835 #25837 #25838 #25840 lane-IS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_tree_duplicates_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pkce_verifier_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_arrow_ipc_eos_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_415_media_policy.py' -v
+          python3 scripts/cargo_tree_duplicates_guard.py
+          python3 scripts/pkce_verifier_guard.py
+          python3 scripts/arrow_ipc_eos_guard.py
+          python3 scripts/http_415_media_policy.py
       - name: Run cluster storage/cozystack/first-node/firmware-baseline tests (#1085 #1087 #1098 #1100 lane-IR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cluster_storage_design.py' -v
