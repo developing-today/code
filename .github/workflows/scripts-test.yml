@@ -47,6 +47,16 @@ jobs:
           python3 scripts/nix_content_store_benchmark_guard.py
           python3 scripts/six_cliff_curve_record_guard.py
           echo LANE-OO-VERIFY-PASS
+      - name: Run smoke-gate/flake-quarantine/evidence-freshness/shard-budget tests (#30740 #30724 #30093 #29822 lane-OR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_explorer_deploy_smoke_gate_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_e2e_nightly_flake_quarantine_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_cutover_evidence_freshness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_shard_runtime_budget_guard.py' -v
+          python3 scripts/id_explorer_deploy_smoke_gate_guard.py
+          python3 scripts/id_e2e_nightly_flake_quarantine_guard.py
+          python3 scripts/queue_cutover_evidence_freshness_guard.py
+          python3 scripts/id_shard_runtime_budget_guard.py
       - name: Run steward-ledger/orchestration-freshness/catalogue-regen/turso-mode tests (#4921 #5715 #22117 #6827 lane-OC)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_steward_ledger_two_read_guard.py' -v
