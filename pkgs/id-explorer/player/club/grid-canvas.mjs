@@ -1640,9 +1640,16 @@ export function abyssPanel(surface,text,r,send){
     if(body.includes("(no stock)"))row("Sold out","Return later");
     action(panel,"Talk to Vespera","talk",ended);
   }else if(quests){
-    for(const line of body.slice(1)){
-      const match=/^\[(\w+)\] (.*)/.exec(line);
+    const objectives=body.slice(1).map(line=>line.trim()).filter(Boolean);
+    panel.append(abyssNode("small","",first.slice(7).trim()));
+    for(const line of objectives){
+      const match=/^\[(\w+)\]\s*(.+)/.exec(line);
       if(match)row(match[2],prettify(match[1]));
+      else row(line,"");
+    }
+    if(!objectives.length){
+      const entry=row("No quests available","Talk to Vespera or explore the next floor.");
+      action(entry,"Talk","talk",ended);
     }
   }else{
     panel.append(abyssNode("p","",first.slice(13)),abyssNode("p","",body[1]));

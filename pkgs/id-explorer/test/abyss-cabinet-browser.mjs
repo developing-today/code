@@ -47,7 +47,10 @@ try {
   assert.equal(await choose.count(),0);
   assert.equal(await key("f").innerText(),"Shadow Step");
   await key("quests").tap();
-  assert.ok(await panel.locator(".abyss-entry").count()>0);
+  const quests=await frame.locator("#surface").innerText();
+  console.log("Quest panel",quests.slice(0,340));
+  assert.match(quests,/Quests/);
+  assert.ok(await panel.locator(".abyss-entry").count()>0,quests);
   await act("map").tap();
   const rows=frame.locator(".midway-source");
   const before=await rows.textContent();
