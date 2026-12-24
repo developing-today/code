@@ -95,3 +95,17 @@ evolution only, never on execution-budget behaviour.
 Nothing here changes the native sandbox, the guest examples, or the plaza
 ABI, and the native `WorldManifest` portability field is a separate Rust
 follow-up that does not gate this PoC.
+
+## Scheduling and deployment posture
+
+- **Worker Cron Triggers**: neither `wrangler.toml` (`id-worker-poc`, SQLite
+  `WorldObject` Durable Object) nor `d1-journal-poc/wrangler.toml`
+  (`id-d1-journal-poc`, local-only placeholder D1 bindings) declares any
+  Cloudflare `[triggers]` cron schedules.
+- **Platform inventory**: `pm-stack/platform/workers.json` lists both
+  `id-worker-poc` and `id-d1-journal-poc` as `state: "not deployed"`,
+  `deploy: "none"`, `workflow: null`, and `address: null` (proof-of-concept
+  workers not deployed for service).
+- **Schedule registry**: neither PoC worker has scheduled CI workflows or
+  Cloudflare Cron Triggers, so neither requires an entry in
+  `doc/fleet-schedule-registry.md`.
