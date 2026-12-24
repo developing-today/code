@@ -716,6 +716,11 @@ export class SuperWorld {
   // --- Server-only entitlement & achievement helpers (S5.12, S15.7, S15.16) ---
   getRole(actor,now=Date.now()){
     if(!address(actor)||isNpcId(actor)||isReservedServiceId(actor))return 'guest'
+    // Owner bootstrap (#31089): SUPER_MOD_ACTORS is a comma-separated
+    // deploy-time var of signed-in actor ids (u-…) granted curator
+    // (canModerate). No client packet can set it; unset = nobody.
+    const boot=this.env?.SUPER_MOD_ACTORS
+    if(typeof boot==='string'&&boot.split(',').map(x=>x.trim()).includes(actor))return 'curator'
     const [row]=this.sql.exec('SELECT role,expires FROM role_assignments WHERE actor=?',actor)
     if(!row||(row.expires!=null&&row.expires<=now))return 'guest'
     return isValidRole(row.role)?row.role:'guest'
@@ -2064,7 +2069,7 @@ export class SuperWorld {
             const {entries,next}=this.chatLog.page({actor:p.id,mod,
               channel:m.channel??null,cabinet:m.cabinet??null,
               before:m.before??null,limit:m.limit})
-            return {entries,next,mod}
+            return {entries,next,mod,actor:p.id}
           }
           if(!mod)return {error:'Only a mod can do that.'}
           if(m.op==='block-message'){
