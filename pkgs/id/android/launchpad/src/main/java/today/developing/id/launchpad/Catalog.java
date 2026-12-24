@@ -25,7 +25,7 @@ import java.util.Objects;
 
 import javax.net.ssl.HttpsURLConnection;
 
-/** Public metadata only. Identity, saves and discussions stay in their respective players. */
+/** Public metadata only. Identity, synced records, and discussions live in their respective players. */
 final class Catalog {
     static final String ORIGIN = CatalogRouting.ORIGIN;
     static final String STORE = CatalogRouting.STORE;
@@ -187,7 +187,7 @@ final class Catalog {
             offlineId = local ? id : null;
             primaryLabel = review ? "View in store" : room != null ? "Join room" : local ? "Live" : "Launch";
             hint = review ? "Review this release in the store before opening it."
-                    : local ? "Live uses your Launchpad ID. Offline saves stay in the offline player on this device."
+                    : local ? "Live syncs automatically with Cloudflare. Offline caches saves on this device until you reconnect."
                     : "Opens inside Launchpad. Requires a connection.";
         }
 
