@@ -26,8 +26,9 @@
 //!   window — defaults to no acceptance and no send.
 //! - No class grants query relay, completeness authority, or
 //!   cross-tenant access by itself: relay requires a separate,
-//!   explicit relay grant recorded on the policy, and the other two
-//!   are never granted by a peer class.
+//!   explicit relay grant recorded on a policy that permits outbound
+//!   operations. Completeness and cross-tenant access are never granted
+//!   by a peer class.
 //!
 //! Class changes are versioned per peer ([`PeerPolicy::policy_version`]);
 //! this matrix evaluates one policy snapshot at one instant, so a

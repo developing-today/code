@@ -297,7 +297,7 @@ proptest! {
             prop_assert!(matches!(decision, Decision::Deny(_)));
         }
 
-        // Peer classes constrain data transfer. Relay has its own explicit grant.
+        // Data transfer and relay are checked against the directional class.
         if class == PeerClass::SendOnly && op == Operation::AcceptData {
             prop_assert_eq!(decision, Decision::Deny(DenyReason::ClassForbids));
         }
@@ -305,7 +305,9 @@ proptest! {
             prop_assert_eq!(decision, Decision::Deny(DenyReason::ClassForbids));
         }
         if op == Operation::QueryRelay {
-            let expected = if relay_granted {
+            let expected = if class == PeerClass::AcceptSignedFrom {
+                Decision::Deny(DenyReason::ClassForbids)
+            } else if relay_granted {
                 Decision::Allow
             } else {
                 Decision::Deny(DenyReason::NotGrantedByClass)
