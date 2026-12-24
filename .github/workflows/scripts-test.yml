@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-MK effort/s tranche 21 guards (#12313 #6286 #22125 #19822)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ruleset_protection_evidence_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hosted_world_public_server_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reference_research_sync_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_satellite_writer_flip_guard.py' -v
+          python3 scripts/ruleset_protection_evidence_guard.py
+          python3 scripts/hosted_world_public_server_guard.py
+          python3 scripts/reference_research_sync_guard.py
+          python3 scripts/satellite_writer_flip_guard.py
+          echo LANE-MK-VERIFY-PASS
       - name: lane-MH CI tranche 12 guards (#29822 #28781 #30740 #28813)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_id_full_tier_run_guard.py' -v
