@@ -16,7 +16,7 @@ The strip reading counts ceil(wall length / roll width) drops, each as tall as t
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/wallpaper-rolls-web.wasm"`.
+`app.toml` (`id = "wallpaper-rolls"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/wallpaper-rolls`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/wallpaper-rolls-web.wasm"` (`core/App.roc` implements `wants = |_model| "{}"` and defines 22 inline `expect` checks).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
