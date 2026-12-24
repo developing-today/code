@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-stat-io/intervalprocessor/temporality/tablesample tests (#25799 #25790 #25776 #25752 lane-HH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_io_dashboard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_intervalprocessor_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_temporality_conversion.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_tablesample_review.py' -v
+          python3 scripts/pg_stat_io_dashboard.py
+          python3 scripts/otel_intervalprocessor_policy.py
+          python3 scripts/otel_temporality_conversion.py
+          python3 scripts/pg_tablesample_review.py
       - name: Run stream-upload/worker-hash/seat-convergence/pm-read-bounds tests (#28171 #27756 #18344 #14060 lane-HD)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_stream_upload_bounds.py' -v
