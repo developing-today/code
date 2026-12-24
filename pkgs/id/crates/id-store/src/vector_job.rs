@@ -542,10 +542,7 @@ impl VectorJobQueue {
     /// Number of tracked jobs currently in `phase`.
     #[must_use]
     pub fn count_in_phase(&self, phase: JobPhase) -> usize {
-        self.jobs
-            .values()
-            .filter(|job| job.phase == phase)
-            .count()
+        self.jobs.values().filter(|job| job.phase == phase).count()
     }
 
     /// Remaining attempts before `key` dead-letters, if the job exists.

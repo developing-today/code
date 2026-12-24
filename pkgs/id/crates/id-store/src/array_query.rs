@@ -155,7 +155,9 @@ impl ArraySnapshot {
     pub fn new(mut rows: Vec<QueryRow>) -> Result<Self, QueryError> {
         rows.sort_by(|a, b| cmp_address(a.address.slots(), b.address.slots()));
         for pair in rows.windows(2) {
-            if let [a, b] = pair && a.address == b.address {
+            if let [a, b] = pair
+                && a.address == b.address
+            {
                 return Err(QueryError::DuplicateAddress);
             }
         }
