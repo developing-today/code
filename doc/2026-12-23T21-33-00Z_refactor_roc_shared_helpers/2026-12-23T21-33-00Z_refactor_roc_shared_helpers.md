@@ -159,3 +159,22 @@ keep.
 A copy that a script cannot see, because it is called only inside a string
 interpolation, still shows up in the remote `roc check`, which is why every
 batch is checked before it merges.
+
+---
+
+## 2026-12-24T12-00-00Z Update: adapters, commands, backups and the package sweep
+
+- #29711 and #29732 added `Inspect.stdio` and `Inspect.stdio_resettable` to
+  id-midway-kit. 109 games' stdio mains are now one line, and built binaries
+  print byte-identical output.
+- #29712 added `WorkspaceCommands.preset` for ten apps. #29714 added
+  `WorkspaceLine` for seven apps that answer workspace commands in one
+  `message` line.
+- #29720 added id-graph's `Backup` module, the `id.backup/v2` manifest and
+  digest that `idbundle_v2.rs` verifies, for six developer-tool apps.
+- #29730 made the nightly `roc-check-apps.sh --tests` run every shared
+  package's own suite. About 45 of the 76 suites ran in no CI before, and
+  three were failing: id-interaction and id-runtime because their expects
+  compared nominal types with `==` (now fixed), and id-sprites only for its
+  generated gallery. The sweep now covers 1,489 entrypoints and 448 package
+  suites.
