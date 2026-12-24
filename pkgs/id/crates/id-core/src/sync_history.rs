@@ -146,7 +146,9 @@ impl SyncHistory {
         let exchanged = session.sent.saturating_add(session.received);
         let key = (*topic, *peer);
         let rate = self.rows.get(&key).and_then(|previous| {
-            let interval = session.completed_ms.checked_sub(previous.last_completed_ms)?;
+            let interval = session
+                .completed_ms
+                .checked_sub(previous.last_completed_ms)?;
             if interval == 0 {
                 return previous.rate_per_hour_scaled;
             }
@@ -162,15 +164,15 @@ impl SyncHistory {
                 u64::try_from(blended).unwrap_or(u64::MAX)
             }))
         });
-        if !self.rows.contains_key(&key) && self.rows.len() >= MAX_PEERS_PER_HISTORY {
-            if let Some(oldest) = self
+        if !self.rows.contains_key(&key)
+            && self.rows.len() >= MAX_PEERS_PER_HISTORY
+            && let Some(oldest) = self
                 .rows
                 .iter()
                 .min_by_key(|(row_key, record)| (record.last_completed_ms, **row_key))
                 .map(|(row_key, _)| *row_key)
-            {
-                self.rows.remove(&oldest);
-            }
+        {
+            self.rows.remove(&oldest);
         }
         self.rows.insert(
             key,
@@ -303,15 +305,27 @@ mod tests {
         history.complete(&TOPIC, &PEER, session(HOUR_MS, 10));
         let record = history.record(&TOPIC, &PEER).unwrap();
         assert_eq!(record.rate_per_hour_scaled, Some(10 * RATE_SCALE));
-        assert_eq!(history.estimated_difference(&TOPIC, &PEER, HOUR_MS), Some(0));
-        assert_eq!(history.estimated_difference(&TOPIC, &PEER, HOUR_MS * 3), Some(20));
+        assert_eq!(
+            history.estimated_difference(&TOPIC, &PEER, HOUR_MS),
+            Some(0)
+        );
+        assert_eq!(
+            history.estimated_difference(&TOPIC, &PEER, HOUR_MS * 3),
+            Some(20)
+        );
         // Partial events round up.
-        assert_eq!(history.estimated_difference(&TOPIC, &PEER, HOUR_MS + 1), Some(1));
+        assert_eq!(
+            history.estimated_difference(&TOPIC, &PEER, HOUR_MS + 1),
+            Some(1)
+        );
 
         // A quiet second hour pulls the rate down by the sample weight.
         history.complete(&TOPIC, &PEER, session(HOUR_MS * 2, 0));
         let rate = history.record(&TOPIC, &PEER).unwrap().rate_per_hour_scaled;
-        assert_eq!(rate, Some(10 * RATE_SCALE * (1_000 - RATE_WEIGHT_PER_THOUSAND) / 1_000));
+        assert_eq!(
+            rate,
+            Some(10 * RATE_SCALE * (1_000 - RATE_WEIGHT_PER_THOUSAND) / 1_000)
+        );
     }
 
     #[test]
@@ -321,7 +335,10 @@ mod tests {
         history.complete(&TOPIC, &PEER, session(HOUR_MS, 0));
         history.note_local_writes(&TOPIC, 7);
         history.note_local_writes(&[9; 32], 100);
-        assert_eq!(history.estimated_difference(&TOPIC, &PEER, HOUR_MS * 5), Some(7));
+        assert_eq!(
+            history.estimated_difference(&TOPIC, &PEER, HOUR_MS * 5),
+            Some(7)
+        );
         history.complete(&TOPIC, &PEER, session(HOUR_MS * 6, 7));
         assert_eq!(history.record(&TOPIC, &PEER).unwrap().local_since, 0);
     }
@@ -332,8 +349,14 @@ mod tests {
         history.complete(&TOPIC, &PEER, session(0, 0));
         history.complete(&TOPIC, &PEER, session(HOUR_MS, 10));
         // 1,000 chains: crossover at 35 events.
-        assert_eq!(history.choose(&TOPIC, &PEER, 1_000, HOUR_MS * 2), SyncMethod::Range);
-        assert_eq!(history.choose(&TOPIC, &PEER, 1_000, HOUR_MS * 5), SyncMethod::Log);
+        assert_eq!(
+            history.choose(&TOPIC, &PEER, 1_000, HOUR_MS * 2),
+            SyncMethod::Range
+        );
+        assert_eq!(
+            history.choose(&TOPIC, &PEER, 1_000, HOUR_MS * 5),
+            SyncMethod::Log
+        );
     }
 
     #[test]
@@ -345,15 +368,24 @@ mod tests {
             history.complete(&TOPIC, &peer, session(u64::try_from(index).unwrap(), 1));
         }
         assert_eq!(history.len(), MAX_PEERS_PER_HISTORY);
-        assert!(history.record(&TOPIC, &[0; 32]).is_none(), "the oldest row goes first");
+        assert!(
+            history.record(&TOPIC, &[0; 32]).is_none(),
+            "the oldest row goes first"
+        );
 
         let bytes = history.to_bytes().unwrap();
         assert_eq!(SyncHistory::from_bytes(&bytes).unwrap(), history);
         let mut trailing = bytes.clone();
         trailing.push(0);
-        assert_eq!(SyncHistory::from_bytes(&trailing), Err(SyncHistoryError::Malformed));
+        assert_eq!(
+            SyncHistory::from_bytes(&trailing),
+            Err(SyncHistoryError::Malformed)
+        );
         let mut future = bytes;
         future[0] = 9;
-        assert_eq!(SyncHistory::from_bytes(&future), Err(SyncHistoryError::UnsupportedVersion(9)));
+        assert_eq!(
+            SyncHistory::from_bytes(&future),
+            Err(SyncHistoryError::UnsupportedVersion(9))
+        );
     }
 }
