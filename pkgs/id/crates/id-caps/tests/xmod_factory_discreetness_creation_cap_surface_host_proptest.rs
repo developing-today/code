@@ -71,7 +71,7 @@ proptest! {
                 prop_assert_eq!(prov.digest(), prov.digest());
             }
             let denied = ledger.authorize(&child, &req, 50 + sub_quota).unwrap_err();
-            prop_assert!(matches!(denied, CreationDenial::QuotaExhausted { .. }));
+            prop_assert!(matches!(denied, CreationDenial::QuotaExhausted { .. }), "expected QuotaExhausted");
             prop_assert_eq!(ledger.used(&child.grant), sub_quota);
             prop_assert!(!ledger.exhaustion_events().is_empty());
         } else {
@@ -104,7 +104,7 @@ proptest! {
         if !certified {
             prop_assert_eq!(verdict, Err(DiscreetnessRefusal::UncertifiedScan));
         } else if include_http && !declare_all {
-            prop_assert!(matches!(verdict, Err(DiscreetnessRefusal::UndeclaredUse { .. })));
+            prop_assert!(matches!(verdict, Err(DiscreetnessRefusal::UndeclaredUse { .. })), "expected Err");
         } else if include_http {
             prop_assert!(verdict.is_err());
             let proj = sense_key_projection(&used.partition_by_purity());
@@ -153,7 +153,7 @@ proptest! {
                 Some(EditOp::Append { text: text.clone() })
             })
             .unwrap();
-        prop_assert!(matches!(outcome, RetryOutcome::Edited { rejections: 0, .. }));
+        prop_assert!(matches!(outcome, RetryOutcome::Edited { rejections: 0, .. }), "expected Edited");
 
         let final_surfaces = host.into_surfaces();
         let doc = final_surfaces

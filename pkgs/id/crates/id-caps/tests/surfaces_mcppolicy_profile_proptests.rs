@@ -80,7 +80,7 @@ proptest! {
         prop_assert!(matches!(
             surfaces.claim(&registry, &owner, "sprint", 1, 999, t0 + 2),
             Err(SurfaceError::Stale { seen: 999, current: 1, .. })
-        ));
+        ), "expected t0");
 
         let claimed = surfaces.claim(&registry, &owner, "sprint", 1, 1, t0 + 2);
         prop_assert!(claimed.is_ok());
@@ -163,10 +163,10 @@ proptest! {
         // With retention=2 and >= 3 total changes, catch_up(since=0) falls back to Snapshot.
         let sid = SurfaceId::Document("notes".to_owned());
         let catch = surfaces.catch_up(&registry, &owner, &sid, 0, 102);
-        prop_assert!(matches!(catch, Ok(CatchUp::Snapshot { .. })));
+        prop_assert!(matches!(catch, Ok(CatchUp::Snapshot { .. })), "expected Ok");
         let head = surfaces.revision();
         let catch_head = surfaces.catch_up(&registry, &owner, &sid, head, 103);
-        prop_assert!(matches!(catch_head, Ok(CatchUp::Diffs { ref changes, .. }) if changes.is_empty()));
+        prop_assert!(matches!(catch_head, Ok(CatchUp::Diffs { ref changes, .. }) if changes.is_empty()), "expected Ok");
     }
 
     #[test]

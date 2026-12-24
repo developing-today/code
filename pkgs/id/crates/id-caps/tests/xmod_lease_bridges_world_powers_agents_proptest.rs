@@ -3,7 +3,7 @@
 //! Cross-module property-based tests for the `lease_policy/bridges × world_powers
 //! × world_agents` seam (`Refs #4403`, `Refs #25105`).
 
-use id_caps::lease_policy::bridges::{
+use id_caps::lease_policy::{
     AGENT_DELEGATION_LEASE_SCOPE_DOMAIN, SESSION_AGREEMENT_LEASE_SCOPE_DOMAIN,
 };
 use id_caps::world_agents::{ConcurrencyCaps, WorldAgents};

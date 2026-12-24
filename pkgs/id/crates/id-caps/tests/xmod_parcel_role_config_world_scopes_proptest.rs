@@ -90,7 +90,7 @@ proptest! {
         prop_assert!(matches!(
             ParcelMap::new(vec![parent_rec, bad_child]),
             Err(ParcelError::OutsideParent { .. })
-        ));
+        ), "expected bad_child");
     }
 
     #[test]

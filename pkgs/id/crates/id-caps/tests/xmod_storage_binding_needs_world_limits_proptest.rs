@@ -91,7 +91,7 @@ proptest! {
             prop_assert!(matches!(
                 report.outcomes.get("state_kv"),
                 Some(BindingOutcome::Shortfall { .. })
-            ));
+            ), "expected Some");
             prop_assert!(report.shortfall_count() >= 1);
             prop_assert_eq!(report.is_launch_ready(&needs), !required);
         }

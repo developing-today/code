@@ -256,7 +256,7 @@ proptest! {
         prop_assert!(matches!(
             DrfScheduler::new(bad_pool),
             Err(QuotaCapError::ZeroPoolDimension { .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]

@@ -162,7 +162,7 @@ proptest! {
         prop_assert!(matches!(
             omitted,
             Err(SessionSynthError::ParameterIntersection { ref param, .. }) if param == "allow"
-        ));
+        ), "expected Err");
     }
 
     /// `fs.sandbox.read` scope (`per-world-user < per-world < per-user`) and mode
@@ -242,7 +242,7 @@ proptest! {
         prop_assert!(matches!(
             err,
             Err(SessionSynthError::DisallowedCapability { ref capability, .. }) if capability == &bad_name
-        ));
+        ), "expected Err");
 
         // Any valid registered capability absent from `decl.offered_capabilities` must
         // fail closed with `ClientOfferWidening`.
@@ -255,7 +255,7 @@ proptest! {
             prop_assert!(matches!(
                 widen_err,
                 Err(SessionSynthError::ClientOfferWidening { cap: ref got }) if got == cap
-            ));
+            ), "expected Err");
         }
     }
 }

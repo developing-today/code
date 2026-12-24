@@ -98,7 +98,7 @@ proptest! {
         prop_assert!(matches!(
             CapName::parse(&unknown),
             Err(CapProfileError::UnknownCap { .. })
-        ));
+        ), "expected Err");
 
         let doc = CapRequirementsDoc {
             schema_version: 1,
@@ -121,7 +121,7 @@ proptest! {
         prop_assert!(matches!(
             TypedCapProfile::from_doc(&bad_doc),
             Err(CapProfileError::UnknownCap { .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]

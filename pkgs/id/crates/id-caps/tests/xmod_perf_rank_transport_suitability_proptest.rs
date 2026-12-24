@@ -167,7 +167,7 @@ proptest! {
         prop_assert!(matches!(
             wrong_host,
             PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch { .. })
-        ));
+        ), "expected Refused");
 
         let bad_digest =
             assess_fixture_update_budget(&decl, Some(&ev), "host-alpha", "not-hex", required_ups);

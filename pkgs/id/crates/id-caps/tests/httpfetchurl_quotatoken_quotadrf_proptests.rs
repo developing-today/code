@@ -115,7 +115,7 @@ proptest! {
                     &holder,
                     child_pk,
                 );
-                prop_assert!(matches!(wide_ttl, Err(QuotaCapError::TtlWidening { .. })));
+                prop_assert!(matches!(wide_ttl, Err(QuotaCapError::TtlWidening { .. })), "expected Err");
             }
         }
     }

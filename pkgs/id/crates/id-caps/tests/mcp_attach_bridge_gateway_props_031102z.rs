@@ -140,20 +140,20 @@ proptest! {
         prop_assert!(matches!(
             session.tool_action(&unknown_name, &json!({})),
             Err(BridgeError::UnknownTool { .. })
-        ));
+        ), "expected Err");
 
         // Mutating any definition triggers DefinitionChanged and terminates the session.
         let mut drifted = defs;
         drifted[mut_idx].ceiling.push_str(&extra_suffix);
         let drift_res = session.verify_definitions(&drifted);
-        prop_assert!(matches!(drift_res, Err(BridgeError::DefinitionChanged { .. })));
+        prop_assert!(matches!(drift_res, Err(BridgeError::DefinitionChanged { .. })), "expected Err");
         prop_assert!(session.is_terminated());
 
         // Subsequent tool_action calls fail closed with Terminated.
         prop_assert!(matches!(
             session.tool_action("world.leave", &json!({})),
             Err(BridgeError::Terminated)
-        ));
+        ), "expected Err");
     }
 
     /// `mcp_gateway::alias_for` is deterministic and non-empty, and `McpGateway`

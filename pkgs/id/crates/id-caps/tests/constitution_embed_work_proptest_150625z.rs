@@ -154,7 +154,7 @@ proptest! {
         let eval = evaluate_embed(&host, &child, &channels, &BTreeSet::new(), &PROVIDER_REGISTRY);
         if coupled {
             prop_assert_eq!(eval.kind, EmbedKind::DataCoupled);
-            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
+            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }), "expected Union");
             prop_assert_eq!(
                 !eval.exfiltration_warnings.is_empty(),
                 direction.carries_host_data()
@@ -162,7 +162,7 @@ proptest! {
             prop_assert_eq!(eval.host_reducer_level, PurityLevel::L5FetchImpure);
         } else {
             prop_assert_eq!(eval.kind, EmbedKind::ViewportOnly);
-            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }));
+            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate");
             prop_assert!(eval.exfiltration_warnings.is_empty());
         }
 
@@ -172,7 +172,7 @@ proptest! {
             prop_assert!(!eval.admitted());
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "host".to_owned(),
-            }));
+            }), "condition must hold");
         }
 
         let unknown_child = cap_profile(&["custom.unannotated.cap"]);

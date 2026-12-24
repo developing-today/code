@@ -101,7 +101,7 @@ proptest! {
             &mut store,
             base_time,
         );
-        prop_assert!(matches!(wrong, Err(JoinRefusal::WrongWorld { .. })));
+        prop_assert!(matches!(wrong, Err(JoinRefusal::WrongWorld { .. })), "expected Err");
         prop_assert_eq!(world.events().last().unwrap().kind.as_str(), EVENT_AGENT_JOIN_REFUSED);
 
         // Fill up to cap distinct agents.

@@ -85,9 +85,9 @@ proptest! {
         let diff = diff_locks(&before, &after);
         match (has_before, has_after) {
             (false, false) => prop_assert!(diff.is_empty()),
-            (false, true) => prop_assert!(matches!(diff.as_slice(), [LockChange::Added { verb: Verb::Speak, .. }])),
-            (true, false) => prop_assert!(matches!(diff.as_slice(), [LockChange::Removed { verb: Verb::Speak, .. }])),
-            (true, true) => prop_assert!(matches!(diff.as_slice(), [LockChange::Changed { verb: Verb::Speak, .. }])),
+            (false, true) => prop_assert!(matches!(diff.as_slice(), [LockChange::Added { verb: Verb::Speak, .. }]), "condition must hold"),
+            (true, false) => prop_assert!(matches!(diff.as_slice(), [LockChange::Removed { verb: Verb::Speak, .. }]), "condition must hold"),
+            (true, true) => prop_assert!(matches!(diff.as_slice(), [LockChange::Changed { verb: Verb::Speak, .. }]), "condition must hold"),
         }
 
         // lock_or_pass returns Const(true) when absent.
@@ -243,7 +243,7 @@ proptest! {
             prop_assert!(matches!(
                 ledger.authorize(&cap, &req, expires_at + 1),
                 Err(CreationDenial::Expired { .. })
-            ));
+            ), "expected expires_at");
         }
 
         let mut last_digest = None;
@@ -261,7 +261,7 @@ proptest! {
         prop_assert!(matches!(
             ledger.authorize(&cap, &req, expires_at - 1),
             Err(CreationDenial::QuotaExhausted { .. })
-        ));
+        ), "expected expires_at");
         prop_assert_eq!(ledger.used(&cap.id), quota);
         prop_assert_eq!(ledger.exhaustion_events().len(), 1);
     }

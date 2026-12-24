@@ -190,7 +190,7 @@ proptest! {
 
         let res = cap.attenuate(new_exp, rel_ceiling(probe_seq));
         if new_exp > base_exp {
-            prop_assert!(matches!(res, Err(CeilingAttenuateError::LaterExpiry { .. })));
+            prop_assert!(matches!(res, Err(CeilingAttenuateError::LaterExpiry { .. })), "expected Err");
         } else if probe_seq > base_seq {
             prop_assert!(matches!(res, Err(CeilingAttenuateError::RaisedCeiling)));
         } else {

@@ -191,7 +191,7 @@ proptest! {
         prop_assert!(matches!(
             validate_specializations(&bad_id, None, &PROVIDER_REGISTRY),
             Err(SpecializationError::NonCanonicalField { field: "id", .. })
-        ));
+        ), "expected None");
     }
 
     #[test]
@@ -231,7 +231,7 @@ proptest! {
         prop_assert!(reg_report
             .findings
             .iter()
-            .any(|f| matches!(f, ParityDriftFinding::EpochRegression { .. })));
+            .any(|f| matches!(f, ParityDriftFinding::EpochRegression { .. })), "expected EpochRegression");
 
         // Platform mismatch is Blocking.
         let other_plat = PlatformParitySnapshot {
@@ -243,7 +243,7 @@ proptest! {
         prop_assert!(plat_report
             .findings
             .iter()
-            .any(|f| matches!(f, ParityDriftFinding::PlatformMismatch { .. })));
+            .any(|f| matches!(f, ParityDriftFinding::PlatformMismatch { .. })), "expected PlatformMismatch");
     }
 
     #[test]

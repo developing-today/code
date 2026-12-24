@@ -71,7 +71,7 @@ proptest! {
                 admitted += 1;
                 prop_assert_eq!(world.events().last().unwrap().kind, EVENT_AGENT_JOIN);
             } else {
-                prop_assert!(matches!(res, Err(JoinRefusal::RoleAtCap { cap: c, .. }) if c == cap));
+                prop_assert!(matches!(res, Err(JoinRefusal::RoleAtCap { cap: c, .. }) if c == cap), "expected Err");
                 prop_assert_eq!(world.events().last().unwrap().kind, EVENT_AGENT_JOIN_REFUSED);
             }
         }
@@ -137,7 +137,7 @@ proptest! {
             &mut store,
             10,
         );
-        prop_assert!(matches!(wrong, Err(JoinRefusal::WrongWorld { .. })));
+        prop_assert!(matches!(wrong, Err(JoinRefusal::WrongWorld { .. })), "expected Err");
 
         let outside = world.join(
             make_grant(agent, &world_name, "scout", &other_world),

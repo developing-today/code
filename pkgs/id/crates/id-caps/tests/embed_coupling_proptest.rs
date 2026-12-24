@@ -47,7 +47,7 @@ proptest! {
         prop_assert!(eval.admitted());
         prop_assert_eq!(eval.kind, EmbedKind::ViewportOnly);
         prop_assert_eq!(eval.envelope_level, eval.host_reducer_level.max(eval.child_level));
-        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }));
+        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate");
         prop_assert!(eval.exfiltration_warnings.is_empty());
     }
 
@@ -108,7 +108,7 @@ proptest! {
             prop_assert!(eval.refusals.iter().any(|r| matches!(
                 r,
                 EmbedRefusal::UnannotatedProviders { names } if *names == all_unknown
-            )));
+            )), "expected UnannotatedProviders");
         }
     }
 

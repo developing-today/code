@@ -127,11 +127,11 @@ proptest! {
         let added = diff_locks(&empty, &with_role);
         prop_assert_eq!(added.len(), 1);
         prop_assert_eq!(added[0].verb(), Verb::Speak);
-        prop_assert!(matches!(added[0], LockChange::Added { verb: Verb::Speak, nodes: 1, depth: 1 }));
+        prop_assert!(matches!(added[0], LockChange::Added { verb: Verb::Speak, nodes: 1, depth: 1 }), "expected Added");
 
         let removed = diff_locks(&with_role, &empty);
         prop_assert_eq!(removed.len(), 1);
-        prop_assert!(matches!(removed[0], LockChange::Removed { verb: Verb::Speak, nodes: 1, depth: 1 }));
+        prop_assert!(matches!(removed[0], LockChange::Removed { verb: Verb::Speak, nodes: 1, depth: 1 }), "expected Removed");
 
         // Probe with neither role nor tag fails the new lock -> adding narrows, removing widens.
         let mut role_only = AdmissionFacts {
@@ -201,9 +201,9 @@ proptest! {
         prop_assert!(!http_fetch_entry_admits(&with_port, &https_default));
 
         // Wildcards, schemes in entries, credentials in URLs, and non-HTTP schemes are refused.
-        prop_assert!(validate_http_fetch_entry(&format!("*.{expected_host}")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("*.{expected_host}")).is_err(), "condition must hold");
         prop_assert!(validate_http_fetch_entry(&https_default).is_err());
-        prop_assert!(validate_http_fetch_url(&format!("https://user:pass@{expected_host}/")).is_err());
-        prop_assert!(validate_http_fetch_url(&format!("ftp://{expected_host}/file")).is_err());
+        prop_assert!(validate_http_fetch_url(&format!("https://user:pass@{expected_host}/")).is_err(), "condition must hold");
+        prop_assert!(validate_http_fetch_url(&format!("ftp://{expected_host}/file")).is_err(), "condition must hold");
     }
 }

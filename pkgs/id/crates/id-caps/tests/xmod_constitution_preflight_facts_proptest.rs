@@ -24,7 +24,8 @@ use id_caps::constitution_workflow::{
 };
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::roc_world_platform_declaration;
-use id_caps::preflight::{DeclaredSide, OfferedSide, PreflightRefusal, ScannedSide, preflight};
+use id_caps::cap_agreement::PreflightRefusal;
+use id_caps::preflight::{DeclaredSide, OfferedSide, ScannedSide, preflight};
 use id_caps::preflight_text::{render_compatibility, render_refusal};
 use id_caps::world_facts::{
     FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts, WORLD_FACTS_FORMAT_VERSION,
@@ -165,7 +166,7 @@ proptest! {
         prop_assert!(matches!(
             decoded_signed.verify_and_validate(&platform, Some(epoch)),
             Err(WorldFactsRefusal::EpochNotForward { .. })
-        ));
+        ), "expected Some");
 
         // Flipping a byte in the wire signature fails verification.
         let mut tampered = wire;

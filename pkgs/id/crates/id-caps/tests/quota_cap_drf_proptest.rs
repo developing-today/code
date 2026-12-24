@@ -177,7 +177,7 @@ proptest! {
             prop_assert!(matches!(
                 sched.advance_fence_epoch(&lease_id, new_epoch - 1),
                 Err(QuotaCapError::FenceEpochRegression { .. })
-            ));
+            ), "expected new_epoch");
         }
 
         prop_assert_eq!(sched.pool_remaining(), pool);
@@ -221,7 +221,7 @@ proptest! {
         prop_assert!(matches!(
             sched.release_allocation("t-exp", rvec(6, 0, 0, 0, 0, 0)),
             Err(QuotaCapError::OverRelease { .. })
-        ));
+        ), "expected rvec");
         // Before deadline: no expiry reclamation.
         prop_assert!(sched.reclaim_expired(ttl_ms - 1).is_empty());
         // At deadline: tenant is reclaimed and pool fully restored.

@@ -223,7 +223,7 @@ proptest! {
         prop_assert!(matches!(
             storage_needs_from_app_toml(&non_pos),
             Err(StorageNeedsError::InvalidValue { field: "max_bytes", .. })
-        ));
+        ), "expected Err");
     }
 
     #[test]
@@ -275,7 +275,7 @@ proptest! {
         prop_assert!(matches!(
             storage_needs_from_app_toml(&bad_ret_doc),
             Err(StorageNeedsError::InvalidValue { field: "retention", .. })
-        ));
+        ), "expected Err");
     }
 }
 
