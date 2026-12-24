@@ -1,14 +1,14 @@
 # Abyss Ledger
 
-A pure, deterministic, persistent Roc roguelike inspired by *NetHack*, *Brogue*, *Caves of Qud*, and *Hades*. Built on `id-roguelike`, `id-rpg-core`, and `id-replay-overlay`.
+A pure, deterministic, persistent Roc roguelike inspired by _NetHack_, _Brogue_, _Caves of Qud_, and _Hades_. Built on `id-roguelike`, `id-rpg-core`, and `id-replay-overlay`.
 
 ## Features
 
 - **4 Playable Classes** (`class <name>`):
-  - `warden` — High HP/shield defender with *Aegis Bash* (`Iron Halberd`, `Chain Hauberk`).
-  - `arcanist` — High-mana spellcaster with *Void Bolt* (`Runed Staff`, `Scholar Hood`).
-  - `scout` — Fast evade-focused striker with *Shadow Step* (`Twin Daggers`, `Scout Ring`).
-  - `artificer` — Balanced tinkerer with *Turret Pulse* (`Brass Wrench`, extra tonics/gold).
+  - `warden` — High HP/shield defender with _Aegis Bash_ (`Iron Halberd`, `Chain Hauberk`).
+  - `arcanist` — High-mana spellcaster with _Void Bolt_ (`Runed Staff`, `Scholar Hood`).
+  - `scout` — Fast evade-focused striker with _Shadow Step_ (`Twin Daggers`, `Scout Ring`).
+  - `artificer` — Balanced tinkerer with _Turret Pulse_ (`Brass Wrench`, extra tonics/gold).
 - **Seeded Multi-Floor Procedural Dungeon (`Progression`)**:
   - 19×11 dungeon grid generated deterministically from `(run_seed, floor, heat_level)`.
   - Biomes: `crypt`, `catacombs`, `foundry`, `sanctum`, `abyss`.
@@ -17,39 +17,54 @@ A pure, deterministic, persistent Roc roguelike inspired by *NetHack*, *Brogue*,
 - **Inventory & Equipment (`Inventory`)**:
   - Weight- and slot-bounded bag (12 slots / 60 weight), 6 gear slots (`weapon`, `armor`, `helm`, `ring`, `trinket`, `tool`), durability wear, and consumables (`tonic`, `ether`, `ward_scroll`).
 - **NPCs & Quests (`Npc`, `Quest`)**:
-  - *Vespera the Ledger-Keeper* (`M`) with schedule updates, reputation tiers, conditioned dialogue, atomic vendor stock trading, and quest hooks.
+  - _Vespera the Ledger-Keeper_ (`M`) with schedule updates, reputation tiers, conditioned dialogue, atomic vendor stock trading, and quest hooks.
   - Validated Quest DAG with prerequisite unlocking, automatic event tracking, and rewards.
 - **Persistent Run Ledger, Death Ghosts & Meta-Progression (`RunHistory`, `Progression`)**:
   - Records every attempt (`Cleared`, `Failed`, `Abandoned`), death cause, `(floor, x, y)`, loadout, score, streaks, and top nemesis.
   - Spawns visible death ghost markers (`g`) from previous failed runs on the matching floor.
-  - Earns *Abyssal Shards* for persistent unlocks (`unlock <perk>`) and scales difficulty/score via Ascension Heat (`heat <0-20>`).
+  - Earns _Abyssal Shards_ for persistent unlocks (`unlock <perk>`) and scales difficulty/score via Ascension Heat (`heat <0-20>`).
 - **Simultaneous Replay Overlay Export (`Overlay`)**:
   - `records` exports canonical JSON containing `app_result`, `history`, `ghosts`, `stats`, `profile`, `heat_mods`, and `overlay` (`id.replay-overlay/v1`, compatible with `replay-overlay.mjs`).
 
 ## Controls
 
-| Command | Action |
-|---|---|
-| `w`/`a`/`s`/`d` or `up`/`down`/`left`/`right` | Move, bump enemy/boss to strike, bump `M` to talk, step on `$`/`+`/`>` |
-| `x` / `wait` | Wait one turn (ticks status effects, enemies, boss telegraph) |
-| `f` / `skill` | Use class signature skill |
-| `z` / `use tonic\|ether\|ward` | Use a consumable |
-| `class <warden\|arcanist\|scout\|artificer>` | Select class (turn 0 or between runs) |
-| `heat <0-20>` | Set ascension heat level (turn 0 or between runs) |
-| `unlock <perk>` | Purchase meta-progression perk/relic with shards |
-| `inv` / `i`, `equip <idx>`, `unequip <slot>`, `drop <idx>` | Manage inventory & equipment |
-| `talk`, `shop`, `buy <item_id>` | Interact and trade with Vespera |
-| `quests` / `q`, `ghosts`, `ledger` / `stats` / `perks`, `help` | Inspect panels |
-| `abandon` | Abandon current run and log it to `RunHistory` |
-| `reset` / `restart` | Start a new run preserving ledger, ghosts, and meta-progression |
-| `records` | Emit JSON record bundle (including `overlay` JSON) in stdio mode |
+| Command                                                        | Action                                                                 |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `w`/`a`/`s`/`d` or `up`/`down`/`left`/`right`                  | Move, bump enemy/boss to strike, bump `M` to talk, step on `$`/`+`/`>` |
+| `x` / `wait`                                                   | Wait one turn (ticks status effects, enemies, boss telegraph)          |
+| `f` / `skill`                                                  | Use class signature skill                                              |
+| `z` / `use tonic\|ether\|ward`                                 | Use a consumable                                                       |
+| `class <warden\|arcanist\|scout\|artificer>`                   | Select class (turn 0 or between runs)                                  |
+| `heat <0-20>`                                                  | Set ascension heat level (turn 0 or between runs)                      |
+| `unlock <perk>`                                                | Purchase meta-progression perk/relic with shards                       |
+| `inv` / `i`, `equip <idx>`, `unequip <slot>`, `drop <idx>`     | Manage inventory & equipment                                           |
+| `talk`, `shop`, `buy <item_id>`                                | Interact and trade with Vespera                                        |
+| `quests` / `q`, `ghosts`, `ledger` / `stats` / `perks`, `help` | Inspect panels                                                         |
+| `abandon`                                                      | Abandon current run and log it to `RunHistory`                         |
+| `reset` / `restart`                                            | Start a new run preserving ledger, ghosts, and meta-progression        |
+| `records`                                                      | Emit JSON record bundle (including `overlay` JSON) in stdio mode       |
 
-## Targets & Verification
+## Snapshot, Restore & Capabilities
 
-- `program/main.roc` (`roc-world`)
-- `web/main.roc` + `web/build.sh` (`roc-web-wasm`)
-- `stdio/main.roc` (`roc-stdio`, uses `Game.stdio_program`)
+- **Snapshot / Restore (`game/Game.roc`):** `snapshot` emits `AL1|<base_seed>|<fnv1a64_checksum>|<escaped_cmds>` where `%`, `|`, and `\n` in commands are percent-escaped (`%25`, `%7C`, `%0A`) and `<fnv1a64_checksum>` is the 64-bit FNV-1a digest of `<base_seed>|<escaped_cmds>`. `restore` verifies the `AL1|` prefix and checksum, replays the command log from `init(seed)`, and requires an exact round-trip match (`snapshot(replayed) == raw`), falling back to `init(0)` on any mismatch.
+- **`wants` (`game/Game.roc`):** Always returns `{"v":1,"subscribe":[],"requests":[]}` (no live capability subscriptions or requests are emitted by the guest).
+
+## Manifest (`app.toml`) & Verification
+
+- **App metadata:** `id = "abyss-ledger"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "rpg", "dungeon-crawler"]`, `[program] kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/abyss-ledger"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/abyss-ledger-web.wasm"`.
+- **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns an empty subscription/request document).
+- **Targets & inline checks:**
+  - `program/main.roc` (`roc-world`)
+  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`)
+  - `stdio/main.roc` (`roc-stdio`, uses `Game.stdio_program`)
+  - `10` inline `expect` checks in `game/Game.roc`.
 
 ```bash
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app abyss-ledger
 ```
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/abyss-ledger` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and `wasm_bundle = "web/abyss-ledger-web.wasm"`.

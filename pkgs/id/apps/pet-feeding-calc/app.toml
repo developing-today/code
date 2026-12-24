@@ -3,6 +3,8 @@ id = "pet-feeding-calc"
 name = "Pet Feeding & Dose Calculator"
 version = "0.1.0"
 description = "Daily food amounts from pet weight and food energy density, plus weight-based dose arithmetic with confirm-with-your-vet framing."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

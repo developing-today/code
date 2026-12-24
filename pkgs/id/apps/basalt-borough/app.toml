@@ -3,6 +3,8 @@ id = "basalt-borough"
 name = "Basalt Borough"
 version = "0.2.0"
 description = "Lead an expedition through twelve districts and endless seeded caverns. Mine basalt, build stairs and light beacons on a route to the deep chamber."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/basalt-borough"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/basalt-borough-web.wasm"

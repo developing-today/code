@@ -1,4 +1,7 @@
 // Run with node browser-oracle.mjs from this directory. No arguments.
+// Instantiates `study-web.wasm` via `WebWasmApp` on the 14-export wasm32
+// `web_*` ABI (`../roc-web-wasm/ABI.md`, `web_abi_version() -> 1`; distinct
+// from the 16-export Plaza `plaza_*` ABI in `../roc-world/ABI.md`).
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../roc-web-wasm/web/runtime.mjs";
 
