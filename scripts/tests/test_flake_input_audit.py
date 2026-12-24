@@ -38,19 +38,25 @@ class AuditTest(unittest.TestCase):
         self.assertEqual([], audit(CLEAN))
 
     def test_undeclared_follows_flagged(self):
-        bad = CLEAN.replace('inputs.nixpkgs.follows = "nixpkgs";\n    };\n    fleet',
-                            'inputs.nixpkgs.follows = "nixpkgs-typo";\n    };\n    fleet')
+        bad = CLEAN.replace(
+            'inputs.nixpkgs.follows = "nixpkgs";\n    };\n    fleet',
+            'inputs.nixpkgs.follows = "nixpkgs-typo";\n    };\n    fleet',
+        )
         findings = audit(bad)
         self.assertEqual(1, len(findings))
         self.assertIn("nixpkgs-typo", findings[0])
 
     def test_self_follow_flagged(self):
-        bad = CLEAN.replace('pinned.follows = "fleet/nixpkgs";', 'pinned.follows = "pinned";')
+        bad = CLEAN.replace(
+            'pinned.follows = "fleet/nixpkgs";', 'pinned.follows = "pinned";'
+        )
         self.assertTrue(any("itself" in f for f in audit(bad)))
 
     def test_duplicate_url_flagged(self):
-        bad = CLEAN.replace('fleet.url = "github:dezren39/fleet";',
-                            'fleet.url = "github:nix-community/home-manager";')
+        bad = CLEAN.replace(
+            'fleet.url = "github:dezren39/fleet";',
+            'fleet.url = "github:nix-community/home-manager";',
+        )
         self.assertTrue(any("duplicate url" in f for f in audit(bad)))
 
     def test_missing_inputs_block_flagged(self):

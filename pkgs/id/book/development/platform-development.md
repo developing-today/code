@@ -196,6 +196,14 @@ A zero-difference result only covers declared roles in these artifacts.
 It does not prove accessible names, action identity, keyboard focus, or what
 assistive technology announces.
 
+### Role parity is not theme parity
+
+The role preview compares the semantic roles declared by web and native preview artifacts. A matching button role does not establish that the two button styles have the same colors, visible focus, or usable contrast. The preview neither applies the portable theme cascade nor measures those visual properties.
+
+The [portable theme decision](https://github.com/developing-today/code/blob/main/doc/2026-11-10_design_id5858.md) describes themes as token data, not executable style code. It specifies a per-token priority order: viewer accessibility, viewer preference, post, board, then platform default. A layer that does not supply a token leaves lower-priority values available. For example, if a board supplies both `surface` and `on-surface`, a viewer preference can replace only `surface`; a viewer accessibility override can still replace `on-surface`. Unrecognized custom tokens are not portable roles and should not be treated as a render failure.
+
+Record the role preview and the theme check separately. For the latter, identify the actual host, resolved token values and the winning layer; then check focus visibility and foreground/background contrast in that rendered host. A green role preview alone is not evidence that the theme cascade is implemented on that host.
+
 ## Test accessibility as an interaction
 
 Use one small portable scene to compare hosts: give a heading, two actions,

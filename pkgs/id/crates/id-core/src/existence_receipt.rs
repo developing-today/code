@@ -184,7 +184,7 @@ impl<'a> Reader<'a> {
 impl ExistsAck {
     /// Exact byte length of [`ExistsAck::canonical_bytes`] without allocating.
     #[must_use]
-    pub fn canonical_len(&self) -> usize {
+    pub const fn canonical_len(&self) -> usize {
         RECEIPT_DOMAIN.len() + 273 + self.responder.len() + self.scope.len()
     }
 

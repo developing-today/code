@@ -121,8 +121,8 @@ impl Line {
         let last_idx = self.params.len().saturating_sub(1);
         for (idx, param) in self.params.iter().enumerate() {
             out.push(' ');
-            let needs_colon =
-                idx == last_idx && (param.is_empty() || param.contains(' ') || param.starts_with(':'));
+            let needs_colon = idx == last_idx
+                && (param.is_empty() || param.contains(' ') || param.starts_with(':'));
             if needs_colon {
                 out.push(':');
             }

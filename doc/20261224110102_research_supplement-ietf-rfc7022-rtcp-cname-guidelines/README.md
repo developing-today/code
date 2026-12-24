@@ -18,10 +18,10 @@ In modern deployments, that legacy guidance breaks down in two ways:
 
 RFC 7022 obsoletes RFC 6222 and standardizes two primary classes of RTCP CNAMEs, strongly favoring **short-term persistent CNAMEs** for privacy-sensitive applications such as WebRTC (RFC 8834) and CLUE (RFC 8849):
 
-| CNAME Class | Lifetime | Primary Use Case | Privacy Property |
-| --- | --- | --- | --- |
-| **Short-Term Persistent** | Constant across all RTP sessions belonging to the same synchronization context / call; regenerated for each new session or context | WebRTC, CLUE, conferencing, general RTP endpoints | Untraceable across unrelated calls; prevents long-term user correlation |
-| **Long-Term Persistent** | Stable across sessions on a fixed host | Managed enterprise or broadcast infrastructure requiring stable identity across reconnections | Must avoid leaking private PII or colliding RFC 1918 addresses |
+| CNAME Class               | Lifetime                                                                                                                           | Primary Use Case                                                                              | Privacy Property                                                        |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| **Short-Term Persistent** | Constant across all RTP sessions belonging to the same synchronization context / call; regenerated for each new session or context | WebRTC, CLUE, conferencing, general RTP endpoints                                             | Untraceable across unrelated calls; prevents long-term user correlation |
+| **Long-Term Persistent**  | Stable across sessions on a fixed host                                                                                             | Managed enterprise or broadcast infrastructure requiring stable identity across reconnections | Must avoid leaking private PII or colliding RFC 1918 addresses          |
 
 ## 3. Generation Requirements and Cryptographic Hygiene
 

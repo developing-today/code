@@ -8,6 +8,7 @@ durable commit emits nothing and stays retryable. This helper is
 the producer-side envelope builder + dedupe ledger; it carries no
 credentials or raw webhook bodies.
 """
+
 import hashlib
 import json
 
@@ -20,12 +21,15 @@ def idempotency_key(source, scope, generation):
     return hashlib.sha256(raw).hexdigest()
 
 
-def build_notice(*, source, scope, reason, generation, committed_at,
-                 durable_commit):
+def build_notice(*, source, scope, reason, generation, committed_at, durable_commit):
     if not durable_commit:
         raise ValueError("no notice before durable commit; retry after commit")
-    for name, value in (("source", source), ("scope", scope),
-                        ("reason", reason), ("generation", generation)):
+    for name, value in (
+        ("source", source),
+        ("scope", scope),
+        ("reason", reason),
+        ("generation", generation),
+    ):
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{name} must be a non-empty string")
         lowered = value.lower()

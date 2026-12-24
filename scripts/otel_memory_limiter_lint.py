@@ -37,9 +37,7 @@ def _check_instance(name, definition, errors, warnings):
     limit_pct = definition.get("limit_percentage")
     spike_pct = definition.get("spike_limit_percentage")
     if limit_mib is None and limit_pct is None:
-        errors.append(
-            f"{name}: no limit_mib/limit_percentage; limiter cannot refuse"
-        )
+        errors.append(f"{name}: no limit_mib/limit_percentage; limiter cannot refuse")
     if limit_mib is not None:
         if spike_mib is None:
             errors.append(f"{name}: no spike_limit_mib buffer")
@@ -75,18 +73,15 @@ def validate_config(config):
         limiters = [p for p in chain if _is_memory_limiter(p)]
         used.update(limiters)
         if not limiters:
-            errors.append(
-                f"pipeline {pipeline_name}: no memory_limiter processor"
-            )
+            errors.append(f"pipeline {pipeline_name}: no memory_limiter processor")
         elif len(limiters) > 1:
             errors.append(
-                f"pipeline {pipeline_name}: memory_limiter listed "
-                f"{len(limiters)} times"
+                f"pipeline {pipeline_name}: memory_limiter listed {len(limiters)} times"
             )
         elif chain[0] != limiters[0]:
             errors.append(
                 f"pipeline {pipeline_name}: {limiters[0]} must be first, "
-                f"found after {chain[:chain.index(limiters[0])]}"
+                f"found after {chain[: chain.index(limiters[0])]}"
             )
 
     for name in sorted(used):
@@ -104,11 +99,8 @@ def validate_config(config):
             "no alert_rules supplied; wire otelcol_processor_refused_* "
             "alerts so refused data is visible"
         )
-    elif not any(
-        "otelcol_processor_refused" in str(rule) for rule in alert_rules
-    ):
+    elif not any("otelcol_processor_refused" in str(rule) for rule in alert_rules):
         errors.append(
-            "alert_rules supplied but none references "
-            "otelcol_processor_refused_*"
+            "alert_rules supplied but none references otelcol_processor_refused_*"
         )
     return errors, warnings

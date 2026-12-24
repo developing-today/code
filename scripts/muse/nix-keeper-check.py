@@ -144,7 +144,12 @@ def check_store(db, watermark):
         db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1
     ) as conn:
         count = conn.execute("select count(*) from ValidPaths").fetchone()[0]
-    if watermark.exists():
+    if watermark.exists() or watermark.is_symlink():
+        # Only a regular file is a watermark: reading a pre-planted
+        # FIFO would block the keeper forever, and a symlink/dir is
+        # another writer's doing, not a count to trust.
+        if not stat.S_ISREG(watermark.lstat().st_mode):
+            raise ValueError("invalid watermark")
         raw = watermark.read_text().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
         # watermark in any of those shapes is corruption, not a count.
@@ -168,8 +173,25 @@ def check_store(db, watermark):
     watermark.parent.mkdir(parents=True, exist_ok=True)
     # Keeper invocations are serialized by the integration's flock.
     temp = watermark.with_suffix(".tmp")
-    temp.write_text(str(max(high, count)) + "\n")
+    # The temp name is predictable: never follow a pre-planted symlink
+    # there (write_text would overwrite its target), and create the
+    # file exclusively so a race cannot substitute one either.
+    temp.unlink(missing_ok=True)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(str(max(high, count)) + "\n")
+        # Flush to storage before the rename: without this a crash can
+        # leave the renamed watermark empty, which then reads as
+        # corruption and disables collapse detection until repaired.
+        handle.flush()
+        os.fsync(handle.fileno())
     temp.replace(watermark)
+    # And make the rename itself durable.
+    dir_fd = os.open(watermark.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
     return None
 
 

@@ -1,5 +1,6 @@
 """Lane CW validator tests: #25811 JOSE OKP, #24665 RFC 8707,
 #24733 RFC 9266 tls-exporter."""
+
 import base64
 import hashlib
 import importlib.util
@@ -33,7 +34,9 @@ def jwk(crv, length, **extra):
 class JoseOkpTests(unittest.TestCase):
     def test_signing_curves_accepted_for_eddsa(self):
         for crv, length in (("Ed25519", 32), ("Ed448", 57)):
-            out = jose.validate_okp_jwk(jwk(crv, length, alg="EdDSA", use="sig"), "eddsa")
+            out = jose.validate_okp_jwk(
+                jwk(crv, length, alg="EdDSA", use="sig"), "eddsa"
+            )
             self.assertEqual(out["crv"], crv)
 
     def test_agreement_curves_rejected_for_eddsa(self):
@@ -57,16 +60,20 @@ class JoseOkpTests(unittest.TestCase):
         with self.assertRaises(jose.OkpError):
             jose.validate_okp_jwk(jwk("Ed25519", 31), "eddsa")
         with self.assertRaises(jose.OkpError):
-            jose.validate_okp_jwk({"kty": "EC", "crv": "Ed25519", "x": b64(b"\x00" * 32)}, "eddsa")
+            jose.validate_okp_jwk(
+                {"kty": "EC", "crv": "Ed25519", "x": b64(b"\x00" * 32)}, "eddsa"
+            )
         with self.assertRaises(jose.OkpError):
             jose.validate_okp_jwk(jwk("Ed25519", 32, alg="ECDH-ES"), "eddsa")
 
     def test_thumbprint_hashes_only_required_members(self):
         key = jwk("Ed25519", 32, kid="abc", use="sig", alg="EdDSA")
         required = {"crv": "Ed25519", "kty": "OKP", "x": key["x"]}
-        expected = b64(hashlib.sha256(
-            json.dumps(required, sort_keys=True, separators=(",", ":")).encode()
-        ).digest())
+        expected = b64(
+            hashlib.sha256(
+                json.dumps(required, sort_keys=True, separators=(",", ":")).encode()
+            ).digest()
+        )
         self.assertEqual(jose.okp_thumbprint(key), expected)
         # Extra members never change the thumbprint.
         self.assertEqual(jose.okp_thumbprint(jwk("Ed25519", 32)), expected)
@@ -82,8 +89,13 @@ class ResourceTests(unittest.TestCase):
         )
 
     def test_rejects_fragment_userinfo_and_relative(self):
-        for bad in ("https://api.example.com/#frag", "https://u@api.example.com",
-                    "/relative", "api.example.com", "https://api.example.com/a b"):
+        for bad in (
+            "https://api.example.com/#frag",
+            "https://u@api.example.com",
+            "/relative",
+            "api.example.com",
+            "https://api.example.com/a b",
+        ):
             with self.assertRaises(resource.ResourceError):
                 resource.canonical_resource(bad)
 
@@ -94,8 +106,10 @@ class ResourceTests(unittest.TestCase):
         )
 
     def test_unknown_and_multi_resource_are_invalid_target(self):
-        for bad in ("https://other.example.com",
-                    ["https://api.example.com", "https://files.example.com/data"]):
+        for bad in (
+            "https://other.example.com",
+            ["https://api.example.com", "https://files.example.com/data"],
+        ):
             with self.assertRaises(resource.ResourceError) as ctx:
                 resource.validate_token_request(bad, self.REGISTERED)
             self.assertEqual(ctx.exception.error, "invalid_target")
@@ -110,16 +124,23 @@ class ResourceTests(unittest.TestCase):
 
     def test_audience_must_be_exactly_self(self):
         self.assertEqual(
-            resource.validate_audience("https://api.example.com/", "https://api.example.com"),
+            resource.validate_audience(
+                "https://api.example.com/", "https://api.example.com"
+            ),
             "https://api.example.com",
         )
         self.assertEqual(
-            resource.validate_audience(["https://api.example.com"], "https://api.example.com"),
+            resource.validate_audience(
+                ["https://api.example.com"], "https://api.example.com"
+            ),
             "https://api.example.com",
         )
-        for bad in ("https://files.example.com/data",
-                    ["https://api.example.com", "https://files.example.com/data"],
-                    [], None):
+        for bad in (
+            "https://files.example.com/data",
+            ["https://api.example.com", "https://files.example.com/data"],
+            [],
+            None,
+        ):
             with self.assertRaises(resource.ResourceError):
                 resource.validate_audience(bad, "https://api.example.com")
 
@@ -127,15 +148,18 @@ class ResourceTests(unittest.TestCase):
 class TlsExporterTests(unittest.TestCase):
     def test_tls13_exact_parameters(self):
         params = exporter.validate_tls_exporter(tls_version="1.3")
-        self.assertEqual(params, {"label": "EXPORTER-Channel-Binding",
-                                  "context": b"", "length": 32})
+        self.assertEqual(
+            params, {"label": "EXPORTER-Channel-Binding", "context": b"", "length": 32}
+        )
 
     def test_wrong_label_context_or_length_rejected(self):
-        for kwargs in ({"label": "EXPORTER-Channel-Binding "},
-                       {"label": "tls-exporter"},
-                       {"context": b"x"},
-                       {"length": 16},
-                       {"length": 64}):
+        for kwargs in (
+            {"label": "EXPORTER-Channel-Binding "},
+            {"label": "tls-exporter"},
+            {"context": b"x"},
+            {"length": 16},
+            {"length": 64},
+        ):
             with self.assertRaises(exporter.ChannelBindingError):
                 exporter.validate_tls_exporter(tls_version="1.3", **kwargs)
 
@@ -146,7 +170,8 @@ class TlsExporterTests(unittest.TestCase):
 
     def test_legacy_with_ems_accepted(self):
         params = exporter.validate_tls_exporter(
-            tls_version="1.2", extended_master_secret=True)
+            tls_version="1.2", extended_master_secret=True
+        )
         self.assertEqual(params["length"], 32)
 
     def test_binding_value_is_32_bytes(self):
