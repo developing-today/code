@@ -2,7 +2,9 @@
 id = "nurikabe"
 name = "Nurikabe"
 version = "0.1.0"
-description = "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, on web, stdio and roc-world."
+description = "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/nurikabe"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/nurikabe-web.wasm"

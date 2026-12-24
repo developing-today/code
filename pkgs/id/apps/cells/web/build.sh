@@ -15,3 +15,5 @@ $WASM_TOOLS strip cells-web.wasm -o cells-web.wasm.stripped
 mv cells-web.wasm.stripped cells-web.wasm
 $WASM_TOOLS validate cells-web.wasm
 echo "Built cells-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget cells cells-web.wasm

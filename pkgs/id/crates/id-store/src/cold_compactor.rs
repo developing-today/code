@@ -339,10 +339,8 @@ impl SubjectBloom {
         match scheme {
             ProbeScheme::LegacyU16 => {
                 for index in 0..usize::from(LEGACY_BLOOM_HASHES) {
-                    let word = usize::from(u16::from_le_bytes([
-                        bytes[index * 2],
-                        bytes[index * 2 + 1],
-                    ]));
+                    let word =
+                        usize::from(u16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]]));
                     out[count] = word % bit_len;
                     count += 1;
                 }
@@ -674,10 +672,8 @@ pub fn plan(events: &[ColdEvent], config: &CompactionConfig) -> CompactionPlan {
             end += 1;
         }
         if conflict {
-            let mut hashes: Vec<[u8; 32]> = sorted[idx..end]
-                .iter()
-                .map(|event| event.hash)
-                .collect();
+            let mut hashes: Vec<[u8; 32]> =
+                sorted[idx..end].iter().map(|event| event.hash).collect();
             hashes.sort_unstable();
             hashes.dedup();
             outcome.conflicts.push(PlanConflict {
@@ -1044,7 +1040,8 @@ mod tests {
             let bytes = digest.as_bytes();
             let mut out = [0usize; 3];
             for (index, slot) in out.iter_mut().enumerate() {
-                let word = usize::from(u16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]]));
+                let word =
+                    usize::from(u16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]]));
                 *slot = word % (LEGACY_BLOOM_WORDS * 64);
             }
             out
@@ -1217,7 +1214,15 @@ mod tests {
 
         // Invalid FP rates fall back to DEFAULT_BLOOM_FP_RATE.
         let expected = SubjectBloom::size_for(10_000, DEFAULT_BLOOM_FP_RATE);
-        for bad_fp in [0.0, -0.5, 1.0, 2.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for bad_fp in [
+            0.0,
+            -0.5,
+            1.0,
+            2.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
             assert_eq!(SubjectBloom::size_for(10_000, bad_fp), expected);
         }
     }
