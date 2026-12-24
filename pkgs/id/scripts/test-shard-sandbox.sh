@@ -142,27 +142,23 @@ if [[ -n ${NIX_BUILD_TOP:-} ]] && ((${#args[@]} > batch_size)); then
     echo "Running shard $shard/$count batch $((start / batch_size + 1)): ${batch[*]}"
     # Keep nextest's fail-fast=false contract across batch boundaries.
     # Preserve the first error even when all later targets pass.
-    NEXTEST_PROFILE=ci NEXTEST_FAILURE_OUTPUT=immediate-final \
-      cargo nextest run --all-features "${batch[@]}" -E 'not test(serve_tests)' || {
+    cargo nextest run --all-features "${batch[@]}" -E 'not test(serve_tests)' || {
       rc=$?
       if ((shard_status == 0)); then shard_status=$rc; fi
       echo "Shard $shard/$count failed ($rc): ${batch[*]}" >&2
-      # The Nix build log may show only nextest's exit status. Report
-      # failures before the next batch replaces the CI profile's XML.
-      report="$target_dir/nextest/ci/junit.xml"
-      if [[ -s $report ]]; then
-        grep -B 2 -A 12 -E '<(failure|error)( |>)' "$report" >&2 || :
-      fi
     }
+    retired=0
     for arg in "${batch[@]}"; do
       # Cargo names each executable <target>-<16 hex digits>. The
       # nullglob setting above keeps absent files out of the loop.
       for binary in "$target_dir/debug/deps/${arg#--test=}"-????????????????; do
         if [[ -f $binary && -x $binary && ${binary##*-} =~ ^[0-9a-f]{16}$ ]]; then
           rm -- "$binary"
+          retired=$((retired + 1))
         fi
       done
     done
+    echo "Shard $shard/$count retired $retired test executables for ${#batch[@]} targets"
   done
 else
   cargo nextest run --all-features "${args[@]}" -E 'not test(serve_tests)'
