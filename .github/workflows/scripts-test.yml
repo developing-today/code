@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run mcpx-backlog/intent-router/oauth-conformance/grant-transfer tests (#1900 #1931 #1950 #2294 lane-GC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_backlog_order.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_intent_router.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_oauth_conformance.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_grant_pending_transfer.py' -v
+          python3 scripts/mcpx_backlog_order.py
+          python3 scripts/mcpx_intent_router.py
+          python3 scripts/mcpx_oauth_conformance.py
+          python3 scripts/grant_pending_transfer.py
       - name: Run edns-opt/bcp47/dns-ede/cbor-magic tests (#27228 #27221 #27131 #26899 lane-GD)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_edns_opt_policy.py' -v
