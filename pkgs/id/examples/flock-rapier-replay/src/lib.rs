@@ -5,6 +5,9 @@
 //! simultaneous wall contacts, a CCD projectile, and a sleeping body. A
 //! checkpoint is a same-build Rapier serialization plus the policy cursor and
 //! application event state; it is not a durable or cross-version file format.
+//!
+//! Pure native Rust Rapier 2D replay library consuming `FLOCK1` policy traces;
+//! invokes no Wasm guest ABI exports directly (see `../../roc-web-wasm/ABI.md`).
 
 use std::collections::BTreeSet;
 
