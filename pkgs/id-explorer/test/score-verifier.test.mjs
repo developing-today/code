@@ -7,7 +7,7 @@ import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { routeRuns, serveRuns } from "../src/runs.mjs";
-import { leagueResponse } from "../src/league.mjs";
+import { invalidateLeagueCache, leagueResponse } from "../src/league.mjs";
 import { advanceWitness, beginWitness, inspectMockedEffects, terminalPoints, verifyScore } from "../src/score-verifier.mjs";
 
 const owner = "u-" + "a".repeat(64);
@@ -67,7 +67,7 @@ function harness(t) {
   };
   const board = async (extra = "") => (await leagueResponse(new Request(origin + "/try/league/api?scope=bricks&cohort=all" + extra),
     league, null, () => true, env)).json();
-  return { post, env, db, board, published };
+  return { post, env, db, board, published, league };
 }
 
 async function run(runId, offline = false) {
@@ -88,7 +88,7 @@ async function run(runId, offline = false) {
 }
 
 test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and public run to one immutable result", async t => {
-  const { post, env, board, db, published } = harness(t);
+  const { post, env, board, db, published, league } = harness(t);
   const { header, frames } = await run("public-replay", true);
   header.consent.replicate = true;
   await post("start", { ...header, score: 400, liveWitness: true });
@@ -121,8 +121,10 @@ test("Oracle: Ed25519 binds a simulated terminal score, offline replay, and publ
   assert.equal(sha256HexSync(canonicalRunJson({ header: publicRun.header, frames: publicRun.frames })), signed.evidenceSha256);
   assert.deepEqual((await board()).rows[0]?.receipt, result.receipt);
   db.exec("UPDATE runs_public SET score=400");
+  invalidateLeagueCache(league);
   assert.deepEqual((await board()).rows, []);
   db.exec("UPDATE runs_public SET score=30, header_json='{}'");
+  invalidateLeagueCache(league);
   assert.deepEqual((await board()).rows, []);
 });
 

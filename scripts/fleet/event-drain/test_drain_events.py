@@ -57,6 +57,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -708,6 +709,50 @@ class TestMalformedInputsFailClosed(unittest.TestCase):
         lines = quota_lines({"current": 0, "projected": 0})
         self.assertIn("quota current: 0", lines)
         self.assertIn("quota projected: 0", lines)
+
+
+class DetectorRetryTests(unittest.TestCase):
+    def test_unchanged_signals_retry_after_cooldown(self):
+        # Oracle: one wake per set and cooldown. Neither dry runs nor
+        # inconclusive polls consume the next retry or clear a pending set.
+        detector = Path(__file__).parent / "detector/event-drain-detect.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / "runtime"
+            runtime.write_text(
+                'curl() { printf "%s" "$REPLY_JSON"; }\n'
+                "log() { :; }\nsilent() { echo silent; }\nwake() { echo wake; }\n"
+            )
+            state = Path(tmp) / "hooks/state/event-drain-due-kinds"
+
+            def poll(kind, dry="0"):
+                rows = (
+                    [[{"type": "text", "value": "drain-due:" + kind}]] if kind else []
+                )
+                reply = {"results": [{"response": {"result": {"rows": rows}}}]}
+                env = dict(
+                    os.environ,
+                    HOME=tmp,
+                    HATCH_HOOK_RUNTIME=str(runtime),
+                    TURSO_QUEUE_URL="https://fixture.invalid",
+                    TURSO_QUEUE_TOKEN="fixture",
+                    HATCH_HOOK_DRY_RUN=dry,
+                    REPLY_JSON=json.dumps(reply),
+                )
+                return subprocess.check_output(
+                    ["bash", str(detector)], env=env, text=True
+                ).strip()
+
+            self.assertEqual(poll("pr_open"), "wake")
+            self.assertEqual(poll("pr_open"), "silent")
+            os.utime(state, (1, 1))
+            self.assertEqual(poll("unknown"), "silent")
+            self.assertEqual(poll("pr_open", "1"), "wake")
+            self.assertEqual(state.stat().st_mtime, 1)
+            self.assertEqual(poll("pr_open"), "wake")
+            self.assertEqual(poll("pr_open"), "silent")
+            self.assertEqual(poll("mention"), "wake")
+            self.assertEqual(poll(""), "silent")
+            self.assertEqual(poll("mention"), "wake")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,41 @@ DateSet := {}.{
         Ok(dates) => if List.len(dates) > limit { Err(OverDateBudget) } else { Ok(dates) }
     }
 
+    ## Chronological, distinct union of two civil date lists.
+    union : List(Recurrence.Date), List(Recurrence.Date) -> Try(List(Recurrence.Date), [TooManyDates, InvalidDate])
+    union = |left, right| compose(left, right, [])
+
+    ## Chronological, distinct set difference (`base` minus `excluded`).
+    difference : List(Recurrence.Date), List(Recurrence.Date) -> Try(List(Recurrence.Date), [TooManyDates, InvalidDate])
+    difference = |base, excluded| compose(base, [], excluded)
+
+    ## Check whether a validated civil date appears in `dates`; fails closed on any invalid date.
+    contains : List(Recurrence.Date), Recurrence.Date -> Try(Bool, [InvalidDate])
+    contains = |dates, target| match (items(dates), Recurrence.day_index(target)) {
+        (Ok(entries), Ok(target_index)) => Ok(List.any(entries, |entry| entry.index == target_index))
+        _ => Err(InvalidDate)
+    }
+
+    ## Filter and order distinct valid dates within the inclusive civil range `[start, end]`.
+    in_range : List(Recurrence.Date), Recurrence.Date, Recurrence.Date -> Try(List(Recurrence.Date), [InvalidDate, InvertedRange])
+    in_range = |dates, start, end| match (Recurrence.day_index(start), Recurrence.day_index(end), items(dates)) {
+        (Ok(start_idx), Ok(end_idx), Ok(entries)) => {
+            if end_idx < start_idx {
+                Err(InvertedRange)
+            } else {
+                kept = List.fold(entries, [], |ordered, entry| {
+                    if entry.index >= start_idx and entry.index <= end_idx {
+                        insert_date(ordered, entry, 0)
+                    } else {
+                        ordered
+                    }
+                })
+                Ok(List.map(kept, |entry| entry.date))
+            }
+        }
+        _ => Err(InvalidDate)
+    }
+
 }
 
 DateItem : { date : Recurrence.Date, index : U64 }

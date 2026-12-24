@@ -72,3 +72,12 @@ node --test pm-stack/queue-bindings-export/queue-bindings-export.test.mjs   # of
 
 The exporter never writes to any queue store; it only reads the two
 dump files and writes its own output directory.
+
+## Schedule
+
+The laptop user timer (`pm-stack/queue-bindings-export/queue-bindings-export.timer`,
+installed by `pm-stack/queue-bindings-export/install-laptop.sh`) runs every 15 minutes
+(`OnCalendar=*:0/15`, `RandomizedDelaySec=20`, `Persistent=true`) and activates
+`queue-bindings-export.service` (`Type=oneshot`, `TimeoutStartSec=120`).
+Update `doc/fleet-schedule-registry.md` (Surface 2b) in the same pass whenever this
+timer cadence or unit configuration changes.

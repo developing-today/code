@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Build roc-grid.wasm against ../roc-world/platform.roc (Plaza guest ABI v1:
+# ../roc-world/ABI.md — import-free Wasm32 guest module contract).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"

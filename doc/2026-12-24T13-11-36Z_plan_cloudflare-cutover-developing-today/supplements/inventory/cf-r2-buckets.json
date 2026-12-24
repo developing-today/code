@@ -1,0 +1,26 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "buckets": [
+      { "name": "agent-inbox-mail", "creation_date": "2026-10-23T22:55:48.504Z" },
+      { "name": "atlas-ledger-snapshots", "creation_date": "2026-11-05T15:37:49.156Z" },
+      { "name": "fleet-exec", "creation_date": "2026-11-23T22:02:15.851Z" },
+      { "name": "fleet-git-rehost", "creation_date": "2026-11-24T10:35:19.979Z" },
+      { "name": "fleet-tofu-state", "creation_date": "2026-12-23T08:21:35.744Z" },
+      { "name": "hatch-personal-large-files", "creation_date": "2026-12-09T03:05:18.353Z" },
+      { "name": "id-hosted-blobs-us", "creation_date": "2026-12-20T23:04:36.554Z" },
+      { "name": "id-launchpad-graph-blobs", "creation_date": "2026-12-12T07:18:35.526Z" },
+      { "name": "id-launchpad-releases", "creation_date": "2026-12-12T06:34:03.657Z" },
+      { "name": "id-world-blobs-us", "creation_date": "2026-12-20T23:04:37.109Z" },
+      { "name": "labops-files", "creation_date": "2026-10-20T18:32:13.149Z" },
+      { "name": "message-bridge-backup", "creation_date": "2026-11-25T09:19:29.306Z" },
+      { "name": "nix-cache-nars", "creation_date": "2026-10-05T18:30:01.840Z" },
+      { "name": "pki-artifacts", "creation_date": "2026-12-24T05:15:39.244Z" },
+      { "name": "supabase-backups", "creation_date": "2026-10-21T06:49:42.669Z" },
+      { "name": "webhook-gateway-payloads", "creation_date": "2026-10-23T22:49:05.991Z" }
+    ]
+  },
+  "result_info": { "total_count": 16 }
+}

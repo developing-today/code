@@ -24,17 +24,17 @@ public class AppSessionTest {
         assertFalse(AppSession.CHECKING.signedIn);
     }
 
-    @Test public void onlyTheStableTailIsDisplayedAcrossProfileChanges() throws Exception {
+    @Test public void nicknameAndAvatarReplaceHexEvenForAccessibility() throws Exception {
         // Oracle: the last eight hex digits, including leading zeros, identify the active ID.
         Random random = new Random(714);
         for (int i = 0; i < 512; i++) {
             String tail = String.format(Locale.ROOT, "%08x", i == 0 ? 1 : random.nextInt());
             String id = "u-" + "f".repeat(56) + tail;
             AppSession active = AppSession.from(new JSONObject().put("id", id)
-                    .put("alias", "Observer " + i).put("color", i));
+                    .put("alias", "Observer " + i).put("name", "Night Owl").put("symbol", "🦉"));
             assertTrue(active.signedIn);
-            assertEquals("Account\n#" + tail, active.label);
-            assertTrue(active.description.contains("#" + tail));
+            assertEquals("🦉 Night Owl", active.label);
+            assertFalse(active.description.contains(tail));
             assertFalse(active.description.contains(id));
             assertFalse(active.description.contains("Observer"));
         }
@@ -76,6 +76,39 @@ public class AppSessionTest {
         assertSame(AppSession.UNVERIFIED, AppSession.fromJson(null));
         assertSame(AppSession.UNVERIFIED, AppSession.fromJson(""));
         assertSame(AppSession.UNVERIFIED, AppSession.fromJson("{not-json"));
-        assertSame(AppSession.UNVERIFIED, AppSession.fromJson(" ".repeat(4097)));
+        assertSame(AppSession.UNVERIFIED, AppSession.fromJson(" ".repeat(AppSession.MAX_RESPONSE_BYTES + 1)));
+    }
+
+    @Test public void validationCookieHeaderAndStatePredicatesMatchOracle() {
+        String validId = "u-" + "0".repeat(56) + "deadbeef";
+        String validToken = "a".repeat(64);
+        assertTrue(AppSession.isValidUserId(validId));
+        assertFalse(AppSession.isValidUserId(null));
+        assertFalse(AppSession.isValidUserId("u-" + "A".repeat(64)));
+        assertFalse(AppSession.isValidUserId("d-" + "0".repeat(64)));
+        assertEquals("deadbeef", AppSession.accountTail(validId));
+        assertNull(AppSession.accountTail("invalid"));
+
+        assertTrue(AppSession.isValidSessionToken(validToken));
+        assertFalse(AppSession.isValidSessionToken(null));
+        assertFalse(AppSession.isValidSessionToken("A".repeat(64)));
+        assertEquals(AppSession.SESSION_COOKIE_NAME + "=" + validToken, AppSession.cookieHeader(validToken));
+        assertNull(AppSession.cookieHeader("short"));
+
+        assertTrue(AppSession.GUEST.isGuest());
+        assertFalse(AppSession.GUEST.isChecking());
+        assertFalse(AppSession.GUEST.isUnverified());
+        assertTrue(AppSession.CHECKING.isChecking());
+        assertFalse(AppSession.CHECKING.isGuest());
+        assertTrue(AppSession.UNVERIFIED.isUnverified());
+        assertFalse(AppSession.UNVERIFIED.isGuest());
+
+        AppSession active = AppSession.fromJson("{\"id\":\"" + validId + "\"}");
+        assertFalse(active.isGuest());
+        assertFalse(active.isChecking());
+        assertFalse(active.isUnverified());
+        assertTrue(active.toString().contains("signedIn=true"));
+        assertFalse(active.toString().contains("deadbeef"));
+        assertFalse(active.toString().contains(validId));
     }
 }

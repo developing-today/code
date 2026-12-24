@@ -1,4 +1,9 @@
-//! Native `x64musl` line-oriented stdio host for `roc-stdio`.
+//! Native `x64musl` line-oriented stdio host for `roc-stdio` (see `../../platform.roc`).
+//!
+//! ABI boundary (`roc_platform_abi.zig`): calls `roc_init`, `roc_update`, and
+//! `roc_view` provided by the Roc app and exports hidden runtime symbols
+//! `roc_alloc`, `roc_dealloc`, `roc_realloc`, `roc_dbg`, `roc_expect_failed`,
+//! and `roc_crashed` (writes `[crash] ...` to stderr and exits with code `2`).
 //!
 //! Protocol:
 //! - Strictly validates `ID_DISPLAY` (`auto` | `alternate` | `primary` | `text`,

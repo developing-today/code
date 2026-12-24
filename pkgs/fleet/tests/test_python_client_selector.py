@@ -76,6 +76,36 @@ class SelectorTests(unittest.TestCase):
             ["poll", "j", "--wait=-1"],
             ["fetch", "--chunk", "0", "a", "b"],
             ["fetch", "a", "b", "extra"],
+            ["kill", ""],
+            ["poll", ""],
+            ["exec-batch", ""],
+            ["fetch", "", "b"],
+            ["fetch", "a", ""],
+            ["exec", "--", ""],
+            ["exec", "--cwd", "", "--", "x"],
+            ["run", "--cwd=", "--", "x"],
+            ["kill", " "],
+            ["poll", "\t"],
+            ["exec-batch", "  "],
+            ["fetch", " ", "b"],
+            ["fetch", "a", " "],
+            ["exec", "--", " "],
+            ["exec", "--cwd", " ", "--", "x"],
+            # Job ids are single tokens: interior whitespace/controls
+            # can never name a job, and unbounded timeout/wait values
+            # overflow downstream deadlines.
+            ["kill", "a b"],
+            ["poll", "a\tb"],
+            ["kill", "a\x7fb"],
+            ["run", "--timeout=86401", "--", "x"],
+            ["poll", "j", "--wait=86401"],
+            # Path-like arguments may contain spaces but never
+            # controls: a newline would forge journal/log lines
+            # downstream and can never name a real path here.
+            ["exec", "--cwd", "a\nb", "--", "x"],
+            ["fetch", "a\x7fb", "b"],
+            ["fetch", "a", "b\tc"],
+            ["exec-batch", "f\ng"],
         ]
         for args in invalid:
             with (
@@ -172,6 +202,27 @@ class ProcessTests(unittest.TestCase):
                 self.fleet(body)
                 with patch.object(selector, "PROBE_TIMEOUT_S", 0.08):
                     self.assertFalse(selector.probe(str(self.binary)))
+
+    def test_probe_never_killpg_after_reaping(self):
+        # Once wait() reaps the leader its pid can be recycled as an
+        # unrelated process-group id; the cleanup killpg must not fire.
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, json.dumps(DOCUMENT).encode())
+        os.close(write_fd)
+
+        class FakeProc:
+            pid = 424242
+            stdout = os.fdopen(read_fd, "rb")
+
+            def wait(self, timeout=None):
+                return 0
+
+        with (
+            patch.object(selector.subprocess, "Popen", return_value=FakeProc()),
+            patch.object(selector.os, "killpg") as killpg,
+        ):
+            self.assertTrue(selector.probe("/fake/fleet"))
+            killpg.assert_not_called()
 
     def test_probe_is_fresh_not_cached(self):
         self.fleet("print(" + repr(json.dumps(DOCUMENT)) + ")")

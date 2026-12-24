@@ -11,36 +11,87 @@ import java.util.regex.Pattern;
 /** Deliver a bounded, ordered selection only if every document has a read grant. */
 final class DocumentSelection {
     static final int LIMIT = 500;
+    static final String MIME_ANY = "*/*";
+    static final String MIME_IMAGE = "image/*";
     private static final Pattern IMAGE_ACCEPT =
             Pattern.compile("(?i)image/(?:\\*|[a-z0-9.+-]+)|\\.(?:png|jpe?g|gif|webp|avif)");
 
     private DocumentSelection() {}
 
+    static boolean isImageAccept(String token) {
+        return token != null && IMAGE_ACCEPT.matcher(token.trim()).matches();
+    }
+
+    static int maxCount(boolean multiple) {
+        return multiple ? LIMIT : 1;
+    }
+
+    static boolean isWithinBounds(boolean multiple, int count) {
+        return count >= 1 && count <= maxCount(multiple);
+    }
+
+    static int clampCount(boolean multiple, int count) {
+        if (count <= 0) return 0;
+        return Math.min(count, maxCount(multiple));
+    }
+
+    static List<String> normalizeAcceptTokens(String[] accept) {
+        if (accept == null || accept.length == 0) return Collections.emptyList();
+        LinkedHashSet<String> tokens = new LinkedHashSet<>();
+        for (String value : accept) {
+            if (value == null) continue;
+            for (String raw : value.split(",", -1)) {
+                String trimmed = raw.trim();
+                if (!trimmed.isEmpty()) tokens.add(trimmed);
+            }
+        }
+        return Collections.unmodifiableList(new ArrayList<>(tokens));
+    }
+
     // Keep mixed imports (sprite packs, notebooks) unrestricted. Pages and profile
     // image inputs get a photo-focused document picker with the same URI grants.
     static String mimeType(String[] accept) {
-        if (accept == null || accept.length == 0) return "*/*";
+        if (accept == null || accept.length == 0) return MIME_ANY;
         for (String value : accept) {
-            if (value == null) return "*/*";
+            if (value == null) return MIME_ANY;
             for (String type : value.split(",", -1)) {
-                if (!IMAGE_ACCEPT.matcher(type.trim()).matches()) {
-                    return "*/*";
+                if (!isImageAccept(type)) {
+                    return MIME_ANY;
                 }
             }
         }
-        return "image/*";
+        return MIME_IMAGE;
+    }
+
+    static boolean isImageOnly(String[] accept) {
+        return "image/*".equals(mimeType(accept));
     }
 
     static <T> List<T> collect(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
-        if (item == null || readable == null || count < 1 || count > (multiple ? LIMIT : 1)) {
+        if (item == null || readable == null || !isWithinBounds(multiple, count)) {
             return Collections.emptyList();
         }
-        LinkedHashSet<T> accepted = new LinkedHashSet<>();
+        LinkedHashSet<T> accepted = new LinkedHashSet<>(Math.min(count, LIMIT) * 2);
         for (int i = 0; i < count; i++) {
             T value = item.apply(i);
             if (value == null || !readable.test(value)) return Collections.emptyList();
             accepted.add(value);
         }
-        return new ArrayList<>(accepted);
+        return Collections.unmodifiableList(new ArrayList<>(accepted));
+    }
+
+    static <T> List<T> collectReadablePrefix(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
+        int bounded = clampCount(multiple, count);
+        if (item == null || readable == null || bounded == 0) {
+            return Collections.emptyList();
+        }
+        LinkedHashSet<T> accepted = new LinkedHashSet<>(bounded * 2);
+        for (int i = 0; i < bounded; i++) {
+            T value = item.apply(i);
+            if (value != null && readable.test(value)) {
+                accepted.add(value);
+            }
+        }
+        return Collections.unmodifiableList(new ArrayList<>(accepted));
     }
 }

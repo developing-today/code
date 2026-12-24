@@ -120,4 +120,35 @@ public class CatalogSuperRouteTest {
         assertEquals(CatalogRouting.ORIGIN + "/try/reach/",
                 CatalogRouting.resolveDestination("aurora-reach", "id", 1, "/try/reach/", null));
     }
+
+    @Test public void oracle_supportsRoomAndFlagshipAndLengthBoundaries() {
+        assertTrue(CatalogRouting.supportsRoom("irc"));
+        assertTrue(CatalogRouting.supportsRoom("phpbb"));
+        assertFalse(CatalogRouting.supportsRoom("super"));
+        assertFalse(CatalogRouting.supportsRoom("chess"));
+        assertFalse(CatalogRouting.supportsRoom(null));
+
+        assertTrue(CatalogRouting.isFlagshipLaunch("aurora", "/try/reach/aurora/"));
+        assertTrue(CatalogRouting.isFlagshipLaunch("aurora", "/try/realms/aurora.html"));
+        assertTrue(CatalogRouting.isFlagshipLaunch("any", "/try/live/"));
+        assertFalse(CatalogRouting.isFlagshipLaunch("aurora", "/try/super/"));
+        assertFalse(CatalogRouting.isFlagshipLaunch(null, "/try/live/"));
+        assertFalse(CatalogRouting.isFlagshipLaunch("aurora", null));
+
+        StringBuilder maxId = new StringBuilder();
+        for (int i = 0; i < 256; i++) maxId.append('a');
+        assertTrue(CatalogRouting.validId(maxId.toString()));
+        assertFalse(CatalogRouting.validId(maxId.toString() + "a"));
+        assertFalse(CatalogRouting.validId("-leading"));
+        assertFalse(CatalogRouting.validId("_leading"));
+
+        StringBuilder maxRoom = new StringBuilder();
+        for (int i = 0; i < 48; i++) maxRoom.append('r');
+        assertTrue(CatalogRouting.validRoom(maxRoom.toString()));
+        assertFalse(CatalogRouting.validRoom(maxRoom.toString() + "r"));
+        assertFalse(CatalogRouting.validRoom("-room"));
+
+        assertFalse(CatalogRouting.isOfflineEligible(true, "chess", "app", 1, "/try/player/?app=chess", "lobby", false));
+        assertFalse(CatalogRouting.isOfflineEligible(true, "chess", "app", 1, "/try/player/?app=chess", null, true));
+    }
 }

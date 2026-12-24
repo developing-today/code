@@ -1,6 +1,6 @@
 # pm-service Worker (CF-5c, #14969): the hosted edition of the PM
 # service's read API (#12828), served from the tenant plane's
-# Turso/libSQL DB through the async store layer.
+# jurisdiction-selected D1 store.
 #
 # Deployment secrets (PM_OAUTH_CLIENT_SECRET) are managed separately in
 # Cloudflare Worker secrets; non-secret D1 database IDs and OAuth provider
@@ -13,8 +13,8 @@
 #   PM_OAUTH_CLIENT_SECRET (secret) provider client secret
 # Without these bindings/config values (or PM_OAUTH_CLIENT_SECRET) the
 # Worker fails closed with 503; there is no global single-tenant fallback.
-# Note: full interactive OIDC login callback also requires #9077 custom
-# idp-provider binding_id/roles claims in the ID token.
+# Google authenticates a linked subject. D1 supplies live PM grants.
+# The devtoday provider signs its own account/client-scoped binding_id.
 # VERSION is a plain var stamped by the deploy workflow with the
 # full commit SHA on every versions upload (design §4); /health
 # reports it and the deploy's health gate requires the match.
@@ -47,6 +47,11 @@ database_name = "pm-service"
 database_id = "62ba1f0d-1a49-4542-81f0-273685f986fd"
 
 [vars]
+# The PM schema is per-tenant. Never authorize a second tenant merely
+# because it uses the same jurisdiction as a configured Worker binding.
+PM_BROWSER_BINDING_ID = "00000000000000000000000000014969"
+PM_BROWSER_DATABASE_ID = "62ba1f0d-1a49-4542-81f0-273685f986fd"
+PM_BROWSER_JURISDICTION = "us"
 PM_OAUTH_ISSUER = "https://accounts.google.com"
 PM_OAUTH_AUTHORIZATION_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 PM_OAUTH_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
