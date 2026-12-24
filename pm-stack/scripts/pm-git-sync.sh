@@ -132,14 +132,16 @@ if [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
       fi
     fi
     if [ -n "$symlink_found" ]; then
-      echo "pm-git-sync: ALERT (#12520) FAIL quarantine destination for untracked '$path' passes through a symlink ($dest_dir) — not moving or pulling; merged changes stop deploying until this is resolved"
+      printf 'pm-git-sync: ALERT (#12520) FAIL quarantine destination for untracked %q passes through a symlink (%q) — not moving or pulling; merged changes stop deploying until this is resolved\n' "$path" "$dest_dir"
       exit 1
     fi
     if ! mkdir -p "$dest_dir" || ! mv -n -- "$path" "$dest" || [ -e "$path" ] || [ -L "$path" ]; then
-      echo "pm-git-sync: ALERT (#12520) FAIL could not move untracked '$path' to $dest — not pulling; merged changes stop deploying until this is resolved"
+      printf 'pm-git-sync: ALERT (#12520) FAIL could not move untracked %q to %q — not pulling; merged changes stop deploying until this is resolved\n' "$path" "$dest"
       exit 1
     fi
-    echo "pm-git-sync: moved untracked '$path' -> $dest"
+    # %q: an untracked filename containing a newline must not forge
+    # extra journal lines (e.g. a fake "ok" line) when it is logged.
+    printf 'pm-git-sync: moved untracked %q -> %q\n' "$path" "$dest"
     moved=$((moved + 1))
   done < <(git ls-files --others --exclude-standard -z)
   echo "pm-git-sync: moved $moved untracked file(s) out of $REPO into $qdir"

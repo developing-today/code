@@ -419,12 +419,19 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</form>");
             }
             "field" => {
+                // #22028: a whitespace-only name/label is no accessible
+                // name (WCAG 4.1.2); fall through like a missing one.
                 let name = attrs
                     .get("name")
                     .or_else(|| attrs.get("id"))
                     .map(String::as_str)
+                    .filter(|t| !t.trim().is_empty())
                     .unwrap_or("input");
-                let label = attrs.get("label").map(String::as_str).unwrap_or(name);
+                let label = attrs
+                    .get("label")
+                    .map(String::as_str)
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or(name);
                 let input_type = match attrs.get("kind").map(String::as_str) {
                     Some("secret" | "password") => "password",
                     Some("number") => "number",
@@ -1783,6 +1790,19 @@ mod tests {
                         Some("Named"),
                     ),
                     el("button", BTreeMap::new(), Some(" ")),
+                    el(
+                        "field",
+                        BTreeMap::from([
+                            ("name".into(), "email".into()),
+                            ("label".into(), "  ".into()),
+                        ]),
+                        None,
+                    ),
+                    el(
+                        "field",
+                        BTreeMap::from([("name".into(), " ".into())]),
+                        None,
+                    ),
                 ],
             },
             actions: vec![
@@ -1819,6 +1839,16 @@ mod tests {
             "{html}"
         );
         assert!(html.contains(">a2</button>"), "{html}");
+        // Whitespace-only field label/name fall back the same way.
+        assert!(
+            html.contains("<label for=\"id-field-email\">email: </label>"),
+            "{html}"
+        );
+        assert!(html.contains("aria-label=\"email\""), "{html}");
+        assert!(
+            html.contains("<label for=\"id-field-input\">input: </label>"),
+            "{html}"
+        );
     }
 
     #[test]

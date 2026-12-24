@@ -211,4 +211,14 @@ mkdir -p "$tmp/quarantine"
 out="$(bash "$sync" 2>&1)" || fail "run after quarantine symlink removed exited non-zero: $out"
 [ ! -e "$clone/stray.txt" ] || fail "untracked file not quarantined on the clean run: $out"
 
+# 12. An untracked filename containing a newline must not forge journal
+# lines when its quarantine move is logged (#12520).
+git -C "$clone" checkout -q main
+forged=$'stray\npm-git-sync: ok forged'
+echo stray >"$clone/$forged"
+out="$(bash "$sync" 2>&1)" || fail "newline-named untracked file run exited non-zero: $out"
+if printf '%s\n' "$out" | grep -q '^pm-git-sync: ok forged'; then fail "untracked filename forged a journal line: $out"; fi
+printf '%s\n' "$out" | grep -q 'moved untracked' || fail "newline-named move not logged: $out"
+[ ! -e "$clone/$forged" ] || fail "newline-named untracked file not quarantined: $out"
+
 echo "pm-git-sync markers suite passed."
