@@ -3944,11 +3944,13 @@ mod proptests {
             let mut tampered = encoded;
             let idx = flip_idx % tampered.len();
             tampered[idx] ^= 0x01;
-            prop_assert!(matches!(
-                decode_verified_route_state_envelope(&tampered),
-                Err(DefaultHomeStoreError::CorruptBlob { .. }),
+            prop_assert!(
+                matches!(
+                    decode_verified_route_state_envelope(&tampered),
+                    Err(DefaultHomeStoreError::CorruptBlob { .. })
+                ),
                 "expected CorruptBlob"
-            ));
+            );
         }
 
         #[test]
