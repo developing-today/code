@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NB feature tranche 43 guards (#23598 #23600 #23603 #23604)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_arcade_timing_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_settlement_ledger_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_puzzle_access_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_coop_projection_guard.py' -v
+          python3 scripts/midway_arcade_timing_guard.py
+          python3 scripts/midway_settlement_ledger_guard.py
+          python3 scripts/midway_puzzle_access_guard.py
+          python3 scripts/midway_coop_projection_guard.py
+          echo LANE-NB-VERIFY-PASS
       - name: lane-NC priority/high tranche 24 guards (#9570 #13948 #10389 #9093)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_event_pipeline_hook_drain_guard.py' -v
