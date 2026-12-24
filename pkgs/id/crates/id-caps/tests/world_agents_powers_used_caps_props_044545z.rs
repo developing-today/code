@@ -171,7 +171,7 @@ proptest! {
         // construction, so draw from real catalog names.
         used_items in prop::collection::btree_set(
             prop::sample::select(vec![
-                "time.now", "chat.say", "records.read", "http.fetch", "world.join", "kv.get",
+                "time.now", "chat.say", "records.read", "http.fetch", "world.info", "kv.get",
             ])
             .prop_map(|s| s.to_owned()),
             0..6,

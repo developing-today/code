@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::cap_baseline::{BaselineHistoryKind, BaselineStore, CapBaseline};
-use id_caps::cap_class::{CAP_CLASS_TABLE_VERSION, CLASS_CHAT_READ, CLASS_NET_OUT};
+use id_caps::cap_class::{CAP_CLASS_TABLE_VERSION, CLASS_FS_READ_SELECTED, CLASS_NET_OUT};
 use id_caps::cap_diff::compare;
 use id_caps::cap_notice::{
     GRANT_ON_USE_HONESTY_LINE, NoticeChoice, apply_choice, grant_page_listing,
@@ -29,13 +29,16 @@ fn honesty_line_and_uncomputable_notice_behavior() {
 #[test]
 fn notice_for_diff_apply_choice_and_grant_page_listing() {
     let baseline = BTreeSet::new();
-    let new_set = BTreeSet::from([CLASS_CHAT_READ, CLASS_NET_OUT]);
+    // The load-bearing scenario needs a client-side class:
+    // client.file.read (fs.read_selected) is a Client provider;
+    // chat.read/net.out names are all host-side (disclosure only).
+    let new_set = BTreeSet::from([CLASS_FS_READ_SELECTED, CLASS_NET_OUT]);
     let diff = compare(&baseline, &new_set);
     // chat.history is the declared name in the new chat.read class
     // (chat.say belongs to chat.write).
-    let declared = BTreeSet::from(["chat.history".to_owned()]);
+    let declared = BTreeSet::from(["client.file.read".to_owned()]);
     let optional = BTreeSet::new();
-    let load_bearing = BTreeSet::from([CLASS_CHAT_READ]);
+    let load_bearing = BTreeSet::from([CLASS_FS_READ_SELECTED]);
     let fetch_sources = vec![HttpFetchSource {
         entry: "example.com".to_owned(),
         capture_lifetime_ms: None,
@@ -54,12 +57,12 @@ fn notice_for_diff_apply_choice_and_grant_page_listing() {
     assert!(notice.should_prompt());
     assert_eq!(notice.fetch_source_lines().len(), 1);
 
-    let new_owned = BTreeSet::from([CLASS_CHAT_READ.to_owned(), CLASS_NET_OUT.to_owned()]);
+    let new_owned = BTreeSet::from([CLASS_FS_READ_SELECTED.to_owned(), CLASS_NET_OUT.to_owned()]);
     let refused = apply_choice(
         NoticeChoice::ConnectAndRemember,
         &notice,
         &new_owned,
-        &BTreeSet::from([CLASS_CHAT_READ]),
+        &BTreeSet::from([CLASS_FS_READ_SELECTED]),
     );
     assert!(!refused.connects);
     assert!(refused.load_bearing_refusal);
