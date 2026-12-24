@@ -1053,7 +1053,7 @@ body:has(#game-dialog[open]) {
 }
 @media (max-width: 660px) {
   #scorebook form {
-    grid-template-columns: 36px minmax(60px, 1fr) auto auto;
+    grid-template-columns: minmax(44px, auto) minmax(60px, 1fr) auto auto;
   }
   #scorebook form select:first-of-type {
     grid-column: 2 / -1;
@@ -2227,11 +2227,12 @@ body:has(#game-dialog[open]) {
    the larger targets: rows wrap instead of stretching. */
 @media (max-width: 600px) {
   button,
-  input,
+  input:not([type="checkbox"]):not([type="radio"]),
   textarea,
   select,
   summary {
     min-height: 44px;
+    min-inline-size: 44px;
   }
 
   /* The text/graphics toggle can be one pixel narrower than its height. */
@@ -2579,6 +2580,28 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   color: #b4c1d6;
   flex: none;
   font-size: 12px;
+}
+
+/* Narrow-viewport specificity overrides (#26274): keep high-specificity
+   controls and #midway links at >= 44px touch targets while preserving the
+   base desktop rules (e.g. .vault-ac button stays 40px above 600px). */
+@media (max-width: 600px) {
+  #hold-mode-toggle {
+    min-height: 44px;
+    min-inline-size: 44px;
+  }
+
+  .vault-ac button,
+  .vault-shell .vault-ac button {
+    min-height: 44px;
+  }
+
+  #midway a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 44px;
+  }
 }
 
 /* Moved from player/run-trail.mjs for strict style-src 'self'. */
