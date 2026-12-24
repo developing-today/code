@@ -151,6 +151,22 @@ export const RANGE_REBUILD_AUTHORS = `INSERT INTO bridge_range_buckets (author, 
                   UNION SELECT author, seq, id FROM bridge_waiting WHERE author >= ?1 AND author < ?2))
    GROUP BY author, seq >> ${RANGE_BUCKET_SHIFT}`;
 
+/** The DO rebuild's statement (#29782): stored and waiting events
+ * only, since the DO's proof header table has no position columns;
+ * `rebuildRangeIndex` adds the headers after it. */
+const DO_RANGE_REBUILD = `INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd)
+  SELECT author, seq >> ${RANGE_BUCKET_SHIFT}, COUNT(*), ${xorAggregate("fa")}, ${xorAggregate("fb")}, ${xorAggregate("fc")}, ${xorAggregate("fd")}
+    FROM (SELECT author, seq, ${hexWord("id", 1)} AS fa, ${hexWord("id", 9)} AS fb, ${hexWord("id", 17)} AS fc, ${hexWord("id", 25)} AS fd
+            FROM (SELECT author, seq, id FROM bridge_events UNION SELECT author, seq, id FROM bridge_waiting))
+   GROUP BY author, seq >> ${RANGE_BUCKET_SHIFT}`;
+
+/** A proof header's part of a rebuild: in the sync set unless it is
+ * also stored or waiting, which the statement above counted. */
+const RANGE_REBUILD_HEADER = `INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd)
+   SELECT ?, ?, 1, ?, ?, ?, ?
+    WHERE ? NOT IN (SELECT id FROM bridge_events) AND ? NOT IN (SELECT id FROM bridge_waiting)
+   ON CONFLICT (author, bucket) DO UPDATE SET count = count + excluded.count, ${RANGE_XOR_SET}`;
+
 /** The range index for the D1 store (#29782 slice 3): its proof
  * header table has author and seq, so headers move the index by
  * trigger too. */
@@ -215,6 +231,10 @@ export const BRIDGE_SCHEMA: string[] = [
      deps TEXT NOT NULL, parked INTEGER NOT NULL,
      checkpoint_header BLOB, checkpoint_seq TEXT)`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_author_seq ON bridge_waiting(author, seq)`,
+  // #29890: the release drain and the expiry read only what they
+  // need, not the whole waiting set (up to 8192 rows) on every append.
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_ready ON bridge_waiting(arrival) WHERE parked = 0 AND deps = '[]'`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_by_age ON bridge_waiting(arrived_at)`,
   `CREATE TABLE IF NOT EXISTS bridge_waiting_by_dep (
      dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
@@ -645,14 +665,19 @@ export class BridgeStore {
 
   /** Recomputes the range index from the sync set and marks it ready. */
   rebuildRangeIndex(): void {
+    // In SQL, so the rebuild holds no list of the sync set: stored and
+    // waiting events in one statement, then each proof header (few)
+    // from its signed bytes. Synchronous, so no write interleaves.
     this.sql.exec("DELETE FROM bridge_range_buckets");
-    for (const b of computeRangeBuckets(this.syncEntries())) {
+    this.sql.exec(DO_RANGE_REBUILD);
+    for (const h of this.proofHeaders()) {
       this.sql.exec(
-        "INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        b.author,
-        b.bucket,
-        b.count,
-        ...b.fp,
+        RANGE_REBUILD_HEADER,
+        h.author,
+        Math.floor(h.seq / 2 ** RANGE_BUCKET_SHIFT),
+        ...idWords(h.id),
+        h.id,
+        h.id,
       );
     }
     this.sql.exec("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')");
@@ -1325,15 +1350,15 @@ export class BridgeStore {
 
   private expire(nowMs: number): void {
     const rows = this.sql
-      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at + ? <= ? LIMIT 1", this.limits.maxAgeMs, nowMs)
+      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at <= ? - ? LIMIT 1", nowMs, this.limits.maxAgeMs)
       .toArray();
     if (rows.length === 0) return;
     this.sql.exec(
-      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ?)",
-      this.limits.maxAgeMs,
+      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at <= ? - ?)",
       nowMs,
+      this.limits.maxAgeMs,
     );
-    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at + ? <= ?", this.limits.maxAgeMs, nowMs);
+    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at <= ? - ?", nowMs, this.limits.maxAgeMs);
   }
 
   // ----- helpers ---------------------------------------------------

@@ -39,9 +39,8 @@ fn arb_leaf_lock() -> impl Strategy<Value = LockExpr> {
         any::<bool>().prop_map(LockExpr::Const),
         arb_name().prop_map(LockExpr::Role),
         arb_name().prop_map(LockExpr::Tag),
-        (arb_name(), arb_verb()).prop_map(|(domain, verb)| {
-            LockExpr::Lock(LockRef { domain, verb })
-        }),
+        (arb_name(), arb_verb())
+            .prop_map(|(domain, verb)| { LockExpr::Lock(LockRef { domain, verb }) }),
     ]
 }
 

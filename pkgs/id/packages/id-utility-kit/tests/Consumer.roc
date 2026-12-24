@@ -713,3 +713,28 @@ expect {
         and cmp.workspace_view == Lines(["Slot A: 4 km -> = 4 km", "Slot B: (empty)"])
         and other.message == "not workspace"
 }
+
+## WorkspaceModes.preset and pin use the app's own first step in their messages.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), mode: Main, ok: Bool.False, message: "" }
+    early = WorkspaceModes.preset(base, ["preset", "save", "a"], "Run a rent calculation", modes_restore)
+    nopin = WorkspaceModes.pin(base, ["pin", "a"], "Run a rent calculation")
+    ws = Workspace.commit(base.workspace, { input: "1200", summary: "ok" })
+    saved = WorkspaceModes.preset({ ..base, workspace: ws }, ["preset", "save", "flat"], "Run a rent calculation", modes_restore)
+    loaded = WorkspaceModes.preset(saved, ["preset", "load", "flat"], "Run a rent calculation", modes_restore)
+    pinned = WorkspaceModes.pin({ ..base, workspace: ws }, ["pin", "b"], "Run a rent calculation")
+    early.message == "Run a rent calculation before saving a preset."
+        and nopin.message == "Run a rent calculation before pinning slot a."
+        and saved.message == "Saved preset 'flat'." and saved.mode == Presets
+        and loaded.message == "Loaded preset 'flat'." and pinned.message == "Pinned slot B: 1200"
+}
+
+## WorkspaceModes.preset_with answers an unknown subcommand with the app's usage line.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), mode: Main, ok: Bool.False, message: "" }
+    odd = WorkspaceModes.preset_with(base, ["preset", "rename"], "Run a plan", modes_restore, "Usage: preset save|load|del <name> | preset defaults")
+    plain = WorkspaceModes.preset(base, ["preset", "rename"], "Run a plan", modes_restore)
+    odd.message == "Usage: preset save|load|del <name> | preset defaults"
+        and plain.message == "Usage: preset save <name> | preset load <name> | preset del <name>"
+        and !odd.ok
+}

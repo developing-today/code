@@ -82,8 +82,11 @@ async function pair(limits?: WaitingLimits) {
   for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
   sql.exec("CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   const durable = new BridgeStore(sql as never, limits);
-  const d1 = new D1BridgeStore(fakeD1Binding(), limits);
+  const binding = fakeD1Binding();
+  const d1 = new D1BridgeStore(binding, limits);
   await d1.ensureSchema();
+  const ids = async (query: string) =>
+    (await binding.prepare(query).bind().all<{ id: unknown }>()).results.map((row) => String(row.id));
   return {
     durable,
     d1,
@@ -92,6 +95,15 @@ async function pair(limits?: WaitingLimits) {
       const actual = await d1.ingestBatch(entries, nowMs);
       assert.deepEqual(actual, expected, "the D1 store decides exactly as the Durable Object store");
       assert.deepEqual(await d1.canonical(), durable.canonical(), "and lands on the same canonical shape");
+      // The trigger-kept ready set is exactly the releasable rows (#29890).
+      assert.deepEqual(
+        await ids("SELECT id FROM bridge_waiting_ready ORDER BY id"),
+        await ids(
+          `SELECT id FROM bridge_waiting w WHERE w.parked = 0
+             AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id) ORDER BY id`,
+        ),
+        "the ready set matches the waiting set",
+      );
       return actual;
     },
   };
@@ -362,11 +374,114 @@ test("a D1 ingest reads an accepted event's decision in one round trip (#29749)"
     outcomes.map((o) => o.kind),
     Array(9).fill("accepted"),
   );
-  // Per event: the decision probe, the append's state read and its
-  // write batch, and the release check, plus one for the batch.
-  // Before the probe this was 91 (#29749), and 46 before the append
-  // read its proof and head together (#29755).
-  assert.ok(trips <= 9 * 4 + 1, `${trips} round trips for 9 accepted events`);
+  // Per event: the decision probe and the guarded write, plus one for
+  // the batch. Before the probe this was 91 (#29749), 46 before the
+  // append read its proof and head together (#29755), and 37 before
+  // the append reused the probe's read and skipped an empty release
+  // drain (#29880).
+  assert.ok(trips <= 9 * 2 + 1, `${trips} round trips for 9 accepted events`);
+});
+
+test("a D1 release drain stores each released event in two round trips (#29899)", async () => {
+  const inner = fakeD1Binding();
+  let trips = 0;
+  let batching = false;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      const statement = inner.prepare(query);
+      const wrap: D1BoundStatement = {
+        bind(...bound) {
+          statement.bind(...bound);
+          return wrap;
+        },
+        async run() {
+          if (!batching) trips += 1;
+          return statement.run();
+        },
+        async all<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.all<T>();
+        },
+        async first<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.first<T>();
+        },
+      };
+      return wrap;
+    },
+    async batch<T>(statements: D1BoundStatement[]) {
+      trips += 1;
+      batching = true;
+      try {
+        return await inner.batch<T>(statements);
+      } finally {
+        batching = false;
+      }
+    },
+  };
+  const key = await importIdKey(new Uint8Array(32).fill(53));
+  const chain: SignedEvent[] = [];
+  for (let seq = 0; seq < 10; seq++) {
+    chain.push(
+      await signEvent(key, { seq, backlink: seq === 0 ? undefined : chain[seq - 1].idBytes, kind: "message" }),
+    );
+  }
+  const d1 = new D1BridgeStore(counting);
+  // The successors arrive first and wait for the first event.
+  const held = await d1.ingestBatch(chain.slice(1), 1_000);
+  assert.ok(held.every((o) => o.kind === "waiting"));
+  trips = 0;
+  const [outcome] = await d1.ingestBatch([chain[0]], 1_000);
+  assert.equal(outcome.kind, "accepted");
+  assert.equal(outcome.kind === "accepted" ? outcome.released.length : 0, 9);
+  // The first event's probe and write, then per release the ready
+  // seek, the probe and the write, plus the batch's own reads; the
+  // last release finds nothing else waiting and ends the drain.
+  // Before the drained row stayed held while decided, each release
+  // also spent a write to take it out first.
+  assert.ok(trips <= 2 + 9 * 3 + 2, `${trips} round trips to release 9 events`);
+  assert.deepEqual(await d1.chainHead(key.publicHex), { next_seq: 10, head: chain[9].id });
+});
+
+test("a D1 append decided from its probe notices the store moved and still releases (#29880)", async () => {
+  const inner = fakeD1Binding();
+  const queries = new WeakMap<D1BoundStatement, string>();
+  const other = new D1BridgeStore(inner);
+  let interleave: (() => Promise<void>) | null = null;
+  let guarded = 0;
+  const racing: D1Binding = {
+    prepare(query: string) {
+      const statement = inner.prepare(query);
+      queries.set(statement, query);
+      return statement;
+    },
+    async batch<T>(statements: D1BoundStatement[]) {
+      if (queries.get(statements[0])?.includes("INSERT INTO bridge_append_guard")) {
+        guarded += 1;
+        const run = interleave;
+        interleave = null;
+        // Another writer lands between the probe and the write.
+        if (run) await run();
+      }
+      return inner.batch<T>(statements);
+    },
+  };
+  const key = await importIdKey(new Uint8Array(32).fill(49));
+  const first = await signEvent(key, { seq: 0, kind: "message" });
+  const second = await signEvent(key, { seq: 1, backlink: first.idBytes, kind: "message" });
+  const d1 = new D1BridgeStore(racing);
+  await d1.ensureSchema();
+  // While the first event is being written, its successor arrives
+  // and waits for it: the write must see that and release it.
+  interleave = async () => {
+    assert.equal((await other.ingestBatch([second], 1_000))[0].kind, "waiting");
+  };
+  const [outcome] = await d1.ingestBatch([first], 1_000);
+  assert.ok(guarded >= 1);
+  assert.equal(outcome.kind, "accepted");
+  assert.deepEqual(outcome.kind === "accepted" ? outcome.released : null, [second.id]);
+  assert.deepEqual(await d1.chainHead(key.publicHex), { next_seq: 2, head: second.id });
+  assert.equal(await d1.waitingCount(), 0);
 });
 
 test("parity: a pull page over many authors reads them in groups and matches the DO store (#29765)", async () => {

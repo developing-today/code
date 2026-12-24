@@ -237,12 +237,9 @@ describe("fetchWorldRequest", () => {
           init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
         }),
     ) as unknown as typeof fetch;
-    const error = await fetchWorldRequest(
-      fetcher,
-      "/api/world/invite",
-      { method: "POST", body: "{}" },
-      25,
-    ).catch((e: unknown) => e);
+    const error = await fetchWorldRequest(fetcher, "/api/world/invite", { method: "POST", body: "{}" }, 25).catch(
+      (e: unknown) => e,
+    );
     expect(error).toBeInstanceOf(WorldRequestTimeoutError);
     expect((error as WorldRequestTimeoutError).url).toBe("/api/world/invite");
     expect((error as WorldRequestTimeoutError).timeoutMs).toBe(25);

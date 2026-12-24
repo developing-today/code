@@ -345,6 +345,22 @@ fn test_s2_mutual_removal_cannot_remove_the_creator_admin() {
 }
 
 #[test]
+fn test_s2_admin_protection_breaks_a_three_cycle() {
+    let mut b = Builder::default();
+    b.op(0, 'A', &[], create(&['A', 'B', 'C']));
+    b.op(1, 'A', &[0], remove('B'));
+    b.op(2, 'B', &[0], remove('C'));
+    b.op(3, 'C', &[0], remove('A'));
+    // C cannot remove Admin A. Without that edge, A's removal voids B's removal of C.
+    check(
+        "4d refused Admin removal breaks the cycle",
+        &b.steps,
+        &[(0, true), (1, true), (2, false), (3, false)],
+        &['A', 'C'],
+    );
+}
+
+#[test]
 fn test_s2_concurrent_re_add_is_voided() {
     // Claire removes and re-adds Bob, without seeing Alice's removal of Bob.
     let mut b = Builder::default();
