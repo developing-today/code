@@ -91,7 +91,7 @@ pub enum Tier {
 impl Tier {
     /// Updates per second for this tier (0 when out of interest).
     #[must_use]
-    pub fn hz(self) -> u32 {
+    pub const fn hz(self) -> u32 {
         match self {
             Self::Hz60 => 60,
             Self::Hz10 => 10,
@@ -101,7 +101,7 @@ impl Tier {
     }
 
     /// The squared-distance bound of this tier.
-    fn bound(self) -> i64 {
+    const fn bound(self) -> i64 {
         match self {
             Self::Hz60 => NEAR_D2,
             Self::Hz10 => MID_D2,

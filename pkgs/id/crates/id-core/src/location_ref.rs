@@ -552,19 +552,19 @@ impl LocationRef {
 
     /// The typed locator.
     #[must_use]
-    pub fn locator(&self) -> &TypedLocator {
+    pub const fn locator(&self) -> &TypedLocator {
         &self.locator
     }
 
     /// The kind of the locator.
     #[must_use]
-    pub fn kind(&self) -> LocatorKind {
+    pub const fn kind(&self) -> LocatorKind {
         self.locator.kind()
     }
 
     /// The namespace the location was observed in.
     #[must_use]
-    pub fn namespace(&self) -> &NamespaceId {
+    pub const fn namespace(&self) -> &NamespaceId {
         &self.namespace
     }
 

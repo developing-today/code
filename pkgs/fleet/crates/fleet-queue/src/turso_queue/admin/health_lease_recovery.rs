@@ -160,13 +160,14 @@ mod tests {
         }))
         .is_err());
 
-        let (q, counts) = validate_lease_recovery_row(&json!({
+        let row = json!({
             "queue": "default",
             "lease_recovered_24h": 2,
             "lease_recovered_7d": 5,
             "lease_recovered_previous_7d": null
-        }))
-        .expect("valid row with null previous window should normalize to 0");
+        });
+        let (q, counts) = validate_lease_recovery_row(&row)
+            .expect("valid row with null previous window should normalize to 0");
         assert_eq!(q, "default");
         assert_eq!(
             counts,

@@ -55,7 +55,7 @@ impl CompiledVerifier {
 
     /// The profile token this verifier answers to.
     #[must_use]
-    pub fn token(&self) -> &'static str {
+    pub const fn token(&self) -> &'static str {
         self.profile.token()
     }
 
@@ -288,7 +288,7 @@ impl ProfileDispatch {
 
     /// Whether this dispatch configuration admits `profile`.
     #[must_use]
-    pub fn admits(&self, profile: HashProfile) -> bool {
+    pub const fn admits(&self, profile: HashProfile) -> bool {
         self.policy.admits(profile)
     }
 
