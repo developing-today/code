@@ -18,7 +18,7 @@ primary waits for:
 
 | `synchronous_commit` | Primary waits for | Safe with `pg_receivewal` matched? |
 | -------------------- | ----------------- | ---------------------------------- |
-| `on` (default) | WAL flushed on the standby | Yes — with `--synchronous`, the receiver reports flush positions. |
+| `on` (default) | WAL flushed on the standby | Yes -- with `--synchronous`, the receiver reports flush positions. |
 | `remote_write` | WAL written (not flushed) on the standby OS | Yes. |
 | `remote_apply` | WAL **replayed** on the standby | **No.** `pg_receivewal` never replays, so the apply confirmation never arrives and commits block indefinitely. |
 | `local` / `off` | Nothing remote | Matching is inert. |
@@ -61,7 +61,7 @@ Rules:
 - Cost: an fsync per received chunk. On fast WAL generation this can
   make the archiver the commit bottleneck; size the archive volume
   for fsync latency, and if that is unacceptable, do not match the
-  archiver synchronously at all — run it async and accept the RPO of
+  archiver synchronously at all -- run it async and accept the RPO of
   the last closed segment plus partial-segment loss.
 - `--synchronous` does not change the `remote_apply` prohibition
   above: flushing is not replaying.
@@ -76,7 +76,7 @@ dead archiver now fills `pg_wal` on the primary.
 - Set `max_slot_wal_keep_size` to a finite value sized from the
   primary's WAL volume headroom. When retained WAL exceeds it, the
   primary invalidates the slot (`wal_status = 'lost'`) instead of
-  filling the disk — the archiver then cannot resume from the slot
+  filling the disk -- the archiver then cannot resume from the slot
   and PITR continuity from that archive is broken until a new base
   backup. That trade (primary availability over archive continuity)
   must be a decision, not a surprise: `-1` (unlimited, the default)
@@ -91,9 +91,9 @@ dead archiver now fills `pg_wal` on the primary.
   WHERE slot_type = 'physical';
   ```
 
-  - `wal_status`: `reserved` (healthy) → `extended` (retaining past
-    `wal_keep_size`, still safe) → `unreserved` (some required WAL
-    already removed; slot unusable for its consumer) → `lost`
+  - `wal_status`: `reserved` (healthy) -> `extended` (retaining past
+    `wal_keep_size`, still safe) -> `unreserved` (some required WAL
+    already removed; slot unusable for its consumer) -> `lost`
     (invalidated by `max_slot_wal_keep_size`).
   - `safe_wal_size`: bytes that can still be written before the slot
     is at risk; alert when it falls below one hour of peak WAL

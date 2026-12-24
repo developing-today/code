@@ -39,7 +39,7 @@ pg_resetwal -n -D /path/to/datadir
   IDs, multixact counters, WAL segment size. Values that are wildly
   implausible (XIDs near wraparound, segment size differing from the
   cluster's known configuration) mean `pg_control` itself is damaged
-  and the defaults cannot be trusted — derive overrides from the
+  and the defaults cannot be trusted -- derive overrides from the
   on-disk evidence (supplement section 2: `pg_xact` / `pg_multixact`
   filename arithmetic) and re-run `-n` with them until the printed
   result is sane.
@@ -50,7 +50,7 @@ pg_resetwal -n -D /path/to/datadir
   refused, without the `-n` output having been reviewed.
 - There is no `PGDATA` fallback, by design: `-D` must name the data
   directory explicitly. Confirm the path character-for-character
-  against the cluster inventory before the real run — the dry-run
+  against the cluster inventory before the real run -- the dry-run
   output naming the wrong cluster's counters is the last cheap chance
   to notice.
 
@@ -61,11 +61,11 @@ data directory. A lock file after a crash may be stale, but removing
 it while a server is alive corrupts a running cluster.
 
 1. Verify no `postgres` process for this data directory exists
-   (process list matched on the `-D` path, not just the binary name —
+   (process list matched on the `-D` path, not just the binary name --
    other clusters on the host are expected and must not be touched).
 2. Verify nothing is listening on the cluster's port/socket.
 3. Only then remove the stale lock file (`postmaster.pid`), and record
-   that it was stale, with the evidence from steps 1–2, in the
+   that it was stale, with the evidence from steps 1-2, in the
    incident notes.
 
 ## 3. Abort conditions

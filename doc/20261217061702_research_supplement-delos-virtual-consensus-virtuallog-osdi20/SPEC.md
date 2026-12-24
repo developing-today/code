@@ -24,7 +24,7 @@ the virtual address space; a lightweight `MetaStore` holds the chain.
   reordered, or re-ranged. A reader holding any historical chain
   version therefore maps every position it covers to the same Loglet
   as the current chain does.
-- **C3 (single writer segment).** At most one Loglet — the tail — is
+- **C3 (single writer segment).** At most one Loglet -- the tail -- is
   unsealed and accepting appends at any time. All non-tail Loglets
   are sealed.
 
@@ -80,7 +80,7 @@ chain `[..., L]` with `L` the tail:
 1. **Seal** `L`, fixing its final position `p` (S1, S4). Appends
    racing this step resolve per S3.
 2. **Append** successor Loglet `L'` covering `[p, infinity)` and
-   publish chain `[..., L, L']` to the MetaStore atomically — a
+   publish chain `[..., L, L']` to the MetaStore atomically -- a
    reader sees either the old chain or the new one, never a chain
    whose tail range is closed with no successor (which would make
    positions `>= p` unaddressable) and never two open tails (C3).
@@ -92,13 +92,13 @@ protocol upgrade, scaling change) are policy; the transition above is
 the mechanism, and it is identical for all triggers. That uniformity
 is what makes consensus protocols hot-swappable: `L'` may run a
 different protocol, membership, or storage layout than `L`, because
-the only contract crossing the boundary is C1–C3, S1–S4, and the
+the only contract crossing the boundary is C1-C3, S1-S4, and the
 shared-log API.
 
 ## 5. Verification obligations
 
 A design claiming Delos-style virtualization in this repo must state,
-per invariant, how it is discharged — proof, model check, or test —
+per invariant, how it is discharged -- proof, model check, or test --
 without appealing to upper-layer state-machine behaviour:
 
 - C1/C2: chain representation makes overlap/gap/reorder
@@ -106,7 +106,7 @@ without appealing to upper-layer state-machine behaviour:
 - S2/S3: a test or model in which appends race a seal and every
   acknowledged append is readable from the sealed range afterwards.
 - M1/M2: a stale client (chain cached before an extend) completes its
-  pending append exactly once after refresh — no duplicate append at
+  pending append exactly once after refresh -- no duplicate append at
   the seam position `p`, no lost acknowledgement.
 - Section 4 step 2: crash during extend leaves the MetaStore chain at
   either the old or the new version, and recovery does not require

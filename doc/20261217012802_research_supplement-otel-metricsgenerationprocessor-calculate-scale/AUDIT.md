@@ -13,7 +13,7 @@ behaviour precisely:
 
 - Feature gate `metricsgeneration.MatchAttributes` is **disabled by
   default**. With it disabled, the value used for `metric2` in every
-  calculation is simply **the first data point's value** — regardless of
+  calculation is simply **the first data point's value** -- regardless of
   attributes.
 - With the gate enabled, calculations pair data points whose
   overlapping attributes match.
@@ -23,7 +23,7 @@ So on any pipeline where `metric2` carries multiple attribute series
 per pod), the default silently applies one series' value to every
 `metric1` series. The output metric looks well-formed; the values are
 wrong for every series except the one that happened to be first. There
-is no error, no dropped point, and no log line to alert on — which is
+is no error, no dropped point, and no log line to alert on -- which is
 why this needs an explicit audit rather than monitoring.
 
 ## Audit of this repository (2026-12-24)
@@ -51,7 +51,7 @@ be re-derived when that config lands.
 
    (Collector feature gates are set on the command line, not in the
    pipeline YAML; a config file alone cannot enable this gate, so the
-   deployment unit — systemd unit, container args, Helm values — is
+   deployment unit -- systemd unit, container args, Helm values -- is
    part of the audit surface.)
 
 2. **Single-series exception must be documented, not assumed.** The
@@ -66,10 +66,10 @@ be re-derived when that config lands.
 3. **Check the overlap, not just the count.** With the gate enabled,
    pairing is on *overlapping* attributes. If `metric1` is labelled
    `{pod, node}` and `metric2` only `{node}`, each pod series pairs
-   with its node's series — usually the intent. If the attribute sets
+   with its node's series -- usually the intent. If the attribute sets
    are disjoint, nothing pairs and the derived metric is not emitted
    at all (empty-metric suppression), which fails loudly in
-   dashboards rather than silently — the preferable failure mode.
+   dashboards rather than silently -- the preferable failure mode.
 
 4. **`scale` rules are exempt.** They have no `metric2`; the gate does
    not affect them.
@@ -93,7 +93,7 @@ grep -rn -A5 'type: calculate' <config-dir>
 ```
 
 Step 4 is the only check that distinguishes "gate enabled" from "gate
-enabled and pairing as intended"; steps 1–3 can all pass while
+enabled and pairing as intended"; steps 1-3 can all pass while
 disjoint attribute sets suppress the output entirely.
 
 ## Sources
