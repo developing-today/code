@@ -124,7 +124,7 @@ proptest::proptest! {
         let report = build_report(
             "monolith",
             "secret",
-            Sensitivity::SecretBearing,
+            Sensitivity::Sensitive,
             &src,
             &dst,
         ).expect("generated hashes are valid");
@@ -144,16 +144,15 @@ proptest::proptest! {
 fn dry_run_plan_rejects_inconsistent_or_non_secret_inventory_reports() {
     let src = vec![s(1, "a")];
     let dst = vec![d(1, "a", true)];
-    let mut inconsistent =
-        build_report("monolith", "secret", Sensitivity::SecretBearing, &src, &dst)
-            .expect("valid fixture hashes");
+    let mut inconsistent = build_report("monolith", "secret", Sensitivity::Sensitive, &src, &dst)
+        .expect("valid fixture hashes");
     inconsistent.mappings[0].status = MappingStatus::MissingDestination;
     assert!(build_purge_dry_run_plan(&inconsistent).is_err());
 
     let personal = build_report(
         "monolith",
         "personal-tier",
-        Sensitivity::Personal,
+        Sensitivity::Internal,
         &src,
         &dst,
     )

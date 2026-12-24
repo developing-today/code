@@ -112,7 +112,7 @@ pub fn build_purge_dry_run_plan(report: &InventoryReport) -> Result<PurgeDryRunP
                 })
     });
     if report.format != INVENTORY_FORMAT
-        || report.sensitivity != Sensitivity::SecretBearing.name()
+        || report.sensitivity != Sensitivity::Sensitive.name()
         || !is_sha256_hex(&report.run_id)
         || !is_sha256_hex(&report.destination_fingerprint)
         || report.source.is_empty()
