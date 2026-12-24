@@ -252,6 +252,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run host-trust/pm-identity/three-machine/pool-rung tests (#10665 #19542 #15112 #9563 lane-NT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_host_trust_boundary_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_identity_composition_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_three_machine_demo_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_rung_ab_test_guard.py' -v
+          python3 scripts/host_trust_boundary_guard.py
+          python3 scripts/pm_identity_composition_guard.py
+          python3 scripts/three_machine_demo_guard.py
+          python3 scripts/pool_rung_ab_test_guard.py
+          echo LANE-NT-VERIFY-PASS
       - name: Run rock-board-game/typed-page-link/sso-first-consumer/world-month-cost tests (#14862 #19598 #13416 #19977 lane-NR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rock_board_game_guard.py' -v
