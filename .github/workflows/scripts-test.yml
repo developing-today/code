@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run doq-guardrails/quic-invariant/ws-permessage-deflate/tls-sni-ocsp tests (#25330 #25346 #25397 #25570 lane-GY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_doq_guardrails.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quic_invariant.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ws_permessage_deflate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_sni_ocsp_lint.py' -v
+          python3 scripts/doq_guardrails.py
+          python3 scripts/quic_invariant.py
+          python3 scripts/ws_permessage_deflate.py
+          python3 scripts/tls_sni_ocsp_lint.py
       - name: Run otlp-profiles/indexed-job/ffi-repr/rls-force tests (#24668 #24666 #24664 #24834 lane-HG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_otlp_profiles_pipeline_check.py' -v
