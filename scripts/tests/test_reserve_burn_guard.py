@@ -116,5 +116,28 @@ class FiveHourWindowTest(unittest.TestCase):
             )
 
 
+    def test_pool_case_cannot_evade_held_list(self):
+        findings = guard.evaluate(
+            [reading("OpenAI.Alternate", 81)],
+            [reading("OPENAI.ALTERNATE", 97)],
+            ["openai.alternate"],
+        )
+        self.assertEqual(len(findings), 1)
+        with self.assertRaises(ValueError):
+            guard.evaluate(
+                [reading("r", 10), reading("R", 11)], [reading("r", 20)], ["r"]
+            )
+
+    def test_threshold_above_100_fails_closed(self):
+        # Percentages are bounded to 0..100, so a >100pp threshold
+        # would silently disable the guard forever.
+        for bad in (100.1, 1000, float("inf")):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                guard.evaluate(
+                    [reading("r", 0)], [reading("r", 100)], ["r"],
+                    threshold_pp=bad,
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

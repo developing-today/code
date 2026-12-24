@@ -38,6 +38,12 @@ jobs:
           python3 scripts/rustc_lint_policy_audit.py
           python3 scripts/otel_hostmetrics_hardening.py
           python3 scripts/proc_macro_hygiene_audit.py
+      - name: Run reserve-case/staging-grace/sweep-octal/pm-toplevel tests (#8925 #3860 #1862 #13126 lane-HJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_staging_reconcile.py' -v
+          bash nixos/home/laptop-scratch-sweep.test.sh
+          bash pm-stack/scripts/pm-git-sync-markers.test.sh
       - name: Run equipment-loan/field-form/reading-shelf/paperwork tests (#22588 #22589 #22590 #22591 lane-GP)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_equipment_loan_policy.py' -v

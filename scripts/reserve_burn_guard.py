@@ -83,7 +83,9 @@ def _readings_by_pool(readings, label: str) -> dict[str, dict]:
             raise ValueError(f"{label} reading has no pool name: {entry!r}")
         # Normalize: " openai.alternate " is the same pool, and must
         # neither evade the duplicate check nor miss the held list.
-        pool = pool.strip()
+        # Case is folded too: "OpenAI.Alternate" naming the held
+        # reserve must not slip past the held list (#8925).
+        pool = pool.strip().casefold()
         if pool in by_pool:
             raise ValueError(f"{label} readings name pool {pool!r} twice")
         by_pool[pool] = {
@@ -102,15 +104,18 @@ def evaluate(
     if isinstance(threshold_pp, bool) or not isinstance(threshold_pp, (int, float)):
         raise ValueError("threshold_pp must be numeric")
     threshold_pp = float(threshold_pp)
-    if not math.isfinite(threshold_pp) or threshold_pp <= 0:
-        raise ValueError("threshold_pp must be positive and finite")
+    if not math.isfinite(threshold_pp) or not 0 < threshold_pp <= 100:
+        # A threshold above 100pp can never fire (percentages are
+        # bounded to 0..100): that is a misconfiguration that would
+        # silently disable the guard, so it fails closed.
+        raise ValueError("threshold_pp must be in (0, 100]")
     if not isinstance(held_reserves, (list, tuple, set)):
         raise ValueError("held_reserves must be a list of pool names")
     held = []
     for pool in held_reserves:
         if not isinstance(pool, str) or not pool.strip():
             raise ValueError(f"held reserve name must be a non-empty string: {pool!r}")
-        pool = pool.strip()
+        pool = pool.strip().casefold()
         if pool not in held:
             held.append(pool)
     before = _readings_by_pool(previous, "previous")

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -74,8 +75,11 @@ def reconcile(payload, grace_hours=DEFAULT_GRACE_HOURS):
         raise ValueError("listing must be a JSON object")
     if isinstance(grace_hours, bool) or not isinstance(grace_hours, (int, float)):
         raise ValueError("grace_hours must be numeric")
-    if grace_hours < 0:
-        raise ValueError("grace_hours must not be negative")
+    if not math.isfinite(grace_hours) or not 0 <= grace_hours <= 24 * 366:
+        # NaN/inf or an absurd grace window would silently classify
+        # every incomplete upload as in-flight forever: the leak
+        # this reconciles would never be aborted. Fail closed.
+        raise ValueError("grace_hours must be finite and within a year")
     known = _hash_set(payload.get("manifest_sha256"), "manifest_sha256")
     known |= _hash_set(payload.get("final_sha256"), "final_sha256")
     now = _timestamp(payload.get("now"), "now")
@@ -123,6 +127,13 @@ def reconcile(payload, grace_hours=DEFAULT_GRACE_HOURS):
         initiated = _timestamp(
             entry.get("initiated_at"), f"initiated_at for {key!r}"
         )
+        if initiated > now:
+            # An upload initiated in the future means the listing and
+            # the clock disagree; age arithmetic on it is meaningless
+            # and must not read as "young, leave alone" forever.
+            raise ValueError(
+                f"incomplete upload {key!r} initiated_at is in the future"
+            )
         if initiated <= cutoff:
             abort.append({"key": key, "upload_id": upload_id})
 
