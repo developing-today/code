@@ -76,6 +76,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run bedside defaults/decision/steering/source-recovery tests (#9368 #9369 #9370 #9372 lane-ME)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_defaults_research_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_decision_inventory_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_steering_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_source_recovery_guard.py' -v
+          python3 scripts/bedside_defaults_research_guard.py
+          python3 scripts/bedside_decision_inventory_guard.py
+          python3 scripts/bedside_steering_guard.py
+          python3 scripts/bedside_source_recovery_guard.py
       - name: Run gopls-worktree-proof/edge-held-action-look/hardware-shell-outline/tailnet-opencode-policy tests (#15098 #14102 #6298 #1377 lane-LS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_gopls_worktree_proof_guard.py' -v
