@@ -63,9 +63,13 @@ it is published as an Actions artifact. Upload does not create a deployment
 or change the serving split. Check provider Version URL settings separately:
 an upload-only operation is not isolated from production resources.
 
-GitHub Actions uploads only from a manually dispatched run on `main`; it runs
-the offline tests and build first. Promotion is a different manual workflow,
-also limited to `main`, and requires the uploaded Version UUID, its full source
+`.github/workflows/voice-line-worker-deploy.yml` runs on pushes to `main`
+touching `pm-stack/voice-line-worker/**` or the workflow file itself (as well
+as `workflow_dispatch`), running offline tests and build first before uploading
+an immutable candidate (`voice-line-worker-upload`) and gating promotion behind
+`voice-line-worker-production`. `.github/workflows/voice-line-worker-promote.yml`
+remains a separate manual (`workflow_dispatch`) promotion workflow limited to
+`main`, and requires the uploaded Version UUID, its full source
 SHA, upload run ID and attempt, and the expected currently serving Version
 UUID. Before promotion the workflow checks that the source commit is reachable
 from `main`, the candidate
@@ -122,7 +126,7 @@ Deploy needs (account-side, one time):
 3. Push a first queue snapshot:
    `curl -X POST <worker>/ingest-status -H "Authorization: Bearer $STATUS_INGEST_TOKEN" -d '{"queued":0,"claimed":0,"parked":0,"blocked":0}'`
 
-## Optional ledger transport (not activated)
+## Ledger transport (`d1-gateway` configured)
 
 The default is still Turso HTTP (`LEDGER_BACKEND` absent or `turso`), with
 unchanged `TURSO_URL` / `TURSO_TOKEN` handling. A `D1GW` binding alone does
@@ -135,7 +139,7 @@ database. This boundary restricts the selected database, not caller identity.
 A missing RPC binding, unknown backend, RPC failure, SQL error, or incomplete
 execution list fails closed; there is no fallback write to Turso.
 
-This is transport support only: neither deployment config enables it. Before
+Both `wrangler.toml` and `cloudflare.config.ts` now configure `LEDGER_BACKEND = "d1-gateway"`, `TURSO_URL = "https://d1-gateway.developing-today.workers.dev/db/voice-line-ledger"`, and the `D1GW` service binding to `d1-gateway` (`VoiceLineGateway`). Before
 activation, verify the deployed gateway's named RPC entrypoint, refresh and
 verify the D1 copy, and arrange the binding/backend together through the
 versioned release flow. Verify a real ledger write in D1 before considering
@@ -143,6 +147,11 @@ Turso retirement. Keep PR #16878's URL-only flip unmerged until its documented
 token prerequisite is met, or explicitly supersede that approach separately.
 Rollback after a D1 write must reconcile D1-only rows before returning to Turso;
 changing transport alone does not copy data.
+
+## Schedule / cron & CI posture
+
+- **Worker crons**: `wrangler.toml` and `cloudflare.config.ts` declare no `[triggers]` / `crons`, and `src/index.ts` exports no `scheduled` handler — `voice-line` is strictly request/WebSocket-driven.
+- **CI & release workflows**: `.github/workflows/voice-line-worker-deploy.yml` triggers on pushes to `main` touching `pm-stack/voice-line-worker/**` or the workflow file (plus `workflow_dispatch`), and `.github/workflows/voice-line-worker-promote.yml` provides manual (`workflow_dispatch`) promotion. There is no separate nightly CI schedule for `pm-stack/voice-line-worker` (its auto-release script tests run in `.github/workflows/scripts-test.yml`). Fleet-wide recurring schedules are tracked in `doc/fleet-schedule-registry.md`.
 
 ## Protocol
 

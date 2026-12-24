@@ -1960,3 +1960,127 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn fixture_encode_decode_roundtrips_complete_contiguous_windows(
+            world_id in "[a-z0-9_-]{1,24}",
+            module_hash in prop::option::of("[0-9a-f]{64}"),
+            chat_texts in prop::collection::vec("[a-zA-Z0-9 ._-]{0,48}", 0..8),
+            participant_id in 1_u64..1000_u64,
+        ) {
+            let events: Vec<FixtureEvent> = chat_texts
+                .iter()
+                .enumerate()
+                .map(|(i, text)| FixtureEvent::Chat {
+                    sequence: (i as u64) + 1,
+                    participant_id,
+                    text: text.clone(),
+                })
+                .collect();
+            let header = FixtureHeader {
+                world_id,
+                module_hash,
+                current_sequence: events.len() as u64,
+                complete: true,
+                records: None,
+            };
+            let encoded = encode(&header, &events);
+            let decoded = decode(&encoded).unwrap();
+            prop_assert_eq!(decoded.header, header);
+            prop_assert_eq!(decoded.events, events);
+        }
+
+        #[test]
+        fn check_module_accepts_matching_hash_and_rejects_mismatch_or_none(
+            wasm in prop::collection::vec(any::<u8>(), 0..128),
+            world_id in "[a-z0-9_-]{1,16}",
+        ) {
+            let expected_hash = module_hash(&wasm);
+            let matching_header = FixtureHeader {
+                world_id: world_id.clone(),
+                module_hash: Some(expected_hash.clone()),
+                current_sequence: 0,
+                complete: true,
+                records: None,
+            };
+            prop_assert!(check_module(&matching_header, &wasm).is_ok());
+
+            let none_header = FixtureHeader {
+                world_id: world_id.clone(),
+                module_hash: None,
+                current_sequence: 0,
+                complete: true,
+                records: None,
+            };
+            prop_assert!(check_module(&none_header, &wasm).is_err());
+
+            let mut altered = wasm;
+            altered.push(0xFF);
+            if module_hash(&altered) != expected_hash {
+                prop_assert!(check_module(&matching_header, &altered).is_err());
+            }
+        }
+
+        #[test]
+        fn first_divergence_is_reflexive_and_reports_sorted_first_key(
+            seq in 1_u64..100_u64,
+            k1 in "[a-m]{1,8}",
+            k2 in "[n-z]{1,8}",
+            v1 in any::<i64>(),
+            v2 in any::<i64>(),
+        ) {
+            let mut rec_a = Records::new();
+            rec_a.insert(k1.clone(), serde_json::json!(v1));
+            rec_a.insert(k2.clone(), serde_json::json!(v2));
+            let snap_a = RecordSnapshot {
+                sequence: seq,
+                records: rec_a.clone(),
+            };
+            prop_assert_eq!(first_divergence(&[snap_a.clone()], &[snap_a.clone()]), None);
+
+            let mut rec_b = rec_a;
+            rec_b.insert(k1.clone(), serde_json::json!(v1.wrapping_add(1)));
+            rec_b.insert(k2, serde_json::json!(v2.wrapping_add(1)));
+            let snap_b = RecordSnapshot {
+                sequence: seq,
+                records: rec_b,
+            };
+            let div = first_divergence(&[snap_a], &[snap_b]).unwrap();
+            prop_assert_eq!(div.sequence, seq);
+            prop_assert_eq!(div.key, k1);
+            prop_assert_ne!(div.first, div.second);
+        }
+
+        #[test]
+        fn first_divergence_detects_extra_trailing_step(
+            seq in 1_u64..100_u64,
+            key in "[a-z]{1,8}",
+            val in any::<i64>(),
+        ) {
+            let mut rec = Records::new();
+            rec.insert(key.clone(), serde_json::json!(val));
+            let snap = RecordSnapshot {
+                sequence: seq,
+                records: rec,
+            };
+            let div = first_divergence(&[snap.clone()], &[]).unwrap();
+            prop_assert_eq!(div.sequence, seq);
+            prop_assert_eq!(div.key, key);
+            prop_assert!(div.first.is_some());
+            prop_assert!(div.second.is_none());
+
+            let rev = first_divergence(&[], &[snap]).unwrap();
+            prop_assert_eq!(rev.sequence, seq);
+            prop_assert!(rev.first.is_none());
+            prop_assert!(rev.second.is_some());
+        }
+    }
+}

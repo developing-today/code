@@ -26,4 +26,12 @@ AuctionTicker := {}.{
             }
         }
     }
+
+    ## Every visible row with the leading amount, in the original order.
+    ## Display ties only; the host still decides the outcome.
+    leading_rows : Panel -> List(Row)
+    leading_rows = |panel| match panel.lead {
+        Lead.NoOffers => []
+        Lead.Leading(first) => List.keep_if(panel.rows, |row| row.amount == first.amount)
+    }
 }

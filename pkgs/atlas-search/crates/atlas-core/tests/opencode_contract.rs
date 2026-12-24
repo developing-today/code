@@ -7,7 +7,7 @@ use atlas_core::opencode::{ms_iso, parse_opencode_storage};
 
 #[test]
 fn ms_iso_formats_epoch_and_empty_storage_succeeds() {
-    assert_eq!(ms_iso(0), "1970-01-01T00:00:00Z");
+    assert_eq!(ms_iso(0), "1970-01-01T00:00:00+00:00");
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
