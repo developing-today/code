@@ -3,6 +3,7 @@ import {contactResponse} from "./social.mjs";
 import { readFeed } from "./graph.mjs";
 import { visiblePageActivity } from "./pages.mjs";
 import { defaultAlias, personID, trueColor, validAbout, validAvatar, validHue, validName } from "../player/club/identity.mjs";
+import { invalidateLeagueCache } from "./league.mjs";
 
 export const peoplePath="/try/community/profiles";
 export const MAX_NICKNAMES=12;
@@ -232,6 +233,7 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
     }
     if (alias==="" && hue===null) sql("DELETE FROM display_profiles WHERE id=?",viewer);
     else sql("INSERT INTO display_profiles VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET alias=excluded.alias,hue=excluded.hue",viewer,alias,hue);
+    invalidateLeagueCache(storage);
     targets=[viewer];
   } else {
     const pet=name(data.pet);

@@ -3,6 +3,8 @@ id = "space-invaders"
 name = "Space Invaders"
 version = "0.1.0"
 description = "A single-player Roc world arcade game."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

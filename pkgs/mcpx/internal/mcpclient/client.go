@@ -1256,7 +1256,7 @@ func (c *Client) SubscribeResourceAfterRecovery(ctx context.Context, uri string)
 		return nil
 	}
 	params, _ := json.Marshal(map[string]string{"uri": uri})
-	_, err, _ := c.roundTripOnceWithAdmission(ctx, "resources/subscribe", params, false)
+	_, _, err := c.roundTripOnceWithAdmission(ctx, "resources/subscribe", params, false)
 	return err
 }
 
@@ -1522,7 +1522,7 @@ func (c *Client) roundTrip(ctx context.Context, method string, params json.RawMe
 	resumedFirst := c.resumedFirstRequest.Load()
 	recovered := false
 	for attempt := 0; ; attempt++ {
-		raw, err, usedSession := c.roundTripOnceWithIdentity(ctx, method, params)
+		raw, usedSession, err := c.roundTripOnceWithIdentity(ctx, method, params)
 		if err == nil {
 			if resumedFirst {
 				c.resumedFirstRequest.CompareAndSwap(true, false)
@@ -1627,7 +1627,7 @@ func (c *Client) reinitializeLegacy(ctx context.Context, used legacySessionIdent
 	c.mu.Unlock()
 	if legacyLogLevel != "" && loggingSupported {
 		params, _ := json.Marshal(map[string]string{"level": legacyLogLevel})
-		if _, err, _ := c.roundTripOnceWithAdmission(ctx, "logging/setLevel", params, false); err != nil {
+		if _, _, err := c.roundTripOnceWithAdmission(ctx, "logging/setLevel", params, false); err != nil {
 			if ctx.Err() != nil {
 				return false, false, ctx.Err()
 			}
@@ -1682,20 +1682,20 @@ func (c *Client) allocateRequestID() (int64, error) {
 // recovery: both recoveries live in roundTrip, and the retries they make
 // go through here so a call is never recovered twice.
 func (c *Client) roundTripOnce(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
-	raw, err, _ := c.roundTripOnceWithIdentity(ctx, method, params)
+	raw, _, err := c.roundTripOnceWithIdentity(ctx, method, params)
 	return raw, err
 }
 
-func (c *Client) roundTripOnceWithIdentity(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, error, legacySessionIdentity) {
+func (c *Client) roundTripOnceWithIdentity(ctx context.Context, method string, params json.RawMessage) (json.RawMessage, legacySessionIdentity, error) {
 	return c.roundTripOnceWithAdmission(ctx, method, params, method != "initialize")
 }
 
-func (c *Client) roundTripOnceWithAdmission(ctx context.Context, method string, params json.RawMessage, admit bool) (json.RawMessage, error, legacySessionIdentity) {
+func (c *Client) roundTripOnceWithAdmission(ctx context.Context, method string, params json.RawMessage, admit bool) (json.RawMessage, legacySessionIdentity, error) {
 	var usedSession legacySessionIdentity
 	legacyAdmission := admit && c.modernEra() != EraModern
 	if legacyAdmission {
 		if err := c.reinitGate.acquireRead(ctx); err != nil {
-			return nil, err, usedSession
+			return nil, usedSession, err
 		}
 		if provider, ok := c.t.(legacySessionIdentityProvider); ok {
 			usedSession = provider.sessionIdentity()
@@ -1712,7 +1712,7 @@ func (c *Client) roundTripOnceWithAdmission(ctx context.Context, method string, 
 	defer releaseGate()
 	id, err := c.allocateRequestID()
 	if err != nil {
-		return nil, err, usedSession
+		return nil, usedSession, err
 	}
 	ch := make(chan *rpcResponse, 1)
 
@@ -1723,14 +1723,14 @@ func (c *Client) roundTripOnceWithAdmission(ctx context.Context, method string, 
 		if err == nil {
 			err = errors.New("client closed")
 		}
-		return nil, err, usedSession
+		return nil, usedSession, err
 	}
 	c.pending[id] = ch
 	c.mu.Unlock()
 
 	b, err := json.Marshal(rpcRequest{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
 	if err != nil {
-		return nil, err, usedSession
+		return nil, usedSession, err
 	}
 	if legacyAdmission {
 		if admitted, ok := c.t.(interface {
@@ -1758,7 +1758,7 @@ func (c *Client) roundTripOnceWithAdmission(ctx context.Context, method string, 
 			// out here, not below -- and was never told.
 			c.cancelled(method, id, ctx.Err())
 		}
-		return nil, err, usedSession
+		return nil, usedSession, err
 	}
 
 	select {
@@ -1767,18 +1767,18 @@ func (c *Client) roundTripOnceWithAdmission(ctx context.Context, method string, 
 		delete(c.pending, id)
 		c.mu.Unlock()
 		c.cancelled(method, id, ctx.Err())
-		return nil, ctx.Err(), usedSession
+		return nil, usedSession, ctx.Err()
 	case resp := <-ch:
 		if resp.Error != nil {
 			if ctx.Err() != nil && isStreamLost(resp.Error) {
 				// The caller cancelled while the stream broke:
 				// cancellation is the truthful outcome, and a
 				// cancelled request is never re-issued.
-				return nil, ctx.Err(), usedSession
+				return nil, usedSession, ctx.Err()
 			}
-			return nil, resp.Error, usedSession
+			return nil, usedSession, resp.Error
 		}
-		return resp.Result, nil, usedSession
+		return resp.Result, usedSession, nil
 	}
 }
 

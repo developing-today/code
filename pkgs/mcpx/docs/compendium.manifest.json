@@ -88,6 +88,20 @@
   ],
   "entries": [
     {
+      "path": "docs/script-generate-contract.md",
+      "chapter": null,
+      "role": "not-compendium",
+      "lines": 131,
+      "note": "contract for generating script files; implementation-facing documentation, not a book chapter"
+    },
+    {
+      "path": "rust-pilot/README.md",
+      "chapter": null,
+      "role": "not-compendium",
+      "lines": 61,
+      "note": "pilot benchmark instructions and status; research artifact, not a user-facing book chapter"
+    },
+    {
       "path": "AGENTS.md",
       "chapter": null,
       "role": "included",

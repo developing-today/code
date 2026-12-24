@@ -28,12 +28,29 @@ and the seed. One that play could not leave (a paddle off the court, the ball
 on an edge column while play goes on, or both sides at five) restores a new
 game.
 
+## Platforms and targets
+
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+with `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, and
+`permissions = ["time.tick"]`:
+
+- `roc-world` target: `program/main.roc` (`program/build.sh` -> `program/paddle-ball.wasm`)
+- `roc-web-wasm` target: `web/main.roc` (`web/build.sh` -> `web/paddle-ball-web.wasm`)
+- `roc-stdio` target: `stdio/main.roc` (note: standalone `stdio/build.sh` is not checked in yet)
+
 ## Build and test
 
 ```sh
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
 roc test main.roc
+```
+
+For the web bundle (`web/paddle-ball-web.wasm`):
+
+```sh
+cd web
+ROC=/path/to/roc ./build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

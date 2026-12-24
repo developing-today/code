@@ -1,3 +1,4 @@
+import { competitionKey } from "./competition.mjs";
 // The local scorebook is a personal-best table. Reloading a save or
 // drawing a frame twice cannot duplicate a win. Private backup never
 // submits a league result. Only the league buttons can publish a score.
@@ -223,7 +224,7 @@ function checkedScores(rows,narrow) {
   const groups=new Map();
   for (const row of rows) {
     const r=row.receipt;
-    const key=JSON.stringify([r.buildSha256,r.validatorSha256,r.gameMode,r.settings,row.cohort]);
+    const key=competitionKey(r,row.cohort);
     if (!groups.has(key)) groups.set(key,[]);
     groups.get(key).push(row);
   }
@@ -231,10 +232,13 @@ function checkedScores(rows,narrow) {
   for (const group of groups.values()) {
     const r=group[0].receipt;
     const meta=node("details");
-    meta.append(node("summary",r.appId+" · "+(r.gameMode || "Standard")+" · Build "+r.buildSha256.slice(0,10)),
+    meta.append(node("summary",r.appId+" · "+(r.gameMode || "Standard")+" · Build "+r.buildSha256.slice(0,10)+
+      " · Source "+(r.revision?.slice(0,10) || "unknown")+" · Validator "+r.validatorSha256.slice(0,10)),
       node("p","Build "+r.buildSha256),button("Show only this build",()=>narrow({build:r.buildSha256})),
       node("p","Source revision "+(r.revision || "unavailable")),node("p","Validator "+r.validatorSha256),
+      node("p","ABI "+(r.abi || "unavailable")+" · "+r.issuer),
       node("p","Controls and settings "+JSON.stringify(r.settings ?? {})));
+    if (r.revision) meta.append(button("Show only this revision",()=>narrow({revision:r.revision})));
     const list=node("ol");
     let rank=0,last;
     group.sort((a,b)=>b.score-a.score).forEach((row,index)=>{
