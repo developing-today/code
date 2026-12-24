@@ -29,7 +29,12 @@ fn bset(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }
 
-fn make_record(id: &str, parent: Option<&str>, rooms: &[&str], policy: ParcelPolicy) -> ParcelRecord {
+fn make_record(
+    id: &str,
+    parent: Option<&str>,
+    rooms: &[&str],
+    policy: ParcelPolicy,
+) -> ParcelRecord {
     ParcelRecord {
         id: id.to_owned(),
         parent: parent.map(str::to_owned),
@@ -68,7 +73,12 @@ fn parcel_constants_validators_and_domain_formatters_are_pinned() {
 #[test]
 fn parcel_map_enforces_tree_nesting_partition_and_error_traits() {
     assert!(matches!(
-        ParcelMap::new(vec![make_record("bad id", None, &["r1"], ParcelPolicy::default())]),
+        ParcelMap::new(vec![make_record(
+            "bad id",
+            None,
+            &["r1"],
+            ParcelPolicy::default()
+        )]),
         Err(ParcelError::InvalidId(_))
     ));
     assert!(matches!(
@@ -110,7 +120,12 @@ fn parcel_map_enforces_tree_nesting_partition_and_error_traits() {
     assert!(matches!(
         ParcelMap::new(vec![
             make_record("outer", None, &["r1"], ParcelPolicy::default()),
-            make_record("inner", Some("outer"), &["r1", "r2"], ParcelPolicy::default()),
+            make_record(
+                "inner",
+                Some("outer"),
+                &["r1", "r2"],
+                ParcelPolicy::default()
+            ),
         ]),
         Err(ParcelError::OutsideParent { .. })
     ));
