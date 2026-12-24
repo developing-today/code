@@ -552,8 +552,23 @@ expect VersionRange.matching_bounded("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"], 5) =
 expect VersionRange.matching_bounded("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"], 2) == Err(CandidateBudgetExceeded)
 expect VersionRange.excluding_bounded("^1.0.0", ["0.9.0", "1.2.0", "2.0.0"], 5) == Ok(["0.9.0", "2.0.0"])
 expect VersionRange.count_matching_bounded("^1.0.0", ["0.9.0", "1.0.0", "1.5.0", "2.0.0"], 5) == Ok(2)
-expect VersionRange.ranges_agree_bounded("^1.0.0", ">=1.0.0 <2.0.0", ["0.9.0", "1.0.0", "1.9.9", "2.0.0"], 10) == Ok(Bool.True)
-expect VersionRange.ranges_agree_bounded("^1.0.0", "^1.2.0", ["1.0.0", "1.2.0"], 10) == Ok(Bool.False)
-expect VersionRange.is_narrowing_bounded("^1.0.0", "^1.2.0", ["0.9.0", "1.0.0", "1.2.0", "2.0.0"], 10) == Ok(Bool.True)
-expect VersionRange.is_widening_bounded("^1.2.0", "^1.0.0", ["0.9.0", "1.0.0", "1.2.0", "2.0.0"], 10) == Ok(Bool.True)
-expect VersionRange.is_narrowing_bounded("^1.2.0", "^1.0.0", ["1.0.0", "1.2.0"], 10) == Ok(Bool.False)
+expect match VersionRange.ranges_agree_bounded("^1.0.0", ">=1.0.0 <2.0.0", ["0.9.0", "1.0.0", "1.9.9", "2.0.0"], 10) {
+    Ok(answer) => answer == Bool.True
+    Err(_) => Bool.False
+}
+expect match VersionRange.ranges_agree_bounded("^1.0.0", "^1.2.0", ["1.0.0", "1.2.0"], 10) {
+    Ok(answer) => answer == Bool.False
+    Err(_) => Bool.False
+}
+expect match VersionRange.is_narrowing_bounded("^1.0.0", "^1.2.0", ["0.9.0", "1.0.0", "1.2.0", "2.0.0"], 10) {
+    Ok(answer) => answer == Bool.True
+    Err(_) => Bool.False
+}
+expect match VersionRange.is_widening_bounded("^1.2.0", "^1.0.0", ["0.9.0", "1.0.0", "1.2.0", "2.0.0"], 10) {
+    Ok(answer) => answer == Bool.True
+    Err(_) => Bool.False
+}
+expect match VersionRange.is_narrowing_bounded("^1.2.0", "^1.0.0", ["1.0.0", "1.2.0"], 10) {
+    Ok(answer) => answer == Bool.False
+    Err(_) => Bool.False
+}

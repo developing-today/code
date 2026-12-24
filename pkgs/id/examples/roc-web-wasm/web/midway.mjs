@@ -308,7 +308,9 @@ export function gameKey(key) {
   if (key === " " || key === "Enter") return "x";
   const arrow = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"].indexOf(key);
   if (arrow >= 0) return arrows[arrow][0];
-  if (key === "reset" || key === "tick") return key;
+  // Word commands that a touch button sends as is. No keyboard event's key is
+  // spelled in lower case like these, so they never shadow a typed key.
+  if (["reset","tick","end","bot","jump","slide"].includes(key)) return key;
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : null;
 }
 
