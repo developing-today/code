@@ -722,7 +722,7 @@ jobs:
 
   budget:
     name: "final: CI time budget"
-    # Always runs, even when tests fail: a red run still gets its
+    # Skip cancelled workflows. A failed check still gets its
     # timing table and the gate still evaluates (#1995). A passing
     # budget never masks a failing job — the run conclusion still
     # reflects the worst job.
@@ -732,7 +732,7 @@ jobs:
     # Which legs are EVALUATED is decided in the measure step, not
     # here — needs only orders the timing table after the work.
     needs: [test, stress-pr, stress-nightly]
-    if: always()
+    if: ${{ !cancelled() }}
     outputs:
       sustained: ${{ steps.measure.outputs.sustained }}
       median_5: ${{ steps.measure.outputs.median_5 }}

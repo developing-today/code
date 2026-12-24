@@ -39,6 +39,9 @@ for changed in ("pkgs/mcpx/go.mod", "pkgs/mcpx/internal/helper.go",
 group = "${{ github.workflow }}-${{ github.event_name == 'push' && 'main' || github.run_id }}"
 if "concurrency:\n  group: " + group + "\n  cancel-in-progress: false\n" not in workflow:
     raise SystemExit("only pending main pushes may coalesce")
+budget_job = workflow.split("\n  budget:\n", 1)[1].split("    outputs:", 1)[0]
+if "    if: ${{ !cancelled() }}" not in budget_job:
+    raise SystemExit("record failed checks without scheduling budget jobs on cancellation")
 try:
     stress_pr = workflow.split("  stress-pr:\n", 1)[1].split("\n  stress-nightly:\n", 1)[0]
 except IndexError as exc:
