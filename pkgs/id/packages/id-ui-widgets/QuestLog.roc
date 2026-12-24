@@ -109,6 +109,36 @@ QuestLog := {}.{
         }
     }
 
+    ## Number of incomplete objectives remaining for an entry (saturates at zero).
+    objectives_remaining : Entry -> U64
+    objectives_remaining = |entry|
+        if entry.objectives_done >= entry.objectives_total { 0 }
+        else { entry.objectives_total - entry.objectives_done }
+
+    ## Integer completion percentage [0, 100] for an entry's objectives.
+    progress_percent : Entry -> U64
+    progress_percent = |entry|
+        if entry.objectives_total == 0 { 0 }
+        else if entry.objectives_done >= entry.objectives_total { 100 }
+        else { (entry.objectives_done * 100) / entry.objectives_total }
+
+    ## Whether an entry is ready to turn in.
+    is_ready : Entry -> Bool
+    is_ready = |entry| match entry.status {
+        Status.Ready => Bool.True
+        _ => Bool.False
+    }
+
+    ## Whether an entry is hidden from projection.
+    is_hidden : Entry -> Bool
+    is_hidden = |entry| match entry.status {
+        Status.Hidden => Bool.True
+        _ => Bool.False
+    }
+
+    ## Count of pinned rows currently displayed on the projected page.
+    pinned_count : Page -> U64
+    pinned_count = |page| List.len(List.keep_if(page.rows, |entry| entry.pinned))
 }
 
 OrderedQuests := { matches : List(QuestLog.Entry), current : U64, ready : U64, completed : U64 }.{}
@@ -215,4 +245,23 @@ expect {
         and page1.ready == 1
         and QuestLog.is_empty_page(past)
         and match QuestLog.project(entries, QuestLog.Filter.All, 0, 0) { Err(QuestLog.Failure.BadPageSize) => Bool.True, _ => Bool.False }
+}
+
+expect {
+    secret : QuestLog.Entry
+    secret = { id: "q0", title: "Secret", status: QuestLog.Status.Hidden, pinned: Bool.True, objectives_done: 0, objectives_total: 0 }
+    active : QuestLog.Entry
+    active = { id: "q1", title: "Main", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 1, objectives_total: 4 }
+    ready : QuestLog.Entry
+    ready = { id: "q2", title: "Pinned", status: QuestLog.Status.Ready, pinned: Bool.True, objectives_done: 2, objectives_total: 2 }
+    page = QuestLog.project([secret, active, ready], QuestLog.Filter.All, 0, 10) ?? crash "all page"
+    QuestLog.is_hidden(secret)
+        and !QuestLog.is_ready(secret)
+        and QuestLog.progress_percent(secret) == 0
+        and QuestLog.objectives_remaining(active) == 3
+        and QuestLog.progress_percent(active) == 25
+        and QuestLog.is_ready(ready)
+        and QuestLog.objectives_remaining(ready) == 0
+        and QuestLog.progress_percent(ready) == 100
+        and QuestLog.pinned_count(page) == 1
 }

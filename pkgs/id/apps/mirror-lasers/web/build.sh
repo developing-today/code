@@ -2,7 +2,10 @@
 # Argument contract: build.sh accepts no arguments; reject extras before any
 # toolchain, subprocess, or file operation.
 set -euo pipefail
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../../../examples/roc-toolchain.sh
@@ -18,3 +21,5 @@ mv mirror-lasers-web.wasm.opt mirror-lasers-web.wasm
 mv mirror-lasers-web.wasm.stripped mirror-lasers-web.wasm
 "$WASM_TOOLS" validate mirror-lasers-web.wasm
 echo "Built mirror-lasers-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mirror-lasers mirror-lasers-web.wasm

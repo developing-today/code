@@ -50,14 +50,16 @@ const validPoint=q=>Number.isFinite(q?.x)&&Number.isFinite(q.y)&&
   Number.isSafeInteger(q.n)&&q.n>=0&&q.n<Number.MAX_SAFE_INTEGER&&
   (q.y<220 ? q.x>=-WAREHOUSE_HALF_W&&q.x<=WAREHOUSE_W*2**31&&q.y>=-WAREHOUSE_H*2**31 :
     q.x>=-1460&&q.x<=3072&&q.y<=5336)
+// Keep a bounded journal independent of the size of one WebSocket message.
+const journalLimit=1024, replayBatch=128
 function restorePoints(anchor,points) {
-  if(!validPoint(anchor)||!Array.isArray(points)||points.length>256)return null
+  if(!validPoint(anchor)||!Array.isArray(points)||points.length>journalLimit)return null
   const clean=[]
   let prev=anchor
   for(const q of points){
     if(!validPoint(q)||q.n!==prev.n+1||!Number.isFinite(q.ms)||q.ms<0||
        Math.hypot(q.x-prev.x,q.y-prev.y)>.4*Math.min(q.ms,1000)+4)return null
-    clean.push({x:q.x,y:q.y,n:q.n,ms:q.ms})
+    clean.push({x:q.x,y:q.y,n:q.n,ms:q.ms,...(Number.isFinite(q.jump)&&q.jump>0&&q.jump<=58?{jump:q.jump}:{})})
     prev=q
   }
   return clean
@@ -117,7 +119,7 @@ export function connect(api,route=null) {
   // Legacy snapshots contain no pending movement. New snapshots are bound
   // to the same digest as the first hello, including the random guest key.
   if(!restoring)restore()
-  identity.then(id=>{
+  const positionReady=identity.then(id=>{
     if(closed)return
     actor=id
     if(restoring){
@@ -188,8 +190,10 @@ export function connect(api,route=null) {
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
     if(optimistic.has(k))return 'offline-authored*'
     const entry=(frozen?.state??state)[k]
-    if(!entry)return online()?'live':'stale'
-    return normSync(entry.syncState,online()?'live':'stale')
+    // A saved authority frame describes the previous connection. Local
+    // authorship survives disconnection, but liveness must be re-established.
+    const status=normSync(entry?.syncState,'live')
+    return status==='live'&&!online()?'stale':status
   }
   function fixtureStates(){
     const src=frozen?.state??state,out={}
@@ -244,6 +248,7 @@ export function connect(api,route=null) {
   const safety=safetyLink(online,send,api.say,api.clearSpeaker)
   const link=roomLink(route,scope,online,send)
   const shop=privateLink('shop',online,send,'Connection lost. Check your shop receipts before retrying.')
+  const stationPages=privateLink('freight-page',online,send,'Reconnect to load older stops.')
   const friendsClient=privateLink('friends',online,send,'Connection lost. Reconnect to manage friends.')
   let admitted=!route,finishAdmission
   const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
@@ -299,6 +304,7 @@ export function connect(api,route=null) {
     link.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     api.contacts?.lock?.()
     socket?.close()
     api.concealPrivate?.()
@@ -369,8 +375,8 @@ export function connect(api,route=null) {
     const moved=tail.x!==p.x||tail.y!==p.y
     if(moved) {
       dirty=true
-      if(pending.length>=256) overflow=true
-      else pending.push({x:p.x,y:p.y,ms,n:++n})
+      if(pending.length>=journalLimit) overflow=true
+      else pending.push({x:p.x,y:p.y,ms,n:++n,...(p.jump>0?{jump:Math.round(p.jump)}:{})})
     }
     if(!online()) return
     if(overflow) return reset(anchor)
@@ -398,9 +404,11 @@ export function connect(api,route=null) {
     dirty=true
   }
   function verifyPending() {
-    const packet={type:'pose',...profile(),points:pending,catchUp:true}
+    const points=pending.slice(0,replayBatch)
+    const packet={type:'pose',...profile(),points,catchUp:true,more:pending.length>points.length}
+    if(packet.more){delete packet.seat;delete packet.seatRequest;packet.emote=''}
     if(overflow||new TextEncoder().encode(JSON.stringify(packet)).length>24576)return reset(anchor)
-    checking=pending.at(-1)
+    checking=points.at(-1)
     submitted=performance.now()
     send(packet)
   }
@@ -464,6 +472,10 @@ export function connect(api,route=null) {
     if(m.type==='shop'){
       if(m.actor!==undefined&&m.actor!==attached)return
       return shop.receive(m)
+    }
+    if(m.type==='freight-page'){
+      if(m.actor===attached&&m.actor===p.id&&privateStops)stationPages.receive(m)
+      return
     }
     if(m.type==='friends'){
       if(m.actor!==undefined&&m.actor!==attached)return
@@ -570,6 +582,7 @@ export function connect(api,route=null) {
     safety.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     privateStops=reply=null
     mail.clear()
     ready=false
@@ -649,7 +662,7 @@ export function connect(api,route=null) {
         // Renew before the 15-minute server cutoff at an idle boundary.
         if(signed&&performance.now()-leaseStart>=12*60000&&online()&&
           !riding&&!p.moving&&!p.game&&!pending.length&&!optimistic.size&&
-          !inFlightPrivate&&!shop.pending()&&!friendsClient.pending()&&
+          !inFlightPrivate&&!shop.pending()&&!friendsClient.pending()&&!stationPages.pending()&&
           !globalThis.document?.querySelector?.('dialog[open]')){
           ready=false
           ws.close(4003,'Renew session')
@@ -666,6 +679,7 @@ export function connect(api,route=null) {
     link.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     checkpoint()
     safety.clear()
     privateStops=reply=null
@@ -701,8 +715,9 @@ export function connect(api,route=null) {
   const achievements=()=>online()&&send({type:'achievements-list'})
   const displayAchievement=id=>online()&&send({type:'achievement-display',achievementId:id})
   return {
+    stationPage:guarded(cursor=>stationPages.request({actor:attached,cursor})),
     rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),
-    withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
+    positionReady,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
     subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,

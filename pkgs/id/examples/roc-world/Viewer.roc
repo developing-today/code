@@ -1,6 +1,17 @@
 ## Pure projection identity vocabulary. This is NOT an authentication witness:
 ## applications can construct these values; a future host must select them from
 ## authenticated session state. No ABI v2 entrypoints are enabled by this module.
+##
+## Wire contract (`ABI.md`, "Viewer projection contract (pre-v2)", mirrored by
+## `id_worlds::program_bundle::Viewer`):
+## - `Seat(pid)`              -> `{"kind":"seat","pid":<u64>}`
+## - `Role({ pid, role })`    -> `{"kind":"role","pid":<u64>,"role":"<str>"}`
+## - `Spectator`              -> `{"kind":"spectator"}`
+## - `PublicArchive`          -> `{"kind":"public_archive"}`
+##
+## Exported by `package.roc` for pure library/test use; intentionally excluded
+## from `platform.roc`'s 9-module ABI v1 surface until a versioned v2 host
+## projection entrypoint is negotiated.
 Viewer := [
     Seat(U64),
     Role({ pid : U64, role : Str }),

@@ -185,6 +185,9 @@ impl<T: PipelineTransport> RecordBackend for TursoRecordBackend<T> {
             return Err(unavailable());
         }
         self.state = TransactionState::Active;
+        // UnwindSafe justification (#25959): on panic the transaction
+        // is rolled back and the payload resumed, so partially
+        // mutated store state is never observed after the unwind.
         let outcome =
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(self))) {
                 Ok(outcome) => outcome,

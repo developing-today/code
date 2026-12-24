@@ -19,8 +19,20 @@ fn cloned_provider_table_shares_backing_state_and_counts() {
 
     let now = Instant::now();
     let hash = Hash::from([8u8; 32]);
-    table.record(Some("public".to_owned()), hash, node(1), HeldRanges::Complete, now);
-    clone.record(Some("public".to_owned()), hash, node(2), HeldRanges::Unknown, now);
+    table.record(
+        Some("public".to_owned()),
+        hash,
+        node(1),
+        HeldRanges::Complete,
+        now,
+    );
+    clone.record(
+        Some("public".to_owned()),
+        hash,
+        node(2),
+        HeldRanges::Unknown,
+        now,
+    );
 
     assert!(!table.is_empty());
     assert_eq!(table.len(), 2);

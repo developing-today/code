@@ -1,13 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_core::presentation_policy::{
-    Admission, Denial, PresentationPolicy, ReferenceFacts, Rung,
-};
+use id_core::presentation_policy::{Admission, Denial, PresentationPolicy, ReferenceFacts, Rung};
 
 #[test]
 fn denied_user_upload_falls_to_tileset_but_world_art_stays_rich() {
-    let policy =
-        PresentationPolicy::from_json(r#"{"assets":{"user_uploads":"deny"}}"#).unwrap();
+    let policy = PresentationPolicy::from_json(r#"{"assets":{"user_uploads":"deny"}}"#).unwrap();
 
     let user_art = ReferenceFacts {
         user_upload: true,

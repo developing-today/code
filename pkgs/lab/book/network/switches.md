@@ -192,10 +192,12 @@ integrating and racking is
 (open, filed under
 [#13905](https://github.com/developing-today/code/issues/13905),
 closed `2026-11-26`, because the census found the seed had no
-owning issue). The per-switch physical tickets are `#6073–#6075`
-(note the unreconciled `#6073 ↔ #6067/#6068` sequencing
-contradiction in
-[Issue map and dependency graph](../roadmap/issue-map.md)),
+owning issue). The per-switch physical tickets are `#6073–#6075`.
+The recorded sequence puts switches 2 and 3 (`#6074`, `#6075`)
+before edge routing (`#6067`) and mesh Wi-Fi (`#6068`), then
+switch 1 (`#6073`), followed by interconnect (`#6077`). See the
+[#6073 sequence decision](https://github.com/developing-today/code/issues/6073#issuecomment-8012635938)
+and the [Issue map and dependency graph](../roadmap/issue-map.md).
 former fabric epic
 [#1084](https://github.com/developing-today/code/issues/1084)
 closed `2026-11-10` via PR `#7763` (online addressing/egress

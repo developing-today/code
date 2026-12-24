@@ -94,6 +94,12 @@ impl WorldAccountRegistry {
         self.worlds.is_empty()
     }
 
+    /// Number of worlds configured in this registry.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.worlds.len()
+    }
+
     /// Parse a registry from its JSON file shape:
     /// `{ "worlds": { "<world-id>": { "account": "...", "mode": "creator" } } }`.
     ///
@@ -247,6 +253,28 @@ impl AccountWorldQuota {
             .is_some_and(|worlds| worlds.contains(world))
     }
 
+    /// Number of accounts currently holding at least one world.
+    #[must_use]
+    pub fn account_count(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Total world holds recorded across all accounts.
+    #[must_use]
+    pub fn total_held(&self) -> usize {
+        self.held.values().map(BTreeSet::len).sum()
+    }
+
+    /// Remaining world slots available to `account`, or `None` when unbounded (`max_worlds == 0`).
+    #[must_use]
+    pub fn remaining_for(&self, account: &str) -> Option<u32> {
+        if self.max_worlds == 0 {
+            None
+        } else {
+            Some(self.max_worlds.saturating_sub(self.held_by(account)))
+        }
+    }
+
     /// Record `world` under `account`.
     ///
     /// Returns whether the world is newly held: `true` for a new
@@ -360,6 +388,31 @@ impl AccountStorageQuota {
     #[must_use]
     pub fn charged_by(&self, account: &str) -> u64 {
         self.charged.get(account).copied().unwrap_or(0)
+    }
+
+    /// Number of accounts currently carrying a non-zero storage charge.
+    #[must_use]
+    pub fn account_count(&self) -> usize {
+        self.charged.len()
+    }
+
+    /// Total storage bytes charged across all accounts, saturating on overflow.
+    #[must_use]
+    pub fn total_charged_bytes(&self) -> u64 {
+        self.charged
+            .values()
+            .copied()
+            .fold(0u64, u64::saturating_add)
+    }
+
+    /// Remaining storage bytes available to `account`, or `None` when unbounded (`max_bytes == 0`).
+    #[must_use]
+    pub fn remaining_bytes_for(&self, account: &str) -> Option<u64> {
+        if self.max_bytes == 0 {
+            None
+        } else {
+            Some(self.max_bytes.saturating_sub(self.charged_by(account)))
+        }
     }
 
     /// Charge `bytes` to `account`, or refuse the whole charge.
@@ -631,5 +684,36 @@ mod tests {
         quota.try_charge("acct-a", u64::MAX).unwrap();
         assert!(quota.try_charge("acct-a", 1).is_err());
         assert_eq!(quota.charged_by("acct-a"), u64::MAX);
+    }
+
+    #[test]
+    fn registry_and_quota_observability_helpers_report_totals_and_headroom() {
+        let mut reg = WorldAccountRegistry::new();
+        assert_eq!(reg.len(), 0);
+        reg.insert("w1", WorldChargeConfig::default());
+        assert_eq!(reg.len(), 1);
+
+        let unbounded_worlds = AccountWorldQuota::new(0);
+        assert_eq!(unbounded_worlds.remaining_for("acct-a"), None);
+
+        let mut worlds = AccountWorldQuota::new(3);
+        worlds.try_acquire("acct-a", "w1").unwrap();
+        worlds.try_acquire("acct-a", "w2").unwrap();
+        worlds.try_acquire("acct-b", "w3").unwrap();
+        assert_eq!(worlds.account_count(), 2);
+        assert_eq!(worlds.total_held(), 3);
+        assert_eq!(worlds.remaining_for("acct-a"), Some(1));
+        assert_eq!(worlds.remaining_for("acct-c"), Some(3));
+
+        let unbounded_storage = AccountStorageQuota::new(0);
+        assert_eq!(unbounded_storage.remaining_bytes_for("acct-a"), None);
+
+        let mut storage = AccountStorageQuota::new(1000);
+        storage.try_charge("acct-a", 400).unwrap();
+        storage.try_charge("acct-b", 250).unwrap();
+        assert_eq!(storage.account_count(), 2);
+        assert_eq!(storage.total_charged_bytes(), 650);
+        assert_eq!(storage.remaining_bytes_for("acct-a"), Some(600));
+        assert_eq!(storage.remaining_bytes_for("acct-c"), Some(1000));
     }
 }

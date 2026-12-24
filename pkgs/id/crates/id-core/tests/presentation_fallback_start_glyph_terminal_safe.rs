@@ -29,12 +29,20 @@ fn full_plan() -> FallbackPlan {
     FallbackPlan {
         rich: Some(asset_candidate(
             "hero@1",
-            &["sys.color.blue", "world.appearance.cape", "sys.effect.sparkle"],
+            &[
+                "sys.color.blue",
+                "world.appearance.cape",
+                "sys.effect.sparkle",
+            ],
             &["fx/sparkle@1"],
         )),
         static_substitute: Some(asset_candidate(
             "hero-static@1",
-            &["sys.color.blue", "world.appearance.cape", "sys.effect.sparkle"],
+            &[
+                "sys.color.blue",
+                "world.appearance.cape",
+                "sys.effect.sparkle",
+            ],
             &[],
         )),
         tileset: Some(asset_candidate(
@@ -59,9 +67,14 @@ fn resolve_from_glyph_returns_glyph_and_full_loss_diagnostics() {
     .collect();
     let filters = vec![parse_filter("fx/sparkle@1")];
 
-    let resolved = plan.resolve(Rung::Glyph, &tags, &filters).expect("resolve glyph");
+    let resolved = plan
+        .resolve(Rung::Glyph, &tags, &filters)
+        .expect("resolve glyph");
     assert_eq!(resolved.rung, Rung::Glyph);
-    assert_eq!(resolved.art, RenderedArt::Glyph(Glyph::new("C").expect("glyph")));
+    assert_eq!(
+        resolved.art,
+        RenderedArt::Glyph(Glyph::new("C").expect("glyph"))
+    );
     assert_eq!(resolved.dropped_tags, tags.into_iter().collect::<Vec<_>>());
     assert_eq!(resolved.dropped_filters, filters);
 }

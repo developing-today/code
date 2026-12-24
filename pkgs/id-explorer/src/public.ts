@@ -10,6 +10,7 @@ import {
   evidencePath,
   evidenceResponse,
   keysPath,
+  playerKeysPath,
   replayRoutes,
   runEnvironment,
   type runServices,
@@ -38,7 +39,7 @@ import {
   notifyPrivateActors,
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
-import { validClientId } from "./google.mjs";
+import { androidPresenters, validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
 import { authenticateStoreToken, storeResponse } from "./store.mjs";
@@ -543,7 +544,7 @@ export class PublicLaunchpad {
         (id: string, max: number) => this.admitGraph("room:" + id, max),
         this.env.ROOM_DIRECTORY_ORIGINS,
       );
-    if (path === keysPath || path.startsWith(evidencePath))
+    if (path === keysPath || path === playerKeysPath || path.startsWith(evidencePath))
       return evidenceResponse(
         request,
         runEnvironment(this.env, origin),
@@ -715,12 +716,14 @@ export function appendServerTiming(headers: Headers, entries: string[]): void {
 
 function applyResponseHeaders(
   response: Response,
-  opts: { computeMs: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
+  opts: { computeMs: number; catalogMs?: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
 ): Response {
   if (response.status === 101) return response;
   const timingEntry = `compute;dur=${Math.max(0, opts.computeMs).toFixed(2)}`;
   const apply = (headers: Headers) => {
-    appendServerTiming(headers, [timingEntry]);
+    const entries = [timingEntry];
+    if (opts.catalogMs !== undefined) entries.push(`catalog;dur=${Math.max(0, opts.catalogMs).toFixed(2)}`);
+    appendServerTiming(headers, entries);
     if (opts.edgeCacheStatus) headers.set("x-id-edge-cache", opts.edgeCacheStatus);
   };
   try {
@@ -828,8 +831,9 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
+    let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
-      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, edgeCacheStatus });
+      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus });
 
     if (["GET", "HEAD"].includes(request.method) && EDGE_CACHEABLE_FAVICON_PATHS.has(url.pathname)) {
       const { response, status } = await withPublicEdgeCache(
@@ -1096,6 +1100,7 @@ export default {
       if (
         url.pathname === roomPath ||
         url.pathname === keysPath ||
+        url.pathname === playerKeysPath ||
         url.pathname.startsWith(evidencePath) ||
         url.pathname === runsPath ||
         url.pathname.startsWith(runsPath + "/") ||
@@ -1159,6 +1164,7 @@ export default {
           headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
         }
         if (url.pathname === "/try/store/auth") {
+          if (/^Dalvik[/]/.test(request.headers.get("user-agent") || "")) headers.set("user-agent", "Dalvik/legacy");
           const client =
             Math.floor(Date.now() / 60000) + ":auth:" + (request.headers.get("cf-connecting-ip") || "local");
           const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
@@ -1202,7 +1208,11 @@ export default {
             Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join(""),
           );
         }
-        return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
+        // Measure the catalog actor round trip, not its CPU time.
+        const catalogStart = performance.now();
+        const response = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
+        catalogMs = performance.now() - catalogStart;
+        return response;
       }
       if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
         const result = await starterResponse(request, env.STARTER);
@@ -1230,6 +1240,10 @@ export default {
             } else if (url.pathname === "/try/store/icon.svg") {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
+            } else if (/^\/try\/(?:store|community|player|reach|live)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)) {
+              // Unversioned entrypoints change with the HTML and Worker APIs.
+              // Revalidate before use instead of serving stale UI across a release.
+              headers.set("Cache-Control", "no-cache");
             } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
               headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
             }
@@ -1277,7 +1291,9 @@ export default {
         const cabinet =
           noOverride &&
           url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(url.pathname);
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
+            url.pathname,
+          );
         if (cabinet)
           rewrite.on("body", {
             element(el) {
@@ -1286,7 +1302,7 @@ export default {
           });
         const saves =
           noOverride &&
-          /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
+          /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live(?:\/races)?|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
             url.pathname,
           );
         if (noOverride) {
@@ -1539,6 +1555,13 @@ export default {
           ["/try/store/", "/try/realms/", "/try/haven/", "/try/sprites/"].includes(url.pathname) &&
           validClientId(env.GOOGLE_CLIENT_ID)
         ) {
+          if (url.pathname === "/try/store/" && androidPresenters(env.GOOGLE_ANDROID_CLIENT_ID).length) {
+            rewrite.on("html", {
+              element(el) {
+                el.setAttribute("data-android-google", "ready");
+              },
+            });
+          }
           // Only public sign-in pages may load Google, after the user opts in.
           const policy = result.headers.get("content-security-policy")!;
           result.headers.set(

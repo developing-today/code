@@ -17,8 +17,10 @@ fn slice_decode_rejects_duplicate_key_and_non_utf8() {
         .expect_err("duplicate key must fail");
     assert!(dup_err.to_string().contains("count"), "{dup_err}");
 
-    let bad_utf8: &[u8] = &[b'{', b'"', b'c', b'o', b'u', b'n', b't', b'"', b':', b'"', 0xff, b'"', b'}'];
-    let utf8_err = from_slice_without_duplicate_keys::<Item>(bad_utf8)
-        .expect_err("invalid UTF-8 must fail");
+    let bad_utf8: &[u8] = &[
+        b'{', b'"', b'c', b'o', b'u', b'n', b't', b'"', b':', b'"', 0xff, b'"', b'}',
+    ];
+    let utf8_err =
+        from_slice_without_duplicate_keys::<Item>(bad_utf8).expect_err("invalid UTF-8 must fail");
     assert!(!utf8_err.to_string().is_empty());
 }

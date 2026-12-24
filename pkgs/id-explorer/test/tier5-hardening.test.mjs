@@ -107,8 +107,12 @@ function makeQueueMsg(envelope) {
 // --- SEC-01 & SEC-10 ---
 test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-store and personalized HTML, precaches community CSS, and account signOut clears shell cache", async () => {
   const swSrc = readFileSync(resolve(PKG_DIR, "store/sw.js"), "utf8");
-  assert.match(swSrc, /const SHELL_CACHE = "id-launchpad-shell-v4"/);
-  assert.match(swSrc, /const ASSET_CACHE = "id-launchpad-assets-v3"/);
+  // Exercise the active cache on every release. Reject rollbacks to older
+  // generations without pinning new releases to today's cache names.
+  const shell = swSrc.match(/^const SHELL_CACHE = "(id-launchpad-shell-v([1-9]\d*))";$/m);
+  const assets = swSrc.match(/^const ASSET_CACHE = "(id-launchpad-assets-v([1-9]\d*))";$/m);
+  assert.ok(shell && Number(shell[2]) >= 5, "expected a current Launchpad shell");
+  assert.ok(assets && Number(assets[2]) >= 3, "expected a current Launchpad asset cache");
   for (const css of ["/try/community/audio.css", "/try/community/panel.css", "/try/community/follow.css"]) {
     assert.ok(swSrc.includes(`"${css}"`), `missing precache entry ${css}`);
   }
@@ -118,7 +122,7 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   const precacheMap = new Map([
     ["https://launchpad.test/try/store/", new Response("unpersonalized-shell", { status: 200 })],
   ]);
-  const stores = new Map([["id-launchpad-shell-v4", precacheMap]]);
+  const stores = new Map([[shell[1], precacheMap]]);
   const cachesMock = {
     async open(name) {
       if (!stores.has(name)) stores.set(name, new Map());
@@ -301,8 +305,10 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   const prevCaches = globalThis.caches;
   const prevLoc = globalThis.location;
   const prevLS = globalThis.localStorage;
-  const acctCaches = new Set(["id-launchpad-shell-v2", "id-launchpad-shell-v3", "id-launchpad-shell-v4", "id-super-shell-22", "other-cache"]);
-  const acctCaches500 = new Set(["id-launchpad-shell-v2", "id-launchpad-shell-v3", "id-launchpad-shell-v4", "id-super-shell-22", "other-cache"]);
+  const preserved = [assets[1], "id-player-midway-v1", "id-super-shell-22", "other-cache"].sort();
+  const initialCaches = ["id-launchpad-shell-v2", "id-launchpad-shell-v3", "id-launchpad-shell-v4", shell[1], ...preserved];
+  const acctCaches = new Set(initialCaches);
+  const acctCaches500 = new Set(initialCaches);
   let reloaded = 0;
   try {
     globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -328,8 +334,8 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
     globalThis.localStorage = prevLS;
   }
   assert.equal(reloaded, 1);
-  assert.deepEqual([...acctCaches].sort(), ["id-super-shell-22", "other-cache"]);
-  assert.deepEqual([...acctCaches500].sort(), ["id-super-shell-22", "other-cache"]);
+  assert.deepEqual([...acctCaches].sort(), preserved);
+  assert.deepEqual([...acctCaches500].sort(), preserved);
 });
 
 // --- SEC-02 ---
@@ -1381,7 +1387,9 @@ test("Wave 1 #28327 oracle: 409 accountChanged flag and concurrent outbox enqueu
   const initial = [{ kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce: "n-first", text: "first" } }];
   const concurrent = { kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce: "n-concurrent", text: "second" } };
   const map = new Map([["id.launchpad.outbox.v1", JSON.stringify(initial)]]);
-  await vm.runInNewContext(flushBlock, {
+  let reloads = 0;
+  const fixture = {
+    index: { reload() { reloads++; } },
     viewer: OWNER_32,
     room: "chat",
     posted: false,
@@ -1396,9 +1404,25 @@ test("Wave 1 #28327 oracle: 409 accountChanged flag and concurrent outbox enqueu
       }
     },
     Set, Array, JSON,
-  });
+  };
+  await vm.runInNewContext(flushBlock, fixture);
   const remaining = JSON.parse(map.get("id.launchpad.outbox.v1") || "[]");
   assert.deepEqual(remaining.map((x) => x.payload.nonce), ["n-concurrent"]);
+  assert.equal(reloads, 1, "the accepted post must refresh the room index once");
+
+  // A session switch during the retry must leave the draft with its owner.
+  let retries = 0;
+  await vm.runInNewContext(flushBlock, {
+    ...fixture,
+    posted: false,
+    request: async () => {
+      retries++;
+      throw Object.assign(new Error("account changed"), { status: 409, accountChanged: true });
+    },
+  });
+  assert.equal(retries, 1);
+  assert.equal(reloads, 1, "no index refresh on account mismatch");
+  assert.deepEqual(JSON.parse(map.get("id.launchpad.outbox.v1")), remaining);
 });
 
 test("Wave 1 #28294/#28327 oracle: save-objects 416 sends accept-ranges: bytes, M20 stale If-Range returns 200, and store Bearer requires single ASCII space", async (t) => {
