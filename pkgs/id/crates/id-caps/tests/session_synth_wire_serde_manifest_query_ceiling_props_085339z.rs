@@ -99,9 +99,11 @@ proptest! {
             disclosure_diff: None,
             compound_escalation_added: vec![],
             is_equivalent: true,
+            has_narrowing: false,
+            has_widening: false,
         };
-        prop_assert!(ApprovalDecisionWire::AutoApproveEquivalent { diff: wire_diff.clone() }.is_auto_approved());
-        prop_assert!(!ApprovalDecisionWire::RequireExplicitConsent { triggers: vec![], diff: wire_diff }.is_auto_approved());
+        prop_assert!(ApprovalDecisionWire::AutoApproveEquivalent { diff: wire_diff.clone() }.is_auto_approved(), "equivalent decision must auto-approve");
+        prop_assert!(!ApprovalDecisionWire::RequireExplicitConsent { triggers: vec![], diff: wire_diff }.is_auto_approved(), "consent decision must not auto-approve");
     }
 
     #[test]

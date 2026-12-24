@@ -88,7 +88,7 @@ proptest! {
         let signed = SignedWorldFacts::sign(facts, &op_key);
         let wire = signed.to_bytes();
         let decoded = SignedWorldFacts::from_bytes(&wire).unwrap();
-        prop_assert_eq!(decoded, signed.clone());
+        prop_assert_eq!(decoded.clone(), signed);
         prop_assert_eq!(decoded.verify_and_validate(&platform, Some(epoch - 1)), Ok(()));
 
         // Non-forward epoch is refused.
@@ -179,7 +179,7 @@ proptest! {
     ) {
         let upper_host = format!("{}.EXAMPLE.COM.", label.to_ascii_uppercase());
         let expected_host = format!("{label}.example.com");
-        prop_assert_eq!(normalize_http_fetch_host(&upper_host), expected_host);
+        prop_assert_eq!(normalize_http_fetch_host(&upper_host), expected_host.clone());
 
         let canonical = validate_http_fetch_entry(&upper_host).unwrap();
         prop_assert_eq!(&canonical, &expected_host);

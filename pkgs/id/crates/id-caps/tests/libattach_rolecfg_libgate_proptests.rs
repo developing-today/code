@@ -42,7 +42,10 @@ proptest! {
         let bad = format!("{major}.{minor}.{bad_suffix}");
         prop_assert!(LibraryVersion::parse(&bad).is_err());
         let short = format!("{major}.{minor}");
-        prop_assert!(LibraryVersion::parse(&short).is_err());
+        prop_assert_eq!(
+            LibraryVersion::parse(&short),
+            Ok(LibraryVersion { major, minor, patch: 0 })
+        );
     }
 
     #[test]

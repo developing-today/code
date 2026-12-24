@@ -145,7 +145,13 @@ proptest! {
             "scope": if partial { "partial" } else { "whole-world" },
             "unreachable_refs": [],
         });
-        let (parsed_subject, caps) = UsedCaps::parse_record(&record_json.to_string())
+        let parsed_record = UsedCaps::parse_record(&record_json.to_string());
+        if certified && partial {
+            // Current contract: a partial-scope record cannot be certified.
+            prop_assert!(parsed_record.is_err());
+            return Ok(());
+        }
+        let (parsed_subject, caps) = parsed_record
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
         prop_assert_eq!(parsed_subject, subject.clone());
         prop_assert_eq!(caps.certified(), certified);

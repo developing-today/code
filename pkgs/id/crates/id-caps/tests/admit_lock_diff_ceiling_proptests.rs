@@ -37,9 +37,9 @@ fn arb_tag_or_role() -> impl Strategy<Value = String> {
 fn arb_purity_level() -> impl Strategy<Value = PurityLevel> {
     prop_oneof![
         Just(PurityLevel::L1Pure),
-        Just(PurityLevel::L2ReadImpure),
-        Just(PurityLevel::L3StateImpure),
-        Just(PurityLevel::L4IpcImpure),
+        Just(PurityLevel::L2ReproducibleWithDeps),
+        Just(PurityLevel::L3JournalPure),
+        Just(PurityLevel::L4GraphContained),
         Just(PurityLevel::L5FetchImpure),
         Just(PurityLevel::UnscopedImpure),
     ]

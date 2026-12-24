@@ -46,13 +46,15 @@ proptest! {
         prop_assert!(!grants.allows(&peer));
         grants.grant(&peer);
         prop_assert!(grants.allows(&peer));
-        prop_assert!(check_portal_message(&grants, &grants, &from_world, &peer, MAX_PORTAL_MESSAGE_BYTES).is_ok());
+        let mut receiver_grants = PortalGrants::new();
+        receiver_grants.grant(&from_world);
+        prop_assert!(check_portal_message(&grants, &receiver_grants, &from_world, &peer, MAX_PORTAL_MESSAGE_BYTES).is_ok());
         prop_assert!(
-            check_portal_message(&grants, &grants, &from_world, &peer, MAX_PORTAL_MESSAGE_BYTES + extra_bytes).is_err()
+            check_portal_message(&grants, &receiver_grants, &from_world, &peer, MAX_PORTAL_MESSAGE_BYTES + extra_bytes).is_err()
         );
         prop_assert!(grants.revoke(&peer));
         prop_assert!(!grants.allows(&peer));
-        prop_assert!(check_portal_message(&grants, &grants, &from_world, &peer, 1).is_err());
+        prop_assert!(check_portal_message(&grants, &receiver_grants, &from_world, &peer, 1).is_err());
 
         let mut window = PortalRateWindow::new();
         for _ in 0..PORTAL_RATE_LIMIT {

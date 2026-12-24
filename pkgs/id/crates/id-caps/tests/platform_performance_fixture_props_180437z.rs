@@ -212,7 +212,7 @@ proptest! {
             signed.evidence.fixture_version.as_str(),
             ECS_WORKLOAD_FIXTURE_VERSION
         );
-        prop_assert_eq!(signed.evidence.fixture_digest, fixture.digest());
+        prop_assert_eq!(signed.evidence.fixture_digest.clone(), fixture.digest());
         prop_assert_eq!(signed.evidence.entity_count, entity_count);
         prop_assert_eq!(
             signed.evidence.update_count,

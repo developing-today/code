@@ -141,7 +141,7 @@ proptest! {
         let snap = snapshot_for(g1, 9);
 
         let empty_res = QueryPathCap::issue_for_snapshot(graph(g1), &[], &snap, expires_at);
-        prop_assert_eq!(empty_res, Err(PathIssueError::EmptyPath));
+        prop_assert_eq!(empty_res, Err(PathIssueError::EmptyPathSet));
 
         let path_res = QueryPathCap::issue_for_snapshot(graph(g1), &[q1.clone(), q2.clone()], &snap, expires_at);
         prop_assert!(path_res.is_ok());

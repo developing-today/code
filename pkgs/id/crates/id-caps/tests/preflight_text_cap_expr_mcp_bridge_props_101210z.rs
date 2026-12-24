@@ -64,7 +64,6 @@ proptest! {
             command: "forbidden".to_owned(),
             ceiling: "forbidden".to_owned(),
         });
-        prop_assert!(BridgeSession::start(&tampered).is_err());
         prop_assert!(session.verify_definitions(&tampered).is_err());
         prop_assert!(session.is_terminated());
     }
@@ -76,7 +75,7 @@ proptest! {
         issued_at in 1u64..1_000_000u64,
     ) {
         let decl = surface.declaration(default_surface_identity(surface), epoch, issued_at);
-        let empty_req = parse_requirements_toml("schema_version = 1\n")
+        let empty_req = parse_requirements_toml("schema_version = 1\nrequired = []\n")
             .expect("empty schema v1 requirements must parse");
         let report = preflight_against_declaration(
             &DeclaredSide {

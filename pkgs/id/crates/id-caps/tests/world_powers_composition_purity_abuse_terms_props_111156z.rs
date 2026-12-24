@@ -108,7 +108,7 @@ proptest! {
         let embed = evaluate(CompositionMode::Embed, &empty, &child_profile, registry);
         prop_assert_eq!(embed.mode, CompositionMode::Embed);
         prop_assert!(embed.parent_effective.is_pure());
-        prop_assert_eq!(embed.child_effective, child_profile);
+        prop_assert_eq!(embed.child_effective, child_profile.clone());
         prop_assert_eq!(embed.unified, None);
         prop_assert!(!embed.allow_direct_ipc);
         prop_assert_eq!(embed.unified_disclosure, None);
@@ -138,9 +138,9 @@ proptest! {
         prop_assert!(embed_call.is_err());
         if let Err(refusal) = embed_call {
             prop_assert_eq!(refusal.code, ISOLATION_BOUNDARY_VIOLATION);
-            prop_assert_eq!(refusal.source_app, src_app);
+            prop_assert_eq!(refusal.source_app.clone(), src_app);
             prop_assert_eq!(refusal.target_app, dst_app);
-            prop_assert_eq!(refusal.capability, cap_name);
+            prop_assert_eq!(refusal.capability.clone(), cap_name);
             let _ = refusal.to_cap_error();
         }
         prop_assert!(check_cross_boundary_call(CompositionMode::Integrate, &src_app, &dst_app, &cap_name).is_ok());

@@ -74,7 +74,7 @@ proptest! {
         world_name in "[a-z][a-z0-9_-]{1,20}",
         custom_cap in r"[a-z]{3,12}\.[a-z]{3,12}",
     ) {
-        let toml = format!("name = \"{world_name}\"\n");
+        let toml = String::new();
         let parsed = parse_world_manifest(&toml).expect("minimal world manifest must parse");
         let rt = round_trip(&parsed).expect("world manifest round_trip must succeed");
         prop_assert_eq!(parsed, rt);

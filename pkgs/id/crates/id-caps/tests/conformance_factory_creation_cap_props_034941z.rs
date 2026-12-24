@@ -62,7 +62,7 @@ proptest! {
         impure_cap in "[a-z]{3,8}\\.[a-z]{3,8}",
     ) {
         let declared = BTreeSet::new();
-        let uncertified = UsedCaps::new(BTreeSet::new(), false, BTreeSet::new(), false, BTreeSet::new()).unwrap();
+        let uncertified = UsedCaps::new(BTreeSet::new(), false, BTreeSet::from(["main".to_owned()]), false, BTreeSet::new()).unwrap();
         prop_assert_eq!(
             verify_factory_discreetness(&uncertified, &declared),
             Err(DiscreetnessRefusal::UncertifiedScan)

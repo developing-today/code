@@ -105,8 +105,8 @@ proptest! {
             measurement_window_ms: 1000,
         };
         let signed = SignedPlatformPerformanceEvidence::sign(ev.clone(), &key);
-        prop_assert_eq!(signed.verify_for(&platform), Ok(()));
         let signed_decl = SignedPlatformDeclaration::sign(platform, &key);
+        prop_assert_eq!(signed.verify_for(&signed_decl), Ok(()));
         let budget_status = assess_update_budget(&signed_decl, Some(&signed), &signed.evidence.host_profile, required_ups);
         prop_assert_eq!(budget_status.meets_budget(), min_ups >= required_ups);
     }

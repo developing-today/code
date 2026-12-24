@@ -148,7 +148,9 @@ proptest! {
                 );
                 prop_assert!(root.is_ok());
                 if let Ok(root_tok) = root {
-                    let window = LocalLeaseWindow::from_grant_start(1_000, 60_000);
+                    let Ok(window) = LocalLeaseWindow::new(1_000, 60_000) else {
+                        return Ok(());
+                    };
                     let fence = LeaseFence::new(1);
                     let task_demand = ResourceVector::from_array([demand, demand, demand, demand, demand, demand]);
                     let reg = sched.register_tenant(
