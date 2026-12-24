@@ -24,6 +24,7 @@
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 Policy : { wd : U64, wl : U64, wr : U64, park : U64 }
 Rider : { arrive : U64, origin : U64, dest : U64, car : U64, board : U64, left_at : U64 }
@@ -65,17 +66,11 @@ seed_count = 90
 capacity : U64
 capacity = 8
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- the tower -----------------------------------------------------------------
 
@@ -149,12 +144,12 @@ Pick : { car : U64, cost : U64 }
 ## New calls go to the cheapest car, the lowest letter on a tie.
 assign : Policy, List(Car), List(Rider), U64 -> List(Rider)
 assign = |policy, cars, riders, clock|
-    List.fold(indices(List.len(riders)), riders, |acc, i| {
+    List.fold(RocList.indices(List.len(riders)), riders, |acc, i| {
         r = List.get(acc, i) ?? { arrive: 0, origin: 0, dest: 0, car: 0, board: 0, left_at: 0 }
         if r.arrive != clock {
             acc
         } else {
-            best = List.fold(indices(List.len(cars)), { car: missing, cost: 0 }, |pick, c| {
+            best = List.fold(RocList.indices(List.len(cars)), { car: missing, cost: 0 }, |pick, c| {
                 here = cost(policy, cars, acc, c, r)
                 if pick.car == missing or here < pick.cost { { car: c, cost: here } } else { pick }
             })
@@ -209,7 +204,7 @@ Sim : { riders : List(Rider), cars : List(Car), clock : U64 }
 advance : Policy, U64, Sim -> Sim
 advance = |policy, difficulty, s| {
     given = assign(policy, s.cars, s.riders, s.clock)
-    moved = List.fold(indices(List.len(s.cars)), { riders: given, cars: s.cars }, |acc, c| {
+    moved = List.fold(RocList.indices(List.len(s.cars)), { riders: given, cars: s.cars }, |acc, c| {
         car = List.get(acc.cars, c) ?? { floor: 0, dir: 0 }
         turn = drive(policy, s.clock, c, acc.riders, floors(difficulty), car)
         { riders: turn.riders, cars: List.set(acc.cars, c, turn.car) ?? acc.cars }
@@ -260,7 +255,7 @@ init : U64 -> Model
 init = |seed| start(seed, 2)
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 as_sim : Model -> Sim
 as_sim = |m| { riders: m.riders, cars: m.cars, clock: m.clock }
@@ -350,7 +345,7 @@ shaft = |m, c, f| {
 floor_line : Model, U64 -> Str
 floor_line = |m, f| {
     label = if f < 10 { " ${f.to_str()}" } else { f.to_str() }
-    cells = Str.join_with(List.map(indices(List.len(m.cars)), |c| shaft(m, c, f)), "|")
+    cells = Str.join_with(List.map(RocList.indices(List.len(m.cars)), |c| shaft(m, c, f)), "|")
     queued = List.count_if(m.riders, |r| r.origin == f and r.arrive < m.clock and r.board == missing)
     tail = if queued == 0 { "" } else { "  ${queued.to_str()} waiting" }
     "${label} |${cells}|${tail}"
@@ -380,8 +375,8 @@ notice = |m| {
 
 view : Model -> Str
 view = |m| {
-    tower = Str.join_with(List.map(indices(floors(m.difficulty)), |i| floor_line(m, floors(m.difficulty) - 1 - i)), "\n")
-    rules = Str.join_with(List.map(indices(4), |row| policy_line(m, row)), "\n")
+    tower = Str.join_with(List.map(RocList.indices(floors(m.difficulty)), |i| floor_line(m, floors(m.difficulty) - 1 - i)), "\n")
+    rules = Str.join_with(List.map(RocList.indices(4), |row| policy_line(m, row)), "\n")
     status = "Delivered ${delivered(m).to_str()} of ${List.len(m.riders).to_str()}  Wait ${my_wait(m).to_str()}  Longest ${longest_wait(m.riders, m.clock).to_str()}  Baseline ${m.baseline.to_str()}"
     hint =
         if m.phase != "in_progress" { "E edit policy" }

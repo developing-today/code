@@ -16,14 +16,14 @@ On each `collection_interval` (default `1m`), the scraper:
 
 ## 2. Configuration Surface
 
-| Field | Default | Semantics |
-| --- | --- | --- |
-| `endpoint` | required | HTTPS base URL of the NSX-T Manager VIP or node |
-| `username` / `password` | required | Read-only NSX-T Auditor credentials (injected via env vars, never committed) |
-| `collection_interval` | `1m` | Scrape cadence; keep >= `1m` to respect NSX-T Manager API rate limits |
-| `timeout` | `10s` | Per-HTTP-request timeout |
-| `tls` | standard `configtls` | CA certificate bundle for enterprise PKI; avoid `insecure_skip_verify: true` in production |
-| `metrics` | `metadata.yaml` defaults | Per-metric `enabled: true|false` overrides |
+| Field                   | Default                  | Semantics                                                                                  |
+| ----------------------- | ------------------------ | ------------------------------------------------------------------------------------------ |
+| `endpoint`              | required                 | HTTPS base URL of the NSX-T Manager VIP or node                                            |
+| `username` / `password` | required                 | Read-only NSX-T Auditor credentials (injected via env vars, never committed)               |
+| `collection_interval`   | `1m`                     | Scrape cadence; keep >= `1m` to respect NSX-T Manager API rate limits                      |
+| `timeout`               | `10s`                    | Per-HTTP-request timeout                                                                   |
+| `tls`                   | standard `configtls`     | CA certificate bundle for enterprise PKI; avoid `insecure_skip_verify: true` in production |
+| `metrics`               | `metadata.yaml` defaults | Per-metric `enabled: true                                                                  | false` overrides |
 
 ## 3. Core Metric Taxonomy
 

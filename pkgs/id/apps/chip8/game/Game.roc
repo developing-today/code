@@ -586,7 +586,7 @@ restore = |text|
                     keys: raw_keys,
                     fb: raw_fb,
                     cycles: u64_field(doc, "cycles", 0),
-                    halted: bool_field(doc, "halted", Bool.False),
+                    halted: RocJson.get_bool_or(doc, "halted", Bool.False),
                     error: string_field(doc, "error"),
                     rng: u64_field(doc, "rng", 2685821657736338717),
                 }
@@ -718,29 +718,16 @@ encode_or_crash = |value|
         Err(_) => crash "chip8 attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+    match RocJson.as_string(RocJson.get_or_null(value, key)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
+    match RocJson.as_array(RocJson.get_or_null(value, key)) {
         Ok(items) => items
         Err(_) => []
-    }
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |value, key, fallback|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => fallback
     }
 
 parse_u64 : RocJson, U64 -> U64
@@ -756,7 +743,7 @@ parse_u64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 trim_ascii : Str -> Str
 trim_ascii = |text| {

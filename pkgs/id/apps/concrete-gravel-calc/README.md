@@ -6,13 +6,13 @@ Work out how much concrete a slab, a strip footing or a set of post holes needs,
 
 Single-line commands are capped at 160 UTF-8 bytes; multiline input is rejected.
 
-| Command                 | What it does                                                                                                                           |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `slab 4 3 100 20`       | A slab's length and width in metres, depth in millimetres, and an optional bag yield in litres.                                        |
-| `footing 12 400 300 20` | A strip footing's length in metres, width and depth in millimetres, and an optional bag yield in litres.                               |
-| `post 300 600 6 10`     | Round post holes: diameter and depth in millimetres, number of holes, and an optional bag yield in litres.                             |
-| `gravel 20 75 1600`     | Gravel over an area in square metres at a depth in millimetres, with an optional density in kg per cubic metre (default `1600` kg/m³). |
-| `example`, `help`, `reset` | Run the worked example (`slab 4 3 100 20`), show command usage, or clear the current calculation.                                   |
+| Command                    | What it does                                                                                                                           |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `slab 4 3 100 20`          | A slab's length and width in metres, depth in millimetres, and an optional bag yield in litres.                                        |
+| `footing 12 400 300 20`    | A strip footing's length in metres, width and depth in millimetres, and an optional bag yield in litres.                               |
+| `post 300 600 6 10`        | Round post holes: diameter and depth in millimetres, number of holes, and an optional bag yield in litres.                             |
+| `gravel 20 75 1600`        | Gravel over an area in square metres at a depth in millimetres, with an optional density in kg per cubic metre (default `1600` kg/m³). |
+| `example`, `help`, `reset` | Run the worked example (`slab 4 3 100 20`), show command usage, or clear the current calculation.                                      |
 
 The bag yield is optional on `slab`, `footing`, and `post`. Without it you get the volume alone, because a bag's yield depends on the product: read the litres of mixed concrete it makes from its label. Gravel weight uses `1600` kg/m³ unless you give another figure; that is a common estimating figure for loose gravel, and your supplier's figure is better. Invalid inputs keep the previous result intact and explain what to fix.
 

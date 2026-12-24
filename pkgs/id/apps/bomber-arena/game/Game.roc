@@ -3,6 +3,7 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # Bomber Arena: a bomb-maze duel against a computer rival.
 #
@@ -96,17 +97,11 @@ player_start = 12
 rival_start : U64
 rival_start = 86
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 is_wall : U64 -> Bool
 is_wall = |i| {
@@ -122,7 +117,7 @@ is_clear = |i| i == player_start or i == player_start + 1 or i == player_start +
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    built = List.fold(indices(cell_count), { rng: s + 1, cells: [], drops: [] }, |acc, i| {
+    built = List.fold(RocList.indices(cell_count), { rng: s + 1, cells: [], drops: [] }, |acc, i| {
         if is_wall(i) {
             { ..acc, cells: List.append(acc.cells, wall_c), drops: List.append(acc.drops, floor_c) }
         } else if is_clear(i) {
@@ -170,7 +165,7 @@ neighbours = |at| List.map([0, 1, 2, 3], |dir| step(at, dir))
 ## up, left, down and right.
 blast : List(U8), U64, U64 -> List(U64)
 blast = |cells, at, reach| List.fold([0, 1, 2, 3], [at], |out, dir| {
-    ray = List.fold(indices(reach), { pos: at, open: Bool.True, hit: [] }, |acc, _k| {
+    ray = List.fold(RocList.indices(reach), { pos: at, open: Bool.True, hit: [] }, |acc, _k| {
         if !acc.open {
             acc
         } else {
@@ -361,7 +356,7 @@ tick = |m| {
     ticked = List.map(placed, |b| { ..b, fuse: b.fuse - 1 })
     boom = chain(cells, ticked, List.map(ticked, |b| b.fuse == 0))
     lit = burning(cells, ticked, boom)
-    broke = List.len(List.keep_if(indices(cell_count), |i| flag_at(lit, i) and kind_at(cells, i) == soft_c))
+    broke = List.len(List.keep_if(RocList.indices(cell_count), |i| flag_at(lit, i) and kind_at(cells, i) == soft_c))
     after = List.map_with_index(cells, |k, i| {
         if !(flag_at(lit, i)) {
             k
@@ -382,7 +377,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -402,7 +397,7 @@ points = |m| if m.phase == "won" { m.cleared * 10 + 500 } else { m.cleared * 10 
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 square : Model, U64 -> List(U8)
 square = |m, i| {
@@ -420,7 +415,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.join(List.map(indices(cols), |col| square(m, row * cols + col))))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.join(List.map(RocList.indices(cols), |col| square(m, row * cols + col))))), "\n")
 
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str

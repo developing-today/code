@@ -24,14 +24,15 @@ Kani (`model-checking/kani`, developed by AWS / Amazon Science) is a bit-precise
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Kani (CBMC Model Checker) | Miri (Tree Borrows Interpreter) | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Coverage | Exhaustive symbolic proof over all inputs (`kani::any()`) | Concrete single-path execution | Kani catches rare bit-level edge cases (`i64::MIN`, overflow) that fuzzing/tests miss |
-| Aliasing / Provenance | Stronger on bit-exact arithmetic, bounds, and contracts; less complete on Tree Borrows | Gold standard for Stacked/Tree Borrows & strict provenance | Best used **together**: Miri for aliasing/provenance, Kani for symbolic safety & contracts |
-| Toolchain coupling | Pins a specific `rustc` nightly (e.g. `0.67.0` shipped with `1.93-nightly`) | Ships with `rustup` nightly | Crate dependencies requiring newer `rustc` (e.g. `sqlx 0.9` on `>= 1.94`, `#4603`) can lag Kani releases |
-| Scalability | State explosion on unbounded loops/hash maps without contracts/stubs | Linear in test runtime | Requires small bounded harnesses or `#[kani::stub_verified]` decomposition |
+| Dimension             | Kani (CBMC Model Checker)                                                              | Miri (Tree Borrows Interpreter)                            | Trade-Off                                                                                                |
+| :-------------------- | :------------------------------------------------------------------------------------- | :--------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
+| Coverage              | Exhaustive symbolic proof over all inputs (`kani::any()`)                              | Concrete single-path execution                             | Kani catches rare bit-level edge cases (`i64::MIN`, overflow) that fuzzing/tests miss                    |
+| Aliasing / Provenance | Stronger on bit-exact arithmetic, bounds, and contracts; less complete on Tree Borrows | Gold standard for Stacked/Tree Borrows & strict provenance | Best used **together**: Miri for aliasing/provenance, Kani for symbolic safety & contracts               |
+| Toolchain coupling    | Pins a specific `rustc` nightly (e.g. `0.67.0` shipped with `1.93-nightly`)            | Ships with `rustup` nightly                                | Crate dependencies requiring newer `rustc` (e.g. `sqlx 0.9` on `>= 1.94`, `#4603`) can lag Kani releases |
+| Scalability           | State explosion on unbounded loops/hash maps without contracts/stubs                   | Linear in test runtime                                     | Requires small bounded harnesses or `#[kani::stub_verified]` decomposition                               |
 
 ### Key Failure Modes
+
 - **Toolchain Lag vs. Workspace MSRV**: Because Kani bundles a pinned nightly `rustc`, workspace crates bumping MSRV (such as `sqlx 0.9` requiring `rustc >= 1.94.0` against Kani `0.67.0`'s `1.93-nightly`, `#4603`) can block `cargo kani` until Kani's toolchain roll lands ([Issue #4603](https://github.com/model-checking/kani/issues/4603)).
 - **Unbounded Loop Timeout**: Without `#[kani::unwind(N)]` or an inductive `#[kani::loop_invariant]`, CBMC unrolls data-dependent loops indefinitely and times out.
 - **FFI Opacity**: External C/Zig functions linked across FFI cannot be symbolically analyzed directly unless modeled with Kani stubs or C-side CBMC harnesses.

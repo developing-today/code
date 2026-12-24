@@ -887,7 +887,7 @@ parse_ufo = |doc|
     match RocJson.get(doc, "ufo") {
         Err(_) => inactive_ufo
         Ok(u) => {
-            act = bool_field(u, "active", Bool.False)
+            act = RocJson.get_bool_or(u, "active", Bool.False)
             raw_k = string_field(u, "kind")
             k = if raw_k == "small" { "small" } else { "large" }
             {
@@ -990,8 +990,8 @@ restore = |text|
                         lives: u64_field(doc, "lives", 3),
                         wave: u64_field(doc, "wave", 1),
                         ticks: u64_field(doc, "ticks", 0),
-                        paused: bool_field(doc, "paused", Bool.False),
-                        next_tick_assisted: bool_field(doc, "next_tick_assisted", Bool.False),
+                        paused: RocJson.get_bool_or(doc, "paused", Bool.False),
+                        next_tick_assisted: RocJson.get_bool_or(doc, "next_tick_assisted", Bool.False),
                         phase: phase,
                     }
                 }
@@ -1025,29 +1025,16 @@ encode_or_crash = |value|
         Err(_) => crash "asteroids attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+    match RocJson.as_string(RocJson.get_or_null(value, key)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
+    match RocJson.as_array(RocJson.get_or_null(value, key)) {
         Ok(items) => items
         Err(_) => []
-    }
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |doc, key, fallback|
-    match RocJson.as_bool(field(doc, key)) {
-        Ok(b) => b
-        Err(_) => fallback
     }
 
 parse_u64 : RocJson, U64 -> U64
@@ -1073,10 +1060,10 @@ parse_i64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 i64_field : RocJson, Str, I64 -> I64
-i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
+i64_field = |doc, key, fallback| parse_i64(RocJson.get_or_null(doc, key), fallback)
 
 # --- tests -----------------------------------------------------------------
 

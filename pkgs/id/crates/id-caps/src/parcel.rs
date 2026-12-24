@@ -500,9 +500,10 @@ pub fn effective_at(
     let mut scopes = world.scopes;
     let mut script_caps = world.script_caps.clone();
     let mut asset_classes: Option<BTreeSet<String>> = None;
+    let normalized_key = actor.key.to_ascii_lowercase();
     let mut banned_by = world
         .banned
-        .contains(&actor.key)
+        .contains(&normalized_key)
         .then(|| WORLD_DOMAIN.to_owned());
     let mut void = Vec::new();
     for parcel in map.chain(room) {
@@ -530,7 +531,7 @@ pub fn effective_at(
                 None => named.clone(),
             });
         }
-        if banned_by.is_none() && policy.banned.contains(&actor.key) {
+        if banned_by.is_none() && policy.banned.contains(&normalized_key) {
             banned_by = Some(widening.domain.clone());
         }
         if widening.scopes != WorldScopes::EMPTY
@@ -540,7 +541,7 @@ pub fn effective_at(
             void.push(widening);
         }
     }
-    let scopes = if banned_by.is_some() {
+    let scopes = if banned_by.is_some() || !account_key_valid(&actor.key) {
         WorldScopes::EMPTY
     } else {
         scopes.intersect(actor.scopes)
@@ -841,5 +842,56 @@ mod tests {
         assert_eq!(domain_ref("stall"), "parcel:stall");
         assert!(account_key_valid(ALICE));
         assert!(!account_key_valid(&ALICE.to_uppercase()));
+    }
+
+    #[test]
+    fn uppercase_and_malformed_actor_keys_cannot_bypass_bans_or_hold_scopes() {
+        let mut records = town();
+        records[0].policy.banned = set(&[BOB]);
+        let map = ParcelMap::new(records).unwrap();
+        let w = world();
+
+        // Uppercase hex variant of a banned key is still attributed to the ban
+        // and receives empty scopes.
+        let upper_bob = effective_at(
+            &map,
+            "s1",
+            &w,
+            &actor(&BOB.to_uppercase(), WorldScopes::all_recognized()),
+        );
+        assert_eq!(upper_bob.banned_by.as_deref(), Some("parcel:market"));
+        assert_eq!(upper_bob.scopes, WorldScopes::EMPTY);
+        assert!(!upper_bob.allows(WorldScopes::JOIN, 0));
+
+        // Uppercase hex variant of an unbanned key is non-canonical and fails closed.
+        let upper_alice = effective_at(
+            &map,
+            "p1",
+            &w,
+            &actor(&ALICE.to_uppercase(), WorldScopes::GUEST),
+        );
+        assert_eq!(upper_alice.banned_by, None);
+        assert_eq!(upper_alice.scopes, WorldScopes::EMPTY);
+        assert!(!upper_alice.allows(WorldScopes::JOIN, 0));
+
+        // Malformed actor keys fail closed even in unparcelled rooms.
+        let malformed = effective_at(
+            &map,
+            "elsewhere",
+            &w,
+            &actor("not-a-key", WorldScopes::GUEST),
+        );
+        assert_eq!(malformed.scopes, WorldScopes::EMPTY);
+        assert!(!malformed.allows(WorldScopes::JOIN, 0));
+    }
+
+    #[test]
+    fn zero_expiry_denies_at_timestamp_zero() {
+        let map = ParcelMap::new(town()).unwrap();
+        let mut grant = actor(ALICE, WorldScopes::GUEST);
+        grant.expiries_ms = vec![0, 5_000];
+        let eff = effective_at(&map, "p1", &world(), &grant);
+        assert_eq!(eff.expires_at_ms, Some(0));
+        assert!(!eff.allows(WorldScopes::JOIN, 0));
     }
 }

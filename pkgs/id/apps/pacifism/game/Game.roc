@@ -410,7 +410,7 @@ layout = |model, width, height| {
     below = !beside and height >= 40
     cols = if beside { 68 } else { 40 }
     rows = if below { 40 } else { 22 }
-    hud = "PACIFISM[${model.mode}] SCORE ${model.score.to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
+    hud = "PACIFISM [${model.mode}] SCORE ${model.score.to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
     s0 = Screen.put_text(Screen.new(cols, rows), 0, 0, hud, { fg: 51, bg: 0, bold: Bool.True })
     post_color = if model.walls == "safe" { 51 } else { 196 }
     s1 = List.fold(model.gates, s0, |scr, g| {
@@ -651,20 +651,14 @@ encode_or_crash = |value|
         Err(_) => crash "pacifism attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+    match RocJson.as_string(RocJson.get_or_null(value, key)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
+    match RocJson.as_array(RocJson.get_or_null(value, key)) {
         Ok(items) => items
         Err(_) => []
     }
@@ -694,10 +688,10 @@ parse_i64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
 
 i64_field : RocJson, Str, I64 -> I64
-i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
+i64_field = |doc, key, fallback| parse_i64(RocJson.get_or_null(doc, key), fallback)
 
 # --- tests -----------------------------------------------------------------
 

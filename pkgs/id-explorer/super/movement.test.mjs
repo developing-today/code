@@ -716,8 +716,10 @@ test('oracle: seated avatars in art.mjs respect chair facing (n back view hides 
   assert.notDeepEqual(eDraw.rects,sDraw.rects)
 })
 
-test('backroom floor seats (346,1662) and (278,1662) retain facing n, seatedActor restores chair.facing, and L-counter shelves do not overlap',()=>{
-  const seats=objects.filter(o=>o.kind==='chair'&&(o.x===346||o.x===278)&&o.y===1662)
+test('backroom SW corner has no stray chairs, chess/CRT facing-n seats restore chair.facing, and L-counter shelves do not overlap',()=>{
+  const stray=objects.filter(o=>o.kind==='chair'&&(o.x===346||o.x===278)&&o.y===1662)
+  assert.equal(stray.length,0,'SW corner chairs from prior layout must be removed')
+  const seats=objects.filter(o=>o.kind==='chair'&&((o.x===550&&o.y===1612)||(o.x===730&&o.y===936)))
   assert.equal(seats.length,2)
   for(const chair of seats){
     assert.equal(chair.facing,'n',`chair (${chair.x},${chair.y}) must retain facing 'n'`)

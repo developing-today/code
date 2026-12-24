@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Recommendations — Provenance-tracked recommendation envelopes and merged
 ## sidebar feed with strict read-authority filtering, opt-out control, and
@@ -259,7 +260,7 @@ handle_opt_out = |model, cmd| {
 
 handle_search : Model, Line.Command -> Model
 handle_search = |model, cmd| {
-    query = Line.format_line(tail_after_first_space(cmd.raw))
+    query = Line.format_line(RocText.split_first_word(cmd.raw).rest)
     if query == "" {
         {
             ..model,
@@ -280,8 +281,8 @@ handle_search = |model, cmd| {
 
 handle_add_rec : Model, Line.Command -> Model
 handle_add_rec = |model, cmd| {
-    rest = tail_after_first_space(cmd.raw)
-    split = split_first_word(rest)
+    rest = RocText.split_first_word(cmd.raw).rest
+    split = RocText.split_first_word(rest)
     obj_id = Line.format_line(split.first)
     reason = Line.format_line(split.rest)
     if obj_id == "" or reason == "" {
@@ -665,39 +666,9 @@ parse_digits = |bytes, idx, len, acc, fallback| {
     }
 }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
-}
-
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {
@@ -712,19 +683,13 @@ trim_end_idx = |bytes, end|
     if end == 0 { 0 } else if byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_ascii_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_ascii_bytes(Str.to_utf8(s)))
 
 lowercase_ascii_bytes : List(U8) -> List(U8)
 lowercase_ascii_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

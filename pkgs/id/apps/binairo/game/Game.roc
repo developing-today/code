@@ -13,6 +13,7 @@
 # is filled and no line is marked.
 import kit.Record
 import kit.Tape
+import lib.RocList
 
 Model : {
     seed : U64, difficulty : U64, givens : List(U64), board : List(U64),
@@ -40,9 +41,6 @@ max_path = 900
 
 seed_count : U64
 seed_count = 90
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 easy_bank : List(Str)
 easy_bank = [
@@ -96,7 +94,7 @@ deal = |seed, difficulty| {
     n = side(difficulty)
     text = puzzle_text(seed, difficulty)
     variant = (seed / 12 + seed) % 16
-    List.map(indices(n * n), |i| {
+    List.map(RocList.indices(n * n), |i| {
         r0 = i / n
         c0 = i % n
         r1 = if variant % 2 == 1 { c0 } else { r0 }
@@ -122,7 +120,7 @@ init = |seed| start(seed, 2)
 ## ---- rules -----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 square_at : Model, U64 -> U64
 square_at = |m, i| List.get(m.board, i) ?? 0
@@ -130,19 +128,19 @@ square_at = |m, i| List.get(m.board, i) ?? 0
 row_line : Model, U64 -> List(U64)
 row_line = |m, r| {
     n = side(m.difficulty)
-    List.map(indices(n), |c| square_at(m, r * n + c))
+    List.map(RocList.indices(n), |c| square_at(m, r * n + c))
 }
 
 col_line : Model, U64 -> List(U64)
 col_line = |m, c| {
     n = side(m.difficulty)
-    List.map(indices(n), |r| square_at(m, r * n + c))
+    List.map(RocList.indices(n), |r| square_at(m, r * n + c))
 }
 
 ## Three equal squares in a row, or more than half of one symbol.
 broken : List(U64), U64 -> Bool
 broken = |line, n| {
-    triple = List.any(indices(n - 2), |k| {
+    triple = List.any(RocList.indices(n - 2), |k| {
         a = List.get(line, k) ?? 0
         a != 0 and (List.get(line, k + 1) ?? 0) == a and (List.get(line, k + 2) ?? 0) == a
     })
@@ -162,15 +160,15 @@ twin = |lines, i| {
 bad_rows : Model -> List(Bool)
 bad_rows = |m| {
     n = side(m.difficulty)
-    lines = List.map(indices(n), |r| row_line(m, r))
-    List.map(indices(n), |i| broken(List.get(lines, i) ?? [], n) or twin(lines, i))
+    lines = List.map(RocList.indices(n), |r| row_line(m, r))
+    List.map(RocList.indices(n), |i| broken(List.get(lines, i) ?? [], n) or twin(lines, i))
 }
 
 bad_cols : Model -> List(Bool)
 bad_cols = |m| {
     n = side(m.difficulty)
-    lines = List.map(indices(n), |c| col_line(m, c))
-    List.map(indices(n), |i| broken(List.get(lines, i) ?? [], n) or twin(lines, i))
+    lines = List.map(RocList.indices(n), |c| col_line(m, c))
+    List.map(RocList.indices(n), |i| broken(List.get(lines, i) ?? [], n) or twin(lines, i))
 }
 
 any_bad : Model -> Bool
@@ -212,7 +210,7 @@ mark = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -251,8 +249,8 @@ board = |m| {
     n = side(m.difficulty)
     rows = bad_rows(m)
     cols = bad_cols(m)
-    lines = List.map(indices(n), |r| {
-        cells = Str.join_with(List.map(indices(n), |c| cell_text(m, r, c)), "")
+    lines = List.map(RocList.indices(n), |r| {
+        cells = Str.join_with(List.map(RocList.indices(n), |c| cell_text(m, r, c)), "")
         if (List.get(rows, r) ?? Bool.False) { "${cells} !" } else { cells }
     })
     footer = Str.join_with(List.map(cols, |b| if b { " ! " } else { "   " }), "")

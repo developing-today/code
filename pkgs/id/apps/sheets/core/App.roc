@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
 
 ## Reactive Excel-but-Python spreadsheet engine in pure Roc.
 ##
@@ -518,11 +519,11 @@ eval_literal = |raw| {
         bytes = Str.to_utf8(t)
         len = List.len(bytes)
         if len >= 2 and byte_at(bytes, 0) == 34 and byte_at(bytes, len - 1) == 34 {
-            Text(bytes_to_str(List.sublist(bytes, { start: 1, len: len - 2 })))
+            Text(RocText.text_of(List.sublist(bytes, { start: 1, len: len - 2 })))
         } else {
             match parse_fp_bytes(bytes, 0, len) {
                 Ok(n) => Num(n)
-                Err(_) => Text(bytes_to_str(bytes))
+                Err(_) => Text(RocText.text_of(bytes))
             }
         }
     }
@@ -533,8 +534,8 @@ eval_literal = |raw| {
 is_sandbox_forbidden : Str -> Bool
 is_sandbox_forbidden = |expr| {
     bytes = Str.to_utf8(expr)
-    clean = bytes_to_str(bytes)
-    low = bytes_to_str(lowercase_bytes(bytes))
+    clean = RocText.text_of(bytes)
+    low = RocText.text_of(lowercase_bytes(bytes))
     Str.contains(clean, "__import__")
         or Str.contains(clean, "__builtins__")
         or Str.contains(clean, "__subclasses__")
@@ -602,7 +603,7 @@ tokenize_loop = |bytes, idx, len, acc| {
             }
         } else if is_ident_start(b) {
             end_i = scan_ident(bytes, idx, len)
-            ident = bytes_to_str(List.sublist(bytes, { start: idx, len: end_i - idx }))
+            ident = RocText.text_of(List.sublist(bytes, { start: idx, len: end_i - idx }))
             tokenize_loop(bytes, end_i, len, List.append(acc, TIdent(ident)))
         } else {
             List.append(acc, TInvalid)
@@ -617,7 +618,7 @@ scan_string_lit = |bytes, idx, len, quote, acc| {
     } else {
         b = byte_at(bytes, idx)
         if b == quote {
-            { ok: Bool.True, text: bytes_to_str(acc), next: idx + 1 }
+            { ok: Bool.True, text: RocText.text_of(acc), next: idx + 1 }
         } else if b == 92 and idx + 1 < len {
             scan_string_lit(bytes, idx + 2, len, quote, List.append(acc, byte_at(bytes, idx + 1)))
         } else {
@@ -1284,10 +1285,10 @@ pad6 = |s| {
     bytes = Str.to_utf8(s)
     len = List.len(bytes)
     if len >= 6 {
-        bytes_to_str(bytes)
+        RocText.text_of(bytes)
     } else {
         zeros = List.repeat(48.U8, 6 - len)
-        bytes_to_str(List.concat(zeros, bytes))
+        RocText.text_of(List.concat(zeros, bytes))
     }
 }
 
@@ -1295,7 +1296,7 @@ trim_trailing_zeros : Str -> Str
 trim_trailing_zeros = |s| {
     bytes = Str.to_utf8(s)
     end_i = trim_tz_loop(bytes, List.len(bytes))
-    bytes_to_str(List.sublist(bytes, { start: 0, len: end_i }))
+    RocText.text_of(List.sublist(bytes, { start: 0, len: end_i }))
 }
 
 trim_tz_loop : List(U8), U64 -> U64
@@ -1352,7 +1353,7 @@ parse_cell_coord = |s| {
 }
 
 coord_to_id : U8, U64 -> Str
-coord_to_id = |col, row| "${bytes_to_str([col])}${U64.to_str(row)}"
+coord_to_id = |col, row| "${RocText.text_of([col])}${U64.to_str(row)}"
 
 normalize_cell_id : Str -> Str
 normalize_cell_id = |s| match parse_cell_coord(s) {
@@ -1563,7 +1564,7 @@ restore = |raw| {
                 {
                     cells: evaled.cells,
                     eval_order: evaled.order,
-                    steps: json_u64_or(doc, "steps", 0),
+                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: stdio_lines,
                 }
@@ -1572,18 +1573,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => match U64.from_str(s) {
-            Ok(n) => n
-            Err(_) => fallback
-        }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {
@@ -1609,9 +1598,9 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = skip_non_sp(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_sp(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
@@ -1629,7 +1618,7 @@ trim_spaces_str = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = trim_sp_end(bytes, len)
-    if i0 >= i1 { "" } else { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
+    if i0 >= i1 { "" } else { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
 }
 
 trim_sp_end : List(U8), U64 -> U64
@@ -1640,7 +1629,7 @@ drop_prefix_bytes : Str, U64 -> Str
 drop_prefix_bytes = |s, n| {
     bytes = Str.to_utf8(s)
     len = List.len(bytes)
-    if n >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: n, len: len - n })) }
+    if n >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: n, len: len - n })) }
 }
 
 upper_byte : U8 -> U8
@@ -1650,10 +1639,10 @@ lower_byte : U8 -> U8
 lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
 upper_ascii : Str -> Str
-upper_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), upper_byte))
+upper_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), upper_byte))
 
 lower_ascii : Str -> Str
-lower_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), lower_byte))
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bs| List.map(bs, lower_byte)
@@ -1669,12 +1658,6 @@ is_ident_char = |b| is_ident_start(b) or is_digit(b)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

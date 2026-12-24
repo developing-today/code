@@ -1,7 +1,11 @@
-import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocText
+import lib.RocList
+import hash.Sha256
+import cards.Cards
+import kit.Panel
 
 ## holdem: Texas Hold'em for 2 to 6 seats with play chips, per-viewer hole
 ## cards, side pots and a committed deck revealed after every hand.
@@ -184,24 +188,13 @@ pot = |model| total(model.contrib)
 
 ## The 52 cards in the seeded order for one hand.
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    start = { left: seq(52), out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 13) }
-    done_shuffle = List.fold(seq(52), start, |acc, _| {
-        next = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        card = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, card), rng: next }
-    })
-    done_shuffle.out
-}
+shuffled = |seed, hand_no| Cards.draw_shuffle(Rng.step(seed * 2654435761 + hand_no * 40503 + 13)).deck
 
 deck_text : List(U64) -> Str
 deck_text = |cards| Str.join_with(List.map(cards, card_name), " ")
 
 commitment : U64, List(U64) -> Str
-commitment = |hand_no, cards| sha256_hex(Str.to_utf8("holdem hand ${U64.to_str(hand_no)} deck ${deck_text(cards)}"))
+commitment = |hand_no, cards| Sha256.hash_bytes(Str.to_utf8("holdem hand ${U64.to_str(hand_no)} deck ${deck_text(cards)}"))
 
 ## Seat `s` holds deck cards `2s` and `2s + 1`; the board is cards 12 to 16.
 hole : Model, U64 -> List(U64)
@@ -253,10 +246,10 @@ post = |model, s, amount| {
     paid = if amount > stack { stack } else { amount }
     {
         ..model,
-        stacks: put_at(model.stacks, s, stack - paid),
-        bets: put_at(model.bets, s, at(model.bets, s) + paid),
-        contrib: put_at(model.contrib, s, at(model.contrib, s) + paid),
-        allin: if paid == stack { put_at(model.allin, s, Bool.True) } else { model.allin },
+        stacks: RocList.replace_at(model.stacks, s, stack - paid),
+        bets: RocList.replace_at(model.bets, s, at(model.bets, s) + paid),
+        contrib: RocList.replace_at(model.contrib, s, at(model.contrib, s) + paid),
+        allin: if paid == stack { RocList.replace_at(model.allin, s, Bool.True) } else { model.allin },
     }
 }
 
@@ -309,7 +302,7 @@ settle = |model, last| {
 
 ## The word for a street or an action as it opens a status message.
 shout : Str -> Str
-shout = |word| bytes_to_str(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+shout = |word| RocText.text_of(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 street_index : Str -> U64
 street_index = |phase| List.fold(seq(4), 0, |found, i| if (List.get(streets, i) ?? "") == phase { i } else { found })
@@ -324,8 +317,8 @@ update = |model, _pid, raw| {
         "check" => act(model, "check", 0)
         "call" => act(model, "call", 0)
         "allin" => act(model, "allin", 0)
-        "bet" => act(model, "bet", parse_u64_or(arg(cmd.args, 0), 0))
-        "raise" => act(model, "raise", parse_u64_or(arg(cmd.args, 0), 0))
+        "bet" => act(model, "bet", RocText.digits_u64_or(arg(cmd.args, 0), 12, 0))
+        "raise" => act(model, "raise", RocText.digits_u64_or(arg(cmd.args, 0), 12, 0))
         "new" => handle_new(model, cmd.args)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE holdem" }
@@ -348,9 +341,9 @@ handle_as = |model, who| {
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = parse_u64_or(arg(args, 0), 0)
-    players = if List.len(args) >= 2 { parse_u64_or(arg(args, 1), 0) } else { default_players }
-    stack = if List.len(args) >= 3 { parse_u64_or(arg(args, 2), 0) } else { default_stack }
+    seed = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    players = if List.len(args) >= 2 { RocText.digits_u64_or(arg(args, 1), 12, 0) } else { default_players }
+    stack = if List.len(args) >= 3 { RocText.digits_u64_or(arg(args, 2), 12, 0) } else { default_stack }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if players < 2 or players > 6 {
@@ -407,7 +400,7 @@ act = |model, action, amount| {
             { ..model, last_msg: "ERROR: ${problem}" }
         } else {
             outcome = apply(model, seat, action, amount)
-            settle({ ..outcome.model, acted: put_at(outcome.model.acted, seat, Bool.True), last_msg: "${shout(action)} ${seat_name(seat)}${outcome.note}" }, seat)
+            settle({ ..outcome.model, acted: RocList.replace_at(outcome.model.acted, seat, Bool.True), last_msg: "${shout(action)} ${seat_name(seat)}${outcome.note}" }, seat)
         }
     }
 }
@@ -418,7 +411,7 @@ apply = |model, seat, action, amount| {
     stack = at(model.stacks, seat)
     owed = model.current_bet - at(model.bets, seat)
     if action == "fold" {
-        { model: log({ ..model, folded: put_at(model.folded, seat, Bool.True) }, "${seat_name(seat)} folds"), note: "" }
+        { model: log({ ..model, folded: RocList.replace_at(model.folded, seat, Bool.True) }, "${seat_name(seat)} folds"), note: "" }
     } else if action == "check" {
         { model: log(model, "${seat_name(seat)} checks"), note: "" }
     } else if action == "call" {
@@ -448,7 +441,7 @@ apply = |model, seat, action, amount| {
 win_by_fold : Model, U64 -> Model
 win_by_fold = |model, s| {
     amount = pot(model)
-    paid = log({ ..model, stacks: put_at(model.stacks, s, at(model.stacks, s) + amount) }, "${seat_name(s)} wins ${U64.to_str(amount)} uncontested")
+    paid = log({ ..model, stacks: RocList.replace_at(model.stacks, s, at(model.stacks, s) + amount) }, "${seat_name(s)} wins ${U64.to_str(amount)} uncontested")
     end_hand(paid, "${seat_name(s)} wins ${U64.to_str(amount)}")
 }
 
@@ -496,7 +489,7 @@ award = |model, pots, scores| {
         first = List.first(winners) ?? 0
         stacks = List.fold(winners, acc.stacks, |st, s| {
             bonus = if s == first { extra } else { 0 }
-            put_at(st, s, at(st, s) + share + bonus)
+            RocList.replace_at(st, s, at(st, s) + share + bonus)
         })
         names = Str.join_with(List.map(winners, seat_name), ",")
         { stacks: stacks, lines: List.append(acc.lines, "${names} wins ${U64.to_str(layer.amount)}") }
@@ -700,31 +693,10 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |model, width, height| {
-    w = if width == 0 { 80 } else { width }
-    h = if height == 0 { 24 } else { height }
-    n = List.len(model.journal)
-    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
-    root = Ui.document([
-        Ui.page("Texas Hold'em", [
-            Ui.heading(1, "Texas Hold'em as seen by ${model.viewer}"),
-            Ui.alert("info", model.last_msg),
-            Ui.panel("Table", [Ui.list("unordered", List.map(projection(model, model.viewer), Ui.item_text))]),
-            Ui.panel("Journal", [Ui.list("ordered", journal)]),
-            Ui.status_bar_text("holdem", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
-        ]),
-    ])
-    Ui.render_json(Ui.doc("Texas Hold'em", root, [
-        Ui.action("new", "new 1", "New match"),
-        Ui.action("help", "help", "Help"),
-    ]))
-}
+layout = |model, width, height| Panel.seated_table({ title: "Texas Hold'em", app_id: "holdem", viewer: model.viewer, message: model.last_msg, table: projection(model, model.viewer), journal: model.journal, status: status_line(model), width, height })
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore -------------------------------------------------
 
@@ -799,22 +771,22 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "HOLDEM1" {
+        if RocJson.get_string_or(obj, "v", "") != "HOLDEM1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             players = RocJson.get_u64_or(obj, "players", 0)
             start_stack = RocJson.get_u64_or(obj, "start_stack", 0)
             hand_no = RocJson.get_u64_or(obj, "hand_no", 0)
-            phase = json_str_or(obj, "phase", "")
-            viewer = json_str_or(obj, "viewer", "p1")
+            phase = RocJson.get_string_or(obj, "phase", "")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             stacks = List.map(RocJson.get_array_or(obj, "stacks", []), json_num)
             bets = List.map(RocJson.get_array_or(obj, "bets", []), json_num)
             contrib = List.map(RocJson.get_array_or(obj, "contrib", []), json_num)
-            in_hand = parse_flags(json_str_or(obj, "in_hand", ""))
-            folded = parse_flags(json_str_or(obj, "folded", ""))
-            allin = parse_flags(json_str_or(obj, "allin", ""))
-            acted = parse_flags(json_str_or(obj, "acted", ""))
+            in_hand = parse_flags(RocJson.get_string_or(obj, "in_hand", ""))
+            folded = parse_flags(RocJson.get_string_or(obj, "folded", ""))
+            allin = parse_flags(RocJson.get_string_or(obj, "allin", ""))
+            acted = parse_flags(RocJson.get_string_or(obj, "acted", ""))
             header_ok = seed > 0 and seed < 1000000007 and players >= 2 and players <= 6 and start_stack >= 100 and start_stack <= 100000 and hand_no >= 1 and hand_no <= 100000
             phase_ok = List.any(["preflop", "flop", "turn", "river", "over"], |p| p == phase)
             shape_ok = List.all([List.len(stacks), List.len(bets), List.len(contrib), List.len(in_hand), List.len(folded), List.len(allin), List.len(acted)], |n| n == players)
@@ -847,7 +819,7 @@ restore = |raw| match RocJson.decode(raw) {
                     viewer: if seat_index(viewer) < players or viewer == "spectator" { viewer } else { "p1" },
                     journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY holdem")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY holdem")),
                 }
             }
         }
@@ -872,28 +844,17 @@ suit_chars : List(U8)
 suit_chars = Str.to_utf8("CDSH")
 
 rank_name : U64 -> Str
-rank_name = |card| bytes_to_str([List.get(rank_chars, rank(card)) ?? 63])
+rank_name = |card| RocText.text_of([List.get(rank_chars, rank(card)) ?? 63])
 
 suit_name : U64 -> Str
 suit_name = |st| if st == 0 { "clubs" } else if st == 1 { "diamonds" } else if st == 2 { "spades" } else { "hearts" }
 
 card_name : U64 -> Str
-card_name = |card| bytes_to_str([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63])
+card_name = |card| Cards.name_in(card, rank_chars, suit_chars)
 
 ## `QS`, `10h`, `th`: a rank then a suit, either case. 52 when it is not one.
 parse_card : Str -> U64
-parse_card = |text| {
-    bytes = List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
-    len = List.len(bytes)
-    suit_byte = List.last(bytes) ?? 0
-    rank_bytes = List.take_first(bytes, if len > 0 { len - 1 } else { 0 })
-    st = index_of(suit_chars, suit_byte)
-    rk = if rank_bytes == [49, 48] { 8 } else if List.len(rank_bytes) == 1 { index_of(rank_chars, List.first(rank_bytes) ?? 0) } else { 13 }
-    if st < 4 and rk < 13 { st * 13 + rk } else { 52 }
-}
-
-index_of : List(U8), U8 -> U64
-index_of = |bytes, b| List.fold(seq(List.len(bytes)), List.len(bytes), |found, i| if found == List.len(bytes) and (List.get(bytes, i) ?? 0) == b { i } else { found })
+parse_card = |text| Cards.parse_in(text, rank_chars, suit_chars) ?? 52
 
 sort_cards : List(U64) -> List(U64)
 sort_cards = |cards| List.keep_if(seq(52), |c| holds(cards, c))
@@ -913,8 +874,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -927,62 +886,17 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
-}
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 0)
+    Ok(s) => RocText.digits_u64_or(s, 12, 0)
     Err(_) => 0
 }
 
@@ -991,118 +905,10 @@ json_num = |v| match RocJson.as_number(v) {
 mask32 : U64
 mask32 = 4294967295
 
-sha_k : List(U64)
-sha_k = [
-    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
-    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
-    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
-    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
-    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
-    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
-    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
-    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298,
-]
-
-sha_h0 : List(U64)
-sha_h0 = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-
-rotr : U64, U8 -> U64
-rotr = |x, n| U64.bitwise_and(U64.bitwise_or(U64.shr_zf_wrap(x, n), U64.shl_wrap(x, 32 - n)), mask32)
-
-add32 : U64, U64 -> U64
-add32 = |a, b| U64.bitwise_and(a + b, mask32)
-
 xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
 
 ## The message padded to a whole number of 64-byte blocks.
-sha_pad : List(U8) -> List(U8)
-sha_pad = |bytes| {
-    len = List.len(bytes)
-    r = (len + 1) % 64
-    zeros = if r <= 56 { 56 - r } else { 120 - r }
-    bits = len * 8
-    length_bytes = List.map([56, 48, 40, 32, 24, 16, 8, 0], |s| U64.bitwise_and(U64.shr_zf_wrap(bits, s), 255).to_u8_wrap())
-    List.concat(List.concat(List.append(bytes, 128), List.repeat(0, zeros)), length_bytes)
-}
-
-word_at : List(U8), U64 -> U64
-word_at = |bytes, i| {
-    b = |k| (List.get(bytes, i * 4 + k) ?? 0).to_u64()
-    b(0) * 16777216 + b(1) * 65536 + b(2) * 256 + b(3)
-}
-
-sha_schedule : List(U64) -> List(U64)
-sha_schedule = |w| {
-    n = List.len(w)
-    if n >= 64 {
-        w
-    } else {
-        g = |k| List.get(w, n - k) ?? 0
-        w15 = g(15)
-        w2 = g(2)
-        s0 = xor3(rotr(w15, 7), rotr(w15, 18), U64.shr_zf_wrap(w15, 3))
-        s1 = xor3(rotr(w2, 17), rotr(w2, 19), U64.shr_zf_wrap(w2, 10))
-        sha_schedule(List.append(w, add32(add32(g(16), s0), add32(g(7), s1))))
-    }
-}
-
-ShaState : { a : U64, b : U64, c : U64, d : U64, e : U64, f : U64, g : U64, h : U64 }
-
-sha_round : ShaState, List(U64), U64 -> ShaState
-sha_round = |st, w, i| {
-    if i >= 64 {
-        st
-    } else {
-        big_s1 = xor3(rotr(st.e, 6), rotr(st.e, 11), rotr(st.e, 25))
-        ch = U64.bitwise_xor(U64.bitwise_and(st.e, st.f), U64.bitwise_and(U64.bitwise_xor(st.e, mask32), st.g))
-        t1 = add32(add32(add32(st.h, big_s1), add32(ch, List.get(sha_k, i) ?? 0)), List.get(w, i) ?? 0)
-        big_s0 = xor3(rotr(st.a, 2), rotr(st.a, 13), rotr(st.a, 22))
-        maj = xor3(U64.bitwise_and(st.a, st.b), U64.bitwise_and(st.a, st.c), U64.bitwise_and(st.b, st.c))
-        t2 = add32(big_s0, maj)
-        next = { a: add32(t1, t2), b: st.a, c: st.b, d: st.c, e: add32(st.d, t1), f: st.e, g: st.f, h: st.g }
-        sha_round(next, w, i + 1)
-    }
-}
-
-sha_block : List(U64), List(U8) -> List(U64)
-sha_block = |hs, block| {
-    w = sha_schedule(List.map(seq(16), |i| word_at(block, i)))
-    hv = |k| List.get(hs, k) ?? 0
-    start = { a: hv(0), b: hv(1), c: hv(2), d: hv(3), e: hv(4), f: hv(5), g: hv(6), h: hv(7) }
-    out = sha_round(start, w, 0)
-    [
-        add32(hv(0), out.a),
-        add32(hv(1), out.b),
-        add32(hv(2), out.c),
-        add32(hv(3), out.d),
-        add32(hv(4), out.e),
-        add32(hv(5), out.f),
-        add32(hv(6), out.g),
-        add32(hv(7), out.h),
-    ]
-}
-
-sha_blocks : List(U64), List(U8), U64 -> List(U64)
-sha_blocks = |hs, padded, offset| {
-    if offset >= List.len(padded) {
-        hs
-    } else {
-        sha_blocks(sha_block(hs, List.sublist(padded, { start: offset, len: 64 })), padded, offset + 64)
-    }
-}
-
-hex_digits : List(U8)
-hex_digits = Str.to_utf8("0123456789abcdef")
-
-word_hex : U64 -> List(U8)
-word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digits, U64.bitwise_and(U64.shr_zf_wrap(word, s), 15)) ?? 48)
-
-sha256_hex : List(U8) -> Str
-sha256_hex = |bytes| {
-    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
-}
 
 
 
@@ -1150,7 +956,7 @@ shove = |model, count| {
     }
 }
 
-expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 expect List.all(seq(52), |c| parse_card(card_name(c)) == c)
 
@@ -1287,7 +1093,7 @@ expect {
     back = restore(snapshot(m))
     snapshot(back) == snapshot(m)
     and back.deck == m.deck
-    and restore(snapshot({ ..m, stacks: put_at(m.stacks, 0, 5000) })).seed == 1
+    and restore(snapshot({ ..m, stacks: RocList.replace_at(m.stacks, 0, 5000) })).seed == 1
     and restore("junk").seed == 1
 }
 
@@ -1313,7 +1119,7 @@ expect {
 # that seat may still call.
 expect {
     start = init(7)
-    m = run({ ..start, stacks: put_at(start.stacks, 0, 80) }, ["as p4", "raise 60", "as p1", "allin", "as p2", "call", "as p3", "call"])
+    m = run({ ..start, stacks: RocList.replace_at(start.stacks, 0, 80) }, ["as p4", "raise 60", "as p1", "allin", "as p2", "call", "as p3", "call"])
     m.turn == 3
     and m.current_bet == 80
     and run(m, ["as p4", "raise 200"]).last_msg == "ERROR: raising_not_reopened call or fold"
@@ -1326,7 +1132,7 @@ expect {
 # short, and a stack below the big blind is offered its one legal bet.
 expect {
     start = init(7)
-    flop = { ..start, phase: "flop", current_bet: 0, bets: [0, 0, 0, 0], acted: [Bool.False, Bool.False, Bool.False, Bool.False], stacks: put_at(start.stacks, 0, 15) }
+    flop = { ..start, phase: "flop", current_bet: 0, bets: [0, 0, 0, 0], acted: [Bool.False, Bool.False, Bool.False, Bool.False], stacks: RocList.replace_at(start.stacks, 0, 15) }
     bring_in("preflop", [10, 15, 0, 0]) == 20
     and bring_in("preflop", [10, 20, 60, 0]) == 60
     and bring_in("flop", [0, 15, 0, 0]) == 15

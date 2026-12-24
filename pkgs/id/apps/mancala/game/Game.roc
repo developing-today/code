@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # A two-player Mancala game, played by the Kalah rules.
 #
@@ -43,7 +44,7 @@ init = |_seed| { pits: start_pits, turn: "X", plays: 0, winner: "" }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(0)
     } else if model.winner != "" {
@@ -159,11 +160,11 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     turn = match List.first(bytes) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
     pits = List.map([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], |i| digit_at(bytes, 1 + 2 * i) * 10 + digit_at(bytes, 2 + 2 * i))
-    plays_text = bytes_to_str(List.drop_first(bytes, 29), "")
+    plays_text = RocText.text_of(List.drop_first(bytes, 29))
     plays = match U64.from_str(plays_text) {
         Ok(n) => n
         Err(_) => 0
@@ -199,63 +200,7 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "mancala attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => Bool.False
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, key|
-    match RocJson.as_number(field(value, key)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 pit : List(U64), U64 -> U64
 pit = |pits, index|
@@ -348,10 +293,10 @@ move_of = |turn, ev| {
 click_pit : Str -> U64
 click_pit = |ev| match RocJson.decode(ev) {
     Ok(doc) => {
-        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
-        x = u64_field(doc, "x")
-        y = u64_field(doc, "y")
+        is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+        is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+        x = RocJson.get_number_u64_or(doc, "x", 255)
+        y = RocJson.get_number_u64_or(doc, "y", 255)
         if !is_click or x > 17 {
             255
         } else if y == 0 {
@@ -368,7 +313,7 @@ click_pit = |ev| match RocJson.decode(ev) {
 # --- expects ---------------------------------------------------------------
 
 play : Str -> Model
-play = |moves| List.fold(Str.to_utf8(moves), init(0), |m, b| update(m, 1, bytes_to_str([b], "")))
+play = |moves| List.fold(Str.to_utf8(moves), init(0), |m, b| update(m, 1, RocText.text_of([b])))
 
 expect init(0).pits == start_pits
 expect view(init(0)) == " 04 04 04 04 04 04\nO store 00  X store 00\n 04 04 04 04 04 04\nplays=0 next=X"
@@ -462,6 +407,6 @@ expect update(init(0), 1, click_release("18", "2")) == init(0)
 expect {
     checkpoint = play("441364534551623316")
     restored = restore(snapshot(checkpoint))
-    finished = List.fold(Str.to_utf8("314114351662264431"), restored, |m, b| update(m, 1, bytes_to_str([b], "")))
+    finished = List.fold(Str.to_utf8("314114351662264431"), restored, |m, b| update(m, 1, RocText.text_of([b])))
     restored == checkpoint and finished == x_wins and records(finished) == records(x_wins)
 }

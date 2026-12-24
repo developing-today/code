@@ -1,4 +1,7 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocText
+import lib.RocList
 
 ## Shogi: Japanese chess on a 9x9 board, for two players at one screen.
 ##
@@ -211,7 +214,7 @@ board_from_rows = |rows| List.fold(rows, [], |acc, row| {
 
 ## The kind for an uppercase letter, or 0.
 letter_kind : U8 -> U64
-letter_kind = |b| List.fold(range(1, 9), 0, |found, k| if found == 0 and Str.to_utf8(letter(k)) == [b] { k } else { found })
+letter_kind = |b| List.fold(RocList.range(1, 9), 0, |found, k| if found == 0 and Str.to_utf8(letter(k)) == [b] { k } else { found })
 
 start_pos : Pos
 start_pos = { board: board_from_rows(start_rows), hands: List.repeat(0, 14), turn: 1 }
@@ -225,7 +228,7 @@ hand_count = |pos, s, k| List.get(pos.hands, (s - 1) * 7 + k - 1) ?? 0
 king_square : List(U64), U64 -> U64
 king_square = |board, s| {
     target = if s == 1 { king } else { king + 16 }
-    List.fold(range(0, 81), 81, |found, i| if found == 81 and cell(board, i) == target { i } else { found })
+    List.fold(RocList.range(0, 81), 81, |found, i| if found == 81 and cell(board, i) == target { i } else { found })
 }
 
 ## ---- attacks and moves ----------------------------------------------------------
@@ -255,7 +258,7 @@ ray_hits = |board, at, d, s, target| match step(at, d, s) {
 
 ## Is square `target` attacked by any piece of side `by`?
 attacked : List(U64), U64, U64 -> Bool
-attacked = |board, target, by| !List.all(range(0, 81), |i| side_of(cell(board, i)) != by or !attacks_from(board, i, target))
+attacked = |board, target, by| !List.all(RocList.range(0, 81), |i| side_of(cell(board, i)) != by or !attacks_from(board, i, target))
 
 in_check : Pos, U64 -> Bool
 in_check = |pos, s| {
@@ -269,7 +272,7 @@ pseudo_moves : Pos -> List(Move)
 pseudo_moves = |pos| {
     s = pos.turn
     board = pos.board
-    on_board = List.fold(range(0, 81), [], |acc, from| {
+    on_board = List.fold(RocList.range(0, 81), [], |acc, from| {
         p = cell(board, from)
         if side_of(p) != s {
             acc
@@ -290,14 +293,14 @@ pseudo_moves = |pos| {
             })
         }
     })
-    drops = List.fold(range(1, 8), [], |acc, k| {
+    drops = List.fold(RocList.range(1, 8), [], |acc, k| {
         if hand_count(pos, s, k) == 0 {
             acc
         } else {
             own_pawn = if s == 1 { pawn } else { pawn + 16 }
-            List.fold(range(0, 81), acc, |ms, t| {
+            List.fold(RocList.range(0, 81), acc, |ms, t| {
                 col = t % 9
-                nifu = k == pawn and !List.all(range(0, 9), |r| cell(board, r * 9 + col) != own_pawn)
+                nifu = k == pawn and !List.all(RocList.range(0, 9), |r| cell(board, r * 9 + col) != own_pawn)
                 if cell(board, t) != 0 or dead_end(s, k, t / 9) or nifu {
                     ms
                 } else {
@@ -331,8 +334,8 @@ apply_move = |pos, m| {
     if m.from == 81 {
         slot = (s - 1) * 7 + m.drop - 1
         {
-            board: set_at(pos.board, m.to, m.drop + offset),
-            hands: set_at(pos.hands, slot, (List.get(pos.hands, slot) ?? 1) - 1),
+            board: RocList.replace_at(pos.board, m.to, m.drop + offset),
+            hands: RocList.replace_at(pos.hands, slot, (List.get(pos.hands, slot) ?? 1) - 1),
             turn: other(s),
         }
     } else {
@@ -342,12 +345,12 @@ apply_move = |pos, m| {
                 pos.hands
             } else {
                 slot = (s - 1) * 7 + base_kind(kind_of(captured)) - 1
-                set_at(pos.hands, slot, (List.get(pos.hands, slot) ?? 0) + 1)
+                RocList.replace_at(pos.hands, slot, (List.get(pos.hands, slot) ?? 0) + 1)
             }
         k = kind_of(cell(pos.board, m.from))
         moved = if m.promote { promoted_kind(k) } else { k }
         {
-            board: set_at(set_at(pos.board, m.from, 0), m.to, moved + offset),
+            board: RocList.replace_at(RocList.replace_at(pos.board, m.from, 0), m.to, moved + offset),
             hands,
             turn: other(s),
         }
@@ -397,15 +400,15 @@ usi = |m| {
 ## SFEN of a position (board, side to move, hands, move number).
 sfen : Pos, U64 -> Str
 sfen = |pos, ply| {
-    rows = List.map(range(0, 9), |r| {
-        done = List.fold(range(0, 9), { text: "", gap: 0.U64 }, |st, c| {
+    rows = List.map(RocList.range(0, 9), |r| {
+        done = List.fold(RocList.range(0, 9), { text: "", gap: 0.U64 }, |st, c| {
             p = cell(pos.board, r * 9 + c)
             if p == 0 {
                 { text: st.text, gap: st.gap + 1 }
             } else {
                 k = kind_of(p)
                 mark = if k >= 9 and k != king { "+" } else { "" }
-                name = if side_of(p) == 2 { lower(letter(k)) } else { letter(k) }
+                name = if side_of(p) == 2 { RocText.lowercase(letter(k)) } else { letter(k) }
                 gap_text = if st.gap > 0 { st.gap.to_str() } else { "" }
                 { text: "${st.text}${gap_text}${mark}${name}", gap: 0.U64 }
             }
@@ -414,7 +417,7 @@ sfen = |pos, ply| {
     })
     in_hand = List.fold([1, 2], "", |acc, s| List.fold([rook, bishop, gold, silver, knight, lance, pawn], acc, |text, k| {
         n = hand_count(pos, s, k)
-        name = if s == 2 { lower(letter(k)) } else { letter(k) }
+        name = if s == 2 { RocText.lowercase(letter(k)) } else { letter(k) }
         if n == 0 { text } else if n == 1 { "${text}${name}" } else { "${text}${n.to_str()}${name}" }
     }))
     side = if pos.turn == 1 { "b" } else { "w" }
@@ -444,7 +447,7 @@ init = |seed| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "new" and List.len(args) == 2 {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => init(seed)
@@ -470,8 +473,8 @@ update = |model, _player, raw| {
 play_text : Model, Str -> Model
 play_text = |model, text| {
     moves = legal_moves(model.pos)
-    exact = List.keep_if(moves, |m| lower(usi(m)) == text)
-    forced = List.keep_if(moves, |m| m.promote and lower(usi(m)) == "${text}+" and List.all(moves, |n| lower(usi(n)) != text))
+    exact = List.keep_if(moves, |m| RocText.lowercase(usi(m)) == text)
+    forced = List.keep_if(moves, |m| m.promote and RocText.lowercase(usi(m)) == "${text}+" and List.all(moves, |n| RocText.lowercase(usi(n)) != text))
     match List.get(List.concat(exact, forced), 0) {
         Ok(m) => commit(model, m)
         Err(_) => model
@@ -507,10 +510,11 @@ commit = |model, m| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         s = model.pos.turn
         if !valid {
             model
@@ -574,7 +578,7 @@ piece_text = |p| {
         " . "
     } else {
         k = kind_of(p)
-        name = if side_of(p) == 2 { lower(letter(k)) } else { letter(k) }
+        name = if side_of(p) == 2 { RocText.lowercase(letter(k)) } else { letter(k) }
         if k >= 9 and k != king { "+${name} " } else { " ${name} " }
     }
 }
@@ -607,9 +611,9 @@ view = |model| {
     pos = model.pos
     header = "SHOGI seed=${model.seed.to_str()} - move ${(List.len(model.history) + 1).to_str()}"
     files = "   9  8  7  6  5  4  3  2  1"
-    rows = List.map(range(0, 9), |r| {
+    rows = List.map(RocList.range(0, 9), |r| {
         ranks = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
-        "|${Str.join_with(List.map(range(0, 9), |c| piece_text(cell(pos.board, r * 9 + c))), "")}| ${List.get(ranks, r) ?? "?"}"
+        "|${Str.join_with(List.map(RocList.range(0, 9), |c| piece_text(cell(pos.board, r * 9 + c))), "")}| ${List.get(ranks, r) ?? "?"}"
     })
     last = List.last(model.history) ?? "-"
     lines = List.concat(
@@ -644,20 +648,24 @@ outcome = |model| {
     }
 }
 
+legal_names : Model -> List(Str)
+legal_names = |model| List.map(legal_moves(model.pos), usi)
+
 ## Shogi has no hidden information: both hands are public, so every viewer
-## gets the same record.
+## gets the same record. The touch board and the computer opponent choose from
+## `legal_moves`.
 records : Model -> Str
 records = |model| {
     pos = model.pos
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("shogi") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
             { key: "sfen", value: RocJson.String(sfen(pos, List.len(model.history))) },
             { key: "turn", value: RocJson.String(if pos.turn == 1 { "sente" } else { "gote" }) },
             { key: "check", value: RocJson.Bool(in_check(pos, pos.turn)) },
-            { key: "legal_moves", value: RocJson.Number(List.len(legal_moves(pos)).to_str()) },
-            { key: "moves", value: json_strings(model.history) },
+            { key: "legal_moves", value: RocJson.from_strings(legal_names(model)) },
+            { key: "moves", value: RocJson.from_strings(model.history) },
             { key: "status", value: RocJson.String(model.status) },
             { key: "selected", value: RocJson.String(if model.selected == no_selection { "" } else if model.selected >= 100 { "${letter(model.selected - 100)}*" } else { square_name(model.selected) }) },
             {
@@ -671,6 +679,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -679,14 +688,15 @@ records = |model| {
 ## Canonical complete state: the seed, the move list (USI text and
 ## `resign`) and the selection. The SFEN is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "moves", value: json_strings(model.history) },
+        { key: "moves", value: RocJson.from_strings(model.history) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "sfen", value: RocJson.String(sfen(model.pos, List.len(model.history))) },
     ]),
+    "{}",
 )
 
 ## Replay the moves from the standard setup; a move that does not apply, a
@@ -694,17 +704,17 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !has_numeric_field(doc, "seed") or !has_numeric_field(doc, "selected") {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !RocJson.has_number_u64(doc, "seed") or !RocJson.has_number_u64(doc, "selected") {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "moves"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, move| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "moves", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, move| {
                 next = update(acc.model, 0, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            sel = number_field(doc, "selected")
+            sel = RocJson.get_number_u64_or(doc, "selected", 0)
             sel_ok = sel == no_selection or (m.status == "play" and ((sel < 81 and side_of(cell(m.pos.board, sel)) == m.pos.turn) or (sel >= 101 and sel <= 107 and hand_count(m.pos, m.pos.turn, sel - 100) > 0)))
-            consistent = replayed.ok and sel_ok and string_field(doc, "sfen") == sfen(m.pos, List.len(m.history))
+            consistent = replayed.ok and sel_ok and RocJson.get_string_or(doc, "sfen", "") == sfen(m.pos, List.len(m.history))
             if consistent { { ..m, selected: sel } } else { init(0) }
         }
     }
@@ -713,43 +723,10 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
-
 ## ---- deterministic test oracle -------------------------------------------------
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## A test model at a given position, sente to move, with sente's hand in
 ## pawn, lance, knight, silver, gold, bishop, rook order.
@@ -758,9 +735,6 @@ at_position = |rows, sente_hand| {
     pos = { board: board_from_rows(rows), hands: List.concat(sente_hand, List.repeat(0, 7)), turn: 1 }
     { ..init(0), pos, keys: [position_key(pos)] }
 }
-
-legal_names : Model -> List(Str)
-legal_names = |model| List.map(legal_moves(model.pos), usi)
 
 listed : List(Str), Str -> Bool
 listed = |names, name| !List.all(names, |n| n != name)
@@ -776,6 +750,7 @@ mate_line = ["7g7f", "6c6d", "8h3c+", "5a5b", "3c4c", "5b5a", "4c6a", "5a4b", "G
 ## The standard setup has 30 legal moves and 900 two-ply sequences, the
 ## published perft counts.
 expect List.len(legal_moves(start_pos)) == 30
+expect Str.contains(records(init(0)), "\"legal_moves\":[\"") and Str.contains(records(init(0)), "\"7g7f\"")
 expect perft(start_pos, 2) == 900
 expect sfen(start_pos, 0) == "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1"
 expect init(4) == init(4) and init(4).pos == init(9).pos
@@ -789,7 +764,7 @@ expect {
 ## Illegal moves leave the state unchanged, and nothing moves after the end.
 expect {
     m = init(0)
-    List.all(["", "7g7e", "P*5e", "5c5d", "8h2b", "7g7f7e", "nonsense", "7g7f 3c3d", click("primary", 9, 0), click("primary", 0, 9), click("primary", 4, 0), click("middle", 2, 6)], |bad| update(m, 0, bad) == m)
+    List.all(["", "7g7e", "P*5e", "5c5d", "8h2b", "7g7f7e", "nonsense", "7g7f 3c3d", Pointer.click("primary", 9, 0), Pointer.click("primary", 0, 9), Pointer.click("primary", 4, 0), Pointer.click("middle", 2, 6)], |bad| update(m, 0, bad) == m)
 }
 expect {
     done = play(init(0), mate_line)
@@ -829,12 +804,12 @@ expect {
 ## a declined promotion.
 expect {
     by_text = play(init(0), ["7g7f", "3c3d", "8h2b", "3a2b", "B*5e"])
-    by_click = play(init(0), [click("primary", 2, 6), click("primary", 2, 5), click("primary", 6, 2), click("primary", 6, 3), click("primary", 1, 7), click("secondary", 7, 1), click("primary", 6, 0), click("primary", 7, 1), click("primary", 5, 9), click("primary", 4, 4)])
+    by_click = play(init(0), [Pointer.click("primary", 2, 6), Pointer.click("primary", 2, 5), Pointer.click("primary", 6, 2), Pointer.click("primary", 6, 3), Pointer.click("primary", 1, 7), Pointer.click("secondary", 7, 1), Pointer.click("primary", 6, 0), Pointer.click("primary", 7, 1), Pointer.click("primary", 5, 9), Pointer.click("primary", 4, 4)])
     by_click == by_text
 }
 expect {
-    m = update(init(0), 0, click("primary", 2, 6))
-    m.selected == 56 and update(m, 0, click("primary", 2, 6)).selected == no_selection and update(m, 0, click("primary", 2, 3)) == m
+    m = update(init(0), 0, Pointer.click("primary", 2, 6))
+    m.selected == 56 and update(m, 0, Pointer.click("primary", 2, 6)).selected == no_selection and update(m, 0, Pointer.click("primary", 2, 3)) == m
 }
 
 ## Resignation ends the game for the side to move.
@@ -855,7 +830,7 @@ expect {
 ## the way), and a restored game finishes the same way.
 expect {
     steps = List.fold(mate_line, [init(3)], |acc, move| List.append(acc, update(List.last(acc) ?? init(3), 0, move)))
-    selected = update(List.get(steps, 4) ?? init(3), 0, click("primary", 7, 7))
+    selected = update(List.get(steps, 4) ?? init(3), 0, Pointer.click("primary", 7, 7))
     resumed = restore(snapshot(List.get(steps, 4) ?? init(3)))
     List.all(steps, |m| restore(snapshot(m)) == m) and restore(snapshot(selected)) == selected and play(resumed, List.drop_first(mate_line, 4)) == (List.last(steps) ?? init(3))
 }

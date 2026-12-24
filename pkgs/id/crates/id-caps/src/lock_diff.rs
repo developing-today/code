@@ -73,6 +73,74 @@ impl LockChange {
             }
         }
     }
+
+    /// Whether this change added a lock where none existed before.
+    #[must_use]
+    pub const fn is_added(&self) -> bool {
+        matches!(self, Self::Added { .. })
+    }
+
+    /// Whether this change removed a previously configured lock.
+    #[must_use]
+    pub const fn is_removed(&self) -> bool {
+        matches!(self, Self::Removed { .. })
+    }
+
+    /// Whether this change modified an existing lock in place.
+    #[must_use]
+    pub const fn is_changed(&self) -> bool {
+        matches!(self, Self::Changed { .. })
+    }
+
+    /// Stable machine-readable change kind (`"added"`, `"removed"`, or `"changed"`).
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Added { .. } => "added",
+            Self::Removed { .. } => "removed",
+            Self::Changed { .. } => "changed",
+        }
+    }
+
+    /// Node count of the lock before the change, or `None` when added.
+    #[must_use]
+    pub const fn before_nodes(&self) -> Option<usize> {
+        match self {
+            Self::Added { .. } => None,
+            Self::Removed { nodes, .. } => Some(*nodes),
+            Self::Changed { before_nodes, .. } => Some(*before_nodes),
+        }
+    }
+
+    /// Node count of the lock after the change, or `None` when removed.
+    #[must_use]
+    pub const fn after_nodes(&self) -> Option<usize> {
+        match self {
+            Self::Added { nodes, .. } => Some(*nodes),
+            Self::Removed { .. } => None,
+            Self::Changed { after_nodes, .. } => Some(*after_nodes),
+        }
+    }
+
+    /// Nesting depth of the lock before the change, or `None` when added.
+    #[must_use]
+    pub const fn before_depth(&self) -> Option<usize> {
+        match self {
+            Self::Added { .. } => None,
+            Self::Removed { depth, .. } => Some(*depth),
+            Self::Changed { before_depth, .. } => Some(*before_depth),
+        }
+    }
+
+    /// Nesting depth of the lock after the change, or `None` when removed.
+    #[must_use]
+    pub const fn after_depth(&self) -> Option<usize> {
+        match self {
+            Self::Added { depth, .. } => Some(*depth),
+            Self::Removed { .. } => None,
+            Self::Changed { after_depth, .. } => Some(*after_depth),
+        }
+    }
 }
 
 /// Compare two lock sets for one domain.
@@ -122,6 +190,37 @@ pub enum LockEffect {
     Mixed,
     /// Every probe decides the same both ways.
     Neutral,
+}
+
+impl LockEffect {
+    /// Whether at least one probe that failed before now passes (`Widens` or `Mixed`).
+    #[must_use]
+    pub const fn is_widening(self) -> bool {
+        matches!(self, Self::Widens | Self::Mixed)
+    }
+
+    /// Whether at least one probe that passed before now fails (`Narrows` or `Mixed`).
+    #[must_use]
+    pub const fn is_narrowing(self) -> bool {
+        matches!(self, Self::Narrows | Self::Mixed)
+    }
+
+    /// Whether every probe decided the same before and after (`Neutral`).
+    #[must_use]
+    pub const fn is_neutral(self) -> bool {
+        matches!(self, Self::Neutral)
+    }
+
+    /// Stable machine-readable effect label (`"widens"`, `"narrows"`, `"mixed"`, `"neutral"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Widens => "widens",
+            Self::Narrows => "narrows",
+            Self::Mixed => "mixed",
+            Self::Neutral => "neutral",
+        }
+    }
 }
 
 /// Classify the effect of changing `verb`'s lock from the `before`
@@ -279,5 +378,65 @@ mod tests {
         );
         assert_eq!(lock_or_pass(&before, Verb::Enter), LockExpr::Const(true));
         assert_eq!(lock_or_pass(&before, Verb::Build), role("a"));
+    }
+
+    #[test]
+    fn change_and_effect_predicates_and_accessors() {
+        let added = LockChange::Added {
+            verb: Verb::Use,
+            nodes: 3,
+            depth: 2,
+        };
+        assert!(added.is_added());
+        assert!(!added.is_removed());
+        assert!(!added.is_changed());
+        assert_eq!(added.kind_name(), "added");
+        assert_eq!(added.before_nodes(), None);
+        assert_eq!(added.after_nodes(), Some(3));
+        assert_eq!(added.before_depth(), None);
+        assert_eq!(added.after_depth(), Some(2));
+
+        let removed = LockChange::Removed {
+            verb: Verb::Enter,
+            nodes: 1,
+            depth: 1,
+        };
+        assert!(removed.is_removed());
+        assert_eq!(removed.kind_name(), "removed");
+        assert_eq!(removed.before_nodes(), Some(1));
+        assert_eq!(removed.after_nodes(), None);
+        assert_eq!(removed.before_depth(), Some(1));
+        assert_eq!(removed.after_depth(), None);
+
+        let changed = LockChange::Changed {
+            verb: Verb::Speak,
+            before_nodes: 2,
+            after_nodes: 4,
+            before_depth: 1,
+            after_depth: 3,
+        };
+        assert!(changed.is_changed());
+        assert_eq!(changed.kind_name(), "changed");
+        assert_eq!(changed.before_nodes(), Some(2));
+        assert_eq!(changed.after_nodes(), Some(4));
+        assert_eq!(changed.before_depth(), Some(1));
+        assert_eq!(changed.after_depth(), Some(3));
+
+        assert!(LockEffect::Widens.is_widening());
+        assert!(!LockEffect::Widens.is_narrowing());
+        assert_eq!(LockEffect::Widens.as_str(), "widens");
+
+        assert!(!LockEffect::Narrows.is_widening());
+        assert!(LockEffect::Narrows.is_narrowing());
+        assert_eq!(LockEffect::Narrows.as_str(), "narrows");
+
+        assert!(LockEffect::Mixed.is_widening());
+        assert!(LockEffect::Mixed.is_narrowing());
+        assert_eq!(LockEffect::Mixed.as_str(), "mixed");
+
+        assert!(LockEffect::Neutral.is_neutral());
+        assert!(!LockEffect::Neutral.is_widening());
+        assert!(!LockEffect::Neutral.is_narrowing());
+        assert_eq!(LockEffect::Neutral.as_str(), "neutral");
     }
 }

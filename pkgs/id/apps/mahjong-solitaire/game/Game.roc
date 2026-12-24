@@ -1,4 +1,8 @@
 import lib.RocJson
+import lib.Pointer
+import lib.RocList
+import lib.RocText
+import rng.Rng
 
 ## Mahjong Solitaire on the 144-tile Turtle layout.
 ##
@@ -71,24 +75,17 @@ gone = 99
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
 shuffle = |items, state| {
     n = List.len(items)
-    List.fold(range(0, n), { items, state }, |acc, k| {
+    List.fold(RocList.range(0, n), { items, state }, |acc, k| {
         i = n - 1 - k
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             { items: swap(acc.items, i, j), state: s }
         }
@@ -99,7 +96,7 @@ swap : List(U64), U64, U64 -> List(U64)
 swap = |list, i, j| {
     a = List.get(list, i) ?? 0
     b = List.get(list, j) ?? 0
-    set_at(set_at(list, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(list, i, b), j, a)
 }
 
 ## ---- layout --------------------------------------------------------------------
@@ -204,7 +201,7 @@ is_uncovered : List(U64), U64 -> Bool
 is_uncovered = |faces, i| (List.get(faces, i) ?? gone) != gone and List.all(List.get(above, i) ?? [], |j| (List.get(faces, j) ?? gone) == gone)
 
 free_tiles : List(U64) -> List(U64)
-free_tiles = |faces| List.keep_if(range(0, tile_count), |i| is_free(faces, i))
+free_tiles = |faces| List.keep_if(RocList.range(0, tile_count), |i| is_free(faces, i))
 
 ## Faces: 0 to 8 dots, 9 to 17 bamboo, 18 to 26 characters, 27 to 30 winds,
 ## 31 to 33 dragons, 34 to 37 flowers and 38 to 41 seasons.
@@ -249,7 +246,7 @@ Pair : { a : U64, b : U64 }
 ## wind and dragon faces, two flower pairs and two season pairs.
 full_pairs : List(Pair)
 full_pairs = List.concat(
-    List.map(range(0, 68), |k| { a: k / 2, b: k / 2 }),
+    List.map(RocList.range(0, 68), |k| { a: k / 2, b: k / 2 }),
     [{ a: 34, b: 35 }, { a: 36, b: 37 }, { a: 38, b: 39 }, { a: 40, b: 41 }],
 )
 
@@ -259,7 +256,7 @@ full_pairs = List.concat(
 removal_order : List(U64), U64 -> { faces : List(U64), pairs : List(Pair), ok : Bool, state : U64 }
 removal_order = |faces, state| {
     count = List.len(List.keep_if(faces, |f| f != gone))
-    List.fold(range(0, count / 2), { faces, pairs: [], ok: Bool.True, state }, |acc, _k| {
+    List.fold(RocList.range(0, count / 2), { faces, pairs: [], ok: Bool.True, state }, |acc, _k| {
         if !acc.ok {
             acc
         } else {
@@ -268,12 +265,12 @@ removal_order = |faces, state| {
             if n < 2 {
                 { ..acc, ok: Bool.False }
             } else {
-                s1 = rng_next(acc.state)
+                s1 = Rng.step(acc.state)
                 i = List.get(free, s1 % n) ?? 0
                 rest = List.keep_if(free, |k| k != i)
-                s2 = rng_next(s1)
+                s2 = Rng.step(s1)
                 j = List.get(rest, s2 % (n - 1)) ?? 0
-                { faces: set_at(set_at(acc.faces, i, gone), j, gone), pairs: List.append(acc.pairs, { a: i, b: j }), ok: Bool.True, state: s2 }
+                { faces: RocList.replace_at(RocList.replace_at(acc.faces, i, gone), j, gone), pairs: List.append(acc.pairs, { a: i, b: j }), ok: Bool.True, state: s2 }
             }
         }
     })
@@ -284,17 +281,17 @@ removal_order = |faces, state| {
 ## The order is returned too: playing it clears the layout.
 arrange : List(U64), List(Pair), U64 -> Try({ faces : List(U64), plan : List(Pair) }, [Stuck])
 arrange = |faces, face_pairs, state| {
-    found = List.fold(range(0, 40), { done: Bool.False, faces: faces, plan: [], state }, |acc, _try| {
+    found = List.fold(RocList.range(0, 40), { done: Bool.False, faces: faces, plan: [], state }, |acc, _try| {
         if acc.done {
             acc
         } else {
             order = removal_order(faces, acc.state)
             if order.ok {
-                idx = shuffle(range(0, List.len(face_pairs)), order.state)
-                dealt = List.fold(range(0, List.len(order.pairs)), faces, |fs, k| {
+                idx = shuffle(RocList.range(0, List.len(face_pairs)), order.state)
+                dealt = List.fold(RocList.range(0, List.len(order.pairs)), faces, |fs, k| {
                     spot = List.get(order.pairs, k) ?? { a: 0, b: 0 }
                     pair = List.get(face_pairs, List.get(idx.items, k) ?? 0) ?? { a: gone, b: gone }
-                    set_at(set_at(fs, spot.a, pair.a), spot.b, pair.b)
+                    RocList.replace_at(RocList.replace_at(fs, spot.a, pair.a), spot.b, pair.b)
                 })
                 { done: Bool.True, faces: dealt, plan: order.pairs, state: idx.state }
             } else {
@@ -318,19 +315,19 @@ deal = |seed| {
 }
 
 deal_state : U64 -> U64
-deal_state = |seed| rng_next(U64.bitwise_xor(seed, 11400714819323198485))
+deal_state = |seed| Rng.step(U64.bitwise_xor(seed, 11400714819323198485))
 
 ## The faces still on the layout, grouped into matching pairs: sorted, so
 ## identical faces sit together and flowers and seasons stay in their class.
 remaining_pairs : List(U64) -> List(Pair)
 remaining_pairs = |faces| {
-    sorted = List.fold(range(0, 42), [], |acc, f| List.concat(acc, List.keep_if(faces, |g| g == f)))
-    List.map(range(0, List.len(sorted) / 2), |k| { a: List.get(sorted, 2 * k) ?? gone, b: List.get(sorted, 2 * k + 1) ?? gone })
+    sorted = List.fold(RocList.range(0, 42), [], |acc, f| List.concat(acc, List.keep_if(faces, |g| g == f)))
+    List.map(RocList.range(0, List.len(sorted) / 2), |k| { a: List.get(sorted, 2 * k) ?? gone, b: List.get(sorted, 2 * k + 1) ?? gone })
 }
 
 ## The generator for the n-th shuffle of a deal (counting from 0).
 shuffle_state : U64, U64 -> U64
-shuffle_state = |seed, n| rng_next(U64.bitwise_xor(U64.bitwise_xor(seed, 7046029254386353131), U64.shl_wrap(n + 1, 32)))
+shuffle_state = |seed, n| Rng.step(U64.bitwise_xor(U64.bitwise_xor(seed, 7046029254386353131), U64.shl_wrap(n + 1, 32)))
 
 reshuffle : Model -> Try(List(U64), [Stuck])
 reshuffle = |model| {
@@ -346,7 +343,7 @@ reshuffle = |model| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed) }
     } else if command == "new" and List.len(args) == 2 {
@@ -359,7 +356,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -407,7 +404,7 @@ remove = |model, i, j| {
     fi = List.get(model.faces, i) ?? gone
     fj = List.get(model.faces, j) ?? gone
     if i != j and is_free(model.faces, i) and is_free(model.faces, j) and matches(fi, fj) {
-        Ok({ ..model, faces: set_at(set_at(model.faces, i, gone), j, gone), undo: List.append(model.undo, model.faces), selected: no_tile })
+        Ok({ ..model, faces: RocList.replace_at(RocList.replace_at(model.faces, i, gone), j, gone), undo: List.append(model.undo, model.faces), selected: no_tile })
     } else {
         Err(Illegal)
     }
@@ -455,7 +452,7 @@ next_state = |model, move| {
 
 ## The topmost tile on the layout covering a half-tile cell, or 144.
 tile_at : List(U64), U64, U64 -> U64
-tile_at = |faces, x, y| List.fold(range(0, tile_count), no_tile, |best, i| {
+tile_at = |faces, x, y| List.fold(RocList.range(0, tile_count), no_tile, |best, i| {
     px = List.get(pos_x, i) ?? 0
     py = List.get(pos_y, i) ?? 0
     covers = (List.get(faces, i) ?? gone) != gone and x >= px and x <= px + 1 and y >= py and y <= py + 1
@@ -469,12 +466,13 @@ tile_at = |faces, x, y| List.fold(range(0, tile_count), no_tile, |best, i| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click
         if !valid {
             model
         } else if button == "primary" {
-            i = tile_at(model.faces, number_field(event, "x"), number_field(event, "y"))
+            i = tile_at(model.faces, tap.x, tap.y)
             if i == no_tile { model } else { apply_move(model, "select ${(i + 1).to_str()}") }
         } else if button == "secondary" {
             apply_move(model, "deselect")
@@ -515,7 +513,7 @@ map_cell = |model, x, y| {
 
 view : Model -> Str
 view = |model| {
-    rows = List.map(range(0, 16), |y| Str.join_with(List.map(range(0, 30), |x| map_cell(model, x, y)), ""))
+    rows = List.map(RocList.range(0, 16), |y| Str.join_with(List.map(RocList.range(0, 30), |x| map_cell(model, x, y)), ""))
     left = List.len(List.keep_if(model.faces, |f| f != gone))
     free = free_tiles(model.faces)
     free_text = Str.join_with(List.map(free, |i| "${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)}"), " ")
@@ -549,7 +547,7 @@ wants = |_model| "{}"
 ## whether it is free, and its face only when nothing covers it.
 records : Model -> Str
 records = |model| {
-    tiles = List.keep_if(range(0, tile_count), |i| (List.get(model.faces, i) ?? gone) != gone)
+    tiles = List.keep_if(RocList.range(0, tile_count), |i| (List.get(model.faces, i) ?? gone) != gone)
     tile_json = |i| RocJson.Object([
         { key: "id", value: RocJson.Number((i + 1).to_str()) },
         { key: "x", value: RocJson.Number((List.get(pos_x, i) ?? 0).to_str()) },
@@ -559,7 +557,7 @@ records = |model| {
         { key: "free", value: RocJson.Bool(is_free(model.faces, i)) },
     ])
     outcome = if model.won { "won" } else if model.lost { "lost" } else { "in_progress" }
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("mahjong-solitaire") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -583,6 +581,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -592,17 +591,18 @@ records = |model| {
 ## the moves; the tiles left, selection, shuffles and end flags are kept as
 ## checks. Faces are not stored, so covered faces stay out of saves too.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "left", value: RocJson.Number(List.len(List.keep_if(model.faces, |f| f != gone)).to_str()) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "shuffles", value: RocJson.Number(model.shuffles.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "lost", value: RocJson.Bool(model.lost) },
     ]),
+    "{}",
 )
 
 ## Re-deal the seed and replay. Any move that does not apply, or a check
@@ -610,17 +610,17 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            base = deal(number_field(doc, "seed"))
-            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+            base = deal(RocJson.get_number_u64_or(doc, "seed", 0))
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
                 next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
             left = List.len(List.keep_if(m.faces, |f| f != gone))
-            consistent = replayed.ok and has_numeric_field(doc, "left") and number_field(doc, "left") == left and number_field(doc, "selected") == m.selected and has_numeric_field(doc, "shuffles") and number_field(doc, "shuffles") == m.shuffles and bool_field(doc, "won") == m.won and bool_field(doc, "lost") == m.lost
+            consistent = replayed.ok and RocJson.has_number_u64(doc, "left") and RocJson.get_number_u64_or(doc, "left", 0) == left and RocJson.get_number_u64_or(doc, "selected", 0) == m.selected and RocJson.has_number_u64(doc, "shuffles") and RocJson.get_number_u64_or(doc, "shuffles", 0) == m.shuffles and RocJson.get_bool_or(doc, "won", Bool.False) == m.won and RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost
             if consistent { m } else { init(0) }
         }
     }
@@ -628,36 +628,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -671,9 +641,6 @@ plan_moves = |seed| match arrange(List.repeat(0, tile_count), full_pairs, deal_s
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## The first item that passes, or the fallback.
 first_where : List(U64), U64, (U64 -> Bool) -> U64
 first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, value: fallback }, |acc, k| if !acc.found and pass(k) { { found: Bool.True, value: k } } else { acc }).value
@@ -684,7 +651,7 @@ count_of = |list, v| List.len(List.keep_if(list, |x| x == v))
 ## A model holding only the given faces at the given positions.
 crafted : List({ i : U64, f : U64 }) -> Model
 crafted = |spots| {
-    faces = List.fold(spots, List.repeat(gone, tile_count), |fs, spot| set_at(fs, spot.i, spot.f))
+    faces = List.fold(spots, List.repeat(gone, tile_count), |fs, spot| RocList.replace_at(fs, spot.i, spot.f))
     { ..deal(0), faces }
 }
 
@@ -692,14 +659,14 @@ crafted = |spots| {
 ## five layers of 87, 36, 16, 4 and 1, with the overlap and side tables
 ## recomputed from scratch.
 expect {
-    ids = range(0, tile_count)
+    ids = RocList.range(0, tile_count)
     at = |list, i| List.get(list, i) ?? 0
     near = |a, b| (if a >= b { a - b } else { b - a }) < 2
     recompute_above = List.map(ids, |i| List.keep_if(ids, |j| at(pos_z, j) == at(pos_z, i) + 1 and near(at(pos_x, j), at(pos_x, i)) and near(at(pos_y, j), at(pos_y, i))))
     recompute_left = List.map(ids, |i| List.keep_if(ids, |j| at(pos_z, j) == at(pos_z, i) and at(pos_x, j) + 2 == at(pos_x, i) and near(at(pos_y, j), at(pos_y, i))))
     recompute_right = List.map(ids, |i| List.keep_if(ids, |j| at(pos_z, j) == at(pos_z, i) and at(pos_x, j) == at(pos_x, i) + 2 and near(at(pos_y, j), at(pos_y, i))))
     distinct = List.all(ids, |i| List.all(ids, |j| j == i or at(pos_x, i) != at(pos_x, j) or at(pos_y, i) != at(pos_y, j) or at(pos_z, i) != at(pos_z, j)))
-    layers = List.map(range(0, 5), |z| count_of(pos_z, z))
+    layers = List.map(RocList.range(0, 5), |z| count_of(pos_z, z))
     List.len(pos_x) == 144 and List.len(pos_y) == 144 and List.len(pos_z) == 144 and distinct and layers == [87, 36, 16, 4, 1] and recompute_above == above and recompute_left == left_of and recompute_right == right_of
 }
 
@@ -707,7 +674,7 @@ expect {
 ## face and one of each flower and season. Deals are seeded.
 expect {
     g = deal(5)
-    List.all(range(0, 34), |f| count_of(g.faces, f) == 4) and List.all(range(34, 42), |f| count_of(g.faces, f) == 1) and deal(5) == g and deal(6) != g
+    List.all(RocList.range(0, 34), |f| count_of(g.faces, f) == 4) and List.all(RocList.range(34, 42), |f| count_of(g.faces, f) == 1) and deal(5) == g and deal(6) != g
 }
 
 ## Freedom: the top tile is free, the four tiles under it are not, and an
@@ -730,7 +697,7 @@ expect List.all([0, 1, 2], |seed| {
 ## Illegal moves leave the state unchanged.
 expect {
     g = deal(2)
-    blocked = first_where(range(0, tile_count), 0, |i| !(is_free(g.faces, i)))
+    blocked = first_where(RocList.range(0, tile_count), 0, |i| !(is_free(g.faces, i)))
     free = free_tiles(g.faces)
     a = List.first(free) ?? 0
     b = first_where(free, a, |j| j != a and !(matches(List.get(g.faces, a) ?? gone, List.get(g.faces, j) ?? gone)))
@@ -773,10 +740,10 @@ expect {
 }
 expect {
     g = deal(3)
-    top = update(g, 0, click("primary", 13, 7))
-    corner = update(g, 0, click("primary", 2, 15))
-    away = update(top, 0, click("secondary", 0, 0))
-    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, click("primary", 0, 0)) == g and update(g, 0, click("middle", 13, 7)) == g
+    top = update(g, 0, Pointer.click("primary", 13, 7))
+    corner = update(g, 0, Pointer.click("primary", 2, 15))
+    away = update(top, 0, Pointer.click("secondary", 0, 0))
+    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, Pointer.click("primary", 0, 0)) == g and update(g, 0, Pointer.click("middle", 13, 7)) == g
 }
 
 ## Undo takes back the last removal.
@@ -842,7 +809,7 @@ expect {
 ## uncovered and 60 covered, and the records hide exactly those 60.
 expect {
     g = deal(6)
-    uncovered = List.len(List.keep_if(range(0, tile_count), |i| is_uncovered(g.faces, i)))
+    uncovered = List.len(List.keep_if(RocList.range(0, tile_count), |i| is_uncovered(g.faces, i)))
     hidden = List.len(Str.split_on(records(g), "\"face\":\"??\"")) - 1
     uncovered == 84 and hidden == 60 and !(Str.contains(snapshot(g), "\"p1\"")) and Str.contains(view(g), "MAHJONG SOLITAIRE turtle seed=6")
 }

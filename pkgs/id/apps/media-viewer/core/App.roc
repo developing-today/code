@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Pure Multi-Platform Media Viewer (GIF / Video / Audio + WebVTT + MediaStream).
 ##
@@ -177,7 +178,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "PAUSE pos=${U64.to_str(model.position_ms)}ms",
         }
     } else if cmd == "seek" {
-        arg = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
+        arg = Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes)))
         raw_ms = parse_u64_or(arg, model.position_ms)
         clamped = if raw_ms > model.duration_ms { model.duration_ms } else { raw_ms }
         cues = parse_webvtt(model.webvtt).cues
@@ -245,7 +246,7 @@ update = |model, _pid, raw_ev| {
             last_msg: "UNMUTED",
         }
     } else if cmd == "audio" {
-        arg = lowercase_ascii(Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes))))
+        arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(rest_bytes))))
         cues = parse_webvtt(model.webvtt).cues
         if arg == "absent" or arg == "off" or arg == "none" {
             {
@@ -291,7 +292,7 @@ update = |model, _pid, raw_ev| {
             }
         }
     } else if cmd == "parse_vtt" {
-        decoded = bytes_to_str(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
+        decoded = RocText.text_of(unescape_newlines_bytes(trim_end_crlf_bytes(rest_bytes)))
         parsed = parse_webvtt(decoded)
         if parsed.valid {
             {
@@ -339,7 +340,7 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "stream_open" {
         args = split_ws_tokens(rest_bytes)
         req_ceiling = match List.get(args, 0) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), max_media_bytes)
+            Ok(b) => parse_u64_or(RocText.text_of(b), max_media_bytes)
             Err(_) => max_media_bytes
         }
         clamped_ceiling = if req_ceiling == 0 or req_ceiling > max_media_bytes {
@@ -348,7 +349,7 @@ update = |model, _pid, raw_ev| {
             req_ceiling
         }
         req_credit = match List.get(args, 1) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 5000)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 5000)
             Err(_) => 5000
         }
         next_id = model.stream_id + 1
@@ -375,11 +376,11 @@ update = |model, _pid, raw_ev| {
     } else if cmd == "stream_push" {
         args = split_ws_tokens(rest_bytes)
         frame_bytes = match List.get(args, 0) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 0)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 0)
             Err(_) => 0
         }
         repeat_count = match List.get(args, 1) {
-            Ok(b) => parse_u64_or(bytes_to_str(b), 1)
+            Ok(b) => parse_u64_or(RocText.text_of(b), 1)
             Err(_) => 1
         }
         apply_stream_push(model, frame_bytes, repeat_count)
@@ -642,7 +643,7 @@ parse_vtt_lines = |lines, idx, len, in_cue, start_ms, end_ms, text_acc, cues| {
                 }
                 Err(_) => {
                     if in_cue {
-                        line_txt = Line.format_line(bytes_to_str(trimmed))
+                        line_txt = Line.format_line(RocText.text_of(trimmed))
                         parse_vtt_lines(lines, idx + 1, len, Bool.True, start_ms, end_ms, List.append(text_acc, line_txt), cues)
                     } else {
                         # Optional cue identifier before a timing line
@@ -1042,7 +1043,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = bytes_to_str(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -1222,7 +1223,7 @@ trim_end_crlf = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
@@ -1274,12 +1275,6 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests

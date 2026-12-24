@@ -54,7 +54,8 @@ function canonical(obj) {
     fields(obj, ["format", "hash", "kind", "label", "size", "sources"]);
     const { format, hash, kind, label: name, size, sources } = obj;
     checkId(hash);
-    requireValid(Number.isInteger(size) && size >= 0 && size <= (1 << 30), "Invalid content size");
+    // Up to Number.MAX_SAFE_INTEGER, as in collection.py and portable_graph.rs.
+    requireValid(Number.isSafeInteger(size) && size >= 0, "Invalid content size");
     requireValid(["bytes", "text", "json", "record"].includes(format), "Unknown format");
     label(name);
     requireValid(Array.isArray(sources) && sources.length <= 64, "Invalid sources");

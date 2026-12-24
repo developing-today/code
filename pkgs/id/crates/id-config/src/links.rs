@@ -140,6 +140,18 @@ pub struct ResolvedQueryLink {
     pub timeout_ms: Option<u64>,
 }
 
+impl ResolvedQueryLink {
+    /// Returns the configured direct query timeout, falling back to
+    /// `fanout_per_peer_timeout_ms` when unset.
+    #[must_use]
+    pub const fn effective_timeout_ms(&self, fanout_per_peer_timeout_ms: u64) -> u64 {
+        match self.timeout_ms {
+            Some(ms) => ms,
+            None => fanout_per_peer_timeout_ms,
+        }
+    }
+}
+
 /// Effective `links.send_only`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -177,6 +189,38 @@ impl ResolvedLinks {
     #[must_use]
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Returns the number of configurable link kinds (`sync`, `query`,
+    /// `send_only`) currently enabled.
+    #[must_use]
+    pub const fn enabled_count(&self) -> usize {
+        (self.sync.enabled as usize)
+            + (self.query.enabled as usize)
+            + (self.send_only.enabled as usize)
+    }
+
+    /// Returns `true` when at least one configurable link kind is enabled.
+    #[must_use]
+    pub const fn any_enabled(&self) -> bool {
+        self.sync.enabled || self.query.enabled || self.send_only.enabled
+    }
+
+    /// Returns the enabled configurable link kinds in canonical order
+    /// (`"sync"`, `"query"`, `"send_only"`).
+    #[must_use]
+    pub fn enabled_kinds(&self) -> Vec<&'static str> {
+        let mut kinds = Vec::with_capacity(3);
+        if self.sync.enabled {
+            kinds.push("sync");
+        }
+        if self.query.enabled {
+            kinds.push("query");
+        }
+        if self.send_only.enabled {
+            kinds.push("send_only");
+        }
+        kinds
     }
 }
 
@@ -250,5 +294,87 @@ impl Links {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_links_are_disabled_and_valid() {
+        let links = Links::default();
+        assert!(links.validate().is_ok());
+        let resolved = links.resolved();
+        assert!(resolved.is_default());
+        assert!(!resolved.any_enabled());
+        assert_eq!(resolved.enabled_count(), 0);
+        assert!(resolved.enabled_kinds().is_empty());
+        assert_eq!(resolved.query.effective_timeout_ms(2_500), 2_500);
+    }
+
+    #[test]
+    fn enabled_links_observability_and_query_timeout_override() {
+        let links = Links {
+            sync: Some(SyncLink {
+                enabled: Some(true),
+                ..SyncLink::default()
+            }),
+            query: Some(QueryLink {
+                enabled: Some(true),
+                timeout_ms: Some(750),
+            }),
+            send_only: Some(SendOnlyLink {
+                enabled: Some(false),
+                ..SendOnlyLink::default()
+            }),
+            control: Some(ControlLink {}),
+        };
+        assert!(links.validate().is_ok());
+        let resolved = links.resolved();
+        assert!(!resolved.is_default());
+        assert!(resolved.any_enabled());
+        assert_eq!(resolved.enabled_count(), 2);
+        assert_eq!(resolved.enabled_kinds(), vec!["sync", "query"]);
+        assert_eq!(resolved.query.effective_timeout_ms(2_500), 750);
+    }
+
+    #[test]
+    fn validate_rejects_unadvertised_adapter_empty_retention_and_bad_timeout() {
+        let bad_adapter = Links {
+            sync: Some(SyncLink {
+                adapter: Some("nats".to_owned()),
+                ..SyncLink::default()
+            }),
+            ..Links::default()
+        };
+        assert!(bad_adapter.validate().is_err());
+
+        let empty_retention = Links {
+            send_only: Some(SendOnlyLink {
+                retention_class: Some("   ".to_owned()),
+                ..SendOnlyLink::default()
+            }),
+            ..Links::default()
+        };
+        assert!(empty_retention.validate().is_err());
+
+        let zero_timeout = Links {
+            query: Some(QueryLink {
+                enabled: Some(true),
+                timeout_ms: Some(0),
+            }),
+            ..Links::default()
+        };
+        assert!(zero_timeout.validate().is_err());
+
+        let huge_timeout = Links {
+            query: Some(QueryLink {
+                enabled: Some(true),
+                timeout_ms: Some(PER_PEER_TIMEOUT_MS_LIMIT + 1),
+            }),
+            ..Links::default()
+        };
+        assert!(huge_timeout.validate().is_err());
     }
 }

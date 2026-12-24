@@ -809,6 +809,10 @@ test("sub-chunk SHA-256 leaf verification bounds R2 range reads, fails closed 50
   };
   const owner = "u-" + "c".repeat(64);
   const state = { id: "private-saves-v1-" + owner, storage };
+  // One object stands in for the owner's saves, as for owners placed before
+  // sharding (#27758), so record that placement before the first request.
+  storage.sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
+  storage.sql.exec("INSERT OR REPLACE INTO save_placement VALUES(1,'legacy')");
   const saveR2Calls = [];
   const saveR2Map = new Map();
   const saveR2 = {

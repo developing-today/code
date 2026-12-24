@@ -95,3 +95,84 @@ impl AdminHistoryByteLedger {
         ledger
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_tests {
+    use proptest::prelude::*;
+
+    use super::super::WorldEventKind;
+    use super::*;
+
+    #[derive(Clone, Debug)]
+    enum LedgerOp {
+        Track(Option<usize>),
+        UntrackFront,
+    }
+
+    fn op_strategy() -> impl Strategy<Value = LedgerOp> {
+        prop_oneof![
+            prop::option::of(0usize..=50_000).prop_map(LedgerOp::Track),
+            Just(LedgerOp::UntrackFront),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_ledger_matches_reference_model(ops in prop::collection::vec(op_strategy(), 0..=64)) {
+            let mut ledger = AdminHistoryByteLedger::default();
+            let mut model: VecDeque<Option<usize>> = VecDeque::new();
+
+            for op in ops {
+                match op {
+                    LedgerOp::Track(size) => {
+                        ledger.track(size);
+                        model.push_back(size);
+                    }
+                    LedgerOp::UntrackFront => {
+                        ledger.untrack_front();
+                        let _ = model.pop_front();
+                    }
+                }
+                prop_assert_eq!(ledger.tracked(), model.len());
+                let expected = if model.iter().any(Option::is_none) {
+                    usize::MAX
+                } else {
+                    model
+                        .iter()
+                        .flatten()
+                        .copied()
+                        .fold(0usize, usize::saturating_add)
+                };
+                prop_assert_eq!(ledger.effective_bytes(), expected);
+            }
+        }
+
+        #[test]
+        fn prop_untrack_front_on_empty_is_noop(pops in 0usize..=16) {
+            let mut ledger = AdminHistoryByteLedger::default();
+            for _ in 0..pops {
+                ledger.untrack_front();
+            }
+            prop_assert_eq!(ledger.tracked(), 0);
+            prop_assert_eq!(ledger.effective_bytes(), 0);
+        }
+
+        #[test]
+        fn prop_rebuild_matches_admin_history_bytes(
+            items in prop::collection::vec((1u64..10_000, 0u64..100, "[a-zA-Z0-9 ]{0,40}"), 0..=24),
+        ) {
+            let events: Vec<WorldEvent> = items
+                .into_iter()
+                .map(|(sequence, participant_id, msg)| WorldEvent {
+                    sequence,
+                    participant_id,
+                    kind: WorldEventKind::Chat(msg),
+                })
+                .collect();
+            let ledger = AdminHistoryByteLedger::rebuild(&events);
+            prop_assert_eq!(ledger.tracked(), events.len());
+            prop_assert_eq!(ledger.effective_bytes(), admin_history_bytes(&events));
+        }
+    }
+}
