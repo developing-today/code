@@ -704,7 +704,13 @@ export function createRunSyncClient({
       // RunSession exports cumulative offline state. The original /start
       // may have been online before a later frame was recorded offline.
       const resumeOffline = expectedOwner && header.offline === true && frames.some(f => f.offline === true);
-      const startRes = await startRun(resumeOffline ? { ...header, resumeOffline: true } : header, { ...opts, expectedOwner });
+      // A saved replay can predate the public sharing preference. Never
+      // infer permission to publish from permission to keep an archive.
+      const startRes = await startRun({
+        ...header,
+        consent: { ...header.consent, publicGraph: header.consent?.publicGraph === true },
+        ...(resumeOffline ? { resumeOffline: true } : {}),
+      }, { ...opts, expectedOwner });
       if (!startRes.ok) return startRes;
       const count = startRes.data?.run?.frameCount;
       let offset = 0;

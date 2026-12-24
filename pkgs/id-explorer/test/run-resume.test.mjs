@@ -80,28 +80,55 @@ test("Oracle: a terminal single-frame 413 and an identity switch abort before an
   }
 });
 
-test("Oracle: recent synced rows cannot hide a queued replay and a changed owner cannot upload it", async () => {
+const savedFlags = [undefined, null, "true", 1, false, true];
+function savedHeader(publicGraph) {
+  const consent = { privateArchive: true };
+  if (publicGraph !== undefined) consent.publicGraph = publicGraph;
+  return { ...header, consent };
+}
+
+test("Oracle: saved replay uploads keep the archive private unless public sharing is explicitly true", async () => {
+  for (const flag of savedFlags) {
+    let posted;
+    const client = createRunSyncClient({
+      ownerId: () => owner, requireOwner: true,
+      fetchFn: async (url, init) => {
+        if (url.endsWith("/start")) posted = JSON.parse(init.body).consent;
+        return Response.json({ ok: true });
+      },
+    });
+    const result = await client.uploadBundle({ header: savedHeader(flag), frames: frames.slice(0, 1) });
+    assert.equal(result.ok, true);
+    assert.deepEqual(posted, { privateArchive: true, publicGraph: flag === true });
+  }
+});
+
+test("Oracle: queued replay recovery preserves saved consent and checks the owner beyond the first 50 rows", async () => {
   const source = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
   const flush = source.slice(source.indexOf("let queueFlushing = false;"), source.indexOf("function startFreshRunSession("));
-  for (const changed of [false, true]) {
-    const pending = { runId: header.runId, appId: header.appId, header, frames, synced: false };
+  for (const flag of savedFlags) for (const changed of [false, true]) {
+    const pending = { runId: header.runId, appId: header.appId, header: savedHeader(flag), frames, synced: false };
     const history = [...Array.from({ length: 99 }, () => ({ header, synced: true })), pending];
     const sent = [];
     const context = {
       runStore: {
         listRuns: async ({ limit }) => history.slice(0, limit),
         getRun: async () => changed
-          ? { ...pending, header: { ...header, participants: [{ playerId: other }] } }
+          ? { ...pending, header: { ...pending.header, participants: [{ playerId: other }] } }
           : pending,
         putRun: async () => {}, stats: async () => ({}),
       },
-      runSync: { uploadBundle: async bundle => { sent.push(bundle.header.runId); return { ok: true }; } },
+      runSync: { uploadBundle: async bundle => {
+        sent.push([bundle.header.runId, bundle.header.consent.privateArchive, bundle.header.consent.publicGraph]);
+        return { ok: true };
+      } },
       isRunHosted: () => true, verifiedRunSyncOwner: () => owner, navigator: { onLine: true },
       runSyncPromise: Promise.resolve(), hydrateVerifyState() {}, emitSyncState() {}, awaitLocalWrite() {},
-      isPoolApp: () => false, activeSyncRunId: null, runSession: null, replayPanel: null, syncedRunIds: new Set(),
+      isPoolApp: () => false, activeSyncRunId: null, runSession: null, syncedRunIds: new Set(),
+      replayPanel: { getConsent: () => ({ privateArchive: true, publicGraph: true }) },
     };
     await runInNewContext(flush + "\nflushQueuedRuns()", context);
-    assert.deepEqual(sent, changed ? [] : [header.runId]);
+    assert.deepEqual(sent, changed ? [] : [[header.runId, true, flag === true]]);
     assert.equal(pending.synced, !changed);
   }
 });

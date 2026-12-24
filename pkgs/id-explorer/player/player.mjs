@@ -801,7 +801,7 @@ function flushQueuedRuns() {
         const pool = isPoolApp(full.appId);
         const runConsent = {
           privateArchive: true,
-          publicGraph: !pool && savedConsent?.publicGraph !== false,
+          publicGraph: !pool && savedConsent.publicGraph === true,
         };
         activeSyncRunId = runId;
         try {
