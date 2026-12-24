@@ -42,12 +42,24 @@ fn admission_open_and_reviewed_postures_and_transparency_paging() {
 
     let too_long = "x".repeat(MAX_NOTE_BYTES + 1);
     assert_eq!(
-        open.remove(sample_identity(&hash), ReasonClass::Spam, 100, Some(too_long), None),
+        open.remove(
+            sample_identity(&hash),
+            ReasonClass::Spam,
+            100,
+            Some(too_long),
+            None
+        ),
         Err(AdmissionError::Note)
     );
 
     let entry = open
-        .remove(sample_identity(&hash), ReasonClass::Spam, 100, Some("spam".to_owned()), None)
+        .remove(
+            sample_identity(&hash),
+            ReasonClass::Spam,
+            100,
+            Some("spam".to_owned()),
+            None,
+        )
         .unwrap();
     assert_eq!(entry.sequence, 1);
     assert!(entry.hides());

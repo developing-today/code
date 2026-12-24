@@ -23,9 +23,11 @@ fn embedded_shell_suite_parses_and_evaluates_unrecorded_entries() {
         })
         .collect();
     let verdicts = check_suite(contract, &entries);
-    assert!(verdicts
-        .iter()
-        .all(|verdict| verdict.passed() && !verdict.recorded));
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| verdict.passed() && !verdict.recorded)
+    );
 }
 
 #[test]

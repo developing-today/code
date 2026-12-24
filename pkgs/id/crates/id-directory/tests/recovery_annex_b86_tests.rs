@@ -68,7 +68,10 @@ fn recovery_request_and_approval_sign_and_verify() {
 fn recovery_cancellation_verifies_and_constants_match() {
     assert_eq!(RECOVERY_DELAY_SECONDS, 259_200);
     assert_eq!(CANCELLED_BY_SURVIVING_KEY, "cancelled-by-surviving-key");
-    assert_eq!(CANCELLED_BY_GUARDIAN_PROCESS, "cancelled-by-guardian-process");
+    assert_eq!(
+        CANCELLED_BY_GUARDIAN_PROCESS,
+        "cancelled-by-guardian-process"
+    );
 
     let surviving = key(64);
     let identity = hex_pub(&surviving);

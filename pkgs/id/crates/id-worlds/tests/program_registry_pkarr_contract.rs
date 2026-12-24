@@ -3,8 +3,7 @@
 use ed25519_dalek::SigningKey;
 use id_worlds::program_bundle::{ProgramSpec, export};
 use id_worlds::program_registry_pkarr::{
-    GALLERY_RECORD_LABEL, GalleryPkarrPointer, PKARR_MAX_PACKET_BYTES, check_fetched,
-    sign_pointers,
+    GALLERY_RECORD_LABEL, GalleryPkarrPointer, PKARR_MAX_PACKET_BYTES, check_fetched, sign_pointers,
 };
 
 #[test]

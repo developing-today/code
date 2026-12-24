@@ -34,7 +34,10 @@ fn key_from_seed(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&bytes)
 }
 
-fn open_test_journal(dir: &std::path::Path, tag: &str) -> (GraphJournalStore, OpenedJournalGenesis) {
+fn open_test_journal(
+    dir: &std::path::Path,
+    tag: &str,
+) -> (GraphJournalStore, OpenedJournalGenesis) {
     let writer = key_from_seed(1);
     let witness = key_from_seed(2);
     let policy = JournalCheckpointPolicy {
@@ -55,7 +58,12 @@ fn open_test_journal(dir: &std::path::Path, tag: &str) -> (GraphJournalStore, Op
         },
         checkpoint_policy: policy,
     }
-    .sign(LogicalGraphId::new([1; 32]), "test/genesis", "owner", &writer)
+    .sign(
+        LogicalGraphId::new([1; 32]),
+        "test/genesis",
+        "owner",
+        &writer,
+    )
     .unwrap();
 
     let store = GraphJournalStore::open(dir.join("journal.redb")).unwrap();
@@ -210,29 +218,44 @@ fn retention_pin_boundary_rejections_and_initial_maintenance_state() {
         pin_id: "p".repeat(MAX_RETENTION_PIN_ID_BYTES + 1),
         ..base.clone()
     };
-    assert!(matches!(too_long.validate(), Err(JournalMaintenanceError::InvalidPin(_))));
+    assert!(matches!(
+        too_long.validate(),
+        Err(JournalMaintenanceError::InvalidPin(_))
+    ));
 
     let blank = JournalRetentionPin {
         pin_id: "   ".to_owned(),
         ..base.clone()
     };
-    assert!(matches!(blank.validate(), Err(JournalMaintenanceError::InvalidPin(_))));
+    assert!(matches!(
+        blank.validate(),
+        Err(JournalMaintenanceError::InvalidPin(_))
+    ));
 
     let ctrl = JournalRetentionPin {
         pin_id: "pin\0bad".to_owned(),
         ..base.clone()
     };
-    assert!(matches!(ctrl.validate(), Err(JournalMaintenanceError::InvalidPin(_))));
+    assert!(matches!(
+        ctrl.validate(),
+        Err(JournalMaintenanceError::InvalidPin(_))
+    ));
 
     let seq_zero = JournalRetentionPin {
         retain_from_seq: 0,
         ..base.clone()
     };
-    assert!(matches!(seq_zero.validate(), Err(JournalMaintenanceError::InvalidPin(_))));
+    assert!(matches!(
+        seq_zero.validate(),
+        Err(JournalMaintenanceError::InvalidPin(_))
+    ));
 
     let regressive = JournalRetentionPin {
         expires_at_mono_ms: Some(99),
         ..base
     };
-    assert!(matches!(regressive.validate(), Err(JournalMaintenanceError::InvalidPin(_))));
+    assert!(matches!(
+        regressive.validate(),
+        Err(JournalMaintenanceError::InvalidPin(_))
+    ));
 }

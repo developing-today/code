@@ -18,7 +18,10 @@ fn chat_message_validation_and_kind_check() {
     msg.check().unwrap();
 
     let too_long = "x".repeat(MAX_TEXT_BYTES + 1);
-    assert!(matches!(ChatMessage::new(&too_long, vec![]), Err(ChatError::Text(_))));
+    assert!(matches!(
+        ChatMessage::new(&too_long, vec![]),
+        Err(ChatError::Text(_))
+    ));
 }
 
 #[test]

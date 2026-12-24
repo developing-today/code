@@ -50,7 +50,10 @@ fn tracking_in_envelope_update_applies_while_pinned_requires_approval() {
     installed.policy = InstallPolicy::Pinned;
     let pinned_decision =
         decide_update(&installed, v2.manifest(), caps, &MigrationProbe::Passed).unwrap();
-    assert!(matches!(pinned_decision, UpdateDecision::ApprovalRequired(_)));
+    assert!(matches!(
+        pinned_decision,
+        UpdateDecision::ApprovalRequired(_)
+    ));
 
     let v2_rec = v2.record();
     let found = discover(&installed, [&v2_rec]);
