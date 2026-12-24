@@ -216,6 +216,9 @@ jobs:
       - name: Run lane EE helper tests (#795 #1362 #2295 #4919)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_ee_helpers.py' -v
+      - name: Run lane ET helper tests (#1752 #5523 #5774 #5964)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_et_helpers.py' -v
       - name: Run asset-slot/purity-lattice/namespace-resolution/schema-lens tests (#21983 #21992 #22006 #22021 lane-EG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_asset_slot_contract.py' -v
