@@ -436,7 +436,35 @@ impl NegotiationTranscript {
             return false;
         }
         let offered_capabilities: Vec<String> = offer.capabilities.iter().cloned().collect();
-        self.offered_capabilities == offered_capabilities
+        if self.offered_capabilities != offered_capabilities {
+            return false;
+        }
+        let Ok(selected_version) = ProtocolVersion::parse(&self.selected_version) else {
+            return false;
+        };
+        if self.selected_version != selected_version.canonical() {
+            return false;
+        }
+        let version_was_offered = offer
+            .versions
+            .iter()
+            .any(|raw| ProtocolVersion::parse(raw).is_ok_and(|parsed| parsed == selected_version));
+        if !version_was_offered {
+            return false;
+        }
+        let selected_canonical: Vec<String> = self
+            .selected_capabilities
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if self.selected_capabilities != selected_canonical {
+            return false;
+        }
+        self.selected_capabilities
+            .iter()
+            .all(|cap| offer.capabilities.contains(cap))
     }
 }
 
@@ -765,6 +793,7 @@ impl Negotiation {
     ) -> Result<(ProtocolVersion, BTreeSet<String>), NegotiationError> {
         let best = offered
             .intersection(&self.policy.allowlist)
+            .filter(|version| version.family() == self.policy.floor.family())
             .max()
             .cloned()
             .ok_or(NegotiationError::NoCommonVersion)?;
@@ -823,7 +852,7 @@ fn check_not_weaker(
     previous: &Established,
     candidate: &(ProtocolVersion, BTreeSet<String>),
 ) -> Result<(), NegotiationError> {
-    if candidate.0 < previous.version {
+    if candidate.0.family() != previous.version.family() || candidate.0 < previous.version {
         return Err(NegotiationError::SessionDowngrade(format!(
             "version {} is below the established {}",
             candidate.0.canonical(),

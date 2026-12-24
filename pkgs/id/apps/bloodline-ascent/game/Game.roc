@@ -5,7 +5,9 @@ import rpg.Health
 import rpg.Inventory
 import rpg.Combat
 import json.JsonText
+import lib.RocApart
 import lib.RocText
+import midway.CommandLog
 
 ## Bloodline Ascent: a networked lineage roguelike across a 6-floor spire.
 ## Successive heirs inherit 1 trait + 1 heirloom relic from fallen ancestors,
@@ -1045,6 +1047,12 @@ stdio_update = |m, line| {
     }
 }
 
+## Run a command as a function of its own (see RocApart). Copied into one
+## dispatcher, the commands made 6.8 MB of code in one piece, and the browser
+## needed over 2 GB of memory to compile it.
+apart : Model, (Model -> Model) -> Model
+apart = |m, step| RocApart.run(m.floor == 1, m, step)
+
 dispatch : Model, Str, Str, Str -> Model
 dispatch = |m, _cmd, verb, arg1| {
     # Inspect toggles work anytime (including fallen/won)
@@ -1060,7 +1068,7 @@ dispatch = |m, _cmd, verb, arg1| {
         if arg1 == "bless" {
             cmd_bless(m)
         } else if arg1 == "duel" {
-            cmd_duel(m)
+            apart(m, cmd_duel)
         } else {
             { ..m, inspect: if m.inspect == "ghosts" { "" } else { "ghosts" } }
         }
@@ -1071,9 +1079,9 @@ dispatch = |m, _cmd, verb, arg1| {
     } else if verb == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else if verb == "retry" or verb == "newheir" {
-        cmd_new_heir(m)
+        apart(m, cmd_new_heir)
     } else if verb == "heir" {
-        cmd_heir(m, arg1)
+        apart(m, |x| cmd_heir(x, arg1))
     } else if m.phase == "fallen" or m.phase == "won" {
         { ..m, notice: "Run ended (${m.phase}). Type 'retry'/'newheir', 'heir <n>', or 'lineage'." }
     } else {
@@ -1090,13 +1098,13 @@ dispatch = |m, _cmd, verb, arg1| {
                 "w" | "west" => cmd_move(base, -1, 0)
                 _ => { ..base, notice: "Usage: move <n|s|e|w>" }
             }
-            "attack" | "a" => cmd_attack(base)
-            "guard" | "g" => cmd_guard(base)
-            "skill" | "k" => cmd_skill(base)
-            "loot" | "t" => cmd_loot(base)
-            "ascend" | "u" => cmd_ascend(base)
+            "attack" | "a" => apart(base, cmd_attack)
+            "guard" | "g" => apart(base, cmd_guard)
+            "skill" | "k" => apart(base, cmd_skill)
+            "loot" | "t" => apart(base, cmd_loot)
+            "ascend" | "u" => apart(base, cmd_ascend)
             "bless" => cmd_bless(base)
-            "duel" => cmd_duel(base)
+            "duel" => apart(base, cmd_duel)
             _ => { ..base, notice: "Unknown command '${verb}'. Type 'help' for controls." }
         }
     }
@@ -1972,38 +1980,10 @@ records = |m| {
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "BA1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("BA1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["BA1", seed_str, count_str, tape] => {
-            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "BA1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 play : Model, List(Str) -> Model
 play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))

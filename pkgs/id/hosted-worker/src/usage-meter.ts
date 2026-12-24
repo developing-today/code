@@ -64,7 +64,100 @@ export interface UsageMeter {
   bridgeBytes: number;
 }
 
-/** The meter's three rows, or null if any is missing. */
+function isNonNegativeSafeInt(value: number): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Whether every count and byte total in a meter snapshot is a non-negative safe integer. */
+export function isValidUsageMeter(meter: UsageMeter): boolean {
+  return (
+    isNonNegativeSafeInt(meter.kvCount) &&
+    isNonNegativeSafeInt(meter.kvBytes) &&
+    isNonNegativeSafeInt(meter.blobCount) &&
+    isNonNegativeSafeInt(meter.blobBytes) &&
+    isNonNegativeSafeInt(meter.bridgeBytes)
+  );
+}
+
+/** Canonical zero-initialized usage meter snapshot. */
+export const EMPTY_USAGE_METER: Readonly<UsageMeter> = Object.freeze({
+  kvCount: 0,
+  kvBytes: 0,
+  blobCount: 0,
+  blobBytes: 0,
+  bridgeBytes: 0,
+});
+
+/** Signed per-plane storage deltas between two usage meter snapshots. */
+export interface UsageMeterDelta {
+  kvCountDelta: number;
+  kvBytesDelta: number;
+  blobCountDelta: number;
+  blobBytesDelta: number;
+  bridgeBytesDelta: number;
+  totalBytesDelta: number;
+}
+
+/** Storage budget headroom and utilization summary for a single UsageMeter snapshot. */
+export interface UsageBudgetReport {
+  totalBytes: number;
+  limitBytes: number;
+  remainingBytes: number;
+  overBudgetBytes: number;
+  utilizationRatio: number;
+  withinBudget: boolean;
+}
+
+/** Combined tracked storage bytes across KV, blob, and bridge planes. */
+export function totalMeterBytes(meter: UsageMeter): number {
+  return meter.kvBytes + meter.blobBytes + meter.bridgeBytes;
+}
+
+/** Computes signed per-plane and total deltas from `before` to `after`. */
+export function diffUsageMeters(before: UsageMeter, after: UsageMeter): UsageMeterDelta {
+  const kvBytesDelta = after.kvBytes - before.kvBytes;
+  const blobBytesDelta = after.blobBytes - before.blobBytes;
+  const bridgeBytesDelta = after.bridgeBytes - before.bridgeBytes;
+  return {
+    kvCountDelta: after.kvCount - before.kvCount,
+    kvBytesDelta,
+    blobCountDelta: after.blobCount - before.blobCount,
+    blobBytesDelta,
+    bridgeBytesDelta,
+    totalBytesDelta: kvBytesDelta + blobBytesDelta + bridgeBytesDelta,
+  };
+}
+
+/** Evaluates tracked storage against a non-negative byte limit without throwing on overage. */
+export function evaluateUsageBudget(meter: UsageMeter, limitBytes: number): UsageBudgetReport {
+  if (!Number.isFinite(limitBytes) || limitBytes < 0) {
+    throw new RangeError(`invalid limitBytes: ${String(limitBytes)}`);
+  }
+  const totalBytes = totalMeterBytes(meter);
+  const remainingBytes = totalBytes >= limitBytes ? 0 : limitBytes - totalBytes;
+  const overBudgetBytes = totalBytes > limitBytes ? totalBytes - limitBytes : 0;
+  const utilizationRatio =
+    limitBytes === 0 ? (totalBytes === 0 ? 0 : Number.POSITIVE_INFINITY) : totalBytes / limitBytes;
+  return {
+    totalBytes,
+    limitBytes,
+    remainingBytes,
+    overBudgetBytes,
+    utilizationRatio,
+    withinBudget: totalBytes <= limitBytes,
+  };
+}
+
+/** Returns the plane holding the largest share of tracked bytes (tie-break: blobs > kv > bridge). */
+export function dominantUsagePlane(meter: UsageMeter): "kv" | "blobs" | "bridge" | "none" {
+  const total = totalMeterBytes(meter);
+  if (total <= 0) return "none";
+  if (meter.blobBytes >= meter.kvBytes && meter.blobBytes >= meter.bridgeBytes) return "blobs";
+  if (meter.kvBytes >= meter.bridgeBytes) return "kv";
+  return "bridge";
+}
+
+/** The meter's three rows, or null if any plane is missing or contains invalid counts/bytes. */
 export function readUsageMeter(sql: {
   exec(query: string): { toArray(): Record<string, unknown>[] };
 }): UsageMeter | null {
@@ -74,5 +167,12 @@ export function readUsageMeter(sql: {
   const blobs = by.get("blobs");
   const bridge = by.get("bridge");
   if (!kv || !blobs || !bridge) return null;
-  return { kvCount: kv.n, kvBytes: kv.bytes, blobCount: blobs.n, blobBytes: blobs.bytes, bridgeBytes: bridge.bytes };
+  const meter: UsageMeter = {
+    kvCount: kv.n,
+    kvBytes: kv.bytes,
+    blobCount: blobs.n,
+    blobBytes: blobs.bytes,
+    bridgeBytes: bridge.bytes,
+  };
+  return isValidUsageMeter(meter) ? meter : null;
 }

@@ -59,7 +59,7 @@ fn seitan_freshness_precedence_and_invite_id_hex_validation() {
     };
     assert_eq!(world_wins.window(), Duration::from_secs(120));
 
-    let hex = "00112233445566778899aabbccddeeff";
+    let hex = "00112233445566778899aabbccddee27";
     let id = InviteId::from_hex(hex).expect("32 hex chars parse");
     assert_eq!(id.to_hex(), hex);
     assert!(InviteId::from_hex("too-short").is_none());
