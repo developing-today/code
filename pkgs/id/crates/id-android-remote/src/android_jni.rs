@@ -1,4 +1,11 @@
 //! Small JNI surface for the Kotlin Android shell.
+//!
+//! UnwindSafe justification (#25959): every `catch_unwind` here is a
+//! JNI/thread boundary guard. On panic the closure's state is
+//! discarded (a sentinel 0/null is returned to Java, or the session
+//! thread ends); shared session state is only touched through
+//! mutexes whose poisoning is handled via `.lock().ok()`, so no
+//! broken logical invariant is observed after an unwind.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};

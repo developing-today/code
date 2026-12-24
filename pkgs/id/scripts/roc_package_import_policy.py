@@ -50,7 +50,11 @@ def inspect_packages(root):
         if manifest is None:
             violations.append(f"{folder.name}: no package.roc or main.roc manifest")
             continue
-        source = manifest.read_text(encoding="utf-8")
+        try:
+            source = manifest.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            violations.append(f"{folder.name}/{manifest.name}: invalid UTF-8")
+            continue
         code = mask(source)
         header = HEADER.search(code)
         if header is None:
@@ -74,7 +78,11 @@ def inspect_packages(root):
             rel = path.relative_to(folder)
             if any(part.startswith(".") or part in NON_SOURCE for part in rel.parts[:-1]):
                 continue
-            code = mask(path.read_text(encoding="utf-8"))
+            try:
+                code = mask(path.read_text(encoding="utf-8"))
+            except UnicodeDecodeError:
+                violations.append(f"{folder.name}/{rel.as_posix()}: invalid UTF-8")
+                continue
             for match in IMPORT.finditer(code):
                 name = match.group(1)
                 if re.fullmatch(r"[A-Z]\w*", name) and (

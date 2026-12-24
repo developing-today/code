@@ -78,7 +78,7 @@ proptest! {
     #[test]
     fn creator_announcements_schedule_evaluate_delivery_invariants(
         world_suffix in "[a-z]{1,8}",
-        msg in "[a-zA-Z0-9 ]{1,40}",
+        msg in "[a-zA-Z0-9 ]{1,40}".prop_filter("nonblank notice", |text| !text.trim().is_empty()),
         due_offset_ms in 1u64..100_000,
         eval_delay_ms in 0u64..200_000,
         stays_published in any::<bool>(),
@@ -90,6 +90,17 @@ proptest! {
         let mut log = AnnouncementLog::new();
         let t0 = 1_800_000_000_000u64;
         let due_at = t0.saturating_add(due_offset_ms);
+
+        // A whitespace-only notice is empty under the scheduling contract.
+        let blank = log.schedule(
+            AnnouncementSubject::World { world_id: world_id.clone() },
+            " ",
+            due_at,
+            &published,
+            t0,
+            None,
+        );
+        prop_assert!(matches!(blank, Err(id_worlds::creator_announcements::AnnouncementError::Malformed(_))));
 
         // Over-limit message must be refused.
         let oversized = "x".repeat(MAX_MESSAGE_BYTES.saturating_add(1));

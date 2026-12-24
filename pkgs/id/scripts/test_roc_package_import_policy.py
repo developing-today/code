@@ -62,6 +62,27 @@ class PackageImportPolicy(unittest.TestCase):
             "id-layout [zero-dependency]: Model.roc:2: import Key",
         ])
 
+    def test_invalid_utf8_is_a_named_violation_without_losing_the_report(self):
+        self.write("id-a-broken", "package.roc", "package [Model] {}")
+        (self.root / "id-a-broken/package.roc").write_bytes(b"\xff")
+        self.write("id-b-broken", "package.roc", "## Zero-dependency\npackage [Model] {}\n")
+        self.write("id-b-broken", "src/Bad.roc", "")
+        (self.root / "id-b-broken/src/Bad.roc").write_bytes(b"\xff")
+        self.write("id-b-broken", "src/Good.roc", "import world.RocCap\n")
+        self.write("id-sim-sdk", "package.roc", "## Zero-dependency\npackage [Model] {}\n")
+        rows, errors = inspect_packages(self.root)
+        self.assertFalse(any(row[0] == "id-a-broken" for row in rows))
+        self.assertIn("id-a-broken/package.roc: invalid UTF-8", errors)
+        self.assertIn("id-b-broken/src/Bad.roc: invalid UTF-8", errors)
+        self.assertIn("id-b-broken [zero-dependency]: src/Good.roc:1: import world.RocCap", errors)
+        scan = inspect_packages
+        with patch("roc_package_import_policy.inspect_packages",
+                   side_effect=lambda _: scan(self.root)), \
+             redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as stderr:
+            self.assertEqual(main(["--json"]), 1)
+            self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(json.loads(output.getvalue())["violations"], errors)
+
     def test_header_alias_is_visible_without_purity_claim(self):
         self.write("id-feed-reader", "main.roc",
                    'package [App] { lib: "../../examples/roc-world/package.roc" }\n')
