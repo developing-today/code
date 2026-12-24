@@ -49,7 +49,7 @@ Stage 3 (Rapids Gorge, 50 steps):   ssssddddwaaawwddddwddsdwddwwxsssaasxaawaawwa
 
 ## Platforms and verification
 
-`app.toml` declares `route = "/glimmer-otter"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 48 `expect` checks).
+`app.toml` declares `route = "/glimmer-otter"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 50 `expect` checks).
 
 From this app's directory inside the pinned `pkgs/id` Nix development shell:
 

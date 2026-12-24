@@ -19,15 +19,15 @@ Across late 2025 and 2026 (`v1.46.2` through `v1.56.1`), AuthZed's open-source Z
 
 ## 2. Release Evolution (`v1.46.2` → `v1.56.1`, Nov 2025–Sep 2026)
 
-| Release | Date | Verified Highlights ([AuthZed Changelog](https://authzed.com/changelog), [May 2026](https://authzed.com/changelog/may-2026-release)) |
-| :--- | :--- | :--- |
-| **`v1.46.2`** | Nov 2025 | Schema V2 library enhancements; `authzed-py v1.24.0` Materialize API support. |
-| **`v1.48.0`** | Dec 2025 | Memory-exhaustion safeguards under heavy graph traversal; Expiring Relationships support. |
-| **Feb–Mar 2026** | Q1 2026 | `self` keyword in permissions (simplifying subject-self checks); **Composable Schemas** + `zed` composable validation; exported schema diffing/reflection types. |
-| **`v1.52.0`** | Apr 2026 | YAML validation file support; **`zed v1.0.0`** stable CLI; `authzed-go v1.9.0` affected-permissions reporting on schema changes. |
-| **`v1.53.0`** | May 2026 | **Experimental Unified Schema Storage** (`--experimental-schema-mode`: stores whole schema as one record for faster loads via staged rolling restarts); experimental **distributed query planner** with cross-node dispatch, caching, and query simplification. |
-| **`v1.56.0`–`v1.56.1`** | Jul–Aug 2026 | Embedded permission checks; security fix for permission checks with caveats; MySQL case-sensitive identifiers; reliable Watch checkpoints; MemDB & Postgres read-replica correctness fixes; `spicedb-dev` AI plugin gains OpenFGA and Oso Cloud migration tooling. |
-| **Sep 2026** | Sep 2026 | **AuthZed Materialize GA** (AuthZed Dedicated) + `spicedb-operator v1.27.0` ([GitHub Releases](https://github.com/authzed/spicedb-operator/releases)) with major memory reduction, configurable `PodDisruptionBudget`, explicit secret refs, and CockroachDB rangefeeds for Watch API. |
+| Release                 | Date         | Verified Highlights ([AuthZed Changelog](https://authzed.com/changelog), [May 2026](https://authzed.com/changelog/may-2026-release))                                                                                                                                                   |
+| :---------------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v1.46.2`**           | Nov 2025     | Schema V2 library enhancements; `authzed-py v1.24.0` Materialize API support.                                                                                                                                                                                                          |
+| **`v1.48.0`**           | Dec 2025     | Memory-exhaustion safeguards under heavy graph traversal; Expiring Relationships support.                                                                                                                                                                                              |
+| **Feb–Mar 2026**        | Q1 2026      | `self` keyword in permissions (simplifying subject-self checks); **Composable Schemas** + `zed` composable validation; exported schema diffing/reflection types.                                                                                                                       |
+| **`v1.52.0`**           | Apr 2026     | YAML validation file support; **`zed v1.0.0`** stable CLI; `authzed-go v1.9.0` affected-permissions reporting on schema changes.                                                                                                                                                       |
+| **`v1.53.0`**           | May 2026     | **Experimental Unified Schema Storage** (`--experimental-schema-mode`: stores whole schema as one record for faster loads via staged rolling restarts); experimental **distributed query planner** with cross-node dispatch, caching, and query simplification.                        |
+| **`v1.56.0`–`v1.56.1`** | Jul–Aug 2026 | Embedded permission checks; security fix for permission checks with caveats; MySQL case-sensitive identifiers; reliable Watch checkpoints; MemDB & Postgres read-replica correctness fixes; `spicedb-dev` AI plugin gains OpenFGA and Oso Cloud migration tooling.                     |
+| **Sep 2026**            | Sep 2026     | **AuthZed Materialize GA** (AuthZed Dedicated) + `spicedb-operator v1.27.0` ([GitHub Releases](https://github.com/authzed/spicedb-operator/releases)) with major memory reduction, configurable `PodDisruptionBudget`, explicit secret refs, and CockroachDB rangefeeds for Watch API. |
 
 ## 3. Architecture, Datastores & Trade-Offs
 

@@ -11,8 +11,8 @@
 //! - `check_negotiated_protocol` RFC 6455 selection soundness.
 
 use id_caps::http_fetch_url::{
-    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits,
-    normalize_http_fetch_host, validate_http_fetch_entry, validate_http_fetch_url,
+    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits, normalize_http_fetch_host,
+    validate_http_fetch_entry, validate_http_fetch_url,
 };
 use id_caps::http_request::{HttpMethod, validate_http_request};
 use id_caps::ws_connect::{check_negotiated_protocol, validate_ws_url, ws_entry_admits};

@@ -326,6 +326,8 @@ test("oracle: compiler pins and shared web inputs trigger the release before any
     "pkgs/id/packages/id-roguelike/package.roc",
     "pkgs/id/examples/bloom-commons/build.sh",
     "pkgs/id/examples/roc-toolchain.sh",
+    "pkgs/id/examples/wasm-size-budget.sh",
+    "pkgs/id/examples/wasm-size-budgets.txt",
     "pkgs/id/scripts/build-midway.sh",
     "pkgs/id/scripts/roc_kit_build.py",
     "pkgs/id/nix/roc-version",

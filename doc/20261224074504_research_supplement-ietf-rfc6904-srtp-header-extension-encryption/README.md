@@ -1,6 +1,6 @@
 # IETF RFC 6904: Encryption of Header Extensions in SRTP
 
-- **Primary Source**: [IETF RFC 6904](https://www.rfc-editor.org/info/rfc6904/) -- *Encryption of Header Extensions in the Secure Real-time Transport Protocol (SRTP)*, J. Lennox (April 2013, Proposed Standard; updates RFC 3711); see also [IETF RFC 9335](https://www.rfc-editor.org/info/rfc9335/) (*Cryptex*) for deployment comparison
+- **Primary Source**: [IETF RFC 6904](https://www.rfc-editor.org/info/rfc6904/) -- _Encryption of Header Extensions in the Secure Real-time Transport Protocol (SRTP)_, J. Lennox (April 2013, Proposed Standard; updates RFC 3711); see also [IETF RFC 9335](https://www.rfc-editor.org/info/rfc9335/) (_Cryptex_) for deployment comparison
 - **Batch / Track**: `21513-b622` / Track C (`C823-C825`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

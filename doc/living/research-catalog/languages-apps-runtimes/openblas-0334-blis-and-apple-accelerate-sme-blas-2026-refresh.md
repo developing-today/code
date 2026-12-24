@@ -30,18 +30,18 @@ By late 2026, choosing a BLAS backend across **macOS Apple Silicon (M4+ SME)**, 
 
 ### BLIS vs. OpenBLAS `0.3.34` vs. Apple Accelerate vs. `faer 0.24.4`
 
-| Dimension | OpenBLAS `0.3.34` | BLIS (`flame/blis`) | Apple Accelerate | `faer 0.24.4` (Rust) |
-| --- | --- | --- | --- | --- |
-| **License** | BSD-3-Clause | BSD-3-Clause | Proprietary (Apple SDK) | MIT |
-| **ARM SME / AMX (Late 2026)** | `ARMV9SME` / `VORTEXM4` supported | **Not released** (only exp `flame/blis#921`) | First-party AMX & SME (fastest on M4+) | Pure-Rust SIMD (`pulp`, no SME/AMX yet) |
-| **Windows DLL / Static Link** | `OpenBLASDllMain` fix (`0.3.34`) | Clean C99 framework | N/A (Apple only) | Zero C/Fortran link issues |
-| **Wasm / Hermetic Nix** | `WASM128_GENERIC` (C/Fortran build friction) | C99 portable (no Wasm SIMD focus) | N/A | Native `cargo` + `wasm32` + Nix |
+| Dimension                     | OpenBLAS `0.3.34`                            | BLIS (`flame/blis`)                          | Apple Accelerate                       | `faer 0.24.4` (Rust)                    |
+| ----------------------------- | -------------------------------------------- | -------------------------------------------- | -------------------------------------- | --------------------------------------- |
+| **License**                   | BSD-3-Clause                                 | BSD-3-Clause                                 | Proprietary (Apple SDK)                | MIT                                     |
+| **ARM SME / AMX (Late 2026)** | `ARMV9SME` / `VORTEXM4` supported            | **Not released** (only exp `flame/blis#921`) | First-party AMX & SME (fastest on M4+) | Pure-Rust SIMD (`pulp`, no SME/AMX yet) |
+| **Windows DLL / Static Link** | `OpenBLASDllMain` fix (`0.3.34`)             | Clean C99 framework                          | N/A (Apple only)                       | Zero C/Fortran link issues              |
+| **Wasm / Hermetic Nix**       | `WASM128_GENERIC` (C/Fortran build friction) | C99 portable (no Wasm SIMD focus)            | N/A                                    | Native `cargo` + `wasm32` + Nix         |
 
 ## Design Trade-Offs & Failure Modes
 
 - **Failure Modes to Watch**:
-  1. *Compiler-Induced Kernel Miscompilations*: OpenBLAS `0.3.34` fixes *three* separate compiler miscompilations (LLVM on Apple M `CGETF2`/`ZGETF2`, GCC 15 on AVX-512 small `SGEMM`, POWER10 `DGEMV`). Pinning exact compiler toolchains in Nix flakes and running the CBLAS/LAPACK `utests` suite on every compiler bump is mandatory.
-  2. *BLIS SME Gap*: Choosing BLIS expecting out-of-the-box ARMv9 SME2 or Apple M4 SME acceleration will silently fall back to NEON/SVE until `flame/blis#921` matures and merges.
+  1. _Compiler-Induced Kernel Miscompilations_: OpenBLAS `0.3.34` fixes _three_ separate compiler miscompilations (LLVM on Apple M `CGETF2`/`ZGETF2`, GCC 15 on AVX-512 small `SGEMM`, POWER10 `DGEMV`). Pinning exact compiler toolchains in Nix flakes and running the CBLAS/LAPACK `utests` suite on every compiler bump is mandatory.
+  2. _BLIS SME Gap_: Choosing BLIS expecting out-of-the-box ARMv9 SME2 or Apple M4 SME acceleration will silently fall back to NEON/SVE until `flame/blis#921` matures and merges.
 
 ## Relevance to `developing-today/code` (Nix, Rust, macOS, Homelab)
 
