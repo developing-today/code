@@ -2,7 +2,7 @@
 id = "word-search"
 name = "Word Search"
 version = "0.1.0"
-description = "A deterministic seeded word-search puzzle playable across web, stdio, and roc-world."
+description = "A deterministic seeded word-search puzzle playable across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
 primary_genre = "puzzle"
 genres = ["puzzle", "logic"]
 

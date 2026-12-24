@@ -78,3 +78,25 @@ string via `id-json`.
 
 The consumer tests are in [tests/Consumer.roc](tests/Consumer.roc); run them
 with `roc test packages/id-midway-kit/tests/package.roc`.
+
+## Inspect
+
+`Inspect.stdio(game)` turns a game program `{ init, update, view, records }`
+into the stdio platform's `{ init, update, view }`. Each line goes to
+`game.update` as player 1's key, and the line `records` shows
+`game.records` once in place of the board. A game's `stdio/main.roc` is then:
+
+```roc
+app [program] {
+    pf: platform "../../../examples/roc-stdio/platform.roc",
+    game: "../game/main.roc",
+    midway: "../../../packages/id-midway-kit/package.roc",
+}
+
+import game.Game
+import midway.Inspect
+
+Model : { state : Game.State, inspect : Bool }
+
+program = Inspect.stdio(Game.program)
+```
