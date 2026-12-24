@@ -260,9 +260,8 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
             // action button nameless (WCAG 4.1.2, #22028): fall back to
             // the action verb, then the id, then a generic name.
             let visible = |s: &str| {
-                s.chars().any(|c| {
-                    !c.is_whitespace() && !c.is_control() && !is_directional_formatting(c)
-                })
+                s.chars()
+                    .any(|c| !c.is_whitespace() && !c.is_control() && !is_directional_formatting(c))
             };
             let label = [&act.label, &act.action, &act.id]
                 .into_iter()

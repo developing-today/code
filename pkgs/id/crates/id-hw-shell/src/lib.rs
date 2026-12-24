@@ -282,7 +282,10 @@ impl PresentedChoice {
     /// Number of selectable fields marked required before submit.
     #[must_use]
     pub fn required_field_count(&self) -> usize {
-        self.selectable.iter().filter(|field| field.required).count()
+        self.selectable
+            .iter()
+            .filter(|field| field.required)
+            .count()
     }
 }
 
