@@ -235,6 +235,10 @@ jobs:
           python3 scripts/canonical_envelope.py
           python3 scripts/petname_resolution.py
           python3 scripts/blob_dedup_scope.py
+      - name: Run rls-role-audit tests (#24838 lane-GI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rls_role_audit.py' -v
+          python3 scripts/rls_role_audit.py
       - name: Run crt-static/pg-verifybackup/inline-const/cert-compression tests (#25274 #27012 #26949 #24854 lane-FB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_crt_static_linkage_check.py' -v
