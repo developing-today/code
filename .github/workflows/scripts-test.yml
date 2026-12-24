@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run sdp-dcmap/rust-method/smtp-8bitmime/kubelet-restart tests (#29442 #29443 #29444 #29445 lane-GR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_sdp_dcmap_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_method_resolution.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_smtp_8bitmime.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_kubelet_restart.py' -v
+          python3 scripts/sdp_dcmap_check.py
+          python3 scripts/rust_method_resolution.py
+          python3 scripts/smtp_8bitmime.py
+          python3 scripts/k8s_kubelet_restart.py
       - name: Run uri-scheme/client-auth-jwt/serve-stale/pvc-datasourceref tests (#27211 #27209 #27141 #27132 lane-GO)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_uri_scheme_rfc7595_lint.py' -v
