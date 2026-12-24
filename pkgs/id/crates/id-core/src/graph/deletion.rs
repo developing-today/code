@@ -813,7 +813,7 @@ impl DeletionStateMachine {
     }
 }
 
-fn action_ticket(action: &DeletionAction) -> u64 {
+const fn action_ticket(action: &DeletionAction) -> u64 {
     match action {
         DeletionAction::Request { request_id }
         | DeletionAction::RequestReasoned { request_id, .. }

@@ -97,7 +97,7 @@ pub enum TypeName {
 impl TypeName {
     /// Borrow the registered URI-like identifier if this is [`TypeName::Registered`].
     #[must_use]
-    pub fn as_registered(&self) -> Option<&str> {
+    pub const fn as_registered(&self) -> Option<&str> {
         match self {
             Self::Registered(name) => Some(name.as_str()),
             Self::Code(_) => None,
@@ -232,12 +232,12 @@ impl TypedValue {
     /// validation applies; the tag alone determines equality and the
     /// typed accessors still refuse to interpret the payload as a
     /// built-in type.
-    pub fn opaque(type_id: TypeId, payload: Vec<u8>) -> Self {
+    pub const fn opaque(type_id: TypeId, payload: Vec<u8>) -> Self {
         Self { type_id, payload }
     }
 
     /// The type tag of this value.
-    pub fn type_id(&self) -> &TypeId {
+    pub const fn type_id(&self) -> &TypeId {
         &self.type_id
     }
 
@@ -289,7 +289,7 @@ impl TypedValue {
 
     /// Byte length of the raw payload.
     #[must_use]
-    pub fn payload_len(&self) -> usize {
+    pub const fn payload_len(&self) -> usize {
         self.payload.len()
     }
 
@@ -573,7 +573,7 @@ pub struct CodecProfile {
 impl CodecProfile {
     /// The V1 codec with no critical types: every unknown type is
     /// preserved opaque.
-    pub fn permissive() -> Self {
+    pub const fn permissive() -> Self {
         Self {
             id: PROFILE_V1,
             critical: &[],
@@ -581,7 +581,7 @@ impl CodecProfile {
     }
 
     /// The V1 codec with the given registered type names critical.
-    pub fn new(critical: &'static [&'static str]) -> Self {
+    pub const fn new(critical: &'static [&'static str]) -> Self {
         Self {
             id: PROFILE_V1,
             critical,
@@ -678,7 +678,7 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn remaining(&self) -> usize {
+    const fn remaining(&self) -> usize {
         self.bytes.len() - self.pos
     }
 

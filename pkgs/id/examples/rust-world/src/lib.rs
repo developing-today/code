@@ -133,7 +133,7 @@ unsafe fn event_bytes<'a>(ptr: i32, len: i32) -> &'a [u8] {
 /// Generate the 14 core Plaza ABI v1 exports for a [`World`]
 /// implementation. Invoke once at the crate root of a `cdylib` crate:
 ///
-/// ```ignore
+/// ```text
 /// struct MyWorld;
 /// impl plaza_sdk::World for MyWorld { /* ... */ }
 /// plaza_sdk::plaza_guest!(MyWorld);

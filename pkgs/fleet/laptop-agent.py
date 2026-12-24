@@ -64,9 +64,11 @@ def validate(argv):
         opts = ap.parse_args(rest[:i])
         if i == len(rest) or not rest[i + 1 :]:
             ap.error("no command given (use -- cmd...)")
-        if opts.timeout <= 0:
-            ap.error("--timeout must be positive")
-        if not rest[i + 1]:
+        if not 1 <= opts.timeout <= 86400:
+            ap.error("--timeout must be 1..86400")
+        if opts.cwd is not None and not opts.cwd.strip():
+            ap.error("--cwd must not be empty")
+        if not rest[i + 1].strip():
             ap.error("command must not be empty")
     elif sub == "fetch":
         ap.add_argument("--chunk", type=int, default=1 << 20)
@@ -75,7 +77,7 @@ def validate(argv):
         opts = ap.parse_args(rest)
         if not 1 <= opts.chunk <= 1 << 20:
             ap.error("--chunk must be 1..1048576")
-        if not opts.path or not opts.out:
+        if not opts.path.strip() or not opts.out.strip():
             ap.error("fetch path and out must not be empty")
         # Legacy fetch/poll parse manually: normalize --option=value too.
         return [sub, "--chunk", str(opts.chunk), opts.path, opts.out]
@@ -83,10 +85,12 @@ def validate(argv):
         ap.add_argument("job")
         ap.add_argument("--wait", type=int, default=0)
         opts = ap.parse_args(rest)
-        if opts.wait < 0:
-            ap.error("--wait must be nonnegative")
-        if not opts.job:
-            ap.error("job must not be empty")
+        if not 0 <= opts.wait <= 86400:
+            ap.error("--wait must be 0..86400")
+        if not opts.job.strip() or any(
+            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in opts.job
+        ):
+            ap.error("job must be a single token without whitespace or controls")
         return [sub, opts.job, "--wait", str(opts.wait)]
     else:
         if sub == "kill":
@@ -95,9 +99,13 @@ def validate(argv):
             ap.add_argument("file")
         opts = ap.parse_args(rest)
         if sub in ("kill", "exec-batch") and not (
-            getattr(opts, "job", None) or getattr(opts, "file", None)
+            (getattr(opts, "job", None) or getattr(opts, "file", None) or "").strip()
         ):
             ap.error(f"{sub} argument must not be empty")
+        if sub == "kill" and any(
+            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in opts.job
+        ):
+            ap.error("job must be a single token without whitespace or controls")
     return list(argv)
 
 

@@ -1,13 +1,22 @@
 use std::fs;
 use std::process::Command;
 
+/// Resolves the `fleet` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_fleet` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn fleet_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_fleet")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_fleet")))
+}
+
 fn run_case(name: &str, args: &[&str], config: Option<&str>) -> (i32, serde_json::Value) {
     let dir =
         std::env::temp_dir().join(format!("fleet-entry-ledger-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let ledger = dir.join("invocations.jsonl");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_fleet"));
+    let mut command = Command::new(fleet_bin());
     command.args(args).env("FLEET_INVOCATION_LEDGER", &ledger);
     if let Some(config) = config {
         let config_path = dir.join("config.toml");
@@ -63,7 +72,7 @@ fn selectorless_pr_closures_never_execute_gh_or_append_closure_records() {
         &["pr", "--repo", "a/b", "reopen"],
     ];
     for args in cases {
-        let output = Command::new(env!("CARGO_BIN_EXE_fleet"))
+        let output = Command::new(fleet_bin())
             .arg("gh")
             .args(*args)
             .env("FLEET_CONFIG", &config)

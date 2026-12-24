@@ -301,8 +301,9 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
          button,input,select,textarea,summary{{min-inline-size:24px;min-block-size:24px}}\
          @media (forced-colors:active){{:focus-visible{{outline-color:Highlight}}button{{border-color:ButtonText}}}}\
          @media (prefers-reduced-motion:reduce){{html{{scroll-behavior:auto}}main[data-id-surface],main[data-id-surface] *{{animation:none;transition:none;scroll-behavior:auto}}}}\
+         .id-skip-link{{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden}}.id-skip-link:focus-visible{{position:static;width:auto;height:auto;overflow:visible}}\
          table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #30363d;padding:0.35rem 0.5rem}}</style>\n\
-         </head>\n<body>\n<main data-id-surface=\"semantic-native\">\n{}\n</main>\n{}\n</body>\n</html>\n",
+         </head>\n<body>\n<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>\n<main id=\"id-main\" tabindex=\"-1\" data-id-surface=\"semantic-native\">\n{}\n</main>\n{}\n</body>\n</html>\n",
         escape_html(&doc.title),
         body,
         embed_script,
@@ -339,7 +340,27 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .or_else(|| attrs.get("href"))
                     .and_then(|u| sanitize_url(u))
                     .unwrap_or_else(|| "#".to_owned());
-                let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
+                // #22028: a link with no text and no children has no
+                // accessible name (WCAG 2.4.4/4.1.2); name it from its
+                // title/label attr, else from the destination itself.
+                let named = text.as_deref().is_some_and(|t| !t.trim().is_empty())
+                    || !children.is_empty();
+                if named {
+                    let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
+                } else {
+                    let name = attrs
+                        .get("title")
+                        .or_else(|| attrs.get("label"))
+                        .map(String::as_str)
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or(&href);
+                    let _ = write!(
+                        out,
+                        "<a href=\"{}\" aria-label=\"{}\">",
+                        escape_html(&href),
+                        escape_html(name)
+                    );
+                }
                 if let Some(t) = text {
                     out.push_str(&escape_html(t));
                 }
@@ -427,9 +448,17 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 );
             }
             "button" => {
+                // #22028: a whitespace-only label is no accessible name
+                // (WCAG 4.1.2); fall through to the default.
                 let label = text
                     .as_deref()
-                    .or_else(|| attrs.get("label").map(String::as_str))
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| {
+                        attrs
+                            .get("label")
+                            .map(String::as_str)
+                            .filter(|t| !t.trim().is_empty())
+                    })
                     .unwrap_or("Submit");
                 let action = attrs.get("action").map(String::as_str).unwrap_or("");
                 if action.is_empty() {
@@ -1004,7 +1033,12 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
 }
 
 fn strip_ctrl(s: &str) -> String {
-    s.chars().filter(|&c| !c.is_control() || c == ' ').collect()
+    // Terminal/Gopher/Gemini text goes through here, not escape_html:
+    // BiDi embedding/override/isolate controls are format characters,
+    // not is_control(), so they need the same explicit strip (#22028).
+    s.chars()
+        .filter(|&c| (!c.is_control() || c == ' ') && !is_directional_formatting(c))
+        .collect()
 }
 
 fn flatten_text(node: &SemanticDocNode, out: &mut String) {
@@ -1120,9 +1154,17 @@ fn lower_term_node(
                 lines.push(format!("{pad}{}: [{}]", strip_ctrl(label), strip_ctrl(val)));
             }
             "button" => {
+                // #22028: a whitespace-only label is no accessible name
+                // (WCAG 4.1.2); fall through to the default.
                 let label = text
                     .as_deref()
-                    .or_else(|| attrs.get("label").map(String::as_str))
+                    .filter(|t| !t.trim().is_empty())
+                    .or_else(|| {
+                        attrs
+                            .get("label")
+                            .map(String::as_str)
+                            .filter(|t| !t.trim().is_empty())
+                    })
                     .unwrap_or("Submit");
                 lines.push(format!("{pad}< {} >", strip_ctrl(label)));
             }
@@ -1591,6 +1633,11 @@ mod tests {
         assert!(full.contains("outline-color:Highlight"));
         assert!(full.contains("@media (prefers-reduced-motion:reduce)"));
         assert!(full.contains("animation:none;transition:none;scroll-behavior:auto"));
+        assert!(
+            full.contains("<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>")
+        );
+        assert!(full.contains("<main id=\"id-main\" tabindex=\"-1\""));
+        assert!(full.contains(".id-skip-link:focus-visible"));
         assert!(full.contains("New Topic"));
 
         let fragment = lower_semantic_html(
@@ -1602,6 +1649,7 @@ mod tests {
         );
         assert!(fragment.contains("New Topic"));
         assert!(!fragment.contains("<style>"));
+        assert!(!fragment.contains("id-skip-link"));
     }
 
     #[test]
@@ -1686,6 +1734,64 @@ mod tests {
     }
 
     #[test]
+    fn native_html_link_and_button_always_have_accessible_names() {
+        // #22028: empty/whitespace link text and button labels left
+        // controls nameless for assistive tech (WCAG 2.4.4/4.1.2).
+        let el = |kind: &str, attrs: BTreeMap<String, String>, text: Option<&str>| {
+            SemanticDocNode::Element {
+                kind: kind.into(),
+                attrs,
+                text: text.map(str::to_owned),
+                children: vec![],
+            }
+        };
+        let doc = SemanticDoc {
+            title: "Names".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    el(
+                        "link",
+                        BTreeMap::from([("to".into(), "/inbox".into())]),
+                        Some("  "),
+                    ),
+                    el(
+                        "link",
+                        BTreeMap::from([
+                            ("to".into(), "/settings".into()),
+                            ("title".into(), "Settings".into()),
+                        ]),
+                        None,
+                    ),
+                    el(
+                        "link",
+                        BTreeMap::from([("to".into(), "/named".into())]),
+                        Some("Named"),
+                    ),
+                    el("button", BTreeMap::new(), Some(" ")),
+                ],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(
+            html.contains("<a href=\"/inbox\" aria-label=\"/inbox\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<a href=\"/settings\" aria-label=\"Settings\">"),
+            "{html}"
+        );
+        assert!(html.contains("<a href=\"/named\">Named</a>"), "{html}");
+        assert!(
+            html.contains("<button type=\"submit\">Submit</button>"),
+            "{html}"
+        );
+    }
+
+    #[test]
     fn native_html_table_header_cells_carry_scope() {
         // #22028: a header cell without scope leaves its column
         // unassociated for assistive tech (WCAG 1.3.1).
@@ -1724,10 +1830,13 @@ mod tests {
             '\u{2068}', '\u{2069}',
         ] {
             assert_eq!(escape_html(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
+            // The terminal/Gopher/Gemini stripper must agree (#22028).
+            assert_eq!(strip_ctrl(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
         }
         // Ordinary directional text (Hebrew letters) is not a control and
         // must pass through untouched.
         assert_eq!(escape_html("שלום"), "שלום");
+        assert_eq!(strip_ctrl("שלום"), "שלום");
 
         let doc = SemanticDoc {
             title: "For\u{202E}um".into(),

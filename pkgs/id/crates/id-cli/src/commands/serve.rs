@@ -258,7 +258,7 @@ impl ServeInfo {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```text
 /// if let Some(info) = get_serve_info().await {
 ///     println!("Serve running: {}", info.node_id);
 ///     // Connect to info.addrs...

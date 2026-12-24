@@ -63,7 +63,7 @@ dddwddsdwddd
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `paper-comet` (web adapter route `/paper-comet`):
+`app.toml` declares the runtime contract for `paper-comet` (`version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/paper-comet"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
@@ -71,4 +71,12 @@ dddwddsdwddd
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
 - **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.x > 0 and !over(m), 650)`, subscribing to `time.tick:650` only while airborne (`m.x > 0`) and before the run ends.
 
-Build each target from `pkgs/id` using `bash apps/paper-comet/program/build.sh`, `bash apps/paper-comet/web/build.sh`, and `bash apps/paper-comet/stdio/build.sh`.
+Test and build each target from `pkgs/id`:
+
+```sh
+# Run the 63 inline `expect` tests in game/Game.roc
+roc test apps/paper-comet/game/main.roc
+bash apps/paper-comet/program/build.sh
+bash apps/paper-comet/web/build.sh
+bash apps/paper-comet/stdio/build.sh
+```
