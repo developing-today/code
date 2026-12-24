@@ -11,10 +11,12 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{Finish, Outcome, Outbox, Payload};
+use id_sync::envelope_outbox::{Finish, Outbox, Outcome, Payload};
 use id_sync::wire_frame::{
     FrameError, FrameKind, FrameV1, SCHEMA_MAJOR,
-    carrier::{CarrierClass, class_of, security_tier_of, unwrap as carrier_unwrap, wrap as carrier_wrap},
+    carrier::{
+        CarrierClass, class_of, security_tier_of, unwrap as carrier_unwrap, wrap as carrier_wrap,
+    },
 };
 use proptest::prelude::*;
 use tempfile::tempdir;

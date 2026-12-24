@@ -1,5 +1,9 @@
 """Build a Roc Wasm module with an exact-compiler receipt, or check a bundle.
 
+Receipt schema 2 (#26108) also records the source entry's name and SHA-256,
+so a bundle names what was compiled, not only what compiled it. Schema 1
+receipts (compiler + artifact only) remain checkable.
+
 Operator script argument contract (#3352): every argument is declared and
 validated strictly with ``allow_abbrev=False`` before resolving tools or
 touching files; unaccounted or malformed options exit with status 2.
@@ -69,6 +73,7 @@ def build(compiler, pin, entry, bundle, memory=None):
         raise ValueError("entry must be a regular .roc source file")
     bundle = bundle.absolute()
     identity = compiler_identity(compiler, pin)
+    source = {"name": entry.name, "sha256": digest(entry)}
     bundle.mkdir(mode=0o700)  # exclusive: never replace a prior bundle
     try:
         artifact = bundle / ARTIFACT
@@ -78,7 +83,10 @@ def build(compiler, pin, entry, bundle, memory=None):
         subprocess.run(args, cwd=entry.parent, timeout=240, check=True)
         if digest(compiler) != identity["entrypoint_sha256"]:
             raise ValueError("Roc compiler changed during build")
-        data = {"schema": 1, "compiler": identity, "artifact": artifact_identity(artifact)}
+        if digest(entry) != source["sha256"]:
+            raise ValueError("Roc source entry changed during build")
+        data = {"schema": 2, "compiler": identity, "source": source,
+                "artifact": artifact_identity(artifact)}
         with (bundle / RECEIPT).open("x", encoding="utf-8") as stream:
             json.dump(data, stream, sort_keys=True, indent=2)
             stream.write("\n")
@@ -102,10 +110,23 @@ def read_receipt(bundle):
     if receipt.is_symlink() or not receipt.is_file() or receipt.stat().st_size > 4096:
         raise ValueError("expected a small, regular provenance.json")
     data = json.loads(receipt.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
-    if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
+    if not isinstance(data, dict) or type(data.get("schema")) is not int \
+            or data["schema"] not in (1, 2):
         raise ValueError("unsupported Roc provenance schema")
-    if set(data) != {"schema", "compiler", "artifact"}:
+    expected = {"schema", "compiler", "artifact"}
+    if data["schema"] == 2:
+        expected.add("source")
+    if set(data) != expected:
         raise ValueError("unexpected fields in Roc provenance receipt")
+    if data["schema"] == 2:
+        source = data["source"]
+        if (not isinstance(source, dict) or set(source) != {"name", "sha256"}
+                or not isinstance(source["sha256"], str)
+                or not HEX256.fullmatch(source["sha256"])
+                or not isinstance(source["name"], str)
+                or not source["name"].endswith(".roc")
+                or Path(source["name"]).name != source["name"]):
+            raise ValueError("invalid source receipt")
     for field, extra, hash_field in [("compiler", "version", "entrypoint_sha256"),
                                      ("artifact", "name", "sha256")]:
         piece = data.get(field)

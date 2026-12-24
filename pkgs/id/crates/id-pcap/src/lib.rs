@@ -1402,10 +1402,19 @@ mod tests {
         assert_eq!(PcapError::BlobsNotSorted.code(), "blobs_not_sorted");
         assert_eq!(PcapError::Truncated("manifest").code(), "truncated");
 
-        assert_eq!(RedactionMode::PublicReplayable.as_str(), "public_replayable");
-        assert_eq!(RedactionMode::PublicReplayable.to_string(), "public_replayable");
+        assert_eq!(
+            RedactionMode::PublicReplayable.as_str(),
+            "public_replayable"
+        );
+        assert_eq!(
+            RedactionMode::PublicReplayable.to_string(),
+            "public_replayable"
+        );
         assert!(!RedactionMode::PublicReplayable.is_scoped());
-        assert_eq!(RedactionMode::ScopedReplayable.as_str(), "scoped_replayable");
+        assert_eq!(
+            RedactionMode::ScopedReplayable.as_str(),
+            "scoped_replayable"
+        );
         assert!(RedactionMode::ScopedReplayable.is_scoped());
 
         assert_eq!(Visibility::Public.as_str(), "public");

@@ -778,6 +778,8 @@ export function computeOffscreenIndicator(speaker,camX,camY,viewW,viewH,margin=2
 // device sign-in. On a fresh visit the preload runs before openDeviceSession()
 // mints __Host-launchpad, so reusing it leaves scope='guest' while the WebSocket
 // upgrade authenticates as u-*, causing 4002 Account changed.
+// Chrome answers a matching fetch() from the preload even with cache:'no-store',
+// so a read that must see the new session needs a URL the preload cannot match.
 export async function fetchBootStore({
   fetchFn=fetch,
   openSession=null,
@@ -787,7 +789,7 @@ export async function fetchBootStore({
   const signal=()=>AbortSignal.timeout(timeoutMs)
   const readStore=async(noStore)=>{
     const opts=noStore?{cache:'no-store',credentials:'same-origin',signal:signal()}:{signal:signal()}
-    const res=await fetchFn('/try/store/api',opts)
+    const res=await fetchFn(noStore?'/try/store/api?session=fresh':'/try/store/api',opts)
     return res&&typeof res.json==='function'?await res.json():null
   }
   let sessionOpened=false

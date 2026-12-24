@@ -19,7 +19,7 @@ use id_sync::federation::slices::b29_receipt_contradiction::{
     evaluate_commitments, sign_commitment, verify_commitment,
 };
 use id_sync::federation::slices::b32_ingest_gate::{
-    Envelope, FreshnessWindow, IngressPath, IngestGate, SignerAuthorization, payload_digest,
+    Envelope, FreshnessWindow, IngestGate, IngressPath, SignerAuthorization, payload_digest,
 };
 use proptest::prelude::*;
 

@@ -5,19 +5,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_sync::federation::slices::b09_anti_entropy::{
-    Inventory, divergence, diverged_objects, object_digest,
+    Inventory, diverged_objects, divergence, object_digest,
 };
-use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SearchError, SkipReason, StopReason, plan,
 };
-use id_sync::federation::slices::b29_receipt_contradiction::{
-    CommitmentBody, RecipientSet,
-};
+use id_sync::federation::slices::b20_request_identity::RequestId;
+use id_sync::federation::slices::b29_receipt_contradiction::{CommitmentBody, RecipientSet};
 use id_sync::federation::slices::b31_peer_classes::{Operation, PeerClass, PeerPolicy};
 use proptest::prelude::*;
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     let mut ops = BTreeSet::new();
     ops.insert(Operation::AcceptData);
     ops.insert(Operation::SendData);

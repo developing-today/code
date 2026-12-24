@@ -3,9 +3,7 @@
 //! `b19_signed_receipt`, and `b07_conflict_report`.
 
 use ed25519_dalek::SigningKey;
-use id_sync::federation::slices::b07_conflict_report::{
-    VersionHeader, conflict_key,
-};
+use id_sync::federation::slices::b07_conflict_report::{VersionHeader, conflict_key};
 use id_sync::federation::slices::b17_query_grants::{
     ChainError, Completeness, ForwardingReceipt, HOP_CEILING, OriginQuery, QueryError, RelayGrant,
     RelayedResponse, ResponseError, SignedResponse, verify_chain, verify_response,

@@ -10,9 +10,7 @@ use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b23_routing_state::{
     LinkStatus, Refusal, RouteObservation, RoutingMode, RoutingPolicy, RoutingState, changes,
 };
-use id_sync::federation::slices::b24_topology_probe::{
-    ProbeConfig, ProbeError, Prober, respond,
-};
+use id_sync::federation::slices::b24_topology_probe::{ProbeConfig, ProbeError, Prober, respond};
 use id_sync::federation::slices::b32_ingest_gate::{
     FreshnessWindow, IngestGate, IngressPath, RejectReason, SignerAuthorization, payload_digest,
     sign_envelope,

@@ -48,7 +48,10 @@ fn make_payload(
         instance_id,
         hosting_shape: "solo_lan".to_owned(),
         home_relay_urls: vec!["https://relay.example.com".to_owned()],
-        lan_addrs: vec![SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)), port)],
+        lan_addrs: vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+            port,
+        )],
         facts_hash,
         path_status,
         issued_at_ms,

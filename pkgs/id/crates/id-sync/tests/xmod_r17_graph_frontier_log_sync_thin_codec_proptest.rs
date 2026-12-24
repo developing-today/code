@@ -92,14 +92,20 @@ fn valid_thin_message() -> impl Strategy<Value = ThinMessage> {
                     sync_state,
                 }
             }),
-        (valid_room_id(), any::<u64>(), any::<u64>(), valid_sync_state_byte()).prop_map(
-            |(room_id, epoch, head_seq, sync_state)| ThinMessage::JournalHead {
-                room_id,
-                epoch,
-                head_seq,
-                sync_state,
-            }
-        ),
+        (
+            valid_room_id(),
+            any::<u64>(),
+            any::<u64>(),
+            valid_sync_state_byte()
+        )
+            .prop_map(
+                |(room_id, epoch, head_seq, sync_state)| ThinMessage::JournalHead {
+                    room_id,
+                    epoch,
+                    head_seq,
+                    sync_state,
+                }
+            ),
         (valid_room_id(), any::<u64>(), valid_label(), valid_label()).prop_map(
             |(room_id, correlation_seq, form_id, action_id)| ThinMessage::ConfirmAct {
                 room_id,
@@ -116,19 +122,21 @@ fn valid_thin_message() -> impl Strategy<Value = ThinMessage> {
             1_u16..=16_u16,
             1_u16..=8_u16,
         )
-            .prop_flat_map(|(room_id, frame_id, strip_count, y_offset, width, height)| {
-                let len = usize::from(width) * usize::from(height) * 2;
-                (
-                    Just(room_id),
-                    Just(frame_id),
-                    0_u16..strip_count,
-                    Just(strip_count),
-                    Just(y_offset),
-                    Just(width),
-                    Just(height),
-                    proptest::collection::vec(any::<u8>(), len..=len),
-                )
-            })
+            .prop_flat_map(
+                |(room_id, frame_id, strip_count, y_offset, width, height)| {
+                    let len = usize::from(width) * usize::from(height) * 2;
+                    (
+                        Just(room_id),
+                        Just(frame_id),
+                        0_u16..strip_count,
+                        Just(strip_count),
+                        Just(y_offset),
+                        Just(width),
+                        Just(height),
+                        proptest::collection::vec(any::<u8>(), len..=len),
+                    )
+                }
+            )
             .prop_map(
                 |(
                     room_id,
@@ -285,14 +293,17 @@ proptest! {
 fn log_sync_and_thin_codec_constants_hold() {
     assert_ne!(SYNC_ALPN, SYNC_ALPN_V2);
     assert!(SESSION_DEADLINE > Duration::ZERO);
-    assert_eq!(Tally::default(), Tally {
-        accepted: 0,
-        duplicates: 0,
-        held: 0,
-        refused: 0,
-        forks: 0,
-        voided: 0,
-    });
+    assert_eq!(
+        Tally::default(),
+        Tally {
+            accepted: 0,
+            duplicates: 0,
+            held: 0,
+            refused: 0,
+            forks: 0,
+            voided: 0,
+        }
+    );
     assert!(!SyncError::PullRefused.to_string().is_empty());
     assert!(THIN_MAX_DISPLAY_STRIP_BYTES < THIN_MAX_FRAME_BYTES);
     assert!(THIN_MAX_RESUME_TOKEN_BYTES > 0);

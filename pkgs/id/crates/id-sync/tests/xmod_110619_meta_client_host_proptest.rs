@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use anyhow::Error;
 use ed25519_dalek::SigningKey;
+use id_core::hex::hex_encode;
 use id_sync::artifact::{SignedArtifact, Stored};
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_core::hex::hex_encode;
 use id_sync::host::{Availability, EnvelopeReceived, SessionHost};
 use id_sync::meta_client::{
     MAX_RESPONSE_BYTES, META_RESPONSE_TIMEOUT, capped_response_error, expect_ok,

@@ -1090,7 +1090,7 @@ restore = |text|
 
 restore_v1 : RocJson -> Model
 restore_v1 = |doc|
-    match RocJson.as_array(field(doc, "worker")) {
+    match RocJson.as_array(RocJson.get_or_null(doc, "worker")) {
         Err(_) => initial
         Ok(_) => {
             w = pos_of(doc, "worker")
@@ -1123,7 +1123,7 @@ parse_pos_list = |doc, key, bw, bh|
 
 restore_v2 : RocJson -> Model
 restore_v2 = |doc|
-    match RocJson.as_array(field(doc, "worker")) {
+    match RocJson.as_array(RocJson.get_or_null(doc, "worker")) {
         Err(_) => initial
         Ok(_) => {
             raw_mode = string_field(doc, "mode")
@@ -1236,7 +1236,7 @@ lineage_item = |item| {
 
 pos_of : RocJson, Str -> Pos
 pos_of = |doc, key|
-    match RocJson.as_array(field(doc, key)) {
+    match RocJson.as_array(RocJson.get_or_null(doc, key)) {
         Ok(items) => { x: item_number(items, 0), y: item_number(items, 1) }
         Err(_) => { x: 1, y: 1 }
     }
@@ -1255,25 +1255,19 @@ item_number = |items, index|
         Err(_) => 0
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+    match RocJson.as_string(RocJson.get_or_null(value, key)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
+    match RocJson.as_array(RocJson.get_or_null(value, key)) {
         Ok(items) => items
         Err(_) => []
     }
 
-number_field = |value, key| number(field(value, key))
+number_field = |value, key| number(RocJson.get_or_null(value, key))
 
 number = |value|
     match RocJson.as_number(value) {
