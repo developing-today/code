@@ -1320,6 +1320,8 @@ mod tests {
         let bridge_adm = bridge_batch_admission(TENANT, revocations);
         assert!(format!("{sync_adm:?}").contains("SyncAdmission"));
         assert!(format!("{bridge_adm:?}").contains("BridgeBatchAdmission"));
+    }
+
     mod proptests {
         use super::*;
         use proptest::prelude::*;
