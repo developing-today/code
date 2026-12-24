@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run cluster storage/cozystack/first-node/firmware-baseline tests (#1085 #1087 #1098 #1100 lane-IR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_storage_design.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_cozystack_readiness.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_first_node_ranking.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_firmware_baseline_gate.py' -v
+          python3 scripts/cluster_storage_design.py
+          python3 scripts/cluster_cozystack_readiness.py
+          python3 scripts/cluster_first_node_ranking.py
+          python3 scripts/cluster_firmware_baseline_gate.py
       - name: Run cert-exception/provider-crosswalk/group-commit/location-consent tests (#22110 #22121 #22122 #22127 lane-IZ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cert_exception_policy.py' -v
