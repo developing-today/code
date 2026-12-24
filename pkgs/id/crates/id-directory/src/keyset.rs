@@ -2235,4 +2235,60 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn serde_rejects_unknown_fields_across_keyset_types() {
+        let entry_with_extra = r#"{
+            "type": "admin_key_rotated",
+            "new_admin_key": "k2",
+            "unexpected_cap": true
+        }"#;
+        assert!(serde_json::from_str::<KeysetEntry>(entry_with_extra).is_err());
+
+        let record_with_extra = r#"{
+            "author": "k1",
+            "lamport": 1,
+            "prev_hash": "",
+            "hash": "h1",
+            "entry": {"type": "idp_binding_bound", "binding_id": "b1"},
+            "signature": "sig",
+            "countersignature": null,
+            "spoofed_role": "admin"
+        }"#;
+        assert!(serde_json::from_str::<KeysetRecord>(record_with_extra).is_err());
+
+        let device_with_extra = r#"{
+            "label": "laptop",
+            "enrolled_at": 1,
+            "revoked": false,
+            "extra": 1
+        }"#;
+        assert!(serde_json::from_str::<DeviceState>(device_with_extra).is_err());
+
+        let guardian_set_with_extra = r#"{
+            "guardians": ["g1"],
+            "threshold": 1,
+            "bypass": true
+        }"#;
+        assert!(serde_json::from_str::<GuardianSet>(guardian_set_with_extra).is_err());
+
+        let pending_with_extra = r#"{
+            "record_hash": "h2",
+            "set": {"guardians": ["g1"], "threshold": 1},
+            "skip_delay": true
+        }"#;
+        assert!(serde_json::from_str::<PendingGuardianSet>(pending_with_extra).is_err());
+
+        let state_with_extra = r#"{
+            "identity_id": "id1",
+            "admin_keys": {},
+            "devices": {},
+            "idp_bindings": {},
+            "guardian_set": null,
+            "head_hash": "h1",
+            "records_folded": 1,
+            "injected_admin": "k9"
+        }"#;
+        assert!(serde_json::from_str::<KeysetState>(state_with_extra).is_err());
+    }
 }
