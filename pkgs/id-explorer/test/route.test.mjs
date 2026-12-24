@@ -85,6 +85,26 @@ test("oracle: store links retain the alias and embedded apps are restricted to t
   }
 });
 
+test("trusted race HTML embeds same-origin without broadening the sandbox", async () => {
+  const get = path => starterResponse(new Request("https://example.org" + path), {
+    fetch: () => new Response("race", { headers: { "content-type": "text/html" } }),
+  });
+  for (const game of ["summit-circuit", "windward", "powder-gates", "skyline-roll"]) {
+    for (const path of ["/try/live/races/", "/try/live/races/index.html"]) {
+      const response = await get(`${path}?game=${game}`);
+      const csp = response.headers.get("content-security-policy").split("; ");
+      assert.ok(csp.includes("frame-ancestors 'self'"), `${path} ${game}: ${csp}`);
+      assert.ok(csp.includes("frame-src 'none'"));
+      assert.ok(csp.includes("connect-src 'self'"));
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+    }
+  }
+  for (const path of ["/try/store/", "/try/live/races/race.mjs", "/try/live/races/other.html"]) {
+    const csp = (await get(path)).headers.get("content-security-policy").split("; ");
+    assert.ok(csp.includes("frame-ancestors 'none'"), path);
+  }
+});
+
 test("Table Workshop is sent as an attachment only",async()=>{
   const response = await starterResponse(new Request("https://example.org/try/tables.download"),
     {fetch:()=>new Response("tables")});
