@@ -2028,3 +2028,9 @@ expect {
     and res.rev == loaded.rev
     and restore(snapshot(res)) == loaded
 }
+
+jq : Str -> Str
+jq = |s| json_quote(s)
+
+jarr : List(Str) -> Str
+jarr = |items| "[${Str.join_with(items, ",")}]"

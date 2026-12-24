@@ -1754,3 +1754,6 @@ expect {
     st = update(restored, 1, "stats")
     restored == init(0) and st.ok
 }
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)

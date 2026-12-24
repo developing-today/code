@@ -1104,3 +1104,9 @@ expect {
     esc_dpv1 = Str.from_utf8_lossy(List.concat(Str.to_utf8("dpv1 summary 0 @@ -1 +1 @@\\n+a"), List.concat([27], Str.to_utf8("b"))))
     restore(nul_dpv1) == init(0) and restore(esc_dpv1) == init(0)
 }
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)
+
+jarr : List(Str) -> Str
+jarr = |items| "[${Str.join_with(items, ",")}]"

@@ -925,3 +925,9 @@ expect {
         }
     })
 }
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)
+
+jarr : List(Str) -> Str
+jarr = |items| "[${Str.join_with(items, ",")}]"

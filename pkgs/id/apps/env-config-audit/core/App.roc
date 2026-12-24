@@ -1762,3 +1762,6 @@ expect {
     and !contains_sub(Str.to_utf8(dif), Str.to_utf8("AKIAIOSFODNN7EXAMPLE"))
     and !contains_sub(Str.to_utf8(lst), Str.to_utf8("AKIAIOSFODNN7EXAMPLE"))
 }
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)

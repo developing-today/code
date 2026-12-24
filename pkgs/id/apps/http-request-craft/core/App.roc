@@ -1582,3 +1582,6 @@ expect {
 
 # 30. reset returns clean initial model
 expect update(update(init(0), 1, "example"), 1, "reset") == init(0)
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)
