@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run queue-priority/telemetry-stamp/quota-incident/pm-dispatch-502 tests (#23208 #16904 #12200 #6992 lane-HX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_priority_scale_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_telemetry_stamp_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_producer_incident_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dispatch_502_guard.py' -v
+          python3 scripts/queue_priority_scale_guard.py
+          python3 scripts/queue_telemetry_stamp_guard.py
+          python3 scripts/quota_producer_incident_guard.py
+          python3 scripts/pm_dispatch_502_guard.py
       - name: Run typed-handoff/wearable-snapshot/presenter-parity/host-switch tests (#22595 #22596 #22770 #22829 lane-HL)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_typed_handoff.py' -v
