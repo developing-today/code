@@ -29,6 +29,7 @@ also supports `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
 - `ladder kitty` / `ladder sixel` / `ladder halfblock` / `ladder ascii` — select render ladder
 - `inspect <mime> <header_text> <w> <h>` — verify magic bytes and pixel ceiling
 - `quit` — exit session
+
 ## Manifest contract (`app.toml`) and build
 
 - **Identity:** `id = "image-viewer"`, `name = "Image Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
