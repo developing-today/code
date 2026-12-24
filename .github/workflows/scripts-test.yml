@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NB feature tranche 43 guards (#23598 #23600 #23603 #23604)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_arcade_timing_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_settlement_ledger_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_puzzle_access_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_midway_coop_projection_guard.py' -v
+          python3 scripts/midway_arcade_timing_guard.py
+          python3 scripts/midway_settlement_ledger_guard.py
+          python3 scripts/midway_puzzle_access_guard.py
+          python3 scripts/midway_coop_projection_guard.py
+          echo LANE-NB-VERIFY-PASS
       - name: lane-NC priority/high tranche 24 guards (#9570 #13948 #10389 #9093)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_event_pipeline_hook_drain_guard.py' -v
@@ -175,6 +186,26 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run hub tier, backup mesh, turso rotation, event drain tests (#15056 #13457 #13456 #17077 lane-ND)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_hub_tier_limit_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_mesh_replication_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_turso_mesh_rotation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_event_drain_cursor_guard.py' -v
+          python3 scripts/hub_tier_limit_guard.py
+          python3 scripts/backup_mesh_replication_guard.py
+          python3 scripts/turso_mesh_rotation_guard.py
+          python3 scripts/event_drain_cursor_guard.py
+      - name: Run oauth-introspection/location-redirect/405-allow/ecdsa-nonce tests (#25847 #25806 #25796 #25802 lane-MG)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_oauth_introspection_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_location_redirect_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_405_allow_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ecdsa_nonce_guard.py' -v
+          python3 scripts/oauth_introspection_guard.py
+          python3 scripts/http_location_redirect_guard.py
+          python3 scripts/http_405_allow_guard.py
+          python3 scripts/ecdsa_nonce_guard.py
       - name: Run e2e-triage/secret-gate/circuit-breaker/dispatch-receipt tests (#30724 #30093 #6992 #30376 lane-MZ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_id_e2e_nightly_failure_triage_guard.py' -v
