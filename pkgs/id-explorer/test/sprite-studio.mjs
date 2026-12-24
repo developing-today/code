@@ -105,7 +105,14 @@ async function openPage(url, mobile, identity) {
         }
         assert.deepEqual(command, { op: "finish", ticket: "studio", response: proof });
         identity = { id: "u-" + testId };
-        return await route.fulfill({ json: {} });
+        return await route.fulfill({ json: identity });
+      }
+      if (dest.pathname === "/try/player/profile") {
+        // Sign-in must observe the same actor in the active browser session
+        // before it can reload and restore the unpublished draft.
+        assert.equal(req.method(), "GET");
+        assert.equal(identity?.id, "u-" + testId);
+        return await route.fulfill({ json: identity });
       }
       if (await serveFixture(route, dest, identity)) return;
       assert.equal(req.method(), "GET");
