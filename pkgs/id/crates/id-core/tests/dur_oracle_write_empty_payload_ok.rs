@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use id_core::durable_write::write_durable;
 
 #[test]

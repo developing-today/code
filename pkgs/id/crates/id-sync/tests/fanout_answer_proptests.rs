@@ -126,11 +126,11 @@ proptest! {
         local_peer in "[a-z]{3,8}",
         local in prop::collection::vec("[a-z0-9]{1,8}", 0..=4),
         local_at in 0_u64..=1_000_000,
-        deadline in 100_u64..=1_000_000,
         at_limit in any::<bool>(),
-        actions in prop::collection::vec(arb_remote_action(500_000), 1..=8),
+        (effective_deadline, actions) in (100_u64..=1_000_000).prop_flat_map(|deadline| {
+            (Just(deadline), prop::collection::vec(arb_remote_action(deadline), 1..=8))
+        }),
     ) {
-        let effective_deadline = 500_000_u64.max(deadline.min(500_000));
         let mut collector = FanoutCollector::new(
             local_peer.clone(),
             local.clone(),

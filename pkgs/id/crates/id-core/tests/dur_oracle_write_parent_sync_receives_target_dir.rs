@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use std::path::PathBuf;
 
 use id_core::durable_write::write_durable_with_parent_sync;

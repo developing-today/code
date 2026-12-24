@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use std::fmt::Write as _;
 
 use ed25519_dalek::SigningKey;
@@ -42,7 +44,7 @@ fn make_envelope(origin_seed: u8, group: &str, sequence: u64) -> ChainedEnvelope
 use id_sync::chained_message::check_hop_chain;
 
 #[test]
-fn two_hop_forward_links_previous_hop_and_validates() {
+fn two_hop_forward_links_previous_hop_and_validates() -> Result<(), &'static str> {
     let mut frontier = AllowlistFrontier::new();
     frontier.allow("group-1", &key_id(1));
     let mut gate_a = RelayGate::new(&key(7), frontier.clone());
@@ -52,10 +54,10 @@ fn two_hop_forward_links_previous_hop_and_validates() {
     let id = inbound.message_id().expect("id");
 
     let GateDecision::Forward(after_a) = gate_a.decide(&inbound, 2_000) else {
-        panic!("gate_a forward");
+        return Err("gate_a forward");
     };
     let GateDecision::Forward(after_b) = gate_b.decide(&after_a, 2_010) else {
-        panic!("gate_b forward");
+        return Err("gate_b forward");
     };
 
     assert_eq!(after_b.hops.len(), 2);
@@ -63,4 +65,6 @@ fn two_hop_forward_links_previous_hop_and_validates() {
     assert_eq!(after_b.hops[1].previous_hop, Some(gate_a.relay_id()));
     assert_eq!(after_b.hops[1].relay, gate_b.relay_id());
     check_hop_chain(&id, &after_b.hops, 4).expect("valid 2-hop chain");
+
+    Ok(())
 }
