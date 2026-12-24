@@ -918,4 +918,20 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn sanctions_wire_types_reject_unknown_fields() {
+        let bad_source = r#"{"kind":"operator_supplied","derivation":"ofac","extra":true}"#;
+        assert!(serde_json::from_str::<ListSource>(bad_source).is_err());
+
+        let bad_entry = r#"{"kind":"country","code":"CU","bypass":true}"#;
+        assert!(serde_json::from_str::<SanctionsEntry>(bad_entry).is_err());
+
+        let bad_match = r#"{"entry_key":"CU","basis":"strong_identifier","extra":1}"#;
+        assert!(serde_json::from_str::<SubjectMatch>(bad_match).is_err());
+
+        let bad_boundary =
+            r#"{"list_id":"ofac","scope":["login"],"appeal_path":"/appeal","override":true}"#;
+        assert!(serde_json::from_str::<SanctionsBoundary>(bad_boundary).is_err());
+    }
 }
