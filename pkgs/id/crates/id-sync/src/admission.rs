@@ -134,6 +134,12 @@ pub struct SyncAdmission {
     revocations: Arc<Mutex<RevocationRegistry>>,
 }
 
+impl std::fmt::Debug for SyncAdmission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncAdmission").finish_non_exhaustive()
+    }
+}
+
 impl SyncAdmission {
     /// An admission adapter over a ready pipeline and the shared B02
     /// revocation registry. The pipeline's gate policy must admit
