@@ -99,6 +99,47 @@ Debounce := {}.{
             State.Armed(started, next_delay)
         }
     }
+
+    ## Return the monotonic start timestamp of an armed debounce, or `Err(Idle)`.
+    started_at : State -> Try(U64, [Idle])
+    started_at = |state| match state {
+        State.Idle => Err(Idle)
+        State.Armed(started, _) => Ok(started)
+    }
+
+    ## Return the configured delay of an armed debounce, or `Err(Idle)`.
+    delay_of : State -> Try(U64, [Idle])
+    delay_of = |state| match state {
+        State.Idle => Err(Idle)
+        State.Armed(_, delay) => Ok(delay)
+    }
+
+    ## Shorten an armed debounce delay by `reduction`, saturating at 0; Idle stays Idle.
+    shorten : State, U64 -> State
+    shorten = |state, reduction| match state {
+        State.Idle => State.Idle
+        State.Armed(started, delay) => {
+            next_delay = if reduction >= delay { 0 } else { delay - reduction }
+            State.Armed(started, next_delay)
+        }
+    }
+
+    ## Arm with `delay` clamped to `[min_delay, max_delay]`. If `max_delay < min_delay`,
+    ## clamps to `min_delay` so callers with dynamic bounds cannot invert the range.
+    arm_clamped : U64, U64, U64, U64 -> State
+    arm_clamped = |now, delay, min_delay, max_delay| {
+        upper = if max_delay < min_delay { min_delay } else { max_delay }
+        clamped = if delay < min_delay { min_delay } else if delay > upper { upper } else { delay }
+        State.Armed(now, clamped)
+    }
+
+    ## Poll an armed schedule at `now` (firing and disarming if due), or arm at `(now, delay)`
+    ## when currently idle. Never re-arms on the same tick it fires.
+    poll_or_arm : State, U64, U64 -> Poll
+    poll_or_arm = |state, now, delay| match state {
+        State.Idle => { state: State.Armed(now, delay), fire: Bool.False }
+        State.Armed(_, _) => poll(state, now)
+    }
 }
 
 expect !Debounce.is_armed(Debounce.idle) and !Debounce.is_due(Debounce.idle, 100)
@@ -156,4 +197,37 @@ expect {
     Debounce.deadline(extended) == Ok(85)
         and !Debounce.is_armed(Debounce.extend(Debounce.idle, 10))
         and Debounce.deadline(saturated) == Ok(18446744073709551615)
+}
+
+expect Debounce.started_at(Debounce.idle) == Err(Idle)
+expect Debounce.started_at(Debounce.arm(50, 25)) == Ok(50)
+expect Debounce.delay_of(Debounce.idle) == Err(Idle)
+expect Debounce.delay_of(Debounce.arm(50, 25)) == Ok(25)
+
+expect {
+    shortened = Debounce.shorten(Debounce.arm(50, 25), 10)
+    floored = Debounce.shorten(Debounce.arm(50, 25), 100)
+    Debounce.delay_of(shortened) == Ok(15)
+        and Debounce.delay_of(floored) == Ok(0)
+        and !Debounce.is_armed(Debounce.shorten(Debounce.idle, 10))
+}
+
+expect {
+    low = Debounce.arm_clamped(10, 5, 20, 100)
+    mid = Debounce.arm_clamped(10, 45, 20, 100)
+    high = Debounce.arm_clamped(10, 250, 20, 100)
+    inverted = Debounce.arm_clamped(10, 50, 80, 20)
+    Debounce.delay_of(low) == Ok(20)
+        and Debounce.delay_of(mid) == Ok(45)
+        and Debounce.delay_of(high) == Ok(100)
+        and Debounce.delay_of(inverted) == Ok(80)
+}
+
+expect {
+    step1 = Debounce.poll_or_arm(Debounce.idle, 100, 30)
+    step2 = Debounce.poll_or_arm(step1.state, 120, 30)
+    step3 = Debounce.poll_or_arm(step2.state, 130, 30)
+    !step1.fire and Debounce.deadline(step1.state) == Ok(130)
+        and !step2.fire and Debounce.is_armed(step2.state)
+        and step3.fire and !Debounce.is_armed(step3.state)
 }
