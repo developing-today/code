@@ -10,6 +10,7 @@ rate is computed over the whole batch, and the gate verdict names
 the missing-field breakdown so the fix targets the worst field
 first.  An empty batch is unverified, never a pass.
 """
+
 from __future__ import annotations
 
 FIELDS = ("pool", "model", "effort", "cost")

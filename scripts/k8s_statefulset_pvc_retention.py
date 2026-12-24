@@ -52,9 +52,7 @@ def check_statefulset(
     return findings
 
 
-def simulate_scale(
-    policy: dict, replicas_before: int, replicas_after: int
-) -> dict:
+def simulate_scale(policy: dict, replicas_before: int, replicas_after: int) -> dict:
     """PVC ordinals retained/deleted when scaling a StatefulSet."""
     if replicas_before < 0 or replicas_after < 0:
         raise ValueError("replica counts must be non-negative")

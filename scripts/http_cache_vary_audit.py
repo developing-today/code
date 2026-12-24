@@ -42,9 +42,7 @@ def parse_cache_control(headers):
             if not part:
                 continue
             name, sep, raw = part.partition("=")
-            directives[name.strip().lower()] = (
-                raw.strip().strip('"') if sep else True
-            )
+            directives[name.strip().lower()] = raw.strip().strip('"') if sep else True
     return directives
 
 
@@ -67,9 +65,7 @@ def audit_response(headers, authenticated=False, negotiated_fields=()):
 
     if authenticated:
         if "no-store" not in cache_control:
-            errors.append(
-                "authenticated response lacks Cache-Control: no-store"
-            )
+            errors.append("authenticated response lacks Cache-Control: no-store")
         if "public" in cache_control:
             errors.append("authenticated response is Cache-Control: public")
     if _header_values(headers, "set-cookie") and "public" in cache_control:
@@ -80,9 +76,7 @@ def audit_response(headers, authenticated=False, negotiated_fields=()):
         if len(vary) > 1:
             errors.append("Vary: * must stand alone, other fields are ignored")
         elif negotiated:
-            warnings.append(
-                "Vary: * on a negotiated endpoint defeats cache reuse"
-            )
+            warnings.append("Vary: * on a negotiated endpoint defeats cache reuse")
     else:
         missing = sorted(negotiated - vary)
         if missing:
@@ -113,7 +107,5 @@ def audit_variants(variants, authenticated=False, negotiated_fields=()):
         vary_sets.append(parse_vary(headers))
     if vary_sets and any(s != vary_sets[0] for s in vary_sets[1:]):
         rendered = ["{" + ",".join(sorted(s)) + "}" for s in vary_sets]
-        errors.append(
-            "Vary differs across variants: " + " vs ".join(rendered)
-        )
+        errors.append("Vary differs across variants: " + " vs ".join(rendered))
     return errors, warnings

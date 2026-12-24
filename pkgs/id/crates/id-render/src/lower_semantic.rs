@@ -256,13 +256,24 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
     if !doc.actions.is_empty() {
         body.push_str("<nav class=\"id-actions\" aria-label=\"Actions\">");
         for act in &doc.actions {
+            // An empty/whitespace/control-only label would leave the
+            // action button nameless (WCAG 4.1.2, #22028): fall back to
+            // the action verb, then the id, then a generic name.
+            let visible = |s: &str| {
+                s.chars()
+                    .any(|c| !c.is_whitespace() && !c.is_control() && !is_directional_formatting(c))
+            };
+            let label = [&act.label, &act.action, &act.id]
+                .into_iter()
+                .find(|s| visible(s))
+                .map_or("Action", String::as_str);
             let _ = write!(
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
                  <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
                 escape_html(&opts.action_route),
                 escape_html(&act.action),
-                escape_html(&act.label),
+                escape_html(label),
             );
         }
         body.push_str("</nav>");
@@ -343,8 +354,8 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 // #22028: a link with no text and no children has no
                 // accessible name (WCAG 2.4.4/4.1.2); name it from its
                 // title/label attr, else from the destination itself.
-                let named = text.as_deref().is_some_and(|t| !t.trim().is_empty())
-                    || !children.is_empty();
+                let named =
+                    text.as_deref().is_some_and(|t| !t.trim().is_empty()) || !children.is_empty();
                 if named {
                     let _ = write!(out, "<a href=\"{}\">", escape_html(&href));
                 } else {
@@ -407,12 +418,19 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</form>");
             }
             "field" => {
+                // #22028: a whitespace-only name/label is no accessible
+                // name (WCAG 4.1.2); fall through like a missing one.
                 let name = attrs
                     .get("name")
                     .or_else(|| attrs.get("id"))
                     .map(String::as_str)
+                    .filter(|t| !t.trim().is_empty())
                     .unwrap_or("input");
-                let label = attrs.get("label").map(String::as_str).unwrap_or(name);
+                let label = attrs
+                    .get("label")
+                    .map(String::as_str)
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or(name);
                 let input_type = match attrs.get("kind").map(String::as_str) {
                     Some("secret" | "password") => "password",
                     Some("number") => "number",
@@ -1771,9 +1789,33 @@ mod tests {
                         Some("Named"),
                     ),
                     el("button", BTreeMap::new(), Some(" ")),
+                    el(
+                        "field",
+                        BTreeMap::from([
+                            ("name".into(), "email".into()),
+                            ("label".into(), "  ".into()),
+                        ]),
+                        None,
+                    ),
+                    el(
+                        "field",
+                        BTreeMap::from([("name".into(), " ".into())]),
+                        None,
+                    ),
                 ],
             },
-            actions: vec![],
+            actions: vec![
+                SemanticDocAction {
+                    id: "a1".into(),
+                    action: "archive".into(),
+                    label: "  ".into(),
+                },
+                SemanticDocAction {
+                    id: "a2".into(),
+                    action: "\u{202E}".into(),
+                    label: String::new(),
+                },
+            ],
         };
         let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
         assert!(
@@ -1787,6 +1829,23 @@ mod tests {
         assert!(html.contains("<a href=\"/named\">Named</a>"), "{html}");
         assert!(
             html.contains("<button type=\"submit\">Submit</button>"),
+            "{html}"
+        );
+        // Top-level action buttons fall back the same way: whitespace
+        // label -> action verb; control-only verb -> id.
+        assert!(
+            html.contains("value=\"archive\">archive</button>"),
+            "{html}"
+        );
+        assert!(html.contains(">a2</button>"), "{html}");
+        // Whitespace-only field label/name fall back the same way.
+        assert!(
+            html.contains("<label for=\"id-field-email\">email: </label>"),
+            "{html}"
+        );
+        assert!(html.contains("aria-label=\"email\""), "{html}");
+        assert!(
+            html.contains("<label for=\"id-field-input\">input: </label>"),
             "{html}"
         );
     }

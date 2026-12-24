@@ -370,13 +370,13 @@ impl MigrationRecord {
             return Err(MigrationError::ZeroLeaseTtl);
         }
         let lease = Lease {
-            holder: holder.to_string(),
+            holder: holder.to_owned(),
             fencing_token: 1,
             expires_at_ms: now_ms.saturating_add(lease_ttl_ms),
         };
         Ok(Self {
             id,
-            account: account.to_string(),
+            account: account.to_owned(),
             source,
             target,
             phase: MigrationPhase::Pending,
@@ -542,7 +542,7 @@ impl MigrationRecord {
             }
         }
         let lease = Lease {
-            holder: holder.to_string(),
+            holder: holder.to_owned(),
             fencing_token: self.next_fencing_token,
             expires_at_ms: now_ms.saturating_add(lease_ttl_ms),
         };
@@ -692,12 +692,12 @@ mod tests {
     const TTL: u64 = 10_000;
 
     fn jurisdiction(label: &str) -> Jurisdiction {
-        Jurisdiction(label.to_string())
+        Jurisdiction(label.to_owned())
     }
 
     fn record() -> MigrationRecord {
         MigrationRecord::begin(
-            MigrationId("mig-1".to_string()),
+            MigrationId("mig-1".to_owned()),
             "acct-1",
             jurisdiction("eu"),
             jurisdiction("us"),
@@ -723,7 +723,7 @@ mod tests {
         record
             .apply(
                 transition,
-                &TransitionId(id.to_string()),
+                &TransitionId(id.to_owned()),
                 version,
                 fencing,
                 now_ms,
@@ -786,7 +786,7 @@ mod tests {
         let first = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 version_before,
                 fencing,
                 1_100,
@@ -799,7 +799,7 @@ mod tests {
         let retry = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 version_before,
                 fencing,
                 1_100,
@@ -819,7 +819,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::Abort,
-                &TransitionId("t-abort".to_string()),
+                &TransitionId("t-abort".to_owned()),
                 0,
                 token(&rec),
                 1_200,
@@ -842,13 +842,13 @@ mod tests {
         let err = rec
             .apply(
                 Transition::Abort,
-                &TransitionId("t-1".to_string()),
+                &TransitionId("t-1".to_owned()),
                 0,
                 token(&rec),
                 1_200,
             )
             .unwrap_err();
-        assert_eq!(err, MigrationError::TransitionIdReuse("t-1".to_string()));
+        assert_eq!(err, MigrationError::TransitionIdReuse("t-1".to_owned()));
     }
 
     #[test]
@@ -946,7 +946,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::BeginExport,
-                &TransitionId("t-export".to_string()),
+                &TransitionId("t-export".to_owned()),
                 rec.version(),
                 token(&rec),
                 1_100,
@@ -963,7 +963,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::BeginExport,
-                &TransitionId("t-export".to_string()),
+                &TransitionId("t-export".to_owned()),
                 rec.version(),
                 token(&rec),
                 1_200,
@@ -995,7 +995,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 rec.version(),
                 stale_token,
                 1_000 + TTL,
@@ -1016,7 +1016,7 @@ mod tests {
         assert_eq!(
             err,
             MigrationError::LeaseHeld {
-                holder: "op-a".to_string(),
+                holder: "op-a".to_owned(),
                 expires_at_ms: 1_000 + TTL
             }
         );
@@ -1035,7 +1035,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 rec.version(),
                 token(&rec),
                 1_000 + TTL,
@@ -1059,7 +1059,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::RequestFreeze,
-                &TransitionId("t-freeze".to_string()),
+                &TransitionId("t-freeze".to_owned()),
                 rec.version(),
                 first,
                 1_100,
@@ -1112,11 +1112,11 @@ mod tests {
             // Oracle: the adapter's remaining duration is exactly the
             // saturating difference; no absolute clock crosses the boundary.
             let lease = Lease {
-                holder: "op".to_string(),
+                holder: "op".to_owned(),
                 fencing_token: 7,
                 expires_at_ms,
             };
-            let wire = lease.wire_form(&MigrationId("migration".to_string()), "account", now_ms);
+            let wire = lease.wire_form(&MigrationId("migration".to_owned()), "account", now_ms);
             proptest::prop_assert_eq!(wire.granted_ttl_ms, expires_at_ms.saturating_sub(now_ms));
         }
     }
@@ -1157,7 +1157,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::AcknowledgeFreeze,
-                &TransitionId("t-ack".to_string()),
+                &TransitionId("t-ack".to_owned()),
                 rec.version(),
                 token(&rec),
                 1_300,
@@ -1203,7 +1203,7 @@ mod tests {
         let err = rec
             .apply(
                 Transition::Abort,
-                &TransitionId("t-abort".to_string()),
+                &TransitionId("t-abort".to_owned()),
                 rec.version(),
                 token(&rec),
                 2_000,
@@ -1222,7 +1222,7 @@ mod tests {
             WriteDecision::Denied(WriteDeny::NoLongerServing)
         );
         let reverse = rec
-            .reverse_of(MigrationId("mig-2".to_string()), "op-a", 3_000, TTL)
+            .reverse_of(MigrationId("mig-2".to_owned()), "op-a", 3_000, TTL)
             .unwrap();
         assert_eq!(reverse.phase(), MigrationPhase::Pending);
         assert_eq!(reverse.source(), &jurisdiction("us"));
@@ -1232,7 +1232,7 @@ mod tests {
         let pending = record();
         assert_eq!(
             pending
-                .reverse_of(MigrationId("mig-3".to_string()), "op-a", 3_000, TTL)
+                .reverse_of(MigrationId("mig-3".to_owned()), "op-a", 3_000, TTL)
                 .unwrap_err(),
             MigrationError::NotSwitched
         );
@@ -1255,7 +1255,7 @@ mod tests {
         );
         assert_eq!(
             MigrationRecord::begin(
-                MigrationId("mig-1".to_string()),
+                MigrationId("mig-1".to_owned()),
                 "acct-1",
                 jurisdiction("eu"),
                 jurisdiction("eu"),
@@ -1264,11 +1264,11 @@ mod tests {
                 TTL
             )
             .unwrap_err(),
-            MigrationError::SameJurisdiction("eu".to_string())
+            MigrationError::SameJurisdiction("eu".to_owned())
         );
         assert_eq!(
             MigrationRecord::begin(
-                MigrationId("mig-1".to_string()),
+                MigrationId("mig-1".to_owned()),
                 "acct-1",
                 jurisdiction("eu"),
                 jurisdiction("us"),

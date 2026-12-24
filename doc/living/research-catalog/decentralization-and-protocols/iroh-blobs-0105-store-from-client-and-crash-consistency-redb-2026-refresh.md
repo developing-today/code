@@ -19,7 +19,7 @@
 
 1. **Custom Pluggable Backends (`Store::from_client`, `#259`) + `irpc 1.0` (`#335`)**: `0.105.0` upgrades to **`irpc 1.0`** and exposes `Store::from_client`, allowing applications to back `iroh-blobs` with custom `irpc` store implementations (e.g., object storage, Cloudflare R2, or custom `redb`/SQLite layers) without forking the filesystem store.
 2. **Explicit `CrashConsistency` Modes (`#351`, `#352`, `#353`, `#354`)**: `fs-store` now distinguishes **`CrashConsistency::ProcessCrash`** (detects and recovers from OS/process crashes without paying per-file `fsync` on every data write) from **`CrashConsistency::PowerLoss`** (syncs data files before recording completion). `0.105.0` also fixes a durability race by syncing imported blobs before marking them complete (`#351`) and writes in-memory sizes into chunk-group slots (`#354`).
-3. **Protocol State Machines (`proto::rules`, `#342`), Streaming Tag Listings (`#344`), & GC TOCTOU Fixes (`0.104.1` `#240`, `#248`, `#324`)**: Adds formal state-machine rule checking on protocol streams, streams tag/temp-tag listings instead of buffering all tags in memory, and resolves two subtle GC race bugs (mark-phase enumeration TOCTOU `#248` and capturing the protect set *after* mark `#240`).
+3. **Protocol State Machines (`proto::rules`, `#342`), Streaming Tag Listings (`#344`), & GC TOCTOU Fixes (`0.104.1` `#240`, `#248`, `#324`)**: Adds formal state-machine rule checking on protocol streams, streams tag/temp-tag listings instead of buffering all tags in memory, and resolves two subtle GC race bugs (mark-phase enumeration TOCTOU `#248` and capturing the protect set _after_ mark `#240`).
 4. **Supply-Chain Floor Warning (`iroh 1.4.1` Pin)**: `0.104.1` bumped `iroh` to `1.4.1` (`#318`); downstream consumers MUST override/resolve `iroh >= 1.4.2` in `Cargo.lock` to pick up the `GHSA-9cgq-f6jg-g7w6` relay WebSocket close DoS fix (tracked in `lane2-b059`).
 
 ## Architecture & Verified Changes (`0.104.1` → `0.105.0`)
@@ -43,11 +43,11 @@
 
 ## Design Trade-Offs
 
-| `fs-store` Mode / Backend | Write Throughput | Power-Loss Safety | Best Use Case in `developing-today/code` |
-| --- | --- | --- | --- |
-| `CrashConsistency::PowerLoss` | Moderate (`fsync` per imported blob) | High (blob synced before complete mark) | Authoritative `id` user vaults & local-first documents |
-| `CrashConsistency::ProcessCrash` | High (no per-file data `fsync`) | Recovers cleanly from OS crash; recent un-flushed blobs may drop | Nix binary cache mirrors, `Fleet` ephemeral artifact caches |
-| Custom `Store::from_client` (`irpc 1.0`) | Backend-dependent | Backend-dependent | Bridging `id` blobs to Cloudflare R2 / S3 / custom `redb` |
+| `fs-store` Mode / Backend                | Write Throughput                     | Power-Loss Safety                                                | Best Use Case in `developing-today/code`                    |
+| ---------------------------------------- | ------------------------------------ | ---------------------------------------------------------------- | ----------------------------------------------------------- |
+| `CrashConsistency::PowerLoss`            | Moderate (`fsync` per imported blob) | High (blob synced before complete mark)                          | Authoritative `id` user vaults & local-first documents      |
+| `CrashConsistency::ProcessCrash`         | High (no per-file data `fsync`)      | Recovers cleanly from OS crash; recent un-flushed blobs may drop | Nix binary cache mirrors, `Fleet` ephemeral artifact caches |
+| Custom `Store::from_client` (`irpc 1.0`) | Backend-dependent                    | Backend-dependent                                                | Bridging `id` blobs to Cloudflare R2 / S3 / custom `redb`   |
 
 ## Failure Modes & Mitigations
 

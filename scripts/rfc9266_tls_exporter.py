@@ -7,6 +7,7 @@ Legacy TLS without RFC 7627 extended master secret must not be
 used for channel binding: the exporter secret is not bound to the
 handshake transcript there.
 """
+
 from __future__ import annotations
 
 LABEL = "EXPORTER-Channel-Binding"

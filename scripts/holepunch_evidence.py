@@ -11,6 +11,7 @@ never count toward the real-network claim, a direct path is required
 label is incomplete evidence, not a pass.  Running the phone/VM legs
 stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -63,9 +64,7 @@ def summarize(results: list[Result]) -> dict:
     verdicts = [classify(r) for r in results]
     return {
         "results": len(verdicts),
-        "real_network_proven": any(
-            v["counts_toward_real_network"] for v in verdicts
-        ),
+        "real_network_proven": any(v["counts_toward_real_network"] for v in verdicts),
         "emulated_only": [v["name"] for v in verdicts if v["claim"] == "emulated-only"],
         "incomplete": [
             v["name"] for v in verdicts if v["claim"] == "incomplete-evidence"

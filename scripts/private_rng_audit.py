@@ -17,6 +17,7 @@ visible in one run. Exit 0 always: this is an audit, not a gate --
 the remaining no-zero-recovery copies change behaviour if moved
 blindly and are tracked on #26099.
 """
+
 import os
 import re
 import sys
@@ -41,7 +42,9 @@ def scan_text(text):
         hits.append(("named_xorshift", lineno, lines[lineno - 1].strip()))
     if "bitwise_xor" in text and all(p.search(text) for p in SHIFTS):
         for lineno, line in enumerate(lines, 1):
-            if "bitwise_xor" in line and ("shift" in line or "<<" in line or ">>" in line):
+            if "bitwise_xor" in line and (
+                "shift" in line or "<<" in line or ">>" in line
+            ):
                 hits.append(("xorshift_transition", lineno, line.strip()))
                 break
     return hits

@@ -230,7 +230,10 @@ mod tests {
         let strongbox = StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::StrongBox);
         assert!(strongbox.is_hardware_backed());
         assert!(strongbox.is_enveloped());
-        assert_eq!(strongbox.wrapping_level(), Some(WrappingKeyLevel::StrongBox));
+        assert_eq!(
+            strongbox.wrapping_level(),
+            Some(WrappingKeyLevel::StrongBox)
+        );
 
         let tee = StoragePosture::EnvelopedHardwareWrap(WrappingKeyLevel::Tee);
         assert!(tee.is_hardware_backed());

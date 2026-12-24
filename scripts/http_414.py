@@ -32,8 +32,9 @@ class Limits:
             raise ValueError("limits must be positive")
 
 
-def classify(uri_bytes: int, header_bytes: int, content_bytes: int,
-             limits: Limits = Limits()) -> int | None:
+def classify(
+    uri_bytes: int, header_bytes: int, content_bytes: int, limits: Limits = Limits()
+) -> int | None:
     """None if within limits, else the distinct too-large status.
 
     The request-target is checked first: a proxy must not buffer an

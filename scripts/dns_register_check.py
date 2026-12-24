@@ -78,7 +78,9 @@ def register_findings(records: list[DomainRecord], today: date) -> dict[str, lis
     return out
 
 
-def next_renewals(records: list[DomainRecord], today: date, limit: int = 10) -> list[DomainRecord]:
+def next_renewals(
+    records: list[DomainRecord], today: date, limit: int = 10
+) -> list[DomainRecord]:
     """Soonest renewals first; already-expired records lead the list."""
     return sorted(records, key=lambda r: (r.renewal_date, r.domain))[:limit]
 

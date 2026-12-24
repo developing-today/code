@@ -1,4 +1,5 @@
 """Pub-API hygiene audit tests (#27319)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -23,9 +24,7 @@ class AuditTextTest(unittest.TestCase):
         self.assertEqual(len(hits["unreachable_pub"]), 1)
 
     def test_reexported_pub_ok(self):
-        hits = mod.audit_text(
-            "mod inner {\n    pub fn f() {}\n}\npub use inner::f;\n"
-        )
+        hits = mod.audit_text("mod inner {\n    pub fn f() {}\n}\npub use inner::f;\n")
         self.assertEqual(hits["unreachable_pub"], [])
 
     def test_pub_crate_not_flagged(self):
@@ -37,7 +36,9 @@ class AuditTextTest(unittest.TestCase):
         self.assertEqual(len(hits["private_glob_reexport"]), 1)
 
     def test_public_glob_ok_and_comments_ignored(self):
-        hits = mod.audit_text("pub mod inner;\npub use inner::*;\n// pub use x::Sealed;\n")
+        hits = mod.audit_text(
+            "pub mod inner;\npub use inner::*;\n// pub use x::Sealed;\n"
+        )
         self.assertEqual(hits["private_glob_reexport"], [])
         self.assertEqual(hits["sealed_reexport"], [])
 

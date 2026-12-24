@@ -1,4 +1,5 @@
 """FLSM guard vs leveled compaction tests (#27086)."""
+
 import importlib.util
 import sys
 import unittest
@@ -13,8 +14,7 @@ spec.loader.exec_module(mod)
 
 class FlsmTest(unittest.TestCase):
     def test_deterministic(self):
-        self.assertEqual(mod.simulate("guard", 5000),
-                         mod.simulate("guard", 5000))
+        self.assertEqual(mod.simulate("guard", 5000), mod.simulate("guard", 5000))
 
     def test_guard_higher_throughput_worse_max(self):
         g, l = mod.simulate("guard"), mod.simulate("leveled")
