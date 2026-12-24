@@ -54,4 +54,9 @@ New callers should prefer `HiddenView.commit_checked(salt, payload, hash)`,
 which refuses salts shorter than 16 bytes (`Err(SaltTooShort)`), and
 `HiddenView.reveal(commitment, payload, hash)`, which returns
 `Ok(payload)` only when `verify_commitment` succeeds and
-`Err(RevealMismatch)` otherwise.
+`Err(RevealMismatch)` otherwise. For whole-table rounds,
+`HiddenView.commit_checked_all(entries, hash)` commits every seat
+atomically (returning `Err(SaltTooShort)` if any seat's salt falls
+below 16 bytes), and `HiddenView.reveal_all(commitments, payloads, hash)`
+verifies every seat in order (returning `Err(RevealMismatch)` on a
+count mismatch or any failing seat without partial reveals).
