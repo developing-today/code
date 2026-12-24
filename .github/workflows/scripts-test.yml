@@ -448,6 +448,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run restic-outcome/reorder-receipt/question-age/sync-backlog tests (#19725 #18656 #8605 #6992 lane-OX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_restic_check_outcome_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_expiry_reorder_receipt_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_needs_drew_question_age_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dispatch_sync_backlog_guard.py' -v
+          python3 scripts/restic_check_outcome_guard.py
+          python3 scripts/pool_expiry_reorder_receipt_guard.py
+          python3 scripts/needs_drew_question_age_guard.py
+          python3 scripts/pm_dispatch_sync_backlog_guard.py
+          echo LANE-OX-VERIFY-PASS
       - name: Run midway-platforming/midway-simulation/phase14-plan/atlas-tuning tests (#23602 #23605 #6312 #13107 lane-OJ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_midway_platforming_checkpoint_guard.py' -v
