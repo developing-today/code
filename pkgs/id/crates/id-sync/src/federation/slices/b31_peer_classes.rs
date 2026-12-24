@@ -240,7 +240,14 @@ pub fn decide(
         Operation::AcceptData => decide_accept(policy, gate),
         Operation::SendData => decide_send(policy),
         Operation::QueryRelay => {
-            if policy.relay_granted {
+            // The class gate precedes the relay grant: a class that
+            // forbids outbound operations (`accept_signed_from`) may
+            // not query relay however the grant is recorded — the
+            // grant enables relay for classes whose direction permits
+            // it, it does not lift a class prohibition.
+            if policy.class == PeerClass::AcceptSignedFrom {
+                Decision::Deny(DenyReason::ClassForbids)
+            } else if policy.relay_granted {
                 Decision::Allow
             } else {
                 Decision::Deny(DenyReason::NotGrantedByClass)

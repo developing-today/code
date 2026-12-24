@@ -204,7 +204,12 @@ fn gallery_open_and_reviewed_admission_lifecycle_invariants() {
     assert!(published.is_ok());
     assert!(open_gallery.lists(&h1));
 
-    let removed = open_gallery.remove(&h1, ReasonClass::Spam, 1_700_000_001, Some("spam".to_owned()));
+    let removed = open_gallery.remove(
+        &h1,
+        ReasonClass::Spam,
+        1_700_000_001,
+        Some("spam".to_owned()),
+    );
     assert!(removed.is_ok());
     if let Ok(entry) = removed {
         assert_eq!(entry.action, AdmissionAction::Removed);
@@ -227,10 +232,8 @@ fn gallery_open_and_reviewed_admission_lifecycle_invariants() {
         response_hours: BTreeMap::new(),
         trusted_tombstone_keys: BTreeSet::new(),
     };
-    let mut reviewed = Gallery::with_admission(
-        Registry::in_memory(AdmitAll),
-        Admission::with_config(cfg),
-    );
+    let mut reviewed =
+        Gallery::with_admission(Registry::in_memory(AdmitAll), Admission::with_config(cfg));
     assert!(reviewed.publish(&b1.to_bytes()).is_ok());
     assert!(!reviewed.lists(&h1));
     assert_eq!(reviewed.pending().len(), 1);

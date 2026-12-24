@@ -44,8 +44,8 @@ test('walk around reception using ordinary inputs, route east via Hall into Atri
   assert.equal(h.log.at(-1)[1].phase,'arrive')
   assert.ok(Math.hypot(h.p.x-goal.x,h.p.y-goal.y)<=1)
   assert.deepEqual(h.actions,[])
-  // Reception-to-Atrium wall at y=2640 is solid, so route bypasses east through Hall.
-  assert.ok(h.points.some(p=>p.x>=840&&p.y<2640))
+  // Reception-to-Atrium baffle at y=2640 ends at x=-72, so route bypasses east of x=-72.
+  assert.ok(h.points.some(p=>p.x>=-72&&p.y<2640))
   const trace=h.points.filter((_,i)=>i%3===2).map(p=>({...p,ms:150}))
   assert.ok(validateTrace({...spawn,n:0},trace,h.points.length*50,h.blocked))
 })
@@ -115,7 +115,7 @@ test('a newly closed shutter cannot be walked through, a replaced cabinet cannot
 
 test('blocked solids, invalid points and distant requests cannot teleport or interact',()=>{
   const h=hotel()
-  assert.equal(h.nav.go({x:-842,y:2942}),false)
+  assert.equal(h.nav.go({x:-1360,y:2890}),false)
   assert.equal(h.nav.go({x:NaN,y:2}),false)
   assert.equal(h.nav.go({x:1e9,y:1e9}),false)
   assert.equal(h.nav.active(),false)
