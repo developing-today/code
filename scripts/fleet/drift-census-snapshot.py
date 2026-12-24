@@ -29,6 +29,21 @@ from urllib.request import Request, urlopen
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
+# Leaked git-redirection variables retarget `git -C <repo>` at a decoy repo
+# (#24249); scrub them so the proof judges the named repository only.
+GIT_REDIRECTION_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+)
+
+
+def _scrubbed_env() -> dict:
+    return {k: v for k, v in os.environ.items() if k not in GIT_REDIRECTION_VARS}
+
 
 def _cloudflare_json(url: str, api_token: str) -> dict:
     request = Request(
@@ -66,6 +81,7 @@ def _git_tag_revision(tag: object) -> str | None:
             capture_output=True,
             text=True,
             timeout=10,
+            env=_scrubbed_env(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

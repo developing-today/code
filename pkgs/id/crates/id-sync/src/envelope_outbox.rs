@@ -91,6 +91,21 @@ pub struct Entry {
     pub finish: Option<Finish>,
 }
 
+impl Entry {
+    /// Whether delivery of this entry has reached a terminal outcome.
+    #[must_use]
+    pub const fn is_finished(&self) -> bool {
+        self.finish.is_some()
+    }
+
+    /// Whether this entry is still pending and eligible for a delivery attempt
+    /// at `now`.
+    #[must_use]
+    pub const fn is_due(&self, now: u64) -> bool {
+        self.finish.is_none() && self.next_at <= now
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Record {
@@ -230,8 +245,12 @@ impl Outbox {
     }
 
     /// Queue a batch after checking every target and current boundary outcome.
-    /// Boundary denials are found before the first journal write.
+    /// Boundary denials are found before the first journal write, and all
+    /// validated records are persisted in a single journal write and sync.
     pub fn enqueue_many(&mut self, payloads: Vec<(String, Payload)>) -> Result<Vec<String>> {
+        if payloads.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut keys = Vec::with_capacity(payloads.len());
         let mut unique = BTreeSet::new();
         for (target, payload) in &payloads {
@@ -246,20 +265,14 @@ impl Outbox {
             keys.push(key);
         }
 
-        let mut committed: Vec<String> = Vec::new();
-        for ((target, payload), key) in payloads.into_iter().zip(&keys) {
-            let record = match payload {
+        let mut records = Vec::with_capacity(payloads.len());
+        for (target, payload) in payloads {
+            records.push(match payload {
                 Payload::Envelope(envelope) => Record::Queued { target, envelope },
                 Payload::Artifact(artifact) => Record::QueuedArtifact { target, artifact },
-            };
-            if let Err(error) = self.commit(record) {
-                for id in &committed {
-                    let _ = self.withdraw(id);
-                }
-                return Err(error);
-            }
-            committed.push(key.clone());
+            });
         }
+        self.commit_many(records)?;
         Ok(keys)
     }
 
@@ -329,16 +342,17 @@ impl Outbox {
     ) -> (Vec<String>, Vec<String>) {
         let mut admitted = Vec::new();
         let mut denied = Vec::new();
-        for id in self.due(now) {
-            if let Some(entry) = self.entries.get(&id) {
-                let boundary_allows = self
-                    .boundary_outcome(&entry.payload)
-                    .is_none_or(|outcome| outcome.is_allow());
-                if check(entry) && boundary_allows {
-                    admitted.push(id);
-                } else {
-                    denied.push(id);
-                }
+        for (id, entry) in &self.entries {
+            if entry.finish.is_some() || entry.next_at > now {
+                continue;
+            }
+            let boundary_allows = self
+                .boundary_outcome(&entry.payload)
+                .is_none_or(|outcome| outcome.is_allow());
+            if check(entry) && boundary_allows {
+                admitted.push(id.clone());
+            } else {
+                denied.push(id.clone());
             }
         }
         (admitted, denied)
@@ -409,9 +423,56 @@ impl Outbox {
         self.entries.values()
     }
 
+    /// Total entries currently retained in the outbox (pending plus finished).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the outbox currently retains no entries.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Number of entries still awaiting delivery without allocating an ID list.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| !entry.is_finished())
+            .count()
+    }
+
+    /// Number of retained finished entries.
+    #[must_use]
+    pub fn finished_count(&self) -> usize {
+        self.finished_order.len()
+    }
+
+    /// Number of pending entries due for delivery at `now`, without allocating.
+    #[must_use]
+    pub fn due_count(&self, now: u64) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| entry.is_due(now))
+            .count()
+    }
+
     fn commit(&mut self, record: Record) -> Result<()> {
         commit_with_parent_sync(&self.path, &record, sync_parent_dir)?;
         self.apply(record)?;
+        Ok(())
+    }
+
+    fn commit_many(&mut self, records: Vec<Record>) -> Result<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        commit_many_with_parent_sync(&self.path, &records, sync_parent_dir)?;
+        for record in records {
+            self.apply(record)?;
+        }
         Ok(())
     }
 
@@ -801,11 +862,27 @@ fn commit_with_parent_sync(
     record: &Record,
     sync_parent: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<()> {
-    let mut line = serde_json::to_string(record)?;
-    line.push('\n');
+    commit_many_with_parent_sync(path, std::slice::from_ref(record), sync_parent)
+}
+
+/// Appends a non-empty slice of journal records in a single write and data
+/// sync, syncing the parent directory once when this call creates the journal.
+fn commit_many_with_parent_sync(
+    path: &Path,
+    records: &[Record],
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<()> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    let mut buffer = String::new();
+    for record in records {
+        buffer.push_str(&serde_json::to_string(record)?);
+        buffer.push('\n');
+    }
     let created = !path.exists();
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    file.write_all(line.as_bytes())?;
+    file.write_all(buffer.as_bytes())?;
     file.sync_data()?;
     if created {
         let dir = path
@@ -1669,6 +1746,97 @@ mod tests {
         assert!(
             format!("{error:#}").contains("not durable"),
             "creation sync failure must propagate, got {error:#}"
+        );
+    }
+
+    #[test]
+    fn outbox_and_entry_observability_helpers_track_queue_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut outbox = Outbox::open(path(&dir)).unwrap();
+        assert!(outbox.is_empty());
+        assert_eq!(outbox.len(), 0);
+        assert_eq!(outbox.pending_count(), 0);
+        assert_eq!(outbox.finished_count(), 0);
+        assert_eq!(outbox.due_count(0), 0);
+
+        outbox.enqueue(&target(), envelope("obs-1")).unwrap();
+        outbox.enqueue(&target(), envelope("obs-2")).unwrap();
+        assert!(!outbox.is_empty());
+        assert_eq!(outbox.len(), 2);
+        assert_eq!(outbox.pending_count(), 2);
+        assert_eq!(outbox.finished_count(), 0);
+        assert_eq!(outbox.due_count(1_000), 2);
+        assert!(outbox.entry("obs-1").unwrap().is_due(1_000));
+        assert!(!outbox.entry("obs-1").unwrap().is_finished());
+
+        outbox.record("obs-1", 1_000, Outcome::Delivered).unwrap();
+        assert_eq!(outbox.len(), 2);
+        assert_eq!(outbox.pending_count(), 1);
+        assert_eq!(outbox.finished_count(), 1);
+        assert_eq!(outbox.due_count(1_000), 1);
+        assert!(outbox.entry("obs-1").unwrap().is_finished());
+        assert!(!outbox.entry("obs-1").unwrap().is_due(1_000));
+    }
+
+    #[test]
+    fn batch_commit_syncs_parent_once_on_creation_and_replays_all_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+
+        let syncs = std::cell::Cell::new(0_u32);
+        let batch = vec![
+            queued_record("batch-1"),
+            queued_record("batch-2"),
+            queued_record("batch-3"),
+        ];
+        commit_many_with_parent_sync(&journal, &batch, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(journal.exists());
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "batch creation must sync parent directory once"
+        );
+
+        commit_many_with_parent_sync(&journal, &[], |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "empty batch must be a no-op");
+
+        let append_batch = vec![queued_record("batch-4"), queued_record("batch-5")];
+        commit_many_with_parent_sync(&journal, &append_batch, |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            syncs.get(),
+            1,
+            "appending a batch must not re-sync parent directory"
+        );
+
+        let reopened = Outbox::open(journal).unwrap();
+        assert_eq!(reopened.entries().count(), 5);
+    }
+
+    #[test]
+    fn batch_commit_propagates_parent_sync_failure_on_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = path(&dir);
+        let batch = vec![queued_record("b-err-1"), queued_record("b-err-2")];
+        let error = commit_many_with_parent_sync(&journal, &batch, |_| {
+            Err(io::Error::other("injected batch directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "batch creation sync failure must propagate, got {error:#}"
         );
     }
 }

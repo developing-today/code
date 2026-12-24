@@ -149,7 +149,20 @@ excluded }`).
   `0.x.y`), `build_metadata(text)` (returns validated dot-separated build
   metadata identifiers or `[]` when absent), `strip_prerelease(version)`, and
   `prerelease_tag(text)` (returns the leading prerelease identifier or
-  `Err(NoPrerelease)`).
+  `Err(NoPrerelease)`), `in_range(version, min_ver, max_ver)`
+  (`Try(Bool, [InvalidVersion, InvalidMin, InvalidMax])`, returns
+  `Ok(Bool.False)` when `min_ver > max_ver`), `clamp(version, min_ver, max_ver)`
+  (`Try(Str, [InvalidVersion, InvalidMin, InvalidMax, InvertedBounds])`,
+  preserving the winning operand's spelling), `has_build_metadata(text)`
+  (`Try(Bool, [InvalidVersion])`), `strip_build_metadata(text)`
+  (`Try(Str, [InvalidVersion])`), `is_development(version)` (`Bool`, true
+  for `0.y.z` releases where `major == "0"`), `compare_core(left, right)`
+  (`Try(Precedence, [InvalidLeft, InvalidRight])`, comparing only
+  `MAJOR.MINOR.PATCH` cores), `same_core(left, right)`
+  (`Try(Bool, [InvalidLeft, InvalidRight])`), and
+  `prerelease_identifiers(text)` (`Try(List(Str), [InvalidVersion])`,
+  returning validated dot-separated prerelease identifiers or `[]` for
+  stable versions).
 - Additional `VersionRange` single-range and query helpers:
   `satisfies(range, candidate)`, `lowest(range, candidates)`,
   `is_valid_range(range)` (validates single expressions and `" || "`

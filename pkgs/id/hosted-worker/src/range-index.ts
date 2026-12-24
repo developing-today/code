@@ -13,9 +13,9 @@
 // Memory per flight is the bucket list and the keys of the ranges
 // it loads, not the sync set.
 
-import { type RangeBucket, RANGE_BUCKET_SHIFT } from "./bridge-store.ts";
+import { RANGE_BUCKET_SHIFT, type RangeBucket } from "./bridge-store.ts";
 import { hexToBytes } from "./ed25519.ts";
-import { KEY_LEN, keyBytes, RangeParty, type RangeEntry, type RangeParams, type SyncKey } from "./range.ts";
+import { KEY_LEN, keyBytes, type RangeEntry, type RangeParams, RangeParty, type SyncKey } from "./range.ts";
 
 /** What the index reads of a store. */
 export interface RangeIndexSource {
@@ -23,6 +23,45 @@ export interface RangeIndexSource {
   rangeBuckets(): RangeBucket[];
   /** The sync-set keys of one bucket. */
   bucketKeys(author: string, bucket: number): SyncKey[];
+  /** The buckets with entries whose author is within `from`..`to`
+   * (both inclusive, null for no bound), in key order (#30222). When a
+   * source has it, a flight reads only the buckets its compared
+   * ranges reach, not every bucket. */
+  rangeBucketsWithin?(from: string | null, to: string | null): RangeBucket[];
+}
+
+/** The author a range bound names, padded with zero bytes: every key
+ * at or past the bound has an author at or past it, and every key
+ * below it an author at or below it. */
+function boundAuthor(bound: Uint8Array): string {
+  const author = new Uint8Array(32);
+  author.set(bound.subarray(0, 32));
+  let hex = "";
+  for (const b of author) hex += b.toString(16).padStart(2, "0");
+  return hex;
+}
+
+/** The author spans a flight's compared (non-skip) ranges reach,
+ * merged and in order: a bucket outside them touches only skipped
+ * ranges. */
+export function flightAuthorSpans(msg: readonly RangeEntry[]): { from: string | null; to: string | null }[] {
+  const spans: { from: string | null; to: string | null }[] = [];
+  let lower: Uint8Array | null = null;
+  for (const entry of msg) {
+    if (entry.mode.t !== "skip") {
+      const from = lower === null ? null : boundAuthor(lower);
+      const to = entry.upper === null ? null : boundAuthor(entry.upper);
+      const last = spans[spans.length - 1];
+      // Bounds increase, so a span only ever joins the one before it.
+      if (last !== undefined && (last.to === null || from === null || from <= last.to)) {
+        if (last.to !== null && (to === null || to > last.to)) last.to = to;
+      } else {
+        spans.push({ from, to });
+      }
+    }
+    lower = entry.upper;
+  }
+  return spans;
 }
 
 /** A range of at most this many keys is loaded and answered whole. */
@@ -115,7 +154,11 @@ export class IndexedRangeParty {
   /** Answers a flight as `RangeParty.respond` does, from the index.
    * The flight's bounds must already be checked. */
   respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[] {
-    const buckets = this.source.rangeBuckets();
+    const within = this.source.rangeBucketsWithin?.bind(this.source);
+    const buckets =
+      within === undefined
+        ? this.source.rangeBuckets()
+        : flightAuthorSpans(msg).flatMap((span) => within(span.from, span.to));
     const out: RangeEntry[] = [];
     const pushSkip = (upper: Uint8Array | null) => {
       const last = out[out.length - 1];
@@ -165,6 +208,12 @@ export class IndexedRangeParty {
     let next = 0;
     for (const entry of msg) {
       const upper = entry.upper;
+      if (entry.mode.t === "skip") {
+        // A skipped range is answered with a skip: no bucket is read.
+        pushSkip(upper);
+        lower = upper;
+        continue;
+      }
       // The buckets this range touches, in key order. Bounds increase,
       // so a bucket wholly below this range is below every later one.
       const units: Unit[] = [];
@@ -214,9 +263,7 @@ export class IndexedRangeParty {
         // lower bound, so the entry alone is its whole flight.
         pushAll(new RangeParty(keys).respond([entry], params, learned));
       };
-      if (entry.mode.t === "skip") {
-        pushSkip(upper);
-      } else if (entry.mode.t === "ids") {
+      if (entry.mode.t === "ids") {
         loadWhole();
       } else {
         const theirs = entry.mode;

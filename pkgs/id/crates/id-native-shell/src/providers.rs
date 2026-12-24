@@ -147,6 +147,13 @@ impl LocalBounds {
             in_flight: self.in_flight.min(other.in_flight),
         }
     }
+
+    /// Whether all three local bounds are non-zero so at least one bounded
+    /// execution can be admitted.
+    #[must_use]
+    pub const fn is_permissive(self) -> bool {
+        self.max_bytes > 0 && self.per_minute > 0 && self.in_flight > 0
+    }
 }
 
 /// One local provider execution. Implementors hold the actual local
@@ -211,6 +218,13 @@ impl FileReadExecutor {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Whether the local user has acknowledged journal durability disclosure
+    /// for bytes returned by this executor.
+    #[must_use]
+    pub const fn is_disclosure_acknowledged(&self) -> bool {
+        self.disclosure_acknowledged
     }
 
     /// Check a request path's shape: it must be non-empty, relative,
@@ -398,6 +412,24 @@ impl NotifyExecutor {
     #[must_use]
     pub fn surfaced_heads(&self) -> &[Option<u64>] {
         &self.surfaced
+    }
+
+    /// Number of notification hints surfaced so far.
+    #[must_use]
+    pub fn surfaced_count(&self) -> usize {
+        self.surfaced.len()
+    }
+
+    /// Most recently surfaced hint head, or `None` if no hints have been
+    /// surfaced yet.
+    #[must_use]
+    pub fn last_surfaced_head(&self) -> Option<Option<u64>> {
+        self.surfaced.last().copied()
+    }
+
+    /// Clear the buffer of surfaced hint heads after catch-up completes.
+    pub fn clear_surfaced(&mut self) {
+        self.surfaced.clear();
     }
 
     fn check_args(args: &Value) -> Result<Option<u64>, String> {
@@ -1371,5 +1403,34 @@ mod notify_tests {
                 .iter()
                 .all(|entry| entry.outcome == "executed")
         );
+    }
+
+    #[test]
+    fn bounds_file_read_and_notify_query_helpers_reflect_state() {
+        assert!(LocalBounds::DESIGN_DEFAULT.is_permissive());
+        assert!(LocalBounds::NOTIFY_DEFAULT.is_permissive());
+        let zero_rate = LocalBounds {
+            per_minute: 0,
+            ..LocalBounds::DESIGN_DEFAULT
+        };
+        assert!(!zero_rate.is_permissive());
+
+        let unacked = FileReadExecutor::new(std::env::temp_dir(), false).unwrap();
+        assert!(!unacked.is_disclosure_acknowledged());
+        let acked = FileReadExecutor::new(std::env::temp_dir(), true).unwrap();
+        assert!(acked.is_disclosure_acknowledged());
+
+        let mut notifier = NotifyExecutor::new();
+        assert_eq!(notifier.surfaced_count(), 0);
+        assert_eq!(notifier.last_surfaced_head(), None);
+
+        notifier.execute(&json!({"head": 14}), 1024).unwrap();
+        notifier.execute(&json!({}), 1024).unwrap();
+        assert_eq!(notifier.surfaced_count(), 2);
+        assert_eq!(notifier.last_surfaced_head(), Some(None));
+
+        notifier.clear_surfaced();
+        assert_eq!(notifier.surfaced_count(), 0);
+        assert_eq!(notifier.last_surfaced_head(), None);
     }
 }

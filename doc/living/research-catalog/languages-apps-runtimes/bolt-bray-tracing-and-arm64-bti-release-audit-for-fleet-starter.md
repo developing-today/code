@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Audit LLVM BOLT release-pipeline options for `fleet` and `id` native binaries:
+
 1. **Keep `-Wl,--emit-relocs` on First-Party Builds**: Measure `--lite` vs. `--lite=0` ELF size delta (including `.bolt.org.*` overhead) alongside `gungraun`/benchmark throughput gains.
 2. **ARM64 BTI/`pac-ret` & BRay Readiness**: Verify BTI/`OpNegateRAState` compatibility on hardened ARM64 targets and track upstream `BRay` post-link tracing merges.

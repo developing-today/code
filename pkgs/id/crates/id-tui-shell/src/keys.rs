@@ -62,6 +62,23 @@ pub enum Key {
     CtrlG,
 }
 
+impl Key {
+    /// True when this key requests leaving the session (`Esc` or `Ctrl-C`).
+    #[must_use]
+    pub const fn is_quit(&self) -> bool {
+        matches!(self, Self::Esc | Self::CtrlC)
+    }
+
+    /// True when this key moves focus or cursor navigation (`Tab`, `BackTab`, or arrows).
+    #[must_use]
+    pub const fn is_navigation(&self) -> bool {
+        matches!(
+            self,
+            Self::Tab | Self::BackTab | Self::Up | Self::Down | Self::Left | Self::Right
+        )
+    }
+}
+
 /// What the shell should do after a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -115,6 +132,42 @@ impl Keys {
             capability: capability.to_owned(),
             form_field_count: 0,
         }
+    }
+
+    /// Current focused panel or form field.
+    #[must_use]
+    pub const fn focus(&self) -> Focus {
+        self.prompt.focus
+    }
+
+    /// Number of navigable fields in the currently presented form.
+    #[must_use]
+    pub const fn form_field_count(&self) -> usize {
+        self.form_field_count
+    }
+
+    /// Move focus explicitly, clamping [`Focus::FormField`] indices to the
+    /// active form's field count (or falling back to [`Focus::Document`] when
+    /// no form fields exist).
+    pub const fn set_focus(&mut self, focus: Focus) {
+        self.prompt.focus = match focus {
+            Focus::FormField(_) if self.form_field_count == 0 => Focus::Document,
+            Focus::FormField(index) if index >= self.form_field_count => {
+                Focus::FormField(self.form_field_count - 1)
+            }
+            other => other,
+        };
+    }
+
+    /// True when the local chat input buffer contains non-whitespace text ready to send.
+    #[must_use]
+    pub fn has_draft_text(&self) -> bool {
+        !self.prompt.text.trim().is_empty()
+    }
+
+    /// Clear any unsent text in the local chat input buffer.
+    pub fn clear_draft(&mut self) {
+        self.prompt.text.clear();
     }
 
     /// Update the form's navigable field count, clamping stale focus after a
@@ -228,5 +281,74 @@ impl Keys {
             _ => return Ok(Action::Redraw),
         };
         frames::input(bytes, None).map(Action::Send)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_predicates_classify_quit_and_navigation() {
+        assert!(Key::Esc.is_quit());
+        assert!(Key::CtrlC.is_quit());
+        assert!(!Key::Tab.is_quit());
+
+        assert!(Key::Tab.is_navigation());
+        assert!(Key::BackTab.is_navigation());
+        assert!(Key::Up.is_navigation());
+        assert!(Key::Down.is_navigation());
+        assert!(Key::Left.is_navigation());
+        assert!(Key::Right.is_navigation());
+        assert!(!Key::Enter.is_navigation());
+        assert!(!Key::Char('a').is_navigation());
+    }
+
+    #[test]
+    fn set_focus_clamps_out_of_range_form_fields() {
+        let mut keys = Keys::new("cap-token");
+        assert_eq!(keys.form_field_count(), 0);
+        keys.set_focus(Focus::FormField(2));
+        assert_eq!(keys.focus(), Focus::Document);
+
+        keys.set_form_field_count(2);
+        assert_eq!(keys.form_field_count(), 2);
+        keys.set_focus(Focus::FormField(9));
+        assert_eq!(keys.focus(), Focus::FormField(1));
+        keys.set_focus(Focus::FormField(0));
+        assert_eq!(keys.focus(), Focus::FormField(0));
+    }
+
+    #[test]
+    fn draft_helpers_reflect_trimmed_text_and_clear_buffer() {
+        let mut keys = Keys::new("cap-token");
+        keys.set_focus(Focus::Chat);
+        assert!(!keys.has_draft_text());
+
+        keys.handle(Key::Paste("   \n\t ".to_owned())).unwrap();
+        assert!(!keys.has_draft_text());
+        // Production paste keeps spaces verbatim (only line boundaries
+        // collapse, and only after non-whitespace); the whitespace residue
+        // is not draft text, and clear_draft empties the buffer.
+        keys.clear_draft();
+
+        keys.handle(Key::Paste("hello\nworld".to_owned())).unwrap();
+        assert!(keys.has_draft_text());
+        assert_eq!(keys.prompt.text, "hello world");
+
+        keys.clear_draft();
+        assert!(!keys.has_draft_text());
+        assert!(keys.prompt.text.is_empty());
+    }
+
+    #[test]
+    fn document_focus_encodes_arrows_and_backspace() {
+        let mut keys = Keys::new("cap-token");
+        keys.set_focus(Focus::Document);
+        let up = keys.handle(Key::Up).unwrap();
+        assert!(matches!(up, Action::Send(_)));
+        let bs = keys.handle(Key::Backspace).unwrap();
+        assert!(matches!(bs, Action::Send(_)));
     }
 }

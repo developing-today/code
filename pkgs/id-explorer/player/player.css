@@ -673,6 +673,7 @@ main:has(.keypad) #surface .screen-grid {
 /* Midway game library. All covers are fixed-size previews, with no timers. */
 .arcade-library {
   min-height: 100vh;
+  min-height: 100dvh;
   background: radial-gradient(ellipse at 20% 0, #193450, transparent 45rem), #0b111e;
 }
 .game-gallery {
@@ -3049,4 +3050,23 @@ body[data-cabinet="play"][data-midway="pacifism"] :is(.thumbstick, .direction-pa
   #surface .wire-form {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Narrow visual viewport (#26274): player.mjs sets .narrow-viewport from
+   visualViewport.width (<=480px, incl. the 390px phone case). Keep the
+   page itself from scrolling sideways and every control tappable. */
+html.narrow-viewport,
+html.narrow-viewport body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+html.narrow-viewport :is(button, input, select, textarea, a) {
+  min-height: 44px;
+}
+html.narrow-viewport #keys button {
+  min-width: 44px;
+}
+html.narrow-viewport :is(header, .row, #surface, #keys, #line) {
+  max-width: 100%;
+  min-width: 0;
 }

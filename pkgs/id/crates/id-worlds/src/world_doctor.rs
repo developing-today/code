@@ -452,8 +452,9 @@ fn inspect_journal_file(path: &Path) -> Result<JournalSummary> {
         if line.is_empty() {
             continue;
         }
-        let entry: crate::world::JournalEntry = serde_json::from_slice(line)
-            .map_err(|error| anyhow::anyhow!("entry {} is malformed: {error}", index + 1))?;
+        let entry: crate::world::JournalEntry = serde_json::from_slice(line).map_err(|error| {
+            anyhow::anyhow!("entry {} is malformed: {error}", index.saturating_add(1))
+        })?;
         match &entry {
             crate::world::JournalEntry::Created {
                 world_id: _,
@@ -462,7 +463,7 @@ fn inspect_journal_file(path: &Path) -> Result<JournalSummary> {
                 anyhow::ensure!(
                     entries == 0,
                     "entry {} is `Created`, but it is not the first entry",
-                    index + 1
+                    index.saturating_add(1)
                 );
                 version = Some(*created_version);
             }
@@ -480,7 +481,7 @@ fn inspect_journal_file(path: &Path) -> Result<JournalSummary> {
             } => execution_profile = *checkpointed,
             _ => {}
         }
-        entries += 1;
+        entries = entries.saturating_add(1);
     }
     anyhow::ensure!(entries > 0, "journal is empty");
     Ok(JournalSummary {
@@ -525,7 +526,9 @@ pub fn check_clock(inputs: &DoctorInputs) -> Finding {
         Some(now) if now >= ABSURD_FUTURE_NOW_MS => fail(
             "clock",
             format!(
-                "the system clock reads {now} ms since the epoch, at or after                  the absurd-future bound of {ABSURD_FUTURE_NOW_MS} ms                  (2100-01-01T00:00:00Z)"
+                "the system clock reads {now} ms since the epoch, at or after \
+                 the absurd-future bound of {ABSURD_FUTURE_NOW_MS} ms \
+                 (2100-01-01T00:00:00Z)"
             ),
             "set the system clock (schedules and expiries depend on it)",
         ),
@@ -937,5 +940,159 @@ mod tests {
             ..inputs()
         });
         assert_eq!(max.severity, Severity::Fail);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn doctor_report_json_round_trip_and_exit_invariants(
+            items in proptest::collection::vec(
+                (
+                    "[a-z_]{1,12}",
+                    0u8..3u8,
+                    "[A-Za-z0-9 _.:/-]{0,40}",
+                    "[A-Za-z0-9 _.:/-]{0,40}",
+                ),
+                0..12
+            )
+        ) {
+            let findings: Vec<Finding> = items
+                .into_iter()
+                .map(|(check, sev, detail, fix)| Finding {
+                    check,
+                    severity: match sev {
+                        0 => Severity::Ok,
+                        1 => Severity::Warn,
+                        _ => Severity::Fail,
+                    },
+                    detail,
+                    fix,
+                })
+                .collect();
+            let report = DoctorReport { findings };
+
+            let json = serde_json::to_string(&report).expect("DoctorReport serializes");
+            let decoded: DoctorReport =
+                serde_json::from_str(&json).expect("DoctorReport deserializes");
+            proptest::prop_assert_eq!(&decoded, &report);
+
+            let expected_healthy = report
+                .findings
+                .iter()
+                .all(|f| f.severity == Severity::Ok);
+            let expected_failures = report
+                .findings
+                .iter()
+                .filter(|f| f.severity == Severity::Fail)
+                .count();
+            proptest::prop_assert_eq!(report.healthy(), expected_healthy);
+            proptest::prop_assert_eq!(report.failure_count(), expected_failures);
+            proptest::prop_assert_eq!(report.has_failures(), expected_failures > 0);
+            proptest::prop_assert_eq!(report.exit_result().is_ok(), expected_failures == 0);
+
+            let rendered = report.render_text();
+            for finding in &report.findings {
+                proptest::prop_assert!(rendered.contains(&finding.check));
+                if !finding.fix.is_empty() {
+                    proptest::prop_assert!(rendered.contains(&finding.fix));
+                }
+            }
+        }
+
+        #[test]
+        fn check_clock_partitions_all_u64_timestamps(
+            now_ms in proptest::option::of(proptest::prop_oneof![
+                proptest::strategy::Just(0u64),
+                1u64..ABSURD_FUTURE_NOW_MS,
+                ABSURD_FUTURE_NOW_MS..=u64::MAX,
+            ])
+        ) {
+            let finding = check_clock(&DoctorInputs {
+                now_ms,
+                ..inputs()
+            });
+            proptest::prop_assert_eq!(finding.check, "clock");
+            proptest::prop_assert!(!finding.detail.contains("  "));
+            match now_ms {
+                Some(now) if now > 0 && now < ABSURD_FUTURE_NOW_MS => {
+                    proptest::prop_assert_eq!(finding.severity, Severity::Ok);
+                    proptest::prop_assert!(finding.fix.is_empty());
+                }
+                _ => {
+                    proptest::prop_assert_eq!(finding.severity, Severity::Fail);
+                    proptest::prop_assert!(!finding.fix.is_empty());
+                }
+            }
+        }
+
+        #[test]
+        fn check_profile_matches_world_execution_profile_validate(
+            wasm_fuel in proptest::option::of(proptest::prop_oneof![
+                proptest::strategy::Just(0u64),
+                1u64..1_000_000u64,
+            ]),
+            wasm_memory_bytes in proptest::option::of(proptest::prop_oneof![
+                0u64..(64 * 1024u64),
+                (64 * 1024u64)..(128 * 1024 * 1024u64),
+            ]),
+            wasm_message_bytes in proptest::option::of(proptest::prop_oneof![
+                proptest::strategy::Just(0u64),
+                1u64..1_000_000u64,
+            ]),
+            native_memory_bytes in proptest::option::of(proptest::prop_oneof![
+                0u64..(16 * 1024 * 1024u64),
+                (16 * 1024 * 1024u64)..(512 * 1024 * 1024u64),
+            ]),
+            native_cpu_seconds in proptest::option::of(proptest::prop_oneof![
+                proptest::strategy::Just(0u64),
+                1u64..3600u64,
+            ]),
+            native_call_deadline_ms in proptest::option::of(proptest::prop_oneof![
+                proptest::strategy::Just(0u64),
+                1u64..60_000u64,
+            ]),
+            total_memory_bytes in proptest::option::of(proptest::prop_oneof![
+                proptest::strategy::Just(0u64),
+                1u64..(512 * 1024 * 1024u64),
+            ]),
+        ) {
+            let profile = WorldExecutionProfile {
+                wasm_fuel,
+                wasm_memory_bytes,
+                wasm_message_bytes,
+                native_memory_bytes,
+                native_cpu_seconds,
+                native_call_deadline_ms,
+                total_memory_bytes,
+            };
+            let finding = check_profile(&DoctorInputs {
+                profile: Some(profile),
+                ..inputs()
+            });
+            proptest::prop_assert_eq!(finding.check, "profile");
+            let valid = profile.validate().is_ok();
+            proptest::prop_assert_eq!(finding.severity == Severity::Ok, valid);
+            proptest::prop_assert_eq!(finding.severity == Severity::Fail, !valid);
+            proptest::prop_assert_eq!(finding.fix.is_empty(), valid);
+        }
+
+        #[test]
+        fn check_ceiling_rejects_wildcards_and_unknown_names(
+            prefix in proptest::collection::vec(
+                proptest::sample::select(vec!["time.now".to_owned(), "chat.say".to_owned()]),
+                0..4
+            ),
+            unknown in r"unknown\.[a-z]{1,10}",
+            use_wildcard in proptest::bool::ANY,
+        ) {
+            let mut ceiling = prefix;
+            ceiling.push(if use_wildcard { "*".to_owned() } else { unknown });
+            let finding = check_ceiling(&DoctorInputs {
+                caps_ceiling: Some(ceiling),
+                ..inputs()
+            });
+            proptest::prop_assert_eq!(finding.check, "ceiling");
+            proptest::prop_assert_eq!(finding.severity, Severity::Fail);
+            proptest::prop_assert!(!finding.fix.is_empty());
+        }
     }
 }

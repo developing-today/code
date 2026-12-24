@@ -73,9 +73,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 title = "Frame & Mitre Calculator"
 app_id = "frame-mitre-calc"
 help = "Enter artwork width and height, frame width and mat border in cm. Try frame 30 40 3 5"
@@ -110,7 +107,7 @@ example : Model -> Model
 example = |model| apply(model, ["frame", "30", "40", "3", "5"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "templates" => handle_templates(model, words)
     "template" => handle_template(model, words)
     "preset" => handle_preset(model, words)
@@ -128,11 +125,11 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 parse_frame_words : List(Str) -> Try(Frame, Str)
 parse_frame_words = |words| {
-    art_w = Portions.amount(arg(words, 1), 2)
-    art_h = Portions.amount(arg(words, 2), 2)
-    frame_w = Portions.amount(arg(words, 3), 2)
-    mat = Portions.amount(arg(words, 4), 2)
-    if arg(words, 0) != "frame" or List.len(words) != 5 {
+    art_w = Portions.amount(Commands.arg(words, 1), 2)
+    art_h = Portions.amount(Commands.arg(words, 2), 2)
+    frame_w = Portions.amount(Commands.arg(words, 3), 2)
+    mat = Portions.amount(Commands.arg(words, 4), 2)
+    if Commands.arg(words, 0) != "frame" or List.len(words) != 5 {
         Err(help)
     } else if art_w == Portions.invalid or art_w == 0 or art_w > 999999 {
         Err("Enter an artwork width above 0 and at most 9999.99 cm.")
@@ -217,7 +214,7 @@ handle_template = |model, words| {
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Usage: template <name> (see templates)." }
     } else {
-        name = arg(words, 1)
+        name = Commands.arg(words, 1)
         match find_template(name) {
             Err(_) => { ..model, ok: Bool.False, extra_lines: [], message: "Unknown template: ${name}. Run templates to list options." }
             Ok(t) => apply(model, Str.split_on(t.command, " "))
@@ -239,12 +236,12 @@ active_entry = |model, current, summary| Workspace.current_entry(model.workspace
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         workspace = Workspace.clear_slots(model.workspace)
         { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
     } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == Portions.invalid or seq == 0 {
             { ..model, ok: Bool.False, extra_lines: [], message: "Enter a valid positive history sequence number." }
         } else {
@@ -532,8 +529,8 @@ expect {
     cmp = update(m4, 1, "compare")
     cleared = update(m4, 1, "history clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 frame 30.00 40.00 3.00 5.00")
-        and Str.contains(arg(lines(h), 1), "#1 frame 10.00 10.00 2.00 0.00")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 frame 30.00 40.00 3.00 5.00")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 frame 10.00 10.00 2.00 0.00")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Delta outer W: +32.00 cm"))
         and List.any(lines(cmp), |l| Str.contains(l, "Delta total stock: +148.00 cm"))

@@ -171,13 +171,10 @@ records = |m| {
 
 # Two decimal digits per code. Replaying a canonical transcript also
 # validates moves that depend on earlier turns and rejects trailing data.
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 snapshot : Model -> Str
 snapshot = |m| {
-    start = "C1${pair(m.cursor)}"
-    List.fold(m.moves, start, |s, n| "${s}${pair(n)}")
+    start = "C1${RocText.zero_pad(m.cursor, 2)}"
+    List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
 }
 
 number : List(U8), U64 -> U64

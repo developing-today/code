@@ -13,6 +13,7 @@
 ## Seed Scope
 
 Define a concrete transport selection and fallback ladder for `id` web clients and live media features:
+
 1. **Primary Browser Pipe**: WebTransport over HTTP/3 (Baseline since Safari 26.4) for multiplexed streams + datagrams to Rust edge/origin servers.
 2. **UDP/443 Fallback Telemetry**: Detect corporate/carrier UDP/443 blocks cleanly and fall back to WebSockets (data) or WHIP/LL-HLS (media), recording fallback rates.
 3. **2027 MOQT Migration Path**: Track `draft-ietf-moq-transport` and Cloudflare `moq-rs` for unified sub-second pub/sub fan-out.

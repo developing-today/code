@@ -330,8 +330,12 @@ without that pinned key, the route stays closed.
   cooling-off window, drop, tombstone). Creation is intent-first
   under a deterministic request id, so concurrent sign-ups create
   exactly one database; every step checks the actor §4 names for
-  it. Bound as `TENANT_OPS` in `wrangler.toml` but not routed by
-  the front door — the tenancy Worker drives it. The Turso
+  it. Bound as `TENANT_OPS` in `wrangler.toml` and
+  `wrangler.deploy.toml`; the front door routes owner-scoped
+  `/v1/tenant` and `/v1/tenant/*` calls to it (#15481), minting the
+  owner actor from the authenticated binding and failing closed
+  (`503 tenant_ops_unavailable`) when unconfigured (operator and
+  platform roles are never minted at the front door). The Turso
   management API sits behind a provider seam; unconfigured, it
   fails closed. `test/tenant-ops.test.ts` exercises the machine
   against the real tenancy migrations.
@@ -387,7 +391,10 @@ serves no authoritative snapshot.
 - `src/bridge-session.ts` — the session protocol (challenge/auth,
   heads, resume tokens, range flights, bounded acknowledged
   batches, withholding detection), the server session, and a
-  reference client.
+  reference client. A client may open with HELLO_PAGED or
+  RESUME_PAGED and send no heads; the server answers with its heads
+  in HEADS pages of at most 2,048, so no opening frame grows with
+  the author count (#30609).
 - Routes: `GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
   `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
   `GET /v1/bridge/export`, `GET /v1/bridge/export/objects`,

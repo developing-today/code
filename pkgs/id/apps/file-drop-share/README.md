@@ -24,5 +24,5 @@ Declared in `app.toml` and `core/App.roc`:
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web WASM bundle:** `web/file-drop-share-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`; 15 inline `expect` checks in `core/App.roc` and 20 in `core/Blake3.roc`)
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`; 14 inline `expect` checks in `core/App.roc` and 20 in `core/Blake3.roc`)
 - **Build & test scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`

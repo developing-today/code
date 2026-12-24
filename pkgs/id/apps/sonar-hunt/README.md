@@ -24,9 +24,14 @@ Dual-mode hidden-submarine hunt & 2-player LAN/hosted Ping Duel built for `roc-w
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["players"]`, and `wasm_bundle = "web/sonar-hunt-web.wasm"`.
+Declared in `app.toml` (`id = "sonar-hunt"`, `name = "Sonar Hunt"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/sonar-hunt`):
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sonar-hunt-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["players"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` returns `{"v":1,"subscribe":["players"],"requests":[]}` unconditionally, matching the `players` permission.
+
+`game/Game.roc` includes 31 inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
 roc test game/main.roc

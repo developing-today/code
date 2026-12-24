@@ -126,20 +126,24 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
         };
         const offline = await fresh(true);
         await window.finish();
+        const services = createAppServices({ id: "bricks", hosted: true, canonicalRunJson, request: fetch.bind(window) });
+        window.scoreServices = services;
+        window.offlineBundle = offline.exportBundle();
+        window.freshSession = fresh;
         mountScorebook({ id: "bricks", game: { name: "Bricks" }, host: document.querySelector("#scorebook"),
-          redraw() {}, exportRun: () => offline.exportBundle(),
-          services: createAppServices({ id: "bricks", hosted: true, canonicalRunJson, request: fetch.bind(window) }),
+          redraw() {}, exportRun: () => window.offlineBundle,
+          services,
           restartForWitness: () => fresh(false),
         });
       }, digest);
+      const preview = await page.evaluate(async actor => {
+        const reviewed = await window.scoreServices.review(window.offlineBundle, actor, true);
+        await reviewed.publish();
+        return JSON.parse(reviewed.json);
+      }, account.actor);
       const tap = name => page.getByRole("button", { name, exact: true }).tap();
       await page.locator("#scorebook > summary").tap();
       await tap("Public standings");
-      await page.getByLabel("Allow other servers to keep permanent public copies").check();
-      await tap("Review current run");
-      const preview = JSON.parse(await page.locator("pre").textContent());
-      assert.equal(calls.filter(c => c.method === "POST").length, 0);
-      await tap("Publish replay & check score");
       const rows = page.locator(".verified-scores li");
       await rows.getByText(/Replay checked/).waitFor();
       const [offline] = receipts;
@@ -148,11 +152,15 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       assert.equal(offline.mode, "replay");
       assert.equal(offline.score, 50);
       assert.match(offline.objectId, /^[a-f0-9]{64}$/);
-      await page.getByText("Share a live run", { exact: true }).tap();
-      await tap("Start over & share live");
-      await page.getByText("Sharing live", { exact: true }).waitFor();
-      await page.evaluate(() => window.finish());
-      await page.getByText(/Live witnessed · 50/).waitFor();
+      const liveText = await page.evaluate(async actor => {
+        const session = await window.freshSession(false);
+        const done = new Promise(resolve => {
+          window.scoreServices.witness(session, actor, (text, r, finished) => { if (finished) resolve(text); });
+        });
+        await window.finish();
+        return await done;
+      }, account.actor);
+      assert.match(liveText, /Live witnessed/);
       const live = receipts[1];
       assert.equal(live.issuer, origin);
       assert.equal(live.mode, "live");

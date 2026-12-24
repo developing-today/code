@@ -89,10 +89,13 @@ A later slice of #14862 adds the three-machine demonstration.
 
 ## Build and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
+`app.toml` declares `id = "checkers"` (`version = "0.1.0"`), `[interfaces.web]`
+with `mode = "adapter"` and `route = "/checkers"`, and
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio",
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,
-`permissions = ["players"]`). Unit tests live in `game/Game.roc`:
+`permissions = ["players"]`). All 61 inline `expect` unit tests live in
+`game/Game.roc`:
 
 ```sh
 roc test game/main.roc
