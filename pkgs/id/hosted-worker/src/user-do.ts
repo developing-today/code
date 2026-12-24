@@ -2502,11 +2502,14 @@ export class UserDO {
             { contentIndex: this.blobContentIndex(), withBlobBytes: false },
           );
           const last = page[page.length - 1];
-          return json({
-            objects: exportSetsToWire(sets).objects,
-            next: more && last ? `${last.author}:${last.seq}` : null,
-            watermarks: { events: { residency: log.residency, watermark } },
-          });
+          return this.withNextNonce(
+            req,
+            json({
+              objects: exportSetsToWire(sets).objects,
+              next: more && last ? `${last.author}:${last.seq}` : null,
+              watermarks: { events: { residency: log.residency, watermark } },
+            }),
+          );
         } catch (e) {
           if (e instanceof ExportProductionError) {
             throw new FailClosed(502, "export_production_failed", e.message);
@@ -2532,10 +2535,13 @@ export class UserDO {
             `blob ${hash} is referenced by this store but R2 cannot produce it`,
           );
         }
-        return new Response(obj.body, {
-          status: 200,
-          headers: { "content-type": "application/octet-stream", "content-length": String(held[0].size) },
-        });
+        return this.withNextNonce(
+          req,
+          new Response(obj.body, {
+            status: 200,
+            headers: { "content-type": "application/octet-stream", "content-length": String(held[0].size) },
+          }),
+        );
       }
       if (url.pathname === "/v1/bridge/export" && req.method === "GET") {
         // §6 export production (slice 4b, #13157): the applied
