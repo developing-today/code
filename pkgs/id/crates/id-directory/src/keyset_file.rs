@@ -879,7 +879,7 @@ mod tests {
         assert_eq!(file.records().count(), 1);
 
         // The keyset remains healthy and can still mint a normal enrolment.
-        let valid_offer = file.start_enrol(&key(1), "laptop").unwrap();
+        let valid_offer = file.enrol_offer(&key(1), "laptop").unwrap();
         assert_eq!(valid_offer.lamport, 1);
         let valid_accept = valid_offer.accept(&key(2)).unwrap();
         file.complete_enrol(&key(1), &valid_accept).unwrap();
