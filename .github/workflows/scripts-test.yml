@@ -87,6 +87,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run focus-indicator/laptop-agent-response/nix-build-acl/rebuild-provenance tests (#22028 #16088 #12752 #12520 lane-MI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_focus_indicator_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_laptop_agent_response_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nix_build_acl_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rebuild_commit_provenance_guard.py' -v
+          python3 scripts/focus_indicator_guard.py
+          python3 scripts/laptop_agent_response_guard.py
+          python3 scripts/nix_build_acl_guard.py
+          python3 scripts/rebuild_commit_provenance_guard.py
       - name: Run spacebank-meter/captp-export/filtered-sync-pow/wasi-guest-budget tests (#22841 #22843 #22845 #22853 lane-LT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_spacebank_meter_lease_guard.py' -v
