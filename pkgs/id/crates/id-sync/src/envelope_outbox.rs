@@ -172,7 +172,7 @@ impl Outbox {
             if text.trim().is_empty() {
                 // Blank lines carry no records, but they are complete bytes in
                 // the journal and must remain before any later torn tail.
-                kept += line.len();
+                kept = kept.saturating_add(line.len());
                 continue;
             }
             match serde_json::from_str::<Record>(text.trim_end()) {
@@ -180,7 +180,7 @@ impl Outbox {
                     dropped_finished |= outbox.apply(record).with_context(|| {
                         format!("envelope outbox line {} is refused", number + 1)
                     })?;
-                    kept += line.len();
+                    kept = kept.saturating_add(line.len());
                 }
                 Err(error) => {
                     return Err(error).with_context(|| {
@@ -374,7 +374,7 @@ impl Outbox {
     pub fn record(&mut self, id: &str, now: u64, outcome: Outcome) -> Result<()> {
         let entry = self.entries.get(id).context("envelope is not queued")?;
         ensure!(entry.finish.is_none(), "envelope {id} already finished");
-        let attempts = entry.attempts + 1;
+        let attempts = entry.attempts.saturating_add(1);
         let record = match outcome {
             Outcome::Delivered => Record::Finished {
                 id: id.to_owned(),
@@ -433,7 +433,7 @@ impl Outbox {
             } => {
                 let entry = self.entry_mut(&id)?;
                 ensure!(entry.finish.is_none(), "envelope {id} already finished");
-                let expected_attempts = entry.attempts + 1;
+                let expected_attempts = entry.attempts.saturating_add(1);
                 ensure!(
                     attempts == expected_attempts,
                     "outbox record for envelope {id} expected {expected_attempts} attempts, got {attempts}"
@@ -454,7 +454,7 @@ impl Outbox {
             } => {
                 let entry = self.entry_mut(&id)?;
                 ensure!(entry.finish.is_none(), "envelope {id} already finished");
-                let expected_attempts = entry.attempts + 1;
+                let expected_attempts = entry.attempts.saturating_add(1);
                 ensure!(
                     attempts == expected_attempts,
                     "outbox record for envelope {id} expected {expected_attempts} attempts, got {attempts}"
