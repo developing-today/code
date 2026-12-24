@@ -27,16 +27,20 @@ expect Duration.format(3661) == "1:01:01"
   `ceil` round down or up, `is_equal` checks exact equality, `invert` flips
   a fraction, `is_zero` checks for a zero numerator, `is_whole` checks for
   exact divisibility, and `min` / `max` select the smaller or larger fraction
-  without overflowing cross products (left wins ties). A zero denominator
-  returns `ZeroDenominator`.
+  without overflowing cross products (left wins ties). Additional helpers
+  include `is_proper`, `is_between` (`ZeroDenominator` / `InvertedBounds`),
+  `clamp` (`ZeroDenominator` / `InvertedBounds`), and `whole_and_remainder`
+  (`{ whole, remainder }`). A zero denominator returns `ZeroDenominator`.
 - **Duration** uses whole seconds. `parts` decomposes elapsed seconds into
   `{ hours, minutes, seconds }`, and `from_hms` validates minutes and seconds in
   0–59 with overflow checking (`InvalidDuration` / `Overflow`). `parse` requires
   unsigned hours and two digits each for minutes and seconds in 00–59, up to 26
   total bytes. Hours can exceed 23. Also exposes `is_zero`, `add_saturating`,
   `sub_saturating`, `scale_saturating`, `diff`, `clamp`, `from_minutes`
-  (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`), and
-  `format_human` (concise unit suffixes such as `"0s"` or `"1h 2m 3s"`).
+  (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`),
+  `to_minutes_floor`, `to_hours_floor`, `to_days_floor`, `sum_saturating`,
+  `div_ceil` (`DivideByZero`), `format_human` (concise unit suffixes such as
+  `"0s"` or `"1h 2m 3s"`), and `parse_human` (`InvalidDuration` / `Overflow`).
 - **Tokens** splits literal spaces via `words`, dropping empty runs. Quotes and
   tabs are ordinary characters. `arg` returns an empty string for missing
   arguments. `command` checks the raw UTF-8 byte budget before splitting and
