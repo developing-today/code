@@ -249,7 +249,7 @@ view = |m| {
     } else {
         "Paired"
     }
-    "TIDE LINES   ${summary(m)}\n${mode}\nFour in line AFTER the drift${grid}\nAnchors  X:${ax}  O:${ao}\nWASD move  x drift  z anchor"
+    "TIDE LINES   ${summary(m)}\n${mode}\nFour in line AFTER the drift${grid}\nAnchors  X:${ax}  O:${ao}\nWASD move  x drift  z anchor  f/g solo vs CPU"
 }
 
 layout : Model, U64, U64 -> Str

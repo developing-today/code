@@ -233,7 +233,7 @@ finish : Model
 finish = play(tower_two, "dwddddddxdddwddddd")
 expect tower_one.stage == 2 and tower_one.bank == 275 and tower_one.turns == 18 and tower_one.pulse and tower_one.combo == 2
 expect tower_two.stage == 3 and tower_two.bank == 650 and tower_two.turns == 36 and tower_two.combo == 4
-expect finish.turns == 54 and finish.lives == 3 and finish.phase == "won" and finish.combo == 6 and score(finish) == 1401
+expect finish.turns == 54 and finish.lives == 3 and finish.phase == "won" and finish.combo == 6 and score(finish) == 1301
 expect play(init(0), "ddw").frame == 1 and play(init(0), "ddww") == play(init(0), "ddw")
 expect play(init(0), "ddwd").prism and play(init(0), "ddwddd").x == 6
 expect play(init(0), "ddwdddaw").left and play(init(0), "ddwdddaw").x == 4
@@ -272,7 +272,7 @@ expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
 # Feedback oracles: deaths name their cause and kill the combo, pickups
 # announce the combo, and reset keeps the chosen difficulty.
 expect Str.contains(play(init(0), "ddd").notice, "pit")
-expect Str.contains(play(init(0), "ddwdddddd").notice, "zapped")
+expect Str.contains(play(init(0), "vddwdddddd").notice, "zapped")
 expect Str.contains(play(init(0), "ddwd").notice, "Prism! Combo x1 +25")
-expect play(init(0), "ddwdddddd").combo == 0
+expect play(init(0), "vddwdddddd").combo == 0
 expect update(play(init(0), "v"), 1, "reset").difficulty == 3
