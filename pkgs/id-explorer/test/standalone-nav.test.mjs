@@ -76,6 +76,7 @@ test("oracle: player profile.mjs renders a direct /try/store/ link without forci
   // arrival keeps the direct Launchpad link. Pin both branches so the
   // conditional cannot silently drop the /try/store/ default (#30740).
   assert.match(src, /back\.href\s*=\s*fromSuper\s*\?\s*["']\/try\/super\/["']\s*:\s*["']\/try\/store\/["']/);
+  assert.doesNotMatch(src, /back\.href\s*=[^\n]*\?signin=1/, "profile.mjs back link must not force ?signin=1");
   assert.match(src, /host\.append\(back\)/);
   assert.match(src, /if\s*\(\s*hosted\s*\)/);
 });
