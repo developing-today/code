@@ -104,8 +104,13 @@ type Decision =
   | { t: "store"; chain: D1ChainHead; quiet: boolean; unforked: boolean };
 
 /** Events of one in-order run written in one batch (#29908): about
- * eight statements each, within the hundred a D1 batch here keeps to. */
-const RUN_CHUNK = 12;
+ * eight statements each, plus a guard per author, within the hundred a
+ * D1 batch here keeps to. */
+const RUN_CHUNK = 10;
+/** At most this many events are taken into one run (#29978), and at
+ * most this many authors' chains are read for it in one query. */
+const RUN_MAX = 120;
+const RUN_AUTHORS_PER_QUERY = 99;
 
 /** The append guard's CHECK refused the write (#29880). D1 names
  * the constraint in its message, possibly on the error's cause; the
@@ -1465,9 +1470,9 @@ export class D1BridgeStore {
       // nothing it stores can release anything. Those are written a
       // chunk per batch, each rechecking the chain inside its write.
       if (decision.t === "store" && decision.quiet && decision.unforked) {
-        const run = this.inOrderRun(entries, i);
+        const run = await this.inOrderRun(entries, i);
         if (run.length > 1) {
-          const written = await this.storeRun(run, decision.chain);
+          const written = await this.storeRun(run);
           for (const event of run.slice(0, written)) outcomes.push({ kind: "accepted", id: event.id, released: [] });
           if (written > 0) {
             i += written;
@@ -1481,22 +1486,60 @@ export class D1BridgeStore {
     return outcomes;
   }
 
-  /** The longest run from `entries[start]` in which each event is its
-   * author's next, linked to the one before, with no checkpoint and
-   * every dependency earlier in the run (#29908). */
-  private inOrderRun(entries: readonly (SignedEvent | { malformed: string })[], start: number): SignedEvent[] {
+  /** The longest run from `entries[start]` that decides to store, event
+   * by event, without a decision read each (#29908, #29978). Each event
+   * after the first must be its author's next on an unforked chain,
+   * linked to that chain's head (or the first of a chain), with no
+   * checkpoint and every dependency earlier in the run. The first
+   * event was decided by its probe; the other authors' chains are read
+   * in one query. The run stops at the first event that does not
+   * qualify, so it is a prefix of what deciding one at a time would
+   * store. */
+  private async inOrderRun(
+    entries: readonly (SignedEvent | { malformed: string })[],
+    start: number,
+  ): Promise<SignedEvent[]> {
     const first = entries[start] as SignedEvent;
+    const candidates: SignedEvent[] = [];
+    for (let j = start + 1; j < entries.length && candidates.length < RUN_MAX - 1; j++) {
+      const next = entries[j];
+      if ("malformed" in next || next.checkpoint) break;
+      candidates.push(next);
+    }
+    if (candidates.length === 0) return [first];
+    const chains = new Map<string, { next_seq: number; head: string | null; forked: boolean }>();
+    chains.set(first.authorHex, { next_seq: first.seq + 1, head: first.id, forked: false });
+    const others = [...new Set(candidates.map((event) => event.authorHex))].filter(
+      (author) => author !== first.authorHex,
+    );
+    for (let i = 0; i < others.length; i += RUN_AUTHORS_PER_QUERY) {
+      const chunk = others.slice(i, i + RUN_AUTHORS_PER_QUERY);
+      const { results } = await this.db
+        .prepare(
+          `WITH a(author) AS (VALUES ${chunk.map((_, k) => `(?${k + 1})`).join(", ")})
+           SELECT a.author AS author, COALESCE(c.next_seq, 0) AS next_seq, c.head AS head,
+                  EXISTS (SELECT 1 FROM bridge_forks f WHERE f.author = a.author) AS forked
+             FROM a LEFT JOIN bridge_chains c ON c.author = a.author`,
+        )
+        .bind(...chunk)
+        .all<{ author: unknown; next_seq: unknown; head: unknown; forked: unknown }>();
+      for (const row of results) {
+        chains.set(String(row.author), {
+          next_seq: Number(row.next_seq),
+          head: row.head === null ? null : String(row.head),
+          forked: Number(row.forked) !== 0,
+        });
+      }
+    }
     const run: SignedEvent[] = [first];
     const ids = new Set([first.id]);
-    for (let j = start + 1; j < entries.length; j++) {
-      const next = entries[j];
-      if ("malformed" in next) break;
-      const prev = run[run.length - 1];
+    for (const next of candidates) {
+      const chain = chains.get(next.authorHex);
       if (
-        next.authorHex !== prev.authorHex ||
-        next.seq !== prev.seq + 1 ||
-        next.backlinkHex !== prev.id ||
-        next.checkpoint ||
+        chain === undefined ||
+        chain.forked ||
+        next.seq !== chain.next_seq ||
+        (next.seq > 0 && next.backlinkHex !== chain.head) ||
         ids.has(next.id) ||
         !next.afterHex.every((dep) => ids.has(dep))
       ) {
@@ -1504,41 +1547,48 @@ export class D1BridgeStore {
       }
       run.push(next);
       ids.add(next.id);
+      chain.next_seq = next.seq + 1;
+      chain.head = next.id;
     }
     return run;
   }
 
-  /** Append an in-order run a chunk per batch (#29908). Each batch
-   * first checks, inside its own transaction, that the chain still
-   * ends just below the chunk, unforked, with nothing waiting but the
-   * chunk's own events; a failed check writes nothing. Returns how
-   * many events were written, from the start. */
-  private async storeRun(run: readonly SignedEvent[], chain: D1ChainHead): Promise<number> {
-    if (run[0].seq !== chain.next_seq) return 0;
+  /** Append an in-order run a chunk per batch (#29908, #29978). Each
+   * batch first checks, inside its own transaction and for each author
+   * in the chunk, that the chain still ends just below the author's
+   * first event in it, unforked, with nothing stored there or beyond,
+   * and that nothing waits but the chunk's own events; a failed check
+   * writes nothing. Returns how many events were written, from the
+   * start. */
+  private async storeRun(run: readonly SignedEvent[]): Promise<number> {
     await this.ensureSchemaOnce();
     let written = 0;
     while (written < run.length) {
       const chunk = run.slice(written, written + RUN_CHUNK);
-      const marks = chunk.map(() => "?").join(", ");
-      const statements: D1BoundStatement[] = [
+      const firstSeq = new Map<string, number>();
+      for (const event of chunk) if (!firstSeq.has(event.authorHex)) firstSeq.set(event.authorHex, event.seq);
+      const statements: D1BoundStatement[] = [];
+      for (const [author, seq] of firstSeq) {
+        statements.push(
+          this.db
+            .prepare(
+              `INSERT INTO bridge_append_guard (ok)
+                 SELECT COALESCE((SELECT next_seq FROM bridge_chains WHERE author = ?1), 0) = ?2
+                    AND NOT EXISTS (SELECT 1 FROM bridge_forks WHERE author = ?1)
+                    AND NOT EXISTS (SELECT 1 FROM bridge_events WHERE author = ?1 AND seq >= ?2)`,
+            )
+            .bind(author, seq),
+        );
+      }
+      statements.push(
         this.db
           .prepare(
             `INSERT INTO bridge_append_guard (ok)
-               SELECT COALESCE((SELECT next_seq FROM bridge_chains WHERE author = ?), 0) = ?
-                  AND NOT EXISTS (SELECT 1 FROM bridge_forks WHERE author = ?)
-                  AND NOT EXISTS (SELECT 1 FROM bridge_events WHERE author = ? AND seq >= ?)
-                  AND NOT EXISTS (SELECT 1 FROM bridge_waiting WHERE id NOT IN (${marks}))`,
+               SELECT NOT EXISTS (SELECT 1 FROM bridge_waiting WHERE id NOT IN (${numberedMarks(chunk.length)}))`,
           )
-          .bind(
-            chunk[0].authorHex,
-            chunk[0].seq,
-            chunk[0].authorHex,
-            chunk[0].authorHex,
-            chunk[0].seq,
-            ...chunk.map((event) => event.id),
-          ),
+          .bind(...chunk.map((event) => event.id)),
         this.db.prepare("DELETE FROM bridge_append_guard").bind(),
-      ];
+      );
       for (const event of chunk) {
         statements.push(
           ...this.appendStatements(
