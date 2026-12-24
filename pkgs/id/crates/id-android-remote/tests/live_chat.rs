@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use id_android_remote::chat::{ChatLog, chat_frame};
 use id_android_remote::{RemoteSessionUpdate, RemoteWorldSession, join_world_session};
-use id_worlds::world::{WorldCore, WorldHandle, WorldLimits, WorldScopes};
+use id_worlds::world::{
+    Participant, WorldCore, WorldHandle, WorldLimits, WorldProgram, WorldScopes,
+};
 use id_worlds::world_net::{WORLD_ALPN, WorldClient, WorldProtocol};
 use id_worlds::world_session::WorldService;
 use iroh::endpoint::{RelayMode, presets};
@@ -18,6 +20,16 @@ use iroh::{Endpoint, EndpointAddr, TransportAddr};
 use serde_json::json;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A world that presents one line of text: a join waits for a view, and
+/// the host keeps chat itself, out of the program.
+struct Lobby;
+
+impl WorldProgram for Lobby {
+    fn view(&mut self, _viewer: &Participant) -> anyhow::Result<Option<String>> {
+        Ok(Some("lobby".to_owned()))
+    }
+}
 
 async fn loopback_endpoint() -> Endpoint {
     Endpoint::builder(presets::Minimal)
@@ -46,7 +58,10 @@ async fn read_chat_until(session: &mut RemoteWorldSession, chat: &mut ChatLog, c
 
 #[tokio::test]
 async fn the_bridge_reads_and_sends_world_chat() {
-    let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+    let world = WorldHandle::spawn_with_program(
+        WorldCore::new("lobby", WorldLimits::default()).unwrap(),
+        Box::new(Lobby),
+    );
     let service = WorldService::new(world.clone(), None);
     let host = loopback_endpoint().await;
     let _router = Router::builder(host.clone())
