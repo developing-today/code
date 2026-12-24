@@ -237,9 +237,12 @@ proptest! {
             reg.admission_decision(&vk_other, "peer-b", t_during),
             Decision::Allow
         );
-        prop_assert_eq!(
-            reg.find_record("rec-other").unwrap().status,
-            RecordStatus::Accepted
+        prop_assert!(
+            matches!(
+                reg.find_record("rec-other").unwrap().status,
+                RecordStatus::Accepted
+            ),
+            "expected Accepted"
         );
 
         // Swept records are non-releasable: before -> Flagged, during -> Quarantined.
