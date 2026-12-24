@@ -1,4 +1,5 @@
 """OTel redactionprocessor audit tests (#25877)."""
+
 import importlib.util
 import sys
 import unittest
@@ -35,42 +36,43 @@ class OtelRedactionAuditTest(unittest.TestCase):
         self.assertTrue(any("fails open" in f for f in findings))
 
     def test_ignored_overlap_flagged(self):
-        findings = mod.validate_config(
-            config(ignored_keys=["service.name"]))
-        self.assertTrue(any("ignored_keys overlap" in f
-                            for f in findings))
+        findings = mod.validate_config(config(ignored_keys=["service.name"]))
+        self.assertTrue(any("ignored_keys overlap" in f for f in findings))
 
     def test_both_value_lists_need_acknowledgement(self):
-        findings = mod.validate_config(
-            config(allowed_values=["public-token"]))
-        self.assertTrue(any("allowed_values wins" in f
-                            for f in findings))
-        self.assertEqual(mod.validate_config(config(
-            allowed_values=["public-token"],
-            value_precedence_acknowledged=True)), [])
+        findings = mod.validate_config(config(allowed_values=["public-token"]))
+        self.assertTrue(any("allowed_values wins" in f for f in findings))
+        self.assertEqual(
+            mod.validate_config(
+                config(
+                    allowed_values=["public-token"], value_precedence_acknowledged=True
+                )
+            ),
+            [],
+        )
 
     def test_weak_hash_rejected(self):
         for weak in ("md5", "sha1", ""):
-            findings = mod.validate_config(
-                config(hash_function=weak))
+            findings = mod.validate_config(config(hash_function=weak))
             self.assertTrue(any("hash" in f for f in findings), weak)
 
     def test_sha3_hash_accepted(self):
-        self.assertEqual(
-            mod.validate_config(config(hash_function="sha3-256")), [])
+        self.assertEqual(mod.validate_config(config(hash_function="sha3-256")), [])
 
     def test_nested_quantifier_flagged(self):
-        findings = mod.validate_config(
-            config(blocked_values=[r"(a+)+$"]))
-        self.assertTrue(any("nested quantifier" in f
-                            for f in findings))
+        findings = mod.validate_config(config(blocked_values=[r"(a+)+$"]))
+        self.assertTrue(any("nested quantifier" in f for f in findings))
 
     def test_pipeline_only_checks_redaction(self):
-        result = mod.validate_pipeline({"processors": {
-            "batch": {},
-            "redaction": config(),
-            "redaction/strict": config(allowed_keys=["*"]),
-        }})
+        result = mod.validate_pipeline(
+            {
+                "processors": {
+                    "batch": {},
+                    "redaction": config(),
+                    "redaction/strict": config(allowed_keys=["*"]),
+                }
+            }
+        )
         self.assertFalse(result["ok"])
         self.assertIn("redaction/strict", result["findings"])
         self.assertNotIn("batch", result["findings"])

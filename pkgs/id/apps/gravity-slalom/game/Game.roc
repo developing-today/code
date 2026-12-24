@@ -417,7 +417,7 @@ records = |m| {
             { key: "pulses", value: RocJson.Number(m.pulses.to_str()) },
             { key: "log", value: RocJson.Array(List.map(m.log, |p| RocJson.Array([RocJson.Number(p.t.to_str()), RocJson.Number(p.d.to_str())]))) },
             { key: "score", value: RocJson.Number(score(m).to_str()) },
-            { key: "rows", value: RocJson.Array(List.map(rows_text(m), |row| RocJson.String(row))) },
+            { key: "rows", value: RocJson.from_strings(rows_text(m)) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -517,9 +517,6 @@ restore = |text| match RocJson.decode(text) {
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 host_tick : Str
 host_tick = "{\"cap\":\"time.tick\"}"
 
@@ -555,19 +552,19 @@ expect {
 expect List.map([{ dx: 8, dy: 8 }, { dx: -3, dy: 0 }, { dx: 0, dy: -5 }, { dx: 10, dy: 1 }], |v| heading_toward(v.dx, v.dy, 1)) == [2, 8, 12, 0]
 expect heading_toward(5, -5, 2) == 7 and heading_toward(1, 9, 2) == 2
 expect {
-    aimed = play(init(0), [click("primary", 10, 4), "power 4", click("secondary", 0, 0)])
+    aimed = play(init(0), [Pointer.click("primary", 10, 4), "power 4", Pointer.click("secondary", 0, 0)])
     aimed.aim == 2 and aimed.phase == "flying" and state(advance(aimed, 600)).phase == "arrived"
 }
 expect {
     m = play(init(2), ["aim 12", "power 8", "launch", host_tick, "tick 8", host_tick])
-    clicked = update(m, 0, click("primary", 8, 12))
+    clicked = update(m, 0, Pointer.click("primary", 8, 12))
     m.t == 10 and clicked.log == [{ t: 10, d: 1 }] and state(advance(clicked, 15)) == { phase: "flying", t: 25, px: 11866, py: 21509, vx: 856, vy: -18, gate: 1, pulses: 2, score: 100 }
 }
 
 ## Pulses run out; the flight ends; reset keeps the launch settings.
 expect {
     m = play(init(1), ["aim 3", "power 2", "launch", "pulse 0", "pulse 0", "pulse 0"])
-    m.pulses == 0 and update(m, 0, "pulse 0") == m and update(m, 0, click("primary", 40, 2)) == m
+    m.pulses == 0 and update(m, 0, "pulse 0") == m and update(m, 0, Pointer.click("primary", 40, 2)) == m
 }
 expect {
     done = flight(1, 13, 6)
@@ -578,11 +575,11 @@ expect {
 ## Illegal input leaves the state unchanged.
 expect {
     m = init(2)
-    List.all(["", "fly", "aim 16", "aim 0", "power 0", "power 10", "power 5", "pulse 1", "tick", "tick 5", "reset", "new x", click("primary", 2, 12), click("primary", 48, 3), click("middle", 4, 4), "{\"type\":\"pointer\",\"event\":\"press\",\"button\":\"primary\",\"x\":4,\"y\":4}", "{bad"], |bad| update(m, 0, bad) == m)
+    List.all(["", "fly", "aim 16", "aim 0", "power 0", "power 10", "power 5", "pulse 1", "tick", "tick 5", "reset", "new x", Pointer.click("primary", 2, 12), Pointer.click("primary", 48, 3), Pointer.click("middle", 4, 4), "{\"type\":\"pointer\",\"event\":\"press\",\"button\":\"primary\",\"x\":4,\"y\":4}", "{bad"], |bad| update(m, 0, bad) == m)
 }
 expect {
     m = play(init(0), ["launch", "tick 3"])
-    List.all(["aim 3", "power 2", "launch", "pulse 8", "tick 0", "tick 601", click("secondary", 9, 9)], |bad| update(m, 0, bad) == m)
+    List.all(["aim 3", "power 2", "launch", "pulse 8", "tick 0", "tick 601", Pointer.click("secondary", 9, 9)], |bad| update(m, 0, bad) == m)
 }
 
 ## Snapshot and restore replay the flight, before and after the end.

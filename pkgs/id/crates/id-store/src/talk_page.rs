@@ -1879,7 +1879,12 @@ fn optional_id(value: &Value) -> Result<Option<ContentId>, TalkPageError> {
 }
 
 fn preimage(domain: &str, unsigned: &[u8]) -> Vec<u8> {
-    let mut preimage = Vec::with_capacity(domain.len().saturating_add(1).saturating_add(unsigned.len()));
+    let mut preimage = Vec::with_capacity(
+        domain
+            .len()
+            .saturating_add(1)
+            .saturating_add(unsigned.len()),
+    );
     preimage.extend_from_slice(domain.as_bytes());
     preimage.push(0);
     preimage.extend_from_slice(unsigned);

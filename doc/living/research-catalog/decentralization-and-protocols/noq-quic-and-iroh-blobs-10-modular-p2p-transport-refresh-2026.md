@@ -18,12 +18,14 @@ In **2026**, number0 completed two structural shifts under the **Iroh** stack: r
 ## 2. Architectural Shifts in `noq` & `iroh-blobs`
 
 ### 2.1 `noq` — First-Class QUIC Multipath & NAT Traversal
+
 - **Native QUIC Multipath**: Previously, Iroh hid relay, direct IPv4, and direct IPv6 links beneath Quinn like a mini-NAT, forcing manual congestion-controller reset hacks when switching paths. In `noq`, every link (relay, direct IPv4, direct IPv6) is a **first-class QUIC path** with independent per-path congestion control and systematic path selection ([noq Announcement](https://www.iroh.computer/blog/noq-announcement)).
 - **QUIC-Level NAT Traversal**: Expresses UDP hole-punching directly inside QUIC rather than below it, giving the QUIC congestion controller and loss detector full visibility across hundreds of thousands of real-world devices.
 - **QUIC Address Discovery (QAD)**: Deployed since Iroh `0.32`, QAD replaces unencrypted STUN with encrypted QUIC address discovery at zero extra RTT—preventing middlebox ossification and improving client IP privacy.
 - **Extended Multipath QLog**: Adds broad QLog schema coverage plus custom multipath packet-flow events inspectable in `qvis` and number0's multipath viewer prototype.
 
 ### 2.2 Modular `iroh` + `iroh-blobs` Composition
+
 - **Core vs. Protocol Split**: The `n0-computer/iroh` workspace focuses strictly on key-addressed QUIC connectivity (`iroh`, `iroh-relay`, `iroh-base`, `iroh-dns-server` for DNS/Pkarr lookup at `dns.iroh.link`) plus the standalone `iroh doctor` connectivity CLI ([iroh Roadmap](https://www.iroh.computer/roadmap), [n0-computer/iroh](https://github.com/n0-computer/iroh)).
 - **BLAKE3 Verified Streaming (`iroh-blobs`)**: Dual-licensed Apache-2.0/MIT, `iroh-blobs` transfers arbitrary-size `Blob`s and 32-byte `Link` sequences (`HashSeq`) over a single QUIC stream using **BLAKE3 verified streaming** (`BlobTicket`, `MemStore`/`FsStore`, `BlobsProtocol`), registered via `Router::builder(endpoint).accept(iroh_blobs::ALPN, blobs)` ([n0-computer/iroh-blobs](https://github.com/n0-computer/iroh-blobs)).
 

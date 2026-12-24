@@ -1,4 +1,5 @@
 """Multi-member gzip / ISIZE tests (#25882)."""
+
 import gzip
 import importlib.util
 import sys
@@ -6,8 +7,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "gzip_multimember_check.py"
-spec = importlib.util.spec_from_file_location(
-    "gzip_multimember_check", SCRIPT)
+spec = importlib.util.spec_from_file_location("gzip_multimember_check", SCRIPT)
 mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
@@ -22,15 +22,16 @@ class GzipMultimemberCheckTest(unittest.TestCase):
         self.assertEqual(members[0]["isize"], 5)
 
     def test_multi_member_concatenation(self):
-        data = (gzip.compress(b"first-") + gzip.compress(b"second-")
-                + gzip.compress(b"third"))
-        self.assertEqual(mod.decode_multimember(data),
-                         b"first-second-third")
+        data = (
+            gzip.compress(b"first-")
+            + gzip.compress(b"second-")
+            + gzip.compress(b"third")
+        )
+        self.assertEqual(mod.decode_multimember(data), b"first-second-third")
         self.assertEqual(len(mod.parse_members(data)), 3)
 
     def test_empty_member_in_middle(self):
-        data = gzip.compress(b"a") + gzip.compress(b"") \
-            + gzip.compress(b"b")
+        data = gzip.compress(b"a") + gzip.compress(b"") + gzip.compress(b"b")
         self.assertEqual(mod.decode_multimember(data), b"ab")
 
     def test_trailing_garbage_rejected(self):
@@ -60,8 +61,7 @@ class GzipMultimemberCheckTest(unittest.TestCase):
             mod.parse_members(b"")
 
     def test_allocation_never_trusts_isize(self):
-        self.assertEqual(mod.initial_buffer_size(0xFFFFFFFF),
-                         mod.MAX_CHUNK)
+        self.assertEqual(mod.initial_buffer_size(0xFFFFFFFF), mod.MAX_CHUNK)
         self.assertEqual(mod.initial_buffer_size(10), 10)
         self.assertEqual(mod.initial_buffer_size(0), 1)
         with self.assertRaises(ValueError):

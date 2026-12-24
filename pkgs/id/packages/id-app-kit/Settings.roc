@@ -206,7 +206,7 @@ encode_field_json = |field| {
         EnumField(spec) => [
             { key: "type", value: RocJson.String("enum") },
             { key: "default", value: RocJson.String(spec.default) },
-            { key: "options", value: RocJson.Array(List.map(spec.options, |option| RocJson.String(option))) },
+            { key: "options", value: RocJson.from_strings(spec.options) },
         ]
         TextField(spec) => [
             { key: "type", value: RocJson.String("text") },

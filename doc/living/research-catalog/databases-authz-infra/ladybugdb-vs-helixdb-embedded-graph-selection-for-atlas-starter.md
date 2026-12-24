@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Define the post-Kuzu embedded graph decision rule for `atlas` and `id`:
+
 1. **OLAP / Parquet-Zero-Copy Track (LadybugDB)**: Benchmark LadybugDB's March 2026 no-copy Arrow/DuckDB/Parquet attachment and multi-label Cypher traversals for read-heavy analytical graphs.
 2. **OLTP / Rust Graph-Vector Track (HelixDB)**: Prototype HelixDB (`Client.embedded` + `Client.embeddedReader`) over SlateDB/R2 for high-frequency single-node agent writes, documenting SDK migration costs where `POST /v2/cypher` omits `MERGE` and variable-length paths.

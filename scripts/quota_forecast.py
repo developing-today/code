@@ -47,14 +47,18 @@ def downtime_window(windows):
 def score_prediction(predicted_low_h, predicted_high_h, actual_h):
     hit = predicted_low_h <= actual_h <= predicted_high_h
     mid = (predicted_low_h + predicted_high_h) / 2
-    return {"hit": hit, "error_h": actual_h - mid,
-            "width_h": predicted_high_h - predicted_low_h}
+    return {
+        "hit": hit,
+        "error_h": actual_h - mid,
+        "width_h": predicted_high_h - predicted_low_h,
+    }
 
 
 def accuracy(scores):
     if not scores:
         return {"n": 0, "hit_rate": None}
-    return {"n": len(scores),
-            "hit_rate": sum(1 for s in scores if s["hit"]) / len(scores),
-            "mean_abs_error_h": sum(abs(s["error_h"]) for s in scores)
-            / len(scores)}
+    return {
+        "n": len(scores),
+        "hit_rate": sum(1 for s in scores if s["hit"]) / len(scores),
+        "mean_abs_error_h": sum(abs(s["error_h"]) for s in scores) / len(scores),
+    }

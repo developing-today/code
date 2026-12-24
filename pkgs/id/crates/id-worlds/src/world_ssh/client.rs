@@ -269,7 +269,10 @@ mod proptests {
             prop_assert_eq!(full.port, port);
 
             prop_assert!(SshTarget::from_str(&ipv6).is_err());
-            prop_assert!(SshTarget::from_str(&format!("[{ipv6}")).is_err());
+            prop_assert!(
+                SshTarget::from_str(&format!("[{ipv6}")).is_err(),
+                "unclosed IPv6 bracket must be rejected"
+            );
         }
 
         #[test]
@@ -284,12 +287,27 @@ mod proptests {
                 Just('\0'),
             ],
         ) {
-            prop_assert!(SshTarget::from_str(&format!("{host}:0")).is_err());
+            prop_assert!(
+                SshTarget::from_str(&format!("{host}:0")).is_err(),
+                "port zero must be rejected"
+            );
             prop_assert!(SshTarget::from_str(&format!("[::1]:0")).is_err());
-            prop_assert!(SshTarget::from_str(&format!("@{host}")).is_err());
-            prop_assert!(SshTarget::from_str(&format!("{host}@")).is_err());
-            prop_assert!(SshTarget::from_str(&format!("user{bad}name@{host}")).is_err());
-            prop_assert!(SshTarget::from_str(&format!("{host}{bad}tail")).is_err());
+            prop_assert!(
+                SshTarget::from_str(&format!("@{host}")).is_err(),
+                "an empty user must be rejected"
+            );
+            prop_assert!(
+                SshTarget::from_str(&format!("{host}@")).is_err(),
+                "an empty host must be rejected"
+            );
+            prop_assert!(
+                SshTarget::from_str(&format!("user{bad}name@{host}")).is_err(),
+                "control characters in the user must be rejected"
+            );
+            prop_assert!(
+                SshTarget::from_str(&format!("{host}{bad}tail")).is_err(),
+                "control characters in the host must be rejected"
+            );
         }
 
         #[test]

@@ -13,7 +13,7 @@ import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands, formatControlHint, gamepadEdges } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
-import { mountScorebook } from "./club/scores.mjs";
+import { cabinetHistoryRow, mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
 import { identity } from "./club/profile.mjs";
 import { atlas } from "./club/atlas.mjs";
@@ -38,6 +38,7 @@ import { RunSession } from "./live-session.mjs";
 import {
   createLocalRunStore,
   createRunSyncClient,
+  isPoolExcludedId,
   mountReplayPanel,
   readRunConsent,
 } from "./replay-viewer.mjs";
@@ -288,9 +289,26 @@ const id = edition ? (midway.has(selected) || classics.has(selected) ? selected 
   aliases.get(queryId) || queryId;
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
+function isReturnToSuper() {
+  if (presentation.get("return") === "super") return true;
+  try {
+    const ref = new URL(document.referrer);
+    return ref.origin === location.origin && ref.pathname.startsWith("/try/super/");
+  } catch { return false; }
+}
+function isSuperCabinet() {
+  return window.parent !== window && (presentation.get("cabinet")==="1" || isReturnToSuper());
+}
+function navigatePlayer(url) {
+  if (immersive || isReturnToSuper() || isSuperCabinet()) location.replace(url);
+  else location.assign(url);
+}
+const isPoolApp = isPoolExcludedId;
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (isReturnToSuper()) url.searchParams.set("return", "super");
+  if (presentation.get("cabinet")==="1") url.searchParams.set("cabinet", "1");
   if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && (midway.has(id) || id==="pacifism")) url.searchParams.delete("seed");
@@ -432,6 +450,11 @@ const localCaps = new Set(["players","time.tick","layout.self","time.now","sched
 const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
 let runAckedSeq = 0, runStartedRemote = false, runSyncPromise = Promise.resolve();
+const syncedRunIds = new Set(), verifiedRunIds = new Set(), verifyDoneRunIds = new Set();
+const verifyBackoff = new Map();
+const pendingLocalWrites = new Map();
+const MAX_VERIFY_ATTEMPTS = 3;
+let activeSyncRunId = null;
 let suppressAppHook = false, lastOpponentMode, currentWasmBytes = null, currentSeed = 0n;
 let currentBuildSha256 = "unpinned", runBootstrap = [], lastRunOutcome = null, bootedFromSnapshot = false;
 
@@ -454,34 +477,72 @@ function collectRunSettings() {
   return s;
 }
 
+function emitSyncState(state, { pending = 0, bytes, label } = {}) {
+  try {
+    const detail = { state, pending };
+    if (Number.isFinite(bytes)) detail.bytes = bytes;
+    if (label) detail.label = label;
+    window.dispatchEvent(new CustomEvent("id-sync-state", { detail }));
+  } catch {}
+}
+
 function automaticGameArchive() {
   return Boolean(isRunHosted() && (playable || boardGames.has(id) || meta?.category==="game") &&
-    !isNonGameUtility && document.body.hasAttribute("data-private-saves") && gameBackupEnabled());
+    !isNonGameUtility && (!document.body.hasAttribute("data-private-saves") || gameBackupEnabled()));
 }
 function activeRunConsent() {
   if (!isRunHosted() || document.body.hasAttribute("data-private-saves") && !gameBackupEnabled()) {
     return { privateArchive: false, publicGraph: false };
   }
-  return replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: automaticGameArchive() });
+  const publicEligible = !isPoolApp(id);
+  const auto = automaticGameArchive();
+  const base = replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: auto, publicEligible, defaultPublic: auto && publicEligible });
+  return { privateArchive: Boolean(base?.privateArchive), publicGraph: Boolean(publicEligible && base?.privateArchive && base?.publicGraph !== false) };
 }
 
 async function persistLocalRun(finalized = false) {
   if (!runStore || !runSession || pair?.live) return;
   const bundle = runSession.exportBundle();
-  await runStore.putRun({
-    runId: bundle.header.runId,
-    appId: bundle.header.appId,
-    startedAt: bundle.header.startedAt,
-    updatedAt: Date.now(),
-    offline: bundle.summary.offline,
-    synced: false,
-    verified: false,
-    consent: bundle.header.consent,
-    header: bundle.header,
-    frames: bundle.frames,
-    summary: bundle.summary,
-  }).catch(() => null);
-  if (finalized) void replayPanel?.refreshRunList?.();
+  const runId = bundle.header.runId;
+  await trackLocalWrite(runId, async () => {
+    const READ_FAILED = Symbol("read-failed");
+    let existing = null;
+    if (typeof runStore.getRun === "function") {
+      try { existing = await runStore.getRun(runId); }
+      catch { existing = READ_FAILED; }
+    }
+    if (existing === READ_FAILED && bundle.summary?.lifecycle === "ended") return;
+    const prev = existing === READ_FAILED ? null : existing;
+    hydrateVerifyState(runId, prev);
+    const synced = prev?.synced === true || syncedRunIds.has(runId);
+    const verified = prev?.verified === true || verifiedRunIds.has(runId);
+    const verifyDone = prev?.verifyDone === true || verifyDoneRunIds.has(runId) || verified;
+    const memAttempts = verifyBackoff.get(runId)?.attempts ?? 0;
+    const storedAttempts = Number.isInteger(prev?.verifyAttempts) ? prev.verifyAttempts : 0;
+    const verifyAttempts = Math.max(storedAttempts, memAttempts);
+    const record = {
+      runId,
+      appId: bundle.header.appId,
+      startedAt: bundle.header.startedAt,
+      updatedAt: Date.now(),
+      offline: bundle.summary.offline,
+      synced,
+      verified,
+      consent: bundle.header.consent,
+      header: bundle.header,
+      frames: bundle.frames,
+      summary: bundle.summary,
+    };
+    if (verifyDone) record.verifyDone = true;
+    if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
+    await runStore.putRun(record);
+  });
+  if (finalized) {
+    void replayPanel?.refreshRunList?.();
+    if (immersive && bundle.summary.lifecycle==="ended") {
+      window.dispatchEvent(new Event("id-cabinet-finished"));
+    }
+  }
   void replayPanel?.refreshCacheMeter?.();
 }
 
@@ -492,6 +553,64 @@ function verifiedRunSyncOwner() {
   return !locked && (!device || deviceSession) && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
 }
 
+function trackLocalWrite(runId, writeFn) {
+  const prev = pendingLocalWrites.get(runId);
+  const run = () => {
+    try { return Promise.resolve(writeFn()).catch(() => null); }
+    catch { return Promise.resolve(null); }
+  };
+  const next = prev ? prev.catch(() => null).then(run) : run();
+  pendingLocalWrites.set(runId, next);
+  next.finally(() => {
+    if (pendingLocalWrites.get(runId) === next) pendingLocalWrites.delete(runId);
+  });
+  return next;
+}
+async function awaitLocalWrite(runId) {
+  while (pendingLocalWrites.has(runId)) {
+    await pendingLocalWrites.get(runId);
+  }
+}
+function cloneBundleRecord(runId, bundle) {
+  return {
+    runId,
+    appId: bundle.header.appId,
+    startedAt: bundle.header.startedAt,
+    updatedAt: Date.now(),
+    offline: bundle.summary?.offline ?? false,
+    consent: bundle.header.consent ? { ...bundle.header.consent } : undefined,
+    header: { ...bundle.header, consent: bundle.header.consent ? { ...bundle.header.consent } : undefined },
+    frames: Array.isArray(bundle.frames) ? bundle.frames.slice() : [],
+    summary: bundle.summary ? { ...bundle.summary } : undefined,
+  };
+}
+function hydrateVerifyState(runId, record) {
+  if (!record) return;
+  if (record.verified === true) {
+    verifiedRunIds.add(runId);
+    verifyDoneRunIds.add(runId);
+  } else if (record.verifyDone === true) {
+    verifyDoneRunIds.add(runId);
+  }
+}
+function recordVerifyFailure(runId, prevAttempts = 0) {
+  const attempts = (Number.isInteger(prevAttempts) ? prevAttempts : 0) + 1;
+  const delay = 30_000 * (2 ** Math.min(attempts - 1, 4));
+  verifyBackoff.set(runId, { attempts, nextAt: Date.now() + delay });
+  return attempts;
+}
+function canRetryVerify(runId, storedAttempts = 0, record = null) {
+  if (record?.verified === true || record?.verifyDone === true) {
+    hydrateVerifyState(runId, record);
+    return false;
+  }
+  if (verifiedRunIds.has(runId) || verifyDoneRunIds.has(runId)) return false;
+  const mem = verifyBackoff.get(runId);
+  const attempts = Math.max(Number.isInteger(storedAttempts) ? storedAttempts : 0, mem?.attempts ?? 0);
+  if (attempts >= MAX_VERIFY_ATTEMPTS) return false;
+  return Date.now() >= (mem?.nextAt ?? 0);
+}
+
 function flushRunToServer({ keepalive = false } = {}) {
   if (!runSync || !runSession || pair?.live || !isRunHosted() || !verifiedRunSyncOwner()) return Promise.resolve();
   const consent = activeRunConsent();
@@ -500,27 +619,281 @@ function flushRunToServer({ keepalive = false } = {}) {
     if (!runSession) return;
     const bundle = runSession.exportBundle();
     if (!bundle.frames.length) return;
-    if (!runStartedRemote) {
-      const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
-      if (!startRes.ok) return;
-      runStartedRemote = true;
-    }
+    const runId = bundle.header.runId;
     const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
-    if (!pending.length) return;
-    const res = await runSync.flushFrames(bundle.header.runId, pending, { keepalive });
-    if (res.ok) {
-      runAckedSeq = pending.at(-1).seq;
-      if (runSession.lifecycle === "ended" && runStore) {
-        const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
-        if (stored) {
-          stored.synced = true;
-          await runStore.putRun(stored).catch(() => null);
+    const ended = runSession.lifecycle === "ended";
+    const pool = isPoolApp(bundle.header.appId);
+    if (ended && runStore) await awaitLocalWrite(runId);
+    const storedBefore = (ended && runStore) ? await runStore.getRun(runId).catch(() => null) : null;
+    hydrateVerifyState(runId, storedBefore);
+    const alreadySynced = syncedRunIds.has(runId) || storedBefore?.synced === true;
+    const needsVerify = ended && !pool && !keepalive && !storedBefore?.verified && !storedBefore?.verifyDone && canRetryVerify(runId, storedBefore?.verifyAttempts ?? 0, storedBefore);
+    if (!pending.length && (!ended || (alreadySynced && !needsVerify))) return;
+    if (navigator.onLine === false) {
+      const stats = await runStore?.stats?.().catch(() => null);
+      emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+      return;
+    }
+    activeSyncRunId = runId;
+    try {
+      emitSyncState("uploading", { pending: pending.length || 1, label: "Syncing to Cloudflare…" });
+      let inlineVerify = null;
+      if (!alreadySynced) {
+        if (!runStartedRemote) {
+          const startRes = await runSync.startRun({ ...bundle.header, consent }, { keepalive });
+          if (!startRes.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          runStartedRemote = true;
+        }
+        if (pending.length) {
+          const res = await runSync.flushFrames(runId, pending, { keepalive });
+          if (!res.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? pending.length, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          runAckedSeq = pending.at(-1).seq;
+          inlineVerify = res.data ?? null;
+        }
+      }
+      if (ended) {
+        syncedRunIds.add(runId);
+        let verifiedFlag = storedBefore?.verified === true || verifiedRunIds.has(runId);
+        let verifyDoneFlag = storedBefore?.verifyDone === true || verifyDoneRunIds.has(runId);
+        let verifyAttempts = storedBefore?.verifyAttempts ?? 0;
+        let verifyFailed = false;
+        let verificationStatus = null;
+        let rankLabel = "Synced to Cloudflare";
+        if (!pool && inlineVerify?.verified === true) {
+          verifyBackoff.delete(runId);
+          verifiedFlag = true;
+          verifyDoneFlag = true;
+          verifiedRunIds.add(runId);
+          verifyDoneRunIds.add(runId);
+          verificationStatus = typeof inlineVerify.verificationStatus === "string"
+            ? inlineVerify.verificationStatus
+            : "verified";
+          if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+            rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+          }
+        } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+          verificationStatus = "rate_limited";
+          verifyFailed = true;
+          verifyBackoff.set(runId, {
+            attempts: verifyAttempts,
+            nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(verifyAttempts - 1, 0), 4)),
+          });
+        } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+          verifyBackoff.delete(runId);
+          verifiedFlag = false;
+          verifyDoneFlag = true;
+          verifyDoneRunIds.add(runId);
+          verificationStatus = inlineVerify.verificationStatus;
+        } else if (needsVerify) {
+          if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
+          const vr = await runSync.verifyRun(runId).catch(() => null);
+          if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
+            verifyBackoff.delete(runId);
+            if (vr.data.verified === true) {
+              verifiedFlag = true;
+              verifyDoneFlag = true;
+              verifiedRunIds.add(runId);
+              verifyDoneRunIds.add(runId);
+              verificationStatus = typeof vr.data.verificationStatus === "string"
+                ? vr.data.verificationStatus
+                : "verified";
+            } else {
+              verifyDoneFlag = true;
+              verifyDoneRunIds.add(runId);
+              if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+              else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
+            }
+            if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+              rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+            }
+          } else {
+            verifyFailed = true;
+            verifyAttempts = recordVerifyFailure(runId, verifyAttempts);
+            if (verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+              verifyDoneFlag = true;
+              verifyDoneRunIds.add(runId);
+            }
+          }
+        } else if (!pool && typeof inlineVerify?.verificationStatus === "string") {
+          verificationStatus = inlineVerify.verificationStatus;
+        }
+        if (runStore) {
+          await awaitLocalWrite(runId);
+          const stored = await runStore.getRun(runId).catch(() => null);
+          const record = stored ?? cloneBundleRecord(runId, bundle);
+          record.synced = true;
+          if (verifiedFlag) record.verified = true;
+          if (verifyDoneFlag) record.verifyDone = true;
+          if (!pool && verificationStatus) record.verificationStatus = verificationStatus;
+          record.verifyAttempts = verifyAttempts;
+          await runStore.putRun(record).catch(() => null);
           void replayPanel?.refreshRunList?.();
           void replayPanel?.refreshCacheMeter?.();
         }
+        const stats = await runStore?.stats?.().catch(() => null);
+        if (verifyFailed) {
+          emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+        } else {
+          const rem = stats?.unsyncedCount ?? 0;
+          emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
+        }
+      } else {
+        const stats = await runStore?.stats?.().catch(() => null);
+        const rem = stats?.unsyncedCount ?? 0;
+        emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : "Synced to Cloudflare" });
       }
+    } finally {
+      if (activeSyncRunId === runId) activeSyncRunId = null;
     }
-  }).catch(() => null);
+  }).catch(async () => {
+    const stats = await runStore?.stats?.().catch(() => null);
+    emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+  });
+  return runSyncPromise;
+}
+
+let queueFlushing = false;
+function flushQueuedRuns() {
+  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false) return Promise.resolve();
+  const owner = verifiedRunSyncOwner();
+  if (!owner) return Promise.resolve();
+  queueFlushing = true;
+  runSyncPromise = runSyncPromise.then(async () => {
+    try {
+      if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) return;
+      const all = await runStore.listRuns({ limit: 50 }).catch(() => []);
+      const pendingRuns = all.filter((r) => {
+        const p0 = r?.header?.participants?.[0]?.playerId;
+        if (p0 !== owner) return false;
+        const savedConsent = r?.header?.consent ?? r?.consent;
+        if (savedConsent?.privateArchive !== true) return false;
+        const ended = r?.summary?.lifecycle === "ended";
+        if (!r.synced) return true;
+        hydrateVerifyState(r.runId, r);
+        return ended && !isPoolApp(r.appId) && !r.verified && !r.verifyDone && canRetryVerify(r.runId, r.verifyAttempts ?? 0, r);
+      });
+      if (!pendingRuns.length) return;
+      emitSyncState("uploading", { pending: pendingRuns.length, label: `Syncing ${pendingRuns.length} queued run${pendingRuns.length === 1 ? "" : "s"}…` });
+      let verifyPending = 0;
+      let rankLabel = "Synced to Cloudflare";
+      for (const row of pendingRuns) {
+        if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
+        await awaitLocalWrite(row.runId);
+        const full = await runStore.getRun(row.runId).catch(() => null);
+        if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
+        const runId = full.header.runId;
+        if (runId === activeSyncRunId) continue;
+        if (runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
+        const savedConsent = full.header.consent ?? full.consent;
+        if (savedConsent?.privateArchive !== true) continue;
+        const pool = isPoolApp(full.appId);
+        const runConsent = {
+          privateArchive: true,
+          publicGraph: !pool && savedConsent?.publicGraph !== false,
+        };
+        activeSyncRunId = runId;
+        try {
+          let inlineVerify = null;
+          if (!full.synced) {
+            const up = await runSync.uploadBundle({
+              header: { ...full.header, consent: runConsent },
+              frames: full.frames,
+            }).catch(() => null);
+            if (!up?.ok) continue;
+            full.synced = true;
+            syncedRunIds.add(runId);
+            inlineVerify = up.data ?? null;
+          }
+          hydrateVerifyState(runId, full);
+          if (full.summary?.lifecycle === "ended" && !pool && inlineVerify?.verified === true) {
+            verifyBackoff.delete(runId);
+            full.verified = true;
+            full.verifyDone = true;
+            full.verificationStatus = typeof inlineVerify.verificationStatus === "string"
+              ? inlineVerify.verificationStatus
+              : "verified";
+            verifiedRunIds.add(runId);
+            verifyDoneRunIds.add(runId);
+            if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+              rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+            }
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+            const curAttempts = full.verifyAttempts ?? 0;
+            full.verificationStatus = "rate_limited";
+            verifyPending++;
+            verifyBackoff.set(runId, {
+              attempts: curAttempts,
+              nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(curAttempts - 1, 0), 4)),
+            });
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+            verifyBackoff.delete(runId);
+            full.verified = false;
+            full.verifyDone = true;
+            full.verificationStatus = inlineVerify.verificationStatus;
+            verifyDoneRunIds.add(runId);
+          } else if (full.summary?.lifecycle === "ended" && !pool && !full.verified && !full.verifyDone && canRetryVerify(runId, full.verifyAttempts ?? 0, full)) {
+            if (typeof inlineVerify?.verificationStatus === "string") full.verificationStatus = inlineVerify.verificationStatus;
+            const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
+              verifyBackoff.delete(runId);
+              if (vr.data.verified === true) {
+                full.verified = true;
+                full.verifyDone = true;
+                verifiedRunIds.add(runId);
+                verifyDoneRunIds.add(runId);
+                full.verificationStatus = typeof vr.data.verificationStatus === "string"
+                  ? vr.data.verificationStatus
+                  : "verified";
+              } else {
+                full.verifyDone = true;
+                verifyDoneRunIds.add(runId);
+                if (typeof vr.data.verificationStatus === "string") full.verificationStatus = vr.data.verificationStatus;
+                else if (typeof vr.data.status === "string") full.verificationStatus = vr.data.status;
+              }
+              if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+                rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+              }
+            } else {
+              verifyPending++;
+              full.verifyAttempts = recordVerifyFailure(runId, full.verifyAttempts ?? 0);
+              if (full.verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+                full.verifyDone = true;
+                verifyDoneRunIds.add(runId);
+              }
+            }
+          } else if (full.summary?.lifecycle === "ended" && !pool && typeof inlineVerify?.verificationStatus === "string") {
+            full.verificationStatus = inlineVerify.verificationStatus;
+          }
+          await runStore.putRun(full).catch(() => null);
+        } finally {
+          if (activeSyncRunId === runId) activeSyncRunId = null;
+        }
+      }
+      void replayPanel?.refreshRunList?.();
+      void replayPanel?.refreshCacheMeter?.();
+      const stats = await runStore.stats().catch(() => null);
+      const remaining = stats?.unsyncedCount ?? 0;
+      if (remaining > 0) {
+        emitSyncState("queued", { pending: remaining, bytes: stats?.unsyncedBytes, label: `${remaining} queued offline` });
+      } else if (verifyPending > 0) {
+        emitSyncState("queued", { pending: verifyPending, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+      } else {
+        emitSyncState("synced", { pending: 0, bytes: stats?.unsyncedBytes, label: rankLabel });
+      }
+    } finally {
+      queueFlushing = false;
+    }
+  }).catch(() => {
+    queueFlushing = false;
+  });
   return runSyncPromise;
 }
 
@@ -560,46 +933,198 @@ function archiveDetachedSession(prevSession, reason) {
   const prevAcked = runAckedSeq;
   const prevStarted = runStartedRemote;
   if (runStore && bundle.frames.length) {
-    void runStore.putRun({
-      runId: bundle.header.runId,
-      appId: bundle.header.appId,
-      startedAt: bundle.header.startedAt,
-      updatedAt: Date.now(),
-      offline: bundle.summary.offline,
-      synced: false,
-      verified: false,
-      consent: bundle.header.consent,
-      header: bundle.header,
-      frames: bundle.frames,
-      summary: bundle.summary,
+    const runId = bundle.header.runId;
+    void trackLocalWrite(runId, async () => {
+      const READ_FAILED = Symbol("read-failed");
+      let existing = null;
+      if (typeof runStore.getRun === "function") {
+        try { existing = await runStore.getRun(runId); }
+        catch { existing = READ_FAILED; }
+      }
+      if (existing === READ_FAILED && bundle.summary?.lifecycle === "ended") return;
+      const prev = existing === READ_FAILED ? null : existing;
+      hydrateVerifyState(runId, prev);
+      const synced = prev?.synced === true || syncedRunIds.has(runId);
+      const verified = prev?.verified === true || verifiedRunIds.has(runId);
+      const verifyDone = prev?.verifyDone === true || verifyDoneRunIds.has(runId) || verified;
+      const memAttempts = verifyBackoff.get(runId)?.attempts ?? 0;
+      const storedAttempts = Number.isInteger(prev?.verifyAttempts) ? prev.verifyAttempts : 0;
+      const verifyAttempts = Math.max(storedAttempts, memAttempts);
+      const record = {
+        runId,
+        appId: bundle.header.appId,
+        startedAt: bundle.header.startedAt,
+        updatedAt: Date.now(),
+        offline: bundle.summary.offline,
+        synced,
+        verified,
+        consent: bundle.header.consent,
+        header: bundle.header,
+        frames: bundle.frames,
+        summary: bundle.summary,
+      };
+      if (verifyDone) record.verifyDone = true;
+      if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
+      await runStore.putRun(record);
     }).then(() => {
       void replayPanel?.refreshRunList?.();
       void replayPanel?.refreshCacheMeter?.();
-    }).catch(() => null);
+    });
   }
   if (runSync && isRunHosted() && verifiedRunSyncOwner() && bundle.frames.length) {
-    const consent = activeRunConsent();
-    if (consent.privateArchive) {
+    const savedConsent = bundle.header.consent;
+    if (savedConsent?.privateArchive === true) {
+      const pool = isPoolApp(bundle.header.appId);
+      const consent = {
+        privateArchive: true,
+        publicGraph: !pool && savedConsent?.publicGraph !== false,
+      };
       runSyncPromise = runSyncPromise.then(async () => {
-        let started = prevStarted;
-        if (!started) {
-          const sr = await runSync.startRun({ ...bundle.header, consent });
-          if (!sr.ok) return;
-          started = true;
+        if (navigator.onLine === false) {
+          const stats = await runStore?.stats?.().catch(() => null);
+          emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+          return;
         }
-        const pending = bundle.frames.filter((f) => f.seq > prevAcked);
-        if (!pending.length) return;
-        const fr = await runSync.flushFrames(bundle.header.runId, pending);
-        if (fr.ok && runStore) {
-          const stored = await runStore.getRun(bundle.header.runId).catch(() => null);
-          if (stored) {
-            stored.synced = true;
-            await runStore.putRun(stored).catch(() => null);
-            void replayPanel?.refreshRunList?.();
-            void replayPanel?.refreshCacheMeter?.();
+        const runId = bundle.header.runId;
+        activeSyncRunId = runId;
+        try {
+          let started = prevStarted;
+          if (!started) {
+            const sr = await runSync.startRun({ ...bundle.header, consent });
+            if (!sr.ok) {
+              const stats = await runStore?.stats?.().catch(() => null);
+              emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+              return;
+            }
+            started = true;
           }
+          const pending = bundle.frames.filter((f) => f.seq > prevAcked);
+          if (!pending.length) return;
+          const fr = await runSync.flushFrames(runId, pending);
+          if (!fr.ok) {
+            const stats = await runStore?.stats?.().catch(() => null);
+            emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+            return;
+          }
+          const inlineVerify = fr.data ?? null;
+          syncedRunIds.add(runId);
+          const READ_FAILED = Symbol("read-failed");
+          let storedBefore = null;
+          if (runStore) {
+            await awaitLocalWrite(runId);
+            if (typeof runStore.getRun === "function") {
+              try { storedBefore = await runStore.getRun(runId); }
+              catch { storedBefore = READ_FAILED; }
+            }
+          }
+          const prevBefore = storedBefore === READ_FAILED ? null : storedBefore;
+          hydrateVerifyState(runId, prevBefore);
+          let verifiedFlag = prevBefore?.verified === true || verifiedRunIds.has(runId);
+          let verifyDoneFlag = prevBefore?.verifyDone === true || verifyDoneRunIds.has(runId) || verifiedFlag;
+          let verifyAttempts = Math.max(
+            Number.isInteger(prevBefore?.verifyAttempts) ? prevBefore.verifyAttempts : 0,
+            verifyBackoff.get(runId)?.attempts ?? 0,
+          );
+          let verifyFailed = false;
+          let verificationStatus = null;
+          let rankLabel = "Synced to Cloudflare";
+          if (!pool && inlineVerify?.verified === true) {
+            verifyBackoff.delete(runId);
+            verifiedFlag = true;
+            verifyDoneFlag = true;
+            verifiedRunIds.add(runId);
+            verifyDoneRunIds.add(runId);
+            verificationStatus = typeof inlineVerify.verificationStatus === "string"
+              ? inlineVerify.verificationStatus
+              : "verified";
+            if (Number.isSafeInteger(inlineVerify.rank) && inlineVerify.rank > 0 && Number.isSafeInteger(inlineVerify.totalPlayers) && inlineVerify.totalPlayers > 0) {
+              rankLabel = `Synced · #${inlineVerify.rank.toLocaleString()} of ${inlineVerify.totalPlayers.toLocaleString()}`;
+            }
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && inlineVerify.verificationStatus === "rate_limited") {
+            verificationStatus = "rate_limited";
+            verifyFailed = true;
+            verifyBackoff.set(runId, {
+              attempts: verifyAttempts,
+              nextAt: Date.now() + 30_000 * (2 ** Math.min(Math.max(verifyAttempts - 1, 0), 4)),
+            });
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && inlineVerify?.verified === false && (inlineVerify.verificationStatus === "divergent" || inlineVerify.verificationStatus === "diverged")) {
+            verifyBackoff.delete(runId);
+            verifiedFlag = false;
+            verifyDoneFlag = true;
+            verifyDoneRunIds.add(runId);
+            verificationStatus = inlineVerify.verificationStatus;
+          } else if (!pool && !verifiedFlag && !verifyDoneFlag && storedBefore !== READ_FAILED && canRetryVerify(runId, verifyAttempts, prevBefore)) {
+            if (typeof inlineVerify?.verificationStatus === "string") verificationStatus = inlineVerify.verificationStatus;
+            const vr = await runSync.verifyRun(runId).catch(() => null);
+            if (vr?.ok && vr.data && typeof vr.data.verified === "boolean") {
+              verifyBackoff.delete(runId);
+              if (vr.data.verified === true) {
+                verifiedFlag = true;
+                verifyDoneFlag = true;
+                verifiedRunIds.add(runId);
+                verifyDoneRunIds.add(runId);
+                verificationStatus = typeof vr.data.verificationStatus === "string"
+                  ? vr.data.verificationStatus
+                  : "verified";
+              } else {
+                verifyDoneFlag = true;
+                verifyDoneRunIds.add(runId);
+                if (typeof vr.data.verificationStatus === "string") verificationStatus = vr.data.verificationStatus;
+                else if (typeof vr.data.status === "string") verificationStatus = vr.data.status;
+              }
+              if (Number.isSafeInteger(vr.data.rank) && vr.data.rank > 0 && Number.isSafeInteger(vr.data.totalPlayers) && vr.data.totalPlayers > 0) {
+                rankLabel = `Synced · #${vr.data.rank.toLocaleString()} of ${vr.data.totalPlayers.toLocaleString()}`;
+              }
+            } else {
+              verifyFailed = true;
+              verifyAttempts = recordVerifyFailure(runId, verifyAttempts);
+              if (verifyAttempts >= MAX_VERIFY_ATTEMPTS) {
+                verifyDoneFlag = true;
+                verifyDoneRunIds.add(runId);
+              }
+            }
+          } else if (!pool && typeof inlineVerify?.verificationStatus === "string") {
+            verificationStatus = inlineVerify.verificationStatus;
+          }
+          if (runStore) {
+            await awaitLocalWrite(runId);
+            let stored = null;
+            if (typeof runStore.getRun === "function") {
+              try { stored = await runStore.getRun(runId); }
+              catch { stored = READ_FAILED; }
+            }
+            if (stored !== READ_FAILED) {
+              const record = stored ?? cloneBundleRecord(runId, bundle);
+              record.synced = true;
+              const finalVerified = verifiedFlag || stored?.verified === true;
+              const finalVerifyDone = verifyDoneFlag || stored?.verifyDone === true || finalVerified;
+              const finalAttempts = Math.max(
+                verifyAttempts,
+                Number.isInteger(stored?.verifyAttempts) ? stored.verifyAttempts : 0,
+              );
+              if (finalVerified) record.verified = true;
+              if (finalVerifyDone) record.verifyDone = true;
+              if (!pool && verificationStatus) record.verificationStatus = verificationStatus;
+              if (finalAttempts > 0 || stored?.verifyAttempts !== undefined || !pool) record.verifyAttempts = finalAttempts;
+              await runStore.putRun(record).catch(() => null);
+              void replayPanel?.refreshRunList?.();
+              void replayPanel?.refreshCacheMeter?.();
+            }
+          }
+          const stats = await runStore?.stats?.().catch(() => null);
+          if (verifyFailed) {
+            emitSyncState("queued", { pending: stats?.unsyncedCount || 1, bytes: stats?.unsyncedBytes, label: "Uploaded · rank check retrying" });
+          } else {
+            const rem = stats?.unsyncedCount ?? 0;
+            emitSyncState(rem > 0 ? "queued" : "synced", { pending: rem, bytes: stats?.unsyncedBytes, label: rem > 0 ? `${rem} queued offline` : rankLabel });
+          }
+        } finally {
+          if (activeSyncRunId === runId) activeSyncRunId = null;
         }
-      }).catch(() => null);
+      }).catch(async () => {
+        const stats = await runStore?.stats?.().catch(() => null);
+        emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
+      });
     }
   }
 }
@@ -610,6 +1135,8 @@ async function finishAndArchiveRun(reason = "finished", { keepalive = false } = 
     try { runSession.end({ reason, seat: player }); } catch {}
   }
   await persistLocalRun(true);
+  if (edition) emitSyncState("offline", { pending: 0 });
+  else if (!verifiedRunSyncOwner()) emitSyncState("local-cache", { pending: 0, label: "Cached locally · sign in to sync" });
   await flushRunToServer({ keepalive });
 }
 
@@ -1287,7 +1814,7 @@ function input(text,repeating=false,computerSeat) {
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
-        location.assign(appLink(next));
+        navigatePlayer(appLink(next));
       }
     }
   },repeating);
@@ -1992,7 +2519,7 @@ function gameShelf(instantiate) {
   const choose = target=>{
     if (target===id) return dialog.close();
     if (edition) location.hash = target;
-    else location.assign(appLink(target));
+    else navigatePlayer(appLink(target));
   };
   picker.onchange = ()=>choose(picker.value);
   dialog.onclose=()=>{
@@ -2297,15 +2824,15 @@ async function chooseStorage() {
     notebookScope="/"+scope;
   }
   if (document.body.hasAttribute("data-private-saves") && recoveryOwner) {
-    const note="Saves use this ID’s private backup settings. The local copy stays on this device.";
+    const note="Runs and saves sync automatically to Cloudflare; the local copy is a fast cache and offline queue.";
     const explain=(selector,text)=>{
       const target=document.querySelector(selector);
       if (target) target.textContent=text;
     };
     explain("#manage-slots p","Choose A, B or C. Saving replaces only that slot. "+note);
     explain("#progress small",note+" Each save replaces the last for this version.");
-    explain("#copies p",note+" Files may include earlier edits or deleted items. Public posts stay separate.");
-    explain("#recovery p","Your session reopens on this device."+(device ? " Link a second ID before clearing app data to keep access to private backups." : ""));
+    explain("#copies p",note+" Files may include earlier edits or deleted items.");
+    explain("#recovery p","Your session caches locally and syncs when online."+(device ? " Link a second ID before clearing app data to keep access to your account." : ""));
   }
 }
 function capture() {
@@ -2353,8 +2880,13 @@ function watchOwner() {
         deviceSession=owner===recoveryOwner && await signedInDevice(recoveryOwner);
         if (deviceSession && !previous && !locked) {
           void flushRunToServer();
+          void flushQueuedRuns();
           void replayPanel?.refreshRunList?.();
         }
+      } else if (!locked && verifiedRunSyncOwner()) {
+        void flushRunToServer();
+        void flushQueuedRuns();
+        void replayPanel?.refreshRunList?.();
       }
     }).finally(()=>{ checking=null; });
   };
@@ -2562,12 +3094,21 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
-  if (document.body.dataset.directGame==="page") {
+  if (isSuperCabinet() && !edition) {
+    const back=document.createElement("button");
+    back.type="button";
+    back.id="leave-game";
+    back.setAttribute("aria-label","Back to Super");
+    back.textContent="←";
+    back.onclick=()=>window.parent.postMessage({ type: "id-cabinet-close" }, location.origin);
+    header.prepend(back);
+  } else if (document.body.dataset.directGame==="page") {
     if (!edition) {
       const back=document.createElement("a");
       back.id="leave-game";
-      back.href="/try/store/";
-      back.setAttribute("aria-label","Back to Launchpad");
+      const toSuper=isReturnToSuper();
+      back.href=toSuper?"/try/super/":"/try/store/";
+      back.setAttribute("aria-label",toSuper?"Back to Super":"Back to Launchpad");
       back.textContent="←";
       header.prepend(back);
     }
@@ -2589,7 +3130,7 @@ function cabinetTools() {
     const mark=document.createElement("span");
     mark.className="cabinet-offline";
     mark.textContent="* Offline";
-    mark.title="Temporary game on this device";
+    mark.title="Offline cached copy — syncs when online";
     header.append(mark);
   }
   function switchView(open) {
@@ -2632,7 +3173,7 @@ async function start() {
     document.body.classList.add("arcade-library");
     const main=document.querySelector("main");
     main.classList.add("game-gallery");
-    await gallery(main,{choose:key=>location.assign(appLink(key)),download:true});
+    await gallery(main,{choose:key=>navigatePlayer(appLink(key)),download:true});
     identity(main.querySelector(".shelf-top"),id);
     document.body.dataset.state="library";
     return;
@@ -2931,7 +3472,7 @@ async function start() {
         trail?.restart();
         const fresh=new URL(location.href);
         fresh.searchParams.delete("seed");
-        location.assign(fresh.href);
+        navigatePlayer(fresh.href);
       };
     }
   }
@@ -3047,7 +3588,7 @@ async function start() {
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
-  if (cabinet) $("status").textContent="* Offline · Temporary game · "+$("status").textContent;
+  if (cabinet) $("status").textContent="* Offline · Cached copy · "+$("status").textContent;
   runStore = createLocalRunStore();
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
@@ -3101,6 +3642,33 @@ async function start() {
       renderSurface(surface, parseView(state.view), { preserveFormState: false });
     },
   });
+  if (immersive && !isNonGameUtility) {
+    // Same-origin Super cabinets can request a bounded summary, never the
+    // participant list or raw inputs. Re-check identity after async reads.
+    const current=()=>locked || restoring || pair?.live ? null : recoveryOwner || "local";
+    window.idCabinetHistory={
+      review:scorebook && !edition ? (appId,owner)=>{
+        if (appId!==id || !owner || owner!==current() || replayActive) return false;
+        if (document.body.dataset.cabinet==="play") $("cabinet-tools")?.click();
+        return scorebook.openStandings();
+      } : null,
+      async recent(appId,owner) {
+        if (appId!==id || !owner || owner!==current()) return [];
+        const list=await runStore.listRuns({appId:id,limit:100});
+        if (owner!==current()) return [];
+        return list.map(row=>cabinetHistoryRow(row,id,owner)).filter(Boolean);
+      },
+      async watch(appId,owner,runId) {
+        if (appId!==id || !owner || owner!==current()) return false;
+        const record=await runStore.getRun(runId);
+        if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
+        replayPanel.details.open=true;
+        await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
+        return replayPanel.isReplaying();
+      },
+    };
+    window.dispatchEvent(new Event("id-cabinet-ready"));
+  }
   if (isNonGameUtility && $("replay-panel")) $("replay-panel").hidden = true;
   void replayPanel?.refreshCacheMeter?.().then(m => {
     const statusEl = $("cache-status");
@@ -3131,11 +3699,13 @@ async function start() {
   }
   document.body.dataset.state = "ready";
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
+    void flushQueuedRuns();
     // Keep ongoing games backed up before a WebView is evicted. The
     // existing owner, consent and sequence checks also cover this timer.
     setInterval(()=>{
-      if (!document.hidden && !locked && !replayActive && !pair?.live && runSession && !restoring) {
-        void flushRunToServer();
+      if (!document.hidden && !locked && !replayActive && !pair?.live && !restoring) {
+        if (runSession) void flushRunToServer();
+        void flushQueuedRuns();
       }
     },30000);
   }
@@ -3286,14 +3856,14 @@ window.addEventListener("resize",()=>{
 document.addEventListener("visibilitychange",()=>{
   if (document.hidden) {
     activity?.flush();
-    void persistLocalRun(false);
+    if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
     void flushRunToServer({ keepalive: true });
   }
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{
   activity?.flush();
-  void persistLocalRun(false);
+  if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
   void flushRunToServer({ keepalive: true });
   if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
 });

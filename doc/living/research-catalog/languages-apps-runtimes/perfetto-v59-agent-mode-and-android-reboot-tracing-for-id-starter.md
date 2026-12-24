@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Adopt Perfetto `v59.1` workflows across `id` Android builds and CI:
+
 1. **Agentic CI Trace Summaries**: Run `trace_processor query --agent --format markdown` over `cargo-nextest` and benchmark `.pftrace` captures.
 2. **Android Reboot & Frame Triage**: Enable `persist_trace_across_reboots` for stress runs and use Callstack flamecharts colored by code mapping to isolate Rust `.so` vs. ART latency.

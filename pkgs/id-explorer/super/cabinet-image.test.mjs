@@ -538,3 +538,9 @@ test('oracle: cabinetScreenSourceRect crops 64x80 cabinet SVGs to CRT rect, cove
   badRec.balanced()
   assert.equal(badRec.draws.length,0,'invalid rect must fall back to procedural motif')
 })
+
+test('Race cabinets oracle • every featured race has its own cabinet picture',async()=>{
+  const {access}=await import('node:fs/promises')
+  for(const id of ['summit-circuit','windward','powder-gates','skyline-roll','driftline'])
+    await access(new URL('../store/cabinet-icons/'+id+'.svg',import.meta.url))
+})

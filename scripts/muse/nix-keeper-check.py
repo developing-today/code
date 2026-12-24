@@ -18,6 +18,7 @@ import struct
 import shutil
 import subprocess
 import sys
+import tempfile
 
 UNDEFINED = 0xFFFFFFFF
 ACL = "system.posix_acl_access"
@@ -140,12 +141,44 @@ def check_acl(path, gid, perm, user):
 
 def check_store(db, watermark):
     # URI mode=ro must never create or mutate db.sqlite, even when absent.
+    # O_NOFOLLOW guards only the final component: a symlinked
+    # parent directory would redirect both the watermark read
+    # and write outside the state dir. A symlinked grandparent
+    # (the state dir above fleet/) redirects it just as surely
+    # while the parent itself reads as a plain directory.
+    # Refuse either outright.
+    if watermark.parent.is_symlink() or watermark.parent.parent.is_symlink():
+        raise ValueError("invalid watermark")
     with sqlite3.connect(
         db.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1
     ) as conn:
         count = conn.execute("select count(*) from ValidPaths").fetchone()[0]
-    if watermark.exists():
-        raw = watermark.read_text().strip()
+    try:
+        # Open first, then judge the opened file: checking lstat and
+        # then read_text() leaves a swap window where a FIFO planted
+        # between the two blocks the keeper forever, or a symlink
+        # redirects the read. O_NONBLOCK makes opening a FIFO return
+        # at once so the fstat below can refuse it; O_NOFOLLOW
+        # refuses a symlink outright.
+        fd = os.open(watermark, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        fd = None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError("invalid watermark") from exc
+        raise
+    if fd is not None:
+        info = os.fstat(fd)
+        # The keeper writes at most 13 bytes; a larger regular
+        # file is corruption, and reading it whole before the
+        # length check below would let a planted multi-GB file
+        # exhaust memory. Judge before fdopen: wrapping a directory
+        # fd raises IsADirectoryError instead of the refusal below.
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 64:
+            os.close(fd)
+            raise ValueError("invalid watermark")
+        with os.fdopen(fd, "rb") as handle:
+            raw = handle.read(65).decode().strip()
         # int() alone accepts "+1", "1_000" and non-ASCII digits; a
         # watermark in any of those shapes is corruption, not a count.
         # More than 12 digits is likewise not a ValidPaths count: it
@@ -166,16 +199,34 @@ def check_store(db, watermark):
     if count * 4 < high * 3:
         return f"nix-store-collapse-FAILED(validpaths={count},watermark={high})"
     watermark.parent.mkdir(parents=True, exist_ok=True)
+    if watermark.parent.is_symlink() or watermark.parent.parent.is_symlink():
+        raise ValueError("invalid watermark")
     # Keeper invocations are serialized by the integration's flock.
-    temp = watermark.with_suffix(".tmp")
-    # The temp name is predictable: never follow a pre-planted symlink
-    # there (write_text would overwrite its target), and create the
-    # file exclusively so a race cannot substitute one either.
-    temp.unlink(missing_ok=True)
-    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(str(max(high, count)) + "\n")
-    temp.replace(watermark)
+    # The temp name is unique (mkstemp, O_EXCL): a pre-planted
+    # symlink or directory at the old predictable ".tmp" name can
+    # neither redirect the write nor block the update forever.
+    fd, temp_name = tempfile.mkstemp(
+        dir=watermark.parent, prefix=watermark.name + ".", suffix=".tmp"
+    )
+    temp = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(str(max(high, count)) + "\n")
+            # Flush to storage before the rename: without this a crash can
+            # leave the renamed watermark empty, which then reads as
+            # corruption and disables collapse detection until repaired.
+            handle.flush()
+            os.fsync(handle.fileno())
+        temp.replace(watermark)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
+    # And make the rename itself durable.
+    dir_fd = os.open(watermark.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
     return None
 
 

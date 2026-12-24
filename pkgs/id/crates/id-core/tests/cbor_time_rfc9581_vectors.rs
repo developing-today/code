@@ -90,11 +90,11 @@ fn rfc_ixdtf_example_fields() {
     assert_eq!(decoded.seconds, 851_042_397);
     assert_eq!(
         decoded.time_zone,
-        Some((Criticality::Elective, "America/Los_Angeles".to_string()))
+        Some((Criticality::Elective, "America/Los_Angeles".to_owned()))
     );
     assert_eq!(
         decoded.suffix,
-        vec![("u-ca".to_string(), Value::Text("hebrew".to_string()))]
+        vec![("u-ca".to_owned(), Value::Text("hebrew".to_owned()))]
     );
     assert!(decoded.suffix_critical.is_empty());
 }
@@ -139,8 +139,8 @@ fn timescale_fraction_and_extensions() {
     assert_eq!(
         extended.extensions,
         vec![
-            (Value::Int(-99), Value::Text("x".to_string())),
-            (Value::Text("note".to_string()), Value::Bool(true)),
+            (Value::Int(-99), Value::Text("x".to_owned())),
+            (Value::Text("note".to_owned()), Value::Bool(true)),
         ]
     );
 }

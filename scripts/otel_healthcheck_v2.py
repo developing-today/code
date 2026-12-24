@@ -9,6 +9,7 @@ against the healthcheckv2extension model:
   component errors fail readiness only (process stays alive), permanent
   errors fail liveness (restart is the remedy).
 """
+
 from __future__ import annotations
 
 FEATURE_GATE = "extension.healthcheck.useComponentStatus"
@@ -75,7 +76,15 @@ def aggregate(statuses: list[tuple[str, str | None]]) -> dict:
 
 
 if __name__ == "__main__":
-    good = {"extensions": {"healthcheck": {"probes": {
-        "liveness": {"path": "/live"}, "readiness": {"path": "/ready"}}}}}
+    good = {
+        "extensions": {
+            "healthcheck": {
+                "probes": {
+                    "liveness": {"path": "/live"},
+                    "readiness": {"path": "/ready"},
+                }
+            }
+        }
+    }
     assert check_config(good, [f"+{FEATURE_GATE}"]) == []
     print("otel_healthcheck_v2 ok")

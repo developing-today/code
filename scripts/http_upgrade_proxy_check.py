@@ -25,8 +25,15 @@ from __future__ import annotations
 import json
 import sys
 
-HOP_BY_HOP = {"upgrade", "connection", "keep-alive", "proxy-connection",
-              "te", "trailer", "transfer-encoding"}
+HOP_BY_HOP = {
+    "upgrade",
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+}
 
 
 def _headers(route: dict) -> set[str]:
@@ -51,33 +58,35 @@ def validate_route(route: dict) -> list[str]:
         if websocket:
             if str(route.get("proxy_http_version", "")) != "1.1":
                 findings.append(
-                    "websocket over HTTP/1.1 requires "
-                    "proxy_http_version 1.1")
+                    "websocket over HTTP/1.1 requires proxy_http_version 1.1"
+                )
             for header in ("upgrade", "connection"):
                 if header not in forwarded:
                     findings.append(
-                        f"websocket over HTTP/1.1 must forward "
-                        f"the {header} header")
+                        f"websocket over HTTP/1.1 must forward the {header} header"
+                    )
         elif "upgrade" in forwarded and "connection" not in forwarded:
             findings.append(
                 "forwarding Upgrade without Connection breaks the "
-                "hop-by-hop token contract")
+                "hop-by-hop token contract"
+            )
     elif version in ("2", "3"):
         leaked = forwarded & HOP_BY_HOP
         if leaked:
             findings.append(
                 "HTTP/2+ forbids connection-specific headers; "
-                f"do not forward: {', '.join(sorted(leaked))}")
+                f"do not forward: {', '.join(sorted(leaked))}"
+            )
         if websocket:
             if not route.get("extended_connect"):
-                findings.append(
-                    "websocket over HTTP/2+ requires Extended CONNECT")
+                findings.append("websocket over HTTP/2+ requires Extended CONNECT")
             expected_alpn = "h2" if version == "2" else "h3"
             alpn = route.get("alpn") or []
             if alpn and expected_alpn not in alpn:
                 findings.append(
                     f"ALPN must offer {expected_alpn} for "
-                    f"HTTP/{version} websocket routes")
+                    f"HTTP/{version} websocket routes"
+                )
     else:
         findings.append(f"unknown upstream_http_version {version!r}")
 
@@ -86,16 +95,11 @@ def validate_route(route: dict) -> list[str]:
         if response.get("status") != 426:
             findings.append("upgrade_required response must be 426")
         headers = response.get("headers", {})
-        upgrade = next(
-            (v for k, v in headers.items() if k.lower() == "upgrade"),
-            None)
+        upgrade = next((v for k, v in headers.items() if k.lower() == "upgrade"), None)
         if not upgrade or not str(upgrade).strip():
-            findings.append(
-                "426 response must name the protocol in an "
-                "Upgrade header")
+            findings.append("426 response must name the protocol in an Upgrade header")
         if version == "1.1" and "upgrade" not in _connection_tokens(headers):
-            findings.append(
-                "426 over HTTP/1.1 must carry Connection: Upgrade")
+            findings.append("426 over HTTP/1.1 must carry Connection: Upgrade")
     return findings
 
 

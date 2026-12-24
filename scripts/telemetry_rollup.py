@@ -16,6 +16,7 @@ silently drops input manufactures confidence:
 - Output rows are deterministically sorted by
   (window_start, source, metric).
 """
+
 from collections import Counter
 
 REQUIRED_FIELDS = ("event_id", "source", "metric", "ts", "value")
@@ -30,8 +31,9 @@ def rollup(events, window_seconds=3600, watermark=None):
     accounting = Counter()
     rejected_fields = Counter()
     for event in events:
-        missing = [f for f in REQUIRED_FIELDS
-                   if event.get(f) is None or event.get(f) == ""]
+        missing = [
+            f for f in REQUIRED_FIELDS if event.get(f) is None or event.get(f) == ""
+        ]
         if missing:
             accounting["rejected"] += 1
             rejected_fields.update(missing)
@@ -53,7 +55,8 @@ def rollup(events, window_seconds=3600, watermark=None):
         window_start = int(ts // window_seconds) * window_seconds
         key = (window_start, event["source"], event["metric"])
         bucket = buckets.setdefault(
-            key, {"count": 0, "sum": 0.0, "min": value, "max": value})
+            key, {"count": 0, "sum": 0.0, "min": value, "max": value}
+        )
         bucket["count"] += 1
         bucket["sum"] += value
         bucket["min"] = min(bucket["min"], value)
@@ -61,14 +64,22 @@ def rollup(events, window_seconds=3600, watermark=None):
         accounting["counted"] += 1
     rows = []
     for (window_start, source, metric), bucket in sorted(buckets.items()):
-        rows.append({
-            "window_start": window_start, "source": source,
-            "metric": metric, "count": bucket["count"],
-            "sum": bucket["sum"], "min": bucket["min"],
-            "max": bucket["max"],
-            "mean": bucket["sum"] / bucket["count"],
-        })
-    return {"rows": rows,
-            "accounting": {**dict(sorted(accounting.items())),
-                           "rejected_fields":
-                               dict(sorted(rejected_fields.items()))}}
+        rows.append(
+            {
+                "window_start": window_start,
+                "source": source,
+                "metric": metric,
+                "count": bucket["count"],
+                "sum": bucket["sum"],
+                "min": bucket["min"],
+                "max": bucket["max"],
+                "mean": bucket["sum"] / bucket["count"],
+            }
+        )
+    return {
+        "rows": rows,
+        "accounting": {
+            **dict(sorted(accounting.items())),
+            "rejected_fields": dict(sorted(rejected_fields.items())),
+        },
+    }

@@ -757,7 +757,10 @@ mod proptests {
             Ok(Vec::new())
         }
 
-        fn chain(&self, author: &AuthorKey) -> Result<Option<crate::event_types::Chain>, StoreError> {
+        fn chain(
+            &self,
+            author: &AuthorKey,
+        ) -> Result<Option<crate::event_types::Chain>, StoreError> {
             Ok(self.chains.get(author).cloned())
         }
 

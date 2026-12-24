@@ -328,6 +328,20 @@ pub struct RollbackOutcome {
     pub reversible_effects: Vec<ExternalEffect>,
 }
 
+impl RollbackOutcome {
+    /// Whether the superseded revision recorded any irreversible external effects.
+    #[must_use]
+    pub fn has_irreversible_effects(&self) -> bool {
+        !self.irreversible_effects.is_empty()
+    }
+
+    /// Whether the rollback requires explicit operator compensating operations.
+    #[must_use]
+    pub fn requires_compensation(&self) -> bool {
+        !self.compensations_required.is_empty()
+    }
+}
+
 /// Why a rollout operation was rejected. Every variant is a refusal
 /// that leaves the machine's state unchanged.
 #[derive(Debug, Error)]
@@ -434,6 +448,37 @@ impl Rollout {
     #[must_use]
     pub const fn staged(&self) -> Option<&RevisionRecord> {
         self.staged.as_ref()
+    }
+
+    /// Whether a candidate revision is currently staged awaiting commit or abort.
+    #[must_use]
+    pub const fn has_staged(&self) -> bool {
+        self.staged.is_some()
+    }
+
+    /// Whether both an active revision and a retained previous revision exist for rollback.
+    #[must_use]
+    pub const fn can_rollback(&self) -> bool {
+        self.active.is_some() && self.previous.is_some()
+    }
+
+    /// Highest revision number ever committed by this rollout machine, if any.
+    #[must_use]
+    pub const fn highest_committed(&self) -> Option<u64> {
+        self.highest_committed
+    }
+
+    /// Number of external effects recorded against the currently active revision.
+    #[must_use]
+    pub fn active_effect_count(&self) -> usize {
+        let Some(active) = &self.active else {
+            return 0;
+        };
+        let rev = active.revision();
+        self.effects
+            .iter()
+            .filter(|record| record.revision == rev)
+            .count()
     }
 
     /// Phase one of activation: resolve `document`, check the resolved
@@ -581,5 +626,19 @@ impl Rollout {
             compensations_required,
             reversible_effects,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rollout;
+
+    #[test]
+    fn fresh_rollout_observability_predicates() {
+        let rollout = Rollout::new();
+        assert!(!rollout.has_staged());
+        assert!(!rollout.can_rollback());
+        assert_eq!(rollout.highest_committed(), None);
+        assert_eq!(rollout.active_effect_count(), 0);
     }
 }

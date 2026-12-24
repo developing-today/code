@@ -7,6 +7,7 @@ Downstream, a resource server accepts a token only when ``aud`` is
 exactly its own resource URI -- a list that merely contains it is
 not single-audience and is refused.
 """
+
 from __future__ import annotations
 
 import re
@@ -92,7 +93,9 @@ def validate_audience(aud: object, self_resource_uri: str) -> str:
     elif isinstance(aud, (list, tuple)):
         presented = list(aud)
     else:
-        raise ResourceError("aud must be a string or a single-entry list", "invalid_token")
+        raise ResourceError(
+            "aud must be a string or a single-entry list", "invalid_token"
+        )
     if len(presented) != 1:
         raise ResourceError("aud must name exactly one audience", "invalid_token")
     try:

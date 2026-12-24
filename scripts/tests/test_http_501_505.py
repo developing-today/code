@@ -1,4 +1,5 @@
 """HTTP 501/405/505 conformance tests (#25893)."""
+
 import importlib.util
 import sys
 import unittest
@@ -31,7 +32,9 @@ class Http501505Test(unittest.TestCase):
         self.assertEqual(resp["allow"], "GET, HEAD")
 
     def test_invalid_method_token_is_400(self):
-        self.assertEqual(mod.classify_method("GE T", IMPLEMENTED, {"GET"})["status"], 400)
+        self.assertEqual(
+            mod.classify_method("GE T", IMPLEMENTED, {"GET"})["status"], 400
+        )
 
     def test_http_1x_versions_pass(self):
         self.assertIsNone(mod.classify_version("HTTP/1.0"))

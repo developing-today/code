@@ -112,12 +112,6 @@ drop_at = |spots, i| List.concat(List.take_first(spots, i), List.drop_first(spot
 
 ## ---- seeded field --------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 Field : { satellites : List(Spot), debris : List(Spot) }
 
 ## Six satellites anywhere, then three pieces of debris on the far side of
@@ -125,13 +119,13 @@ Field : { satellites : List(Spot), debris : List(Spot) }
 field_for : U64 -> Field
 field_for = |seed| {
     placed = List.fold(RocList.indices(target_count), { rng: seed + 1, spots: [] }, |acc, _i| {
-        ring = sample(acc.rng, 3)
-        sector = sample(ring.rng, sectors)
+        ring = Rng.park_miller_sample(acc.rng, 3)
+        sector = Rng.park_miller_sample(ring.rng, sectors)
         { rng: sector.rng, spots: List.append(acc.spots, { ring: ring.index + 1, sector: sector.index }) }
     })
     scattered = List.fold(RocList.indices(3), { rng: placed.rng, spots: [] }, |acc, _i| {
-        ring = sample(acc.rng, 3)
-        sector = sample(ring.rng, 12)
+        ring = Rng.park_miller_sample(acc.rng, 3)
+        sector = Rng.park_miller_sample(ring.rng, 12)
         { rng: sector.rng, spots: List.append(acc.spots, { ring: ring.index + 1, sector: 6 + sector.index }) }
     })
     { satellites: placed.spots, debris: scattered.spots }

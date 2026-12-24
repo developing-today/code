@@ -359,7 +359,7 @@ snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "guesses", value: RocJson.String(guess_string(model)) },
     { key: "hints", value: RocJson.Number(model.hints.to_str()) },
     { key: "won", value: RocJson.Bool(model.won) },

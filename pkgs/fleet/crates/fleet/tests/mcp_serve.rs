@@ -764,7 +764,10 @@ fn register_into_mcpx_is_idempotent() {
     let listed = entries(&dir);
     assert_eq!(listed.len(), 1, "entries: {listed:?}");
     let exe = fleet_bin();
-    assert_eq!(listed[0], format!("fleet|{}|mcp serve --standalone", exe.display()));
+    assert_eq!(
+        listed[0],
+        format!("fleet|{}|mcp serve --standalone", exe.display())
+    );
     let adds = fs::read_to_string(dir.join("mcpx-state/adds")).unwrap();
     assert_eq!(adds.lines().count(), 1, "adds: {adds}");
 }

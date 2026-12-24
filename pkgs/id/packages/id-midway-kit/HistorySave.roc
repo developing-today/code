@@ -11,7 +11,7 @@ HistorySave := {}.{
     write = |seed, history, hash| encode(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(seed.to_str()) },
-        { key: "history", value: RocJson.Array(List.map(history, |line| RocJson.String(line))) },
+        { key: "history", value: RocJson.from_strings(history) },
         { key: "hash", value: RocJson.String(hash.to_str()) },
     ]))
 

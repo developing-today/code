@@ -5,10 +5,14 @@
 # on the laptop + the sandbox cron's offsite leg). The local leg is that
 # script's archive build, unchanged: a dated tar.zst with a sha256 manifest
 # in ~/backups/dashboard/<date>/, verified against its own manifest, 30-day
-# retention. The offsite legs copy the same archive to Cloudflare R2
-# (bucket supabase-backups, a legacy R2 bucket name, dashboard/<date>/) and to Google Drive
-# (Cloud/cold-store/db-backups/pm-aggregator/<date>/), each verified by
-# sha256 against the local archive, with the same 30-day retention.
+# retention. The offsite legs copy the same archive to the dedicated
+# backup Drive (0x111dev; "R2 Migration (2026-12-21)/supabase-backups/
+# dashboard/<date>/" — this leg targeted the Cloudflare R2
+# supabase-backups bucket until the R2 → Drive migration, phase 2;
+# the phase-1 copy moved the historical dated dirs there) and to
+# Google Drive (Cloud/cold-store/db-backups/pm-aggregator/<date>/),
+# each verified by sha256 against the local archive, with the same
+# 30-day retention.
 #
 # Retention never prunes the current run's own date (#982): a backfill
 # or re-run for a date older than the cutoff must not delete the
@@ -41,12 +45,12 @@
 # stores (Turso is the store) as conditionally-required manifest members:
 # required whenever the export ran.
 #
-# Credentials come from Bitwarden Secrets Manager at runtime, referenced
-# by key name only and never logged (the repo-archive-backup pattern):
-# cloudflare.r2-backups-access-key-id, cloudflare.r2-backups-secret-
-# access-key, cloudflare.r2-endpoint. The Drive leg uses the laptop's
-# existing rclone "drive" remote. Runs as a systemd user service+timer
-# declared in dezren39/nix (modules/laptop-backups.nix).
+# No fetched credentials: both offsite legs ride rclone remotes from
+# the laptop's rclone.conf — "backupdrive" (the dedicated backup
+# Drive, 0x111dev; the leg that targeted Cloudflare R2 until the
+# R2 → Drive migration phase 2) and "drive" (the pre-existing
+# personal-Drive leg). Runs as a systemd user service+timer declared
+# in nixos/home/laptop-backups.nix.
 
 DATE="${1:-$(date +%F)}"
 CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -57,8 +61,7 @@ OUTDIR="$ROOT/$DATE"
 ARCHIVE="$OUTDIR/dashboard-$DATE.tar.zst"
 MARKER="$ROOT/.last-run-epoch"
 RECORD="$ROOT/.last-run.json"
-R2_BUCKET="supabase-backups"
-R2_PREFIX="dashboard"
+OFFSITE_DIR="R2 Migration (2026-12-21)/supabase-backups/dashboard"
 DRIVE_DIR="Cloud/cold-store/db-backups/pm-aggregator"
 
 log() { echo "pm-dashboard-backup: $*"; }
@@ -90,7 +93,7 @@ STAGE=""
 # freshness.
 STEP="validate-date"
 DEST_LOCAL="not-attempted"
-DEST_R2="not-attempted"
+DEST_OFFSITE="not-attempted"
 DEST_DRIVE="not-attempted"
 ARC_SHA=""
 # --- run ledger (#1854 rule 2: one failure ledger per run) ------------------
@@ -104,7 +107,7 @@ ARC_SHA=""
 # failed or interrupted step can never be recorded as complete. A step
 # is non-fatal only when named here as tolerated -- db-dump's
 # not-applicable; an undeclared swallow is a defect.
-LEDGER_ORDER="validate-date credentials db-dump local-archive r2-upload drive-upload"
+LEDGER_ORDER="validate-date credentials db-dump local-archive offsite-upload drive-upload"
 declare -A LEDGER=()
 for _s in $LEDGER_ORDER; do LEDGER[$_s]="not-attempted"; done
 ledger_set() { LEDGER["$1"]="$2"; }
@@ -117,11 +120,11 @@ ledger_begin() {
 # so a rejected run leaves no record and no backup root.
 RECORD_SKIP=1
 write_record() {
-  local rc="$1" result="complete" d_local="$DEST_LOCAL" d_r2="$DEST_R2" d_drive="$DEST_DRIVE"
+  local rc="$1" result="complete" d_local="$DEST_LOCAL" d_offsite="$DEST_OFFSITE" d_drive="$DEST_DRIVE"
   if [ "$rc" -ne 0 ]; then
     result="failed"
     [ "$d_local" = "in-progress" ] && d_local="failed"
-    [ "$d_r2" = "in-progress" ] && d_r2="failed"
+    [ "$d_offsite" = "in-progress" ] && d_offsite="failed"
     [ "$d_drive" = "in-progress" ] && d_drive="failed"
   fi
   # Ledger derivation (#1854 rule 2): an in-progress step on a failed
@@ -152,7 +155,7 @@ write_record() {
   RECORD_PATH="$RECORD" RECORD_RESULT="$result" RECORD_RC="$rc" \
     RECORD_STEP="${failing:-$STEP}" RECORD_STEPS="$steps_arg" \
     RECORD_DATE="$DATE" RECORD_STARTED="$CREATED_AT" \
-    RECORD_SHA="$ARC_SHA" RECORD_LOCAL="$d_local" RECORD_R2="$d_r2" \
+    RECORD_SHA="$ARC_SHA" RECORD_LOCAL="$d_local" RECORD_OFFSITE="$d_offsite" \
     RECORD_DRIVE="$d_drive" \
     python3 - <<'PYEOF' 2>/dev/null || true
 import json, os
@@ -172,7 +175,7 @@ rec = {
     "archive_sha256": os.environ["RECORD_SHA"] or None,
     "destinations": {
         "local": os.environ["RECORD_LOCAL"],
-        "r2": os.environ["RECORD_R2"],
+        "offsite": os.environ["RECORD_OFFSITE"],
         "drive": os.environ["RECORD_DRIVE"],
     },
 }
@@ -241,9 +244,9 @@ fi
 rm -f "$RECORD"
 
 # --- tools -----------------------------------------------------------------
-# rclone/bws may live outside the service PATH on this host (the
-# repo-archive-backup resolutions, kept): rclone from the newest
-# nix-store build, bws from ~/tools/bin.
+# rclone may live outside the service PATH on this host (the
+# repo-archive-backup resolution, kept): rclone from the newest
+# nix-store build.
 if ! command -v rclone >/dev/null 2>&1; then
   RCLONE_BIN="$(ls -d /nix/store/*-rclone-[0-9]*/bin/rclone 2>/dev/null | sort -V | tail -1)"
   [ -n "$RCLONE_BIN" ] && [ -x "$RCLONE_BIN" ] || fail "rclone not found in PATH or nix store"
@@ -251,46 +254,24 @@ if ! command -v rclone >/dev/null 2>&1; then
   ln -sf "$RCLONE_BIN" "$ROOT/.bin/rclone"
   export PATH="$ROOT/.bin:$PATH"
 fi
-if ! command -v bws >/dev/null 2>&1 && [ -x "$HOME/tools/bin/bws" ]; then
-  export PATH="$HOME/tools/bin:$PATH"
-fi
-command -v bws >/dev/null 2>&1 || fail "bws not in PATH"
 
 ledger_begin credentials
-# --- credentials from Bitwarden (names only in code/logs) ------------------
-if [ -z "${BWS_ACCESS_TOKEN:-}" ] && [ -f "$HOME/.config/bws/access-token" ]; then
-  BWS_ACCESS_TOKEN="$(cat "$HOME/.config/bws/access-token")"
-  export BWS_ACCESS_TOKEN
-fi
-BWS_LIST="$(bws secret list 2>/dev/null)" || fail "bws secret list failed"
-bws_get() {
-  printf '%s' "$BWS_LIST" | python3 -c 'import json,sys
-k = sys.argv[1]
-for s in json.load(sys.stdin):
-    if s.get("key") == k:
-        print(s.get("value", "")); break' "$1"
-}
-R2_ACCESS_KEY_ID="$(bws_get cloudflare.r2-backups-access-key-id)"
-R2_SECRET_ACCESS_KEY="$(bws_get cloudflare.r2-backups-secret-access-key)"
-R2_ENDPOINT="$(bws_get cloudflare.r2-endpoint)"
-[ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] ||
-  fail "R2 credentials incomplete in Bitwarden"
-case "$R2_ENDPOINT" in
-http://* | https://*) ;;
-*) R2_ENDPOINT="https://$R2_ENDPOINT" ;;
+# --- offsite remotes (the step keeps its ledger name: it is the run
+# --- record's contract for "the run's offsite access is in order") ---
+# Both offsite legs ride rclone remotes from the laptop's rclone.conf,
+# so there are no fetched credentials anymore; what this step verifies
+# — failing the run before any archive work, exactly where a missing
+# R2 credential used to fail — is that both remotes are configured:
+# "backupdrive" (the dedicated backup Drive) and "drive" (personal).
+REMOTES="$(rclone listremotes 2>/dev/null)" || fail "rclone listremotes failed"
+case "$REMOTES" in
+*"backupdrive:"*) ;;
+*) fail "rclone remote backupdrive: not configured" ;;
 esac
-R2_ENDPOINT="${R2_ENDPOINT%/}"
-# An env-configured rclone remote for R2 (no rclone.conf edit needed).
-export RCLONE_CONFIG_R2BAK_TYPE="s3"
-export RCLONE_CONFIG_R2BAK_PROVIDER="Cloudflare"
-export RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-export RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-export RCLONE_CONFIG_R2BAK_ENDPOINT="$R2_ENDPOINT"
-export RCLONE_CONFIG_R2BAK_REGION="auto"
-# The r2-backups token cannot HeadBucket (403), so rclone must skip its
-# bucket check - otherwise it falls back to CreateBucket and the upload
-# fails with AccessDenied (found 2026-10-28 via the openclaw-backup job).
-export RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET="true"
+case "$REMOTES" in
+*"drive:"*) ;;
+*) fail "rclone remote drive: not configured" ;;
+esac
 ledger_set credentials ok
 
 # --- optional pm-stack DB dumps (code#1514) --------------------------------
@@ -878,16 +859,16 @@ prune_remote() { # $1 rclone dir holding <date> subdirs, $2 label
   done
 }
 
-ledger_begin r2-upload
-DEST_R2="in-progress"
-R2_DEST="r2bak:$R2_BUCKET/$R2_PREFIX/$DATE/dashboard-$DATE.tar.zst"
-rclone copyto "$ARCHIVE" "$R2_DEST" || fail "R2 upload failed"
-verify_remote "$R2_DEST" "R2"
-prune_remote "r2bak:$R2_BUCKET/$R2_PREFIX" "R2"
-pin_monthly "r2bak:$R2_BUCKET/$R2_PREFIX" "R2"
-prune_monthly "r2bak:$R2_BUCKET/$R2_PREFIX" "R2"
-DEST_R2="ok"
-ledger_set r2-upload ok
+ledger_begin offsite-upload
+DEST_OFFSITE="in-progress"
+OFFSITE_DEST="backupdrive:$OFFSITE_DIR/$DATE/dashboard-$DATE.tar.zst"
+rclone copyto "$ARCHIVE" "$OFFSITE_DEST" || fail "backup Drive upload failed"
+verify_remote "$OFFSITE_DEST" "backup Drive"
+prune_remote "backupdrive:$OFFSITE_DIR" "backup Drive"
+pin_monthly "backupdrive:$OFFSITE_DIR" "backup Drive"
+prune_monthly "backupdrive:$OFFSITE_DIR" "backup Drive"
+DEST_OFFSITE="ok"
+ledger_set offsite-upload ok
 
 ledger_begin drive-upload
 DEST_DRIVE="in-progress"
@@ -907,4 +888,4 @@ STEP="complete"
 # never included in any later archive.)
 echo "$NOW_EPOCH" >"$MARKER"
 
-log "OK dashboard $DATE backed up to local + R2 + Drive (sha256 $ARC_SHA)"
+log "OK dashboard $DATE backed up to local + backup Drive + Drive (sha256 $ARC_SHA)"

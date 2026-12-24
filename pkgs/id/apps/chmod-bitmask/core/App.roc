@@ -48,9 +48,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 200, "Convert with mode, symbolic, umask, delta or table. ${help} ${workspace_help}", { reset: init, example, apply: dispatch })
 
@@ -99,7 +96,7 @@ example : Model -> Model
 example = |model| apply(model, ["mode", "750"])
 
 dispatch : Model, List(Str) -> Model
-dispatch = |model, words| match arg(words, 0) {
+dispatch = |model, words| match Commands.arg(words, 0) {
     "export" => WorkspaceCommands.export(model, words, app_id)
     "history" => WorkspaceCommands.history(model, words)
     "presets" => WorkspaceCommands.presets(model, words)
@@ -348,12 +345,12 @@ class_text = |v, shift| {
 }
 
 parse_calc : List(Str) -> Try({ value : U64, requested : U64, mask : U64, is_umask : Bool, show_special : Bool, show_table : Bool, last_cmd : Str, message : Str }, Str)
-parse_calc = |words| match arg(words, 0) {
+parse_calc = |words| match Commands.arg(words, 0) {
     "mode" => {
         if List.len(words) != 2 {
             Err("Try mode 750 or mode 4755 to read an octal mode.")
         } else {
-            match parse_octal_flex(arg(words, 1)) {
+            match parse_octal_flex(Commands.arg(words, 1)) {
                 Ok(r) => {
                     show_special = r.four or r.val >= 512
                     oct = octal_for(r.val, show_special)
@@ -368,7 +365,7 @@ parse_calc = |words| match arg(words, 0) {
         if List.len(words) != 2 {
             Err("Try symbolic rwxr-x--- or symbolic rwsr-xr-x.")
         } else {
-            match parse_symbolic(arg(words, 1)) {
+            match parse_symbolic(Commands.arg(words, 1)) {
                 Ok(r) => {
                     oct = octal_for(r.val, r.special)
                     sym = symbolic_text(r.val)
@@ -382,9 +379,9 @@ parse_calc = |words| match arg(words, 0) {
         if List.len(words) != 3 {
             Err("Try umask 022 666 to apply mask 022 to a requested 666.")
         } else {
-            match parse_octal(arg(words, 1)) {
+            match parse_octal(Commands.arg(words, 1)) {
                 Err(_) => Err("Enter the mask as three octal digits, e.g. umask 022 666.")
-                Ok(mask) => match parse_octal(arg(words, 2)) {
+                Ok(mask) => match parse_octal(Commands.arg(words, 2)) {
                     Err(_) => Err("Enter the requested mode as three octal digits, e.g. umask 022 666.")
                     Ok(requested) => {
                         v = U64.bitwise_and(requested, U64.bitwise_xor(mask, 511))
@@ -398,16 +395,16 @@ parse_calc = |words| match arg(words, 0) {
         if List.len(words) != 3 {
             Err("Try delta 644 +x, delta 755 g-w, or delta 644 u+x,o=r.")
         } else {
-            match parse_octal_flex(arg(words, 1)) {
+            match parse_octal_flex(Commands.arg(words, 1)) {
                 Err(_) => Err("Enter the starting mode as three or four octal digits, e.g. delta 644 +x.")
-                Ok(base) => match apply_delta_expr(base.val, arg(words, 2)) {
+                Ok(base) => match apply_delta_expr(base.val, Commands.arg(words, 2)) {
                     Err(_) => Err("Use symbolic clauses like +x, g-w, o=r, u+s, or o-t separated by commas.")
                     Ok(v) => {
                         show_special = base.four or v >= 512
                         oct = octal_for(v, show_special)
                         sym = symbolic_text(v)
-                        cmd = "delta ${octal_for(base.val, base.four)} ${arg(words, 2)}"
-                        Ok({ value: v, requested: base.val, mask: 0, is_umask: Bool.False, show_special, show_table: Bool.False, last_cmd: cmd, message: "${octal_for(base.val, base.four)} ${arg(words, 2)} -> ${oct} (${sym})." })
+                        cmd = "delta ${octal_for(base.val, base.four)} ${Commands.arg(words, 2)}"
+                        Ok({ value: v, requested: base.val, mask: 0, is_umask: Bool.False, show_special, show_table: Bool.False, last_cmd: cmd, message: "${octal_for(base.val, base.four)} ${Commands.arg(words, 2)} -> ${oct} (${sym})." })
                     }
                 }
             }
@@ -417,7 +414,7 @@ parse_calc = |words| match arg(words, 0) {
         if List.len(words) != 2 {
             Err("Try table 750 or table 4755 to view the permission breakdown table.")
         } else {
-            match parse_octal_flex(arg(words, 1)) {
+            match parse_octal_flex(Commands.arg(words, 1)) {
                 Err(_) => Err("Enter three or four octal digits, e.g. table 750.")
                 Ok(r) => {
                     show_special = r.four or r.val >= 512

@@ -97,6 +97,7 @@ map_path() { # $1 = remote:path -> $FAKE_REMOTE/<remote>/<path>
 }
 cmd="$1"; shift
 case "$cmd" in
+  listremotes) printf 'backupdrive:\ndrive:\n' ;;
   copyto)
     dest="$(map_path "$2")"
     mkdir -p "$(dirname "$dest")"
@@ -135,9 +136,9 @@ TODAY="$(date +%F)"
 # A genuinely old day dir, present locally and on both remotes before any run.
 mkdir -p "$ROOT/$OTHER_OLD"
 echo old >"$ROOT/$OTHER_OLD/dashboard-$OTHER_OLD.tar.zst"
-mkdir -p "$REMOTE/r2bak/supabase-backups/dashboard/$OTHER_OLD" \
+mkdir -p "$REMOTE/backupdrive/R2 Migration (2026-12-21)/supabase-backups/dashboard/$OTHER_OLD" \
   "$REMOTE/drive/Cloud/cold-store/db-backups/pm-aggregator/$OTHER_OLD"
-echo old >"$REMOTE/r2bak/supabase-backups/dashboard/$OTHER_OLD/dashboard-$OTHER_OLD.tar.zst"
+echo old >"$REMOTE/backupdrive/R2 Migration (2026-12-21)/supabase-backups/dashboard/$OTHER_OLD/dashboard-$OTHER_OLD.tar.zst"
 echo old >"$REMOTE/drive/Cloud/cold-store/db-backups/pm-aggregator/$OTHER_OLD/dashboard-$OTHER_OLD.tar.zst"
 
 run_backup() { # run_backup <date> — sets RC; log in $TMP_ROOT/run-<date>.log
@@ -157,14 +158,14 @@ else
 fi
 check "old-date archive still exists locally after its own run" \
   test -f "$ROOT/$OLD/dashboard-$OLD.tar.zst"
-check "old-date archive exists on the R2 remote after its own run" \
-  test -f "$REMOTE/r2bak/supabase-backups/dashboard/$OLD/dashboard-$OLD.tar.zst"
+check "old-date archive exists on the backup Drive remote after its own run" \
+  test -f "$REMOTE/backupdrive/R2 Migration (2026-12-21)/supabase-backups/dashboard/$OLD/dashboard-$OLD.tar.zst"
 check "old-date archive exists on the Drive remote after its own run" \
   test -f "$REMOTE/drive/Cloud/cold-store/db-backups/pm-aggregator/$OLD/dashboard-$OLD.tar.zst"
 check "genuinely old other day pruned locally" \
   test ! -e "$ROOT/$OTHER_OLD"
-check "genuinely old other day pruned on R2" \
-  test ! -e "$REMOTE/r2bak/supabase-backups/dashboard/$OTHER_OLD"
+check "genuinely old other day pruned on backup Drive" \
+  test ! -e "$REMOTE/backupdrive/R2 Migration (2026-12-21)/supabase-backups/dashboard/$OTHER_OLD"
 check "genuinely old other day pruned on Drive" \
   test ! -e "$REMOTE/drive/Cloud/cold-store/db-backups/pm-aggregator/$OTHER_OLD"
 
@@ -177,8 +178,8 @@ else
 fi
 check "current-date archive exists locally" \
   test -f "$ROOT/$TODAY/dashboard-$TODAY.tar.zst"
-check "current-date archive exists on the R2 remote" \
-  test -f "$REMOTE/r2bak/supabase-backups/dashboard/$TODAY/dashboard-$TODAY.tar.zst"
+check "current-date archive exists on the backup Drive remote" \
+  test -f "$REMOTE/backupdrive/R2 Migration (2026-12-21)/supabase-backups/dashboard/$TODAY/dashboard-$TODAY.tar.zst"
 check "current-date archive exists on the Drive remote" \
   test -f "$REMOTE/drive/Cloud/cold-store/db-backups/pm-aggregator/$TODAY/dashboard-$TODAY.tar.zst"
 check "backfill date is pruned by a later run once it is not the run date" \
@@ -196,10 +197,10 @@ else
   fail "lsf-failure run exits non-zero — got 0; log: $(cat "$TMP_ROOT/run-$TODAY.log")"
 fi
 check "lsf-failure FAILED line names the remote and the listing step" \
-  grep -q "pm-dashboard-backup: FAILED prune listing failed on R2" "$TMP_ROOT/run-$TODAY.log"
+  grep -q "pm-dashboard-backup: FAILED prune listing failed on backup Drive" "$TMP_ROOT/run-$TODAY.log"
 check "lsf-failure surfaces rclone's stderr in the log" \
   grep -q "rclone stub: forced lsf failure" "$TMP_ROOT/run-$TODAY.log"
-if grep -q "OK dashboard $TODAY backed up to local + R2 + Drive" "$TMP_ROOT/run-$TODAY.log"; then
+if grep -q "OK dashboard $TODAY backed up to local + backup Drive + Drive" "$TMP_ROOT/run-$TODAY.log"; then
   fail "lsf-failure run printed the full OK line"
 else
   echo "ok: lsf-failure run printed no full OK line"
@@ -222,7 +223,7 @@ else
   fail "empty-listing run exits 0 — got $RC; log: $(cat "$TMP_ROOT/run-$TODAY.log")"
 fi
 check "empty-listing run printed the full OK line" \
-  grep -q "OK dashboard $TODAY backed up to local + R2 + Drive" "$TMP_ROOT/run-$TODAY.log"
+  grep -q "OK dashboard $TODAY backed up to local + backup Drive + Drive" "$TMP_ROOT/run-$TODAY.log"
 if [ "$(cat "$ROOT/.last-run-epoch")" != "$PRESET" ]; then
   echo "ok: empty-listing run advanced the journal cursor"
 else

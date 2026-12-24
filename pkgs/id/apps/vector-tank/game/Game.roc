@@ -584,8 +584,8 @@ records = |m| RocJson.encode_or(
         { key: "enemies", value: RocJson.Array(List.map(m.enemies, tank_json)) },
         { key: "shells", value: RocJson.Array(List.map(m.shells, |s| RocJson.Array([unum(s.id), num(s.x), num(s.y), unum(s.h), unum(s.owner), unum(s.life)]))) },
         { key: "blocks", value: RocJson.Array(List.map(m.blocks, |b| RocJson.Array([num(b.cx), num(b.cy), num(b.half)]))) },
-        { key: "screen", value: RocJson.Array(List.map(screen(m), |row| RocJson.String(row))) },
-        { key: "radar", value: RocJson.Array(List.map(radar(m), |row| RocJson.String(row))) },
+        { key: "screen", value: RocJson.from_strings(screen(m)) },
+        { key: "radar", value: RocJson.from_strings(radar(m)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -665,9 +665,6 @@ run = |seed, digits| match replay(seed, digits) {
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## Runs by the reference bot: three wins and a loss.
 bot_runs : List({ seed : U64, actions : Str, phase : Str, score : U64, hp : U64 })
@@ -762,7 +759,7 @@ expect {
     arrows.log == [2, 0, 4, 3, 1] and arrows.player.h == 24 and List.len(arrows.shells) == 1
 }
 expect {
-    m = play(init(0), [click("primary", 3, 2), click("primary", 30, 9), click("primary", 20, 2), click("primary", 20, 9), click("primary", 20, 6), click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", click("primary", 41, 2), click("middle", 20, 6)])
+    m = play(init(0), [Pointer.click("primary", 3, 2), Pointer.click("primary", 30, 9), Pointer.click("primary", 20, 2), Pointer.click("primary", 20, 9), Pointer.click("primary", 20, 6), Pointer.click("secondary", 0, 0), "{\"v\":1,\"cap\":\"time.tick\"}", Pointer.click("primary", 41, 2), Pointer.click("middle", 20, 6)])
     m.log == [2, 3, 0, 1, 4, 4, 5]
 }
 expect {

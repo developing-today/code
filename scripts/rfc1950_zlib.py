@@ -93,7 +93,7 @@ def unframe(stream, dictionary=None):
     if header["fdict"]:
         if len(stream) < offset + 4 + 4:
             raise ValueError("FDICT set but stream has no room for DICTID")
-        dictid = int.from_bytes(stream[offset:offset + 4], "big")
+        dictid = int.from_bytes(stream[offset : offset + 4], "big")
         offset += 4
         if dictionary is None:
             raise ValueError(

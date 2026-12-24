@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Benchmark SurrealDB `>= v3.3.4` for `atlas` with explicit security guardrails:
+
 1. **Security Floor**: Enforce `>= v3.3.4` (patching `GHSA-vx2p-7hhm-wv62`, `GHSA-2v9j-645m-pcrq`, `GHSA-w5v9-jc5f-5rmc`, `GHSA-3vw5-j55x-486h`, and `3.3.1` capability bypass), plus `--query-timeout` and `api::req::max_body`.
 2. **Graph Locality Benchmark**: Measure `LIGHTWEIGHT` + `INLINE` edge fields vs. LadybugDB and HelixDB on bounded-degree `atlas` graphs.

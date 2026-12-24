@@ -1,11 +1,7 @@
 // #4825 closure census read: pagination-exhausted, count-reconciled
 // sub-issue tree reads certify; everything else suppresses.
 import { describe, expect, test } from "bun:test";
-import {
-  productionClosureRead,
-  readClosureCensus,
-  type ClosureFetch,
-} from "../src/cost-anomaly-closure-read.ts";
+import { productionClosureRead, readClosureCensus, type ClosureFetch } from "../src/cost-anomaly-closure-read.ts";
 import type { CensusWindow } from "../src/cost-anomaly-census-producers.ts";
 
 const WINDOW: CensusWindow = {
@@ -68,9 +64,7 @@ describe("closure census read (#4825)", () => {
     const entries = await readClosureCensus([EPIC], WINDOW, { token: "t", fetchFn });
     expect(entries).toHaveLength(1);
     expect(entries[0]?.closedChildren).toBe(2);
-    expect(entries[0]?.coverage).toEqual([
-      { from: WINDOW.windowStart, to: WINDOW.windowEnd, status: "ok" },
-    ]);
+    expect(entries[0]?.coverage).toEqual([{ from: WINDOW.windowStart, to: WINDOW.windowEnd, status: "ok" }]);
   });
 
   test("pagination is exhausted before certifying", async () => {
@@ -99,11 +93,10 @@ describe("closure census read (#4825)", () => {
       if (body.variables.number === 1) return new Response("nope", { status: 502 });
       return good(url, init);
     };
-    const entries = await readClosureCensus(
-      [EPIC, { scopeKind: "epic", scopeId: "o/r#9" }],
-      WINDOW,
-      { token: "t", fetchFn },
-    );
+    const entries = await readClosureCensus([EPIC, { scopeKind: "epic", scopeId: "o/r#9" }], WINDOW, {
+      token: "t",
+      fetchFn,
+    });
     expect(entries.map((e) => [e.scopeId, e.coverage[0]?.status])).toEqual([
       ["o/r#1", "unknown"],
       ["o/r#9", "ok"],

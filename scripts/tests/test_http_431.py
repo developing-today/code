@@ -1,4 +1,5 @@
 """HTTP 431 header-budget alignment tests (#25937)."""
+
 import importlib.util
 import sys
 import unittest
@@ -15,7 +16,9 @@ B = mod.HopBudget
 
 class Http431Test(unittest.TestCase):
     def test_within_budget_passes(self):
-        self.assertIsNone(mod.check_headers({"host": "x.test"}, B("origin", 8192, 4096)))
+        self.assertIsNone(
+            mod.check_headers({"host": "x.test"}, B("origin", 8192, 4096))
+        )
 
     def test_oversized_single_header_431_no_store(self):
         resp = mod.check_headers({"cookie": "s" * 5000}, B("origin", 8192, 4096))
@@ -35,7 +38,11 @@ class Http431Test(unittest.TestCase):
         self.assertEqual(resp["oversized_field"], "b")
 
     def test_aligned_chain_has_no_violations(self):
-        chain = [B("edge", 8192, 4096), B("proxy", 8192, 4096), B("origin", 16384, 8192)]
+        chain = [
+            B("edge", 8192, 4096),
+            B("proxy", 8192, 4096),
+            B("origin", 16384, 8192),
+        ]
         self.assertEqual(mod.validate_chain(chain), [])
 
     def test_misaligned_chain_flagged(self):

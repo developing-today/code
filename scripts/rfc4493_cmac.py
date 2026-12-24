@@ -10,6 +10,7 @@ Grounded in doc/20261217220201_research_supplement-rfc4493-aes-cmac-subkeys-padd
 (batch 21513-b318 Track B, cells B421-B423). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import hmac
@@ -55,7 +56,7 @@ def aes128_encrypt_block(key: bytes, block: bytes) -> bytes:
     """Encrypt one 16-byte block under a 16-byte AES-128 key."""
     if len(key) != _BLOCK or len(block) != _BLOCK:
         raise ValueError("AES-128 key and block must each be 16 bytes")
-    words = [list(key[i:i + 4]) for i in range(0, 16, 4)]
+    words = [list(key[i : i + 4]) for i in range(0, 16, 4)]
     for round_index in range(1, 11):
         previous = words[-1]
         rotated = previous[1:] + previous[:1]
@@ -65,7 +66,7 @@ def aes128_encrypt_block(key: bytes, block: bytes) -> bytes:
             source = substituted if offset == 0 else words[-1]
             words.append([a ^ b for a, b in zip(words[-4], source)])
     round_keys = [
-        bytes(byte for word in words[r * 4:(r + 1) * 4] for byte in word)
+        bytes(byte for word in words[r * 4 : (r + 1) * 4] for byte in word)
         for r in range(11)
     ]
 
@@ -73,16 +74,26 @@ def aes128_encrypt_block(key: bytes, block: bytes) -> bytes:
     for round_index in range(1, 11):
         state = [_SBOX[byte] for byte in state]
         # ShiftRows: state index is column-major (row = index % 4).
-        state = [state[(index % 4) + 4 * ((index // 4 + index % 4) % 4)]
-                 for index in range(16)]
+        state = [
+            state[(index % 4) + 4 * ((index // 4 + index % 4) % 4)]
+            for index in range(16)
+        ]
         if round_index < 10:
             mixed = [0] * 16
             for column in range(4):
-                a = state[column * 4:(column + 1) * 4]
-                mixed[column * 4 + 0] = _gf_mul(a[0], 2) ^ _gf_mul(a[1], 3) ^ a[2] ^ a[3]
-                mixed[column * 4 + 1] = a[0] ^ _gf_mul(a[1], 2) ^ _gf_mul(a[2], 3) ^ a[3]
-                mixed[column * 4 + 2] = a[0] ^ a[1] ^ _gf_mul(a[2], 2) ^ _gf_mul(a[3], 3)
-                mixed[column * 4 + 3] = _gf_mul(a[0], 3) ^ a[1] ^ a[2] ^ _gf_mul(a[3], 2)
+                a = state[column * 4 : (column + 1) * 4]
+                mixed[column * 4 + 0] = (
+                    _gf_mul(a[0], 2) ^ _gf_mul(a[1], 3) ^ a[2] ^ a[3]
+                )
+                mixed[column * 4 + 1] = (
+                    a[0] ^ _gf_mul(a[1], 2) ^ _gf_mul(a[2], 3) ^ a[3]
+                )
+                mixed[column * 4 + 2] = (
+                    a[0] ^ a[1] ^ _gf_mul(a[2], 2) ^ _gf_mul(a[3], 3)
+                )
+                mixed[column * 4 + 3] = (
+                    _gf_mul(a[0], 3) ^ a[1] ^ a[2] ^ _gf_mul(a[3], 2)
+                )
             state = mixed
         state = [b ^ k for b, k in zip(state, round_keys[round_index])]
     return bytes(state)
@@ -110,7 +121,7 @@ def cmac(key: bytes, message: bytes) -> bytes:
     """Full 16-byte AES-CMAC tag (RFC 4493 section 2.4)."""
     _, k1, k2 = subkeys(key)
     block_count = max(1, (len(message) + _BLOCK - 1) // _BLOCK)
-    last = message[(block_count - 1) * _BLOCK:]
+    last = message[(block_count - 1) * _BLOCK :]
     if len(last) == _BLOCK:
         last = bytes(a ^ b for a, b in zip(last, k1))
     else:
@@ -118,11 +129,9 @@ def cmac(key: bytes, message: bytes) -> bytes:
         last = bytes(a ^ b for a, b in zip(padded, k2))
     state = bytes(_BLOCK)
     for index in range(block_count - 1):
-        block = message[index * _BLOCK:(index + 1) * _BLOCK]
-        state = aes128_encrypt_block(
-            key, bytes(a ^ b for a, b in zip(state, block)))
-    return aes128_encrypt_block(
-        key, bytes(a ^ b for a, b in zip(state, last)))
+        block = message[index * _BLOCK : (index + 1) * _BLOCK]
+        state = aes128_encrypt_block(key, bytes(a ^ b for a, b in zip(state, block)))
+    return aes128_encrypt_block(key, bytes(a ^ b for a, b in zip(state, last)))
 
 
 def truncate(tag: bytes, length: int) -> bytes:
@@ -136,5 +145,4 @@ def verify_truncated(key: bytes, message: bytes, truncated: bytes) -> bool:
     """Constant-time check of an MSB-first truncated tag."""
     if not 1 <= len(truncated) <= _BLOCK:
         return False
-    return hmac.compare_digest(truncate(cmac(key, message), len(truncated)),
-                               truncated)
+    return hmac.compare_digest(truncate(cmac(key, message), len(truncated)), truncated)

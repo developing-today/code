@@ -13,6 +13,16 @@ Panel := {}.{
     table_text : Str, List(Str), Str -> Str
     table_text = |status, rows, message| Line.format_lines(List.append(List.prepend(List.map(rows, |row| "  ${row}"), status), message))
 
+    ## A table game's journal with `line` added, made safe for one terminal
+    ## line by `Line.format_line`, keeping only the last `limit` entries.
+    journal_append : List(Str), Str, U64 -> List(Str)
+    journal_append = |journal, line, limit| List.take_last(List.append(journal, Line.format_line(line)), limit)
+
+    ## The journal saved under `"journal"` in `doc`, each entry made safe the
+    ## same way and only the last `limit` kept, or [] when there is none.
+    journal_read : RocJson, U64 -> List(Str)
+    journal_read = |doc, limit| List.take_last(List.map(RocJson.get_strings_or(doc, "journal", []), Line.format_line), limit)
+
     ## The view of a seated table game as one viewer sees it: a heading,
     ## the last message, the table rows, the last 12 journal lines and a
     ## status bar with the viewport size (80x24 when a size is 0), with
@@ -139,7 +149,7 @@ encode_records = |data, mode| {
         { key: "app_id", value: RocJson.String(data.app_id) },
         { key: "message", value: RocJson.String(data.message) },
         { key: "ok", value: RocJson.Bool(data.ok) },
-        { key: "lines", value: RocJson.Array(List.map(data.lines, |line| RocJson.String(line))) },
+        { key: "lines", value: RocJson.from_strings(data.lines) },
     ]
     payload = match mode {
         ReadOnly => fields

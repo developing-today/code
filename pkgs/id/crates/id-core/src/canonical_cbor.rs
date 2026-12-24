@@ -408,7 +408,7 @@ impl<'a> Reader<'a> {
                     .map_err(|_| CborError::UnexpectedEof)?;
                 let bytes = self.take(len)?;
                 let text = std::str::from_utf8(bytes).map_err(|_| CborError::InvalidUtf8)?;
-                Ok(Value::Text(text.to_string()))
+                Ok(Value::Text(text.to_owned()))
             }
             4 => {
                 let len = self.argument(additional)?;

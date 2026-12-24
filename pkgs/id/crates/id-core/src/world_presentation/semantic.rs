@@ -442,7 +442,6 @@ fn validate_v2_element(el: &SemanticElement, parent: Option<&str>) -> Result<()>
                 );
             }
         }
-        "speech-utterance" => {}
         "music-score" => {
             if let Some(format) = el.attrs.get("format") {
                 ensure!(

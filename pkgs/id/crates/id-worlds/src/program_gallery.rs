@@ -773,7 +773,7 @@ impl Gallery {
                 )?
                 .is_some()
             {
-                changed += 1;
+                changed = changed.saturating_add(1);
             }
         }
         for (signed, parsed) in author_entries {
@@ -785,7 +785,7 @@ impl Gallery {
                 max_entries,
                 max_author_entries,
             ) {
-                Ok(Some(_)) => changed += 1,
+                Ok(Some(_)) => changed = changed.saturating_add(1),
                 Ok(None) => {}
                 Err(TombstoneError::Capacity) if !is_held => continue,
                 Err(err) => return Err(err),
@@ -1423,5 +1423,104 @@ mod tests {
         assert_eq!(gallery.tombstone_log_lines, 0);
         assert_eq!(gallery.tombstone_log_bytes, 0);
         assert_eq!(search(&gallery, "chess"), vec![("chess".to_owned(), 1)]);
+    }
+
+    mod proptest_invariants {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn word_strategy() -> impl Strategy<Value = String> {
+            "[a-zA-Z0-9 _-]{0,48}"
+        }
+
+        fn reason_strategy() -> impl Strategy<Value = ReasonClass> {
+            prop_oneof![
+                Just(ReasonClass::Malware),
+                Just(ReasonClass::Spam),
+                Just(ReasonClass::Policy),
+                Just(ReasonClass::IllegalContent),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn prop_words_are_lowercase_non_empty_and_case_insensitive(text in word_strategy()) {
+                let lower = words(&text);
+                let upper = words(&text.to_ascii_uppercase());
+                prop_assert_eq!(&lower, &upper);
+                for token in &lower {
+                    prop_assert!(!token.is_empty());
+                    prop_assert!(token.chars().all(|c| (c.is_alphanumeric() || c == '-') && !c.is_uppercase()));
+                }
+            }
+
+            #[test]
+            fn prop_search_query_limit_bounds_and_determinism(
+                text in "[a-zA-Z0-9 ]{0,24}",
+                cat_idx in 0usize..5,
+                limit in prop::option::of(0usize..=16),
+            ) {
+                let g = gallery();
+                let category = match cat_idx {
+                    0 => None,
+                    1 => Some("board".to_owned()),
+                    2 => Some("puzzle".to_owned()),
+                    3 => Some("art".to_owned()),
+                    _ => Some("nonexistent".to_owned()),
+                };
+                let query = SearchQuery {
+                    text,
+                    category,
+                    limit,
+                };
+                let first = g.search(&query).unwrap();
+                let second = g.search(&query).unwrap();
+                prop_assert_eq!(&first, &second);
+                let cap = limit.unwrap_or(MAX_SEARCH_RESULTS).min(MAX_SEARCH_RESULTS);
+                prop_assert!(first.len() <= cap);
+            }
+
+            #[test]
+            fn prop_remove_and_reinstate_toggle_visibility(
+                reason in reason_strategy(),
+                at in 1u64..1_000_000,
+                delta in 0u64..10_000,
+            ) {
+                let mut g = Gallery::new(Registry::in_memory(AdmitAll));
+                let b = program(&alice(), "prop-game", 1, "A deterministic game.", &["arcade"]);
+                let record = g.publish(&b.to_bytes()).unwrap();
+                let hash = record.verify().unwrap().content_hash;
+
+                prop_assert!(g.lists(&hash));
+                prop_assert!(g.fetch(&hash).is_some());
+
+                g.remove(&hash, reason, at, None).unwrap();
+                prop_assert!(!g.lists(&hash));
+                prop_assert!(g.fetch(&hash).is_none());
+                prop_assert!(g.search(&SearchQuery::default()).unwrap().is_empty());
+
+                g.reinstate(&hash, at.saturating_add(delta), None).unwrap();
+                prop_assert!(g.lists(&hash));
+                prop_assert!(g.fetch(&hash).is_some());
+                prop_assert_eq!(g.search(&SearchQuery::default()).unwrap().len(), 1);
+            }
+
+            #[test]
+            fn prop_rebuild_index_preserves_search_results(
+                text in "[a-z ]{0,16}",
+            ) {
+                let mut g = gallery();
+                let query = SearchQuery {
+                    text,
+                    category: None,
+                    limit: None,
+                };
+                let before = g.search(&query).unwrap();
+                g.rebuild_index();
+                let after = g.search(&query).unwrap();
+                prop_assert_eq!(before, after);
+            }
+        }
     }
 }

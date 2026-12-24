@@ -504,7 +504,7 @@ expect {
     forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |line| RocJson.String(line))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
     ]), "{}")
     m.history == ["A1", "A2", "back", "clear", "end", "new", "B2"] and m.message == "Path: A." and hash(m) == 3976548215525606633 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)

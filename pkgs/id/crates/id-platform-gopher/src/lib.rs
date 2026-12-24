@@ -52,6 +52,30 @@ pub fn dot_stuff_gopher_text(text: &str) -> String {
     out
 }
 
+/// Decode a dot-stuffed RFC 1436 §3.6 plain-text Gopher document back into
+/// newline-delimited lines. Returns `None` if `encoded` does not end with the
+/// required standalone `.\r\n` terminator.
+#[must_use]
+pub fn unstuff_gopher_text(encoded: &str) -> Option<String> {
+    if encoded == ".\r\n" {
+        return Some(String::new());
+    }
+    let body = encoded.strip_suffix("\r\n.\r\n")?;
+    let mut out = String::with_capacity(body.len());
+    for (idx, line) in body.split("\r\n").enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        if let Some(rest) = line.strip_prefix("..") {
+            out.push('.');
+            out.push_str(rest);
+        } else {
+            out.push_str(line);
+        }
+    }
+    Some(out)
+}
+
 /// One app registered on a [`GopherServer`].
 pub trait GopherAppDriver: Send + Sync {
     /// Serve a Gopher selector (and optional tab-separated type-7 query),
@@ -86,6 +110,43 @@ impl GopherRegistry {
         if let Ok(mut guard) = self.apps.lock() {
             guard.insert(app_id.into(), driver);
         }
+    }
+
+    /// Remove the app driver registered under `app_id`, returning `true` if one
+    /// was present.
+    pub fn unregister(&self, app_id: &str) -> bool {
+        self.apps
+            .lock()
+            .is_ok_and(|mut guard| guard.remove(app_id).is_some())
+    }
+
+    /// Return the number of registered apps.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.apps.lock().map_or(0, |guard| guard.len())
+    }
+
+    /// Return `true` when no apps are registered.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Return `true` when an app driver is registered under `app_id`.
+    #[must_use]
+    pub fn contains(&self, app_id: &str) -> bool {
+        self.apps
+            .lock()
+            .is_ok_and(|guard| guard.contains_key(app_id))
+    }
+
+    /// Return the sorted list of registered app IDs.
+    #[must_use]
+    pub fn app_ids(&self) -> Vec<String> {
+        self.apps
+            .lock()
+            .map(|guard| guard.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     /// Dispatch a single RFC 1436 selector line (without trailing CRLF) into a
@@ -591,5 +652,53 @@ mod tests {
         assert_eq!(text, "3Invalid selector encoding\tfake\t(NULL)\t0\r\n.\r\n");
 
         handle.abort();
+    }
+
+    #[test]
+    fn registry_introspection_and_unregister_lifecycle() {
+        let reg = GopherRegistry::new();
+        assert!(reg.is_empty());
+        assert_eq!(reg.len(), 0);
+        assert!(!reg.contains("qotd"));
+        assert!(reg.app_ids().is_empty());
+
+        reg.register("qotd", Arc::new(StaticDriver));
+        reg.register("chess", Arc::new(StaticDriver));
+        assert!(!reg.is_empty());
+        assert_eq!(reg.len(), 2);
+        assert!(reg.contains("qotd"));
+        assert!(reg.contains("chess"));
+        assert_eq!(reg.app_ids(), vec!["chess".to_owned(), "qotd".to_owned()]);
+
+        assert!(reg.unregister("chess"));
+        assert!(!reg.unregister("chess"));
+        assert_eq!(reg.len(), 1);
+        assert!(!reg.contains("chess"));
+        assert_eq!(reg.app_ids(), vec!["qotd".to_owned()]);
+
+        let missing = reg.dispatch_selector("/apps/chess", "127.0.0.1", 7070);
+        assert_strict_gopher_menu(&missing);
+        assert!(missing.starts_with("3Unknown selector:"));
+    }
+
+    #[test]
+    fn unstuff_gopher_text_round_trips_and_rejects_unterminated_input() {
+        assert_eq!(
+            unstuff_gopher_text(&dot_stuff_gopher_text("")),
+            Some(String::new())
+        );
+
+        let sample = "Header\n.leading-dot\n..double-dot\nplain line";
+        let stuffed = dot_stuff_gopher_text(sample);
+        assert_eq!(unstuff_gopher_text(&stuffed).as_deref(), Some(sample));
+
+        let doc = GopherRegistry::new().dispatch_selector("/doc/1", "127.0.0.1", 7070);
+        let decoded = unstuff_gopher_text(&doc).unwrap();
+        assert!(decoded.contains("\n.leading-dot\n"));
+        assert!(decoded.contains("\n.escaped leading dot\n"));
+        assert!(decoded.contains("\n.dot-stuffed line preserved\n"));
+
+        assert_eq!(unstuff_gopher_text("unterminated\r\n"), None);
+        assert_eq!(unstuff_gopher_text("inline.\r\n"), None);
     }
 }

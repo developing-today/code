@@ -17,6 +17,15 @@ const reply=(data,status=200)=>Response.json(data,{status,headers:{"cache-contro
 const problem=(error,status=400)=>reply({error},status);
 const exact=(data,keys)=>Object.keys(data).every(k=>keys.includes(k));
 const name=value=>typeof value==="string" && value.length<=48 ? value.normalize("NFC").trim() : null;
+const UNSAFE_DESC_RE=/[\p{Cc}\p{Cs}\p{Bidi_Control}\u200B\u2060\uFEFF\u2028\u2029]/u;
+export const MAX_DESCRIPTION=1000;
+export function normalizeDescription(value){
+  if(typeof value!=="string")return {ok:false,error:"Description must be text."};
+  const clean=value.normalize("NFC").replaceAll("\r\n","\n").trim();
+  if(clean.length>MAX_DESCRIPTION)return {ok:false,error:"Use up to "+MAX_DESCRIPTION+" characters for your description."};
+  if(UNSAFE_DESC_RE.test(clean.replaceAll("\n","")))return {ok:false,error:"Remove control or hidden direction characters from your description."};
+  return {ok:true,value:clean};
+}
 
 export function maskId(){ return ""; }
 export function maskName(){ return "Player"; }
@@ -139,7 +148,7 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
     return problem("Use Launchpad to edit names.",403);
   let data;
   try {
-    data = await readBoundedJson(request, 8192);
+    data = await readBoundedJson(request, 16384);
   } catch (err) {
     if (err instanceof BoundedBodyError && err.status === 413) return problem("Request is too large.", 413);
     return problem("Invalid request.");
@@ -174,12 +183,18 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
   if (op==="lookup") targets=[...new Set(ids)];
   else if (op==="profile") {
     const alias=name(data.alias);
-    if (!exact(data,["op","owner","alias","hue","avatar","about","nicknames","defaultNickname","showTrueNameByApp"]) ||
+    if (!exact(data,["op","owner","alias","hue","avatar","about","description","nicknames","defaultNickname","showTrueNameByApp"]) ||
         (alias!=="" && !validName(alias)) || !(hue===null || validHue(hue)))
       return problem("Use up to 20 letters, numbers, spaces, periods, underscores or dashes and a valid hue.");
-    const {avatar,about,nicknames,defaultNickname,showTrueNameByApp}=data;
+    const {avatar,about,description,nicknames,defaultNickname,showTrueNameByApp}=data;
     if (avatar!==undefined && !validAvatar(avatar)) return problem("Choose a valid picture.");
     if (about!==undefined && !validAbout(about)) return problem("Use up to 180 characters on one line.");
+    let parsedDescription;
+    if (description!==undefined) {
+      const checked=normalizeDescription(description);
+      if (!checked.ok) return problem(checked.error);
+      parsedDescription=checked.value;
+    }
     let parsedNicknames,parsedDefault,parsedVisibility;
     if (nicknames!==undefined) {
       const checked=normalizeNicknames(nicknames);
@@ -226,6 +241,10 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
       if (!image && !bio) sql("DELETE FROM profile_cards WHERE id=?",viewer);
       else sql("INSERT OR REPLACE INTO profile_cards VALUES(?,?,?)",viewer,image,bio);
     }
+    if (parsedDescription!==undefined) {
+      if (parsedDescription==="") sql("DELETE FROM profile_descriptions WHERE id=?",viewer);
+      else sql("INSERT INTO profile_descriptions VALUES(?,?) ON CONFLICT(id) DO UPDATE SET description=excluded.description",viewer,parsedDescription);
+    }
     if (alias==="" && hue===null) sql("DELETE FROM display_profiles WHERE id=?",viewer);
     else sql("INSERT INTO display_profiles VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET alias=excluded.alias,hue=excluded.hue",viewer,alias,hue);
     invalidateLeagueCache(storage);
@@ -248,6 +267,7 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
   const where=targets.map(()=>"?").join(",");
   const profiles=new Map(sql("SELECT * FROM display_profiles WHERE id IN ("+where+")",...targets).map(r=>[r.id,r]));
   const cards=new Map(sql("SELECT * FROM profile_cards WHERE id IN ("+where+")",...targets).map(r=>[r.id,r]));
+  const descriptions=new Map(sql("SELECT * FROM profile_descriptions WHERE id IN ("+where+")",...targets).map(r=>[r.id,r.description]));
   const identities=new Map(sql("SELECT * FROM profile_identities WHERE id IN ("+where+")",...targets).map(r=>[r.id,r]));
   const privateNames=viewer ? new Map(sql("SELECT subject,pet FROM private_names WHERE owner=? AND subject IN ("+where+")",
     viewer,...targets).map(r=>[r.subject,r.pet])) : new Map();
@@ -256,10 +276,12 @@ export async function peopleResponse(request,storage,accounts,admit,graph=null,n
     const nicknames=identity?parseJsonField(identity.nicknames,[]):[];
     const defaultNickname=identity?.default_nickname||"";
     const showTrueNameByApp=identity?parseJsonField(identity.show_true_name_by_app,{}):{};
+    const description=descriptions.get(id)||"";
     return {
       id,alias:profiles.get(id)?.alias||"",hue:profiles.get(id)?.hue??null,
       ...(cards.get(id)?.avatar?{avatar:cards.get(id).avatar}:{}),
       ...(cards.get(id)?.about?{about:cards.get(id).about}:{}),
+      ...(description?{description}:{}),
       ...(nicknames.length?{nicknames}:{}),
       ...(defaultNickname?{defaultNickname}:{}),
       ...(Object.keys(showTrueNameByApp).length?{showTrueNameByApp}:{}),
@@ -273,6 +295,7 @@ function profileTables(storage){
   sql("CREATE TABLE IF NOT EXISTS display_profiles(id TEXT PRIMARY KEY, alias TEXT NOT NULL, hue INTEGER)");
   sql("CREATE TABLE IF NOT EXISTS private_names(owner TEXT, subject TEXT, pet TEXT NOT NULL, PRIMARY KEY(owner,subject))");
   sql("CREATE TABLE IF NOT EXISTS profile_cards(id TEXT PRIMARY KEY, avatar TEXT NOT NULL, about TEXT NOT NULL)");
+  sql("CREATE TABLE IF NOT EXISTS profile_descriptions(id TEXT PRIMARY KEY, description TEXT NOT NULL)");
   sql("CREATE TABLE IF NOT EXISTS profile_identities(id TEXT PRIMARY KEY, nicknames TEXT NOT NULL DEFAULT '[]', default_nickname TEXT NOT NULL DEFAULT '', show_true_name_by_app TEXT NOT NULL DEFAULT '{}')");
   return sql;
 }

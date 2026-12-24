@@ -46,9 +46,7 @@ class PlanTests(unittest.TestCase):
         plan = mod.plan_queries(
             "a.b.example.com", "A", known_zone_cuts=("example.com",)
         )
-        self.assertEqual(
-            [q.name for q in plan], ["b.example.com.", "a.b.example.com."]
-        )
+        self.assertEqual([q.name for q in plan], ["b.example.com.", "a.b.example.com."])
 
     def test_deep_label_iteration_cap_is_explicit(self):
         self.assertEqual(mod.MAX_MINIMISATION_ITERATIONS, 10)
@@ -61,8 +59,12 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(plan[-1].final)
 
     def test_invalid_inputs_rejected(self):
-        for name, qtype in (("", "A"), ("a..b", "A"), ("x" * 64, "A"),
-                            ("example.com", "BOGUS")):
+        for name, qtype in (
+            ("", "A"),
+            ("a..b", "A"),
+            ("x" * 64, "A"),
+            ("example.com", "BOGUS"),
+        ):
             with self.assertRaises(mod.MinimisationError, msg=(name, qtype)):
                 mod.plan_queries(name, qtype)
 
@@ -71,9 +73,7 @@ class ResponseTests(unittest.TestCase):
     def test_relaxed_nxdomain_continues_strict_stops(self):
         plan = mod.plan_queries("www.example.com", "A")
         self.assertEqual(mod.next_after_response(plan, 0, "NXDOMAIN"), plan[1])
-        self.assertIsNone(
-            mod.next_after_response(plan, 0, "NXDOMAIN", strict=True)
-        )
+        self.assertIsNone(mod.next_after_response(plan, 0, "NXDOMAIN", strict=True))
         self.assertEqual(mod.next_after_response(plan, 0, "NOERROR"), plan[1])
         self.assertIsNone(mod.next_after_response(plan, len(plan) - 1, "NOERROR"))
 

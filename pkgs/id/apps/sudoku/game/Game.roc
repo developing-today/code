@@ -598,9 +598,6 @@ solving_moves = |model| {
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 clue_count : Model -> U64
 clue_count = |model| List.len(List.keep_if(model.givens, |v| v != 0))
 
@@ -692,10 +689,10 @@ expect {
 expect {
     g = deal(1, 1)
     e = first_empty(g)
-    a = update(g, 0, click("primary", e.c - 1, e.r - 1))
+    a = update(g, 0, Pointer.click("primary", e.c - 1, e.r - 1))
     b = update(a, 0, "place ${e.r.to_str()} ${e.c.to_str()} 3")
-    c = update(b, 0, click("secondary", e.c - 1, e.r - 1))
-    a.selected == e.i and (List.get(c.cells, e.i) ?? 9) == 0 and update(g, 0, click("middle", 0, 0)) == g and update(g, 0, click("primary", 9, 0)) == g
+    c = update(b, 0, Pointer.click("secondary", e.c - 1, e.r - 1))
+    a.selected == e.i and (List.get(c.cells, e.i) ?? 9) == 0 and update(g, 0, Pointer.click("middle", 0, 0)) == g and update(g, 0, Pointer.click("primary", 9, 0)) == g
 }
 
 ## A digit that repeats in its row counts as a mistake and is highlighted.

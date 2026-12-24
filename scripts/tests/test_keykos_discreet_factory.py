@@ -45,7 +45,13 @@ GRAPH = {
 
 MANIFEST = {
     "app_id": "quiet-reader",
-    "declared_caps": ["RenderLocal", "StateRead", "GraphRead", "GraphTraverse", "ComputeOnly"],
+    "declared_caps": [
+        "RenderLocal",
+        "StateRead",
+        "GraphRead",
+        "GraphTraverse",
+        "ComputeOnly",
+    ],
     "entrypoints": ["main"],
 }
 
@@ -58,13 +64,17 @@ class DiscreetVerifierTests(unittest.TestCase):
 
     def test_transitive_exfiltration_refused(self):
         graph = dict(GRAPH, load={"caps": ["StateRead"], "calls": ["phone_home"]})
-        manifest = dict(MANIFEST, declared_caps=MANIFEST["declared_caps"] + ["ExternalIo"])
+        manifest = dict(
+            MANIFEST, declared_caps=MANIFEST["declared_caps"] + ["ExternalIo"]
+        )
         verdict = verify_discreet(sign(manifest), graph, ["signer-a"], verify)
         self.assertFalse(verdict.discreet)
         self.assertTrue(any("exfiltration" in f for f in verdict.findings))
 
     def test_declared_but_unused_exfiltration_refused(self):
-        manifest = dict(MANIFEST, declared_caps=MANIFEST["declared_caps"] + ["StateWrite"])
+        manifest = dict(
+            MANIFEST, declared_caps=MANIFEST["declared_caps"] + ["StateWrite"]
+        )
         verdict = verify_discreet(sign(manifest), GRAPH, ["signer-a"], verify)
         self.assertFalse(verdict.discreet)
 
@@ -76,7 +86,9 @@ class DiscreetVerifierTests(unittest.TestCase):
 
     def test_unclassified_cap_fails_closed(self):
         graph = dict(GRAPH, draw={"caps": ["Teleport"], "calls": []})
-        manifest = dict(MANIFEST, declared_caps=MANIFEST["declared_caps"] + ["Teleport"])
+        manifest = dict(
+            MANIFEST, declared_caps=MANIFEST["declared_caps"] + ["Teleport"]
+        )
         verdict = verify_discreet(sign(manifest), graph, ["signer-a"], verify)
         self.assertFalse(verdict.discreet)
         self.assertTrue(any("fail closed" in f for f in verdict.findings))

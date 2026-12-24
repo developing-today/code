@@ -41,9 +41,7 @@ def encode_sdnv(value: int) -> bytes:
         groups.append(value & 0x7F)
         value >>= 7
     groups.reverse()
-    return bytes(
-        [g | 0x80 for g in groups[:-1]] + [groups[-1]]
-    )
+    return bytes([g | 0x80 for g in groups[:-1]] + [groups[-1]])
 
 
 def decode_sdnvs(content: bytes) -> list[int]:
@@ -127,11 +125,7 @@ def encode_tagged_oid(arcs: list[int]) -> bytes:
 
 def encode_tagged_relative_oid(arcs: list[int]) -> bytes:
     content = relative_oid_to_content(arcs)
-    return (
-        _encode_head(6, TAG_RELATIVE_OID)
-        + _encode_head(2, len(content))
-        + content
-    )
+    return _encode_head(6, TAG_RELATIVE_OID) + _encode_head(2, len(content)) + content
 
 
 def _decode_head(data: bytes, offset: int) -> tuple[int, int, int]:

@@ -1,4 +1,5 @@
 """Deref shadowing lint tests (#27287)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -28,7 +29,9 @@ class AuditTextTest(unittest.TestCase):
         self.assertIn("Wrap::clone", hits["deref_shadow"][0])
 
     def test_no_deref_no_shadow(self):
-        hits = mod.audit_text("struct A;\nimpl A { pub fn clone(&self) -> Self { A } }\n")
+        hits = mod.audit_text(
+            "struct A;\nimpl A { pub fn clone(&self) -> Self { A } }\n"
+        )
         self.assertEqual(hits["deref_shadow"], [])
 
     def test_dyn_inherent_flagged(self):
@@ -36,7 +39,9 @@ class AuditTextTest(unittest.TestCase):
         self.assertEqual(len(hits["dyn_inherent"]), 1)
 
     def test_arc_clone_style_flagged(self):
-        hits = mod.audit_text("let b = state_arc.clone();\nlet c = Arc::clone(&state_arc);\n")
+        hits = mod.audit_text(
+            "let b = state_arc.clone();\nlet c = Arc::clone(&state_arc);\n"
+        )
         self.assertEqual(len(hits["arc_rc_clone"]), 1)
 
     def test_plain_clone_ok(self):

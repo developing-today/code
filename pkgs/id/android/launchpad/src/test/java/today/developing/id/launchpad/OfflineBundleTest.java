@@ -48,6 +48,8 @@ public final class OfflineBundleTest {
         Set<String> visited = new HashSet<>();
         visit(assets, "try/player/index.html", visited);
         assertTrue(visited.contains("try/player/player.mjs"));
+        assertTrue(visited.contains("try/player/touch/view.mjs"));
+        assertTrue(visited.contains("try/player/touch/tool-form.mjs"));
         assertTrue(visited.contains("try/community/target.mjs"));
         assertTrue(Files.isRegularFile(assets.resolve("try/player/catalog.json")));
     }

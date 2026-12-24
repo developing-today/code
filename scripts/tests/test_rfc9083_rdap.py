@@ -12,11 +12,14 @@ VALID = {
     "objectClassName": "domain",
     "rdapConformance": ["rdap_level_0"],
     "ldhName": "example.com",
-    "links": [{"value": "https://rdap.example/domain/example.com",
-               "rel": "self",
-               "href": "https://rdap.example/domain/example.com"}],
-    "events": [{"eventAction": "registration",
-                "eventDate": "1995-08-14T04:00:00Z"}],
+    "links": [
+        {
+            "value": "https://rdap.example/domain/example.com",
+            "rel": "self",
+            "href": "https://rdap.example/domain/example.com",
+        }
+    ],
+    "events": [{"eventAction": "registration", "eventDate": "1995-08-14T04:00:00Z"}],
     "publicIds": [{"type": "IANA Registrar ID", "identifier": "292"}],
 }
 
@@ -40,16 +43,19 @@ class RdapTest(unittest.TestCase):
         self.assertTrue(any("case-sensitive" in e for e in errors))
 
     def test_link_event_publicid_required_members(self):
-        bad = {"objectClassName": "domain",
-               "links": [{"rel": "self"}],
-               "events": [{"eventAction": "registration"}],
-               "publicIds": [{"type": "x"}]}
+        bad = {
+            "objectClassName": "domain",
+            "links": [{"rel": "self"}],
+            "events": [{"eventAction": "registration"}],
+            "publicIds": [{"type": "x"}],
+        }
         errors = mod.validate_response(bad)
         self.assertEqual(len(errors), 4)  # value, href, eventDate, identifier
 
     def test_conformance_must_be_string_array(self):
         errors = mod.validate_response(
-            {"objectClassName": "domain", "rdapConformance": "rdap_level_0"})
+            {"objectClassName": "domain", "rdapConformance": "rdap_level_0"}
+        )
         self.assertTrue(any("rdapConformance" in e for e in errors))
 
 

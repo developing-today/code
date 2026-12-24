@@ -69,9 +69,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 title = "Fence Post & Railing Spacing Calculator"
 app_id = "fence-post-calc"
 help = "Enter posts 12 1.8 for fence posts on a run, or balusters 2000 90 for railing balusters in millimetres."
@@ -103,7 +100,7 @@ example : Model -> Model
 example = |model| apply(model, ["posts", "12", "1.8"])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "templates" => handle_templates(model, words)
     "template" => handle_template(model, words)
     "preset" => handle_preset(model, words)
@@ -121,9 +118,9 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if arg(words, 0) == "posts" {
+    if Commands.arg(words, 0) == "posts" {
         apply_posts(model, words)
-    } else if arg(words, 0) == "balusters" {
+    } else if Commands.arg(words, 0) == "balusters" {
         apply_balusters(model, words)
     } else {
         { ..model, ok: Bool.False, extra_lines: [], message: "Try posts 12 1.8 or balusters 2000 90." }
@@ -132,11 +129,11 @@ apply = |model, words| {
 
 parse_calc_words : List(Str) -> Try(Calc, Str)
 parse_calc_words = |words| {
-    verb = arg(words, 0)
+    verb = Commands.arg(words, 0)
     if verb == "posts" {
-        run = Portions.amount(arg(words, 1), 2)
-        max_spacing = Portions.amount(arg(words, 2), 2)
-        gate = if List.len(words) == 4 { Portions.amount(arg(words, 3), 2) } else { 0 }
+        run = Portions.amount(Commands.arg(words, 1), 2)
+        max_spacing = Portions.amount(Commands.arg(words, 2), 2)
+        gate = if List.len(words) == 4 { Portions.amount(Commands.arg(words, 3), 2) } else { 0 }
         if List.len(words) != 3 and List.len(words) != 4 {
             Err("Enter posts, then run and maximum spacing in metres, plus an optional gate width.")
         } else if run == Portions.invalid or run < 1 {
@@ -149,8 +146,8 @@ parse_calc_words = |words| {
             Ok(Posts({ run, max_spacing, gate }))
         }
     } else if verb == "balusters" {
-        width = Portions.amount(arg(words, 1), 0)
-        baluster = Portions.amount(arg(words, 2), 0)
+        width = Portions.amount(Commands.arg(words, 1), 0)
+        baluster = Portions.amount(Commands.arg(words, 2), 0)
         if List.len(words) != 3 {
             Err("Enter balusters, then the railing width and baluster width in millimetres.")
         } else if width == Portions.invalid or width < 1 {
@@ -229,7 +226,7 @@ handle_template = |model, words| {
     if List.len(words) != 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Usage: template <name> (see templates)." }
     } else {
-        name = arg(words, 1)
+        name = Commands.arg(words, 1)
         match find_template(name) {
             Err(_) => { ..model, ok: Bool.False, extra_lines: [], message: "Unknown template: ${name}. Run templates to list options." }
             Ok(t) => apply(model, Str.split_on(t.command, " "))
@@ -251,12 +248,12 @@ active_entry = |model, current, summary| Workspace.current_entry(model.workspace
 
 handle_pin : Model, List(Str) -> Model
 handle_pin = |model, words| {
-    slot = arg(words, 1)
+    slot = Commands.arg(words, 1)
     if List.len(words) == 2 and slot == "clear" {
         workspace = Workspace.clear_slots(model.workspace)
         { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Cleared comparison slots A and B." }
     } else if List.len(words) == 3 and (slot == "a" or slot == "b") {
-        seq = Portions.amount(arg(words, 2), 0)
+        seq = Portions.amount(Commands.arg(words, 2), 0)
         if seq == Portions.invalid or seq == 0 {
             { ..model, ok: Bool.False, extra_lines: [], message: "Enter a valid positive history sequence number." }
         } else {
@@ -616,8 +613,8 @@ expect {
     cmp = update(m4, 1, "compare")
     cleared = update(m4, 1, "history clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 posts 12.00 1.80")
-        and Str.contains(arg(lines(h), 1), "#1 posts 10.00 2.00")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 posts 12.00 1.80")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 posts 10.00 2.00")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Delta posts: +2"))
         and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]

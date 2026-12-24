@@ -160,7 +160,9 @@ mod tests {
             shards: vec![first],
         };
         assert_eq!(
-            with_dup.lookup("atlas-core-internal-docs-00").and_then(|s| s.expected_chunks),
+            with_dup
+                .lookup("atlas-core-internal-docs-00")
+                .and_then(|s| s.expected_chunks),
             Some(100)
         );
         assert_eq!(with_dup.snapshot_material(), canonical.snapshot_material());
@@ -184,11 +186,7 @@ mod tests {
         let injected = CommittedCatalog {
             format: CATALOG_FORMAT.to_string(),
             generation: 5,
-            shards: vec![shard(
-                "a",
-                Some(1),
-                Some("m1\nb\tinternal\t2\tm2"),
-            )],
+            shards: vec![shard("a", Some(1), Some("m1\nb\tinternal\t2\tm2"))],
         };
         let two_shards = CommittedCatalog {
             format: CATALOG_FORMAT.to_string(),

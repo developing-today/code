@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Establish the `v26.4.3` security and upgrade checklist for `fleet` and staging clusters:
+
 1. **RLS & mTLS Pre-Flight**: Audit non-admin `LEAKPROOF` UDFs, verify `server.identity_map.configuration` HBA maps for `security.client_cert.san_required.enabled`, and grant `MAINTAIN` to telemetry roles running `ANALYZE` on RLS tables.
 2. **Post-Finalization RPC Benchmark**: After stepping through `v26.2`/`v26.3` and finalizing `v26.4.3`, measure staging CPU and p99 latency with `--use-new-rpc` enabled vs. default gRPC.

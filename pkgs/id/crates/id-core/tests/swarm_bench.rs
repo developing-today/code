@@ -151,8 +151,8 @@ fn drive_endgame() -> Run {
     let mut sched = Scheduler::new(
         blob_size,
         vec![
-            ("h1".to_string(), HeldRanges::Complete),
-            ("h2".to_string(), HeldRanges::Complete),
+            ("h1".to_owned(), HeldRanges::Complete),
+            ("h2".to_owned(), HeldRanges::Complete),
         ],
     );
     let first = sched.assignments();
@@ -216,7 +216,7 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
         (
             "1 holder, complete",
             drive(
-                vec![("h1".to_string(), HeldRanges::Complete)],
+                vec![("h1".to_owned(), HeldRanges::Complete)],
                 vec![complete_fixture()],
             ),
         ),
@@ -224,8 +224,8 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "2 holders, complete",
             drive(
                 vec![
-                    ("h1".to_string(), HeldRanges::Complete),
-                    ("h2".to_string(), HeldRanges::Complete),
+                    ("h1".to_owned(), HeldRanges::Complete),
+                    ("h2".to_owned(), HeldRanges::Complete),
                 ],
                 vec![complete_fixture(), complete_fixture()],
             ),
@@ -234,10 +234,10 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "4 holders, complete",
             drive(
                 vec![
-                    ("h1".to_string(), HeldRanges::Complete),
-                    ("h2".to_string(), HeldRanges::Complete),
-                    ("h3".to_string(), HeldRanges::Complete),
-                    ("h4".to_string(), HeldRanges::Complete),
+                    ("h1".to_owned(), HeldRanges::Complete),
+                    ("h2".to_owned(), HeldRanges::Complete),
+                    ("h3".to_owned(), HeldRanges::Complete),
+                    ("h4".to_owned(), HeldRanges::Complete),
                 ],
                 vec![
                     complete_fixture(),
@@ -251,8 +251,8 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "2 holders, disjoint 50% each",
             drive(
                 vec![
-                    ("h1".to_string(), HeldRanges::Ranges(vec![(0, half)])),
-                    ("h2".to_string(), HeldRanges::Ranges(vec![(half, blob)])),
+                    ("h1".to_owned(), HeldRanges::Ranges(vec![(0, half)])),
+                    ("h2".to_owned(), HeldRanges::Ranges(vec![(half, blob)])),
                 ],
                 vec![partial_fixture(true), partial_fixture(false)],
             ),
@@ -261,8 +261,8 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "2 holders, one leaves mid-transfer",
             drive(
                 vec![
-                    ("h1".to_string(), HeldRanges::Complete),
-                    ("h2".to_string(), HeldRanges::Complete),
+                    ("h1".to_owned(), HeldRanges::Complete),
+                    ("h2".to_owned(), HeldRanges::Complete),
                 ],
                 vec![
                     complete_fixture(),
@@ -278,8 +278,8 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "2 holders, optimistic (observe off)",
             drive(
                 vec![
-                    ("h1".to_string(), HeldRanges::Unknown),
-                    ("h2".to_string(), HeldRanges::Unknown),
+                    ("h1".to_owned(), HeldRanges::Unknown),
+                    ("h2".to_owned(), HeldRanges::Unknown),
                 ],
                 vec![partial_fixture(true), complete_fixture()],
             ),
@@ -306,7 +306,7 @@ fn swarm_bench_matrix() {
         let vs = if baseline > 0 && run.simulated_ms > 0 {
             format!("{:.2}x", baseline as f64 / run.simulated_ms as f64)
         } else {
-            "-".to_string()
+            "-".to_owned()
         };
         println!(
             "| {name} | {} | {} | {vs} | {} | {} |",

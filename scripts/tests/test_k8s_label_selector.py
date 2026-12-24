@@ -1,4 +1,5 @@
 """Kubernetes LabelSelector tests (#27446)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -43,31 +44,54 @@ class LabelSelectorTest(unittest.TestCase):
         self.assertTrue(mod.matches(selector, {"app": "web", "tier": "edge"}))
         self.assertFalse(mod.matches(selector, {"app": "web", "tier": "backend"}))
         self.assertFalse(mod.matches(selector, {"app": "api", "tier": "edge"}))
-        self.assertFalse(mod.matches(
-            selector, {"app": "web", "tier": "edge", "debug": "1"}))
+        self.assertFalse(
+            mod.matches(selector, {"app": "web", "tier": "edge", "debug": "1"})
+        )
 
     def test_operators(self):
         labels = {"app": "web", "tier": "frontend"}
-        self.assertTrue(mod.matches(
-            {"matchExpressions": [{"key": "app", "operator": "Exists"}]}, labels))
-        self.assertFalse(mod.matches(
-            {"matchExpressions": [{"key": "missing", "operator": "Exists"}]}, labels))
-        self.assertTrue(mod.matches(
-            {"matchExpressions": [
-                {"key": "tier", "operator": "NotIn", "values": ["backend"]}]},
-            labels))
+        self.assertTrue(
+            mod.matches(
+                {"matchExpressions": [{"key": "app", "operator": "Exists"}]}, labels
+            )
+        )
+        self.assertFalse(
+            mod.matches(
+                {"matchExpressions": [{"key": "missing", "operator": "Exists"}]}, labels
+            )
+        )
+        self.assertTrue(
+            mod.matches(
+                {
+                    "matchExpressions": [
+                        {"key": "tier", "operator": "NotIn", "values": ["backend"]}
+                    ]
+                },
+                labels,
+            )
+        )
         # NotIn also matches objects lacking the key entirely.
-        self.assertTrue(mod.matches(
-            {"matchExpressions": [
-                {"key": "missing", "operator": "NotIn", "values": ["x"]}]}, labels))
+        self.assertTrue(
+            mod.matches(
+                {
+                    "matchExpressions": [
+                        {"key": "missing", "operator": "NotIn", "values": ["x"]}
+                    ]
+                },
+                labels,
+            )
+        )
 
     def test_expression_validation(self):
         bad = [
             {"matchExpressions": [{"key": "a", "operator": "In", "values": []}]},
             {"matchExpressions": [{"key": "a", "operator": "Exists", "values": ["x"]}]},
             {"matchExpressions": [{"key": "a", "operator": "Bogus", "values": ["x"]}]},
-            {"matchExpressions": [
-                {"key": "a", "operator": "In", "values": ["x", "x"]}]},
+            {
+                "matchExpressions": [
+                    {"key": "a", "operator": "In", "values": ["x", "x"]}
+                ]
+            },
             {"matchLabels": {"a" * 64: "v"}},
             {"unknownField": {}},
         ]

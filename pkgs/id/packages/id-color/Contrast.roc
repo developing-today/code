@@ -288,6 +288,39 @@ Contrast := {}.{
             Ok(List.keep_if(candidates, |front| meets_target(front, background, target)))
         }
     }
+
+    ## Construct an opaque neutral grayscale color (`r = g = b = level`).
+    grayscale : U8 -> Color
+    grayscale = |level| { r: level, g: level, b: level }
+
+    ## True when `text` is a valid 6-digit hex color (`"#rrggbb"` or `"rrggbb"`).
+    is_valid_hex : Str -> Bool
+    is_valid_hex = |text| match from_hex(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Strongest WCAG contrast tier satisfied by `(foreground, background)`.
+    highest_target : Color, Color -> [None, AaLarge, AaNormal, AaaNormal]
+    highest_target = |foreground, background| {
+        report = evaluate(foreground, background)
+        if report.aaa_normal {
+            AaaNormal
+        } else if report.aa_normal {
+            AaNormal
+        } else if report.aa_large {
+            AaLarge
+        } else {
+            None
+        }
+    }
+
+    ## Count how many of up to 64 candidate foregrounds meet `target` on `background`.
+    count_meeting : Color, List(Color), Target -> Try(U64, PaletteFailure)
+    count_meeting = |background, candidates, target| match all_meeting(background, candidates, target) {
+        Ok(matches) => Ok(List.len(matches))
+        Err(reason) => Err(reason)
+    }
 }
 
 hex_digit : U8 -> U8
@@ -381,6 +414,23 @@ expect match Contrast.all_meeting(Contrast.white, [Contrast.white, Contrast.blac
     Err(_) => Bool.False
 }
 expect match Contrast.all_meeting(Contrast.white, List.repeat(Contrast.black, 65), Contrast.Target.AaNormal) {
+    Err(Contrast.PaletteFailure.TooManyCandidates) => Bool.True
+    _ => Bool.False
+}
+expect Contrast.to_hex(Contrast.grayscale(128)) == "#808080"
+expect Contrast.is_valid_hex("#0aBcEf") == Bool.True
+expect Contrast.is_valid_hex("123456") == Bool.True
+expect Contrast.is_valid_hex("#12345") == Bool.False
+expect Contrast.is_valid_hex("#gggggg") == Bool.False
+expect Contrast.highest_target(Contrast.black, Contrast.white) == AaaNormal
+expect Contrast.highest_target(Contrast.white, Contrast.white) == None
+expect Contrast.highest_target(Contrast.grayscale(118), Contrast.white) == AaNormal
+expect Contrast.highest_target(Contrast.grayscale(148), Contrast.white) == AaLarge
+expect match Contrast.count_meeting(Contrast.white, [Contrast.white, Contrast.black, Contrast.grayscale(18)], Contrast.Target.AaaNormal) {
+    Ok(n) => n == 2
+    Err(_) => Bool.False
+}
+expect match Contrast.count_meeting(Contrast.white, List.repeat(Contrast.black, 65), Contrast.Target.AaNormal) {
     Err(Contrast.PaletteFailure.TooManyCandidates) => Bool.True
     _ => Bool.False
 }

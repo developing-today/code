@@ -1,4 +1,5 @@
 """coordination.k8s.io/v1 Lease tests (#27151)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -21,8 +22,9 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(mod.heartbeat_stale(lease, 0.0, max_age_seconds=10))
 
     def test_acquire_rules_and_takeover_transition(self):
-        lease = mod.Lease(holder="a", duration_seconds=15,
-                          acquire_time=90.0, renew_time=100.0)
+        lease = mod.Lease(
+            holder="a", duration_seconds=15, acquire_time=90.0, renew_time=100.0
+        )
         self.assertIsNone(mod.acquire(lease, "b", 110.0))
         taken = mod.acquire(lease, "b", 116.0)
         self.assertEqual(taken.holder, "b")
@@ -42,8 +44,7 @@ class LeaseTest(unittest.TestCase):
 
     def test_apiserver_identity_gc_window(self):
         labels = {mod.APISERVER_IDENTITY_LABEL: "apiserver-1"}
-        lease = mod.Lease(holder="apiserver-1", renew_time=1000.0,
-                          labels=labels)
+        lease = mod.Lease(holder="apiserver-1", renew_time=1000.0, labels=labels)
         self.assertFalse(mod.identity_gc_eligible(lease, 1000.0 + 3600))
         self.assertTrue(mod.identity_gc_eligible(lease, 1000.0 + 3601))
         plain = mod.Lease(holder="x", renew_time=0.0)

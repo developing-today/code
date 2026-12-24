@@ -498,9 +498,6 @@ solving_moves = |model| List.map_with_index(model.routes, |route, k| draw_move(m
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## A hand-made 3x3 board: A joins the top corners, B joins the middle-left
 ## cell to the bottom-right corner.
 ##   A . A
@@ -603,12 +600,12 @@ expect {
 ## path cell to cut back, tap the far endpoint to finish, and a secondary
 ## tap clears.
 expect {
-    a = update(tiny, 0, click("primary", 0, 0))
-    b = update(a, 0, click("primary", 1, 0))
-    c = update(b, 0, click("primary", 2, 0))
-    d = update(c, 0, click("primary", 1, 0))
-    e = update(d, 0, click("secondary", 1, 0))
-    f = update(b, 0, click("primary", 1, 1))
+    a = update(tiny, 0, Pointer.click("primary", 0, 0))
+    b = update(a, 0, Pointer.click("primary", 1, 0))
+    c = update(b, 0, Pointer.click("primary", 2, 0))
+    d = update(c, 0, Pointer.click("primary", 1, 0))
+    e = update(d, 0, Pointer.click("secondary", 1, 0))
+    f = update(b, 0, Pointer.click("primary", 1, 1))
     a.history == ["draw a 1,1"]
     and b.paths == [[0, 1], []]
     and c.paths == [[0, 1, 2], []]
@@ -617,9 +614,9 @@ expect {
     and e.paths == [[], []]
     and List.last(e.history) == Ok("clear a")
     and f.paths == [[0, 1, 4], []]
-    and update(tiny, 0, click("primary", 1, 1)) == tiny
-    and update(tiny, 0, click("middle", 0, 0)) == tiny
-    and update(tiny, 0, click("primary", 3, 0)) == tiny
+    and update(tiny, 0, Pointer.click("primary", 1, 1)) == tiny
+    and update(tiny, 0, Pointer.click("middle", 0, 0)) == tiny
+    and update(tiny, 0, Pointer.click("primary", 3, 0)) == tiny
 }
 
 ## Every size is winnable by its routes, and one route short is not a win.

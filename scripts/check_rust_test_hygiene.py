@@ -66,12 +66,16 @@ def blank_comments_and_strings(src: str) -> str:
 
 
 def violations_in(path: Path) -> list[str]:
-    text = blank_comments_and_strings(path.read_text(encoding="utf-8", errors="replace"))
+    text = blank_comments_and_strings(
+        path.read_text(encoding="utf-8", errors="replace")
+    )
     found = []
     for m in BARE.finditer(text):
         line = text.count("\n", 0, m.start()) + 1
-        found.append(f"{path}:{line}: bare #[{m.group(1)}] — add "
-                     + ('expected = "..."' if m.group(1) == "should_panic" else '= "reason"'))
+        found.append(
+            f"{path}:{line}: bare #[{m.group(1)}] — add "
+            + ('expected = "..."' if m.group(1) == "should_panic" else '= "reason"')
+        )
     return found
 
 
@@ -99,7 +103,9 @@ def main(argv: list[str]) -> int:
         all_violations.extend(violations_in(f))
     for v in all_violations:
         print(v)
-    print(f"rust test hygiene: {scanned} files scanned, {len(all_violations)} violations")
+    print(
+        f"rust test hygiene: {scanned} files scanned, {len(all_violations)} violations"
+    )
     return 1 if all_violations else 0
 
 

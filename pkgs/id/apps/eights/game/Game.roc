@@ -518,7 +518,7 @@ records = |model| {
             { key: "scores", value: RocJson.Array(List.map(model.scores, number)) },
             { key: "commit", value: RocJson.String(model.commit) },
             { key: "viewer", value: RocJson.String(model.viewer) },
-            { key: "journal", value: RocJson.Array(List.map(model.journal, |entry| RocJson.String(entry))) },
+            { key: "journal", value: RocJson.from_strings(model.journal) },
             {
                 key: "app_result",
                 value: RocJson.Object([
@@ -660,10 +660,6 @@ parse_cards = |bytes| List.map_with_index(List.repeat("", List.len(bytes) / 2), 
 
 pile_ok : List(U8) -> Bool
 pile_ok = |bytes| List.len(bytes) % 2 == 0 and List.all(bytes, |b| b >= 48 and b <= 57) and List.all(parse_cards(bytes), |card| card < 52)
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
 
 
 # --- SHA-256 ---------------------------------------------------------------

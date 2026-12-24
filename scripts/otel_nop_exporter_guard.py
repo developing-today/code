@@ -46,9 +46,7 @@ def validate_config(config, benchmark=False):
     findings = []
 
     def add(level, pipeline, message):
-        findings.append(
-            {"level": level, "pipeline": pipeline, "message": message}
-        )
+        findings.append({"level": level, "pipeline": pipeline, "message": message})
 
     if not isinstance(config, dict):
         add("error", None, "collector config must be a mapping")
@@ -113,8 +111,7 @@ def main(argv):
     findings = validate_config(config, benchmark=benchmark)
     for finding in findings:
         where = finding["pipeline"] or "-"
-        print("{} {}: {}".format(finding["level"].upper(), where,
-                                 finding["message"]))
+        print("{} {}: {}".format(finding["level"].upper(), where, finding["message"]))
     if not findings:
         print("ok: no nop exporter findings")
     return 1 if any(f["level"] == "error" for f in findings) else 0

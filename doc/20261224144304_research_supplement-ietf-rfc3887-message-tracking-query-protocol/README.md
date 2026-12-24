@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 3887 -- Message Tracking Query Protocol (MTQP)
 
 - **Batch / Cells**: `21513-b636` (Track E: `E841-E843`)
-- **Primary Source**: T. Hansen (AT&T Laboratories), *Message Tracking Query Protocol*, IETF RFC 3887 (Proposed Standard, September 2004, DOI `10.17487/RFC3887`) -- https://www.rfc-editor.org/info/rfc3887
+- **Primary Source**: T. Hansen (AT&T Laboratories), _Message Tracking Query Protocol_, IETF RFC 3887 (Proposed Standard, September 2004, DOI `10.17487/RFC3887`) -- https://www.rfc-editor.org/info/rfc3887
 - **Related Registry**: IANA MTQP Options Registry -- https://www.iana.org/assignments/mtqp-options
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 

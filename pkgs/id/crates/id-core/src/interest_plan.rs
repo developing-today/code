@@ -291,9 +291,9 @@ mod tests {
     #[test]
     fn handoffs_report_zone_changes_only() {
         let mut before = BTreeMap::new();
-        before.insert(1u64, "z0".to_string());
-        before.insert(2u64, "z0".to_string());
-        before.insert(3u64, "z9".to_string());
+        before.insert(1u64, "z0".to_owned());
+        before.insert(2u64, "z0".to_owned());
+        before.insert(3u64, "z9".to_owned());
         let mut moved = obs(2, 0, 0);
         moved.zone = "z1".into();
         let after = vec![obs(1, 0, 0), moved, obs(4, 0, 0)];

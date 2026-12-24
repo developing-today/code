@@ -35,24 +35,30 @@ expect Duration.format(3661) == "1:01:01"
   `clamp` (`ZeroDenominator` / `InvertedBounds`), and `whole_and_remainder`
   (`{ whole, remainder }`). A zero denominator returns `ZeroDenominator`.
 - **Duration** uses whole seconds. `parts` decomposes elapsed seconds into
-  `{ hours, minutes, seconds }`, and `from_hms` validates minutes and seconds in
+  `Parts` (`{ hours, minutes, seconds }`), and `from_hms` validates minutes and seconds in
   0–59 with overflow checking (`InvalidDuration` / `Overflow`). `parse` requires
   unsigned hours and two digits each for minutes and seconds in 00–59, up to 26
   total bytes. Hours can exceed 23. Also exposes `is_zero`, `add_saturating`,
   `sub_saturating`, `scale_saturating`, `diff`, `clamp`, `from_minutes`
-  (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`),
-  `to_minutes_floor`, `to_hours_floor`, `to_days_floor`, `to_minutes_ceil`,
-  `to_hours_ceil`, `to_days_ceil`, `remaining`, `progress_permille` (`0..1000`),
-  `sum_saturating`, `div_ceil` (`DivideByZero`), `format_human` (concise unit
-  suffixes such as `"0s"` or `"1h 2m 3s"`), and `parse_human` (`InvalidDuration`
-  / `Overflow`).
+  (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`), `from_weeks` (`Overflow`),
+  `to_minutes_floor`, `to_hours_floor`, `to_days_floor`, `to_weeks_floor`,
+  `to_minutes_ceil`, `to_hours_ceil`, `to_days_ceil`, `to_weeks_ceil`,
+  `quantize_floor`, `quantize_ceil`, `remaining`, `progress_permille` (`0..1000`),
+  `sum_saturating`, `div_ceil` (`DivideByZero`), `is_within` (inclusive range
+  check), `split_days` (`{ days, remainder }`), `from_millis_floor`,
+  `from_millis_ceil`, `to_millis` (`Overflow`), `format_human` (concise unit
+  suffixes such as `"0s"` or `"1h 2m 3s"`), `format_days_human` (day/hour/minute/second
+  suffixes matching `parse_human`), `format_iso8601` (e.g. `"PT0S"`, `"PT1M5S"`,
+  `"P2DT3H5S"`), and `parse_human` (`InvalidDuration` / `Overflow`).
 - **Tokens** splits literal spaces via `words`, dropping empty runs. Quotes and
   tabs are ordinary characters. `arg` returns an empty string for missing
   arguments. `command` checks the raw UTF-8 byte budget before splitting and
   excludes the command name from the argument limit (`TooLong`,
   `TooManyArguments`, `EmptyCommand`). Sanitize platform input before calling.
-  `lines` and `non_empty_lines` handle CR, LF and CRLF; `join_words`,
-  `format_command`, and `arg_count` format or inspect tokenized commands.
+  `lines`, `non_empty_lines`, `line_count`, and `non_empty_line_count` handle
+  and count CR, LF, and CRLF lines; `is_blank` and `first_word` (`Empty`)
+  inspect whitespace-delimited text; `join_words`, `format_command`,
+  `arg_count`, and `has_arg` format or inspect tokenized commands.
 - **Summary** collects unsigned samples into a nonempty `Stats` (`count`,
   `total`, `low`, `high`). Use `collect` for a `List(U64)` (`Empty` / `Overflow`),
   `one`, `push`, and `combine` for incremental or partitioned input, `mean`

@@ -184,13 +184,41 @@ public final class LaunchpadActivity extends Activity {
         });
         root.addView(results, fill());
 
+        HorizontalScrollView navScroll = new HorizontalScrollView(this);
+        navScroll.setHorizontalScrollBarEnabled(false);
+        navScroll.setHorizontalFadingEdgeEnabled(true);
+        navScroll.setFadingEdgeLength(dp(24));
+        navScroll.setFillViewport(true);
         LinearLayout nav = row();
-        ViewerControls.action(nav, "Graph", 1, () -> graph(null));
-        ViewerControls.action(nav, "Chat", 1, () -> app("irc"));
-        ViewerControls.action(nav, "Forums", 1.15f, () -> app("phpbb"));
-        ViewerControls.action(nav, "Pages", 1, () -> hosted(HostedLinks.PAGES));
-        ViewerControls.action(nav, "Store", 1, () -> hosted(Catalog.STORE));
-        root.addView(nav, margin(8));
+        ViewerControls.action(nav, "Super", 1f, () -> hosted(CatalogRouting.SUPER_URL));
+        ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
+        ViewerControls.action(nav, "Chat", 0.9f, () -> app("irc"));
+        ViewerControls.action(nav, "Forums", 1.1f, () -> app("phpbb"));
+        ViewerControls.action(nav, "Pages", 1f, () -> hosted(HostedLinks.PAGES));
+        ViewerControls.action(nav, "Store", 1f, () -> hosted(Catalog.STORE));
+        int navPad = dp(10);
+        int navMinWidth = dp(48);
+        int navHalfGap = dp(2); // dp(2) outer edges, dp(2) + dp(2) = dp(4) inner gaps.
+        for (int i = 0; i < nav.getChildCount(); i++) {
+            View child = nav.getChildAt(i);
+            if (child instanceof Button) {
+                Button tab = (Button) child;
+                tab.setMinWidth(navMinWidth);
+                tab.setMinimumWidth(navMinWidth);
+                tab.setMaxLines(1);
+                tab.setPadding(navPad, tab.getPaddingTop(), navPad, tab.getPaddingBottom());
+                ViewGroup.LayoutParams raw = tab.getLayoutParams();
+                if (raw instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) raw;
+                    lp.width = WRAP_CONTENT;
+                    lp.setMarginStart(navHalfGap);
+                    lp.setMarginEnd(navHalfGap);
+                    tab.setLayoutParams(lp);
+                }
+            }
+        }
+        navScroll.addView(nav);
+        root.addView(navScroll, margin(8));
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {

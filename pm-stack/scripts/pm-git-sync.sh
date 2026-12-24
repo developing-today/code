@@ -60,19 +60,31 @@ cd "$REPO" || {
 # A second registered worktree on main can hold the shared deploy branch
 # away from the primary clone. Report it on every timer cycle so the
 # condition is visible in the journal without changing the sync decision.
+# The configured path must be the clone's top level itself. A
+# subdirectory of some other checkout (or a plain directory inside
+# one) would otherwise sync that other clone: fetch, quarantine
+# its untracked files, and move its main (#12520).
+toplevel="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$toplevel" ] || [ "$(cd "$toplevel" 2>/dev/null && pwd -P)" != "$(pwd -P)" ]; then
+  echo "pm-git-sync: ALERT (#12520) FAIL $REPO is not the top level of a git clone (toplevel: ${toplevel:-none}) — not pulling; merged changes stop deploying until this is resolved"
+  exit 1
+fi
 primary_worktree="$(pwd -P)"
 worktree_path=""
-while IFS= read -r line; do
+# -z: a worktree path may contain a newline, which the plain
+# porcelain form would split into forged journal lines and a
+# mis-associated branch record (#12520). %q keeps the alert one line.
+while IFS= read -r -d '' line; do
   case "$line" in
   "worktree "*) worktree_path="${line#worktree }" ;;
   "branch refs/heads/main")
     if [ "$worktree_path" != "$primary_worktree" ]; then
-      echo "pm-git-sync: ALERT (#8170) registered worktree holds main: $worktree_path"
+      printf 'pm-git-sync: ALERT (#8170) registered worktree holds main: %q\n' "$worktree_path"
     fi
     ;;
   "") worktree_path="" ;;
   esac
-done < <(git worktree list --porcelain)
+done < <(git worktree list --porcelain -z)
 branch="$(git branch --show-current)"
 if [ -z "$branch" ]; then
   # Detached HEAD (#13126 aggravator, 2026-11-23): a lane verification
@@ -107,11 +119,41 @@ if [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
   moved=0
   while IFS= read -r -d '' path; do
     dest="$qdir/$path"
-    if ! mkdir -p "$(dirname "$dest")" || ! mv -n -- "$path" "$dest" || [ -e "$path" ]; then
-      echo "pm-git-sync: ALERT (#12520) FAIL could not move untracked '$path' to $dest — not pulling; merged changes stop deploying until this is resolved"
+    # The quarantine path is predictable (stamp + pid): a pre-planted
+    # symlink at the root, the stamp dir, or any destination directory
+    # component would redirect the move outside the quarantine. Refuse
+    # instead of following it.
+    dest_dir="$(dirname "$dest")"
+    prefix="$QUARANTINE_ROOT"
+    symlink_found=""
+    if [ -L "$prefix" ] || [ -L "$qdir" ]; then
+      symlink_found=1
+    else
+      rel_dir="${dest_dir#"$qdir"}"
+      rel_dir="${rel_dir#/}"
+      if [ -n "$rel_dir" ] && [ "$rel_dir" != "." ]; then
+        prefix="$qdir"
+        IFS='/' read -r -a components <<<"$rel_dir"
+        for component in "${components[@]}"; do
+          prefix="$prefix/$component"
+          if [ -L "$prefix" ]; then
+            symlink_found=1
+            break
+          fi
+        done
+      fi
+    fi
+    if [ -n "$symlink_found" ]; then
+      printf 'pm-git-sync: ALERT (#12520) FAIL quarantine destination for untracked %q passes through a symlink (%q) — not moving or pulling; merged changes stop deploying until this is resolved\n' "$path" "$dest_dir"
       exit 1
     fi
-    echo "pm-git-sync: moved untracked '$path' -> $dest"
+    if ! mkdir -p "$dest_dir" || ! mv -n -- "$path" "$dest" || [ -e "$path" ] || [ -L "$path" ]; then
+      printf 'pm-git-sync: ALERT (#12520) FAIL could not move untracked %q to %q — not pulling; merged changes stop deploying until this is resolved\n' "$path" "$dest"
+      exit 1
+    fi
+    # %q: an untracked filename containing a newline must not forge
+    # extra journal lines (e.g. a fake "ok" line) when it is logged.
+    printf 'pm-git-sync: moved untracked %q -> %q\n' "$path" "$dest"
     moved=$((moved + 1))
   done < <(git ls-files --others --exclude-standard -z)
   echo "pm-git-sync: moved $moved untracked file(s) out of $REPO into $qdir"
@@ -148,11 +190,30 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   done < <(git rev-list origin/main..HEAD)
   while IFS= read -r commit; do
     slug="$(git log -1 --format=%s "$commit" | tr -c 'A-Za-z0-9\n' '-' | cut -c1-60)"
-    tag="rebuild-marker/${slug:-marker}"
-    if ! git check-ref-format "refs/tags/$tag" || { git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; }; then
-      tag="rebuild-marker/$(git rev-parse --short=12 "$commit")"
+    # A tag name already keeping another commit is never force-moved:
+    # that commit would lose its only ref. Walk slug -> short sha ->
+    # full sha, and refuse (main unmoved) if every name is taken.
+    tag=""
+    for candidate in "rebuild-marker/${slug:-marker}" "rebuild-marker/$(git rev-parse --short=12 "$commit")" "rebuild-marker/$commit"; do
+      git check-ref-format "refs/tags/$candidate" || continue
+      if git rev-parse -q --verify "refs/tags/$candidate" >/dev/null; then
+        [ "$(git rev-parse "refs/tags/$candidate^{commit}")" = "$commit" ] && tag="$candidate" && break
+        continue
+      fi
+      # Creation can still fail when the name is free but blocked,
+      # e.g. a refs/tags/rebuild-marker/<slug>/sub tag makes the
+      # slug a directory/file conflict. Walk to the next candidate
+      # instead of failing with main unmoved.
+      if git tag "$candidate" "$commit" >/dev/null 2>&1; then
+        tag="$candidate"
+        break
+      fi
+    done
+    if [ -z "$tag" ]; then
+      echo "pm-git-sync: ALERT (#12520) FAIL every rebuild-marker tag name for $(git log -1 --format='%h %s' "$commit") already keeps another commit or cannot be created — main not moved"
+      exit 1
     fi
-    if ! git tag -f "$tag" "$commit" >/dev/null || [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
+    if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
       echo "pm-git-sync: ALERT (#12520) FAIL could not keep $(git log -1 --format='%h %s' "$commit") under tag $tag — main not moved"
       exit 1
     fi
@@ -176,9 +237,22 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   # kept under a tag, and this run fails so that someone looks at it.
   moved_from="$(git rev-parse -q --verify ORIG_HEAD || true)"
   if [ -n "$moved_from" ] && [ "$moved_from" != "$current" ]; then
-    tag="rebuild-marker/unexpected-$(git rev-parse --short=12 "$moved_from")"
-    git tag -f "$tag" "$moved_from" >/dev/null
-    echo "pm-git-sync: ALERT (#12520) FAIL a commit landed on main while it was being moved: $(git log -1 --format='%h "%s"' "$moved_from") is kept under tag $tag and is NOT on main — check it"
+    # Same rule as the marker tags above: a name already keeping
+    # another commit is never force-moved. Walk short sha -> full
+    # sha; if both are taken, say so instead of orphaning a commit.
+    tag=""
+    for candidate in "rebuild-marker/unexpected-$(git rev-parse --short=12 "$moved_from")" "rebuild-marker/unexpected-$moved_from"; do
+      if git rev-parse -q --verify "refs/tags/$candidate" >/dev/null; then
+        [ "$(git rev-parse "refs/tags/$candidate^{commit}")" = "$moved_from" ] && tag="$candidate" && break
+        continue
+      fi
+      git tag "$candidate" "$moved_from" >/dev/null && tag="$candidate" && break
+    done
+    if [ -n "$tag" ]; then
+      echo "pm-git-sync: ALERT (#12520) FAIL a commit landed on main while it was being moved: $(git log -1 --format='%h "%s"' "$moved_from") is kept under tag $tag and is NOT on main — check it"
+    else
+      echo "pm-git-sync: ALERT (#12520) FAIL a commit landed on main while it was being moved: $(git log -1 --format='%h "%s"' "$moved_from") could not be kept under a tag (both names keep other commits) and is NOT on main — check it"
+    fi
     exit 1
   fi
   echo "pm-git-sync: moved $ahead empty commit(s) aside; updated $current -> $remote"
