@@ -82,8 +82,11 @@ async function pair(limits?: WaitingLimits) {
   for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
   sql.exec("CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   const durable = new BridgeStore(sql as never, limits);
-  const d1 = new D1BridgeStore(fakeD1Binding(), limits);
+  const binding = fakeD1Binding();
+  const d1 = new D1BridgeStore(binding, limits);
   await d1.ensureSchema();
+  const ids = async (query: string) =>
+    (await binding.prepare(query).bind().all<{ id: unknown }>()).results.map((row) => String(row.id));
   return {
     durable,
     d1,
@@ -92,6 +95,15 @@ async function pair(limits?: WaitingLimits) {
       const actual = await d1.ingestBatch(entries, nowMs);
       assert.deepEqual(actual, expected, "the D1 store decides exactly as the Durable Object store");
       assert.deepEqual(await d1.canonical(), durable.canonical(), "and lands on the same canonical shape");
+      // The trigger-kept ready set is exactly the releasable rows (#29890).
+      assert.deepEqual(
+        await ids("SELECT id FROM bridge_waiting_ready ORDER BY id"),
+        await ids(
+          `SELECT id FROM bridge_waiting w WHERE w.parked = 0
+             AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id) ORDER BY id`,
+        ),
+        "the ready set matches the waiting set",
+      );
       return actual;
     },
   };
