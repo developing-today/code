@@ -49,7 +49,10 @@ fn build_b04_envelope(
     let digest = payload_digest(payload);
     let mut entries = vec![
         (Value::Text("suite".to_owned()), Value::UInt(suite)),
-        (Value::Text("key_id".to_owned()), Value::Text("k1".to_owned())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text("k1".to_owned()),
+        ),
         (
             Value::Text("signer_id".to_owned()),
             Value::Text(signer_id.to_owned()),
@@ -71,7 +74,10 @@ fn build_b04_envelope(
             Value::Text("payload_len".to_owned()),
             Value::UInt(payload.len() as u64),
         ),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
     ];
     let body_bytes = encode_canonical(&Value::Map(entries.clone())).expect("canonical body");
     let preimage = signing_preimage(&body_bytes);

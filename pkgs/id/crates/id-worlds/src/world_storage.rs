@@ -351,7 +351,8 @@ pub fn inventory_with(
                     }
                     match fs.kind(&path.join(JOURNAL_FILE)) {
                         Ok(EntryKind::File(_) | EntryKind::Symlink) => {
-                            report.nested_worlds_skipped = report.nested_worlds_skipped.saturating_add(1);
+                            report.nested_worlds_skipped =
+                                report.nested_worlds_skipped.saturating_add(1);
                         }
                         _ => stack.push((path, depth.saturating_add(1))),
                     }

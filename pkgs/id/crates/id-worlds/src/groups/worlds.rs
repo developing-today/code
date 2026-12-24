@@ -608,20 +608,21 @@ mod proptest_invariants {
 
     fn build_two_world_events(cross_scope: Role) -> BTreeMap<String, Vec<Event>> {
         let mut events: BTreeMap<String, Vec<Event>> = BTreeMap::new();
-        let mut push = |world: &str, author: u8, group: Option<Hash>, body: Body, tag: &str| -> Hash {
-            let entry = events.entry(world.to_owned()).or_default();
-            let after = entry.last().map(|ev| ev.id).into_iter().collect();
-            let id = Hash::digest(format!("{world}:{tag}").as_bytes());
-            entry.push(Event {
-                id,
-                author: [author; 32],
-                after,
-                group,
-                at: None,
-                body,
-            });
-            id
-        };
+        let mut push =
+            |world: &str, author: u8, group: Option<Hash>, body: Body, tag: &str| -> Hash {
+                let entry = events.entry(world.to_owned()).or_default();
+                let after = entry.last().map(|ev| ev.id).into_iter().collect();
+                let id = Hash::digest(format!("{world}:{tag}").as_bytes());
+                entry.push(Event {
+                    id,
+                    author: [author; 32],
+                    after,
+                    group,
+                    at: None,
+                    body,
+                });
+                id
+            };
 
         let create_body = || {
             Body::Create(Create {

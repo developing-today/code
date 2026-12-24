@@ -168,11 +168,7 @@ impl BaselineCache {
         hasher.update(&now.as_nanos().to_be_bytes());
         self.next_token = self.next_token.wrapping_add(1);
         let digest = hasher.finalize();
-        digest
-            .as_bytes()
-            .iter()
-            .take(RESUME_TOKEN_SEED_BYTES)
-            .fold(
+        digest.as_bytes().iter().take(RESUME_TOKEN_SEED_BYTES).fold(
             String::with_capacity(RESUME_TOKEN_SEED_BYTES * 2),
             |mut hex, byte| {
                 use std::fmt::Write as _;

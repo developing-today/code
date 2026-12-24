@@ -7,8 +7,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::profile_negotiation::{
-    InterestScope, NegotiatedSession, NegotiationConfig, NegotiationError, ProfileSession,
-    QosTier, SessionRole, SyncState, WireProfile,
+    InterestScope, NegotiatedSession, NegotiationConfig, NegotiationError, ProfileSession, QosTier,
+    SessionRole, SyncState, WireProfile,
 };
 use id_sync::rich_profile::{
     AssetDescriptor, InterpolationCadence, MAX_EXTRAPOLATION_MS, MAX_JITTER_BUFFER_FRAMES,
@@ -31,16 +31,29 @@ fn negotiate_session(
         SessionRole::Initiator,
         NegotiationConfig::for_profile(client_profile),
         false,
-    ).unwrap();
+    )
+    .unwrap();
     let mut server = ProfileSession::new(
         SessionRole::Responder,
         NegotiationConfig::server_all_profiles(),
         false,
-    ).unwrap();
+    )
+    .unwrap();
 
-    let hello = client.start_hello(client_sender, Some(server_sender), 1_000, nonce).unwrap();
-    let (_, accept) = server.accept_hello_bytes(&hello.encode().unwrap(), server_sender, Some(client_sender), 1_001).unwrap();
-    client.handle_response_bytes(&accept.encode().unwrap()).unwrap()
+    let hello = client
+        .start_hello(client_sender, Some(server_sender), 1_000, nonce)
+        .unwrap();
+    let (_, accept) = server
+        .accept_hello_bytes(
+            &hello.encode().unwrap(),
+            server_sender,
+            Some(client_sender),
+            1_001,
+        )
+        .unwrap();
+    client
+        .handle_response_bytes(&accept.encode().unwrap())
+        .unwrap()
 }
 
 proptest! {

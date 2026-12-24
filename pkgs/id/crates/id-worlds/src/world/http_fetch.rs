@@ -84,7 +84,9 @@ pub(crate) fn fetch(
 
 /// The fetch loop, running on the fetch thread.
 fn perform(url: &str, allowed_hosts: &BTreeSet<String>) -> Result<HttpFetchOutcome, CapError> {
-    let Some(deadline) = Instant::now().checked_add(Duration::from_millis(MAX_HTTP_FETCH_TIMEOUT_MS)) else {
+    let Some(deadline) =
+        Instant::now().checked_add(Duration::from_millis(MAX_HTTP_FETCH_TIMEOUT_MS))
+    else {
         return Err(CapError::failed_with("fetch_timeout"));
     };
     let mut current =
@@ -121,7 +123,11 @@ fn perform(url: &str, allowed_hosts: &BTreeSet<String>) -> Result<HttpFetchOutco
         let mut body = Vec::new();
         response
             .by_ref()
-            .take(u64::try_from(MAX_HTTP_FETCH_RESPONSE_BYTES).unwrap_or(u64::MAX).saturating_add(1))
+            .take(
+                u64::try_from(MAX_HTTP_FETCH_RESPONSE_BYTES)
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1),
+            )
             .read_to_end(&mut body)
             .map_err(|_| CapError::failed_with("fetch_failed"))?;
         if body.len() > MAX_HTTP_FETCH_RESPONSE_BYTES {
