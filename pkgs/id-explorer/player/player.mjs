@@ -769,7 +769,9 @@ function flushQueuedRuns() {
   runSyncPromise = runSyncPromise.then(async () => {
     try {
       if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) return;
-      const all = await runStore.listRuns({ limit: 50 }).catch(() => []);
+      // Scan the whole bounded cache before filtering by owner or sync state.
+      // Otherwise fifty recent synced runs can permanently hide older work.
+      const all = await runStore.listRuns({ limit: Infinity }).catch(() => []);
       const pendingRuns = all.filter((r) => {
         const p0 = r?.header?.participants?.[0]?.playerId;
         if (p0 !== owner) return false;
@@ -789,7 +791,9 @@ function flushQueuedRuns() {
         await awaitLocalWrite(row.runId);
         const full = await runStore.getRun(row.runId).catch(() => null);
         if (!full?.header || !Array.isArray(full.frames) || !full.frames.length) continue;
+        if (verifiedRunSyncOwner() !== owner || navigator.onLine === false) break;
         const runId = full.header.runId;
+        if (runId !== row.runId || full.header.participants?.[0]?.playerId !== owner) continue;
         if (runId === activeSyncRunId) continue;
         if (runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
         const savedConsent = full.header.consent ?? full.consent;

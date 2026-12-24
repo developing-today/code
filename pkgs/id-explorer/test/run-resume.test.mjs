@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { createRunSyncClient } from "../player/replay-viewer.mjs";
+
+const owner = "u-" + "a".repeat(64);
+const other = "u-" + "b".repeat(64);
+const header = {
+  runId: "resume-owner-test", appId: "rally",
+  participants: [{ seat: 1, playerId: owner }],
+  consent: { privateArchive: true, publicGraph: false },
+};
+const frames = Array.from({ length: 130 }, (_, i) => ({ seq: i + 1, payload: { value: i } }));
+
+test("Oracle: every saved prefix across 64-frame boundaries uploads only its missing suffix", async () => {
+  for (let length = 0; length <= frames.length; ++length) {
+    const sent = [];
+    const client = createRunSyncClient({
+      ownerId: () => owner, requireOwner: true,
+      fetchFn: async (url, init) => {
+        if (url.endsWith("/start")) return Response.json({ duplicate: true, run: { frameCount: length } });
+        if (!init.method) return Response.json({ owner, header, frames: frames.slice(0, length) });
+        const batch = JSON.parse(init.body).frames;
+        assert.ok(batch.length > 0 && batch.length <= 64);
+        sent.push(...batch);
+        return Response.json({ ok: true });
+      },
+    });
+    const response = await client.uploadBundle({ header, frames });
+    assert.equal(response.ok, true);
+    assert.deepEqual(sent, frames.slice(length));
+  }
+});
+
+test("Oracle: a lost response permits exactly matching frames only, with bounded payload splitting", async () => {
+  for (const fault of ["none", "wrong-owner", "wrong-run", "changed", "short", "switch"]) {
+    const sent = [];
+    let viewer = owner;
+    const client = createRunSyncClient({
+      ownerId: () => viewer, requireOwner: true,
+      fetchFn: async (url, init) => {
+        if (!init.method) {
+          const saved = structuredClone(frames.slice(0, fault === "short" ? 6 : 7));
+          if (fault === "changed") saved[4].payload.value = -1;
+          if (fault === "switch") viewer = other;
+          return Response.json({
+            owner: fault === "wrong-owner" ? other : owner,
+            header: fault === "wrong-run" ? { ...header, runId: "other-run" } : header,
+            frames: saved,
+          });
+        }
+        const batch = JSON.parse(init.body).frames;
+        if (batch[0].seq < 8) return Response.json({ expectedSeq: 8 }, { status: 409 });
+        if (batch.length > 5) return Response.json({}, { status: 413 });
+        sent.push(...batch);
+        return Response.json({ ok: true });
+      },
+    });
+    const response = await client.flushFrames(header.runId, frames.slice(3));
+    assert.equal(response.ok, fault === "none");
+    assert.deepEqual(sent, fault === "none" ? frames.slice(7) : []);
+  }
+});
+
+test("Oracle: a terminal single-frame 413 and an identity switch abort before any later batch", async () => {
+  for (const status of [200, 413]) {
+    let viewer = owner, calls = 0;
+    const client = createRunSyncClient({
+      ownerId: () => viewer, requireOwner: true,
+      fetchFn: async () => {
+        calls++;
+        viewer = other;
+        return Response.json({}, { status });
+      },
+    });
+    const result = await client.flushFrames(header.runId, status === 200 ? frames : frames.slice(0, 1));
+    assert.ok(!result.ok);
+    assert.equal(calls, 1);
+  }
+});
+
+test("Oracle: recent synced rows cannot hide a queued replay and a changed owner cannot upload it", async () => {
+  const source = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  const flush = source.slice(source.indexOf("let queueFlushing = false;"), source.indexOf("function startFreshRunSession("));
+  for (const changed of [false, true]) {
+    const pending = { runId: header.runId, appId: header.appId, header, frames, synced: false };
+    const history = [...Array.from({ length: 99 }, () => ({ header, synced: true })), pending];
+    const sent = [];
+    const context = {
+      runStore: {
+        listRuns: async ({ limit }) => history.slice(0, limit),
+        getRun: async () => changed
+          ? { ...pending, header: { ...header, participants: [{ playerId: other }] } }
+          : pending,
+        putRun: async () => {}, stats: async () => ({}),
+      },
+      runSync: { uploadBundle: async bundle => { sent.push(bundle.header.runId); return { ok: true }; } },
+      isRunHosted: () => true, verifiedRunSyncOwner: () => owner, navigator: { onLine: true },
+      runSyncPromise: Promise.resolve(), hydrateVerifyState() {}, emitSyncState() {}, awaitLocalWrite() {},
+      isPoolApp: () => false, activeSyncRunId: null, runSession: null, replayPanel: null, syncedRunIds: new Set(),
+    };
+    await runInNewContext(flush + "\nflushQueuedRuns()", context);
+    assert.deepEqual(sent, changed ? [] : [header.runId]);
+    assert.equal(pending.synced, !changed);
+  }
+});

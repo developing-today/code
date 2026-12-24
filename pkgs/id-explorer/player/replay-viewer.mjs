@@ -576,12 +576,12 @@ export function createRunSyncClient({
   ownerId = () => null,
   requireOwner = false,
 } = {}) {
-  async function postJson(path, bodyObj, { keepalive = false } = {}) {
+  async function postJson(path, bodyObj, { keepalive = false, expectedOwner = ownerId() } = {}) {
     if (!enabled() || !fetchFn) return { skipped: true };
     const body = JSON.stringify(bodyObj);
     const headers = { "content-type": "application/json" };
     const viewer = ownerId();
-    if (requireOwner && !viewer) return { skipped: true };
+    if ((requireOwner && !viewer) || viewer !== expectedOwner) return { skipped: true };
     if (viewer) headers["x-id-viewer"] = viewer;
     const res = await fetchFn(origin + path, {
       method: "POST",
@@ -598,6 +598,31 @@ export function createRunSyncClient({
     return { ok: true, status: res.status, data };
   }
 
+  // Live saves use variable-sized batches. Only advance over frames whose
+  // contents match an authenticated readback, never on a sequence hint alone.
+  function sameJson(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+        Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length &&
+      keys.every(key => Object.hasOwn(b, key) && sameJson(a[key], b[key]));
+  }
+  async function committedPrefix(client, runId, frames, owner, minCount) {
+    if (!owner || ownerId() !== owner || !enabled()) return -1;
+    const remote = await client.fetchRun(runId).catch(() => null);
+    if (ownerId() !== owner || !enabled() || remote?.owner !== owner ||
+        remote.header?.runId !== runId || !Array.isArray(remote.frames) ||
+        remote.frames.length < minCount) return -1;
+    const offset = frames[0]?.seq - 1;
+    const n = remote.frames.length - offset;
+    if (!Number.isSafeInteger(offset) || offset < 0 || n <= 0 || n > frames.length) return -1;
+    for (let i = 0; i < n; ++i) {
+      if (frames[i]?.seq !== offset + i + 1 || !sameJson(frames[i], remote.frames[offset + i])) return -1;
+    }
+    return n;
+  }
+
   async function startRun(header, opts) {
     // Old exports can carry stale permissions. The server also accepts a
     // nested header, so reject envelopes here before normalizing consent.
@@ -611,10 +636,27 @@ export function createRunSyncClient({
     async flushFrames(runId, frames, opts = {}) {
       if (!frames.length) return { ok: true, nextSeq: null };
       let lastRes = { ok: true };
-      for (let i = 0; i < frames.length; i += 64) {
-        const chunk = frames.slice(i, i + 64);
-        lastRes = await postJson(`/try/runs/${encodeURIComponent(runId)}/frames`, { frames: chunk }, opts);
+      const expectedOwner = Object.hasOwn(opts, "expectedOwner") ? opts.expectedOwner : ownerId();
+      let limit = 64;
+      for (let i = 0; i < frames.length;) {
+        const chunk = frames.slice(i, i + limit);
+        lastRes = await postJson(`/try/runs/${encodeURIComponent(runId)}/frames`, { frames: chunk }, { ...opts, expectedOwner });
+        if (lastRes.status === 413 && chunk.length > 1) {
+          // A single valid frame can be much larger than 1/64 of a batch.
+          limit = Math.floor(chunk.length / 2);
+          continue;
+        }
+        const expected = lastRes.data?.expectedSeq;
+        if (lastRes.status === 409 && Number.isSafeInteger(expected) && expected > chunk[0].seq) {
+          // A lost response can leave a live flush behind the stored head.
+          const matched = await committedPrefix(this, runId, frames.slice(i), expectedOwner, expected - 1);
+          if (matched < 1) return lastRes;
+          i += matched;
+          lastRes = { ok: true, data: { duplicate: true, nextSeq: chunk[0].seq + matched } };
+          continue;
+        }
         if (!lastRes.ok) return lastRes;
+        i += chunk.length;
       }
       return lastRes;
     },
@@ -657,11 +699,22 @@ export function createRunSyncClient({
       return { ok: res.ok, status: res.status };
     },
     async uploadBundle(bundle, opts = {}) {
-      const startRes = await startRun(bundle.header, opts);
-      if (startRes.skipped) return startRes;
+      const expectedOwner = ownerId();
+      const { header, frames } = bundle;
+      // RunSession exports cumulative offline state. The original /start
+      // may have been online before a later frame was recorded offline.
+      const resumeOffline = expectedOwner && header.offline === true && frames.some(f => f.offline === true);
+      const startRes = await startRun(resumeOffline ? { ...header, resumeOffline: true } : header, { ...opts, expectedOwner });
       if (!startRes.ok) return startRes;
-      const framesRes = await this.flushFrames(bundle.header.runId, bundle.frames, opts);
-      return framesRes;
+      const count = startRes.data?.run?.frameCount;
+      let offset = 0;
+      if (expectedOwner && startRes.data?.duplicate && count > 0) {
+        if (frames[0]?.seq !== 1) return { ok: false, status: 409 };
+        offset = await committedPrefix(this, header.runId, frames, expectedOwner, count);
+        if (offset < 1) return { ok: false, status: 409, data: { error: "Stored replay prefix does not match this run." } };
+        if (offset === frames.length) return startRes;
+      }
+      return this.flushFrames(header.runId, frames.slice(offset), { ...opts, expectedOwner });
     },
   };
 }
