@@ -1,5 +1,6 @@
 import util.Workspace
 import util.WorkspaceCommands
+import util.WorkspaceLine
 
 Consumer := {}.{}
 
@@ -576,4 +577,52 @@ expect {
         and gone.ok and List.is_empty(Workspace.list_presets(gone.workspace))
         and usage.message == "Usage: preset load <name>"
         and other.message == "Use preset save <name>, preset load <name>, preset del <name>, or presets."
+}
+
+LineModel : { workspace : Workspace.State, ok : Bool, message : Str, input : Str }
+
+line_snapshot : LineModel -> Str
+line_snapshot = |m| m.input
+
+line_summary : LineModel -> Str
+line_summary = |m| "sum ${m.input}"
+
+line_active : LineModel -> Try(Workspace.Entry, [NoActive])
+line_active = |m| match List.first(Workspace.recent_entries(m.workspace)) {
+    Ok(e) => Ok(e)
+    Err(_) => Err(NoActive)
+}
+
+line_replay : LineModel, Str -> Try(LineModel, [BadState])
+line_replay = |m, input| if input == "bad" { Err(BadState) } else { Ok({ ..m, input }) }
+
+line_compare : LineModel -> LineModel
+line_compare = |m| { ..m, ok: Bool.True, message: "compared" }
+
+line_hooks = { snapshot: line_snapshot, summary: line_summary, active: line_active, replay: line_replay, compare: line_compare }
+
+line_run : LineModel, List(Str) -> LineModel
+line_run = |m, words| match WorkspaceLine.apply(m, words, "demo", line_hooks) {
+    Handled(next) => next
+    NotWorkspace => { ..m, message: "not workspace" }
+}
+
+## WorkspaceLine answers in one message line and replays loaded presets.
+expect {
+    base = { workspace: Workspace.initial(Workspace.default_history_cap), ok: Bool.False, message: "", input: "" }
+    empty = line_run(base, ["preset", "save", "x"])
+    saved = line_run({ ..base, input: "3 kg" }, ["preset", "save", "x"])
+    cleared = { ..saved, input: "" }
+    loaded = line_run(cleared, ["preset", "load", "x"])
+    listed = line_run(saved, ["presets"])
+    compared = line_run(base, ["compare"])
+    other = line_run(base, ["scale", "2"])
+    no_pin = line_run(base, ["pin", "a"])
+    !empty.ok and empty.message == "Run a calculation before saving a preset."
+        and saved.ok and saved.message == "Saved preset \"x\"."
+        and loaded.ok and loaded.input == "3 kg" and loaded.message == "Loaded preset \"x\"."
+        and listed.message == "Presets (1): x (sum 3 kg)"
+        and compared.message == "compared"
+        and other.message == "not workspace"
+        and !no_pin.ok
 }
