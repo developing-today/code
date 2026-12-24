@@ -109,6 +109,15 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9535_jsonpath.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7464_json_seq.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8737_acme_tls_alpn.py' -v
+      - name: Run FFI/sys-crate/condvar/toleration audit tests (#26942 #26939 #24736 #27321 lane-CZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ffi_unwind_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sys_crate_link_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_condvar_rwlock_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_toleration_lint.py' -v
+          python3 scripts/ffi_unwind_audit.py pkgs | grep '^count '
+          python3 scripts/sys_crate_link_audit.py pkgs | grep '^count '
+          python3 scripts/condvar_rwlock_audit.py pkgs | grep '^count '
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
