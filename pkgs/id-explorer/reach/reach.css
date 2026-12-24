@@ -2259,20 +2259,15 @@ body.surfing {
 #wakeScores summary {
   cursor: pointer;
 }
-#wakeScores .consent {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-block: 12px;
-}
-#wakeScores .consent input {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
-  min-height: 22px;
-}
-#wakeScores .publish {
+#wakeScores .sync-status,
+#wakeScores .rank-summary {
+  margin-block: 6px;
+  font-size: .92rem;
   color: #98f6dd;
+}
+#wakeScores .sync-status[data-state="offline"],
+#wakeScores .sync-status[data-state="queued"] {
+  color: #ffd380;
 }
 #wakeScores article small:only-child {
   grid-column: 1 / -1;

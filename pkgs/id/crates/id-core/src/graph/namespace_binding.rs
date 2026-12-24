@@ -571,11 +571,13 @@ fn envelope_ref_from(value: &Value) -> Result<EnvelopeId, NamespaceBindingError>
     match Term::from_value(value) {
         Ok(Term::Object(ObjectRef::Envelope(id))) => Ok(id),
         Ok(_)
-        | Err(TermError::Cbor(_))
-        | Err(TermError::Malformed { .. })
-        | Err(TermError::UnknownKind(_))
-        | Err(TermError::UnknownProfile(_))
-        | Err(TermError::TooLarge { .. }) => Err(invalid(
+        | Err(
+            TermError::Cbor(_)
+            | TermError::Malformed { .. }
+            | TermError::UnknownKind(_)
+            | TermError::UnknownProfile(_)
+            | TermError::TooLarge { .. },
+        ) => Err(invalid(
             "envelope_id",
             "must be a signed-envelope reference",
         )),

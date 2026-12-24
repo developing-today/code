@@ -90,23 +90,38 @@ def evidence(read):
         "heads": True,
     }
     for index, row in enumerate(events):
-        detail = json.loads(row["detail"])
+        # A malformed/non-object detail is a failed tick, not a
+        # crash (#30093): json.loads raising here hid which check
+        # failed behind a traceback. {} fails systemd/writes/
+        # watermarks below by name.
+        try:
+            detail = json.loads(row["detail"])
+        except (TypeError, ValueError):
+            detail = {}
+        if not isinstance(detail, dict):
+            detail = {}
         checks["systemd"] &= detail.get("systemd_invocation") is True
         checks["watermarks"] &= detail.get("watermark_current") is True
         if index == 0:
             checks["watermarks"] &= detail.get("at") == watermark[0]["stamp"]
         repos = detail.get("repos", {})
+        if not isinstance(repos, dict):
+            repos = {}
         for repo in REPOS:
             result = repos.get(repo, {})
+            if not isinstance(result, dict):
+                result = {}
             head = result.get("head_sha")
             checks["writes"] &= result.get("write_ok") is True and bool(
                 re.fullmatch("[0-9a-f]{40}", head or "")
             )
             if index == 0:
                 snap = snapshots.get(repo, {})
+                fetched = snap.get("fetched")
                 newer_hook = (
                     snap.get("fetch_source") == "webhook"
-                    and snap.get("fetched", 0) > row["ts"]
+                    and isinstance(fetched, (int, float))
+                    and fetched > row["ts"]
                     and bool(re.fullmatch("[0-9a-f]{40}", snap.get("head_sha") or ""))
                 )
                 checks["heads"] &= newer_hook or (
