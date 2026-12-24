@@ -1,5 +1,8 @@
 //! Closed-loop comparison on the lab's real ECS stores, without a display.
 //! cargo run --locked --release --features roc --example feedback
+//! ABI contract: drives `../../roc-web-wasm/ABI.md` (`web_*`, v1) guests via
+//! `id_roc_web_guest::Guest` (`Guest::new`, `update`, `view`), distinct from
+//! `../../roc-world/ABI.md` (`plaza_*`, v1).
 #[cfg(feature = "roc")]
 #[path = "../src/feedback.rs"]
 mod feedback;
