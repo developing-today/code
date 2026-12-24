@@ -25,7 +25,7 @@
 //! check already allowed. Pure and I/O-free: no journal, wire or CLI
 //! change.
 
-use crate::admission_lock::{evaluate, AdmissionFacts, DomainLocks, LockExpr, NoLocks, Verb};
+use crate::admission_lock::{AdmissionFacts, DomainLocks, LockExpr, NoLocks, Verb, evaluate};
 
 /// How one verb's lock changed between two lock sets.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -299,7 +299,10 @@ mod tests {
         let after = set(&[
             (Verb::Speak, role("moderator")),
             (Verb::Build, role("builder")),
-            (Verb::Use, LockExpr::AllOf(vec![role("member"), LockExpr::Const(true)])),
+            (
+                Verb::Use,
+                LockExpr::AllOf(vec![role("member"), LockExpr::Const(true)]),
+            ),
         ]);
         let diff = diff_locks(&before, &after);
         assert_eq!(diff.len(), 3);
@@ -350,14 +353,8 @@ mod tests {
 
     #[test]
     fn reordering_an_any_of_is_a_structural_change_but_neutral() {
-        let before = set(&[(
-            Verb::Enter,
-            LockExpr::AnyOf(vec![role("a"), role("b")]),
-        )]);
-        let after = set(&[(
-            Verb::Enter,
-            LockExpr::AnyOf(vec![role("b"), role("a")]),
-        )]);
+        let before = set(&[(Verb::Enter, LockExpr::AnyOf(vec![role("a"), role("b")]))]);
+        let after = set(&[(Verb::Enter, LockExpr::AnyOf(vec![role("b"), role("a")]))]);
         assert_eq!(diff_locks(&before, &after).len(), 1);
         let probes = vec![
             facts_with_role("a"),

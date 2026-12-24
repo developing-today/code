@@ -28,7 +28,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rusqlite::types::{ToSqlOutput, ValueRef};
+use rusqlite::types::Assign;
 
 use crate::blob::Partition;
 use rusqlite::{Connection, TransactionBehavior};
@@ -89,14 +89,14 @@ impl Value {
 }
 
 impl rusqlite::ToSql for Value {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(match self {
-            Self::Null => ToSqlOutput::Owned(rusqlite::types::Value::Null),
-            Self::Integer(value) => ToSqlOutput::Owned(rusqlite::types::Value::Integer(*value)),
-            Self::Real(value) => ToSqlOutput::Owned(rusqlite::types::Value::Real(*value)),
-            Self::Text(value) => ToSqlOutput::Borrowed(ValueRef::Text(value.as_bytes())),
-            Self::Blob(value) => ToSqlOutput::Borrowed(ValueRef::Blob(value)),
-        })
+    fn to_sql(&self, assign: Assign<'_>) -> rusqlite::Result<()> {
+        match self {
+            Self::Null => assign.assign_null(),
+            Self::Integer(value) => assign.assign_int(*value),
+            Self::Real(value) => assign.assign_real(*value),
+            Self::Text(value) => assign.assign_transient_text(value),
+            Self::Blob(value) => assign.assign_transient_blob(value),
+        }
     }
 }
 

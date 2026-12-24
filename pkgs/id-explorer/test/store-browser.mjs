@@ -173,6 +173,60 @@ async function exercise(browser, width) {
     assert.ok(ring.width >= 2 && ring.style !== "none");
     await page.keyboard.press("ArrowRight");
     assert.equal(await all.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("End");
+    assert.equal(await library.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("Home");
+    assert.equal(await all.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("ArrowDown");
+    assert.equal(await page.locator('[data-tab="featured"]').evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await all.evaluate(button => document.activeElement === button), true);
+    assert.ok(await page.locator('[data-tab]').evaluateAll(buttons => buttons.every(b => b.type === "button")));
+    // Keyboard navigation and toggling on #mood-chips.
+    const moodQuick = page.locator("#mood-quick");
+    const moodPuzzle = page.locator("#mood-puzzle");
+    const moodCozy = page.locator("#mood-cozy");
+    assert.ok(await page.locator('#mood-chips button[data-mood]').evaluateAll(buttons => buttons.every(b => b.type === "button")));
+    await moodQuick.focus();
+    assert.equal(await moodQuick.getAttribute("aria-pressed"), "false");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await moodPuzzle.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("Space");
+    assert.equal(await moodPuzzle.getAttribute("aria-pressed"), "true");
+    assert.equal(await moodPuzzle.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("End");
+    assert.equal(await moodCozy.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await moodQuick.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await moodQuick.getAttribute("aria-pressed"), "true");
+    assert.equal(await moodPuzzle.getAttribute("aria-pressed"), "false");
+    await page.keyboard.press("Enter");
+    assert.equal(await moodQuick.getAttribute("aria-pressed"), "false");
+    // Keyboard navigation and toggling on #shelf filters.
+    await library.focus();
+    await page.keyboard.press("Enter");
+    await page.locator("#shelf").waitFor({ state: "visible" });
+    const shelfSaved = page.locator('[data-shelf="saved"]');
+    const shelfDevice = page.locator('[data-shelf="device"]');
+    const shelfPublished = page.locator('[data-shelf="published"]');
+    assert.ok(await page.locator('#shelf button[data-shelf]').evaluateAll(buttons => buttons.every(b => b.type === "button")));
+    await shelfSaved.focus();
+    assert.equal(await shelfSaved.getAttribute("aria-pressed"), "true");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await shelfDevice.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("Space");
+    assert.equal(await shelfDevice.getAttribute("aria-pressed"), "true");
+    assert.equal(await shelfSaved.getAttribute("aria-pressed"), "false");
+    await page.keyboard.press("End");
+    assert.equal(await shelfPublished.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("Home");
+    assert.equal(await shelfSaved.evaluate(button => document.activeElement === button), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await shelfSaved.getAttribute("aria-pressed"), "true");
+    await all.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await all.getAttribute("aria-pressed"), "true");
     console.log("STORE_KEYBOARD_FILTERS_OK", width);
     const releases = (await read()).listings;
     const cardIds = () => page.locator("#cards button").evaluateAll(nodes=>nodes.map(x=>x.dataset.id).sort());
@@ -516,6 +570,8 @@ async function exercise(browser, width) {
     await field("kind").selectOption("platform");
     await field("name").fill(name);
     await field("version").fill("1.0");
+    await field("primaryGenre").selectOption("platform");
+    await field("genres").fill("dev-tool, sandbox");
     await field("description").fill("An art platform for drawing together.");
     await field("platforms").fill("Web, Terminal");
     await field("optional").fill("Audio");
@@ -545,6 +601,8 @@ async function exercise(browser, width) {
     const item = (await read()).listings.find(entry => entry.namespace === group && entry.name === name);
     assert.deepEqual([item.downloads, item.kind, item.shards, item.minFps, item.recommendedFps],
       [1, "platform", 5, 30, 60]);
+    assert.equal(item.primaryGenre, "platform");
+    assert.deepEqual(item.genres, ["platform", "dev-tool", "sandbox"]);
     assert.equal(item.pages[0].title, "Guide");
     assert.deepEqual(item.platforms, ["Web", "Terminal"]);
 

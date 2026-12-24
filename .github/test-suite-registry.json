@@ -688,12 +688,17 @@
         "pkgs/id/examples/roc-stdio/host/src/roc_platform_abi.zig",
         "pkgs/id/scripts/roc_package_import_policy.py",
         "pkgs/id/scripts/test_roc_package_import_policy.py",
+        "pkgs/id/scripts/roc_app_host_shape.py",
+        "pkgs/id/scripts/test_roc_app_host_shape.py",
+        "pkgs/id/scripts/roc_shared_helper_guard.py",
+        "pkgs/id/scripts/test_roc_shared_helper_guard.py",
         "pkgs/id/apps/seed-germination-planner/**",
         "pkgs/id/packages/**",
         "pkgs/id/examples/roc-kit-starter/**",
+        "pkgs/id/examples/roc-kit-game/**",
         "pkgs/id/apps/stitch-row-counter/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, Stitch & Row Counter and other generated app and utility cores, and the documented zero-dependency package import guard and generated host ABI drift gate",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc, packages/id-journal/tests/package.roc, packages/id-ui/tests/package.roc, portable kit consumers, Stitch & Row Counter and other generated app and utility cores, the documented zero-dependency package import guard, the shared-helper copy guard, the app host shape check and generated host ABI drift gate",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -4182,7 +4187,13 @@
     },
     {
       "id": "deploy.flake-checks",
-      "paths": ["pkgs/deploy/**", "lib/default.nix"],
+      "paths": [
+        "pkgs/deploy/**",
+        "lib/default.nix",
+        "pkgs/pm-aggregator/package.nix",
+        "pkgs/pm-projector/package.nix",
+        ".github/workflows/deploy-flake-checks.yml"
+      ],
       "invocation": "nix build .#checks.x86_64-linux.deploy-list .#checks.x86_64-linux.deploy-list-malformed",
       "venue": {
         "workflow": ".github/workflows/deploy-flake-checks.yml",
@@ -4192,7 +4203,7 @@
       },
       "status": "mapped",
       "related_issues": [7322],
-      "notes": "Basic-tier PR gate for the deploy registry checks (#7322); before this workflow the two checks ran only in the full flake check on main / the nix-ci schedule."
+      "notes": "Narrow basic-tier PR signal for deploy registry checks and the pm-aggregator package hash (#7322, #29500); the workflow runs only for its registered paths and remains optional for merge."
     },
     {
       "id": "pkgs.deploy.drift-census-target",
@@ -6041,6 +6052,24 @@
       "reason": "The suite is invoked by pkgs/id/scripts/verify-midway.sh, but no active workflow or flake check references that wrapper or this test file. id-roc-game.yml runs separate roc-web-wasm tests; it does not run midway-controls.test.mjs."
     },
     {
+      "id": "id.examples.run-replay",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/run-replay.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/run-replay.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18437],
+      "reason": "Additive id.run/v1 web replay recorder and verifier unit suite run directly via node --test; no active workflow step yet references run-replay.test.mjs."
+    },
+    {
+      "id": "id.examples.hosting-persistence-client",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/hosting-persistence-client.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/hosting-persistence-client.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18437, 20629, 22035, 23029],
+      "reason": "Pure-ESM hosting, pool scaling, autosave, replay BLAKE3, policy, and IDBUNDLE/2 backup client unit suite run directly via node --test; no active workflow step yet references hosting-persistence-client.test.mjs."
+    },
+    {
       "id": "id.hosted-worker.fork-frozen-equivalence",
       "paths": ["pkgs/id/hosted-worker/test/fork-frozen-equivalence.test.ts"],
       "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/fork-frozen-equivalence.test.ts",
@@ -6268,6 +6297,48 @@
       "status": "mapped",
       "related_issues": [25896, 28192],
       "notes": "Binary-only SHA-256 verified release adapter tests (no install, clobber refusal)."
+    },
+    {
+      "id": "fleet-delivery.baseline-seeder",
+      "paths": ["scripts/test_seed_delivery_baselines.py", "scripts/seed_delivery_baselines.py"],
+      "invocation": "python3 -I scripts/test_seed_delivery_baselines.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28197],
+      "notes": "Seeds missing deploy-records/v1 baselines from workers.json and GitHub Releases while preserving existing ledger entries."
+    },
+    {
+      "id": "fleet-delivery.laptop-systemd",
+      "paths": ["infra/fleet-converge/systemd/test-install-units.sh", "infra/fleet-converge/systemd/install-units.sh"],
+      "invocation": "bash infra/fleet-converge/systemd/test-install-units.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28199],
+      "notes": "Offline tests for laptop pull-based fleet-converge systemd unit installer (strict arg contract, dry-run, symlink anchor, mock systemctl)."
+    },
+    {
+      "id": "fleet-delivery.live-workers-drift",
+      "paths": ["scripts/test_check_live_workers_drift.py", "scripts/check_live_workers_drift.py"],
+      "invocation": "python3 -I scripts/test_check_live_workers_drift.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28196],
+      "notes": "Offline contract and PBT suite verifying live Cloudflare Workers drift reconciliation against deploy/units.json."
     },
     {
       "id": "id.roc.cart-runner.core",

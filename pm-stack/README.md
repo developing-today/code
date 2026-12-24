@@ -30,9 +30,21 @@ The live manager is NixOS, not an interactive deploy script:
 
 - `nixos/services/pm-apps` owns the `pm-grist` and `pm-pad` OCI
   containers and the `ready-for-agent` systemd **user unit**.
-- `nixos/services/pm-stack` owns the `pm-kaneo` systemd user service,
-  which runs the Compose-backed Kaneo/PostgreSQL stack, plus the other
-  PM user services and timers.
+- `nixos/services/pm-stack` owns the `pm-kaneo` systemd user service
+  (which runs the Compose-backed Kaneo/PostgreSQL stack), the core PM
+  user services (`pm-aggregator`, `pm-projector`, `pm-dispatch`,
+  `pm-tunnel`), one system timer (`pm-stack-follow-main.timer`, daily
+  `05:00` gated NixOS rebuild from reviewed `main`, `#18338`), and ten
+  NixOS-managed user timers (`pm-git-sync`, `pm-projector-reconcile`,
+  `pm-digest-daily`, `pm-digest-weekly`, `design-register-audit`,
+  `pm-standing-refresh`, `quota-weekly-review`, `pm-kaneo`,
+  `pm-tunnel-watchdog`, `pm-watchdog-heartbeat-check`).
+- `pm-stack/systemd/` holds the standalone/pre-NixOS user unit files,
+  including eight repo-shipped user timers (`pm-console-android-release`,
+  `pm-console-expose`, `pm-console-redeploy`, `pm-host-health`,
+  `pm-invariant-sweeper`, `pm-kaneo-sync-guard`, `pm-plan-reconcile`,
+  `pm-quota-watchdog`). Cross-fleet schedules and cadences are tracked in
+  [`../doc/fleet-schedule-registry.md`](../doc/fleet-schedule-registry.md).
 
 The `pad/` and `grist/` `deploy.sh` files remain bootstrap/fallback
 helpers for rendering their on-machine env files; they are not the live
@@ -484,8 +496,19 @@ pm-stack/
 ├── github-app-manifest.json   # one-time GitHub App registration
 ├── kaneo-projects.json        # projects <-> repositories <-> installations
 ├── connect-repo.sh            # status | connect <slug>: verify, link, import
-├── systemd/
-│   └── pm-tunnel.service      # Cloudflare Tunnel connector (user unit)
+├── systemd/                   # 20 repo-shipped user units (12 .service + 8 .timer)
+│   ├── pm-aggregator.service              # pre-NixOS unit (live unit in nixos/services/pm-stack)
+│   ├── pm-console.service                 # local PM console service
+│   ├── pm-console-android-release.{service,timer}  # every 10min Android release check
+│   ├── pm-console-expose.{service,timer}           # every 15min tunnel ingress check
+│   ├── pm-console-redeploy.{service,timer}         # every 1min merged console redeploy check
+│   ├── pm-dispatch.service                # pre-NixOS unit (live unit in nixos/services/pm-stack)
+│   ├── pm-host-health.{service,timer}              # every 5min host-health collector (#10141)
+│   ├── pm-invariant-sweeper.{service,timer}        # daily 05:47 epic-invariant sweeper (#10139)
+│   ├── pm-kaneo-sync-guard.{service,timer}         # hourly Kaneo GitHub sync guard (#10137)
+│   ├── pm-plan-reconcile.{service,timer}           # daily 06:15 plan reconciliation diff (#1270)
+│   ├── pm-quota-watchdog.{service,timer}           # every 15min (+3m offset) quota watchdog (#6032)
+│   └── pm-tunnel.service                  # pre-NixOS Cloudflare Tunnel connector (live unit in nixos/services/pm-stack)
 ├── pad/                       # Phase 2 planning layer (Pad 0.18.1)
 │   ├── compose.yml            # bootstrap/fallback compose definition
 │   ├── deploy.sh              # bootstrap/fallback env + compose helper

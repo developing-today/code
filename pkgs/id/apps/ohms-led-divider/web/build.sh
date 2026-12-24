@@ -14,3 +14,5 @@ mv ohms-led-divider-web.wasm.opt ohms-led-divider-web.wasm
 $WASM_TOOLS strip ohms-led-divider-web.wasm -o ohms-led-divider-web.wasm.stripped
 mv ohms-led-divider-web.wasm.stripped ohms-led-divider-web.wasm
 $WASM_TOOLS validate ohms-led-divider-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget ohms-led-divider ohms-led-divider-web.wasm

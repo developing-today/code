@@ -8,6 +8,11 @@ import axiom.Arena
 import axiom.Motion
 import axiom.WordBoard
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts level 1 (ignoring the host `U64` seed/mode code), bounds `AX1` checkpoints
+## to 1600 UTF-8 bytes / 256 steps and 64 undo frames, and emits plain text from `view`.
+
 Snapshot : { tiles : List(WordRules.Token), objects : List(Arena.Object), rules : List(WordRules.Occurrence), won : Bool }
 Model : { level : U64, history : List(Snapshot), trail : List(Str), tiles : List(WordRules.Token), objects : List(Arena.Object), rules : List(WordRules.Occurrence), won : Bool, reply : Str }
 
