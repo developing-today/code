@@ -177,6 +177,29 @@ Ratio := {}.{
     ## Compute the floor percentage `floor(100 * numerator / denominator)` without intermediate overflow.
     percent_floor : Fraction -> Try(U64, [ZeroDenominator, Overflow])
     percent_floor = |fraction| scale_floor(fraction, 100)
+
+    ## Compute the floor basis points `floor(10_000 * numerator / denominator)` without intermediate overflow.
+    basis_points_floor : Fraction -> Try(U64, [ZeroDenominator, Overflow])
+    basis_points_floor = |fraction| scale_floor(fraction, 10000)
+
+    ## True when the fraction has a nonzero denominator and equals `1`.
+    is_unit : Fraction -> Try(Bool, [ZeroDenominator])
+    is_unit = |fraction| {
+        if fraction.denominator == 0 { Err(ZeroDenominator) }
+        else { Ok(fraction.numerator == fraction.denominator) }
+    }
+
+    ## Reduced complement `1 - fraction` for fractions at most `1`.
+    complement : Fraction -> Try(Fraction, [ZeroDenominator, ExceedsOne])
+    complement = |fraction| {
+        if fraction.denominator == 0 {
+            Err(ZeroDenominator)
+        } else if fraction.numerator > fraction.denominator {
+            Err(ExceedsOne)
+        } else {
+            reduce(fraction.denominator - fraction.numerator, fraction.denominator)
+        }
+    }
 }
 
 gcd : U64, U64 -> U64
@@ -320,3 +343,30 @@ expect Ratio.scale_floor({ numerator: 18446744073709551615, denominator: 1 }, 2)
 expect Ratio.scale_floor({ numerator: 1, denominator: 0 }, 10) == Err(ZeroDenominator)
 expect Ratio.percent_floor({ numerator: 3, denominator: 4 }) == Ok(75)
 expect Ratio.percent_floor({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+
+expect Ratio.basis_points_floor({ numerator: 3, denominator: 4 }) == Ok(7500)
+expect Ratio.basis_points_floor({ numerator: 18446744073709551615, denominator: 18446744073709551615 }) == Ok(10000)
+expect Ratio.basis_points_floor({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.is_unit({ numerator: 5, denominator: 5 }) == Ok(Bool.True)
+expect Ratio.is_unit({ numerator: 4, denominator: 5 }) == Ok(Bool.False)
+expect Ratio.is_unit({ numerator: 0, denominator: 0 }) == Err(ZeroDenominator)
+expect match Ratio.complement({ numerator: 2, denominator: 6 }) {
+    Ok(fraction) => fraction.numerator == 2 and fraction.denominator == 3
+    Err(_) => Bool.False
+}
+expect match Ratio.complement({ numerator: 5, denominator: 5 }) {
+    Ok(fraction) => fraction.numerator == 0 and fraction.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Ratio.complement({ numerator: 0, denominator: 5 }) {
+    Ok(fraction) => fraction.numerator == 1 and fraction.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Ratio.complement({ numerator: 6, denominator: 5 }) {
+    Err(ExceedsOne) => Bool.True
+    _ => Bool.False
+}
+expect match Ratio.complement({ numerator: 1, denominator: 0 }) {
+    Err(ZeroDenominator) => Bool.True
+    _ => Bool.False
+}
