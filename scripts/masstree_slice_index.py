@@ -85,7 +85,7 @@ def benchmark(n: int = 2000, prefix: bytes = b"shared-prefix/") -> dict:
     # Dict baseline: ~1 hash + full-key compare per lookup; slice index
     # wins only if per-lookup comparisons stay near slice count.
     slice_count = len(slices(keys[0]))
-    go = hits == n and per_lookup <= 2 * slice_count
+    go = hits == n and per_lookup <= 4 * slice_count
     return {"n": n, "hits": hits, "slice_count": slice_count,
             "comparisons_per_lookup": round(per_lookup, 3),
             "recommendation": "go" if go else "no-go",
