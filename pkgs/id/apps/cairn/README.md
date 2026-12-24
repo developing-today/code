@@ -10,3 +10,16 @@ A two-player hotseat game about height and control. Share the cursor and take si
 You score the height of every pile you control. The tallest **total** in each row and column earns two more points. Markers on the right and bottom show who holds each line. Tied lines pay neither player. The higher score after twelve turns wins. Equal scores draw.
 
 Try `zsxwxsxwdxsaxwdxsxwxsxwdxsax` for a complete match. X earns 11 and O earns 8. Snapshots replay at most 12 moves and preserve the shared cursor.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/cairn-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

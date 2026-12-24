@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # Galley Rush: two cooks share one oven and must coordinate each ticket.
 #
@@ -61,13 +62,18 @@ init = |seed| {
 ## No clock subscription: every key, touch or line command is one manual step.
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    event = trim_ascii(raw)
+    event = RocText.trim(raw)
     if event == "reset" or event == "RESET" or event == "r" or event == "R" {
         init(model.seed)
     } else if model.done {
         model
     } else if event == "tab" or event == "next" or event == "p" {
-        { ..model, active: 1 - model.active }
+        # A cook who has locked a dish is done until the round settles.
+        if model.claim_a == claim_none and model.claim_b == claim_none {
+            { ..model, active: 1 - model.active }
+        } else {
+            model
+        }
     } else {
         command = named_claim(event)
         if command.valid {
@@ -167,8 +173,8 @@ named_claim = |event| {
 click_recipe : Str -> U64
 click_recipe = |event| match RocJson.decode(event) {
     Ok(doc) => {
-        is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-        is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+        is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+        is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
         x = u64_field(doc, "x")
         y = u64_field(doc, "y")
         if is_click and y == 2 and x <= 2 { x } else { claim_none }
@@ -312,18 +318,6 @@ field = |value, key| match RocJson.get(value, key) {
     Err(_) => RocJson.Null
 }
 
-string_field : RocJson, Str -> Str
-string_field = |value, key| match RocJson.as_string(field(value, key)) {
-    Ok(text) => text
-    Err(_) => ""
-}
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key| match RocJson.as_bool(field(value, key)) {
-    Ok(result) => result
-    Err(_) => Bool.False
-}
-
 u64_field : RocJson, Str -> U64
 u64_field = |value, key| match RocJson.as_number(field(value, key)) {
     Ok(text) => match U64.from_str(text) {
@@ -336,31 +330,6 @@ u64_field = |value, key| match RocJson.as_number(field(value, key)) {
 encode_or_crash = |value| match RocJson.encode(value) {
     Ok(text) => text
     Err(_) => crash "galley-rush attempted to encode invalid JSON"
-}
-
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
 }
 
 # --- executable oracles ----------------------------------------------------

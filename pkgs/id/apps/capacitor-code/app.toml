@@ -3,6 +3,8 @@ id = "capacitor-code"
 name = "Capacitor and Inductor Code Decoder"
 version = "0.1.0"
 description = "Decode three-digit capacitor codes, EIA tolerance letters and printed inductor codes into capacitance and inductance with units."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

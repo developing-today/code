@@ -47,3 +47,18 @@ roc test main.roc
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.
+
+### Declared Manifest (`app.toml`)
+
+- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input:** `default_surface = "text"`, `line_mode = true`
+- **Web Interface:** `route = "/patience"`, `wasm_bundle = "web/patience-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 37 inline `expect` tests in `game/Game.roc`)
+
+Additional build and test targets from `pkgs/id/apps/patience/`:
+
+```sh
+roc test game/main.roc
+bash web/build.sh
+bash stdio/build.sh
+```

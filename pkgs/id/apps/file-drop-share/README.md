@@ -14,3 +14,14 @@ Commands:
 A drop made with `drop` holds the bytes of the published BLAKE3 test vectors, where byte i is i mod 251, so its digest can be checked against any BLAKE3 tool; `text` drops hash the words themselves. A ticket names the drop's place in the session and the first eight hex digits of its digest, so a mistyped or stale ticket does not match. The lease ends exactly at its lifetime. A snapshot keeps every drop and the session clock, and restore hashes each drop again and refuses a snapshot whose bytes no longer match their digest.
 
 The BLAKE3 hash is written in Roc (`core/Blake3.roc`) and checked against the published test vectors; `test-web.mjs` checks the app's digests against an independent JavaScript BLAKE3 for every size where the hash tree changes shape. Transfers are modelled on this device: nothing is sent, and the app makes no network requests.
+
+## Platforms & Capabilities
+
+Declared in `app.toml` and `core/App.roc`:
+
+- **Route:** `/file-drop-share`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web WASM bundle:** `web/file-drop-share-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`)
+- **Build & test scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`

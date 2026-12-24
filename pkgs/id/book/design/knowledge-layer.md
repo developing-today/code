@@ -105,12 +105,12 @@ while keeping reader grants fixed, then revoke the grant while leaving the
 writer set unchanged. Check live and resumed reads on an independent second
 host.
 
-| Case | Required observation |
-| --- | --- |
-| Included writer, reader without a grant | No protected rows, index details or source bytes are returned. |
-| Reader may see the citation but not its source content | The authorized citation fields are available; the separate content request is refused. |
-| Valid preview followed by revocation before a resumed fetch | The old preview does not authorize delivery. A refreshed decision is independently required. |
-| Different reader opens the same reference | The first reader's grant is not reused; the second reader receives only their own allowed result. |
+| Case                                                        | Required observation                                                                              |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Included writer, reader without a grant                     | No protected rows, index details or source bytes are returned.                                    |
+| Reader may see the citation but not its source content      | The authorized citation fields are available; the separate content request is refused.            |
+| Valid preview followed by revocation before a resumed fetch | The old preview does not authorize delivery. A refreshed decision is independently required.      |
+| Different reader opens the same reference                   | The first reader's grant is not reused; the second reader receives only their own allowed result. |
 
 Record event and blob outcomes separately for each host. Do not mark the
 sharing gate complete based on a writer projection test or the success of
@@ -121,6 +121,7 @@ only one read path.
 Grounding, from the surveys for this book (checkout `1ccb4a19457`, 2026-11-23):
 
 - Shipped: the substrate the design builds on — signed document events, blob-backed content, tag claims, aliases, the web collaborative editor with transient live sessions and signed saves, and tag-metadata search. The #2048 record itself documents this baseline from the code.
-- Shipped: one importer crate, `id-import-notion`, with a recorded-inventory integration test suite. It is a default workspace member with no dependents. The other five importer designs (Obsidian, Evernote, Logseq, Joplin, OneNote) have no shipped crate named in the surveys; treating any of them as built is unverified.
+- Shipped (notes and links, #2048 Phases 1–2): `crates/id-store/src/notes.rs` (#3814) implements stable logical notes over an immutable revision graph (`note.create`, `note.revise`, `note.set_access`, and `fold_notes`), and `crates/id-store/src/note_links.rs` (#3816) implements signed `note.link` references and the derived `project_links` backlink projection.
+- Shipped (importers): three importer crates ship under `pkgs/id/crates/` — `id-import-notion` (slices 1–3, #8419/#13522/#13523), `id-import-atproto` (read-only AT Protocol DID/handle resolution, CAR/MST/commit verified repo ingest, provenance manifests, and CLI surface, #13787), and `id-import-local` (metadata-only local text companion intake manifest). The other five note-app importer designs (Obsidian, Evernote, Logseq, Joplin, OneNote) have no shipped crate.
 - Shipped in the file core: the did-it tracker module in the facade (`didit`) and the boards module (`boards`) — application modules, not the knowledge layer of this design.
-- Still design: the knowledge layer as designed — stable logical notes with signed revision lineages as the note model (the #2048 record states implementation is split across #3814, #3816 and #3819 and includes no implementation), typed link and backlink projections as the link system, the #5678 cluster behaviours, full-fidelity interchange and export (#6439), recommendations as a graph service, and AI over notes (#5842, a design record whose status is draft). The tested export slices above do not yet establish full-fidelity knowledge-graph interchange.
+- Still design: the #5678 cluster behaviours, full-fidelity interchange and export (#6439), recommendations as a graph service, and AI over notes (#5842, a design record whose status is draft). The tested export slices above do not yet establish full-fidelity knowledge-graph interchange.

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applySkinState, bindDialogClose, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry } from './main.mjs'
+import { applySkinState, bindDialogClose, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, painterOrderY } from './main.mjs'
 import { ROOM_REFUSAL_LABELS } from './places.mjs'
 import { floor } from './floor.mjs'
 import { near } from './play.mjs'
@@ -326,4 +326,36 @@ test('floor.mjs & play.mjs gate oracle • pitch gates use directional labels, t
   assert.ok(rects.length >= 5, 'open vertical breakroom shutter must render threshold mat and jamb trim')
   assert.ok(rects.some((r) => r.fill === '#ffd99966'), 'expected warm amber doorway threshold accent')
 })
+
+test('main.mjs painterOrderY oracle (#28294) • Backroom fridge sorts after South wall so lower closed handle stays unoccluded without shifting colliders', () => {
+  const hotel = floor({ read: (_k, f) => f })
+  const fridge = hotel.objects.find((o) => o.kind === 'fridge')
+  const southWall = hotel.objects.find((o) => o.kind === 'wall' && o.w > o.h && o.y === 1840 && o.x - o.w / 2 < fridge.x && o.x + o.w / 2 > fridge.x)
+  assert.ok(fridge && southWall)
+  // Collider / walkability geometry stays strictly unchanged.
+  assert.equal(fridge.x, 446)
+  assert.equal(fridge.y, 1788)
+  assert.equal(fridge.w, 76)
+  assert.equal(fridge.h, 78)
+  // Painter order places South wall before fridge, and Atrium actor south of the wall after both.
+  const backroomActor = { id: 'p-br', x: 446, y: 1738 }
+  const atriumActor = { id: 'p-at', x: 446, y: 1861 }
+  const sorted = [fridge, southWall, backroomActor, atriumActor].sort((a, b) => painterOrderY(a) - painterOrderY(b))
+  assert.deepEqual(sorted, [backroomActor, southWall, fridge, atriumActor])
+  // Closed fridge handle spans world y=1773..1806, which extends below the South wall rim (1774).
+  const rects = []
+  const ctx = {
+    fillStyle: '',
+    save() {},
+    restore() {},
+    translate() {},
+    fillRect(x, y, w, h) { rects.push({ x: fridge.x + x, y: fridge.y + y, w, h, fill: this.fillStyle }) },
+  }
+  hotel.paint(ctx, fridge)
+  const handle = rects.find((r) => r.fill === '#fff0c4' && r.w === 6 && r.h === 33)
+  assert.ok(handle, 'expected closed fridge handle')
+  assert.ok(handle.y < 1774 && handle.y + handle.h > 1774, 'handle crosses South wall rim line so painterOrderY fix is required')
+  assert.ok(painterOrderY(fridge) > painterOrderY(southWall), 'fridge must paint after South wall')
+})
+
 

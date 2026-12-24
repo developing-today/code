@@ -16,9 +16,14 @@ and seats after a restart; everyone starts offline.
 ./build.sh
 ```
 
-Requires `roc` (or `ROC=...`) and `wasm-tools` (or `WASM_TOOLS=...`). The build
-passes `--wasm-memory=8454144`: Roc's default initial memory is 64 MiB, above
-the sandbox's 16 MiB limit, and the module traps on instantiation without it.
+Requires the pinned `roc` from `../../nix/roc-version` (or `ROC=...`,
+checked by `../roc-toolchain.sh`), Zig 0.16.0 (for `../roc-world/build-host.sh`),
+Binaryen `wasm-opt` (or `WASM_OPT=...`), and `wasm-tools` (or `WASM_TOOLS=...`).
+The build passes `--wasm-memory=8454144` (Roc's default initial memory is
+64 MiB, above the sandbox's 16 MiB limit, and the module traps on instantiation
+without it), optimizes with `wasm-opt -Os --all-features`, strips debug/custom
+sections with `wasm-tools strip` (keeping the name section), and validates with
+`wasm-tools validate`.
 
 `territory.wasm` is checked in. Rebuild it after changing `main.roc`.
 
@@ -37,8 +42,10 @@ id serve --data-dir ./data --world --world-admin-token "$ADMIN" \
 joins and leaves name their seats. The server prints its node ID and its
 `local_addr=0.0.0.0:<port>`.
 
-Compiling this source on a host (`id world compile`) also needs `Key` granted:
-`id world caps NODE --admin-token "$ADMIN" --grant Key`.
+Compiling this source on a host (`id world compile`) checks every imported
+platform module (`pf.Key`, `pf.Screen`, `pf.RocJson`, `pf.RocGrid`) against the
+world's granted capabilities, so grant all four:
+`id world caps NODE --admin-token "$ADMIN" --grant Key --grant Screen --grant RocJson --grant RocGrid`.
 
 Mint an invite and join from another machine:
 

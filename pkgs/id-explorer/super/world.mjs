@@ -1,3 +1,4 @@
+import {isPoolReference} from './avatars/sprites-25d.mjs'
 import {openRegistration} from './registration.mjs'
 import {openSafety} from './safety.mjs'
 import {openPostcards} from './postcards.mjs'
@@ -46,6 +47,15 @@ const ROOM_PLANS = [
 ]
 const roomName=(x,y)=>ROOM_PLANS.find(([,l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b)?.[0]??(y<220?'Warehouse':'Hall')
 const sessionAge=15*60*1000
+// Every upgrade starts the idle clock, including guests before hello.
+function readAtt(ws){
+  try{
+    const a=ws.deserializeAttachment()
+    if(a&&typeof a==='object'&&!Array.isArray(a)&&Number.isFinite(a.at)&&
+       (a.opened==null||Number.isFinite(a.opened)))return a
+  }catch{}
+  return null
+}
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
 const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
@@ -347,7 +357,7 @@ function matchesInterest(interest,kind,meta={}){
 
 // A time budget based on the server clock constrains the entire trace.
 // Each sample also spends its own tick budget. Never grant a free jump per packet.
-export function validateTrace(start,points,elapsed,blocked=()=>false) {
+export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=false) {
   if(!Array.isArray(points)||points.length>256||!bounds(start)) return null
   let remaining=Math.min(120000,Math.max(0,elapsed))*SPEED/1000
   let p=start
@@ -359,13 +369,17 @@ export function validateTrace(start,points,elapsed,blocked=()=>false) {
       const crossing=p.x+(q.x-p.x)*(220-p.y)/(q.y-p.y)
       if(Math.abs(crossing)>60) return null
     }
+    // Samples are spaced up to 150 ms apart. Preserve the higher end of
+    // an arc between samples, but require actual support at its endpoint.
+    const height=v=>Number.isFinite(v)&&v>0&&v<=58?v:0
     for(let i=1,steps=Math.max(1,Math.ceil(d/8));i<=steps;i++) {
-      if(blocked({x:p.x+(q.x-p.x)*i/steps,y:p.y+(q.y-p.y)*i/steps})) return null
+      const jump=i===steps?height(q.jump):Math.max(height(p.jump),height(q.jump))
+      if(blocked({x:p.x+(q.x-p.x)*i/steps,y:p.y+(q.y-p.y)*i/steps,jump})) return null
     }
     remaining-=d
     p=q
   }
-  return {x:p.x,y:p.y,n:p.n,credit:Math.min(500,remaining*1000/SPEED)}
+  return {x:p.x,y:p.y,n:p.n,credit:Math.min(continuing?120000:500,remaining*1000/SPEED)}
 }
 
 async function digest(s) {
@@ -487,7 +501,8 @@ function spatialMap(read,objects,kindSet) {
     return (
       (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,1900,208,3084,1312))||
       inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
-      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid)
+      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid&&
+        !(o.surfaceHeight&&Number.isFinite(p.jump)&&p.jump>=o.surfaceHeight&&p.jump<=58))
     )
   }
 }
@@ -725,7 +740,7 @@ export class SuperWorld {
   }
   issueAchievement(actor,achievementId,{runId='',worldProof='',now=Date.now(),expiresAt=null}={}){
     if(!address(actor)||!Object.hasOwn(ACHIEVEMENT_CATALOG,achievementId))return null
-    if(/pool/i.test(achievementId)||/pool/i.test(runId)||/pool/i.test(worldProof))return null
+    if(isPoolReference(achievementId)||isPoolReference(runId)||isPoolReference(worldProof))return null
     const [existing]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',actor,achievementId)
     if(existing&&existing.revoked!==0)return null
     if(existing&&(existing.expires_at==null||existing.expires_at>now))return existing
@@ -1078,23 +1093,19 @@ export class SuperWorld {
     this.flushPoses()
     const place=request.headers.get('X-Super-Place'),user=request.headers.get('X-Super-Actor')
     if(place!==null&&(!address(place)||!address(user)))return new Response('Unavailable',{status:403})
-    let sockets=this.ctx.getWebSockets()
-    // Reclaim slots occupied by corrupt attachments before rejecting callers.
-    if(sockets.length>=LIMIT){
-      const alive=[]
-      for(const s of sockets){
-        let att=null
-        try{att=s.deserializeAttachment()}catch{att=null}
-        if(!att){try{s.close(1011,'corrupt')}catch{}}
-        else alive.push(s)
+    const sockets=this.ctx.getWebSockets()
+    // Reclaim corrupt slots at both the visitor pre-hello and total limits.
+    const visitor=place&&place!==user
+    if(sockets.length>=LIMIT||(visitor&&sockets.length>=8)){
+      let total=0,visitors=0,waiting=0
+      for(const socket of sockets){
+        const att=readAtt(socket)
+        if(!att){try{socket.close(1011,'corrupt')}catch{};continue}
+        total++
+        if(att.user!==place)visitors++
+        if(!att.player)waiting++
       }
-      sockets=alive
-    }
-    // Reserve owner access. Keep pre-hello sockets outside all room broadcasts.
-    if(sockets.length>=LIMIT)return new Response('Full',{status:503})
-    if(place&&place!==user){
-      const connected=sockets.map(s=>{try{return s.deserializeAttachment()}catch{return null}}).filter(Boolean)
-      if(connected.filter(a=>a.user!==place).length>=LIMIT-1||connected.filter(a=>!a.player).length>=8)
+      if(total>=LIMIT||(visitor&&(visitors>=LIMIT-1||waiting>=8)))
         return new Response('Full',{status:503})
     }
     const [client,ws]=Object.values(new WebSocketPair())
@@ -1111,9 +1122,8 @@ export class SuperWorld {
       await this._flushPendingTransferCommit({scheduleAlarm:false})
       const now=Date.now()
       for(const ws of this.ctx.getWebSockets()) {
-        let a
-        try{a=ws.deserializeAttachment()}catch{try{ws.close(1011,'corrupt')}catch{};continue}
-        if(!a)continue
+        const a=readAtt(ws)
+        if(!a){try{ws.close(1011,'corrupt')}catch{};continue}
         if(expired(a,now)){try{ws.close(4003,'Renew session')}catch{}}
         else if(now-a.at>(a.player?90000:15000)){try{ws.close(1001,'idle')}catch{}}
       }
@@ -1413,11 +1423,15 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    if(kind==='pose')this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
-    else {
-      const proj=presence(a)
-      this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
+    if(kind==='pose'){
+      // Match the grouped path. Once the transaction and socket checkpoint
+      // succeed, a sparse sender need not wait for every observer's frame.
+      send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
+      this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
+      return
     }
+    const proj=presence(a)
+    this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
   administer(ws,a,m) {
@@ -1429,7 +1443,6 @@ export class SuperWorld {
   async _administerSerial(ws,a,m) {
     if(!Number.isSafeInteger(m.request)||m.request<1)return
     const reply=data=>send(ws,{type:'place',request:m.request,...data})
-    const readAtt=s=>{try{return s.deserializeAttachment()}catch{return null}}
     const live=readAtt(ws)
     if(ws.readyState!==1||!live?.player||live.denied)return
     if(expired(live,Date.now()))return ws.close(4003,'Renew session')
@@ -1723,8 +1736,7 @@ export class SuperWorld {
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
-    let a
-    try { a=ws.deserializeAttachment() } catch { try{ws.close(1011,'corrupt')}catch{} return }
+    let a=readAtt(ws)
     if(!a) { try{ws.close(1011,'corrupt')}catch{} return }
     const now=Date.now()
     if(a.denied)return ws.close(4004,'Place unavailable')
@@ -1736,12 +1748,11 @@ export class SuperWorld {
     }
     if(a.commit!==1)this.commitPoses()
     const cost=m?.type==='chat'?10:
-      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'?5:
+      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'||m?.type==='freight-page'?5:
       m?.type==='edit'?4:1
     if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
-      const readAtt=s=>{try{return s.deserializeAttachment()}catch{return null}}
       const id=a.user||'g-'+await digest('guest:'+m.key)
       const invite=a.place&&m.invite!==undefined?await proof(m.invite):null
       const prePolicy=a.place?loadPlace(this.sql,a.place):null
@@ -1808,8 +1819,7 @@ export class SuperWorld {
               const checkedHash=policy.passwordHash
               decision=await evaluateAccessAsync(policy,id,{inviteHash:invite,password:m.password},ent)
               this.flushPoses()
-              let postPw
-              try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+              let postPw=readAtt(ws)
               if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
               if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
               a=postPw
@@ -1822,7 +1832,7 @@ export class SuperWorld {
                 const checkedHash2=latestPolicy.passwordHash
                 decision=await evaluateAccessAsync(latestPolicy,id,{inviteHash:invite,password:m.password},ent)
                 this.flushPoses()
-                try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+                postPw=readAtt(ws)
                 if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
                 if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
                 a=postPw
@@ -1887,6 +1897,7 @@ export class SuperWorld {
       a.n=n
       a.time=updated
       a.credit=500
+      a.replayUntil=now+15000
       const stops=this.registry.restore(id,anchor,now)
       if(stops.rescue)a.rescue=true
       if(m.registry===1)a.registry=1
@@ -1928,7 +1939,9 @@ export class SuperWorld {
             peer:m.peer,cursor:m.cursor,limit:m.limit,pet:m.pet,jsonl:m.jsonl,
           })
         }catch{result={error:'Friends unavailable.'}}
-        if(ws.readyState!==1)return
+        const live=readAtt(ws)
+        if(ws.readyState!==1||!live||live.denied||live.user!==a.user||live.player?.id!==p.id)return
+        if(expired(live,Date.now()))return ws.close(4003,'Renew session')
         return send(ws,{type:'friends',request:m.request,...result})
       }
       try{
@@ -1939,7 +1952,7 @@ export class SuperWorld {
           if(m.op==='list')return this.friends.list(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='set_petname')return this.friends.setPetname(a.user,m.peer,m.pet,now)
           if(m.op==='list_petnames')return this.friends.listPetnames(a.user,{cursor:m.cursor,limit:m.limit})
-          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user)
+          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='import_petnames')return this.friends.importPetnamesJsonl(a.user,m.jsonl,now)
           return {error:'Invalid friend request.'}
         })
@@ -1959,7 +1972,7 @@ export class SuperWorld {
         this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
         return send(ws,{type:'achievement-display',badge:null})
       }
-      if(/pool/i.test(id)||!Object.hasOwn(ACHIEVEMENT_CATALOG,id))
+      if(isPoolReference(id)||!Object.hasOwn(ACHIEVEMENT_CATALOG,id))
         return send(ws,{type:'achievement-display',error:'Achievement unavailable.'})
       const [row]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',a.user,id)
       const badge=this._verifyAchievementRow(row,now)
@@ -1968,6 +1981,15 @@ export class SuperWorld {
       ws.serializeAttachment(a)
       this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
       return send(ws,{type:'achievement-display',badge})
+    }
+    if(m.type==='freight-page'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      const result={type:'freight-page',actor:p.id,request:m.request}
+      if(a.registry!==1||m.actor!==p.id||!Number.isSafeInteger(m.cursor)||m.cursor<1)
+        return send(ws,{...result,error:'Reopen the return map.'})
+      // Never read a caller-supplied actor or expose this page to room peers.
+      const page=this.ctx.storage.transactionSync(()=>this.registry.listPage(p.id,m.cursor))
+      return send(ws,{...result,...page})
     }
     if(m.type==='freight') {
       if(!a.trip&&a.registry===1&&m.actor===p.id&&Number.isSafeInteger(m.request)) {
@@ -2182,7 +2204,13 @@ export class SuperWorld {
       return
     }
     if(m.type!=='pose'||a.trip) return reject()
-    const result=validateTrace({...p,n:a.n},m.points,now-a.time+a.credit,this.blocked)
+    // Only a contiguous reconnect sequence can spend the remaining original
+    // server-clock budget. Ordinary poses never inherit that extra credit.
+    const replay=m.catchUp===true&&now<=a.replayUntil&&Array.isArray(m.points)&&m.points.length>0
+    const continuing=replay&&m.more===true&&m.points.length===128
+    const credit=replay?a.credit:Math.min(500,a.credit)
+    const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing)
+    if(!continuing)delete a.replayUntil
     if(!result) return reject()
     a.time=now
     a.credit=result.credit
@@ -2200,7 +2228,7 @@ export class SuperWorld {
     }
     // Advisory provenance only. The trace above must validate either way.
     const catchUp=m.catchUp===true&&m.points.length>0
-    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
+    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms,jump})=>({x,y,n,ms,...(Number.isFinite(jump)&&jump>0&&jump<=58?{jump}:{})}))})
     if(refusal&&Number.isSafeInteger(m.seatRequest))
       send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
   }
