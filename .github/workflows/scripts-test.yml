@@ -142,6 +142,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run bedside release/guest-claim, cert publish gate, ctx attribution tests (#9371 #11754 #13723 #14191 lane-MP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_release_evidence_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bedside_guest_claim_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cert_publish_gate_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ctx_store_attribution_guard.py' -v
+          python3 scripts/bedside_release_evidence_guard.py
+          python3 scripts/bedside_guest_claim_guard.py
+          python3 scripts/cert_publish_gate_guard.py
+          python3 scripts/ctx_store_attribution_guard.py
       - name: Run board-theme/embedded-secrets/hidden-info/starter-matrix tests (#13816 #13950 #21455 #21553 lane-MQ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_board_theme_publish_guard.py' -v
