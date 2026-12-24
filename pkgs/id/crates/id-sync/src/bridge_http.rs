@@ -265,6 +265,8 @@ pub(crate) fn ensure_success(response: &HttpResponse) -> Result<()> {
 /// The request header asking a signed leg to hand on the next
 /// leg's nonce, and the answer header carrying it (#29731).
 const WANT_NONCE_HEADER: &str = "x-id-want-nonce";
+/// Asks a push leg for the heads of its batch's authors only (#29956).
+const HEADS_FOR_HEADER: &str = "x-bridge-heads-for";
 /// Asks a pull leg for heads on its last page only (#29894).
 const HEADS_AT_END_HEADER: &str = "x-bridge-heads-at-end";
 const NEXT_NONCE_HEADER: &str = "x-id-next-nonce";
@@ -721,6 +723,29 @@ impl BridgeHttpClient {
         context: &str,
         body: Vec<u8>,
     ) -> Result<HttpResponse> {
+        self.signed_leg_with(http, method, path, context, body, &[])
+            .await
+    }
+
+    /// [`Self::signed_leg`] with unsigned hint headers added to the
+    /// request (the proof covers the body, not these).
+    async fn signed_leg_with<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        method: &str,
+        path: &str,
+        context: &str,
+        body: Vec<u8>,
+        hints: &[(&str, &str)],
+    ) -> Result<HttpResponse> {
+        let with_hints = |mut headers: Vec<(String, String)>| {
+            headers.extend(
+                hints
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+            );
+            headers
+        };
         let handed = self.take_handed_nonce();
         let reused = handed.is_some();
         let nonce = match handed {
@@ -731,7 +756,7 @@ impl BridgeHttpClient {
             .request(HttpRequest {
                 method: method.to_owned(),
                 url: self.url(path),
-                headers: self.proof_headers(nonce, context, &body),
+                headers: with_hints(self.proof_headers(nonce, context, &body)),
                 body: body.clone(),
             })
             .await?;
@@ -741,7 +766,7 @@ impl BridgeHttpClient {
                 .request(HttpRequest {
                     method: method.to_owned(),
                     url: self.url(path),
-                    headers: self.proof_headers(nonce, context, &body),
+                    headers: with_hints(self.proof_headers(nonce, context, &body)),
                     body,
                 })
                 .await?;
@@ -771,6 +796,28 @@ impl BridgeHttpClient {
         http: &mut H,
         events: &[Vec<u8>],
     ) -> Result<PushResult> {
+        self.push_leg(http, events, false).await
+    }
+
+    /// The push leg for a caller that already holds the hosted heads
+    /// (#29956): the answer's heads are only those of the batch's
+    /// authors, so the server need not read every author's chain on
+    /// every batch. A server without the hint answers with every head,
+    /// which merges the same way.
+    pub async fn push_for_batch<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        events: &[Vec<u8>],
+    ) -> Result<PushResult> {
+        self.push_leg(http, events, true).await
+    }
+
+    async fn push_leg<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        events: &[Vec<u8>],
+        batch_heads: bool,
+    ) -> Result<PushResult> {
         ensure!(
             events.len() <= self.limits.max_batch_events,
             "batch of {} events is over the {}-event bound",
@@ -792,8 +839,13 @@ impl BridgeHttpClient {
             body.len(),
             self.limits.max_batch_bytes
         );
+        let hints: &[(&str, &str)] = if batch_heads {
+            &[(HEADS_FOR_HEADER, "batch")]
+        } else {
+            &[]
+        };
         let response = self
-            .signed_leg(http, "POST", "/v1/bridge/push", "push", body)
+            .signed_leg_with(http, "POST", "/v1/bridge/push", "push", body, hints)
             .await?;
         ensure_success(&response)?;
         let body: PushBody = serde_json::from_slice(&response.body)
@@ -1017,6 +1069,18 @@ fn key_author_seq(key: &[u8]) -> Option<(String, u64)> {
 /// never skipped silently: the push fails, naming the ids it could
 /// not send, rather than report a complete success that left the
 /// hosted store short of the local index (#20206).
+/// Replace or add each of `fresh` in `heads` by author, keeping the
+/// author order.
+fn merge_heads(heads: &mut Vec<Head>, fresh: Vec<Head>) {
+    for head in fresh {
+        match heads.iter_mut().find(|known| known.author == head.author) {
+            Some(known) => *known = head,
+            None => heads.push(head),
+        }
+    }
+    heads.sort_by(|a, b| a.author.cmp(&b.author));
+}
+
 pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
     client: &BridgeHttpClient,
     http: &mut H,
@@ -1047,13 +1111,18 @@ pub async fn push_all<S: BridgeStore, H: BridgeHttp>(
         ..TransferReport::default()
     };
     for batch in push_batches(events, &client.limits)? {
-        let pushed = client.push(http, &batch).await.context("push a batch")?;
+        let pushed = client
+            .push_for_batch(http, &batch)
+            .await
+            .context("push a batch")?;
         report.calls += 1;
         report.events += batch.len();
         for outcome in &pushed.outcomes {
             report.tally_push(outcome);
         }
-        report.heads = pushed.heads;
+        // Each answer names the heads it read; the rest stand as the
+        // heads leg read them (#29956).
+        merge_heads(&mut report.heads, pushed.heads);
     }
     ensure!(
         missing.is_empty(),
@@ -1901,6 +1970,8 @@ mod tests {
         // Leave the heads out of pull answers, as a store with many
         // authors does (#29872).
         omit_heads: bool,
+        // A push asked for its batch's heads only (#29956).
+        batch_heads_asked: bool,
         // Honour the heads-at-end hint, as a current server does (#29894).
         heads_at_end: bool,
         // Hand on the next leg's nonce when asked (#29731); off, the
@@ -1935,6 +2006,7 @@ mod tests {
                 lease_counter: 0,
                 lose_next_commit: false,
                 omit_heads: false,
+                batch_heads_asked: false,
                 heads_at_end: false,
                 hands_nonces: false,
                 _dir: dir,
@@ -2316,11 +2388,40 @@ mod tests {
                             NOW_MS,
                         )
                         .unwrap();
+                    let batch_only = request
+                        .headers
+                        .iter()
+                        .any(|(name, value)| name == HEADS_FOR_HEADER && value == "batch");
+                    let heads = if batch_only {
+                        // The batch's authors, through the ids it carried.
+                        let ids: std::collections::HashSet<[u8; 32]> = events
+                            .iter()
+                            .map(|bytes| *blake3::hash(bytes).as_bytes())
+                            .collect();
+                        let authors: std::collections::HashSet<String> = self
+                            .store
+                            .bridge_sync_entries()
+                            .unwrap()
+                            .into_iter()
+                            .filter(|(_, id)| ids.contains(id))
+                            .filter_map(|(key, _)| key_author_seq(&key).map(|(author, _)| author))
+                            .collect();
+                        let all = self.store.bridge_heads().unwrap();
+                        serde_json::to_value(
+                            all.into_iter()
+                                .filter(|head| authors.contains(&head.author))
+                                .collect::<Vec<_>>(),
+                        )
+                        .unwrap()
+                    } else {
+                        self.heads_json()
+                    };
+                    self.batch_heads_asked |= batch_only;
                     Ok(Self::json(
                         200,
                         serde_json::json!({
                             "outcomes": outcomes.iter().map(outcome_json).collect::<Vec<_>>(),
-                            "heads": self.heads_json(),
+                            "heads": heads,
                         }),
                     ))
                 }
@@ -2984,6 +3085,31 @@ mod tests {
                 "GET /v1/bridge/heads"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn push_all_asks_for_batch_heads_and_ends_with_every_head() {
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        // Two authors already hosted, then a third author's events.
+        let first = make_events(7, 2);
+        let second = make_events(8, 1);
+        let (seeded, _seeded_dir) = local_store(&[first.clone(), second.clone()].concat());
+        push_all(&client, &mut mirror, &seeded).await.unwrap();
+        let third = make_events(9, 3);
+        let (local, _dir) = local_store(&[first, second, third].concat());
+        mirror.batch_heads_asked = false;
+        let report = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert!(
+            mirror.batch_heads_asked,
+            "the push asked for its batch's heads"
+        );
+        let expected = client.heads(&mut mirror).await.unwrap();
+        assert_eq!(report.heads, expected, "the merged heads are every head");
+        assert_eq!(report.heads.len(), 3);
     }
 
     #[tokio::test]
