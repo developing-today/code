@@ -17,9 +17,12 @@ def validate(r):
     for t in req:
         if not isinstance(t,dict) or t.get("enabled") is not True: f.append("required-timer-not-enabled:"+str(t.get("name") if isinstance(t,dict) else t))
         elif t.get("active") is not True: f.append("required-timer-not-active:"+str(t.get("name")))
+    req_names={t.get("name") for t in req if isinstance(t,dict) and isinstance(t.get("name"),str)}
     for t in ret:
         if isinstance(t,dict) and (t.get("enabled") is True or t.get("active") is True):
             f.append("retired-timer-resurrected:"+str(t.get("name")))
+        if isinstance(t,dict) and t.get("name") in req_names:
+            f.append("timer-both-required-and-retired:"+str(t.get("name")))
     if r.get("restore_order")!="disable-retired-after-ensure": f.append("restore-order-unsafe")
     staging=r.get("staging_path","")
     if not isinstance(staging,str) or staging.startswith("/tmp/") or staging=="/tmp": f.append("staging-on-tmpfs")
@@ -30,9 +33,14 @@ def validate(r):
     if r.get("post_boot_verified") is not True: f.append("post-boot-not-verified")
     return f
 
-GOOD={"required_timers":[{"name":"autocommit.timer","enabled":True,"active":True}],
- "retired_timers":[{"name":"sandbox-home-backup.timer","enabled":False,"active":False},
-                   {"name":"sandbox-state-backup.timer","enabled":False,"active":False}],
+# sandbox-state-backup.timer and sandbox-home-backup.timer are actively restored
+# early on boot by scripts/muse/init.sh:145-162 (hatch-personal#69); no
+# retirement ruling exists in developing-today/code (dezren39/hatch-personal#483
+# is inaccessible from this repo), so do not list them under retired_timers.
+GOOD={"required_timers":[{"name":"autocommit.timer","enabled":True,"active":True},
+                         {"name":"sandbox-state-backup.timer","enabled":True,"active":True},
+                         {"name":"sandbox-home-backup.timer","enabled":True,"active":True}],
+ "retired_timers":[{"name":"legacy-retired-example.timer","enabled":False,"active":False}],
  "restore_order":"disable-retired-after-ensure","staging_path":"/home/hatch/workspace/staging",
  "staging_cap_bytes":500_000_000,"prune_unlanded_staging":False,"post_boot_verified":True}
 
