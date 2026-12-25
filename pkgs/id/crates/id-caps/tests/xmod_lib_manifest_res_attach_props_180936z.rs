@@ -26,20 +26,11 @@ impl ManifestRegistry for MemRegistry {
 
 fn manifest_kdl(name: &str, version: &str, req_pin: Option<u32>) -> String {
     let req_block = match req_pin {
-        Some(v) => format!("    platform {{
-        requires "time.now" version={v}
-    }}
-"),
+        Some(v) => format!("    platform {{\n        requires \"time.now\" version={v}\n    }}\n"),
         None => String::new(),
     };
     format!(
-        "library "{name}" version="{version}" {{
-    kind "source-library"
-    build-mode "compile-in"
-    hash "blake3:abcd1234"
-    license "MIT"
-{req_block}}}
-"
+        "library \"{name}\" version=\"{version}\" {{\n    kind \"source-library\"\n    build-mode \"compile-in\"\n    hash \"blake3:abcd1234\"\n    license \"MIT\"\n{req_block}}}\n"
     )
 }
 

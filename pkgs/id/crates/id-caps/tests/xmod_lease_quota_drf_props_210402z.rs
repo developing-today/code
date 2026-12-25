@@ -152,7 +152,7 @@ proptest! {
         prop_assert!(decoded.verify_self().is_ok());
         prop_assert_eq!(decoded.digest().unwrap(), child_tok.digest().unwrap());
 
-        let window = LocalLeaseWindow::from_grant(&lease, granted_at);
+        let window = LocalLeaseWindow::new(granted_at, lease.granted_ttl_ms).unwrap();
         let fence = LeaseFence::new(epoch);
         let chain = [root_tok, decoded];
 
@@ -412,7 +412,7 @@ proptest! {
                 &root_pk,
                 &lease_a,
                 &grantor_pk,
-                LocalLeaseWindow::from_grant(&lease_a, t0),
+                LocalLeaseWindow::new(t0, lease_a.granted_ttl_ms).unwrap(),
                 LeaseFence::new(epoch),
                 demand,
                 t0,
@@ -425,7 +425,7 @@ proptest! {
                 &root_pk,
                 &lease_b,
                 &grantor_pk,
-                LocalLeaseWindow::from_grant(&lease_b, t0),
+                LocalLeaseWindow::new(t0, lease_b.granted_ttl_ms).unwrap(),
                 LeaseFence::new(epoch),
                 demand,
                 t0,
@@ -449,8 +449,8 @@ proptest! {
                 let reclaimed = sched.revoke_lease(&lease_a.lease_id());
                 prop_assert_eq!(reclaimed.len(), 1);
                 prop_assert_eq!(reclaimed[0].reason, ReclaimReason::LeaseRevoked);
-                prop_assert!(!sched.is_tenant_active("a", t0 + 2));
-                prop_assert!(sched.is_tenant_active("b", t0 + 2));
+                prop_assert_eq!(sched.is_tenant_active("a", t0 + 2), Ok(false));
+                prop_assert_eq!(sched.is_tenant_active("b", t0 + 2), Ok(true));
             }
             _ => {
                 // Advancing fence epoch reclaims stale tenant a; regression fails closed.
@@ -459,7 +459,7 @@ proptest! {
                     .advance_fence_epoch(&lease_a.lease_id(), next_epoch)
                     .unwrap();
                 prop_assert_eq!(reclaimed.len(), 1);
-                prop_assert_eq!(reclaimed[0].reason, ReclaimReason::FenceEpochSuperseded);
+                prop_assert_eq!(reclaimed[0].reason, ReclaimReason::StaleLeaseEpoch);
                 prop_assert!(matches!(
                     sched.advance_fence_epoch(&lease_a.lease_id(), epoch),
                     Err(QuotaCapError::FenceEpochRegression { .. })
