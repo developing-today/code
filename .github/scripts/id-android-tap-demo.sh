@@ -321,6 +321,36 @@ dismiss_system_dialogs() {
   done
 }
 
+# keystore_probe: run the debug-only KeystoreProbeActivity, which makes an
+# Ed25519 key in Android Keystore and signs and verifies with it (#22205),
+# keep its record and judge it with scripts/android_keystore_ed25519_evidence.py.
+# The verdict is evidence about the device, not a demo failure.
+keystore_probe() {
+  adb logcat -c || true
+  adb shell am start -W -n "$pkg/.KeystoreProbeActivity" >/dev/null || {
+    echo "id-android-tap-demo: could not start the Keystore probe" >&2
+    return 0
+  }
+  local line="" i
+  for i in $(seq 1 15); do
+    line=$(adb logcat -d -s IdKeystoreProbe:I 2>/dev/null | grep -a 'record {' | tail -1 || true)
+    [[ -n $line ]] && break
+    sleep 1
+  done
+  [[ -n $line ]] || {
+    echo "id-android-tap-demo: the Keystore probe logged no record" >&2
+    return 0
+  }
+  printf '%s\n' "${line#*record }" >"$out/keystore-ed25519.json"
+  python3 -I - "$repo/scripts" "$out/keystore-ed25519.json" <<'PY' | tee "$out/keystore-ed25519-verdict.json"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import android_keystore_ed25519_evidence as evidence
+record = json.load(open(sys.argv[2]))
+print(json.dumps({"record": record, "judgement": evidence.evaluate(record)}, sort_keys=True))
+PY
+}
+
 # fill <content-desc> <hint text> <value> [verify]: type the value and,
 # unless verify is "no" (a masked field reads back as dots), read the
 # field back. A system dialog that opens mid-typing takes the rest of
@@ -388,6 +418,7 @@ drive() {
   # non-regular artifacts up front, before any adb call (#24024).
   local artifact
   for artifact in ui-dump.raw ui-dump.xml probes.md evidence.md \
+    keystore-ed25519.json keystore-ed25519-verdict.json \
     field-missing.png connect-failed.png before.png after.png \
     after-probes.png logcat.txt app-log.txt; do
     require_regular "$out/$artifact" "$artifact"
@@ -510,9 +541,10 @@ for node in ET.parse(sys.argv[1]).getroot().iter("node"):
 
   adb logcat -d >"$out/logcat.txt"
   grep -a 'IdRemote' "$out/logcat.txt" >"$out/app-log.txt" || true
+  keystore_probe
 
   python3 -I - "$out" "$before" "$after" "$sdk" "$page_size" <<'PY'
-import pathlib, re, sys
+import json, pathlib, re, sys
 out, before, after = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 sdk, page_size = sys.argv[4], sys.argv[5]
 lines = (out / "app-log.txt").read_text(errors="replace").splitlines()
@@ -527,6 +559,23 @@ if tap_ms is not None:
             break
 latency = shown[0] - tap_ms if shown else None
 changed = bool(after) and after != before
+def keystore_section(out):
+    path = out / "keystore-ed25519-verdict.json"
+    if not path.is_file():
+        return "## Android Keystore Ed25519 (#22205)\n\nThe probe logged no record.\n"
+    result = json.loads(path.read_text())
+    record, judgement = result["record"], result["judgement"]
+    keys = ("api_level", "device_kind", "keystore_backed", "security_level",
+            "software_fallback", "sign_verify_ok", "public_key_algorithm", "error")
+    rows = "\n".join(f"| {k} | `{record[k]}` |" for k in keys if k in record)
+    reasons = "; ".join(judgement["reasons"])
+    return (
+        "## Android Keystore Ed25519 (#22205)\n\n"
+        f"Verdict: **{judgement['verdict']}** ({reasons})\n\n"
+        "| Field | Value |\n|---|---|\n" + rows + "\n"
+    )
+
+
 md = [
     "# Android tap relay on an emulator (#1831 S3c)",
     "",
@@ -551,6 +600,7 @@ md = [
     "250 ms without moving. The guest plays a cell only on a click.",
     "",
     (out / "probes.md").read_text(),
+    keystore_section(out),
     "![Before the tap](before.png)",
     "",
     "![After the tap](after.png)",
