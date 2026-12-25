@@ -2028,6 +2028,7 @@ export fn gb_load_state(len: u32, expected_mode: u32) u32 {
         s[20] > 1 or
         s[21] == 0 or s[21] > 7 or
         next_hdma_remaining > 2048 or
+        (next_hdma_remaining & 0x0F) != 0 or
         s[37] >= 154 or
         s[38] > 3 or
         readU32LE(s, 40) >= T_CYCLES_PER_LINE)

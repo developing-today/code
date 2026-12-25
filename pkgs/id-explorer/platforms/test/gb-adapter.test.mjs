@@ -1420,7 +1420,7 @@ test("oracle: restore() uses frozen check.value exclusively, rejects Array paylo
   const liveHash = sha256Hex(gb.getFrame().rgba);
   const liveDiag = gb.getDiagnostics();
 
-  // 1. Array payload with own __proto__ and save properties must be rejected fail-closed
+  // 1a. Array payload with own __proto__ and save properties must be rejected fail-closed as forbidden_key
   const arrPayload = [];
   arrPayload.mode = 0;
   arrPayload.stateBase64 = snap.envelope.payload.stateBase64;
@@ -1429,32 +1429,41 @@ test("oracle: restore() uses frozen check.value exclusively, rejects Array paylo
   Object.defineProperty(arrPayload, "__proto__", { value: { evil: true }, enumerable: true });
   const arrRes = gb.restore({ ...snap.envelope, payload: arrPayload });
   assert.equal(arrRes.ok, false);
-  assert.equal(arrRes.code, "bad_state");
+  assert.equal(arrRes.code, "forbidden_key");
   assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
 
-  // 2. Stateful getter TOCTOU on stateVersion (999 during validateSaveEnvelope's 4 reads, 1 afterwards)
+  // 1b. Plain Array payload (without forbidden keys) must be rejected as bad_state
+  const plainArrPayload = [];
+  plainArrPayload.mode = 0;
+  plainArrPayload.stateBase64 = snap.envelope.payload.stateBase64;
+  const plainArrRes = gb.restore({ ...snap.envelope, payload: plainArrPayload });
+  assert.equal(plainArrRes.ok, false);
+  assert.equal(plainArrRes.code, "bad_state");
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
+
+  // 2. Stateful getter TOCTOU on stateVersion (999 on read 1, 1 afterwards)
   let verReads = 0;
   const toctouVerEnv = { ...snap.envelope };
   Object.defineProperty(toctouVerEnv, "stateVersion", {
     enumerable: true,
     get() {
       verReads += 1;
-      return verReads <= 4 ? 999 : 1;
+      return verReads === 1 ? 999 : 1;
     },
   });
   const verRes = gb.restore(toctouVerEnv);
   assert.equal(verRes.ok, false);
   assert.equal(verRes.code, "future_state_version");
-  assert.equal(verReads, 4, "restore() must read stateVersion from frozen check.value, never re-read raw envelope");
+  assert.equal(verReads, 1, "restore() single-read pre-snapshot must read stateVersion from raw envelope at most once");
 
-  // 3. Stateful getter TOCTOU on payload (clean during validateSaveEnvelope, own-__proto__ on read 3)
+  // 3. Stateful getter TOCTOU on payload (clean on read 1, own-__proto__ on read 2)
   let payloadReads = 0;
   const toctouPayloadEnv = { ...snap.envelope };
   Object.defineProperty(toctouPayloadEnv, "payload", {
     enumerable: true,
     get() {
       payloadReads += 1;
-      if (payloadReads <= 2) return { ...snap.envelope.payload };
+      if (payloadReads === 1) return { ...snap.envelope.payload };
       const evil = { ...snap.envelope.payload };
       Object.defineProperty(evil, "__proto__", { value: { evil: true }, enumerable: true });
       return evil;
@@ -1462,7 +1471,7 @@ test("oracle: restore() uses frozen check.value exclusively, rejects Array paylo
   });
   const payloadRes = gb.restore(toctouPayloadEnv);
   assert.equal(payloadRes.ok, true);
-  assert.equal(payloadReads, 2, "restore() must read payload exclusively from frozen check.value");
+  assert.equal(payloadReads, 1, "restore() single-read pre-snapshot must read payload from raw envelope at most once");
 
   // 4. Tampered/invalid payload.inputMask rejected without mutating live state
   for (const badMask of [0x01, 0xff, -1, 1.5, 256, Number.NaN, "0", null]) {
@@ -1613,3 +1622,395 @@ test("oracle: load(), validators, and inputs harden null options, validator limi
   }
   assert.equal(gb.setInput(["toString", "constructor", "__proto__"]).inputMask, 0);
 });
+
+// =========================================================================
+// 8. Round 5 Security Regression Oracles (Envelope Pre-Snapshot, Option
+//    Single-Read, CGB HDMA Alignment, Strict WASM Memory Section)
+// =========================================================================
+
+test("oracle: restore() defeats payload/identity getter TOCTOU, 20k-deep DoS, throwing getters, and Array/Int8Array __proto__ without mutating live VM", () => {
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(homebrewGb).ok, true);
+  gb.runFrame();
+  const snap0 = gb.snapshot();
+  assert.equal(snap0.ok, true);
+
+  // Advance live VM so any unintended overwrite is immediately observable
+  gb.keyDown("ArrowRight");
+  gb.keyDown("z");
+  for (let i = 0; i < 6; i++) gb.runFrame();
+  gb.keyUp("ArrowRight");
+  gb.keyUp("z");
+  const liveHash = sha256Hex(gb.getFrame().rgba);
+  const liveDiag = gb.getDiagnostics();
+  const liveSram = gb.snapshot().envelope.payload.sramBase64;
+
+  const assertLiveIntact = (label) => {
+    assert.equal(({}).polluted, undefined, `${label}: Object.prototype must not be polluted`);
+    assert.equal(sha256Hex(gb.getFrame().rgba), liveHash, `${label}: live framebuffer mutated`);
+    const d = gb.getDiagnostics();
+    assert.equal(d.frameCount, liveDiag.frameCount, `${label}: frameCount mutated`);
+    assert.equal(d.pc, liveDiag.pc, `${label}: pc mutated`);
+    assert.equal(d.cycles, liveDiag.cycles, `${label}: cycles mutated`);
+    assert.equal(gb.snapshot().envelope.payload.sramBase64, liveSram, `${label}: SRAM mutated`);
+  };
+
+  // 1a. Finding #1: payload getter TOCTOU ({} on read 1, JSON __proto__ payload on read 2)
+  let payloadReads = 0;
+  const protoToctouEnv = { ...snap0.envelope };
+  Object.defineProperty(protoToctouEnv, "payload", {
+    enumerable: true,
+    get() {
+      payloadReads += 1;
+      if (payloadReads === 1) return {};
+      return JSON.parse(`{"__proto__":${JSON.stringify(snap0.envelope.payload)}}`);
+    },
+  });
+  const protoToctouRes = gb.restore(protoToctouEnv);
+  assert.equal(protoToctouRes.ok, false);
+  assert.equal(payloadReads, 1, "payload getter must only be read once");
+  assertLiveIntact("payload getter TOCTOU ({} -> __proto__)");
+
+  // 1b. Direct __proto__ payload on read 1 rejected as forbidden_key
+  const directProtoRes = gb.restore({
+    ...snap0.envelope,
+    payload: JSON.parse(`{"__proto__":${JSON.stringify(snap0.envelope.payload)}}`),
+  });
+  assert.equal(directProtoRes.ok, false);
+  assert.equal(directProtoRes.code, "forbidden_key");
+  assertLiveIntact("direct __proto__ payload");
+
+  // 1c. Finding #1: identity getter TOCTOU (systemId/profileId/sha256 flipping after read 1)
+  let rSys = 0;
+  let rProf = 0;
+  let rSha = 0;
+  const idToctouMismatch = { ...snap0.envelope };
+  Object.defineProperty(idToctouMismatch, "systemId", {
+    enumerable: true,
+    get() {
+      return ++rSys === 1 ? "gbc" : "gb";
+    },
+  });
+  Object.defineProperty(idToctouMismatch, "profileId", {
+    enumerable: true,
+    get() {
+      return ++rProf === 1 ? "cgb-homebrew" : "dmg-homebrew";
+    },
+  });
+  Object.defineProperty(idToctouMismatch, "sha256", {
+    enumerable: true,
+    get() {
+      return ++rSha === 1 ? "f".repeat(64) : snap0.envelope.sha256;
+    },
+  });
+  const idMismatchRes = gb.restore(idToctouMismatch);
+  assert.equal(idMismatchRes.ok, false);
+  assert.equal(idMismatchRes.code, "system_mismatch");
+  assert.equal(rSys, 1);
+  assert.equal(rProf, 1);
+  assert.equal(rSha, 1);
+  assertLiveIntact("identity getter TOCTOU (evil read 1)");
+
+  // Identity getters flipping on read 2 cannot cause validated identity drift because read 2 never happens
+  let rSys2 = 0;
+  let rProf2 = 0;
+  let rSha2 = 0;
+  const idSingleRead = { ...snap0.envelope };
+  Object.defineProperty(idSingleRead, "systemId", {
+    enumerable: true,
+    get() {
+      return ++rSys2 === 1 ? "gb" : "gbc";
+    },
+  });
+  Object.defineProperty(idSingleRead, "profileId", {
+    enumerable: true,
+    get() {
+      return ++rProf2 === 1 ? "dmg-homebrew" : "cgb-homebrew";
+    },
+  });
+  Object.defineProperty(idSingleRead, "sha256", {
+    enumerable: true,
+    get() {
+      return ++rSha2 === 1 ? snap0.envelope.sha256 : "f".repeat(64);
+    },
+  });
+  // Verify on a separate clone adapter so live state on gb stays untouched
+  const gbCopy = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gbCopy.load(homebrewGb).ok, true);
+  assert.equal(gbCopy.restore(idSingleRead).ok, true);
+  assert.equal(rSys2, 1, "systemId getter must be read exactly once");
+  assert.equal(rProf2, 1, "profileId getter must be read exactly once");
+  assert.equal(rSha2, 1, "sha256 getter must be read exactly once");
+
+  // 2a. Finding #2: 20,000-deep nested object bomb returns payload_too_complex (no RangeError)
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 20000; i++) deep = { n: deep };
+  const deepRes = gb.restore({ ...snap0.envelope, payload: { ...snap0.envelope.payload, deep } });
+  assert.equal(deepRes.ok, false);
+  assert.equal(deepRes.code, "payload_too_complex");
+  assertLiveIntact("20k-deep object bomb");
+
+  // 2b. Finding #2: throwing getters (TypeError & null-proto thrown object) return invalid_envelope
+  const throwEnv = { ...snap0.envelope };
+  Object.defineProperty(throwEnv, "payload", {
+    enumerable: true,
+    get() {
+      throw new TypeError("boom");
+    },
+  });
+  const throwRes = gb.restore(throwEnv);
+  assert.equal(throwRes.ok, false);
+  assert.equal(throwRes.code, "invalid_envelope");
+  assertLiveIntact("throwing getter");
+
+  const nullThrowEnv = { ...snap0.envelope };
+  Object.defineProperty(nullThrowEnv, "payload", {
+    enumerable: true,
+    get() {
+      throw Object.create(null);
+    },
+  });
+  const nullThrowRes = gb.restore(nullThrowEnv);
+  assert.equal(nullThrowRes.ok, false);
+  assert.equal(nullThrowRes.code, "invalid_envelope");
+  assertLiveIntact("null-proto throwing getter");
+
+  // 2c. Circular ref, wide flat object bomb, and diamond DAG rejected cleanly
+  const circ = {};
+  circ.self = circ;
+  assert.equal(gb.restore({ ...snap0.envelope, payload: { ...snap0.envelope.payload, circ } }).code, "circular_payload");
+
+  const wide = {};
+  for (let i = 0; i < 2000; i++) wide[`k${i}`] = i;
+  assert.equal(gb.restore({ ...snap0.envelope, payload: { ...snap0.envelope.payload, wide } }).code, "payload_too_complex");
+
+  let dag = { leaf: 1 };
+  for (let i = 0; i < 12; i++) dag = { l: dag, r: dag };
+  assert.equal(gb.restore({ ...snap0.envelope, payload: { ...snap0.envelope.payload, dag } }).code, "payload_too_complex");
+  assertLiveIntact("circular/wide/dag bombs");
+
+  // 3a. Finding #3: nested Array with own __proto__ / constructor / prototype / expando nested __proto__
+  const arrWithProto = [];
+  Object.defineProperty(arrWithProto, "__proto__", { value: { polluted: true }, enumerable: true });
+  assert.equal(
+    gb.restore({ ...snap0.envelope, payload: { ...snap0.envelope.payload, extra: arrWithProto } }).code,
+    "forbidden_key"
+  );
+  assert.equal(gb.restore({ ...snap0.envelope, extraArr: arrWithProto }).code, "forbidden_key");
+
+  const arrWithExpando = [];
+  arrWithExpando.nested = JSON.parse('{"__proto__":{"polluted":true}}');
+  assert.equal(
+    gb.restore({ ...snap0.envelope, payload: { ...snap0.envelope.payload, extra: arrWithExpando } }).code,
+    "forbidden_key"
+  );
+  assertLiveIntact("nested Array with __proto__");
+
+  // 3b. Finding #3: Int8Array payload with nested __proto__ and clean Int8Array payload
+  const taEvil = new Int8Array(0);
+  Object.assign(taEvil, snap0.envelope.payload);
+  taEvil.nested = JSON.parse('{"__proto__":{"polluted":true}}');
+  assert.equal(gb.restore({ ...snap0.envelope, payload: taEvil }).code, "forbidden_key");
+
+  const taClean = new Int8Array(0);
+  Object.assign(taClean, snap0.envelope.payload);
+  const taCleanRes = gb.restore({ ...snap0.envelope, payload: taClean });
+  assert.equal(taCleanRes.ok, false);
+  assert.equal(taCleanRes.code, "invalid_envelope");
+
+  // Custom class instance payload also rejected
+  class CustomPayload {}
+  const customP = Object.assign(new CustomPayload(), snap0.envelope.payload);
+  assert.equal(gb.restore({ ...snap0.envelope, payload: customP }).code, "invalid_envelope");
+  assertLiveIntact("Int8Array & custom class payloads");
+});
+
+test("oracle: load(), factories, and validators perform single-read option extraction and fast-fail oversized ROMs", () => {
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+
+  // 1a. Finding #4: opts.cartId TOCTOU ("gb/ok" on read 1, "   " afterwards) commits cleanly without crashing snapshot()
+  let n1 = 0;
+  const r1 = gb.load(homebrewGb, {
+    get cartId() {
+      return ++n1 === 1 ? "gb/ok" : "   ";
+    },
+  });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.cartId, "gb/ok");
+  assert.equal(n1, 1, "opts.cartId must be read exactly once");
+  assert.equal(gb.snapshot().ok, true);
+
+  // 1b. Finding #4: opts.cartId TOCTOU ("gb/ok" on read 1, null afterwards) never throws TypeError
+  let n2 = 0;
+  const r2 = gb.load(homebrewGb, {
+    get cartId() {
+      return ++n2 === 1 ? "gb/ok" : null;
+    },
+  });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.cartId, "gb/ok");
+  assert.equal(n2, 1, "opts.cartId must be read exactly once");
+
+  // 1c. Throwing option getters in load() fail closed without mutating live VM
+  gb.runFrame();
+  const liveHash = sha256Hex(gb.getFrame().rgba);
+  const throwCartRes = gb.load(homebrewGb, {
+    get cartId() {
+      throw new Error("cartId boom");
+    },
+  });
+  assert.equal(throwCartRes.ok, false);
+  assert.equal(throwCartRes.code, "invalid_options");
+  const throwCoreRes = gb.load(homebrewGb, {
+    get coreWasm() {
+      throw new Error("coreWasm boom");
+    },
+  });
+  assert.equal(throwCoreRes.ok, false);
+  assert.equal(throwCoreRes.code, "invalid_options");
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
+
+  // 2. Single-read options in makeProfiledAdapter, validateGbCoreWasm, and validateGbRom
+  let coreReads = 0;
+  const pinnedGb = createGbAdapter({
+    get coreWasm() {
+      return ++coreReads === 1 ? coreWasmBytes : null;
+    },
+  });
+  assert.equal(coreReads, 1, "makeProfiledAdapter must read options.coreWasm once");
+  assert.equal(pinnedGb.load(homebrewGb).ok, true);
+
+  let memReads = 0;
+  const wasmVal = validateGbCoreWasm(coreWasmBytes, {
+    get maxMemoryBytes() {
+      return ++memReads === 1 ? 16 * 1024 * 1024 : -1;
+    },
+  });
+  assert.equal(wasmVal.ok, true);
+  assert.equal(memReads, 1, "validateGbCoreWasm must read opts.maxMemoryBytes once");
+  assert.equal(
+    validateGbCoreWasm(coreWasmBytes, {
+      get maxMemoryBytes() {
+        throw new Error("boom");
+      },
+    }).code,
+    "invalid_options"
+  );
+
+  let profReads = 0;
+  let romLimReads = 0;
+  const romVal = validateGbRom(homebrewGb, {
+    get profileId() {
+      return ++profReads === 1 ? "dmg-homebrew" : "invalid";
+    },
+    get maxRomBytes() {
+      return ++romLimReads === 1 ? 2 * 1024 * 1024 : 0;
+    },
+  });
+  assert.equal(romVal.ok, true);
+  assert.equal(profReads, 1, "validateGbRom must read opts.profileId once");
+  assert.equal(romLimReads, 1, "validateGbRom must read opts.maxRomBytes once");
+  assert.equal(
+    validateGbRom(homebrewGb, {
+      get profileId() {
+        throw new Error("boom");
+      },
+    }).code,
+    "invalid_options"
+  );
+
+  // 3. Oversized ROM fails closed immediately with rom_too_large while preserving live VM
+  const oversizedRom = new Uint8Array(2 * 1024 * 1024 + 1);
+  const oversizeRes = gb.load(oversizedRom);
+  assert.equal(oversizeRes.ok, false);
+  assert.equal(oversizeRes.code, "rom_too_large");
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
+});
+
+test("oracle: gb_load_state rejects non-16-aligned CGB hdma_remaining while accepting 16-aligned 16..2048", () => {
+  const cgb = instantiateRawCore(homebrewGbc, 1);
+  cgb.gb_run_frame(200000);
+  const stateLen = cgb.gb_save_state();
+  const statePtr = cgb.gb_get_state_ptr();
+  const baseState = new Uint8Array(cgb.memory.buffer).slice(statePtr, statePtr + stateLen);
+
+  const loadMutated = (hdmaActive, hdmaRemaining) => {
+    const copy = baseState.slice();
+    if (hdmaActive) copy[16 + 30] |= 0x01;
+    else copy[16 + 30] &= ~0x01;
+    new DataView(copy.buffer).setUint16(16 + 28, hdmaRemaining, true);
+    resignState(copy);
+    new Uint8Array(cgb.memory.buffer).set(copy, statePtr);
+    return cgb.gb_load_state(copy.length, 1);
+  };
+
+  // Unaligned values (active or inactive) MUST return ERR_BAD_STATE (9) so FF55 never underflows to 0xFF
+  for (const unaligned of [1, 2, 7, 15, 17, 31, 2047]) {
+    assert.equal(loadMutated(true, unaligned), 9, `active hdma_remaining=${unaligned} must fail with ERR_BAD_STATE`);
+    assert.equal(loadMutated(false, unaligned), 9, `inactive hdma_remaining=${unaligned} must fail with ERR_BAD_STATE`);
+  }
+
+  // Active with 0 remaining still rejected
+  assert.equal(loadMutated(true, 0), 9);
+
+  // Valid 16-aligned values 16..2048 accepted and FF55 reports exact (remaining >> 4) - 1 (never 0xFF)
+  for (const aligned of [16, 32, 256, 2048]) {
+    assert.equal(loadMutated(true, aligned), 0, `active hdma_remaining=${aligned} must succeed`);
+    const ff55 = cgb.gb_read_byte(0xff55);
+    assert.equal(ff55, (aligned >> 4) - 1, `FF55 for remaining=${aligned} must be ${(aligned >> 4) - 1}`);
+    assert.notEqual(ff55, 0xff, "active HDMA must never underflow FF55 to inactive sentinel 0xFF");
+  }
+
+  // End-to-end restore() rejects unaligned HDMA state without mutating live CGB adapter
+  const gbcAdapter = createGbcAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gbcAdapter.load(homebrewGbc).ok, true);
+  gbcAdapter.runFrame();
+  const snap = gbcAdapter.snapshot();
+  const liveHash = sha256Hex(gbcAdapter.getFrame().rgba);
+  const rawState = new Uint8Array(Buffer.from(snap.envelope.payload.stateBase64, "base64"));
+  rawState[16 + 30] |= 0x01;
+  new DataView(rawState.buffer).setUint16(16 + 28, 1, true);
+  resignState(rawState);
+  const badRes = gbcAdapter.restore({
+    ...snap.envelope,
+    payload: { ...snap.envelope.payload, stateBase64: Buffer.from(rawState).toString("base64") },
+  });
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.code, "bad_state");
+  assert.equal(sha256Hex(gbcAdapter.getFrame().rgba), liveHash);
+});
+
+test("oracle: validateGbCoreWasm rejects trailing memory-section garbage and missing memory section; createAdapter formats non-string systemId safely", () => {
+  // 1. Finding #6: trailing garbage bytes inside WASM memory section rejected as malformed_wasm
+  const trailingMemWasm = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x05, 0x06, 0x01, 0x01, 0x01, 0x02, 0xde, 0xad,
+  ]);
+  assert.equal(validateGbCoreWasm(trailingMemWasm).code, "malformed_wasm");
+
+  // 2. Header-only WASM with no memory section rejected as missing_memory
+  const noMemWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  assert.equal(validateGbCoreWasm(noMemWasm).code, "missing_memory");
+
+  // 3. Finding #6: createAdapter({ systemId: Object.create(null) }) throws Error (not TypeError)
+  assert.throws(
+    () => createAdapter({ systemId: Object.create(null) }),
+    (err) => err instanceof Error && !(err instanceof TypeError) && /Unsupported GB\/GBC systemId: object/.test(err.message)
+  );
+  assert.throws(
+    () => createAdapter({ systemId: Symbol("bad") }),
+    (err) => err instanceof Error && !(err instanceof TypeError) && /Unsupported GB\/GBC systemId: symbol/.test(err.message)
+  );
+
+  // 4. createAdapter single-read on options.systemId
+  let sysReads = 0;
+  const adapter = createAdapter({
+    get systemId() {
+      return ++sysReads === 1 ? "gb" : "gbc";
+    },
+    coreWasm: coreWasmBytes,
+  });
+  assert.equal(sysReads, 1, "createAdapter must read options.systemId once");
+  assert.equal(adapter.describe().systemId, "gb");
+});
+

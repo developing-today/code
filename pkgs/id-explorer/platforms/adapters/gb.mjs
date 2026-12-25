@@ -273,6 +273,233 @@ function toBytes(input) {
   return null;
 }
 
+const FORBIDDEN_ENVELOPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_ENVELOPE_DEPTH = 16;
+const MAX_ENVELOPE_NODES = 256;
+const MAX_ENVELOPE_PROPERTIES = 512;
+
+function safeErrorMessage(err) {
+  try {
+    if (err && typeof err === "object" && typeof err.message === "string") {
+      return err.message;
+    }
+    if (typeof err === "string") return err;
+    return typeof err;
+  } catch {
+    return "untrusted error";
+  }
+}
+
+function isPlainObject(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value) || ArrayBuffer.isView(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Single-read, depth-bounded, node-bounded, prototype-safe pre-snapshot of an untrusted
+ * save envelope. Defeats getter TOCTOU, stack-overflow deep object bombs, circular refs,
+ * prototype pollution via own __proto__/constructor/prototype on objects/arrays/TypedArrays,
+ * and non-plain envelope/payload disguises before calling validateSaveEnvelope().
+ */
+function sanitizeUntrustedEnvelope(raw) {
+  if (raw === null || typeof raw !== "object") {
+    return { ok: false, code: "invalid_envelope", reason: "save envelope must be a plain object" };
+  }
+  for (const key of FORBIDDEN_ENVELOPE_KEYS) {
+    if (Object.hasOwn(raw, key)) {
+      return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
+    }
+  }
+  if (!isPlainObject(raw)) {
+    return { ok: false, code: "invalid_envelope", reason: "save envelope must be a plain object" };
+  }
+
+  const activeStack = new Set();
+  const state = { nodes: 0, props: 0 };
+
+  function walk(value, depth) {
+    if (value === null || typeof value !== "object") {
+      return { ok: true, value };
+    }
+    if (activeStack.has(value)) {
+      return { ok: false, code: "circular_payload", reason: "payload contains circular reference" };
+    }
+    if (depth > MAX_ENVELOPE_DEPTH) {
+      return {
+        ok: false,
+        code: "payload_too_complex",
+        reason: `save envelope exceeds max depth (${MAX_ENVELOPE_DEPTH})`,
+      };
+    }
+    state.nodes += 1;
+    if (state.nodes > MAX_ENVELOPE_NODES) {
+      return {
+        ok: false,
+        code: "payload_too_complex",
+        reason: `save envelope exceeds max nodes (${MAX_ENVELOPE_NODES})`,
+      };
+    }
+
+    activeStack.add(value);
+    try {
+      for (const dk of FORBIDDEN_ENVELOPE_KEYS) {
+        if (Object.hasOwn(value, dk)) {
+          return { ok: false, code: "forbidden_key", reason: `forbidden key '${dk}' in save envelope` };
+        }
+      }
+
+      if (ArrayBuffer.isView(value)) {
+        if (value.buffer.detached === true) {
+          return { ok: false, code: "invalid_envelope", reason: "save envelope contains detached buffer view" };
+        }
+        const viewLen = typeof value.length === "number" ? value.length : 0;
+        if (viewLen >= 0 && viewLen <= MAX_ENVELOPE_PROPERTIES) {
+          const ownKeys = Object.getOwnPropertyNames(value);
+          if (ownKeys.length > MAX_ENVELOPE_PROPERTIES + viewLen) {
+            return {
+              ok: false,
+              code: "payload_too_complex",
+              reason: `save envelope exceeds max properties (${MAX_ENVELOPE_PROPERTIES})`,
+            };
+          }
+          for (let i = 0; i < ownKeys.length; i++) {
+            const key = ownKeys[i];
+            if (FORBIDDEN_ENVELOPE_KEYS.has(key)) {
+              return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
+            }
+            if (viewLen > 0) {
+              const idx = Number(key);
+              if (Number.isInteger(idx) && idx >= 0 && idx < viewLen && String(idx) === key) {
+                continue;
+              }
+            }
+            state.props += 1;
+            if (state.props > MAX_ENVELOPE_PROPERTIES) {
+              return {
+                ok: false,
+                code: "payload_too_complex",
+                reason: `save envelope exceeds max properties (${MAX_ENVELOPE_PROPERTIES})`,
+              };
+            }
+            const childRes = walk(value[key], depth + 1);
+            if (!childRes.ok) return childRes;
+          }
+        }
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: "TypedArray/DataView values are not permitted in GB/GBC save envelopes",
+        };
+      }
+
+      if (Array.isArray(value)) {
+        const len = value.length;
+        if (!Number.isInteger(len) || len < 0 || len > MAX_ENVELOPE_PROPERTIES) {
+          return {
+            ok: false,
+            code: "payload_too_complex",
+            reason: `save envelope array exceeds max length (${MAX_ENVELOPE_PROPERTIES})`,
+          };
+        }
+        const ownKeys = Object.getOwnPropertyNames(value);
+        if (ownKeys.length > MAX_ENVELOPE_PROPERTIES + 1) {
+          return {
+            ok: false,
+            code: "payload_too_complex",
+            reason: `save envelope exceeds max properties (${MAX_ENVELOPE_PROPERTIES})`,
+          };
+        }
+        const out = new Array(len).fill(undefined);
+        for (let i = 0; i < ownKeys.length; i++) {
+          const key = ownKeys[i];
+          if (FORBIDDEN_ENVELOPE_KEYS.has(key)) {
+            return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
+          }
+          if (key === "length") continue;
+          state.props += 1;
+          if (state.props > MAX_ENVELOPE_PROPERTIES) {
+            return {
+              ok: false,
+              code: "payload_too_complex",
+              reason: `save envelope exceeds max properties (${MAX_ENVELOPE_PROPERTIES})`,
+            };
+          }
+          const rawVal = value[key]; // single read
+          const childRes = walk(rawVal, depth + 1);
+          if (!childRes.ok) return childRes;
+          const idx = Number(key);
+          if (Number.isInteger(idx) && idx >= 0 && idx < len && String(idx) === key) {
+            out[idx] = childRes.value;
+          }
+        }
+        return { ok: true, value: out };
+      }
+
+      if (!isPlainObject(value)) {
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: "save envelope may only contain plain objects, arrays, and primitives",
+        };
+      }
+
+      const ownKeys = Object.getOwnPropertyNames(value);
+      if (ownKeys.length > MAX_ENVELOPE_PROPERTIES) {
+        return {
+          ok: false,
+          code: "payload_too_complex",
+          reason: `save envelope exceeds max properties (${MAX_ENVELOPE_PROPERTIES})`,
+        };
+      }
+      const out = {};
+      for (let i = 0; i < ownKeys.length; i++) {
+        const key = ownKeys[i];
+        if (FORBIDDEN_ENVELOPE_KEYS.has(key)) {
+          return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}' in save envelope` };
+        }
+        state.props += 1;
+        if (state.props > MAX_ENVELOPE_PROPERTIES) {
+          return {
+            ok: false,
+            code: "payload_too_complex",
+            reason: `save envelope exceeds max properties (${MAX_ENVELOPE_PROPERTIES})`,
+          };
+        }
+        const isEnum = Object.prototype.propertyIsEnumerable.call(value, key);
+        const rawVal = value[key]; // single read
+        const childRes = walk(rawVal, depth + 1);
+        if (!childRes.ok) return childRes;
+        if (isEnum) {
+          Object.defineProperty(out, key, {
+            value: childRes.value,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+      }
+      return { ok: true, value: out };
+    } finally {
+      activeStack.delete(value);
+    }
+  }
+
+  const res = walk(raw, 0);
+  if (!res.ok) return res;
+  const cleanEnv = res.value;
+  if (Object.hasOwn(cleanEnv, "payload") && !isPlainObject(cleanEnv.payload)) {
+    return {
+      ok: false,
+      code: "bad_state",
+      reason: "snapshot payload must be a plain object",
+    };
+  }
+  return { ok: true, value: cleanEnv };
+}
+
 function checkMemBounds(memObj, ptr, len) {
   try {
     if (!memObj || !memObj.buffer || memObj.buffer.detached === true) return false;
@@ -404,9 +631,18 @@ export function decodeStrictBase64(b64, expectedBytes) {
  * start sections (secId 8), duplicate memory sections, and memory exceeding cap.
  */
 export function validateGbCoreWasm(input, rawOpts) {
-  const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : {};
-  const maxMemoryBytes =
-    opts.maxMemoryBytes !== undefined ? opts.maxMemoryBytes : GB_MAX_MEMORY_BYTES;
+  let rawMaxMem;
+  try {
+    const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : null;
+    rawMaxMem = opts ? opts.maxMemoryBytes : undefined; // single read
+  } catch (err) {
+    return {
+      ok: false,
+      code: "invalid_options",
+      reason: `failed reading WASM validator options: ${safeErrorMessage(err)}`,
+    };
+  }
+  const maxMemoryBytes = rawMaxMem !== undefined ? rawMaxMem : GB_MAX_MEMORY_BYTES;
   if (
     typeof maxMemoryBytes !== "number" ||
     !Number.isFinite(maxMemoryBytes) ||
@@ -525,6 +761,13 @@ export function validateGbCoreWasm(input, rawOpts) {
       }
       const maxRes = readUleb128(bytes, p, secEnd);
       if (!maxRes.ok) return maxRes;
+      if (maxRes.next !== secEnd) {
+        return {
+          ok: false,
+          code: "malformed_wasm",
+          reason: "trailing bytes in WASM memory section",
+        };
+      }
       declaredMaxPages = maxRes.value;
       if (declaredMaxPages > maxPages || declaredMaxPages < minPages) {
         return {
@@ -536,6 +779,14 @@ export function validateGbCoreWasm(input, rawOpts) {
     }
 
     pos = secEnd;
+  }
+
+  if (!seenMemory) {
+    return {
+      ok: false,
+      code: "missing_memory",
+      reason: "GB/GBC core WASM must declare a bounded memory section",
+    };
   }
 
   return {
@@ -551,9 +802,21 @@ export function validateGbCoreWasm(input, rawOpts) {
  * Strict .gb / .gbc cartridge header and complement checksum validator.
  */
 export function validateGbRom(input, rawOpts) {
-  const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : {};
-  const profileId = opts.profileId !== undefined ? opts.profileId : "dmg-homebrew";
-  const maxRomBytes = opts.maxRomBytes !== undefined ? opts.maxRomBytes : GB_MAX_ROM_BYTES;
+  let rawProfileId;
+  let rawMaxRom;
+  try {
+    const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : null;
+    rawProfileId = opts ? opts.profileId : undefined; // single read
+    rawMaxRom = opts ? opts.maxRomBytes : undefined; // single read
+  } catch (err) {
+    return {
+      ok: false,
+      code: "invalid_options",
+      reason: `failed reading ROM validator options: ${safeErrorMessage(err)}`,
+    };
+  }
+  const profileId = rawProfileId !== undefined ? rawProfileId : "dmg-homebrew";
+  const maxRomBytes = rawMaxRom !== undefined ? rawMaxRom : GB_MAX_ROM_BYTES;
   if (profileId !== "dmg-homebrew" && profileId !== "cgb-homebrew") {
     const label = typeof profileId === "string" ? profileId : typeof profileId;
     return {
@@ -686,7 +949,7 @@ function compileCoreModule(coreWasmBytes, maxMemoryBytes) {
   try {
     mod = new WebAssembly.Module(coreWasmBytes);
   } catch (err) {
-    return { ok: false, code: "wasm_compile_error", reason: String(err?.message || err) };
+    return { ok: false, code: "wasm_compile_error", reason: safeErrorMessage(err) };
   }
   const imports = WebAssembly.Module.imports(mod);
   if (imports.length !== 0) {
@@ -732,11 +995,12 @@ function callCoreU32(fn, ...args) {
 }
 
 function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
-  const options = rawOptions && typeof rawOptions === "object" ? rawOptions : {};
-  const hasPinnedCore = options.coreWasm !== undefined && options.coreWasm !== null;
+  const options = rawOptions && typeof rawOptions === "object" ? rawOptions : null;
+  const pinnedCoreWasmOpt = options ? options.coreWasm : undefined; // single read
+  const hasPinnedCore = pinnedCoreWasmOpt !== undefined && pinnedCoreWasmOpt !== null;
   const pinnedCoreWasm = (() => {
     if (!hasPinnedCore) return null;
-    const b = toBytes(options.coreWasm);
+    const b = toBytes(pinnedCoreWasmOpt);
     return b ? b.slice() : null;
   })();
   let cachedModule = null;
@@ -807,10 +1071,21 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
     },
 
     load(bytes, rawOpts) {
-      const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : {};
       const t0 = nowMs();
       const rawRom = toBytes(bytes);
-      const romBytes = rawRom ? rawRom.slice() : null;
+      if (!rawRom) {
+        lastErrorCode = "invalid_input";
+        return { ok: false, code: "invalid_input", reason: "ROM input must be Uint8Array or ArrayBuffer" };
+      }
+      if (rawRom.length > descriptor.limits.maxRomBytes) {
+        lastErrorCode = "rom_too_large";
+        return {
+          ok: false,
+          code: "rom_too_large",
+          reason: `ROM size ${rawRom.length} bytes exceeds limit ${descriptor.limits.maxRomBytes} bytes`,
+        };
+      }
+      const romBytes = rawRom.slice();
       const val = validateGbRom(romBytes, {
         profileId: descriptor.profileId,
         maxRomBytes: descriptor.limits.maxRomBytes,
@@ -820,7 +1095,22 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
         return val;
       }
 
-      const modRes = ensureCoreModule(opts.coreWasm);
+      let rawCoreWasm;
+      let rawCartId;
+      try {
+        const opts = rawOpts && typeof rawOpts === "object" ? rawOpts : null;
+        rawCoreWasm = opts ? opts.coreWasm : undefined; // single read
+        rawCartId = opts ? opts.cartId : undefined; // single read
+      } catch (err) {
+        lastErrorCode = "invalid_options";
+        return {
+          ok: false,
+          code: "invalid_options",
+          reason: `failed reading load options: ${safeErrorMessage(err)}`,
+        };
+      }
+
+      const modRes = ensureCoreModule(rawCoreWasm);
       if (!modRes.ok) {
         lastErrorCode = modRes.code;
         return modRes;
@@ -831,7 +1121,7 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
         nextInstance = new WebAssembly.Instance(modRes.module, {});
       } catch (err) {
         lastErrorCode = "wasm_instantiate_error";
-        return { ok: false, code: "wasm_instantiate_error", reason: String(err?.message || err) };
+        return { ok: false, code: "wasm_instantiate_error", reason: safeErrorMessage(err) };
       }
 
       const ex = nextInstance.exports;
@@ -850,7 +1140,7 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
         abiVersion = callCoreU32(ex.plaza_abi_version);
       } catch (err) {
         lastErrorCode = "invalid_abi_version";
-        return { ok: false, code: "invalid_abi_version", reason: `plaza_abi_version trapped: ${String(err?.message || err)}` };
+        return { ok: false, code: "invalid_abi_version", reason: `plaza_abi_version trapped: ${safeErrorMessage(err)}` };
       }
       if (abiVersion !== 1) {
         lastErrorCode = "invalid_abi_version";
@@ -894,14 +1184,12 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
         }
       } catch (err) {
         lastErrorCode = "wasm_runtime_error";
-        return { ok: false, code: "wasm_runtime_error", reason: String(err?.message || err) };
+        return { ok: false, code: "wasm_runtime_error", reason: safeErrorMessage(err) };
       }
 
       const defaultCartId = `${descriptor.systemId}/cart-${val.digest.slice(0, 12)}`;
-      const nextCartId =
-        typeof opts.cartId === "string" && opts.cartId.trim().length > 0
-          ? opts.cartId.trim()
-          : defaultCartId;
+      const trimmedCartId = typeof rawCartId === "string" ? rawCartId.trim() : "";
+      const nextCartId = trimmedCartId.length > 0 ? trimmedCartId : defaultCartId;
 
       // All validation passed — commit live state atomically.
       instance = nextInstance;
@@ -1180,35 +1468,70 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
         lastErrorCode = "not_loaded";
         return { ok: false, code: "not_loaded", reason: "load matching cartridge before restoring" };
       }
-      const check = validateSaveEnvelope(envelope, {
-        systemId: descriptor.systemId,
-        profileId: descriptor.profileId,
-        sha256: loadedSha256,
-      });
-      if (!check.ok) {
-        lastErrorCode = check.code;
-        return check;
+
+      let check;
+      try {
+        const sanitized = sanitizeUntrustedEnvelope(envelope);
+        if (!sanitized.ok) {
+          lastErrorCode = sanitized.code;
+          return sanitized;
+        }
+        check = validateSaveEnvelope(sanitized.value, {
+          systemId: descriptor.systemId,
+          profileId: descriptor.profileId,
+          sha256: loadedSha256,
+        });
+      } catch (err) {
+        lastErrorCode = "invalid_envelope";
+        return {
+          ok: false,
+          code: "invalid_envelope",
+          reason: `untrusted save envelope threw during validation: ${safeErrorMessage(err)}`,
+        };
       }
+      if (!check || !check.ok) {
+        const code = check?.code || "invalid_envelope";
+        lastErrorCode = code;
+        return check || { ok: false, code, reason: "save envelope validation failed" };
+      }
+
       const env = check.value;
-      if (env.stateVersion > 1) {
+      if (!isPlainObject(env)) {
+        lastErrorCode = "invalid_envelope";
+        return { ok: false, code: "invalid_envelope", reason: "validated envelope must be a plain object" };
+      }
+      if (!Object.hasOwn(env, "systemId") || env.systemId !== descriptor.systemId) {
+        lastErrorCode = "system_mismatch";
+        return { ok: false, code: "system_mismatch", reason: "validated envelope systemId mismatch" };
+      }
+      if (!Object.hasOwn(env, "profileId") || env.profileId !== descriptor.profileId) {
+        lastErrorCode = "profile_mismatch";
+        return { ok: false, code: "profile_mismatch", reason: "validated envelope profileId mismatch" };
+      }
+      if (!Object.hasOwn(env, "sha256") || env.sha256 !== loadedSha256) {
+        lastErrorCode = "digest_mismatch";
+        return { ok: false, code: "digest_mismatch", reason: "validated envelope sha256 mismatch" };
+      }
+      const stateVersion = Object.hasOwn(env, "stateVersion") ? env.stateVersion : -1;
+      if (stateVersion > 1) {
         lastErrorCode = "future_state_version";
         return {
           ok: false,
           code: "future_state_version",
-          reason: `save stateVersion ${env.stateVersion} is newer than supported 1; preserved unmodified`,
+          reason: `save stateVersion ${stateVersion} is newer than supported 1; preserved unmodified`,
         };
       }
-      if (env.stateVersion !== 1) {
+      if (stateVersion !== 1) {
         lastErrorCode = "unsupported_state_version";
         return {
           ok: false,
           code: "unsupported_state_version",
-          reason: `unsupported GB/GBC save stateVersion ${env.stateVersion}`,
+          reason: `unsupported GB/GBC save stateVersion ${stateVersion}`,
         };
       }
 
-      const p = env.payload;
-      if (!p || typeof p !== "object" || Array.isArray(p)) {
+      const p = Object.hasOwn(env, "payload") ? env.payload : null;
+      if (!isPlainObject(p)) {
         lastErrorCode = "bad_state";
         return {
           ok: false,
@@ -1216,7 +1539,8 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
           reason: "snapshot payload must be a plain object",
         };
       }
-      if (p.mode !== hardwareMode) {
+      const modeVal = Object.hasOwn(p, "mode") ? p.mode : undefined;
+      if (modeVal !== hardwareMode) {
         lastErrorCode = "state_mode_mismatch";
         return {
           ok: false,
@@ -1226,7 +1550,8 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       }
 
       const expectedLen = exports.gb_get_state_len() >>> 0;
-      const decoded = decodeStrictBase64(p.stateBase64, expectedLen);
+      const stateBase64 = Object.hasOwn(p, "stateBase64") ? p.stateBase64 : undefined;
+      const decoded = decodeStrictBase64(stateBase64, expectedLen);
       if (!decoded || decoded.length !== expectedLen) {
         lastErrorCode = "bad_state";
         return { ok: false, code: "bad_state", reason: "snapshot stateBase64 invalid or length mismatch" };
@@ -1236,13 +1561,14 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
         return { ok: false, code: "bad_state", reason: "snapshot state buffer too short" };
       }
       const stateJoypad = decoded[STATE_OFF_JOYPAD] & 0xff;
-      if (p.inputMask !== undefined) {
+      const payloadInputMask = Object.hasOwn(p, "inputMask") ? p.inputMask : undefined;
+      if (payloadInputMask !== undefined) {
         if (
-          typeof p.inputMask !== "number" ||
-          !Number.isInteger(p.inputMask) ||
-          p.inputMask < 0 ||
-          p.inputMask > 0xff ||
-          p.inputMask !== stateJoypad
+          typeof payloadInputMask !== "number" ||
+          !Number.isInteger(payloadInputMask) ||
+          payloadInputMask < 0 ||
+          payloadInputMask > 0xff ||
+          payloadInputMask !== stateJoypad
         ) {
           lastErrorCode = "bad_state";
           return {
@@ -1254,12 +1580,14 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
       }
 
       const coreSramLen = exports.gb_get_sram_len() >>> 0;
-      if (p.sramLen !== undefined && p.sramLen !== coreSramLen) {
+      const payloadSramLen = Object.hasOwn(p, "sramLen") ? p.sramLen : undefined;
+      if (payloadSramLen !== undefined && payloadSramLen !== coreSramLen) {
         lastErrorCode = "bad_state";
         return { ok: false, code: "bad_state", reason: "snapshot sramLen does not match cartridge SRAM size" };
       }
-      if (p.sramBase64 !== undefined) {
-        const sramDecoded = decodeStrictBase64(p.sramBase64, coreSramLen);
+      const payloadSramBase64 = Object.hasOwn(p, "sramBase64") ? p.sramBase64 : undefined;
+      if (payloadSramBase64 !== undefined) {
+        const sramDecoded = decodeStrictBase64(payloadSramBase64, coreSramLen);
         if (!sramDecoded || sramDecoded.length !== coreSramLen) {
           lastErrorCode = "bad_state";
           return { ok: false, code: "bad_state", reason: "snapshot sramBase64 invalid or length mismatch" };
@@ -1295,7 +1623,7 @@ function makeProfiledAdapter(descriptor, hardwareMode, rawOptions) {
 
       inputMask = stateJoypad;
       frameCount = exports.gb_get_frame_count() >>> 0;
-      paused = Boolean(p.paused);
+      paused = Object.hasOwn(p, "paused") ? Boolean(p.paused) : false;
       frameDirty = (exports.gb_get_frame_dirty() >>> 0) !== 0;
       lastErrorCode = null;
       return { ok: true, frameCount, profileId: descriptor.profileId };
@@ -1344,9 +1672,16 @@ export function createGbcAdapter(rawOptions) {
 }
 
 export function createAdapter(rawOptions) {
-  const options = rawOptions && typeof rawOptions === "object" ? rawOptions : {};
-  const sysId = options.systemId || options.descriptor?.systemId || "gb";
+  const options = rawOptions && typeof rawOptions === "object" ? rawOptions : null;
+  const rawSysId = options ? options.systemId : undefined; // single read
+  let sysId = rawSysId;
+  if (sysId === undefined || sysId === null || sysId === "") {
+    const rawDesc = options ? options.descriptor : undefined;
+    const descSysId = rawDesc && typeof rawDesc === "object" ? rawDesc.systemId : undefined;
+    sysId = descSysId === undefined || descSysId === null || descSysId === "" ? "gb" : descSysId;
+  }
   if (sysId === "gbc") return createGbcAdapter(options);
   if (sysId === "gb") return createGbAdapter(options);
-  throw new Error(`Unsupported GB/GBC systemId: ${String(sysId)}`);
+  const label = typeof sysId === "string" ? sysId : typeof sysId;
+  throw new Error(`Unsupported GB/GBC systemId: ${label}`);
 }
