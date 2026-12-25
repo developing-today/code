@@ -15,6 +15,7 @@ Pure fixed-timestep geometric tunnel-web rim shooter built for `roc-world`, `roc
 - `a` / `left` / `j` / `d` / `right` / `l` (either case): Move claw along the rim (wraps on closed webs, clamps on open webs).
 - `x` / `f` / `fire`: Fire a bolt down the current lane.
 - `z` / `zap` / `zapper`: Trigger superzapper (once per wave).
+- `p` / `P` / `pause`: Toggle pause/resume during active play (freezes ticks, `step <n>`, movement, firing, zapper, and difficulty changes; persisted as `phase_c = 3` in `TT1`).
 - `c` / `continue`: After clearing web 5, continue into endless webs.
 - `tick` / `wait` / `.` / `step <n>`: Advance simulation by 1 or `n` fixed ticks (`step <n>` accepts `1 <= n <= 500`; out-of-range values are no-ops).
 - `v` / `diff`: Cycle difficulty (`2` Normal -> `3` Hard -> `1` Easy -> `2`) before tick 1.

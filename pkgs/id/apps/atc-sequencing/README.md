@@ -56,14 +56,15 @@ The view header reads `TOWER CONTROL  Shift <w>/3`, followed by tick, score, and
 Commands are lowercase and case-sensitive (`update` in `game/Game.roc`):
 
 - `a`–`g`: assign the matching plane to land (requires `player > 0`, plane arrived, runway clear, and fuel remaining; letters beyond the current shift's roster, e.g. `h`, are ignored).
-- `tick` or host JSON `{"cap":"time.tick"}`: advance the simulation clock by one tick (accepted for any player ID, including host `0`).
+- `p` / `P` / `pause`: toggle pause/resume during active play (requires `player > 0`; freezes ticks, host `time.tick`, and landings, and clears the `time.tick` subscription while paused).
+- `tick` or host JSON `{"cap":"time.tick"}`: advance the simulation clock by one tick (accepted for any player ID, including host `0`; ignored while paused).
 - `reset`: restart shift 1 with the same normalized seed (`player > 0`).
 - `records` _(stdio)_: toggle JSON `records` export view (`stdio/main.roc`).
 
 ## Export & Snapshot Formats
 
 - **`records` JSON:** emits `ticks`, `wave` (the current shift, 1–3), `landed`, `score`, and `app_result` (`app_id: "atc-sequencing"`, `result_kind: "completion"`, `players: ["tower"]`, `outcome`, `score`, `summary` — the summary names the shift, e.g. `Tower Control shift 3/3 won / 7 arrivals / 235 points`).
-- **Snapshot (`A1<seed><tape>`):** 4 to 80 UTF-8 bytes consisting of `A1`, a two-digit zero-padded seed (`00`–`99`), and the accepted event tape (`a`–`g` for landings, `.` for ticks — e.g. `A100b..a`). The tape runs continuously across all three shifts. `restore` replays the tape from `init(seed)` and requires canonical round-trip equality (`snapshot(resumed) == text`), falling back to `init(0)` on malformed input. Legacy snapshots from the single-shift version still restore: a tape that cleared the old three-plane game now replays into the start of shift 2 instead of a win.
+- **Snapshot (`A1<seed><tape>[P]`):** 4 to 80 UTF-8 bytes (81 with optional trailing `P` when paused) consisting of `A1`, a two-digit zero-padded seed (`00`–`99`), and the accepted event tape (`a`–`g` for landings, `.` for ticks — e.g. `A100b..a`, or `A100b..aP` when paused). The tape runs continuously across all three shifts. `restore` replays the tape from `init(seed)` and requires canonical round-trip equality (`snapshot(resumed) == text`), falling back to `init(0)` on malformed input. Legacy snapshots from the single-shift version still restore: a tape that cleared the old three-plane game now replays into the start of shift 2 instead of a win.
 
 The seed-zero campaign lands `b..a..c` on shift 1 (40 points with the close-call and shift bonuses), `b..d..a..c..e` on shift 2 (111 cumulative), and `b..d..a..f..c..e..g` on shift 3 — every shift-3 landing a close call — for 235 points and the win. `game/Game.roc` verifies each shift transition and replay after a mid-game save/restore.
 
