@@ -102,6 +102,7 @@ Model : {
     last_tape : Str,
     trace : List(Coord),
     last_trace : List(Coord),
+    paused : Bool,
 }
 
 Game := {}.{
@@ -318,6 +319,7 @@ init = |seed| {
     last_tape: "",
     trace: [{ p: 1, x: 0, y: start_y, k: "" }],
     last_trace: [],
+    paused: Bool.False,
 }
 
 won : Model -> Bool
@@ -571,6 +573,12 @@ canonical = |key|
         "undo"
     } else if key == "hint" or key == "Hint" or key == "HINT" or key == "h" or key == "H" or key == "?" or key == "help" {
         "hint"
+    } else if key == "pause" or key == "Pause" or key == "PAUSE" {
+        "pause"
+    } else if key == "resume" or key == "Resume" or key == "RESUME" {
+        "resume"
+    } else if key == "p" or key == "P" {
+        "pause_toggle"
     } else if key == "enter" or key == "Enter" or key == "ENTER" or key == "space" or key == "Space" or key == " " or key == "start" or key == "Start" or key == "launch" or key == "Launch" or key == "go" or key == "Go" or key == "play" or key == "Play" {
         "confirm"
     } else {
@@ -666,6 +674,14 @@ update = |m, _pid, key| {
         # Next is earned: after a win it opens the next course, after a
         # crash it retries this one; mid-run it is ignored (no skipping).
         if won(m) { next_course(m) } else if m.crashed { reset_run(m) } else { m }
+    } else if cmd == "pause" {
+        if over(m) { m } else { { ..m, paused: Bool.True } }
+    } else if cmd == "resume" {
+        if over(m) { m } else { { ..m, paused: Bool.False } }
+    } else if cmd == "pause_toggle" {
+        if over(m) { m } else { { ..m, paused: !m.paused } }
+    } else if m.paused {
+        m
     } else if cmd == "confirm" {
         if won(m) { next_course(m) } else if m.crashed { reset_run(m) } else if m.x == 0 { fly(m, "d") } else { m }
     } else if over(m) {
@@ -927,10 +943,13 @@ view = |m| {
     dist = sub_sat(cols - 1, m.x)
     clock_note =
         if over(m) { "clock stopped" }
+        else if m.paused { "PAUSED - P/pause to resume" }
         else if m.x == 0 { "ready: first move launches the auto-glide clock (${beat_ms(m).to_str()}ms)" }
         else { "clock running: auto-glide every ${beat_ms(m).to_str()}ms - steer or drift" }
+    paused_tag = if m.paused { "  PAUSED" } else { "" }
+    pause_btn = if m.paused { "[Resume]" } else { "[Pause]" }
     finish_bonus = fuel_bonus(m) + medal_bonus(medal_code(m))
-    "PAPER COMET  S${m.seed.to_str()}  Pass ${m.pass_no.to_str()}/${stages.to_str()}  WIND:${wind_label(m.seed, m.pass_no)}  ${score(m).to_str()} pts  Best ${m.best_score.to_str()} (${medal_name(m.best_medal)})\nGOAL reach gate > at row ${goal_y.to_str()} in ${dist.to_str()} col(s); clear all ${stages.to_str()} passes | ${clock_note}\nSCORE ${score(m).to_str()} = passes ${(passes_cleared(m) * 100).to_str()} + stars ${(m.stars * 10).to_str()} + pierce ${(m.pierced * 15).to_str()} + tail ${(m.tailwinds * 5).to_str()} + folds ${m.folds.to_str()} + finish(win) ${finish_bonus.to_str()} | ${medal_pace(m)}\nFolds ${m.folds.to_str()}  Fuel ${fuel_bar(m.fuel)} ${m.fuel.to_str()}/${max_fuel.to_str()}  Moves ${m.moves.to_str()}/${par_moves(m.seed).to_str()}  Burn ${m.fuel_spent.to_str()}/${par_fuel(m.seed).to_str()}  Stars ${m.stars.to_str()}  Perches ${m.perches.to_str()}\n${board}\nNEXT  ${lookahead}\n${warning_line(m)}\n${hint_line(m)}\n${view_hint(m)}\nButtons: [Fold] [Glide] [Dive] [Boost] [Flare] [Restart] [Next] [Undo]\nW fold  D glide(+12f)  S dive(+22f)  B boost(-25f)  E flare(-35f)  U undo\nR restart  N next(win)  Enter start/next  ^up2 vdn1 <head ~tail :proj +ghost"
+    "PAPER COMET  S${m.seed.to_str()}  Pass ${m.pass_no.to_str()}/${stages.to_str()}  WIND:${wind_label(m.seed, m.pass_no)}  ${score(m).to_str()} pts  Best ${m.best_score.to_str()} (${medal_name(m.best_medal)})${paused_tag}\nGOAL reach gate > at row ${goal_y.to_str()} in ${dist.to_str()} col(s); clear all ${stages.to_str()} passes | ${clock_note}\nSCORE ${score(m).to_str()} = passes ${(passes_cleared(m) * 100).to_str()} + stars ${(m.stars * 10).to_str()} + pierce ${(m.pierced * 15).to_str()} + tail ${(m.tailwinds * 5).to_str()} + folds ${m.folds.to_str()} + finish(win) ${finish_bonus.to_str()} | ${medal_pace(m)}\nFolds ${m.folds.to_str()}  Fuel ${fuel_bar(m.fuel)} ${m.fuel.to_str()}/${max_fuel.to_str()}  Moves ${m.moves.to_str()}/${par_moves(m.seed).to_str()}  Burn ${m.fuel_spent.to_str()}/${par_fuel(m.seed).to_str()}  Stars ${m.stars.to_str()}  Perches ${m.perches.to_str()}\n${board}\nNEXT  ${lookahead}\n${warning_line(m)}\n${hint_line(m)}\n${view_hint(m)}\nButtons: [Fold] [Glide] [Dive] [Boost] [Flare] [Restart] [Next] [Undo] ${pause_btn}\nControls: W fold  D glide(+12f)  S dive(+22f)  B boost(-25f)  E flare(-35f)  U undo  P pause  ? help\nR restart  N next(win)  Enter start/next  ^up2 vdn1 <head ~tail :proj +ghost"
 }
 
 layout : Model, U64, U64 -> Str
@@ -957,15 +976,16 @@ trace_json = |pts| "[${Str.join_with(List.map(pts, coord_json), ",")}]"
 records : Model -> Str
 records = |m| {
     outcome = if won(m) { "won" } else if m.crashed { "lost" } else { "in_progress" }
+    paused_json = if m.paused { "true" } else { "false" }
     stages = total_stages(m.seed)
     count = passes_cleared(m).to_str()
     cur_medal = medal_name(medal_code(m))
     best_med = medal_name(m.best_medal)
-    "{\"passes\":${count},\"folds\":${m.folds.to_str()},\"stars\":${m.stars.to_str()},\"perches\":${m.perches.to_str()},\"seed\":${m.seed.to_str()},\"stages\":${stages.to_str()},\"moves\":${m.moves.to_str()},\"par_moves\":${par_moves(m.seed).to_str()},\"fuel\":${m.fuel.to_str()},\"fuel_spent\":${m.fuel_spent.to_str()},\"par_fuel\":${par_fuel(m.seed).to_str()},\"boosts\":${m.boosts.to_str()},\"drifts\":${m.drifts.to_str()},\"pierced\":${m.pierced.to_str()},\"tailwinds\":${m.tailwinds.to_str()},\"turbulence\":${m.turbulence.to_str()},\"medal\":\"${cur_medal}\",\"best_score\":${m.best_score.to_str()},\"best_medal\":\"${best_med}\",\"attempt\":${m.attempt.to_str()},\"tape\":\"${m.tape}\",\"last_tape\":\"${m.last_tape}\",\"trace\":${trace_json(m.trace)},\"last_trace\":${trace_json(m.last_trace)},\"app_result\":{\"app_id\":\"paper-comet\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${outcome}\",\"score\":${score(m).to_str()},\"summary\":\"${count} of ${stages.to_str()} passes crossed [${cur_medal}]\"}}"
+    "{\"passes\":${count},\"folds\":${m.folds.to_str()},\"stars\":${m.stars.to_str()},\"perches\":${m.perches.to_str()},\"seed\":${m.seed.to_str()},\"stages\":${stages.to_str()},\"paused\":${paused_json},\"moves\":${m.moves.to_str()},\"par_moves\":${par_moves(m.seed).to_str()},\"fuel\":${m.fuel.to_str()},\"fuel_spent\":${m.fuel_spent.to_str()},\"par_fuel\":${par_fuel(m.seed).to_str()},\"boosts\":${m.boosts.to_str()},\"drifts\":${m.drifts.to_str()},\"pierced\":${m.pierced.to_str()},\"tailwinds\":${m.tailwinds.to_str()},\"turbulence\":${m.turbulence.to_str()},\"medal\":\"${cur_medal}\",\"best_score\":${m.best_score.to_str()},\"best_medal\":\"${best_med}\",\"attempt\":${m.attempt.to_str()},\"tape\":\"${m.tape}\",\"last_tape\":\"${m.last_tape}\",\"trace\":${trace_json(m.trace)},\"last_trace\":${trace_json(m.last_trace)},\"app_result\":{\"app_id\":\"paper-comet\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${outcome}\",\"score\":${score(m).to_str()},\"summary\":\"${count} of ${stages.to_str()} passes crossed [${cur_medal}]\"}}"
 }
 
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.x > 0 and !over(m), beat_ms(m))
+wants = |m| RocCap.beat_subscription(m.x > 0 and !over(m) and !m.paused, beat_ms(m))
 
 play : Model, Str -> Model
 play = |m, keys| List.fold(Str.to_utf8(keys), m, |prior, b| update(prior, 1, letter(b)))
@@ -981,11 +1001,52 @@ valid_tape = |tape| {
 }
 
 snapshot : Model -> Str
-snapshot = |m|
-    "${snap_ver}|${m.seed.to_str()}|${m.best_score.to_str()}|${m.best_medal}|${m.attempt.to_str()}|${m.last_tape}|${m.tape}"
+snapshot = |m| {
+    base = "${snap_ver}|${m.seed.to_str()}|${m.best_score.to_str()}|${m.best_medal}|${m.attempt.to_str()}|${m.last_tape}|${m.tape}"
+    if m.paused { "${base}|P" } else { base }
+}
 
-# Canonical format: PC2|<seed>|<best_score>|<best_medal>|<attempt>|<last_tape>|<tape>
+# Canonical format: PC2|<seed>|<best_score>|<best_medal>|<attempt>|<last_tape>|<tape>[|P]
 # Rejects unknown versions, bad fields, non-canonical moves, and forged stats.
+restore_fields : Str, Str, Str, Str, Str, Str, Str, Str, Bool -> Model
+restore_fields = |text, ver, seed_s, best_s, best_m, att_s, last_t, cur_t, is_paused|
+    if ver != snap_ver or !valid_medal_code(best_m) or !valid_tape(last_t) or !valid_tape(cur_t) {
+        init(0)
+    } else {
+        match (U64.from_str(seed_s), U64.from_str(best_s), U64.from_str(att_s)) {
+            (Ok(seed), Ok(best_sc), Ok(att)) =>
+                if att == 0 or (att == 1 and last_t != "") or (att > 1 and last_t == "") {
+                    init(0)
+                } else {
+                    base = init(seed)
+                    last_model =
+                        if last_t == "" {
+                            base
+                        } else {
+                            play(base, last_t)
+                        }
+                    # The ghost tape is re-flown on this seed: after
+                    # Next it is the winning line from the prior
+                    # course and may end early here, so a truncated
+                    # ghost replay is accepted (ghost only; the
+                    # current tape is still canonical-checked by
+                    # the snapshot equality below).
+                    carry = {
+                        ..base,
+                        best_score: if att == 1 { 0 } else { best_sc },
+                        best_medal: if att == 1 { "N" } else { best_m },
+                        attempt: att,
+                        last_tape: last_t,
+                        last_trace: if last_t == "" { [] } else { last_model.trace },
+                    }
+                    replayed = play(carry, cur_t)
+                    resumed = if is_paused and !over(replayed) { { ..replayed, paused: Bool.True } } else { replayed }
+                    if snapshot(resumed) == text { resumed } else { init(0) }
+                }
+            _ => init(0)
+        }
+    }
+
 restore : Str -> Model
 restore = |text| {
     if List.len(Str.to_utf8(text)) > max_snap_len {
@@ -994,41 +1055,9 @@ restore = |text| {
         parts = Str.split_on(text, "|")
         match parts {
             [ver, seed_s, best_s, best_m, att_s, last_t, cur_t] =>
-                if ver != snap_ver or !valid_medal_code(best_m) or !valid_tape(last_t) or !valid_tape(cur_t) {
-                    init(0)
-                } else {
-                    match (U64.from_str(seed_s), U64.from_str(best_s), U64.from_str(att_s)) {
-                        (Ok(seed), Ok(best_sc), Ok(att)) =>
-                            if att == 0 or (att == 1 and last_t != "") or (att > 1 and last_t == "") {
-                                init(0)
-                            } else {
-                                base = init(seed)
-                                last_model =
-                                    if last_t == "" {
-                                        base
-                                    } else {
-                                        play(base, last_t)
-                                    }
-                                # The ghost tape is re-flown on this seed: after
-                                # Next it is the winning line from the prior
-                                # course and may end early here, so a truncated
-                                # ghost replay is accepted (ghost only; the
-                                # current tape is still canonical-checked by
-                                # the snapshot equality below).
-                                carry = {
-                                    ..base,
-                                    best_score: if att == 1 { 0 } else { best_sc },
-                                    best_medal: if att == 1 { "N" } else { best_m },
-                                    attempt: att,
-                                    last_tape: last_t,
-                                    last_trace: if last_t == "" { [] } else { last_model.trace },
-                                }
-                                replayed = play(carry, cur_t)
-                                if snapshot(replayed) == text { replayed } else { init(0) }
-                            }
-                        _ => init(0)
-                    }
-                }
+                restore_fields(text, ver, seed_s, best_s, best_m, att_s, last_t, cur_t, Bool.False)
+            [ver, seed_s, best_s, best_m, att_s, last_t, cur_t, "P"] =>
+                restore_fields(text, ver, seed_s, best_s, best_m, att_s, last_t, cur_t, Bool.True)
             _ => init(0)
         }
     }
@@ -1231,3 +1260,32 @@ expect update(init(0), 1, "hint") == init(0) and update(home, 1, "hint") == home
 expect hint_key(init(0)) == "w"
 expect hint_key({ ..init(0), x: 2, y: 5 }) == "b" and hint_points({ ..init(0), x: 2, y: 5 }, "d") == 0
 expect List.len(Str.split_on(view(init(0)), "HINT")) == 2
+
+# Oracle: pause freezes auto-glide ticks and moves, drops time.tick
+# subscription, resumes cleanly, persists in PC2|...|P, and rejects won/crashed P.
+expect {
+    flying = play(init(0), "dd")
+    paused = update(flying, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "d") == paused
+        and Str.contains(wants(paused), "\"subscribe\":[]")
+        and Str.contains(wants(flying), "time.tick")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and Str.contains(view(init(0)), "Controls: W fold")
+        and Str.contains(view(init(0)), "[Pause]")
+        and Str.contains(records(paused), "\"paused\":true")
+        and restore(snapshot(paused)) == paused
+        and restore("${snapshot(paused)}|P") == init(0)
+        and restore("${snapshot(home)}|P") == init(0)
+        and update(paused, 1, "reset") == { ..update(flying, 1, "reset"), paused: Bool.False }
+        and update(home, 1, "pause") == home
+}

@@ -30,6 +30,8 @@ Model : {
     best_score : U64,
     phase : Str,
     history : List(Str),
+    paused : Bool,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -109,6 +111,8 @@ init_with_best = |seed, best_score| {
         best_score,
         phase: "playing",
         history: [],
+        paused: Bool.False,
+        show_help: Bool.False,
     }
 }
 
@@ -130,27 +134,37 @@ push_history = |hist, item|
 
 input : Model, Str -> Model
 input = |model, event|
-    if event == "tick" {
-        tick(model)
-    } else if (event == "jump" or event == "w" or event == "j" or event == "x" or event == "up" or event == "space") and model.phase == "playing" and model.player_y == 0 and model.slide_ticks == 0 {
-        { ..model, velocity_y: 3, history: push_history(model.history, "jump") }
-    } else if (event == "slide" or event == "s" or event == "down") and model.phase == "playing" and model.player_y > 0 {
-        # Airborne slide slams back to the ground instead of doing nothing.
-        { ..model, player_y: 0, velocity_y: 0, slide_ticks: 4, history: push_history(model.history, "slide") }
-    } else if (event == "slide" or event == "s" or event == "down") and model.phase == "playing" and model.player_y == 0 {
-        { ..model, slide_ticks: 4, history: push_history(model.history, "slide") }
-    } else if event == "reset" or event == "restart" or event == "r" or event == "next" {
+    if event == "reset" or event == "restart" or event == "r" or event == "next" {
         run_total = model.score + model.coins * 10
         best = if run_total > model.best_score { run_total } else { model.best_score }
         # After a crash, reset deals a fresh course instead of the same seed.
         init_with_best(if model.phase == "lost" { model.seed + 1 } else { model.seed }, best)
+    } else if event == "help" or event == "?" {
+        { ..model, show_help: !model.show_help }
+    } else if event == "pause" and model.phase == "playing" {
+        { ..model, paused: Bool.True, show_help: Bool.False }
+    } else if event == "resume" and model.phase == "playing" {
+        { ..model, paused: Bool.False, show_help: Bool.False }
+    } else if (event == "p" or event == "P") and model.phase == "playing" {
+        { ..model, paused: !model.paused, show_help: Bool.False }
+    } else if model.paused {
+        model
+    } else if event == "tick" {
+        tick(model)
+    } else if (event == "jump" or event == "w" or event == "j" or event == "x" or event == "up" or event == "space") and model.phase == "playing" and model.player_y == 0 and model.slide_ticks == 0 {
+        { ..model, velocity_y: 3, show_help: Bool.False, history: push_history(model.history, "jump") }
+    } else if (event == "slide" or event == "s" or event == "down") and model.phase == "playing" and model.player_y > 0 {
+        # Airborne slide slams back to the ground instead of doing nothing.
+        { ..model, player_y: 0, velocity_y: 0, slide_ticks: 4, show_help: Bool.False, history: push_history(model.history, "slide") }
+    } else if (event == "slide" or event == "s" or event == "down") and model.phase == "playing" and model.player_y == 0 {
+        { ..model, slide_ticks: 4, show_help: Bool.False, history: push_history(model.history, "slide") }
     } else {
         model
     }
 
 tick : Model -> Model
 tick = |model|
-    if model.phase != "playing" {
+    if model.phase != "playing" or model.paused {
         model
     } else {
         next_y = model.player_y + model.velocity_y
@@ -290,11 +304,28 @@ view = |model| {
     } else {
         with_pickup
     }
-    cue = if model.phase == "playing" and model.obstacle_x > player_x.to_i64_wrap() and model.obstacle_x <= player_x.to_i64_wrap() + 4 {
+    cue = if model.phase == "playing" and !model.paused and model.obstacle_x > player_x.to_i64_wrap() and model.obstacle_x <= player_x.to_i64_wrap() + 4 {
         if model.obstacle_height == 2 { "!SLIDE! " } else { "!JUMP! " }
     } else { "" }
-    status = if model.phase == "lost" { "Over! [RESET]" } else if cue != "" { "${cue}[JUMP][SLIDE]" } else { "[JUMP][SLIDE][RESET]" }
-    Screen.render_json(Screen.put_text(obstacle, 0, 19, status, normal))
+    with_legend = Screen.put_text(obstacle, 0, 2, "Controls:W/S/P/?/R", normal)
+    with_overlay =
+        if model.paused {
+            p1 = Screen.put_text(with_legend, 6, 9, "PAUSED", danger)
+            Screen.put_text(p1, 2, 10, "P resume ? help", accent)
+        } else if model.show_help {
+            h1 = Screen.put_text(with_legend, 1, 4, "W/UP:JUMP S:SLIDE", accent)
+            h2 = Screen.put_text(h1, 1, 5, "P:PAUSE  R:RESET", normal)
+            h3 = Screen.put_text(h2, 1, 6, "*:COIN   +:SHIELD", normal)
+            Screen.put_text(h3, 1, 7, "?:CLOSE HELP", normal)
+        } else {
+            with_legend
+        }
+    status =
+        if model.phase == "lost" { "Over! [RESET][HELP]" }
+        else if model.paused { "[RESUME][HELP][RST]" }
+        else if cue != "" { "${cue}[JUMP][SLIDE]" }
+        else { "[JUMP][SLIDE][RESET]" }
+    Screen.render_json(Screen.put_text(with_overlay, 0, 19, status, normal))
 }
 
 layout : Model, U64, U64 -> Str
@@ -334,7 +365,8 @@ compute_hash = |m| {
     )
     h5 = Rng.step(U64.bitwise_xor(h4, h5_mix))
     h6 = Rng.step(U64.bitwise_xor(h5, U64.times_wrap(U64.plus_wrap(m.pickup_y.to_u64_wrap(), 16), 47)))
-    List.fold(Str.to_utf8(m.phase), h6, |acc, b| Rng.step(U64.bitwise_xor(acc, b.to_u64())))
+    h7 = List.fold(Str.to_utf8(m.phase), h6, |acc, b| Rng.step(U64.bitwise_xor(acc, b.to_u64())))
+    if m.paused { Rng.step(U64.bitwise_xor(h7, 1)) } else { h7 }
 }
 
 graph_proposal : Model -> Str
@@ -385,6 +417,7 @@ records = |model| {
         Backup.artifact("instances/cart-runner/save.json", "application/json", snap),
     ])
     outcome = if model.phase == "lost" { "lost" } else { "in_progress" }
+    paused_json = if model.paused { "true" } else { "false" }
     summary = "${model.score.to_str()} ticks survived, ${model.coins.to_str()} coins, total ${tot.to_str()}"
     Str.join_with([
         "{\"score\":${model.score.to_str()}",
@@ -395,6 +428,7 @@ records = |model| {
         "\"speed\":${spd.to_str()}",
         "\"ticks\":${model.ticks.to_str()}",
         "\"phase\":${Line.json_quote(model.phase)}",
+        "\"paused\":${paused_json}",
         "\"replay_hash\":${Line.json_quote(hash_s)}",
         "\"history_length\":${List.len(model.history).to_str()}",
         "\"app_result\":{\"app_id\":\"cart-runner\",\"result_kind\":\"score\",\"players\":[\"runner\"],\"score\":${tot.to_str()},\"outcome\":${Line.json_quote(outcome)},\"summary\":${Line.json_quote(summary)}}",
@@ -405,13 +439,13 @@ records = |model| {
 
 wants : Model -> Str
 wants = |model|
-    if model.phase == "playing" { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(model).to_str()}\"],\"requests\":[]}" }
+    if model.phase == "playing" and !model.paused { "{\"v\":1,\"subscribe\":[\"time.tick:${tick_ms(model).to_str()}\"],\"requests\":[]}" }
     else { "{}" }
 
 snapshot : Model -> Str
 snapshot = |model| {
     h_s = compute_hash(model).to_str()
-    Str.join_with([
+    base = [
         "{\"v\":1",
         "\"seed\":${model.seed.to_str()}",
         "\"rng\":${model.rng.to_str()}",
@@ -429,8 +463,9 @@ snapshot = |model| {
         "\"score\":${model.score.to_str()}",
         "\"best_score\":${model.best_score.to_str()}",
         "\"phase\":${Line.json_quote(model.phase)}",
-        "\"h\":${Line.json_quote(h_s)}}",
-    ], ",")
+    ]
+    with_pause = if model.paused { List.append(base, "\"paused\":true") } else { base }
+    Str.join_with(List.append(with_pause, "\"h\":${Line.json_quote(h_s)}}"), ",")
 }
 
 read_i64 : RocJson, Str, I64 -> I64
@@ -465,6 +500,8 @@ restore = |text|
                     best_score: RocJson.get_number_u64_or(doc, "best_score", 0),
                     phase: RocJson.get_string_or(doc, "phase", "playing"),
                     history: [],
+                    paused: RocJson.get_bool_or(doc, "paused", Bool.False),
+                    show_help: Bool.False,
                 }
                 saved_h = RocJson.get_string_or(doc, "h", "")
                 valid_bounds =
@@ -488,6 +525,7 @@ restore = |text|
                     and candidate.score <= 1000000000
                     and candidate.best_score <= 1000000000
                     and (candidate.phase == "playing" or candidate.phase == "lost")
+                    and (!candidate.paused or candidate.phase == "playing")
                 if saved_h != "" and valid_bounds and saved_h == compute_hash(candidate).to_str() {
                     candidate
                 } else {
@@ -647,4 +685,50 @@ expect {
         Str.contains(view({ ..init(0), obstacle_x: 6, obstacle_height: 1 }), "!JUMP!") and
         Str.contains(view(init(0)), "[JUMP][SLIDE][RESET]") and
         again.seed == 1 and again.best_score == 50 and again.phase == "playing"
+}
+
+# Oracle: pause freezes ticks and jump/slide, drops time.tick subscription,
+# resumes cleanly, persists across snapshot/restore, and rejects paused-after-lost.
+expect {
+    running = input(init(42), "tick")
+    paused = input(running, "pause")
+    resumed = input(paused, "resume")
+    toggled = input(resumed, "P")
+    untoggled = input(toggled, "p")
+    lost = { ..init(42), phase: "lost" }
+    paused_snap = snapshot(paused)
+    restored = restore(paused_snap)
+    forged_lost = snapshot({ ..lost, paused: Bool.True })
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and input(paused, "tick") == paused
+        and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
+        and input(paused, "jump") == paused
+        and wants(paused) == "{}"
+        and Str.contains(wants(running), "time.tick")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[RESUME][HELP][RST]")
+        and Str.contains(records(paused), "\"paused\":true")
+        and restored.paused
+        and restored.ticks == paused.ticks
+        and restore(forged_lost) == init(0)
+        and input(paused, "reset") == init_with_best(42, 1)
+        and input(lost, "pause") == lost
+}
+
+# Oracle: help toggles without mutating run state and clears on next action.
+expect {
+    running = input(init(42), "tick")
+    helped = input(running, "help")
+    closed = input(helped, "?")
+    acted = input(helped, "jump")
+    helped.show_help
+        and helped.ticks == running.ticks
+        and closed == running
+        and !acted.show_help
+        and acted.velocity_y == 3
+        and Str.contains(view(helped), "W/UP:JUMP S:SLIDE")
+        and Str.contains(view(init(42)), "Controls:W/S/P/?/R")
 }

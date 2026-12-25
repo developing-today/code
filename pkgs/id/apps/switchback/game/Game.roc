@@ -17,6 +17,8 @@ Model : {
     combo : U64,
     points : U64,
     notice : Str,
+    paused : Bool,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -49,6 +51,8 @@ init = |seed| {
     combo: 0,
     points: 0,
     notice: "W to start. Aim for stars (*)",
+    paused: Bool.False,
+    show_help: Bool.False,
 }
 
 # Two switchbacks with jump lanes on the straights.
@@ -137,23 +141,33 @@ update = |m, _pid, ev| {
     code = m.choice
     if key == "reset" {
         init(if m.mirror { 1 } else { 0 })
+    } else if key == "help" or key == "?" {
+        { ..m, show_help: !m.show_help }
     } else if over(m) {
         m
+    } else if key == "pause" {
+        { ..m, paused: Bool.True, show_help: Bool.False }
+    } else if key == "resume" {
+        { ..m, paused: Bool.False, show_help: Bool.False }
+    } else if key == "p" or key == "P" {
+        { ..m, paused: !m.paused, show_help: Bool.False }
+    } else if m.paused {
+        m
     } else if code == 64 {
-        if key == "w" { { ..m, choice: 65 } } else { m }
+        if key == "w" { { ..m, choice: 65, show_help: Bool.False } } else { m }
     } else if key == "tick" {
         drive(m, code)
     } else if key == "a" or key == "d" {
         base = code - ((code - 65) % 3)
-        { ..m, choice: if key == "a" { base + 1 } else { base + 2 } }
+        { ..m, choice: if key == "a" { base + 1 } else { base + 2 }, show_help: Bool.False }
     } else if key == "w" and !fast(code) {
-        { ..m, choice: code + 3 }
+        { ..m, choice: code + 3, show_help: Bool.False }
     } else if key == "s" and fast(code) {
-        { ..m, choice: code - 3 }
+        { ..m, choice: code - 3, show_help: Bool.False }
     } else if key == "x" and code < 71 and can_jump(m) {
-        { ..m, choice: code + 6 }
+        { ..m, choice: code + 6, show_help: Bool.False }
     } else if key == "e" {
-        { ..m, choice: code - ((code - 65) % 3) }
+        { ..m, choice: code - ((code - 65) % 3), show_help: Bool.False }
     } else {
         match RocJson.decode(key) {
             Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { drive(m, code) } else { m }
@@ -198,32 +212,51 @@ view = |m| {
     board = Str.join_with(rows, "\n")
     gear = if m.choice == 64 { "N" } else if fast(m.choice) { "2" } else { "1" }
     lift = if m.choice >= 71 { "armed" } else if m.row > 61 { "landing" } else if can_jump(m) { "ready" } else { m.cooldown.to_str() }
-    status = if over(m) or m.choice == 64 { m.notice } else { "${m.notice}  |  A/D steer (sticks) E straight W/S gear X jump" }
-    "SWITCHBACK   ${m.row.to_str()}/64   ${score(m).to_str()} pts   stars ${m.stars.to_str()} combo x${m.combo.to_str()}\n${board}\nGear ${gear}   Jump ${lift}\n${status}"
+    paused_tag = if m.paused { "   PAUSED" } else { "" }
+    controls = "Controls: W start/fast  S slow  A/D steer  E straight  X jump  P pause  ? help  reset"
+    buttons =
+        if over(m) { "[Reset] [Help]" }
+        else if m.paused { "[P resume] [Help] [Reset]" }
+        else if m.choice == 64 { "[W start] [P pause] [Help] [Reset]" }
+        else { "[A][D][E][W fast][S slow][X jump][P pause][Help][Reset]" }
+    status =
+        if m.paused { "PAUSED — P/pause resume, reset restart" }
+        else if m.show_help { "Help: stay on road, jump ~ gaps (X), hit * stars. Send ? again to close." }
+        else { m.notice }
+    "SWITCHBACK   ${m.row.to_str()}/64   ${score(m).to_str()} pts   stars ${m.stars.to_str()} combo x${m.combo.to_str()}${paused_tag}\n${board}\nGear ${gear}   Jump ${lift}\n${status}\n${controls}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |m| if over(m) or m.choice == 64 { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${(300 - 2 * m.row).to_str()}\"],\"requests\":[]}" }
+wants = |m| if over(m) or m.choice == 64 or m.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${(300 - 2 * m.row).to_str()}\"],\"requests\":[]}" }
 
 records : Model -> Str
 records = |m| {
     result = outcome(m)
     points = score(m).to_str()
     row = m.row.to_str()
-    "{\"row\":${row},\"stars\":${m.stars.to_str()},\"ticks\":${List.len(m.tape).to_str()},\"app_result\":{\"app_id\":\"switchback\",\"result_kind\":\"completion\",\"players\":[\"rider\"],\"score\":${points},\"outcome\":\"${result}\",\"summary\":\"${result} at ${row}/64, ${points} points\"}}"
+    paused_json = if m.paused { "true" } else { "false" }
+    "{\"row\":${row},\"stars\":${m.stars.to_str()},\"ticks\":${List.len(m.tape).to_str()},\"paused\":${paused_json},\"app_result\":{\"app_id\":\"switchback\",\"result_kind\":\"completion\",\"players\":[\"rider\"],\"score\":${points},\"outcome\":\"${result}\",\"summary\":\"${result} at ${row}/64, ${points} points\"}}"
 }
 
 # Recompute the state from at most 64 choices. In particular, a save
 # cannot override collision results, spent jump charges or the score.
+# A trailing 'P' (byte 80) marks an in-progress paused game.
 snapshot : Model -> Str
-snapshot = |m| RocText.text_of(List.concat([83, 49, if m.mirror { 49 } else { 48 }, m.choice], m.tape))
+snapshot = |m| {
+    base = List.concat([83, 49, if m.mirror { 49 } else { 48 }, m.choice], m.tape)
+    bytes = if m.paused { List.append(base, 80) } else { base }
+    RocText.text_of(bytes)
+}
 
 restore : Str -> Model
 restore = |text| {
-    bytes = Str.to_utf8(text)
+    raw_bytes = Str.to_utf8(text)
+    raw_len = List.len(raw_bytes)
+    is_paused = raw_len >= 5 and (List.get(raw_bytes, raw_len - 1) ?? 0) == 80
+    bytes = if is_paused { List.drop_last(raw_bytes, 1) } else { raw_bytes }
     match List.get(bytes, 3) {
         Ok(pending) => {
             tape = List.drop_first(bytes, 4)
@@ -236,7 +269,8 @@ restore = |text| {
             } else {
                 replay = List.fold(tape, init(if side == 49 { 1 } else { 0 }), drive)
                 candidate = if over(replay) or !valid(replay, pending) { replay } else { { ..replay, choice: pending } }
-                if snapshot(candidate) == text { candidate } else { init(0) }
+                resumed = if is_paused and !over(candidate) { { ..candidate, paused: Bool.True } } else { candidate }
+                if snapshot(resumed) == text { resumed } else { init(0) }
             }
         }
         Err(_) => init(0)
@@ -276,4 +310,49 @@ expect {
 expect {
     pending = run(["w", "d", "tick", "x", "w", "d"])
     restore(snapshot(pending)) == pending
+}
+
+# Oracle: pause freezes ticks and steering, drops time.tick subscription,
+# resumes cleanly, survives snapshot round-trip, and resets cleanly.
+expect {
+    active = run(["w", "d", "tick"])
+    paused = update(active, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 0, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "a") == paused
+        and wants(paused) == "{}"
+        and Str.contains(wants(active), "time.tick")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[P resume]")
+        and Str.contains(records(paused), "\"paused\":true")
+        and restore(snapshot(paused)) == paused
+        and restore("S10APP") == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(summit, 1, "pause") == summit
+}
+
+# Oracle: help/legend/button row — help toggles without mutating run state and
+# clears on next mutating command.
+expect {
+    active = run(["w"])
+    helped = update(active, 1, "help")
+    q_closed = update(helped, 1, "?")
+    cleared = update(helped, 1, "d")
+    helped.show_help
+        and !q_closed.show_help
+        and q_closed == active
+        and !cleared.show_help
+        and cleared.choice == 67
+        and Str.contains(view(helped), "Help: stay on road")
+        and Str.contains(view(active), "Controls: W start/fast")
+        and Str.contains(view(active), "[P pause]")
+        and Str.contains(view(active), "[Reset]")
+        and Str.contains(view(init(0)), "[W start]")
 }
