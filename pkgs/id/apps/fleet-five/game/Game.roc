@@ -342,7 +342,7 @@ compute_hint : Model -> Str
 compute_hint = |m| {
     pts = cargo(m)
     if m.phase != "in_progress" {
-        "Run finished (${m.phase}). Press reset to replay or M for next mode."
+        "Finished (${m.phase}). Press next (new seed) or reset (replay)."
     } else if pts > 0 {
         if m.rolls == 2 and pts >= 7 {
             "Bank ${pts.to_str()} now (strong cargo, avoids risk on roll 3)."
@@ -576,10 +576,34 @@ toggle_panel : Model, Str -> Model
 toggle_panel = |m, target|
     { ..m, panel: if m.panel == target { "board" } else { target } }
 
+# Aliases normalize to canonical keys before dispatch, so path encoding,
+# F1/F2 snapshots, restore, and replay are unchanged by alias use.
+normalize_key : Str -> Str
+normalize_key = |key|
+    if key == "A" or key == "left" or key == "Left" or key == "LEFT" or key == "<" or key == "arrowleft" or key == "ArrowLeft" { "a" }
+    else if key == "D" or key == "right" or key == "Right" or key == "RIGHT" or key == ">" or key == "arrowright" or key == "ArrowRight" { "d" }
+    else if key == "X" or key == "hold" or key == "Hold" or key == "HOLD" or key == "release" or key == "Release" or key == "RELEASE" { "x" }
+    else if key == "Z" or key == "roll" or key == "Roll" or key == "ROLL" or key == "reroll" or key == "Reroll" or key == "REROLL" { "z" }
+    else if key == "B" or key == "bank" or key == "Bank" or key == "BANK" { "b" }
+    else if key == "next" or key == "Next" or key == "NEXT" { "next" }
+    else if key == "new" or key == "New" or key == "NEW" { "new" }
+    else if key == "reset" or key == "Reset" or key == "RESET" { "reset" }
+    else if key == "M" { "m" }
+    else if key == "H" or key == "help" or key == "Help" or key == "HELP" { "h" }
+    else if key == "L" or key == "legend" or key == "Legend" or key == "LEGEND" { "l" }
+    else if key == "I" or key == "hint" or key == "Hint" or key == "HINT" { "i" }
+    else if key == "U" or key == "undo" or key == "Undo" or key == "UNDO" { "u" }
+    else if key == "R" or key == "lock" or key == "Lock" or key == "LOCK" { "r" }
+    else if key == "C" or key == "clear" or key == "Clear" or key == "CLEAR" { "c" }
+    else if key == "T" or key == "tack" or key == "Tack" or key == "TACK" { "t" }
+    else if key == "S" or key == "scout" or key == "Scout" or key == "SCOUT" { "s" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = normalize_key(raw_key)
     if key == "reset" { init_mode(m.seed, m.mode) }
-    else if key == "new" { init_mode((m.seed + 1) % 6000, m.mode) }
+    else if key == "new" or key == "next" { init_mode((m.seed + 1) % 6000, m.mode) }
     else if key == "m" { init_mode(m.seed, (m.mode + 1) % 3) }
     else if key == "mode:harbor" { init_mode(m.seed, 0) }
     else if key == "mode:channel" { init_mode(m.seed, 1) }
@@ -615,6 +639,7 @@ update = |m, _pid, key|
         apply_action_code(m, 100 + m.held)
     }
     else { m }
+}
 
 # ---- Escape-free ASCII UI (<= 78 cols) -------------------------------------
 
@@ -713,9 +738,9 @@ view_help = |m| {
         box_line("The other two dice score their sum as cargo (duplicates count!)."),
         box_line("Reach the charter quota before your final voyage ends."),
         box_border,
-        box_line("A / D  (left/right) : Move cursor across the 5 dice"),
-        box_line("X / Space (hold)    : Hold or release the die under cursor"),
-        box_line("Z / roll            : Reroll all unheld dice (3 rolls per voyage)"),
+        box_line("A/D or </> (left/right) : Move cursor across the 5 dice"),
+        box_line("X / Space (hold/release) : Hold or release die under cursor"),
+        box_line("Z (roll/reroll)     : Reroll all unheld dice (3 rolls/voyage)"),
         box_line("B / bank            : Bank a complete ship early (earns bonus)"),
         box_line("T / tack            : Helm Tack (+1 on cursor die, costs 1 Tack)"),
         box_line("S / scout           : Sonar peek at next 5 draws (0 RNG used)"),
@@ -725,7 +750,8 @@ view_help = |m| {
         box_line("I / hint            : Tactical advisor for the current hand"),
         box_line("L / legend          : Symbols, modes, winds and rank ladder"),
         box_line("M                   : Cycle Harbor -> Channel -> Tempest"),
-        box_line("RESET / NEW         : Replay same seed / advance to seed + 1"),
+        box_line("RESET / NEW / NEXT  : Replay same seed / advance to seed + 1"),
+        box_line("[< left][> right][Hold x][Roll z][Bank b][Next next]"),
         box_border,
     ])
 }
@@ -797,9 +823,24 @@ view_board = |m| {
     r4 = "${pad_right("'---'  '---'  '---'  '---'  '---'", 36)} | [${marker(4)}] Crew  4  | ${fleet_row(m, 2)}"
     r5 = "${pad_right(flags_row(m), 36)} | Cargo: ${pad_right(pts.to_str(), 5)} | ${fleet_row(m, 3)}"
     r6 = "${pad_right(cursor_row(m), 36)} | Hold:  ${count_held(m.held).to_str()}/5  | ${fleet_row(m, 4)}"
+    need = sub_floor(cfg.quota, m.score)
+    rolls_left = if m.phase == "in_progress" { sub_floor(3, m.rolls) } else { 0 }
+    missing = missing_roles_text(m.dice)
+    projected = m.score + pts
+    need_after_bank = sub_floor(cfg.quota, projected)
+    next_seed = (m.seed + 1) % 6000
+    feedback =
+        if m.phase == "delivered" { "*** DELIVERED *** Cargo ${m.score.to_str()}/${cfg.quota.to_str()} quota met! Press next for seed ${next_seed.to_str()}." }
+        else if m.phase == "short" { "*** SHORT *** Cargo ${m.score.to_str()}/${cfg.quota.to_str()} - need ${need.to_str()} more. Press next for seed ${next_seed.to_str()}." }
+        else if need == 0 { "Quota met (${m.score.to_str()}/${cfg.quota.to_str()}) | Rolls left: ${rolls_left.to_str()} | Missing: ${missing}" }
+        else { "Need ${need.to_str()} more cargo | Rolls left: ${rolls_left.to_str()} | Missing: ${missing}" }
+    bank_line =
+        if m.phase != "in_progress" { "Bank preview: none (run finished) - next=new seed, reset=replay" }
+        else if pts > 0 { "Bank preview: +${pts.to_str()} -> ${projected.to_str()}/${cfg.quota.to_str()} (need ${need_after_bank.to_str()} more after bank)" }
+        else { "Bank preview: none - missing ${missing} (need 6/5/4)" }
     advice =
-        if m.phase == "delivered" { "Cargo delivered! Beats ${cfg.quota.to_str()} quota. reset/new/M" }
-        else if m.phase == "short" { "Short delivery (${m.score.to_str()}/${cfg.quota.to_str()}). reset/new/M to retry" }
+        if m.phase == "delivered" { "Cargo delivered! Beats ${cfg.quota.to_str()} quota. Press next/reset/M" }
+        else if m.phase == "short" { "Short delivery (${m.score.to_str()}/${cfg.quota.to_str()}). Press next/reset/M to retry" }
         else if pts > 0 and m.held == 31 { "All held. Bank ${pts.to_str()} or release a die." }
         else if pts > 0 { "Bank ${pts.to_str()} cargo or risk a roll." }
         else if m.held == 31 { "Release a die to roll again." }
@@ -821,9 +862,12 @@ view_board = |m| {
         box_border,
         box_line(status_line),
         box_line("Advice: ${advice}"),
+        box_line(feedback),
+        box_line(bank_line),
         box_border,
+        box_line("[< left][> right][Hold x][Roll z][Bank b][Next next]"),
         box_line("A/D move X hold Z roll B bank T tack S scout R lock C clear U undo"),
-        box_line("I hint H help L legend M mode RESET replay NEW next seed"),
+        box_line("I hint H help L legend M mode RESET replay NEW/NEXT next seed"),
         box_border,
     ])
 }
@@ -970,7 +1014,7 @@ view_ok = |m| {
     is_escape_free_ascii(rendered) and max_line_len(rendered) <= 78 and str_len(rendered) > 0
 }
 
-# ---- Authored tests (34 expects) -------------------------------------------
+# ---- Authored tests (38 expects) -------------------------------------------
 
 # 1. Original init & unknown/invalid input guard (oracle: baseline spec)
 expect init(0).dice == [2, 5, 3, 5, 5] and play(init(0), "b?") == init(0)
@@ -1233,4 +1277,57 @@ expect {
         and Str.contains(view(after_v1), "Petrel")
         and Str.contains(view(after_v1), "Tern")
         and Str.contains(view(after_v1), "[+]1 Petrel")
+}
+
+# 35. Arrow/word/uppercase aliases equal canonical keys (oracle: normalization)
+expect {
+    ready = play(init(0), "dxz")
+    held_one = update(init(0), 1, "x")
+    update(init(0), 1, "<") == update(init(0), 1, "a")
+        and update(init(0), 1, ">") == update(init(0), 1, "d")
+        and update(init(0), 1, "Left") == update(init(0), 1, "a")
+        and update(init(0), 1, "RIGHT") == update(init(0), 1, "d")
+        and update(held_one, 1, "release") == init(0)
+        and update(init(0), 1, "reroll") == update(init(0), 1, "z")
+        and update(init(0), 1, "Z") == update(init(0), 1, "z")
+        and update(ready, 1, "BANK") == update(ready, 1, "b")
+        and update(ready, 1, "Bank") == update(ready, 1, "b")
+        and restore(snapshot(update(ready, 1, "BANK"))) == update(ready, 1, "b")
+}
+
+# 36. Button row and live feedback: need-N, rolls left, missing roles, bank
+# preview (oracle: seed 0 opens [2,5,3,5,5], roll 1 of 3, score 0/14)
+expect {
+    board = view(init(0))
+    ready_board = view(play(init(0), "dxz"))
+    Str.contains(board, "[< left][> right][Hold x][Roll z][Bank b][Next next]")
+        and Str.contains(board, "Need 14 more cargo")
+        and Str.contains(board, "Rolls left: 2")
+        and Str.contains(board, "Missing: Ship(6) Crew(4)")
+        and Str.contains(board, "Bank preview: none - missing Ship(6) Crew(4)")
+        and Str.contains(ready_board, "Bank preview: +3 -> 3/14 (need 11 more after bank)")
+        and view_ok(init(0))
+}
+
+# 37. Next after delivered/short starts a fresh seed+1 game (oracle: seed ring;
+# no tally is stored, so F1 restore equality is preserved exactly)
+expect {
+    lost = land({ ..init(0), voyages: 2 })
+    update(flotilla, 1, "next") == init(1)
+        and update(flotilla, 1, "Next") == init(1)
+        and update(lost, 1, "next") == init(1)
+        and update(flotilla, 1, "next").phase == "in_progress"
+        and update(flotilla, 1, "next").score == 0
+        and restore(snapshot(update(flotilla, 1, "next"))) == init(1)
+}
+
+# 38. Seed-zero route still delivers 15 and shows the win banner (oracle:
+# dxzb / dxdxzz / ddxdxzdxz route from the README)
+expect {
+    route = play(init(0), "dxzbdxdxzzddxdxzdxz")
+    route.phase == "delivered" and route.score == 15
+        and Str.contains(view(route), "*** DELIVERED ***")
+        and Str.contains(view(route), "Press next for seed 1")
+        and Str.contains(view(play(init(0), "dxzb")), "Need 11 more cargo")
+        and view_ok(route)
 }

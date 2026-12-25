@@ -14,7 +14,9 @@ import kit.Record
 # rolls one square a beat until a rock, an edge or a standing piece stops
 # it, tipping that piece. A falling piece or a rolling ball that reaches a
 # flag knocks it down. Rocks stop everything. Knock down every flag to win;
-# if the chain dies first, the course is lost.
+# if the chain dies first, the course is lost. After either ending, N (next)
+# deals the next course at the same level and reset/retry replays this one;
+# Z lifts every placed piece back into the box.
 Event : { due : U64, ball : Bool, cell : U64, dir : U64 }
 Model : {
     seed : U64, difficulty : U64, field : List(U64), starter : U64, heading : U64, cursor : U64,
@@ -273,9 +275,37 @@ clear = |m|
         { ..emptied, path: "${m.path}c" }
     }
 
+## Z lifts every placed piece back into the box (starter stays).
+clear_all : Model -> Model
+clear_all = |m|
+    if placed(m) == 0 { m }
+    else {
+        emptied = List.fold(RocList.indices(List.len(m.field)), m, |state, c| if c != m.starter and standing(field_at(state, c)) { put(state, c, open_square) } else { state })
+        { ..emptied, path: "${m.path}z" }
+    }
+
+## Word, arrow and uppercase aliases normalize to the canonical tape keys,
+## so snapshots only ever record w/a/s/d/f/c/z/x/v and dots.
+normalize : Str -> Str
+normalize = |key|
+    if key == "up" or key == "W" { "w" }
+    else if key == "down" or key == "S" { "s" }
+    else if key == "left" or key == "A" { "a" }
+    else if key == "right" or key == "D" { "d" }
+    else if key == "place" or key == "cycle" or key == "F" { "f" }
+    else if key == "clear" or key == "C" { "c" }
+    else if key == "clear-all" or key == "clear_all" or key == "clearall" or key == "Z" { "z" }
+    else if key == "tip" or key == "X" { "x" }
+    else if key == "level" or key == "difficulty" or key == "V" { "v" }
+    else if key == "next" or key == "N" { "n" }
+    else if key == "retry" { "reset" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw_key| {
+    key = normalize(raw_key)
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "n" and (m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path) { start(m.seed + 1, m.difficulty) }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
     else if RocCap.is_beat(key) { if m.running { tick({ ..m, path: "${m.path}." }) } else { m } }
     else if m.running { m }
@@ -283,8 +313,10 @@ update = |m, _pid, key|
     else if key == "v" { if m.path == "" { start(m.seed, 1 + m.difficulty % 3) } else { m } }
     else if key == "f" { cycle(m) }
     else if key == "c" { clear(m) }
+    else if key == "z" { clear_all(m) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 200)
@@ -326,11 +358,15 @@ board = |m| {
 }
 
 notice : Model -> Str
-notice = |m|
-    if m.phase == "won" { "Every flag is down!" }
-    else if m.phase == "lost" { "The chain stopped short. Reset to try again." }
-    else if m.running { "The chain is running." }
-    else { "Lay pieces with F, then X tips the starter." }
+notice = |m| {
+    left = List.count_if(m.field, |f| f == flag)
+    if m.phase == "won" { "*** YOU WIN! Every flag is down! Score ${points(m).to_str()} pts ***" }
+    else if m.phase == "lost" { "*** CHAIN DIED - ${left.to_str()} flag(s) still standing. Score ${points(m).to_str()} pts ***" }
+    else if m.running { "The chain is running - ${left.to_str()} flag(s) still standing." }
+    else if placed(m) >= budget(m.difficulty) { "Box empty: clear (c) or clear-all (z) to reuse pieces." }
+    else if placed(m) == 0 { "Hint: starter falls ${compass(m.heading)} - lay a piece in its path, then tip (x)." }
+    else { "${left.to_str()} flag(s) to knock down. Tip (x) when the chain looks ready." }
+}
 
 view : Model -> Str
 view = |m| {
@@ -338,11 +374,13 @@ view = |m| {
     downs = List.count_if(m.field, |f| f == downed)
     status = "Starter falls ${compass(m.heading)}  Pieces ${pieces.to_str()} of ${budget(m.difficulty).to_str()}  Flags ${downs.to_str()} of ${flag_count(m.difficulty).to_str()}"
     hint =
-        if m.phase != "in_progress" { "Reset to try again" }
+        if m.phase == "won" { "[next] next course   [reset] replay this course" }
+        else if m.phase == "lost" { "[retry/reset] try again   [next] next course" }
         else if m.running { "Watch the chain" }
-        else if m.path == "" { "WASD move  F piece  C clear  X tip  V level" }
-        else { "WASD move  F piece  C clear  X tip" }
-    "DOMINO TOPPLE  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${status}\n${board(m)}\n${notice(m)}\n${hint}"
+        else if m.path == "" { "WASD/arrows move  F place  C clear  Z clear-all  X tip  V level" }
+        else { "WASD/arrows move  F place  C clear  Z clear-all  X tip" }
+    buttons = "[up][down][left][right] [place f] [clear c] [all z] [tip x] [next n]"
+    "DOMINO TOPPLE  ${level(m)}  course ${(m.seed + 1).to_str()}/${seed_count.to_str()}  tick ${m.clock.to_str()}  Score ${points(m).to_str()} pts\n${status}\n${board(m)}\n${notice(m)}\n${hint}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -427,3 +465,25 @@ expect {
 }
 expect Str.contains(view(init(0)), "Starter falls south  Pieces 0 of 24  Flags 0 of 3")
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":1220")
+
+## Aliases normalize to canonical tape keys; snapshots stay canonical.
+expect update(init(0), 1, "down") == update(init(0), 1, "s") and update(init(0), 1, "S") == update(init(0), 1, "s")
+expect update(play(init(0), "s"), 1, "place") == play(init(0), "sf") and update(play(init(0), "s"), 1, "cycle") == play(init(0), "sf")
+expect update(play(init(0), "sf"), 1, "clear") == play(init(0), "sfc") and update(init(0), 1, "tip") == play(init(0), "x")
+expect update(init(0), 1, "level").difficulty == 3 and update(init(0), 1, "next") == init(0)
+## Clear-all lifts placed pieces, records z on the tape, and restores.
+expect {
+    out = play(init(0), "sfdfz")
+    placed(out) == 0 and out.path == "sfdfz" and restore(snapshot(out)) == out and update(play(init(0), "sfdf"), 1, "clear-all") == out
+}
+## Reset/retry keeps the level; next after an ending deals seed+1 at it.
+expect update(start(0, 3), 1, "reset") == start(0, 3) and update(start(0, 3), 1, "retry") == start(0, 3)
+expect {
+    lost = play(init(0), "x..")
+    update(lost, 1, "next") == start(1, 2) and update(lost, 1, "n") == start(1, 2) and update(lost, 1, "retry") == init(0)
+}
+expect update(play(init(0), route_zero), 1, "next") == start(1, 2)
+## View carries score, button row and end banners with the way onward.
+expect Str.contains(view(init(0)), "Score 0 pts") and Str.contains(view(init(0)), "[place f]") and Str.contains(view(init(0)), "[next n]")
+expect Str.contains(view(play(init(0), route_zero)), "YOU WIN!") and Str.contains(view(play(init(0), route_zero)), "[next] next course")
+expect Str.contains(view(play(init(0), "x..")), "3 flag(s) still standing") and Str.contains(view(play(init(0), "x..")), "[retry/reset]")

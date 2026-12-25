@@ -4,16 +4,21 @@ Bring home at least 14 cargo points across three voyages. Each ship needs a 6, a
 
 ## Play
 
-Inputs are matched as exact lowercase strings:
+The board shows a button row — `[< left][> right][Hold x][Roll z][Bank b][Next next]` — plus live feedback: how much more cargo you need (`Need N more cargo`), rolls left in the voyage, which ship/captain/crew roles are still missing, and a bank preview (`Bank preview: +3 -> 3/14 (need 11 more after bank)`, or why banking is not available yet). Text input keeps working as before (host default controls, text box, or terminal).
 
-- The first roll of each voyage is automatic. Use `a` and `d` to move the cursor among the five dice.
-- Use `x` to hold a die or release it. Holds persist until you release them or the voyage ends.
-- Use `z` to reroll every free die, from left to right. At least one die must be free (`held < 31`). The third roll settles automatically.
-- Use `b` to bank a complete ship early (`cargo > 0`). The next voyage starts with a fresh hand.
+Canonical keys are `a`/`d`/`x`/`z`/`b`, and aliases normalize to them before dispatch, so snapshots, restore, and replay are unchanged by alias use:
+
+- The first roll of each voyage is automatic. Use `a`/`d`, `<`/`>`, or `left`/`right` to move the cursor among the five dice.
+- Use `x`, `hold`, or `release` (or Space) to hold a die or release it. Holds persist until you release them or the voyage ends.
+- Use `z`, `roll`, or `reroll` to reroll every free die, from left to right. At least one die must be free (`held < 31`). The third roll settles automatically.
+- Use `b` or `bank` to bank a complete ship early (`cargo > 0`). The next voyage starts with a fresh hand.
+- Uppercase forms (`A`, `D`, `X`, `Z`, `B`, `BANK`, `NEXT`, ...) work too.
 - Use `reset` to play the same starting seed (`seed % 6000`) again.
+- Use `next` (or `new`) to start a fresh game at `seed + 1` (mod 6000), keeping the current charter mode. This is the way onward after a run ends; no matches/wins tally is stored, so `F1` snapshot/restore equality is preserved exactly.
+- Extra keys: `r`/`lock` auto-lock, `c`/`clear`, `t`/`tack`, `s`/`scout`, `u`/`undo`, `i`/`hint`, `h`/`help`, `l`/`legend`, `m` cycles Harbor/Channel/Tempest.
 - Use `records` (`roc-stdio` wrapper only) to inspect the `Game.program.records` JSON instead of the board view.
 
-Once all three voyages settle (`phase` becomes `"delivered"` or `"short"`), gameplay keys are ignored until `reset`.
+Once all three voyages settle (`phase` becomes `"delivered"` or `"short"`), the board shows a `*** DELIVERED ***` or `*** SHORT ***` banner with the final cargo versus quota. Gameplay keys are then ignored, but `next` starts the next seed and `reset` replays the same seed — there is no dead end.
 
 A plus beside a role means the current hand includes it. You can still lose that die on a reroll unless you hold it. Missing any role at settlement scores zero for the voyage. The previous hand and its cargo stay visible when the next voyage opens.
 
@@ -45,7 +50,7 @@ Declared in `app.toml`:
 
 Build and test commands (from `pkgs/id/`):
 
-- `roc test apps/fleet-five/game/main.roc` — runs the 34 inline `expect` tests in `game/Game.roc` covering initial rolls, hold locking, banking, `delivered`/`short` outcomes, `records`, `reset`, and `F1` snapshot round-trips/rejection.
+- `roc test apps/fleet-five/game/main.roc` — runs the 38 inline `expect` tests in `game/Game.roc` covering initial rolls, hold locking, banking, `delivered`/`short` outcomes, `records`, `reset`, `F1` snapshot round-trips/rejection, alias/canonical equivalence, the button row and live feedback, `next` after a finished run, and the seed-zero route still delivering 15.
 - `apps/fleet-five/program/build.sh` — builds the `roc-world` target.
 - `apps/fleet-five/web/build.sh` — builds `web/fleet-five-web.wasm`.
 - `apps/fleet-five/stdio/build.sh` — builds the `roc-stdio` binary.
