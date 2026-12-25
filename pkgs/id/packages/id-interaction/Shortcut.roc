@@ -11,7 +11,7 @@ Shortcut := {}.{
         modifiers : Modifiers,
     }
 
-    Platform : [Mac, Other]
+    Platform := [Mac, Other].{}
 
     ## Empty modifier set.
     none : Modifiers
