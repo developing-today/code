@@ -73,7 +73,9 @@ SELECT
 QUARANTINES = """
 SELECT priority, count(*) AS blocked
 FROM tasks WHERE status='blocked' AND priority BETWEEN 1 AND 999
-  AND last_error LIKE 'quarantined by claim path%packet.priority%not on the design scale%'
+  AND instr(last_error, 'quarantined by claim path') = 1
+  AND instr(last_error, 'packet.priority') > 0
+  AND instr(last_error, 'not on the design scale') > 0
 GROUP BY priority ORDER BY priority
 """
 
@@ -198,7 +200,15 @@ def main(argv=None):
         sys.exit("Missing Actions credential CLOUDFLARE_API_TOKEN")
 
     def read(sql):
-        return parity._read_d1(sql, cf)
+        try:
+            return parity._read_d1(sql, cf)
+        except parity.ParityError as exc:
+            labels = {
+                TASKS: "tasks", TRANSITIONS: "transitions", DRAIN: "drain",
+                REFRESH: "refresh", WATERMARK: "watermark", SNAPSHOTS: "heads",
+                LEASES: "lease consistency", QUARANTINES: "quarantines",
+            }
+            raise parity.ParityError(f"{labels.get(sql, 'unknown')}: {exc}") from None
 
     if plane == "d1":
         print("incident_tasks", json.dumps(read(TASKS)))
