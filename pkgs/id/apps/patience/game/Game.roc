@@ -142,7 +142,7 @@ finalize = |before, after|
     }
 
 win_message : Model -> Str
-win_message = |model| "You win in ${model.moves.to_str()} moves - Grade ${grade_of(model)}! Press [Next] for deal ${(model.deal + 1).to_str()}.
+win_message = |model| "You win in ${model.moves.to_str()} moves - Grade ${grade_of(model)}! Press [Next] for deal ${(model.deal + 1).to_str()}."
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
@@ -881,7 +881,7 @@ expect {
 # Arcade pass: hint cost, undo/redo, aliases, next/restart, legacy restore.
 expect {
     hinted = update(init(3), 1, "Hint")
-    hinted.hints == 1 and Str.contains(hinted.message, "move 4 > 7") and
+    hinted.hints == 1 and Str.contains(hinted.message, "move 4>7") and
         score_of(update(hinted, 1, "4>7")) < score_of(run(3, ["4>7"]))
 }
 expect {
@@ -894,9 +894,9 @@ expect {
 }
 expect run(3, [" 4 > 7 "]) == run(3, ["4>7"]) and run(3, ["Draw"]) == run(3, ["draw"]) and Str.contains(update(init(3), 1, "waste>foundation").message, "not legal")
 expect {
-    restarted = run(3, ["4>7", "restart"])
+    replayed = run(3, ["4>7", "restart"])
     nexted = update(whole, 1, "next")
-    restarted.moves == 0 and restarted.stock == init(3).stock and restarted.deal == 1 and
+    replayed.moves == 0 and replayed.stock == init(3).stock and replayed.deal == 1 and
         nexted.seed == 4 and nexted.deal == 2 and nexted.wins == 1 and nexted.moves == 0
 }
 expect {
