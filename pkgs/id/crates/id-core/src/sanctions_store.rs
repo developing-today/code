@@ -74,6 +74,7 @@ pub enum ListVersionState {
 /// What validation established about a version, recorded at
 /// validation time so the activation decision is auditable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ValidationRecord {
     /// Hex of the supplier verifying key the signature checked
     /// against.
@@ -90,6 +91,7 @@ pub struct ValidationRecord {
 /// One version in the store: the immutable list content plus its
 /// lifecycle bookkeeping.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StoredListVersion {
     /// The list content as supplied. Never edited after staging,
     /// except the store closing `effective_to` when a newer
@@ -281,6 +283,7 @@ fn decode_signature(id: &str, version: u64, hex: &str) -> Result<Signature, List
 /// number of lists; each list's versions are keyed by their
 /// monotone version number.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListVersionStore {
     lists: BTreeMap<String, BTreeMap<u64, StoredListVersion>>,
 }
