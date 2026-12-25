@@ -423,7 +423,7 @@ impl AdMinter {
         let signed = ad.sign(&self.key);
         let bytes = serde_json::to_vec(&signed).map_err(std::io::Error::other)?;
         *slot = Some(MintedAd {
-            transports: ad.transports.clone(),
+            transports: ad.transports,
             signed,
             bytes: bytes.clone(),
         });

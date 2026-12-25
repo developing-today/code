@@ -1219,8 +1219,8 @@ mod tests {
         for event in chain.iter().cloned() {
             loser_first.receive(event).unwrap();
         }
-        loser_first.receive(loser_event.clone()).unwrap();
-        let refreshed = loser_first.receive(winner_event.clone()).unwrap();
+        loser_first.receive(loser_event).unwrap();
+        let refreshed = loser_first.receive(winner_event).unwrap();
 
         let expected_members = vec![(AuthId::Key(key(7)), Access::manage())];
         for layer in [&winner_first, &loser_first] {
