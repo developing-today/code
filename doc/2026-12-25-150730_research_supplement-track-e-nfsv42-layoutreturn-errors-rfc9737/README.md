@@ -12,6 +12,7 @@ RFC 9737 extends the Parallel NFS (pNFS) Flexible File Layout (RFC 8435) for NFS
 ## 2. Grace-Period Recovery & Stateid Semantics (E904)
 
 ### 2.1 Anonymous Stateid Protocol Rules (Section 2)
+
 - During the MDS restart grace period, clients MUST stop normal layout I/O (RFC 8881 Section 12.7.4), and prior layout stateids are no longer valid.
 - To report DS write errors that occurred during the MDS outage, the client sends `LAYOUTRETURN` carrying `ff_ioerr4` error details with `lrf_stateid` set to the **anonymous stateid of all zeros** (RFC 8881 Section 8.2.3).
 - **Strict Grace-Window Enforcement**:
@@ -21,7 +22,9 @@ RFC 9737 extends the Parallel NFS (pNFS) Flexible File Layout (RFC 8435) for NFS
 - If the layout reported in `LAYOUTRETURN` does not match the current mirror instances for the file, the MDS MUST ignore the `LAYOUTRETURN` and resilver the file.
 
 ### 2.2 Write-Intent Tracking & Resilvering Trigger (Section 2.1)
+
 The MDS MUST persist and replay outstanding write intents (`LAYOUTIOMODE4_RW`) and resilvering intents across restarts:
+
 1. Client reclaims with `CLAIM_PREVIOUS` and reports no errors -> MDS MUST NOT resilver.
 2. Client reports an error via anonymous `LAYOUTRETURN` -> MDS MUST fence the file (RFC 8435 Section 2.2), record resilvering intent, release the write intent, and start resilvering once all write intents clear.
 3. Client neither reclaims nor reports an error before grace ends -> MDS MUST resilver (defaulting to conservative recovery).
@@ -30,6 +33,7 @@ The MDS MUST persist and replay outstanding write intents (`LAYOUTIOMODE4_RW`) a
 ## 3. Backward Compatibility & Version Negotiation (E905)
 
 Section 2.2 defines a clean capability probe without adding new protocol versions:
+
 - Clients that do not send anonymous `LAYOUTRETURN` experience unchanged MDS behavior.
 - An older MDS that does not implement RFC 9737 MUST return `NFS4ERR_BAD_STATEID`; upon receiving `NFS4ERR_BAD_STATEID` during grace recovery, a client falls back gracefully to the legacy behavior (omitting error reports so the MDS resilvers conservatively).
 

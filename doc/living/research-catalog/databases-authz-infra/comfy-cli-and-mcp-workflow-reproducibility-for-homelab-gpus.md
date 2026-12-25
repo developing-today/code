@@ -40,13 +40,13 @@ In [`Comfy-Org/ComfyUI`](https://www.greptile.com/grepository/comfy-org/comfyui/
 
 ## Comparison: Local Homelab GPU vs. Comfy Cloud Burst vs. Hybrid Routing
 
-| Dimension | Local Homelab GPU (`--where local`) | `Comfy Cloud` (`--where cloud`) | Hybrid (`comfy-cli` + `extra_model_paths.yaml`) |
-| --- | --- | --- | --- |
-| Execution Cost | Zero per-run credits; homelab power & VRAM | Consumes Comfy Cloud credits / subscription | Free local baseline; paid cloud only for overflow/partner nodes |
-| Model Storage | Shared `LINSTOR`/NFS mount via `extra_model_paths.yaml` | Managed by Comfy Cloud; uploaded refs expire in 24 h | Single shared read-only weight pool on cluster + on-demand cloud upload |
-| Air-Gapped / Offline | Full support (`--offline` disables partner API nodes) | Requires internet + OAuth / `COMFY_API_KEY` | Local works offline; cloud burst requires auth |
-| Determinism Control | Pinned `ComfyUI` commit + `comfy node snapshot` + seed + fixed CUDA/PyTorch | Upstream managed GPU/driver stack (minor float drift possible) | Pin CI golden regressions to `--where local`; use `--where cloud` for exploration |
-| Licensing Boundary | `ComfyUI` GPL-3.0; `Comfy Desktop` AGPL-3.0-or-later | Hosted SaaS boundary | Decouple via `comfy-cli --json` / MCP stdio/HTTP boundaries |
+| Dimension            | Local Homelab GPU (`--where local`)                                         | `Comfy Cloud` (`--where cloud`)                                | Hybrid (`comfy-cli` + `extra_model_paths.yaml`)                                   |
+| -------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Execution Cost       | Zero per-run credits; homelab power & VRAM                                  | Consumes Comfy Cloud credits / subscription                    | Free local baseline; paid cloud only for overflow/partner nodes                   |
+| Model Storage        | Shared `LINSTOR`/NFS mount via `extra_model_paths.yaml`                     | Managed by Comfy Cloud; uploaded refs expire in 24 h           | Single shared read-only weight pool on cluster + on-demand cloud upload           |
+| Air-Gapped / Offline | Full support (`--offline` disables partner API nodes)                       | Requires internet + OAuth / `COMFY_API_KEY`                    | Local works offline; cloud burst requires auth                                    |
+| Determinism Control  | Pinned `ComfyUI` commit + `comfy node snapshot` + seed + fixed CUDA/PyTorch | Upstream managed GPU/driver stack (minor float drift possible) | Pin CI golden regressions to `--where local`; use `--where cloud` for exploration |
+| Licensing Boundary   | `ComfyUI` GPL-3.0; `Comfy Desktop` AGPL-3.0-or-later                        | Hosted SaaS boundary                                           | Decouple via `comfy-cli --json` / MCP stdio/HTTP boundaries                       |
 
 ## Design Trade-Offs, Failure Modes & Benchmarks
 

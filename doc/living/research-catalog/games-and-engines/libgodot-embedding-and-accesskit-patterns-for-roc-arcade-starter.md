@@ -25,7 +25,7 @@ This article answers both `r1` open questions: how to throttle **AccessKit** upd
 In Rust hosts built on `winit` (or `egui-winit` / custom `wgpu` shells), **`accesskit_winit`** exposes an `Adapter` that bridges a semantic accessibility tree (`TreeUpdate`, `Node`, `Role`, `NodeId`) directly to platform-native accessibility APIs (AT-SPI2 on Linux, UI Automation on Windows, NSAccessibility on macOS, Android `AccessibilityNodeProvider`) while compiling cleanly as a no-op on unsupported targets ([`accesskit_winit` on crates.io](https://crates.io/crates/accesskit_winit/0.29.1), [Debian `rust-accesskit-winit 0.34.3` Review, Dec 18, 2026](https://dfsg-new-queue.debian.org/reviews/rust-accesskit-winit)).
 
 - **Lazy Activation (`update_if_active`)**: `Adapter::update_if_active(|| build_tree_update())` evaluates its closure **only after an assistive technology has requested the initial tree** via `ActivationHandler::request_initial_tree` ([`accesskit_winit::Adapter` Docs](https://librepvz.github.io/librePvZ/accesskit_winit/struct.Adapter.html), [`egui-winit` Integration](https://github.com/emilk/egui/blob/master/crates/egui-winit/src/lib.rs)). When no screen reader is running, the gameplay loop incurs **zero tree-building allocations**.
-- **60 FPS Overlay Throttling Strategy**: Even when a screen reader *is* active, pushing a full `TreeUpdate` every `16.67 ms` for ticking timers or score counters floods AT-SPI2/UIA and stalls voice synthesis. Enforce three rules in the `ROC Arcade` shell:
+- **60 FPS Overlay Throttling Strategy**: Even when a screen reader _is_ active, pushing a full `TreeUpdate` every `16.67 ms` for ticking timers or score counters floods AT-SPI2/UIA and stalls voice synthesis. Enforce three rules in the `ROC Arcade` shell:
   1. **Dirty-Bit Structural Diffing**: Emit incremental `TreeUpdate` patches only when focus moves, menu selection changes, a modal opens/closes, or a discrete state transition occurs—never unconditionally inside `redraw_requested`.
   2. **Debounced Live-Region Announcements**: Throttle rapidly changing HUD counters (score, timer, combo) to discrete milestones (e.g., `<= 2 Hz` or on round-end/pause) using `Live::Polite` rather than every simulation tick.
   3. **Reusable Scratch Buffers**: Pre-allocate a `Vec<(NodeId, Node)>` inside the shell UI struct and `.clear()` between incremental updates so steady-state updates avoid repeated allocator churn.
@@ -45,12 +45,12 @@ Crucially, `LibGodot` documents a hard architectural limitation: **because Godot
 
 Because `ROC Arcade` cartridges are pure functional state machines (`init -> State`, `step(State, Input) -> (State, List Cmd)`), our host library boundary can mirror LibGodot's clean external-driver lifecycle **without** the single-instance singleton trap:
 
-| Lifecycle Hook | `LibGodot` (`4.6` Desktop) | `ROC Arcade` Embeddable Host (`roc-arcade-host`) |
-| :--- | :--- | :--- |
+| Lifecycle Hook        | `LibGodot` (`4.6` Desktop)                                   | `ROC Arcade` Embeddable Host (`roc-arcade-host`)                                       |
+| :-------------------- | :----------------------------------------------------------- | :------------------------------------------------------------------------------------- |
 | **Instance Creation** | `gdextension_create_godot_instance(...)` (max 1 per process) | `RocCartridge::new(manifest, seed)` — **arbitrary N concurrent instances per process** |
-| **Frame Stepping** | Host drives `iteration()` loop | Host drives fixed `60 Hz` `step(input)` independently of render cadence |
-| **Surface Binding** | `Window::set_native_surface(RenderingNativeSurface)` | Host supplies borrowed `wgpu::TextureView` or headless RGBA framebuffer |
-| **Shutdown / Reset** | Global teardown of engine singletons | Drop struct (`Drop` impl); zero leaked process-wide state |
+| **Frame Stepping**    | Host drives `iteration()` loop                               | Host drives fixed `60 Hz` `step(input)` independently of render cadence                |
+| **Surface Binding**   | `Window::set_native_surface(RenderingNativeSurface)`         | Host supplies borrowed `wgpu::TextureView` or headless RGBA framebuffer                |
+| **Shutdown / Reset**  | Global teardown of engine singletons                         | Drop struct (`Drop` impl); zero leaked process-wide state                              |
 
 This lets **`Super`** (`pkgs/id-explorer/super/`) run live attract-mode previews for multiple cabinets simultaneously—or embed a live cartridge inside an **`id`** workspace pane—without spawning separate OS processes.
 

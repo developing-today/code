@@ -18,6 +18,7 @@
 Deploying a hardened **Envoy HTTP/3 `CONNECT-UDP`** (RFC 9298) ingress in front of `fleet` / `super` clusters gives native Rust and unrooted Android `id` clients a standards-compliant `UDP/443` relay fallback **without** requiring root `TUN` interfaces or custom relay daemons ([RFC 9298](https://www.rfc-editor.org/info/rfc9298/), [MASQUE & CONNECT-UDP Proxy Security Hardening](https://www.systemshardening.com/articles/network/masque-connect-udp-proxy-security/)).
 
 This promotion resolves the three open architecture questions from the starter draft:
+
 1. **`quiche` vs. `quinn` Client Stack**: Keep `id` native/Android clients on pure-Rust **`quinn`** (`quinn-proto >= 0.11.19`) for zero C++ FFI portability, while noting that **RFC 9298 §6.1** forbids falling back to reliable HTTP/3 `DATAGRAM` capsules for oversized payloads (preventing TCP-style nested loss oscillation).
 2. **Envoy DNS-Rebinding & SSRF Defense**: Codify the 5-control Envoy hardening profile plus a 4-case DNS-rebinding validation suite (`169.254.169.254`, `fd00:ec2::254`, RFC 1918, percent-encoded IPv6 literals).
 3. **Inbound Reverse-Tunnel Standards (Late 2026)**: **`draft-ietf-masque-connect-udp-listen-16`** (`CONNECT-UDP Bind`) has achieved working interop (`go-quic` ↔ Google `QUICHE`) and is nearing final standardization, whereas **`draft-rosomakho-masque-reverse-connect-01`** (published Jun 21, 2026; expired Dec 23, 2026) remains an early individual work-in-progress draft ([draft-ietf-masque-connect-udp-listen-16](https://datatracker.ietf.org/doc/draft-ietf-masque-connect-udp-listen/), [draft-rosomakho-masque-reverse-connect-01](https://datatracker.ietf.org/doc/html/draft-rosomakho-masque-reverse-connect)).
@@ -29,31 +30,31 @@ When carrying inner Iroh QUIC datagrams inside an outer HTTP/3 `CONNECT-UDP` tun
 1. **No Reliable Capsule Fallback on MTU Exceedance (RFC 9298 §6.1)**: Outer QUIC `DATAGRAM` frames (RFC 9221) cannot be fragmented. If an inner Iroh QUIC packet exceeds the outer Path MTU, the proxy **SHOULD NOT** fall back to a reliable `DATAGRAM` capsule—it **SHOULD** drop the packet and signal ICMP Packet Too Big so inner DPLPMTUD shrinks the payload ([RFC 9298](https://www.rfc-editor.org/info/rfc9298/)).
 2. **Tunnel Reaper Cadence vs. Long-Lived Iroh Sessions**: Enforcing Envoy's recommended `idle_timeout: 30s` and `max_stream_duration: 3600s` requires the `id` client's `CONNECT-UDP` wrapper to maintain lightweight QUIC keepalives (or accept transparent reconnects after idle) and proactively establish a replacement `CONNECT-UDP` stream before the 3600-second forced re-auth cutoff ([MASQUE & CONNECT-UDP Proxy Security Hardening](https://www.systemshardening.com/articles/network/masque-connect-udp-proxy-security/)).
 
-| Dimension | `cloudflare/quiche 0.30.2` | `quinn 0.11.12` / `quinn-proto >= 0.11.19` |
-| :--- | :--- | :--- |
-| **Datagram & Buffer Model** | Sans-I/O with zero-copy `BufFactory` (`dgram_send_buf`/`dgram_recv_buf`) and RFC 9297 `h3::WireErrorCode::DatagramError` | Tokio async + `quinn-udp` GSO/GRO/ECN batching; native Iroh transport foundation |
-| **TLS & Build Graph** | `boring-rs 5.x` (PQ enabled by default; multi-packet `ClientHello` watchout; C++ runtime link for static C) | Pure Rust `rustls 0.23` (`aws-lc-rs` / `ring`); clean Nix/Android cross-compile |
+| Dimension                      | `cloudflare/quiche 0.30.2`                                                                                                                                        | `quinn 0.11.12` / `quinn-proto >= 0.11.19`                                              |
+| :----------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| **Datagram & Buffer Model**    | Sans-I/O with zero-copy `BufFactory` (`dgram_send_buf`/`dgram_recv_buf`) and RFC 9297 `h3::WireErrorCode::DatagramError`                                          | Tokio async + `quinn-udp` GSO/GRO/ECN batching; native Iroh transport foundation        |
+| **TLS & Build Graph**          | `boring-rs 5.x` (PQ enabled by default; multi-packet `ClientHello` watchout; C++ runtime link for static C)                                                       | Pure Rust `rustls 0.23` (`aws-lc-rs` / `ring`); clean Nix/Android cross-compile         |
 | **Empirical MASQUE Benchmark** | Evaluated in ANRW '26 (Holzinger et al.): ~500 Mbit/s TUN-bound baseline; outer QUIC CC cut E2E loss dramatically vs. WireGuard (`42.34%`) and OpenVPN (`40.53%`) | No comparable ANRW '26 MASQUE VPN benchmark published yet; requires local lab profiling |
-| **Recommended Role** | Server-side / edge C-FFI or custom `io_uring` gateways | `id` native Rust & unrooted Android clients (zero root `TUN` needed) |
+| **Recommended Role**           | Server-side / edge C-FFI or custom `io_uring` gateways                                                                                                            | `id` native Rust & unrooted Android clients (zero root `TUN` needed)                    |
 
 ## 3. Envoy Hardening & DNS-Rebinding Validation Matrix
 
 An Envoy `HttpConnectionManager` (`codec_type: HTTP3`, `upgrade_type: connect-udp`) serving `/.well-known/masque/udp/{host}/{port}/` must enforce all five May 2026 controls ([MASQUE & CONNECT-UDP Proxy Security Hardening](https://www.systemshardening.com/articles/network/masque-connect-udp-proxy-security/)):
 
 1. **HTTP/3-Layer Auth**: Require `Authorization: Bearer <tenant-token>` or client mTLS prior to tunnel accept; forward `x-tenant` for audit logs.
-2. **Proxy-Side DNS + Post-Resolution Denylist**: Resolve `<host>` *only* at the proxy and check the resolved IP against a denylist (`169.254.169.254`, `fd00:ec2::254`, RFC 1918, link-local) plus a positive tenant FQDN allowlist.
+2. **Proxy-Side DNS + Post-Resolution Denylist**: Resolve `<host>` _only_ at the proxy and check the resolved IP against a denylist (`169.254.169.254`, `fd00:ec2::254`, RFC 1918, link-local) plus a positive tenant FQDN allowlist.
 3. **Two-Tier Rate Limits**: `envoy.filters.http.local_ratelimit` on capsules + `envoy.filters.http.admission_control` on concurrent tunnels (`50` concurrent tunnels/tenant, `50k` datagrams/sec, `100 Mbit/s` sustained).
 4. **Idle & Max-Duration Reapers**: `idle_timeout: 30s`, `max_stream_duration: 3600s`.
 5. **SIEM Wire-Shape Alerts**: `>10x` 30-day p95 datagram rate, `downstream:upstream` byte ratio `>100` (reflection), target resolving to private IP, or `>100/min` unauthenticated `CONNECT-UDP` requests from one IP.
 
 ### Mandatory DNS-Rebinding & SSRF Test Cases
 
-| Test Case | Attack Vector | Expected Hardened Envoy Outcome |
-| :--- | :--- | :--- |
-| **Dual-A Record Bypass** | Allowlisted FQDN returns both a public IP and `169.254.169.254` | Post-resolution IP check rejects the tunnel and emits a private-IP SIEM alert |
-| **TTL=0 Rebind Flip** | First lookup returns public IP; second lookup flips to `10.0.0.1` | Proxy resolves once per `CONNECT-UDP` establishment and pins the validated target IP for the stream's lifetime (never re-resolving unchecked) |
-| **IPv6 & IPv4-Mapped Literals** | Percent-encoded IPv6 URI (`2001%3Adb8%3A%3A42`, `%3A%3Affff%3A169.254.169.254`, `fd00%3Aec2%3A%3A254`) per RFC 9298 §3 | Decode percent-encoding and canonicalize IPv4-mapped IPv6 addresses before denylist matching |
-| **UDP Amplification Probe** | Spoofed/high-amplification target yields `downstream:upstream` byte ratio `>100` | Capsule rate limiter caps burst at `50k` dgram/s / `100 Mbit/s` and SIEM fires reflection alert |
+| Test Case                       | Attack Vector                                                                                                          | Expected Hardened Envoy Outcome                                                                                                               |
+| :------------------------------ | :--------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dual-A Record Bypass**        | Allowlisted FQDN returns both a public IP and `169.254.169.254`                                                        | Post-resolution IP check rejects the tunnel and emits a private-IP SIEM alert                                                                 |
+| **TTL=0 Rebind Flip**           | First lookup returns public IP; second lookup flips to `10.0.0.1`                                                      | Proxy resolves once per `CONNECT-UDP` establishment and pins the validated target IP for the stream's lifetime (never re-resolving unchecked) |
+| **IPv6 & IPv4-Mapped Literals** | Percent-encoded IPv6 URI (`2001%3Adb8%3A%3A42`, `%3A%3Affff%3A169.254.169.254`, `fd00%3Aec2%3A%3A254`) per RFC 9298 §3 | Decode percent-encoding and canonicalize IPv4-mapped IPv6 addresses before denylist matching                                                  |
+| **UDP Amplification Probe**     | Spoofed/high-amplification target yields `downstream:upstream` byte ratio `>100`                                       | Capsule rate limiter caps burst at `50k` dgram/s / `100 Mbit/s` and SIEM fires reflection alert                                               |
 
 ## 4. Inbound Reverse-Tunnel Standards Maturity (Late 2026)
 

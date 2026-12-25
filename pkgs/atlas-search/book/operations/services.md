@@ -83,15 +83,15 @@ Every route except `/health` and `/version` is gated. REST routes use the shared
 
 ### Bindings, variables, and secrets (names only)
 
-| Binding / variable  | Kind           | Target / value                                                                                                                                                                                                                 |
-| ------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `QUERY_CACHE`       | Durable Object | Class `QueryCache` in this Worker, SQLite-backed (`new_sqlite_classes`, migration tag `v1`) — the per-query cache; see [The service and the Worker](../concepts/service-and-worker.md)                                         |
-| `HOT_CACHE`         | D1 database    | Database `atlas-hot-cache`, id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb`; its migrations also hold the Atlas Worker version registry                                                                                              |
-| `SERVICE_BASE`      | Plain variable | `https://atlas-search.security.cab` — the tunnel hostname of the laptop service. Every service call is `fetch` against this base                                                                                               |
-| `WATERMARK`         | Durable Object   | Class `WatermarkCoordinator` in `wrangler.toml` (`new_sqlite_classes`, migration tag `v2`, #18630) — tracks the highest service `corpus_watermark` |
-| `HOT_CACHE_ENABLED` | Plain variable   | `"false"` as committed. Only the literal string `"true"` enables the D1 store — and today that still changes nothing, because the store is not wired into the request path (#13105); see [Troubleshooting](troubleshooting.md) |
-| `VERSION`           | Plain variable   | `"unknown"` in `wrangler.toml`; stamped with `GITHUB_SHA` by `cloudflare.config.ts` and reported by `GET /version` (#15793) |
-| `CF_VERSION_METADATA` | Version metadata | `[version_metadata]` binding in `wrangler.toml` and `cloudflare.config.ts` (#18610); adds Cloudflare version id and tag to `GET /version` |
+| Binding / variable    | Kind             | Target / value                                                                                                                                                                                                                 |
+| --------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `QUERY_CACHE`         | Durable Object   | Class `QueryCache` in this Worker, SQLite-backed (`new_sqlite_classes`, migration tag `v1`) — the per-query cache; see [The service and the Worker](../concepts/service-and-worker.md)                                         |
+| `HOT_CACHE`           | D1 database      | Database `atlas-hot-cache`, id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb`; its migrations also hold the Atlas Worker version registry                                                                                              |
+| `SERVICE_BASE`        | Plain variable   | `https://atlas-search.security.cab` — the tunnel hostname of the laptop service. Every service call is `fetch` against this base                                                                                               |
+| `WATERMARK`           | Durable Object   | Class `WatermarkCoordinator` in `wrangler.toml` (`new_sqlite_classes`, migration tag `v2`, #18630) — tracks the highest service `corpus_watermark`                                                                             |
+| `HOT_CACHE_ENABLED`   | Plain variable   | `"false"` as committed. Only the literal string `"true"` enables the D1 store — and today that still changes nothing, because the store is not wired into the request path (#13105); see [Troubleshooting](troubleshooting.md) |
+| `VERSION`             | Plain variable   | `"unknown"` in `wrangler.toml`; stamped with `GITHUB_SHA` by `cloudflare.config.ts` and reported by `GET /version` (#15793)                                                                                                    |
+| `CF_VERSION_METADATA` | Version metadata | `[version_metadata]` binding in `wrangler.toml` and `cloudflare.config.ts` (#18610); adds Cloudflare version id and tag to `GET /version`                                                                                      |
 
 Secrets are uploaded with each new version by the Atlas programme workflow; values are never in either config file:
 

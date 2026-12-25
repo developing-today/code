@@ -12,11 +12,14 @@ RFC 9739 defines Protocol Independent Multicast Light (PIM Light) and the PIM Li
 ## 2. Normative PLI Rules & Message Filtering (F904)
 
 ### 2.1 Supported Message Types (Section 3.1)
+
 A PLI accepts only a strict allowlist of PIM message types and MUST NOT process any others:
+
 - Type 1 (`Register`), Type 2 (`Register Stop`), Type 3 (`Join/Prune`), Type 8 (`Candidate RP Advertisement`), Type 13.0 (`PIM Packed Null-Register`), Type 13.1 (`PIM Packed Register-Stop`), and future unicast-addressed PIM message types.
 - PIM Dense Mode (RFC 3973) and BIDIR-PIM (RFC 5015) are explicitly unsupported (Section 3.6).
 
 ### 2.2 Operational Consequences of Omitting Hello Messages (Sections 3.2-3.5)
+
 - **Explicit PLI Opt-In (Section 3.3)**: Join/Prune messages from non-neighbors MUST be dropped unless PLI is explicitly enabled (or auto-instantiated on a logical BIER interface).
 - **Join Attributes (Section 3.2.1)**: Because neighbor capability negotiation via Hello is absent, a PLI SHOULD NOT send Join Attributes (RFC 5384) unless explicitly configured or mandated by a companion RFC.
 - **No DR Election or PIM Assert (Sections 3.2.2-3.2.3)**: Redundant edge routers MUST run full PIM adjacency and DR election inside their adjacent PIM domains, or use deterministic single-upstream selection (e.g., SPF + lowest/highest IP tie-break across BIER border routers) so downstream receivers never get duplicate multicast streams.
@@ -26,6 +29,7 @@ A PLI accepts only a strict allowlist of PIM message types and MUST NOT process 
 ## 3. Security Controls (F905)
 
 Section 5 establishes defense-in-depth for neighborless Join/Prune acceptance:
+
 1. Strict interface gating: discard neighborless Join/Prune packets on all non-PLI interfaces.
 2. Route policy filtering: accept only authorized `(S,G)` pairs and drop all others.
 3. Packet authentication: apply IPsec ESP (or AH) per RFC 5796 to mitigate forged Join/Prune injection, which is the primary remaining vector since Hello and Assert are disabled.

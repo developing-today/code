@@ -12,12 +12,15 @@ RFC 9742 standardizes the NMDA-compliant YANG 1.1 module `ietf-syslog` (`urn:iet
 ## 2. Normative Data Model & Feature Architecture (H904)
 
 ### 2.1 Actions & Capability Gating (Sections 4-5)
+
 The root presence container `/syslog/actions` organizes three feature-gated output collectors:
+
 - `console` (`console-action`): local console logging with selector filtering.
 - `file` (`file-action`): `log-file` list keyed by `inet:uri` constrained to `file:.*` (RFC 8089), supporting `structured-data` (RFC 5424) and `file-rotation` (`number-of-files`, `max-file-size` in megabytes under `file-limit-size`; `rollover` and `retention` in minutes under `file-limit-duration`).
 - `remote` (`remote-action`): named destinations with a mandatory `transport` choice between `udp` (default port `514`, RFC 5426) and `tls` (default port `6514`, RFC 5425, reusing `ietf-tls-client` from RFC 9645), plus `facility-override`, optional `source-interface` (`remote-source-interface`), and optional `signing` (`signed-messages`, RFC 5848) importing `ietf-crypto-types` (RFC 9640).
 
 ### 2.2 Selector & Severity Filtering Semantics
+
 - `syslog-severity` enumerates RFC 5424 levels `0` (`emergency`) through `7` (`debug`), where a lower numeric value denotes higher severity, extended with `none` and `all`.
 - `facility-list` is `ordered-by user`, pairing a `syslog-facility` identity (base `kern`..`local7`, extensible by vendors via `identity` inheritance per Appendix B.1) with a severity filter.
 - Default severity matching is `equals-or-higher`; enabling `select-adv-compare` unlocks exact `equals` matching and explicit `action` identities (`log`, `block`, `stop`).
@@ -26,6 +29,7 @@ The root presence container `/syslog/actions` organizes three feature-gated outp
 ## 3. Security & Operational Considerations (H905)
 
 Section 8 calls out specific high-risk nodes requiring strict NACM (RFC 8341) access control:
+
 - **ReDoS Prevention (`pattern-match`)**: Implementations MUST guard against catastrophic backtracking regular expressions that cause exponential CPU consumption on incoming log messages.
 - **Key Isolation (`remote/destination/signing/cert-signer`)**: Implementations MUST NOT reuse a syslog signing private key for any other cryptographic purpose.
 - **Reconnaissance Exposure (`remote/destination/transport` & `signing`)**: Read access exposes peer collector endpoints, open UDP/514 or TLS/6514 ports, and signing certificate metadata.

@@ -12,6 +12,7 @@ RFC 9735 specifies the wire format and lookup semantics for Address Family Ident
 ## 2. Wire Format & Mapping-System Lookup Rules (C904)
 
 ### 2.1 AFI 17 Encoding (Section 3)
+
 - Immediately following the 16-bit `AFI = 17` field, the Distinguished Name is encoded as a variable-length, NULL-terminated (`0x00`) US-ASCII string (preserving the US-ASCII subset of UTF-8 per RFC 3629).
 - A NULL octet (`0x00`) MUST appear only once and MUST terminate the string; a bare `0x00` octet after the AFI represents a valid empty (NULL) string, so the encoded value is at least 1 octet long.
 - Note that LISP Distinguished Names have no relationship to X.509/PKIX Distinguished Names (RFC 5280).
@@ -19,6 +20,7 @@ RFC 9735 specifies the wire format and lookup semantics for Address Family Ident
 - **Nested LCAF Encodings (RFC 8060)**: When an explicit octet length field is present, it MUST include the `0x00` terminator; if an early `0x00` appears before the end of the field, receivers MAY accept the string and MUST ignore all trailing octets after the first `0x00`.
 
 ### 2.2 Exact-Match & Longest-Match Lookups (Section 4)
+
 - `Map-Request` messages for DN EIDs MUST set `EID Mask-Len` to the bit length of the queried string (including `0x00`).
 - A proxy `Map-Server` returns an exact match when the registered bit length matches the query, or a less specific registered prefix (longest-match) -- for instance, querying `"ietf.lisp"` (80 bits) matches a registered `"ietf"` (40 bits) and returns `"ietf"` with length 40 bits.
 

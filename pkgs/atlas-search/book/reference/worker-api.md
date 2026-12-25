@@ -23,12 +23,12 @@ That is the whole public surface: **10 public routes**, plus a catch-all 404 for
 
 Every route except `GET /health` and `GET /version` is gated. REST/admin routes use the shared `GATE_TOKEN`; `/mcp` uses it only when the optional per-agent map is absent:
 
-| Aspect       | Rule                                                                                                                                                           |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Aspect       | Rule                                                                                                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Secret name  | `GATE_TOKEN` for REST/admin and legacy MCP; optional `AGENT_TOKENS` JSON secret for per-agent MCP authentication; optional `AGENT_POLICY` JSON secret for per-agent MCP ceilings and corpus allowlists. |
-| Presentation | Header `Authorization: Bearer &lt;token&gt;`. The prefix check is the exact, case-sensitive string `Bearer `; anything else presents an empty token and fails. |
-| Comparison   | Both presented and configured tokens are SHA-256 digested and the 32 digest bytes XOR-folded; equal iff the fold is 0.                                         |
-| Failure      | Missing/invalid credentials → 401 before route execution.                                                                                                      |
+| Presentation | Header `Authorization: Bearer &lt;token&gt;`. The prefix check is the exact, case-sensitive string `Bearer `; anything else presents an empty token and fails.                                          |
+| Comparison   | Both presented and configured tokens are SHA-256 digested and the 32 digest bytes XOR-folded; equal iff the fold is 0.                                                                                  |
+| Failure      | Missing/invalid credentials → 401 before route execution.                                                                                                                                               |
 
 MCP `AGENT_TOKENS` maps stable agent ids to distinct tokens; if configured, only a mapped credential can access `/mcp`, and the id is used for query audit logs. No request field or header can claim an identity. The REST/admin routes remain shared-gate routes. The outbound disclosure context remains pinned to `hosted-per-user`, while the optional `AGENT_POLICY` JSON secret (`src/mcp_policy.ts`) maps agent ids to per-agent ceilings (`shareable` or `personal`, defaulting to `personal`) and optional `corpora` allowlists (#16880); malformed `AGENT_POLICY` fails `/mcp` closed with HTTP 500 (`policy_misconfigured`), and the Worker verifies `effective_ceiling` and `effective_corpora` before serving or caching.
 

@@ -12,6 +12,7 @@ RFC 9740 deprecates the legacy `ipv6ExtensionHeaders` (IE 64) and `tcpOptions` (
 ## 2. Normative Information Elements & Data Types (G904)
 
 ### 2.1 IPv6 Extension Header IEs (Section 3, ElementIDs 513-519)
+
 - `513` `ipv6ExtensionHeaderType` (`unsigned8`) and `514` `ipv6ExtensionHeaderCount` (`unsigned8`): single EH code and consecutive count.
 - `515` `ipv6ExtensionHeadersFull` (`unsigned256`, flags): 256-bit bitmap backed by the new `IPFIX ipv6ExtensionHeaders Bits` registry (auto-mirrored whenever IANA assigns a new IPv6 EH), with Bit 0 at LSB so common headers compress to 1-2 octets via reduced-size encoding (RFC 7011 Section 6.2). MUST NOT be exported alongside `ipv6ExtensionHeaderTypeCountList`.
 - `516` `ipv6ExtensionHeaderTypeCountList` (`subTemplateList`): preserves exact EH ordering and consecutive counts (e.g., Destination Options before and after a Fragment header), echoing unknown EH codes verbatim.
@@ -19,6 +20,7 @@ RFC 9740 deprecates the legacy `ipv6ExtensionHeaders` (IE 64) and `tcpOptions` (
 - `518` `ipv6ExtensionHeadersChainLength` (`unsigned32`, octets) and `519` `ipv6ExtensionHeaderChainLengthList` (`subTemplateList`): aggregate EH chain byte length to diagnose middlebox/router drops caused by fixed-size parsing buffers.
 
 ### 2.2 TCP Options & Shared ExID IEs (Section 4, ElementIDs 520-524)
+
 - `520` `tcpOptionsFull` (`unsigned256`, flags): maps TCP Option Kinds `0..255` directly to bits `0..255` (LSB = Kind 0), removing the legacy `Kind <= 63` ceiling and enabling zero-table export of unknown options. When `tcpSharedOptionExID16List` or `tcpSharedOptionExID32List` is present for the same Flow, the Exporter MUST NOT set bits 253/254 in `tcpOptionsFull` so reduced-size encoding stays compact.
 - `521` `tcpSharedOptionExID16` (`unsigned16`), `522` `tcpSharedOptionExID32` (`unsigned32`), `523` `tcpSharedOptionExID16List` (`basicList`), and `524` `tcpSharedOptionExID32List` (`basicList`): export observed 2-byte and 4-byte ExIDs (RFC 6994) using a locally maintained registry of valid ExIDs (Section 5).
 

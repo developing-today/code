@@ -14,7 +14,7 @@
 
 ## 1. Executive Summary
 
-**Kubernetes `v1.38`** (*The Lotus of the Heart*, released December 16, 2026 and shipped inside **Talos Linux `v1.15.0`**) converges three features that transform homelab and `Fleet` GPU clusters from static, power-hungry reservations into **elastic, preemptible, policy-hardened accelerator pools** ([Kubernetes v1.38 Release](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/), [Kubernetes 1.36–1.38 Refresh](./kubernetes-136-to-138-dra-cgo-free-kubelet-and-gateway-api-2026.md)):
+**Kubernetes `v1.38`** (_The Lotus of the Heart_, released December 16, 2026 and shipped inside **Talos Linux `v1.15.0`**) converges three features that transform homelab and `Fleet` GPU clusters from static, power-hungry reservations into **elastic, preemptible, policy-hardened accelerator pools** ([Kubernetes v1.38 Release](https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/), [Kubernetes 1.36–1.38 Refresh](./kubernetes-136-to-138-dra-cgo-free-kubelet-and-gateway-api-2026.md)):
 
 1. **HPA Scale-to-Zero (`KEP #2021`, Beta on by default since `v1.37`)**: Native `autoscaling/v2` `HorizontalPodAutoscaler` supports `spec.minReplicas: 0` when driven by `Object` or `External` metrics—eliminating the mandatory KEDA operator dependency for simple queue-driven ComfyUI and LLM inference scale-to-zero ([EKS 1.37 Upgrade Guide — HPA Scale-to-Zero & DRA Taints](https://www.thecloudchef.io/2026/10/eks-137-upgrade-guide-hpa-scale-to-zero.html)).
 2. **DRA Partitionable Devices, Device Taints & Alpha DRA Preemption (`DRAPreemption`)**: Allows interactive ComfyUI / LLM sessions to share or preempt lower-priority batch GPU jobs cleanly on Talos `v1.15` using NVIDIA's Talos-aware `nvidia-dra-driver-gpu` packaging ([NVIDIA AICR — Talos Integration](https://docs.nvidia.com/aicr/integrator-guide/talos-integration), [Kubernetes v1.36 DRA Updates](https://kubernetes.io/blog/2026/05/07/kubernetes-v1-36-dra-136-updates/)).
@@ -26,9 +26,9 @@
 
 Native CPU/memory `Resource` metrics cannot scale a workload from `0 → 1` because zero running pods emit zero per-pod utilization ([EKS 1.37 Upgrade Guide](https://www.thecloudchef.io/2026/10/eks-137-upgrade-guide-hpa-scale-to-zero.html)). On Kubernetes `1.38`, `spec.minReplicas: 0` requires an **external signal that exists while the GPU pod is scaled to zero**:
 
-| Metric Source | Signal Exposed to `external.metrics.k8s.io` | Cold-Start Wake Path | Best Fit |
-| :--- | :--- | :--- | :--- |
-| **NATS JetStream Pending Count** | `nats_jetstream_consumer_num_pending` (via Prometheus Adapter) | Producer enqueues ComfyUI/batch job → HPA scales `0 → 1` → worker drains queue | Async ComfyUI renders, video/image batch pipelines, offline embeddings |
+| Metric Source                                  | Signal Exposed to `external.metrics.k8s.io`                        | Cold-Start Wake Path                                                                    | Best Fit                                                                         |
+| :--------------------------------------------- | :----------------------------------------------------------------- | :-------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------- |
+| **NATS JetStream Pending Count**               | `nats_jetstream_consumer_num_pending` (via Prometheus Adapter)     | Producer enqueues ComfyUI/batch job → HPA scales `0 → 1` → worker drains queue          | Async ComfyUI renders, video/image batch pipelines, offline embeddings           |
 | **Cilium / Envoy Gateway Queue / Pending RPS** | `envoy_cluster_upstream_rq_pending_active` (or request-hold proxy) | Interactive HTTP request arrives → proxy buffers during cold start → HPA scales `0 → 1` | Interactive LLM chat (`vLLM`/`llama.cpp`) where client tolerates 15–45 s warm-up |
 
 ### 2.2 Avoiding HPA Flapping & Cold-Start Thrash
@@ -62,7 +62,7 @@ spec:
     scaleUp:
       stabilizationWindowSeconds: 0
     scaleDown:
-      stabilizationWindowSeconds: 600   # Keep GPU warm 10 min after queue empties
+      stabilizationWindowSeconds: 600 # Keep GPU warm 10 min after queue empties
 ```
 
 ## 3. DRA Partitionable Devices, Device Taints & Preemption on Talos `1.15`
@@ -71,7 +71,7 @@ spec:
 
 Talos Linux is an immutable, API-driven OS with **no systemd D-Bus, no `/run/systemd`, and strict Pod Security Standards (PSA)** by default. NVIDIA's official AI Cluster Runtime (AICR) Talos integration documents the exact requirements for running **`nvidia-dra-driver-gpu`** on Talos ([NVIDIA AICR — Talos Integration](https://docs.nvidia.com/aicr/integrator-guide/talos-integration)):
 
-- **Dedicated Privileged Namespace**: Install `nvidia-dra-driver-gpu` into a dedicated namespace (e.g., `privileged-nvidia-dra-driver-gpu`) labeled with `pod-security.kubernetes.io/enforce: privileged`, `audit: privileged`, and `warn: privileged` *before* chart installation (sync-wave pre-manifest).
+- **Dedicated Privileged Namespace**: Install `nvidia-dra-driver-gpu` into a dedicated namespace (e.g., `privileged-nvidia-dra-driver-gpu`) labeled with `pod-security.kubernetes.io/enforce: privileged`, `audit: privileged`, and `warn: privileged` _before_ chart installation (sync-wave pre-manifest).
 - **No systemd `hostPath` Mounts**: Ensure node agents and DRA helper DaemonSets do not attempt to mount `/run/systemd` or `/etc/os-release` hostPaths expecting systemd D-Bus.
 - **Talos System Extensions**: Pair the Talos `1.15` image schematic with NVIDIA open-kernel-module + `nvidia-container-toolkit` extensions so CDI specs are exposed cleanly to `containerd` and the DRA kubelet plugin.
 
