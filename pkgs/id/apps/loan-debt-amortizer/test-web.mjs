@@ -182,6 +182,38 @@ assert.equal(
 	app.records().lines.at(-1),
 	"Avalanche saves $152.21 in interest.",
 );
+// Challenge mode: button words alone win level 1, typed dawdling
+// loses it, hints are capped, and invalid input changes nothing.
+app.update(1, "reset");
+app.update(1, "challenge");
+assert.ok(app.records().lines.some((line) => line.startsWith("GOAL:")));
+assert.ok(app.records().lines.some((line) => line.startsWith("DANGER:")));
+app.update(1, "frobnicate");
+assert.equal(app.records().ok, false);
+assert.match(app.records().message, /not a command/);
+app.update(1, "loan 600 12% 6");
+assert.equal(app.records().ok, false);
+assert.match(app.records().message, /calculator is locked/);
+for (let k = 0; k < 5; k++) app.update(1, "pay max");
+assert.match(app.records().message, /^WIN!.*grade [SABCDEF]/);
+assert.ok(app.records().lines.some((line) => line.includes("Grade ")));
+app.update(1, "undo");
+assert.equal(app.records().ok, false);
+app.update(1, "next");
+assert.match(app.records().message, /Level 2/);
+app.update(1, "hint");
+app.update(1, "hint");
+app.update(1, "hint");
+assert.equal(app.records().ok, false);
+assert.match(app.records().message, /No hints left/);
+app.update(1, "reset");
+app.update(1, "challenge");
+for (let k = 0; k < 6; k++) {
+	app.update(1, "pay 100");
+	if (app.records().message.startsWith("LOSE:")) break;
+}
+assert.match(app.records().message, /^LOSE:.*Grade F/);
+assert.ok(app.records().lines.some((line) => line.includes("Grade F")));
 console.log(
 	`loan-debt-amortizer web: ${checked} random loans and debt sets passed`,
 );

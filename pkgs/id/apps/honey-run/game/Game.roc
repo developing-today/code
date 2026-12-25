@@ -147,16 +147,18 @@ notice_for = |m, code| {
     dir_text = dir_word(m.pending)
     load = pollen(m.blooms)
     prev_stage = if m.stage > 1 { m.stage - 1 } else { 1 }
-    if code == "W" { "Harvest complete! [Next] mirrored meadow or [Reset] same course" }
-    else if code == "S" { "Stung out! [Next] mirrored meadow or [Reset] same course" }
-    else if code == "D" { "Dusk fell at ${m.honey.to_str()}/${target(m.stage).to_str()} honey. [Next] mirrored meadow or [Reset] same course" }
-    else if code == "c" { "Shift ${prev_stage.to_str()} cleared! Bonus banked, fly on" }
-    else if code == "!" { "Wasp sting! Lost pollen and a heart - ${m.hearts.to_str()} left" }
-    else if code == "k" { "Spent bloom! Chain broken, load lost" }
-    else if code == "b" { "Honey banked! ${m.honey.to_str()}/${target(m.stage).to_str()} - flowers refreshed" }
+    points = m.honey * 10 + m.bonus
+    left = if m.ticks <= limit(m.stage) { limit(m.stage) - m.ticks } else { 0 }
+    if code == "W" { "Harvest complete! ${points.to_str()} pts - [Next] mirrored meadow or [Reset] same course" }
+    else if code == "S" { "Stung out! ${points.to_str()} pts - [Next] mirrored meadow or [Reset] same course" }
+    else if code == "D" { "Dusk fell at ${m.honey.to_str()}/${target(m.stage).to_str()} honey. [Next] mirrored meadow or [Reset] same course - ${points.to_str()} pts" }
+    else if code == "c" { "Shift ${prev_stage.to_str()} cleared! Bonus banked (${m.bonus.to_str()} total), fly on" }
+    else if code == "!" { "Wasp sting! Lost pollen and a heart - ${m.hearts.to_str()} left; flowers refreshed" }
+    else if code == "k" { "Spent bloom! Chain broken, load lost; flowers refreshed" }
+    else if code == "b" { "Honey banked! ${m.honey.to_str()}/${target(m.stage).to_str()} - flowers refreshed (${points.to_str()} pts)" }
     else if code == "o" { "Empty dock at H - collect fresh blooms (*) first" }
     else if code == "e" { "Edge bump! Bee stayed put, beat spent" }
-    else if code == "g" { "Enough pollen! Catch H above to bank ${load.to_str()}" }
+    else if code == "g" { "Enough pollen! Dock at h (H next beat) to bank ${load.to_str()}" }
     else if code == "q" { "Queued ${dir_text} for the next beat" }
     else if code == "f" { "Hint: fly ${dir_text} - nearest fresh bloom" }
     else if code == "h" { "Hint: fly ${dir_text} - chain is enough, dock at H" }
@@ -168,6 +170,8 @@ notice_for = |m, code| {
     else if code == "i" and m.phase != "in_progress" { "Unknown command - run over, try [Hint] [Next] [Reset]" }
     else if code == "i" { "Unknown command - try [W] [A] [S] [D] [Hover] [Hint] [Tick] [Next] [Reset]" }
     else if code == "." { "Fly B to * then meet H above" }
+    else if code == "r" and flower(m.x, m.y) and spent(m, m.x, m.y) { "On a bloom - chain ${List.len(m.blooms).to_str()}, pollen ${load.to_str()}; keep chaining or dock at H" }
+    else if code == "r" { "Beat spent - chain ${List.len(m.blooms).to_str()}, pollen ${load.to_str()}, dusk in ${left.to_str()}" }
     else { "* fresh   - spent   ! wasp" }
 }
 
@@ -315,24 +319,32 @@ command = |key| key == "a" or key == "d" or key == "w" or key == "s" or key == "
 # Every accepted spelling canonicalises here, before anything reaches
 # pending or the tape: capitals, button labels, arrows, and words.
 # step is Tick, new is Next (mirrored meadow), restart is Reset.
-canonical : Str -> Str
-canonical = |key|
-    if key == "w" or key == "W" or key == "[w]" or key == "[W]" or key == "up" or key == "Up" or key == "UP" or key == "[up]" or key == "north" or key == "North" or key == "NORTH" or key == "[north]" or key == "↑" or key == "^" { "w" }
-    else if key == "a" or key == "A" or key == "[a]" or key == "[A]" or key == "left" or key == "Left" or key == "LEFT" or key == "[left]" or key == "west" or key == "West" or key == "WEST" or key == "[west]" or key == "←" { "a" }
-    else if key == "s" or key == "S" or key == "[s]" or key == "[S]" or key == "down" or key == "Down" or key == "DOWN" or key == "[down]" or key == "south" or key == "South" or key == "SOUTH" or key == "[south]" or key == "↓" { "s" }
-    else if key == "d" or key == "D" or key == "[d]" or key == "[D]" or key == "right" or key == "Right" or key == "RIGHT" or key == "[right]" or key == "east" or key == "East" or key == "EAST" or key == "[east]" or key == "→" { "d" }
-    else if key == "x" or key == "X" or key == "[x]" or key == "[X]" or key == "." or key == "hover" or key == "Hover" or key == "HOVER" or key == "[hover]" or key == "[Hover]" or key == "wait" or key == "Wait" or key == "WAIT" or key == "[wait]" { "x" }
-    else if key == "hint" or key == "Hint" or key == "HINT" or key == "[hint]" or key == "[Hint]" { "hint" }
-    else if key == "next" or key == "Next" or key == "NEXT" or key == "[next]" or key == "[Next]" or key == "new" or key == "New" or key == "NEW" or key == "[new]" { "next" }
-    else if key == "reset" or key == "Reset" or key == "RESET" or key == "[reset]" or key == "[Reset]" or key == "restart" or key == "Restart" or key == "RESTART" or key == "[restart]" { "reset" }
-    else if key == "tick" or key == "Tick" or key == "TICK" or key == "[tick]" or key == "[Tick]" or key == "step" or key == "Step" or key == "STEP" or key == "[step]" { "tick" }
+canonical_exact : Str -> Str
+canonical_exact = |key|
+    if key == "w" or key == "W" or key == "[w]" or key == "[W]" or key == "up" or key == "Up" or key == "UP" or key == "[up]" or key == "north" or key == "North" or key == "NORTH" or key == "[north]" or key == "[North]" or key == "[NORTH]" or key == "[Up]" or key == "[UP]" or key == "↑" or key == "[↑]" or key == "^" or key == "[^]" { "w" }
+    else if key == "a" or key == "A" or key == "[a]" or key == "[A]" or key == "left" or key == "Left" or key == "LEFT" or key == "[left]" or key == "west" or key == "West" or key == "WEST" or key == "[west]" or key == "[West]" or key == "[WEST]" or key == "[Left]" or key == "[LEFT]" or key == "←" or key == "[←]" { "a" }
+    else if key == "s" or key == "S" or key == "[s]" or key == "[S]" or key == "down" or key == "Down" or key == "DOWN" or key == "[down]" or key == "south" or key == "South" or key == "SOUTH" or key == "[south]" or key == "[South]" or key == "[SOUTH]" or key == "[Down]" or key == "[DOWN]" or key == "↓" or key == "[↓]" { "s" }
+    else if key == "d" or key == "D" or key == "[d]" or key == "[D]" or key == "right" or key == "Right" or key == "RIGHT" or key == "[right]" or key == "east" or key == "East" or key == "EAST" or key == "[east]" or key == "[East]" or key == "[EAST]" or key == "[Right]" or key == "[RIGHT]" or key == "→" or key == "[→]" { "d" }
+    else if key == "x" or key == "X" or key == "[x]" or key == "[X]" or key == "." or key == "hover" or key == "Hover" or key == "HOVER" or key == "[hover]" or key == "[Hover]" or key == "wait" or key == "Wait" or key == "WAIT" or key == "[wait]" or key == "[Wait]" or key == "[WAIT]" or key == "[HOVER]" { "x" }
+    else if key == "hint" or key == "Hint" or key == "HINT" or key == "[hint]" or key == "[Hint]" or key == "[HINT]" { "hint" }
+    else if key == "next" or key == "Next" or key == "NEXT" or key == "[next]" or key == "[Next]" or key == "new" or key == "New" or key == "NEW" or key == "[new]" or key == "[New]" or key == "[NEW]" or key == "[NEXT]" { "next" }
+    else if key == "reset" or key == "Reset" or key == "RESET" or key == "[reset]" or key == "[Reset]" or key == "restart" or key == "Restart" or key == "RESTART" or key == "[restart]" or key == "[Restart]" or key == "[RESTART]" or key == "[RESET]" { "reset" }
+    else if key == "tick" or key == "Tick" or key == "TICK" or key == "[tick]" or key == "[Tick]" or key == "step" or key == "Step" or key == "STEP" or key == "[step]" or key == "[Step]" or key == "[STEP]" or key == "[TICK]" { "tick" }
     else { "" }
+
+# Surrounding whitespace from a text box is not a different command.
+canonical : Str -> Str
+canonical = |key| canonical_exact(Str.trim(key))
 
 tile : Model, U64, U64 -> Str
 tile = |m, x, y| {
     home = y == 0 and x == hive(m.seed, m.stage, m.ticks)
+    # Docking is judged against where H will be on the beat that lands,
+    # so mark that cell too; it is the cell a queued move must reach.
+    home_next = y == 0 and x == hive(m.seed, m.stage, m.ticks + 1)
     if m.x == x and m.y == y { if home { "@" } else { "B" } }
     else if home { "H" }
+    else if home_next { "h" }
     else if y == 0 and x >= 4 and x <= 8 { "=" }
     else if wasp(m.seed, m.stage, m.ticks, x, y) { "!" }
     else if flower(x, y) { if spent(m, x, y) { "-" } else { "*" } }
@@ -344,7 +356,7 @@ score = |m| m.honey * 10 + m.bonus
 
 # Warnings about the beat that is about to happen: a wasp sharing the
 # queued landing cell next beat, a spent bloom or the meadow edge
-# ahead, dusk within three beats, or the last heart.
+# ahead, dusk within three beats, the last heart, or a READY dock prompt.
 danger_lines : Model -> Str
 danger_lines = |m| {
     dx = dest_x(m, m.pending)
@@ -366,7 +378,12 @@ danger_lines = |m| {
     heart_line =
         if live and m.hearts == 1 { "DANGER: last heart - one more sting ends the run\n" }
         else { "" }
-    Str.concat(Str.concat(Str.concat(Str.concat(wasp_line, spent_line), edge_line), dusk_line), heart_line)
+    # The "enough pollen" alert is overwritten by the next queued move,
+    # so the dock-now prompt also lives here, where it cannot be lost.
+    ready_line =
+        if live and List.len(m.blooms) > 0 and m.honey + pollen(m.blooms) >= target(m.stage) { "READY: enough pollen - dock at h (H next beat) to bank ${pollen(m.blooms).to_str()}\n" }
+        else { "" }
+    Str.concat(Str.concat(Str.concat(Str.concat(Str.concat(wasp_line, spent_line), edge_line), dusk_line), heart_line), ready_line)
 }
 
 button_row : Model -> Str
@@ -385,11 +402,20 @@ view = |m| {
     left = if m.ticks <= limit(m.stage) { limit(m.stage) - m.ticks } else { 0 }
     load = pollen(m.blooms)
     chain = List.len(m.blooms)
-    goal = "Goal: bank ${target(m.stage).to_str()} honey before dusk (shifts 10/24/40); chain fresh blooms (*) and dock at H"
+    goal = "Goal: bank ${target(m.stage).to_str()} honey before dusk (shifts 10/24/40); chain fresh blooms (*) and dock at H; unused beats bank bonus"
+    shift_note =
+        if m.stage == 2 { "Shift 2: a second wasp pair joins; dusk comes sooner" }
+        else if m.stage == 3 { "Shift 3: H steps every beat; dusk comes soonest" }
+        else { "Shift 1: one wasp pair patrols; H steps every 2 beats" }
     danger_text = danger_lines(m)
-    queued = if m.pending == "." { "Hover (default)" } else { dir_word(m.pending) }
+    # A fresh shift (start, or just cleared) is paused: the clock will
+    # not move until a move is queued or [Tick] starts it hovering.
+    queued =
+        if m.phase == "in_progress" and m.ticks == 0 and m.pending == "." { "Paused - queue a direction/[Hover] or press [Tick] to start the beat" }
+        else if m.pending == "." { "Hover (default)" }
+        else { dir_word(m.pending) }
     buttons_text = button_row(m)
-    "HONEY RUN  Shift ${m.stage.to_str()}/3  Honey ${m.honey.to_str()}/${target(m.stage).to_str()}  ${score(m).to_str()} pts\n${goal}\n${grid}\nChain ${chain.to_str()}  Pollen ${load.to_str()}  Dusk ${left.to_str()}  Hearts ${m.hearts.to_str()}\n${danger_text}Alert: ${m.notice}\nQueued: ${queued}\n${buttons_text}"
+    "HONEY RUN  Shift ${m.stage.to_str()}/3  Honey ${m.honey.to_str()}/${target(m.stage).to_str()}  ${score(m).to_str()} pts\n${goal}\n${shift_note}\n${grid}\nB bee  H hive  h hive next beat  @ docked  * fresh  - spent  ! wasp  = hive path\nChain ${chain.to_str()}  Pollen ${load.to_str()}  Dusk in ${left.to_str()}  Hearts ${m.hearts.to_str()}\n${danger_text}Alert: ${m.notice}\nQueued: ${queued}\n${buttons_text}"
 }
 
 records : Model -> Str
@@ -426,9 +452,13 @@ mirrored = |m| if m.seed == 0 { 1 } else { 0 }
 # a paused shift by hovering; a clock tick leaves a paused shift idle.
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
-    canon = canonical(key)
-    if List.len(Str.to_utf8(key)) > 512 { with_alert(m, "i") }
-    else if key == "time.tick" or clock(key) { tick(m) }
+    trimmed = Str.trim(key)
+    canon = canonical(trimmed)
+    # The clock is checked before the size cap: a time.tick payload
+    # carrying extra host metadata is still the clock, not an unknown
+    # command, however long it is.
+    if trimmed == "time.tick" or clock(trimmed) { tick(m) }
+    else if List.len(Str.to_utf8(trimmed)) > 512 { with_alert(m, "i") }
     else if canon == "reset" { init(m.seed) }
     else if canon == "next" {
         if m.phase == "in_progress" { with_alert(m, "n") } else { init(mirrored(m)) }
@@ -479,6 +509,10 @@ play = |start, tape| Tape.play(start, tape, |m, key| tick(queue(m, key)))
 # beat the hint would queue, and so on.
 code_ok : Model, Str -> Bool
 code_ok = |m, code|
+    # A queued move may sit beside a beat-raised code: that is exactly
+    # what a legacy H1 checkpoint with a queued key restores to, and
+    # its H2 snapshot must round-trip. What is checked is that the
+    # state could have raised the code at all.
     if code == "W" { m.phase == "harvested" }
     else if code == "S" { m.phase == "stung" }
     else if code == "D" { m.phase == "dusk" }
@@ -487,12 +521,25 @@ code_ok = |m, code|
     else if code == "f" or code == "h" or code == "u" or code == "v" {
         m.phase == "in_progress" and code == hint_code(m) and m.pending == hint_key(m)
     }
-    else if code == "q" { command(m.pending) }
-    else if code == "c" { m.stage > 1 and m.ticks == 0 }
+    else if code == "q" { m.phase == "in_progress" and command(m.pending) }
+    else if code == "c" { m.phase == "in_progress" and m.stage > 1 and m.ticks == 0 }
     else if code == "." { m.tape == "" }
     else if code == "i" { Bool.True }
-    else if code == "b" or code == "e" or code == "o" or code == "k" or code == "!" or code == "g" or code == "r" {
-        m.ticks > 0
+    else if code == "g" {
+        m.phase == "in_progress" and m.ticks > 0
+        and m.honey + pollen(m.blooms) >= target(m.stage)
+    }
+    else if code == "b" {
+        m.phase == "in_progress" and m.ticks > 0 and m.blooms == [] and m.honey > 0
+    }
+    else if code == "k" {
+        m.phase == "in_progress" and m.ticks > 0 and m.blooms == []
+    }
+    else if code == "!" {
+        m.phase == "in_progress" and m.ticks > 0 and m.hearts < 3
+    }
+    else if code == "e" or code == "o" or code == "r" {
+        m.phase == "in_progress" and m.ticks > 0
     }
     else { Bool.False }
 
@@ -508,16 +555,22 @@ restore = |text| {
             Err(_) => 0
         }
         pending_key = RocText.text_of(List.sublist(bytes, { start: 3, len: 1 }))
+        # A checkpoint that fails validation restarts fresh, but on the
+        # course its header named: a corrupt mirrored-meadow save must
+        # not silently drop the player back onto the seed-0 course.
+        fallback = if seed == 0 or seed == 1 { init(seed) } else { init(0) }
         if version == "H1" {
             played = play(init(seed), RocText.text_of(List.drop_first(bytes, 4)))
             candidate = queue(played, pending_key)
-            if legacy_snapshot(candidate) == text { candidate } else { init(0) }
+            if legacy_snapshot(candidate) == text { candidate } else { fallback }
         } else if version == "H2" and List.len(bytes) >= 5 {
             alert_code = RocText.text_of(List.sublist(bytes, { start: 4, len: 1 }))
             played2 = play(init(seed), RocText.text_of(List.drop_first(bytes, 5)))
             candidate2 = with_alert(queue(played2, pending_key), alert_code)
             if code_ok(candidate2, alert_code) and snapshot(candidate2) == text { candidate2 }
-            else { init(0) }
+            else { fallback }
+        } else if version == "H1" or version == "H2" {
+            fallback
         } else {
             init(0)
         }
@@ -645,7 +698,7 @@ expect {
     enough = play(init(0), "wddwwaa")
     stung_once = play(init(0), "ww....")
     broken = play(init(0), "wddaa")
-    enough.alert == "g" and Str.contains(view(enough), "Enough pollen! Catch H above to bank 10")
+    enough.alert == "g" and Str.contains(view(enough), "Enough pollen! Dock at h (H next beat) to bank 10")
     and stung_once.alert == "!" and Str.contains(view(stung_once), "a heart - 2 left")
     and broken.alert == "k" and Str.contains(view(broken), "Spent bloom! Chain broken")
     and finish.alert == "c" and win.alert == "W" and stung_run.alert == "S" and dusk_run.alert == "D"
@@ -683,4 +736,46 @@ expect {
     stung_manual.phase == "stung" and stung_manual.hearts == 0 and stung_manual.alert == "S"
     and dusk_manual.phase == "dusk" and dusk_manual.ticks == 48 and dusk_manual.alert == "D"
     and List.len(Str.to_utf8(dusk_manual.tape)) == 48
+}
+expect canonical("[UP]") == "w" and canonical("[North]") == "w" and canonical("[LEFT]") == "a" and canonical("[West]") == "a" and canonical("[DOWN]") == "s" and canonical("[South]") == "s" and canonical("[RIGHT]") == "d" and canonical("[East]") == "d" and canonical("[HOVER]") == "x" and canonical("[WAIT]") == "x" and canonical("[HINT]") == "hint" and canonical("[NEXT]") == "next" and canonical("[NEW]") == "next" and canonical("[RESET]") == "reset" and canonical("[RESTART]") == "reset" and canonical("[TICK]") == "tick" and canonical("[STEP]") == "tick" and canonical("[↑]") == "w" and canonical("[←]") == "a" and canonical("[↓]") == "s" and canonical("[→]") == "d"
+expect canonical("UP") == "w" and canonical("LEFT") == "a" and canonical("DOWN") == "s" and canonical("RIGHT") == "d" and canonical("NORTH") == "w" and canonical("WEST") == "a" and canonical("SOUTH") == "s" and canonical("EAST") == "d" and canonical("HOVER") == "x" and canonical("WAIT") == "x" and canonical("HINT") == "hint" and canonical("NEXT") == "next" and canonical("NEW") == "next" and canonical("RESET") == "reset" and canonical("RESTART") == "reset" and canonical("TICK") == "tick" and canonical("STEP") == "tick"
+expect {
+    padded = update(update(init(0), 0, "  [W]  "), 0, " Tick ")
+    padded.tape == "w" and padded.y == 4 and padded.pending == "."
+    and canonical("  north  ") == "w" and canonical("   ") == ""
+}
+expect {
+    pad = List.fold(List.repeat("x", 600), "", |acc, s| Str.concat(acc, s))
+    long_clock = update(queue(init(0), "w"), 0, "{\"cap\":\"time.tick\",\"pad\":\"${pad}\"}")
+    long_clock == play(init(0), "w")
+    and update(init(0), 0, pad).alert == "i"
+}
+expect {
+    unknown_queued = update(queue(init(0), "w"), 0, "bogus")
+    unknown_queued.alert == "i" and unknown_queued.pending == "w" and unknown_queued.tape == ""
+    and Str.contains(view(unknown_queued), "Alert: Unknown command")
+    and Str.contains(view(unknown_queued), "Queued: W")
+}
+expect Str.contains(view(init(0)), "Paused - queue a direction/[Hover] or press [Tick]") and Str.contains(view(init(0)), "Shift 1: one wasp pair patrols") and Str.contains(view(init(0)), "h hive next beat") and Str.contains(view(finish), "Shift 2: a second wasp pair joins") and Str.contains(view(finish), "Paused - queue") and Str.contains(view(shift3), "Shift 3: H steps every beat") and Str.contains(view(shift3), "H h =")
+expect {
+    ready_queued = update(play(init(0), "wddwwaa"), 0, "[A]")
+    ready_queued.alert == "q"
+    and Str.contains(view(ready_queued), "READY: enough pollen - dock at h (H next beat) to bank 10")
+}
+expect {
+    on_bloom = play(init(0), "w")
+    plain_beat = play(init(0), "s")
+    on_bloom.alert == "r" and Str.contains(view(on_bloom), "On a bloom - chain 1, pollen 1")
+    and plain_beat.alert == "r" and Str.contains(view(plain_beat), "Beat spent - chain 0, pollen 0, dusk in 47")
+    and restore(snapshot(on_bloom)) == on_bloom and restore(snapshot(plain_beat)) == plain_beat
+}
+expect Str.contains(view(win), "Harvest complete! 590 pts") and Str.contains(view(finish), "Bonus banked (72 total)") and Str.contains(view(play(init(0), "ww....")), "2 left; flowers refreshed") and Str.contains(view(play(init(0), "wddaa")), "load lost; flowers refreshed")
+expect restore("H20.gw") == init(0) and restore("H21.gw") == init(1) and restore("H11.s?") == init(1) and restore("H20wcwddwwaaww...").pending == "w"
+expect update(update(win, 0, "[Next]"), 0, "[Reset]") == init(1)
+expect {
+    dusk_button = List.fold(List.repeat("", 48), init(0), |m, _z| update(m, 0, "[Tick]"))
+    dusk_button.phase == "dusk" and dusk_button.alert == "D"
+    and update(dusk_button, 0, "[Hint]").alert == "y"
+    and update(dusk_button, 0, "[Next]") == init(1)
+    and update(dusk_button, 0, "[Reset]") == init(0)
 }

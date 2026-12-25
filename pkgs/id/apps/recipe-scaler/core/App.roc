@@ -41,30 +41,73 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}\n${buttons_line(model)}"
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    if Str.contains(model.message, "\n") {
+    body = if Str.contains(model.message, "\n") {
         head = if model.ok { [title] } else { [title, "Error:"] }
         Str.join_with(List.concat(head, List.concat(lines(model), Str.split_on(model.message, "\n"))), "\n")
     } else {
         Panel.text(panel(model))
     }
+    "${body}\n${buttons_line(model)}"
 }
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
+## Commands are case-insensitive (button labels, text box, and terminal all
+## drive the same words); only the command word is folded, never ingredient
+## labels or preset names.
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }))
+
+## A fresh seed for a replayed run, so quitting/resetting and restarting the
+## same run level never re-deals memorised answers.
+advance_seed : U64 -> U64
+advance_seed = |seed| {
+    base = if seed == 0 or seed > 996 { 11 } else { seed }
+    ((base + 136) % 996) + 1
+}
+
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply: run_words })
+update = |model, _pid, raw| {
+    words = List.keep_if(Str.split_on(raw, " "), |word| word != "")
+    first = lower_ascii(Commands.arg(words, 0))
+    if (first == "reset" or first == "help" or first == "example") and List.len(words) != 1 {
+        ## Extra words must never wipe or trigger anything: `reset now`
+        ## is an error, not a reset.
+        { ..model, ok: Bool.False, message: "Use ${first} with no arguments." }
+    } else if first == "reset" and List.len(words) == 1 {
+        seed = if model.game.run > 0 { advance_seed(model.game.seed) } else { model.game.seed }
+        init(seed)
+    } else if first == "example" and List.len(words) == 1 and model.game.active and !model.game.over {
+        { ..model, ok: Bool.False, message: "Calculator paused during Banquet Rush - answer, hint, or quit challenge first." }
+    } else if first == "help" and List.len(words) == 1 and Commands.arg(words, 0) != "help" {
+        { ..model, ok: Bool.True, message: "${help} ${workspace_help}" }
+    } else if first == "example" and List.len(words) == 1 and Commands.arg(words, 0) != "example" {
+        example(model)
+    } else {
+        Commands.dispatch(model, raw, 160, "${help} ${workspace_help}", { reset: init, example, apply: run_words })
+    }
+}
 
 run_words : Model, List(Str) -> Model
 run_words = |model, words| match apply_game(model, words) {
     Handled(next) => next
-    NotGame => match apply_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
+    NotGame => {
+        if model.game.active and !model.game.over {
+            ## The calculator/workspace would compute or reveal the exact
+            ## round answer (scale, export, history, undo), so they pause
+            ## until the run ends or is quit.
+            { ..model, ok: Bool.False, message: "Calculator paused during Banquet Rush - answer, hint, or quit challenge first." }
+        } else {
+            match apply_workspace(model, words) {
+                Handled(next) => next
+                NotWorkspace => apply(model, words)
+            }
+        }
     }
 }
 
@@ -102,7 +145,7 @@ Model : {
 
 title = "Recipe Scaler"
 app_id = "recipe-scaler"
-help = "Use scale 4 6 1.5 cups flour to add or replace an ingredient. Use servings 4 8 to rescale everything or remove cups flour to delete that ingredient. Type challenge for Banquet Rush: answer <value> (or a bare number), hint, next, quit challenge."
+help = "Use scale 4 6 1.5 cups flour to add or replace an ingredient. Use servings 4 8 to rescale everything or remove cups flour to delete that ingredient. Type challenge for Banquet Rush: answer <value> (or a bare number), hint (30 pts), next, quit challenge. Calculator pauses mid-run."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 empty_workspace : Workspace.State
@@ -154,7 +197,7 @@ example = |model| {
 
 apply_step : Model, List(Str) -> Model
 apply_step = |model, words| {
-    command = Commands.arg(words, 0)
+    command = lower_ascii(Commands.arg(words, 0))
     base = Portions.amount(Commands.arg(words, 1), 0)
     target = Portions.amount(Commands.arg(words, 2), 0)
     if command == "remove" {
@@ -310,7 +353,7 @@ active_entry = |model| {
 
 apply_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 apply_workspace = |model, words| {
-    cmd = Commands.arg(words, 0)
+    cmd = lower_ascii(Commands.arg(words, 0))
     if cmd == "presets" {
         if List.len(words) != 1 {
             Handled({ ..model, ok: Bool.False, message: "Use presets with no arguments." })
@@ -325,7 +368,7 @@ apply_workspace = |model, words| {
             Handled({ ..model, ok: Bool.True, message: msg })
         }
     } else if cmd == "preset" {
-        sub = Commands.arg(words, 1)
+        sub = lower_ascii(Commands.arg(words, 1))
         name = Str.join_with(List.drop_first(words, 2), " ")
         if sub == "save" {
             if is_empty_recipe(model) {
@@ -371,14 +414,14 @@ apply_workspace = |model, words| {
                 "History (newest first): ${Str.join_with(rows, "; ")}"
             }
             Handled({ ..model, ok: Bool.True, message: msg })
-        } else if List.len(words) == 2 and Commands.arg(words, 1) == "clear" {
+        } else if List.len(words) == 2 and lower_ascii(Commands.arg(words, 1)) == "clear" {
             next_ws = Workspace.clear_history(model.workspace)
             Handled({ ..model, workspace: next_ws, ok: Bool.True, message: "History cleared." })
         } else {
             Handled({ ..model, ok: Bool.False, message: "Use history or history clear." })
         }
     } else if cmd == "pin" {
-        slot = Commands.arg(words, 1)
+        slot = lower_ascii(Commands.arg(words, 1))
         if List.len(words) != 2 or (slot != "a" and slot != "b") {
             Handled({ ..model, ok: Bool.False, message: "Use pin a or pin b." })
         } else {
@@ -428,7 +471,7 @@ apply_workspace = |model, words| {
             }
         }
     } else if cmd == "export" {
-        fmt = Commands.arg(words, 1)
+        fmt = lower_ascii(Commands.arg(words, 1))
         if List.len(words) != 2 {
             Handled({ ..model, ok: Bool.False, message: "Use export csv, export md, export json, or export graph." })
         } else if fmt == "csv" {
@@ -475,9 +518,33 @@ compare_slots = |model| {
 
 RoundSpec : { base : U64, target : U64, amount : U64, correct : U64, label : Str }
 
-button_row = "[Challenge] [Hint] [Next] [Help]"
 hint_cost : U64
 hint_cost = 30
+
+## Declared controls-deck row: every label shown is a valid command in the
+## current state (no dead Next mid-run, no Hint after game over or before
+## it is affordable, Quit always reachable while a run is on screen).
+buttons_line : Model -> Str
+buttons_line = |model| {
+    game = model.game
+    if !game.active {
+        "Buttons: [Challenge] [Example] [Help]"
+    } else if game.over {
+        "Buttons: [Next] [Challenge] [Quit] [Help]"
+    } else if game.hint_used or game.score >= hint_cost {
+        "Buttons: [Hint] [Quit] [Help]"
+    } else {
+        "Buttons: [Quit] [Help]"
+    }
+}
+
+## Escalation past the goal/tolerance plateau: fewer tries from run 4,
+## fewer lives from run 6.
+tries_for_run : U64 -> U64
+tries_for_run = |run| if run >= 4 { 2 } else { 3 }
+
+lives_for_run : U64 -> U64
+lives_for_run = |run| if run >= 6 { 2 } else { 3 }
 
 min_u64 : U64, U64 -> U64
 min_u64 = |a, b| if a < b { a } else { b }
@@ -508,30 +575,36 @@ round_spec = |game| {
     seed = if game.seed == 0 { 11 } else { game.seed }
     run = if game.run == 0 { 1 } else { game.run }
     round_no = if game.round == 0 { 1 } else { game.round }
-    h1 = seed * 31 + round_no * 17 + run * 13
-    h2 = seed * 17 + round_no * 29 + run * 7
-    h3 = seed * 13 + round_no * 41 + run * 19
+    h1 = (seed * 73 + round_no * 149 + run * 271) % 997
+    h2 = (seed * 191 + round_no * 83 + run * 337) % 991
+    h3 = (seed * 307 + round_no * 59 + run * 179) % 983
     difficulty = round_no + (run - 1) * 2
     base = if difficulty <= 2 {
         if h1 % 2 == 0 { 2 } else { 4 }
     } else if difficulty <= 5 {
         if h1 % 3 == 0 { 3 } else if h1 % 3 == 1 { 4 } else { 6 }
-    } else {
+    } else if difficulty <= 10 {
         6 + h1 % 4
+    } else {
+        7 + h1 % 6
     }
     target = if difficulty <= 2 {
         base + 2 + (h2 % 2) * 2
     } else if difficulty <= 5 {
         base + 1 + h2 % 5
-    } else {
+    } else if difficulty <= 10 {
         base + 2 + h2 % 8
+    } else {
+        base + 3 + h2 % 11
     }
     amount = if difficulty <= 2 {
         500 + (h3 % 5) * 500
     } else if difficulty <= 5 {
         250 + (h3 % 9) * 250
-    } else {
+    } else if difficulty <= 10 {
         375 + (h3 % 13) * 125
+    } else {
+        125 + (h3 % 17) * 125
     }
     label = ingredient_label(seed + round_no * 3 + run * 5)
     correct = (amount * target + base / 2) / base
@@ -560,9 +633,9 @@ grade = |game| {
     }
 }
 
-start_run : Model, U64 -> Model
-start_run = |model, run| {
-    seed = if model.game.seed == 0 { 11 } else { model.game.seed }
+start_run : Model, U64, U64 -> Model
+start_run = |model, run, raw_seed| {
+    seed = if raw_seed == 0 or raw_seed > 996 { 11 } else { raw_seed }
     goal = 7 + min_u64(run, 3)
     game = {
         active: Bool.True,
@@ -572,15 +645,15 @@ start_run = |model, run| {
         run,
         round: 1,
         goal,
-        lives: 3,
-        tries: 3,
+        lives: lives_for_run(run),
+        tries: tries_for_run(run),
         score: 0,
         streak: 0,
         best: 0,
         cleared: 0,
         hint_used: Bool.False,
     }
-    { ..model, game, ok: Bool.True, message: "Banquet Rush run ${run.to_str()}! Clear ${goal.to_str()} rounds. Type answer <value> or a bare number." }
+    { ..model, game, ok: Bool.True, message: "Banquet Rush run ${run.to_str()}! GOAL: clear ${goal.to_str()} rounds with ${game.lives.to_str()} lives, ${game.tries.to_str()} tries each. Type answer <value> or a bare number." }
 }
 
 game_error : Model, Str -> Model
@@ -599,8 +672,8 @@ correct_answer = |model, spec| {
         finished = { ..game, over: Bool.True, won: Bool.True, score, streak, best, cleared }
         { ..model, game: finished, ok: Bool.True, message: "Correct: ${decimal(spec.correct)} ${spec.label} (+${points.to_str()} pts). Banquet cleared! Final score ${score.to_str()}, grade ${grade(finished)}. Type next for a harder run or quit challenge." }
     } else {
-        advanced = { ..game, round: game.round + 1, tries: 3, score, streak, best, cleared, hint_used: Bool.False }
-        { ..model, game: advanced, ok: Bool.True, message: "Correct: ${decimal(spec.correct)} ${spec.label} (+${points.to_str()} pts). Round ${advanced.round.to_str()} of ${game.goal.to_str()} next." }
+        advanced = { ..game, round: game.round + 1, tries: tries_for_run(game.run), score, streak, best, cleared, hint_used: Bool.False }
+        { ..model, game: advanced, ok: Bool.True, message: "Correct: ${decimal(spec.correct)} ${spec.label} (+${points.to_str()} pts, streak ${streak.to_str()}). Round ${advanced.round.to_str()} of ${game.goal.to_str()} next." }
     }
 }
 
@@ -608,10 +681,12 @@ wrong_answer : Model, RoundSpec, U64 -> Model
 wrong_answer = |model, spec, value| {
     game = model.game
     direction = if value < spec.correct { "Too low." } else { "Too high." }
+    diff = if value >= spec.correct { value - spec.correct } else { spec.correct - value }
+    close = if diff <= tolerance(game, spec.correct) * 3 { " Close!" } else { "" }
     tries_left = if game.tries == 0 { 0 } else { game.tries - 1 }
     if tries_left > 0 {
         tries_word = if tries_left == 1 { "try" } else { "tries" }
-        { ..model, game: { ..game, tries: tries_left, streak: 0 }, ok: Bool.True, message: "${direction} ${tries_left.to_str()} ${tries_word} left this round." }
+        { ..model, game: { ..game, tries: tries_left, streak: 0 }, ok: Bool.True, message: "${direction}${close} ${tries_left.to_str()} ${tries_word} left this round." }
     } else {
         lives_left = if game.lives == 0 { 0 } else { game.lives - 1 }
         if lives_left == 0 {
@@ -619,7 +694,7 @@ wrong_answer = |model, spec, value| {
             { ..model, game: finished, ok: Bool.True, message: "${direction} Out of lives - the answer was ${decimal(spec.correct)} ${spec.label}. Final score ${game.score.to_str()}, grade ${grade(finished)}. Type next for a harder run or quit challenge." }
         } else {
             lives_word = if lives_left == 1 { "life" } else { "lives" }
-            { ..model, game: { ..game, lives: lives_left, tries: 3, streak: 0 }, ok: Bool.True, message: "${direction} Out of tries - a life is lost! ${lives_left.to_str()} ${lives_word} left. Same order again, 3 fresh tries." }
+            { ..model, game: { ..game, lives: lives_left, tries: tries_for_run(game.run), streak: 0 }, ok: Bool.True, message: "${direction}${close} Out of tries - a life is lost! ${lives_left.to_str()} ${lives_word} left. Same order again, ${tries_for_run(game.run).to_str()} fresh tries." }
         }
     }
 }
@@ -664,8 +739,10 @@ hint_game = |model| {
         game_error(model, "That run is over. Type next for a harder run or quit challenge.")
     } else if game.hint_used {
         { ..model, ok: Bool.True, message: "Hint (already paid): ${hint_text(round_spec(game))}." }
+    } else if game.score < hint_cost {
+        game_error(model, "Hint costs ${hint_cost.to_str()} pts - earn points first (score ${game.score.to_str()}).")
     } else {
-        score = if game.score >= hint_cost { game.score - hint_cost } else { 0 }
+        score = game.score - hint_cost
         { ..model, game: { ..game, score, hint_used: Bool.True }, ok: Bool.True, message: "Hint (-${hint_cost.to_str()} pts): ${hint_text(round_spec(game))}." }
     }
 }
@@ -674,7 +751,7 @@ next_game : Model -> Model
 next_game = |model| {
     game = model.game
     if game.over or (!game.active and game.run > 0) {
-        start_run(model, game.run + 1)
+        start_run(model, game.run + 1, game.seed)
     } else if game.active {
         game_error(model, "Finish this run first - next starts a harder run after a win or loss.")
     } else {
@@ -699,47 +776,68 @@ is_number_word = |text| {
 }
 
 ## Challenge commands are intercepted before workspace/calculator commands.
-## Capitalised forms are accepted because the controls deck sends the
-## button label text. A bare number only answers while a run is on screen,
-## so calculator input is never shadowed.
+## Matching is case-insensitive (button labels send `Challenge`, the text
+## box and terminal may send any case), with a few aliases. A bare number
+## only answers while a run is on screen, so calculator input is never
+## shadowed. `challenge` mid-run is refused: restarting would wipe a
+## losing run and re-deal memorised answers; quit first, and the replay
+## gets a fresh seed.
 apply_game : Model, List(Str) -> [Handled(Model), NotGame]
 apply_game = |model, words| {
-    cmd = Commands.arg(words, 0)
-    if cmd == "challenge" or cmd == "Challenge" {
-        if List.len(words) == 1 {
-            run = if model.game.run == 0 { 1 } else { model.game.run }
-            Handled(start_run(model, run))
-        } else {
+    cmd = lower_ascii(Commands.arg(words, 0))
+    if cmd == "challenge" or cmd == "play" or cmd == "start" or cmd == "rush" {
+        if List.len(words) != 1 {
             Handled(game_error(model, "Use challenge with no arguments to start Banquet Rush."))
+        } else if model.game.active and !model.game.over {
+            Handled(game_error(model, "Banquet Rush run ${model.game.run.to_str()} is already in play - finish it or quit challenge first."))
+        } else if model.game.run == 0 {
+            Handled(start_run(model, 1, model.game.seed))
+        } else {
+            Handled(start_run(model, model.game.run, advance_seed(model.game.seed)))
         }
-    } else if cmd == "answer" or cmd == "Answer" {
+    } else if cmd == "answer" or cmd == "guess" {
         if List.len(words) == 2 {
             Handled(answer_game(model, Commands.arg(words, 1)))
         } else {
-            Handled(game_error(model, "Use answer <value>, like answer 2.25."))
+            Handled(game_error(model, "Use answer <value> with no unit, like answer 2.25."))
         }
-    } else if cmd == "hint" or cmd == "Hint" {
+    } else if cmd == "hint" or cmd == "clue" {
         if List.len(words) == 1 {
             Handled(hint_game(model))
         } else {
             Handled(game_error(model, "Use hint with no arguments."))
         }
-    } else if cmd == "next" or cmd == "Next" {
+    } else if cmd == "next" or cmd == "harder" {
         if List.len(words) == 1 {
             Handled(next_game(model))
         } else {
             Handled(game_error(model, "Use next with no arguments."))
         }
-    } else if cmd == "quit" or cmd == "Quit" {
-        if List.len(words) == 1 or (List.len(words) == 2 and Commands.arg(words, 1) == "challenge") {
+    } else if cmd == "quit" or cmd == "exit" or cmd == "leave" {
+        if List.len(words) == 1 or (List.len(words) == 2 and lower_ascii(Commands.arg(words, 1)) == "challenge") {
             Handled(quit_game(model))
         } else {
             Handled(game_error(model, "Use quit challenge to return to the calculator."))
         }
-    } else if cmd == "Help" {
-        Handled({ ..model, ok: Bool.True, message: "${help} ${workspace_help}" })
+    } else if cmd == "help" {
+        if List.len(words) == 1 {
+            Handled({ ..model, ok: Bool.True, message: "${help} ${workspace_help}" })
+        } else {
+            Handled(game_error(model, "Use help with no arguments."))
+        }
+    } else if cmd == "example" {
+        if List.len(words) != 1 {
+            Handled(game_error(model, "Use example with no arguments."))
+        } else if model.game.active and !model.game.over {
+            Handled(game_error(model, "Calculator paused during Banquet Rush - answer, hint, or quit challenge first."))
+        } else {
+            Handled(example(model))
+        }
     } else if model.game.active and List.len(words) == 1 and is_number_word(cmd) {
         Handled(answer_game(model, cmd))
+    } else if model.game.active and !model.game.over and List.len(words) == 1 and cmd != "presets" and cmd != "history" and cmd != "compare" and cmd != "undo" and cmd != "redo" {
+        ## Invalid bare input (0, -5, a typo) gets game feedback, not silence.
+        Handled(game_error(model, "Use answer <value> (like answer 2.25), hint, or quit challenge."))
     } else {
         NotGame
     }
@@ -758,17 +856,35 @@ game_lines = |model| {
             score_line,
             "${result} Final score ${game.score.to_str()}, grade ${grade(game)}.",
             "Cleared ${game.cleared.to_str()}/${game.goal.to_str()} rounds. Best streak ${game.best.to_str()}.",
-            "Type next for a harder run, or quit challenge.",
-            button_row,
+            "Type next for a harder run, challenge to retry this run, or quit challenge.",
         ]
     } else {
         s_threshold = game.goal * 85
+        pace = if game.cleared == 0 {
+            "ungraded"
+        } else if game.score >= game.cleared * 85 {
+            "S"
+        } else if game.score >= game.cleared * 68 {
+            "A"
+        } else if game.score >= game.cleared * 48 {
+            "B"
+        } else {
+            "C"
+        }
+        hint_line = if game.hint_used {
+            "Hint paid for this round."
+        } else if game.score >= hint_cost {
+            "Hint available for ${hint_cost.to_str()} pts."
+        } else {
+            "Hint unlocks at ${hint_cost.to_str()} pts."
+        }
         order = [
             header,
             score_line,
-            "Goal: clear ${game.goal.to_str()} rounds. Grade S at ${s_threshold.to_str()}+ pts.",
+            "GOAL: clear ${game.goal.to_str()} rounds. Grade S at ${s_threshold.to_str()}+ pts, pace grade ${pace}.",
             "For ${spec.base.to_str()} servings: ${decimal(spec.amount)} ${spec.label}.",
             "Scale for ${spec.target.to_str()} servings. Answer <value> (${spec.label}).",
+            hint_line,
         ]
         danger = if game.lives == 1 and game.tries == 1 {
             ["DANGER: last life and last try!"]
@@ -779,7 +895,7 @@ game_lines = |model| {
         } else {
             []
         }
-        List.concat(List.concat(order, danger), [button_row])
+        List.concat(order, danger)
     }
 }
 
@@ -837,6 +953,41 @@ snapshot = |model| {
 game_num : List(Str), U64 -> U64
 game_num = |words, index| Portions.amount(Commands.arg(words, index), 0)
 
+## Only states a real run can reach restore: goal must match the run level,
+## cleared/round/lives/tries must agree with the phase, and score/streak/
+## best cannot exceed what the cleared rounds could have earned. This
+## rejects forged lines (9 lives, a huge score with nothing cleared, a win
+## that cleared nothing) while every snapshot the game itself wrote -
+## including first-pass `game1` lines - still restores exactly.
+game_state_ok : Game -> Bool
+game_state_ok = |game| {
+    if game.run == 0 {
+        !game.active and !game.over and !game.won and game.round == 0 and game.goal == 0 and
+            game.lives == 0 and game.tries == 0 and game.score == 0 and game.streak == 0 and
+            game.best == 0 and game.cleared == 0 and !game.hint_used
+    } else {
+        common = game.seed >= 1 and game.seed <= 996 and
+            game.goal == 7 + min_u64(game.run, 3) and
+            game.round >= 1 and game.round <= game.goal and
+            game.cleared <= game.goal and game.lives <= 3 and game.tries <= 3 and
+            game.streak <= game.cleared and game.best <= game.cleared and game.best >= game.streak and
+            game.score <= game.cleared * (65 + game.goal * 10)
+        phase = if game.active and !game.over {
+            !game.won and game.cleared + 1 == game.round and game.lives >= 1 and game.tries >= 1
+        } else if game.active and game.won {
+            game.over and game.cleared == game.goal and game.round == game.goal and game.lives >= 1 and game.tries >= 1
+        } else if game.active {
+            game.over and game.cleared + 1 == game.round and game.lives == 0 and game.tries == 0
+        } else if game.won {
+            !game.over and game.cleared == game.goal and game.round == game.goal and game.lives >= 1 and game.tries >= 1
+        } else {
+            !game.over and game.cleared + 1 == game.round and
+                ((game.lives >= 1 and game.tries >= 1) or (game.lives == 0 and game.tries == 0))
+        }
+        common and phase
+    }
+}
+
 parse_game_line : Str -> Try(Game, [BadSnapshot])
 parse_game_line = |line| {
     words = Str.split_on(line, " ")
@@ -854,25 +1005,26 @@ parse_game_line = |line| {
     best = game_num(words, 12)
     cleared = game_num(words, 13)
     hint_used = game_num(words, 14)
-    if List.len(words) != 15 or Commands.arg(words, 0) != "game1" or !List.all(words, |word| word != "") or active > 1 or over > 1 or won > 1 or hint_used > 1 or seed > 996 or run > 999 or round_no > 99 or goal > 99 or lives > 9 or tries > 9 or score > 999999 or streak > 99 or best > 99 or cleared > 99 or (over == 1 and active == 0) or (active == 1 and (run == 0 or goal == 0 or round_no == 0 or round_no > goal)) or (active == 1 and over == 0 and (lives == 0 or tries == 0)) {
+    game = {
+        active: active == 1,
+        over: over == 1,
+        won: won == 1,
+        seed,
+        run,
+        round: round_no,
+        goal,
+        lives,
+        tries,
+        score,
+        streak,
+        best,
+        cleared,
+        hint_used: hint_used == 1,
+    }
+    if List.len(words) != 15 or Commands.arg(words, 0) != "game1" or !List.all(words, |word| word != "") or active > 1 or over > 1 or won > 1 or hint_used > 1 or seed > 996 or run > 999 or round_no > 99 or goal > 99 or lives > 9 or tries > 9 or score > 999999 or streak > 99 or best > 99 or cleared > 99 or game_snapshot_line(game) != line or !game_state_ok(game) {
         Err(BadSnapshot)
     } else {
-        Ok({
-            active: active == 1,
-            over: over == 1,
-            won: won == 1,
-            seed,
-            run,
-            round: round_no,
-            goal,
-            lives,
-            tries,
-            score,
-            streak,
-            best,
-            cleared,
-            hint_used: hint_used == 1,
-        })
+        Ok(game)
     }
 }
 
@@ -1040,7 +1192,9 @@ expect {
     r8 = play_correct(r7)
     start.ok and start.game.active and start.game.run == 1 and start.game.goal == 8 and
         start.game.lives == 3 and start.game.tries == 3 and
-        Str.contains(view(start), "[Challenge] [Hint] [Next] [Help]") and
+        Str.contains(view(start), "Buttons: [Quit] [Help]") and
+        Str.contains(view(start), "GOAL: clear 8 rounds") and
+        Str.contains(view(r1), "Buttons: [Hint] [Quit] [Help]") and
         Str.contains(view(start), "Score 0") and Str.contains(view(start), "round 1/8") and
         r1.game.cleared == 1 and r1.game.round == 2 and r1.game.streak == 1 and
         r8.game.over and r8.game.won and r8.game.cleared == 8 and r8.game.best == 8 and
@@ -1079,15 +1233,17 @@ expect {
         Str.contains(view(w9), "Banquet lost.")
 }
 
-## Banquet Rush hint: costs 30 once per round, floors at zero, re-shows free.
+## Banquet Rush hint: never free - refused below 30 pts, then costs 30
+## once per round and re-shows free.
 expect {
     start = update(init(0), 1, "challenge")
     broke = update(start, 1, "hint")
     r1 = play_correct(start)
     hinted = update(r1, 1, "hint")
     again = update(hinted, 1, "hint")
-    broke.game.score == 0 and broke.game.hint_used and
-        Str.contains(broke.message, "between") and
+    !broke.ok and broke.game.score == 0 and !broke.game.hint_used and
+        Str.contains(broke.message, "earn points first") and
+        Str.contains(hinted.message, "between") and
         hinted.game.score == r1.game.score - 30 and
         again.game.score == hinted.game.score and
         Str.contains(again.message, "already paid")
@@ -1139,18 +1295,23 @@ expect {
         lines(update(restored, 1, "quit challenge")) == ["For 6 servings", "2.25 cups flour"]
 }
 
-## Calculator still works during and after a challenge, and quitting
-## returns to the recipe view without losing the run level.
+## Calculator/workspace pause during a run (they would reveal the exact
+## answer), and quitting returns to the untouched recipe view.
 expect {
     start = update(example(init(0)), 1, "challenge")
     scaled_run = update(start, 1, "scale 4 6 2 eggs")
+    exported = update(start, 1, "export json")
+    undone = update(start, 1, "undo")
+    sampled = update(start, 1, "example")
     quit = update(scaled_run, 1, "quit challenge")
     resized = update(quit, 1, "servings 4 8")
     bare = update(quit, 1, "5")
-    scaled_run.ok and scaled_run.game.active and
+    !scaled_run.ok and scaled_run.game.active and
+        !exported.ok and !undone.ok and !sampled.ok and
+        Str.contains(scaled_run.message, "Calculator paused") and
         !quit.game.active and quit.game.run == 1 and
-        lines(quit) == ["For 6 servings", "2.25 cups flour", "3 eggs"] and
-        lines(resized) == ["For 8 servings", "3 cups flour", "4 eggs"] and
+        lines(quit) == ["For 6 servings", "2.25 cups flour"] and
+        lines(resized) == ["For 8 servings", "3 cups flour"] and
         !bare.ok and lines(bare) == lines(quit)
 }
 
@@ -1158,8 +1319,84 @@ expect {
 expect {
     a = update(init(42), 1, "Challenge")
     b = update(init(42), 1, "challenge")
-    hinted = update(a, 1, "Hint")
+    hinted = update(play_correct(a), 1, "Hint")
     a.game == b.game and round_spec(a.game) == round_spec(b.game) and
         hinted.game.hint_used and
         snapshot(a) == snapshot(b) and restore(snapshot(a)).game == a.game
+}
+
+## Commands are case-insensitive everywhere, and extra words after
+## reset/help are errors that change nothing (never a wipe).
+expect {
+    start = update(init(42), 1, "CHALLENGE")
+    r1 = play_correct(start)
+    hinted = update(r1, 1, "Hint")
+    quit = update(hinted, 1, "QUIT Challenge")
+    recipe = example(init(0))
+    reset_extra = update(recipe, 1, "reset now")
+    help_extra = update(recipe, 1, "help please")
+    scaled_case = update(init(0), 1, "SCALE 4 6 1.5 cups flour")
+    start.game.active and hinted.game.hint_used and !quit.game.active and
+        !reset_extra.ok and lines(reset_extra) == lines(recipe) and
+        !help_extra.ok and lines(help_extra) == lines(recipe) and
+        lines(scaled_case) == ["For 6 servings", "2.25 cups flour"]
+}
+
+## Challenge mid-run cannot wipe a losing run; quitting and replaying the
+## same run level re-deals with a fresh seed, not memorised answers.
+expect {
+    start = update(init(42), 1, "challenge")
+    mid = update(start, 1, "challenge")
+    r1 = play_correct(start)
+    quit = update(r1, 1, "quit challenge")
+    retry = update(quit, 1, "challenge")
+    !mid.ok and mid.game == start.game and
+        retry.game.active and retry.game.run == 1 and retry.game.score == 0 and
+        retry.game.seed != start.game.seed and
+        round_spec(retry.game) != round_spec(start.game)
+}
+
+## Forged game1 lines (impossible lives/score/win, non-canonical numbers)
+## restore to a fresh model; a reachable mid-run line restores exactly.
+expect {
+    forged_lives = restore("game1 1 0 0 11 1 1 8 9 9 0 0 0 0 0\nservings 1 1")
+    forged_score = restore("game1 1 0 0 11 1 1 8 3 3 999999 0 0 0 0\nservings 1 1")
+    forged_win = restore("game1 1 1 1 11 1 8 8 3 3 0 0 0 0 0\nservings 1 1")
+    padded = restore("game1 01 0 0 11 1 1 8 3 3 0 0 0 0 0\nservings 1 1")
+    valid = restore("game1 1 0 0 11 1 2 8 3 3 75 1 1 1 0\nservings 1 1")
+    !forged_lives.game.active and !forged_score.game.active and
+        !forged_win.game.active and !padded.game.active and
+        valid.game.active and valid.game.round == 2 and valid.game.score == 75
+}
+
+## Buttons row is state-valid, and escalation continues past run 3:
+## 2 tries from run 4, 2 lives from run 6.
+expect {
+    start = update(init(0), 1, "challenge")
+    run2 = update(update(start, 1, "quit challenge"), 1, "next")
+    run3 = update(update(run2, 1, "quit challenge"), 1, "next")
+    run4 = update(update(run3, 1, "quit challenge"), 1, "next")
+    run5 = update(update(run4, 1, "quit challenge"), 1, "next")
+    run6 = update(update(run5, 1, "quit challenge"), 1, "next")
+    w1 = play_wrong(start)
+    w2 = play_wrong(w1)
+    w3 = play_wrong(w2)
+    w4 = play_wrong(w3)
+    w5 = play_wrong(w4)
+    w6 = play_wrong(w5)
+    w7 = play_wrong(w6)
+    w8 = play_wrong(w7)
+    w9 = play_wrong(w8)
+    Str.contains(view(init(0)), "Buttons: [Challenge] [Example] [Help]") and
+        run4.game.run == 4 and run4.game.tries == 2 and run4.game.lives == 3 and
+        run6.game.run == 6 and run6.game.tries == 2 and run6.game.lives == 2 and
+        Str.contains(view(w9), "Buttons: [Next] [Challenge] [Quit] [Help]") and
+        !Str.contains(view(w9), "[Hint]")
+}
+
+## The seed actually deals the banquet: neighbouring seeds differ.
+expect {
+    a = update(init(42), 1, "challenge")
+    b = update(init(43), 1, "challenge")
+    round_spec(a.game) != round_spec(b.game)
 }

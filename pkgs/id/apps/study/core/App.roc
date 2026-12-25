@@ -25,6 +25,24 @@ Model : {
     progress_input : Str,
     steps : U64,
     last_msg : Str,
+    quiz_active : Bool,
+    quiz_over : Bool,
+    quiz_won : Bool,
+    quiz_round : U64,
+    quiz_rounds_total : U64,
+    quiz_needed : U64,
+    quiz_score : U64,
+    quiz_lives : U64,
+    quiz_streak : U64,
+    quiz_correct : U64,
+    quiz_answered : Bool,
+    quiz_hint_used : Bool,
+    quiz_front : Str,
+    quiz_back : Str,
+    quiz_deck_cursor : U64,
+    quiz_use_deck : Bool,
+    quiz_best : U64,
+    quiz_quarters : U64,
 }
 
 max_cards : U64
@@ -35,6 +53,14 @@ max_day : U64
 max_day = 365000.U64
 max_box : U64
 max_box = 5.U64
+quiz_max_rounds : U64
+quiz_max_rounds = 5.U64
+quiz_start_score : U64
+quiz_start_score = 100.U64
+quiz_start_lives : U64
+quiz_start_lives = 3.U64
+buttons_row : Str
+buttons_row = "Buttons: challenge, answer, hint, reveal, next, restart, status, help, quit"
 
 App := {}.{
     State : Model
@@ -73,6 +99,24 @@ init = |_seed| {
     progress_input: "",
     steps: 0,
     last_msg: "READY study day=0 cards=0",
+    quiz_active: Bool.False,
+    quiz_over: Bool.False,
+    quiz_won: Bool.False,
+    quiz_round: 0,
+    quiz_rounds_total: 0,
+    quiz_needed: 0,
+    quiz_score: 0,
+    quiz_lives: 0,
+    quiz_streak: 0,
+    quiz_correct: 0,
+    quiz_answered: Bool.False,
+    quiz_hint_used: Bool.False,
+    quiz_front: "",
+    quiz_back: "",
+    quiz_deck_cursor: 0,
+    quiz_use_deck: Bool.False,
+    quiz_best: 0,
+    quiz_quarters: 0,
 }
 
 wants : Model -> Str
@@ -106,7 +150,12 @@ apply_json_event = |model, doc| {
     } else if action == "restore_progress" or kind == "restore_progress" {
         raw = json_str_or(values, "progress", "")
         restore_progress(model, raw)
-    } else if action == "next" or action == "show" or action == "remember" or action == "miss" or action == "deck" or action == "progress" {
+    } else if action == "answer" or kind == "answer" {
+        guess = json_str_or(values, "guess", "")
+        update_line(model, "answer ${guess}")
+    } else if action == "next" or action == "show" or action == "remember" or action == "miss" or action == "deck" or action == "progress"
+        or action == "challenge" or action == "quiz" or action == "start" or action == "play" or action == "hint"
+        or action == "reveal" or action == "restart" or action == "reset" or action == "undo" or action == "status" or action == "help" {
         update_line(model, action)
     } else {
         model
@@ -119,7 +168,31 @@ update_line = |model, raw| {
     cmd = parsed.command
     rest = tail_after_first_space(parsed.raw)
     base = model
-    if cmd == "add" {
+    if cmd == "challenge" or cmd == "quiz" or cmd == "start" or cmd == "play" {
+        if model.quiz_active and !model.quiz_over {
+            { ..base, last_msg: "ERR challenge_already_active answer, hint, reveal, or restart (restart wipes score)" }
+        } else {
+            start_quiz(base)
+        }
+    } else if cmd == "restart" or cmd == "reset" {
+        ## A fresh quarter always wipes score, streak, correct count and lives;
+        ## there is no way to keep points and replay an easy round.
+        start_quiz(base)
+    } else if cmd == "undo" {
+        { ..base, last_msg: "ERR undo_unavailable_no_farming score=${U64.to_str(model.quiz_score)} lives=${U64.to_str(model.quiz_lives)}" }
+    } else if cmd == "study" {
+        { ..base, quiz_active: Bool.False, quiz_over: Bool.False, quiz_won: Bool.False, quiz_round: 0, quiz_rounds_total: 0, quiz_needed: 0,
+            quiz_score: 0, quiz_lives: 0, quiz_streak: 0, quiz_correct: 0, quiz_answered: Bool.False, quiz_hint_used: Bool.False,
+            quiz_front: "", quiz_back: "", quiz_deck_cursor: 0, quiz_use_deck: Bool.False, revealed: Bool.False,
+            last_msg: "STUDY_MODE challenge_forfeited_or_closed best=${U64.to_str(model.quiz_best)}" }
+    } else if cmd == "answer" or cmd == "guess" {
+        answer_quiz(base, rest)
+    } else if cmd == "hint" {
+        hint_quiz(base)
+    } else if model.quiz_active and !model.quiz_over
+        and (cmd == "add" or cmd == "day" or cmd == "deck" or cmd == "import" or cmd == "progress" or cmd == "restore" or cmd == "remember" or cmd == "miss") {
+        { ..base, last_msg: "ERR quiz_locked DANGER deck/progress/grading are locked during a challenge; answer, hint, reveal, next, restart, or study" }
+    } else if cmd == "add" {
         pair = split_front_back(rest)
         if pair.ok {
             add_card(base, pair.front, pair.back)
@@ -127,13 +200,17 @@ update_line = |model, raw| {
             { ..base, last_msg: "ERR usage: add <front> | <back>" }
         }
     } else if cmd == "show" or cmd == "reveal" {
-        match selected_card(model) {
-            None => { ..base, last_msg: "ERR no_cards" }
-            Some(card) => if has_answer(card) {
-                next = !model.revealed
-                { ..base, revealed: next, last_msg: if next { "ANSWER_REVEALED" } else { "ANSWER_HIDDEN" } }
-            } else {
-                unavailable(base)
+        if model.quiz_active and !model.quiz_over {
+            reveal_quiz(base)
+        } else {
+            match selected_card(model) {
+                None => { ..base, last_msg: "ERR no_cards" }
+                Some(card) => if has_answer(card) {
+                    next = !model.revealed
+                    { ..base, revealed: next, last_msg: if next { "ANSWER_REVEALED" } else { "ANSWER_HIDDEN" } }
+                } else {
+                    unavailable(base)
+                }
             }
         }
     } else if cmd == "remember" {
@@ -147,7 +224,13 @@ update_line = |model, raw| {
         { ..base, day: next_day, last_msg: "DAY ${U64.to_str(next_day)}" }
     } else if cmd == "next" {
         due = due_count(model.cards, model.reviews, model.day)
-        if List.len(model.cards) == 0 {
+        if model.quiz_active and model.quiz_over {
+            { ..base, last_msg: "ERR game_over restart for a new quarter or study to return to flashcards" }
+        } else if model.quiz_active and !model.quiz_answered {
+            { ..base, last_msg: "ERR answer_first DANGER next cannot skip a round; answer, hint, or reveal (reveal loses a life)" }
+        } else if model.quiz_active {
+            advance_quiz(base)
+        } else if List.len(model.cards) == 0 {
             { ..base, last_msg: "NO_CARDS" }
         } else if due == 0 {
             { ..base, last_msg: "NO_DUE day=${U64.to_str(model.day)}" }
@@ -171,15 +254,184 @@ update_line = |model, raw| {
     } else if cmd == "status" {
         { ..base, last_msg: status_line(model) }
     } else if cmd == "help" {
-        { ..base, last_msg: "COMMANDS add <front> | <back> | show | remember | miss | next | day <n> | deck | import <json> | progress | restore <json> | status | quit" }
+        { ..base, last_msg: "COMMANDS challenge | answer <text> | hint | reveal | next | restart | study | add <front> | <back> | show | remember | miss | day <n> | deck | import <json> | progress | restore <json> | status | help | quit GOAL clear the rounds with the needed correct answers DANGER wrong/reveal loses a life, hint costs points, restart wipes score ${buttons_row}" }
     } else if cmd == "quit" {
         { ..base, last_msg: "BYE" }
     } else if cmd == "" {
         model
     } else {
-        { ..base, last_msg: "ERR unknown_command" }
+        { ..base, last_msg: "ERR unknown_command try help ${buttons_row}" }
     }
 }
+
+## Arcade Quarter challenge. A run uses distinct retained-answer deck cards
+## when at least three exist; otherwise a built-in five-card bank makes the
+## game completable from an empty deck. Quiz play never grades or mutates
+## deck/progress: those commands are locked until the run ends or is forfeited.
+start_quiz : Model -> Model
+start_quiz = |model| {
+    eligible = eligible_count(model.cards, 0, 0)
+    use_deck = eligible >= 3
+    rounds_total = if use_deck and eligible < quiz_max_rounds { eligible } else { quiz_max_rounds }
+    needed = rounds_total - 1
+    first_idx = first_eligible_from(model.cards, 0)
+    question = if use_deck {
+        match List.get(model.cards, first_idx) {
+            Ok(card) => { front: card.front, back: card.back }
+            Err(_) => builtin_question(1)
+        }
+    } else {
+        builtin_question(1)
+    }
+    source = if use_deck { "deck" } else { "builtin" }
+    { ..model, revealed: Bool.False, quiz_active: Bool.True, quiz_over: Bool.False, quiz_won: Bool.False,
+        quiz_round: 1, quiz_rounds_total: rounds_total, quiz_needed: needed, quiz_score: quiz_start_score,
+        quiz_lives: quiz_start_lives, quiz_streak: 0, quiz_correct: 0, quiz_answered: Bool.False,
+        quiz_hint_used: Bool.False, quiz_front: question.front, quiz_back: question.back,
+        quiz_deck_cursor: if use_deck { first_idx + 1 } else { 0 }, quiz_use_deck: use_deck,
+        quiz_quarters: model.quiz_quarters + 1,
+        last_msg: "INSERT_QUARTER challenge round=1/${U64.to_str(rounds_total)} goal_correct=${U64.to_str(needed)} lives=${U64.to_str(quiz_start_lives)} score=${U64.to_str(quiz_start_score)} source=${source} DANGER wrong/reveal loses a life hint_cost=${U64.to_str(hint_cost(1))} answer with: answer <text>" }
+}
+
+hint_cost : U64 -> U64
+hint_cost = |round| if round <= 1 { 20 } else { 20 + (round - 1) * 10 }
+
+round_award : Model -> U64
+round_award = |model| 100 + (model.quiz_round - 1) * 50 + model.quiz_streak * 10
+
+hint_quiz : Model -> Model
+hint_quiz = |model| {
+    cost = hint_cost(model.quiz_round)
+    if !model.quiz_active or model.quiz_over {
+        { ..model, last_msg: "ERR no_challenge start with challenge" }
+    } else if model.quiz_answered {
+        { ..model, last_msg: "ERR already_answered enter next or restart" }
+    } else if model.quiz_hint_used {
+        { ..model, last_msg: "ERR hint_already_used hint is paid once per round and cannot be farmed" }
+    } else if model.quiz_score < cost {
+        { ..model, last_msg: "ERR hint_cost_${U64.to_str(cost)}_score_too_low hint is never free" }
+    } else {
+        score = model.quiz_score - cost
+        { ..model, quiz_score: score, quiz_hint_used: Bool.True,
+            last_msg: "HINT cost=${U64.to_str(cost)} score=${U64.to_str(score)} ${hint_clue(model.quiz_back)}" }
+    }
+}
+
+hint_clue : Str -> Str
+hint_clue = |back| {
+    bytes = Str.to_utf8(back)
+    if List.len(bytes) <= 2 {
+        "answer_length=${U64.to_str(List.len(bytes))}"
+    } else {
+        first = byte_at(bytes, 0)
+        initial = if (first >= 32 and first <= 126) { RocText.text_of([first]) } else { "non-ascii" }
+        "starts_with=${initial} answer_length=${U64.to_str(List.len(bytes))}"
+    }
+}
+
+answer_quiz : Model, Str -> Model
+answer_quiz = |model, raw_guess| {
+    guess = trim_text(raw_guess)
+    if !model.quiz_active or model.quiz_over {
+        { ..model, last_msg: "ERR no_challenge start with challenge" }
+    } else if model.quiz_answered {
+        { ..model, last_msg: "ERR already_answered enter next or restart; answers cannot be farmed" }
+    } else if guess == "" {
+        { ..model, last_msg: "ERR usage: answer <text>" }
+    } else if normalize_answer(guess) == normalize_answer(model.quiz_back) {
+        award = round_award(model)
+        resolved = { ..model, quiz_score: model.quiz_score + award, quiz_streak: model.quiz_streak + 1,
+            quiz_correct: model.quiz_correct + 1, quiz_answered: Bool.True }
+        resolve_quiz(resolved, "CORRECT +${U64.to_str(award)} score=${U64.to_str(resolved.quiz_score)} streak=${U64.to_str(resolved.quiz_streak)} correct=${U64.to_str(resolved.quiz_correct)}/${U64.to_str(model.quiz_needed)}")
+    } else {
+        lives = if model.quiz_lives == 0 { 0 } else { model.quiz_lives - 1 }
+        resolved = { ..model, quiz_lives: lives, quiz_streak: 0, quiz_answered: Bool.True }
+        resolve_quiz(resolved, "WRONG DANGER lives=${U64.to_str(lives)} answer=${model.quiz_back}")
+    }
+}
+
+reveal_quiz : Model -> Model
+reveal_quiz = |model| {
+    if model.quiz_answered {
+        { ..model, last_msg: "ERR already_answered enter next or restart" }
+    } else {
+        lives = if model.quiz_lives == 0 { 0 } else { model.quiz_lives - 1 }
+        resolved = { ..model, quiz_lives: lives, quiz_streak: 0, quiz_answered: Bool.True }
+        resolve_quiz(resolved, "REVEALED_COUNTS_AS_MISS DANGER lives=${U64.to_str(lives)} answer=${model.quiz_back}")
+    }
+}
+
+resolve_quiz : Model, Str -> Model
+resolve_quiz = |model, prefix| {
+    if model.quiz_lives == 0 {
+        { ..model, quiz_over: Bool.True, quiz_won: Bool.False, quiz_best: max_u64(model.quiz_best, model.quiz_score),
+            last_msg: "${prefix} GAME_OVER LOSE score=${U64.to_str(model.quiz_score)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} restart for a new quarter or study" }
+    } else if model.quiz_round >= model.quiz_rounds_total {
+        won = model.quiz_correct >= model.quiz_needed
+        outcome = if won { "WIN" } else { "LOSE" }
+        { ..model, quiz_over: Bool.True, quiz_won: won, quiz_best: max_u64(model.quiz_best, model.quiz_score),
+            last_msg: "${prefix} GAME_OVER ${outcome} score=${U64.to_str(model.quiz_score)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} best=${U64.to_str(max_u64(model.quiz_best, model.quiz_score))} restart for a new quarter or study" }
+    } else {
+        { ..model, last_msg: "${prefix} enter next for round ${U64.to_str(model.quiz_round + 1)}" }
+    }
+}
+
+advance_quiz : Model -> Model
+advance_quiz = |model| {
+    round = model.quiz_round + 1
+    next_idx = first_eligible_from(model.cards, model.quiz_deck_cursor)
+    question = if model.quiz_use_deck {
+        match List.get(model.cards, next_idx) {
+            Ok(card) => { front: card.front, back: card.back }
+            Err(_) => { front: "", back: "" }
+        }
+    } else {
+        builtin_question(round)
+    }
+    if question.front == "" or question.back == "" {
+        { ..model, quiz_over: Bool.True, quiz_won: Bool.False, last_msg: "GAME_OVER LOSE no_more_questions restart for a new quarter or study" }
+    } else {
+        award = 100 + (round - 1) * 50 + model.quiz_streak * 10
+        danger = if model.quiz_lives == 1 { " DANGER one life left" } else { "" }
+        { ..model, quiz_round: round, quiz_answered: Bool.False, quiz_hint_used: Bool.False,
+            quiz_front: question.front, quiz_back: question.back,
+            quiz_deck_cursor: if model.quiz_use_deck { next_idx + 1 } else { model.quiz_deck_cursor },
+            last_msg: "ROUND ${U64.to_str(round)}/${U64.to_str(model.quiz_rounds_total)} award=${U64.to_str(award)} hint_cost=${U64.to_str(hint_cost(round))} lives=${U64.to_str(model.quiz_lives)} score=${U64.to_str(model.quiz_score)}${danger}" }
+    }
+}
+
+eligible_count : List(Card), U64, U64 -> U64
+eligible_count = |cards, idx, acc| match List.get(cards, idx) {
+    Err(_) => acc
+    Ok(card) => eligible_count(cards, idx + 1, if has_answer(card) and card.back != "" { acc + 1 } else { acc })
+}
+
+first_eligible_from : List(Card), U64 -> U64
+first_eligible_from = |cards, idx| match List.get(cards, idx) {
+    Err(_) => List.len(cards)
+    Ok(card) => if has_answer(card) and card.back != "" { idx } else { first_eligible_from(cards, idx + 1) }
+}
+
+builtin_question : U64 -> { front : Str, back : Str }
+builtin_question = |round| {
+    if round == 1 {
+        { front: "Arcade 1: What is the capital of France?", back: "Paris" }
+    } else if round == 2 {
+        { front: "Arcade 2: What is the chemical symbol for gold?", back: "Au" }
+    } else if round == 3 {
+        { front: "Arcade 3: Which planet is called the Red Planet?", back: "Mars" }
+    } else if round == 4 {
+        { front: "Arcade 4: What is the square root of 144?", back: "12" }
+    } else {
+        { front: "Arcade 5: What is the surname of the author of Pride and Prejudice?", back: "Austen" }
+    }
+}
+
+normalize_answer : Str -> Str
+normalize_answer = |raw| RocText.text_of(List.map(Str.to_utf8(trim_text(raw)), |byte| if byte >= 65 and byte <= 90 { byte + 32 } else { byte }))
+
+max_u64 : U64, U64 -> U64
+max_u64 = |a, b| if a >= b { a } else { b }
 
 add_card : Model, Str, Str -> Model
 add_card = |model, front, back| {
@@ -605,6 +857,24 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "progress", value: RocJson.String(progress_export(model.day, model.reviews)) },
     { key: "selected", value: RocJson.Number(U64.to_str(model.selected)) },
     { key: "revealed", value: RocJson.Bool(model.revealed) },
+    { key: "quiz_active", value: RocJson.Bool(model.quiz_active) },
+    { key: "quiz_over", value: RocJson.Bool(model.quiz_over) },
+    { key: "quiz_won", value: RocJson.Bool(model.quiz_won) },
+    { key: "quiz_round", value: RocJson.Number(U64.to_str(model.quiz_round)) },
+    { key: "quiz_rounds_total", value: RocJson.Number(U64.to_str(model.quiz_rounds_total)) },
+    { key: "quiz_needed", value: RocJson.Number(U64.to_str(model.quiz_needed)) },
+    { key: "quiz_score", value: RocJson.Number(U64.to_str(model.quiz_score)) },
+    { key: "quiz_lives", value: RocJson.Number(U64.to_str(model.quiz_lives)) },
+    { key: "quiz_streak", value: RocJson.Number(U64.to_str(model.quiz_streak)) },
+    { key: "quiz_correct", value: RocJson.Number(U64.to_str(model.quiz_correct)) },
+    { key: "quiz_answered", value: RocJson.Bool(model.quiz_answered) },
+    { key: "quiz_hint_used", value: RocJson.Bool(model.quiz_hint_used) },
+    { key: "quiz_front", value: RocJson.String(model.quiz_front) },
+    { key: "quiz_back", value: RocJson.String(model.quiz_back) },
+    { key: "quiz_deck_cursor", value: RocJson.Number(U64.to_str(model.quiz_deck_cursor)) },
+    { key: "quiz_use_deck", value: RocJson.Bool(model.quiz_use_deck) },
+    { key: "quiz_best", value: RocJson.Number(U64.to_str(model.quiz_best)) },
+    { key: "quiz_quarters", value: RocJson.Number(U64.to_str(model.quiz_quarters)) },
 ]))
 
 restore : Str -> Model
@@ -633,11 +903,55 @@ restore = |raw| {
                             Err(_) => Bool.False
                         }
                         valid = List.all(progress.reviews, |r| List.any(cards, |c| c.id == r.card_id))
-                        if !valid or selected > List.len(cards) {
+                        ## Legacy session-1 snapshots have no quiz fields; defaults
+                        ## restore them idle. New snapshots resume a run exactly,
+                        ## so a host restart cannot refund a life or a hint.
+                        quiz_active = json_bool_or(doc, "quiz_active", Bool.False)
+                        quiz_over = json_bool_or(doc, "quiz_over", Bool.False)
+                        quiz_won = json_bool_or(doc, "quiz_won", Bool.False)
+                        quiz_round = json_u64_or(doc, "quiz_round", 0)
+                        quiz_rounds_total = json_u64_or(doc, "quiz_rounds_total", 0)
+                        quiz_needed = json_u64_or(doc, "quiz_needed", 0)
+                        quiz_score = json_u64_or(doc, "quiz_score", 0)
+                        quiz_lives = json_u64_or(doc, "quiz_lives", 0)
+                        quiz_streak = json_u64_or(doc, "quiz_streak", 0)
+                        quiz_correct = json_u64_or(doc, "quiz_correct", 0)
+                        quiz_answered = json_bool_or(doc, "quiz_answered", Bool.False)
+                        quiz_hint_used = json_bool_or(doc, "quiz_hint_used", Bool.False)
+                        quiz_front = json_str_or(doc, "quiz_front", "")
+                        quiz_back = json_str_or(doc, "quiz_back", "")
+                        quiz_deck_cursor = json_u64_or(doc, "quiz_deck_cursor", 0)
+                        quiz_use_deck = json_bool_or(doc, "quiz_use_deck", Bool.False)
+                        quiz_best = json_u64_or(doc, "quiz_best", 0)
+                        quiz_quarters = json_u64_or(doc, "quiz_quarters", 0)
+                        quiz_bounds = quiz_round <= quiz_max_rounds and quiz_rounds_total <= quiz_max_rounds
+                            and quiz_needed <= quiz_max_rounds and quiz_score <= 10000 and quiz_lives <= quiz_start_lives
+                            and quiz_streak <= quiz_max_rounds and quiz_correct <= quiz_max_rounds
+                            and quiz_deck_cursor <= max_cards and quiz_best <= 10000 and quiz_quarters <= 1000000
+                            and text_bytes(quiz_front) <= max_text_bytes and text_bytes(quiz_back) <= max_text_bytes
+                        quiz_shape = if quiz_active {
+                            quiz_rounds_total >= 3 and quiz_round >= 1 and quiz_round <= quiz_rounds_total
+                                and quiz_needed == quiz_rounds_total - 1 and quiz_front != "" and quiz_back != ""
+                                and quiz_correct <= quiz_round and (quiz_over or quiz_lives >= 1)
+                                and (!quiz_won or quiz_over)
+                        } else {
+                            !quiz_over and !quiz_won and quiz_round == 0 and quiz_rounds_total == 0 and quiz_needed == 0
+                                and quiz_score == 0 and quiz_lives == 0 and quiz_streak == 0 and quiz_correct == 0
+                                and !quiz_answered and !quiz_hint_used and quiz_front == "" and quiz_back == ""
+                                and quiz_deck_cursor == 0 and !quiz_use_deck
+                        }
+                        if !valid or selected > List.len(cards) or !quiz_bounds or !quiz_shape {
                             fresh
                         } else {
                             { ..fresh, cards: cards, reviews: progress.reviews, day: progress.day,
-                                selected: selected, revealed: revealed and can_show, next_id: 1, last_msg: "RESUMED study" }
+                                selected: selected, revealed: revealed and can_show and !(quiz_active and !quiz_over), next_id: 1,
+                                quiz_active: quiz_active, quiz_over: quiz_over, quiz_won: quiz_won, quiz_round: quiz_round,
+                                quiz_rounds_total: quiz_rounds_total, quiz_needed: quiz_needed, quiz_score: quiz_score,
+                                quiz_lives: quiz_lives, quiz_streak: quiz_streak, quiz_correct: quiz_correct,
+                                quiz_answered: quiz_answered, quiz_hint_used: quiz_hint_used, quiz_front: quiz_front,
+                                quiz_back: quiz_back, quiz_deck_cursor: quiz_deck_cursor, quiz_use_deck: quiz_use_deck,
+                                quiz_best: quiz_best, quiz_quarters: quiz_quarters,
+                                last_msg: if quiz_active { "RESUMED challenge round=${U64.to_str(quiz_round)}/${U64.to_str(quiz_rounds_total)} score=${U64.to_str(quiz_score)} lives=${U64.to_str(quiz_lives)}" } else { "RESUMED study" } }
                         }
                     }
                 }
@@ -660,11 +974,15 @@ records = |model| {
         Some(card) => [
             { key: "card_id", value: RocJson.String(card.id) },
             { key: "front", value: RocJson.String(card.front) },
-            { key: "answer", value: RocJson.String(if model.revealed { card.back } else { "" }) },
+            { key: "answer", value: RocJson.String(if model.revealed and !(model.quiz_active and !model.quiz_over) { card.back } else { "" }) },
             { key: "box", value: RocJson.Number(U64.to_str(review_for(model.reviews, card.id).box)) },
             { key: "due_day", value: RocJson.Number(U64.to_str(review_for(model.reviews, card.id).due_day)) },
         ]
     }
+    ## During a live run the deck export would leak current and future
+    ## answers, so it (and typed import/progress text) is redacted until
+    ## the run ends. The quiz answer appears only once the round has
+    ## been answered or revealed at the cost of a life.
     encode_json_safe(RocJson.Object(List.concat(
         [
             { key: "app_id", value: RocJson.String("study") },
@@ -672,10 +990,28 @@ records = |model| {
             { key: "revealed", value: RocJson.Bool(model.revealed) },
             { key: "cards", value: RocJson.Number(U64.to_str(List.len(model.cards))) },
             { key: "due_today", value: RocJson.Number(U64.to_str(due_count(model.cards, model.reviews, model.day))) },
-            { key: "deck_export", value: RocJson.String(deck_export(model.cards)) },
+            { key: "deck_export", value: RocJson.String(if model.quiz_active and !model.quiz_over { "" } else { deck_export(model.cards) }) },
             { key: "progress_export", value: RocJson.String(progress_export(model.day, model.reviews)) },
-            { key: "import_input", value: RocJson.String(model.import_input) },
-            { key: "progress_input", value: RocJson.String(model.progress_input) },
+            { key: "import_input", value: RocJson.String(if model.quiz_active and !model.quiz_over { "" } else { model.import_input }) },
+            { key: "progress_input", value: RocJson.String(if model.quiz_active and !model.quiz_over { "" } else { model.progress_input }) },
+            { key: "quiz_active", value: RocJson.Bool(model.quiz_active) },
+            { key: "quiz_over", value: RocJson.Bool(model.quiz_over) },
+            { key: "quiz_won", value: RocJson.Bool(model.quiz_won) },
+            { key: "quiz_round", value: RocJson.Number(U64.to_str(model.quiz_round)) },
+            { key: "quiz_rounds_total", value: RocJson.Number(U64.to_str(model.quiz_rounds_total)) },
+            { key: "quiz_needed", value: RocJson.Number(U64.to_str(model.quiz_needed)) },
+            { key: "quiz_score", value: RocJson.Number(U64.to_str(model.quiz_score)) },
+            { key: "quiz_lives", value: RocJson.Number(U64.to_str(model.quiz_lives)) },
+            { key: "quiz_streak", value: RocJson.Number(U64.to_str(model.quiz_streak)) },
+            { key: "quiz_correct", value: RocJson.Number(U64.to_str(model.quiz_correct)) },
+            { key: "quiz_answered", value: RocJson.Bool(model.quiz_answered) },
+            { key: "quiz_hint_used", value: RocJson.Bool(model.quiz_hint_used) },
+            { key: "quiz_hint_cost", value: RocJson.Number(U64.to_str(if model.quiz_active and !model.quiz_over { hint_cost(model.quiz_round) } else { 0 })) },
+            { key: "quiz_front", value: RocJson.String(model.quiz_front) },
+            { key: "quiz_answer", value: RocJson.String(if model.quiz_answered or model.quiz_over { model.quiz_back } else { "" }) },
+            { key: "quiz_best", value: RocJson.Number(U64.to_str(model.quiz_best)) },
+            { key: "quiz_quarters", value: RocJson.Number(U64.to_str(model.quiz_quarters)) },
+            { key: "buttons", value: RocJson.String(buttons_row) },
             { key: "last_msg", value: RocJson.String(if Str.starts_with(model.last_msg, "DECK_JSON ") { "DECK_READY" } else if Str.starts_with(model.last_msg, "PROGRESS_JSON ") { "PROGRESS_READY" } else { model.last_msg }) },
         ],
         card_fields,
@@ -696,7 +1032,7 @@ render_semantic = |model| {
             Ui.heading(2.U8, "Prompt"),
             Ui.text(card.front),
             Ui.heading(2.U8, "Answer"),
-            Ui.text(if !has_answer(card) { "Source unavailable. Use Next Due Card to review saved answers." } else if model.revealed { card.back } else { "Reveal to see the answer" }),
+            Ui.text(if model.quiz_active and !model.quiz_over { "Locked during challenge" } else if !has_answer(card) { "Source unavailable. Use Next Due Card to review saved answers." } else if model.revealed { card.back } else { "Reveal to see the answer" }),
             Ui.text("Box ${U64.to_str(review_for(model.reviews, card.id).box)} · due day ${U64.to_str(review_for(model.reviews, card.id).due_day)}"),
         ])
     }
@@ -706,17 +1042,41 @@ render_semantic = |model| {
         Ui.button("remember", "Remembered"),
         Ui.button("miss", "Missed"),
     ])
+    quiz_locked = model.quiz_active and !model.quiz_over
+    quiz_panel = Ui.card("Arcade Quarter Challenge", [
+        Ui.text("GOAL: clear the rounds with the needed correct answers before your 3 lives run out. Awards and hint costs rise each round."),
+        Ui.text("DANGER: a wrong answer or reveal loses a life; a hint costs points; restart wipes score; deck and progress are locked during a run."),
+        Ui.text(if model.quiz_active {
+            "Round ${U64.to_str(model.quiz_round)} of ${U64.to_str(model.quiz_rounds_total)} · score ${U64.to_str(model.quiz_score)} · lives ${U64.to_str(model.quiz_lives)} · streak ${U64.to_str(model.quiz_streak)} · correct ${U64.to_str(model.quiz_correct)} of ${U64.to_str(model.quiz_needed)} needed · best ${U64.to_str(model.quiz_best)}"
+        } else {
+            "Insert a quarter with Challenge. With fewer than three saved-answer cards, a built-in five-card bank is used; your deck and progress are never graded by the game."
+        }),
+        Ui.text(if model.quiz_active { model.quiz_front } else { "No challenge running." }),
+        Ui.text(if model.quiz_answered or model.quiz_over { "Answer: ${model.quiz_back}" } else if model.quiz_active { "Answer hidden until you answer or pay a life to reveal." } else { "" }),
+        Ui.text(buttons_row),
+    ])
+    quiz_controls = Ui.toolbar("Challenge Controls", [
+        Ui.button("challenge", "Insert Quarter / Challenge"),
+        Ui.button("hint", "Hint (costs points)"),
+        Ui.button("reveal", "Reveal (loses a life)"),
+        Ui.button("restart", "Restart (wipes score)"),
+        Ui.button("study", "Return to Study"),
+    ])
+    answer_form = Ui.form("answer", [
+        Ui.field("text", "Your answer", "guess", ""),
+        Ui.button("answer", "Answer"),
+    ])
     add_form = Ui.form("add_card", [
-        Ui.field("text", "Prompt", "front", model.front_input),
-        Ui.field("text", "Answer", "back", model.back_input),
+        Ui.field("text", "Prompt", "front", if quiz_locked { "" } else { model.front_input }),
+        Ui.field("text", "Answer", "back", if quiz_locked { "" } else { model.back_input }),
         Ui.button("add_card", "Add Card"),
     ])
     import_form = Ui.form("import_deck", [
-        Ui.field("text", "Portable deck JSON", "deck", model.import_input),
+        Ui.field("text", "Portable deck JSON", "deck", if quiz_locked { "" } else { model.import_input }),
         Ui.button("import_deck", "Import Deck"),
     ])
     progress_form = Ui.form("restore_progress", [
-        Ui.field("text", "Private progress JSON", "progress", model.progress_input),
+        Ui.field("text", "Private progress JSON", "progress", if quiz_locked { "" } else { model.progress_input }),
         Ui.button("restore_progress", "Restore Progress"),
     ])
     exchange_panel = Ui.section("Portable Exchange", [
@@ -726,19 +1086,27 @@ render_semantic = |model| {
         progress_form,
     ])
     status = Ui.status_bar_text("Study Status", "Day ${U64.to_str(model.day)} · ${U64.to_str(due_count(model.cards, model.reviews, model.day))} due · ${model.last_msg}")
-    Ui.render_json(Ui.doc("Study Cards", Ui.document([Ui.page("Study Cards", [controls, add_form, card_panel, exchange_panel, status])]), [
+    Ui.render_json(Ui.doc("Study Cards", Ui.document([Ui.page("Study Cards", [quiz_controls, answer_form, quiz_panel, controls, add_form, card_panel, exchange_panel, status])]), [
         Ui.action("deck", "deck", "Export the portable deck"),
         Ui.action("progress", "progress", "Export personal progress"),
-        Ui.action("next", "next", "Select the next due card"),
+        Ui.action("next", "next", "Select the next due card or advance to the next challenge round"),
         Ui.action("show", "show", "Reveal or hide the answer"),
         Ui.action("remember", "remember", "Remembered this card"),
         Ui.action("miss", "miss", "Missed this card"),
+        Ui.action("challenge", "challenge", "Insert a quarter and start the challenge"),
+        Ui.action("answer", "answer", "Answer the current challenge round"),
+        Ui.action("hint", "hint", "Buy a hint with points"),
+        Ui.action("reveal", "reveal", "Reveal the challenge answer at the cost of a life"),
+        Ui.action("restart", "restart", "Restart the challenge, wiping score"),
+        Ui.action("study", "study", "Return to study mode"),
+        Ui.action("status", "status", "Show status"),
+        Ui.action("help", "help", "List commands"),
     ]))
 }
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    content = match selected_card(model) {
+    study_content = match selected_card(model) {
         None => ["No cards. Add one with: add prompt | answer"]
         Some(card) => [
             "CARD: ${card.id}",
@@ -747,14 +1115,27 @@ stdio_view = |model| {
             "BOX: ${U64.to_str(review_for(model.reviews, card.id).box)} DUE: ${U64.to_str(review_for(model.reviews, card.id).due_day)}",
         ]
     }
+    quiz_content = [
+        "CHALLENGE round=${U64.to_str(model.quiz_round)}/${U64.to_str(model.quiz_rounds_total)} score=${U64.to_str(model.quiz_score)} lives=${U64.to_str(model.quiz_lives)} streak=${U64.to_str(model.quiz_streak)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} best=${U64.to_str(model.quiz_best)}",
+        "QUESTION: ${model.quiz_front}",
+        if model.quiz_answered or model.quiz_over { "ANSWER: ${model.quiz_back}" } else { "ANSWER: (hidden; answer <text>, hint costs ${U64.to_str(hint_cost(model.quiz_round))}, reveal loses a life)" },
+    ]
+    content = if model.quiz_active { quiz_content } else { study_content }
     Line.format_lines(List.concat(
-        ["STUDY day=${U64.to_str(model.day)} cards=${U64.to_str(List.len(model.cards))} due=${U64.to_str(due_count(model.cards, model.reviews, model.day))}"],
-        List.append(content, model.last_msg),
+        [
+            "STUDY day=${U64.to_str(model.day)} cards=${U64.to_str(List.len(model.cards))} due=${U64.to_str(due_count(model.cards, model.reviews, model.day))}",
+            "GOAL: challenge clears its rounds with the needed correct answers before 3 lives run out; awards and hint costs rise each round.",
+            "DANGER: wrong/reveal loses a life, hint costs points, restart wipes score, deck/progress lock during a run.",
+        ],
+        List.concat(content, [buttons_row, model.last_msg]),
     ))
 }
 
 status_line : Model -> Str
-status_line = |model| "STATUS day=${U64.to_str(model.day)} cards=${U64.to_str(List.len(model.cards))} due=${U64.to_str(due_count(model.cards, model.reviews, model.day))}"
+status_line = |model| {
+    active = if model.quiz_active { "true" } else { "false" }
+    "STATUS day=${U64.to_str(model.day)} cards=${U64.to_str(List.len(model.cards))} due=${U64.to_str(due_count(model.cards, model.reviews, model.day))} challenge_active=${active} round=${U64.to_str(model.quiz_round)}/${U64.to_str(model.quiz_rounds_total)} score=${U64.to_str(model.quiz_score)} lives=${U64.to_str(model.quiz_lives)} correct=${U64.to_str(model.quiz_correct)}/${U64.to_str(model.quiz_needed)} best=${U64.to_str(model.quiz_best)}"
+}
 
 split_front_back : Str -> { ok : Bool, front : Str, back : Str }
 split_front_back = |raw| {
@@ -827,6 +1208,15 @@ json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |doc, key, fallback| match RocJson.get(doc, key) {
     Ok(value) => match RocJson.as_number(value) {
         Ok(s) => parse_u64_or(s, fallback)
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_bool_or : RocJson, Str, Bool -> Bool
+json_bool_or = |doc, key, fallback| match RocJson.get(doc, key) {
+    Ok(value) => match RocJson.as_bool(value) {
+        Ok(flag) => flag
         Err(_) => fallback
     }
     Err(_) => fallback
@@ -971,4 +1361,110 @@ expect {
     rejected.day == m1.day
         and rejected.reviews == m1.reviews
         and Str.contains(rejected.last_msg, "ERR restore_day")
+}
+
+# Arcade Quarter win oracle: the built-in bank plays to a completed win from an empty deck.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "answer Paris")
+    m2 = update(update(m1, 1, "next"), 1, "answer au")
+    m3 = update(update(m2, 1, "next"), 1, "answer Mars")
+    m4 = update(update(m3, 1, "next"), 1, "answer 12")
+    m5 = update(update(m4, 1, "next"), 1, "answer Austen")
+    m0.quiz_active and !m0.quiz_use_deck and m0.quiz_rounds_total == 5 and m0.quiz_needed == 4
+        and m5.quiz_over and m5.quiz_won and m5.quiz_correct == 5 and m5.quiz_lives == 3
+        and m5.quiz_score == 1200 and m5.quiz_best == 1200
+        and Str.contains(m5.last_msg, "GAME_OVER WIN")
+        and List.len(m5.cards) == 0 and List.len(m5.reviews) == 0
+}
+
+# Arcade Quarter lose oracle: three wrong answers spend all lives and end the run.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "answer London")
+    m2 = update(update(m1, 1, "next"), 1, "answer Fe")
+    m3 = update(update(m2, 1, "next"), 1, "answer Venus")
+    m4 = update(m3, 1, "next")
+    m1.quiz_lives == 2 and m2.quiz_lives == 1
+        and m3.quiz_over and !m3.quiz_won and m3.quiz_lives == 0 and m3.quiz_correct == 0
+        and Str.contains(m3.last_msg, "GAME_OVER LOSE")
+        and Str.contains(m4.last_msg, "ERR game_over")
+}
+
+# Hint, leak and invalid-feedback oracle: hints cost points once, the answer
+# is absent from every surface before it counts, and bad moves change nothing.
+expect {
+    idle_answer = update(init(0), 1, "answer Paris")
+    m0 = update(init(0), 1, "challenge")
+    skipped = update(m0, 1, "next")
+    empty = update(m0, 1, "answer")
+    unknown = update(m0, 1, "frobnicate")
+    hinted = update(m0, 1, "hint")
+    hinted_again = update(hinted, 1, "hint")
+    answered = update(hinted, 1, "answer Paris")
+    Str.contains(idle_answer.last_msg, "ERR no_challenge")
+        and Str.contains(skipped.last_msg, "ERR answer_first") and skipped.quiz_round == 1
+        and Str.contains(empty.last_msg, "ERR usage: answer")
+        and Str.contains(unknown.last_msg, "ERR unknown_command")
+        and !Str.contains(stdio_view(m0), "Paris")
+        and !Str.contains(records(m0), "Paris")
+        and !Str.contains(view(m0), "Paris")
+        and Str.contains(stdio_view(m0), buttons_row)
+        and Str.contains(stdio_view(m0), "GOAL:")
+        and Str.contains(stdio_view(m0), "DANGER:")
+        and hinted.quiz_score == 80 and hinted.quiz_hint_used
+        and Str.contains(hinted.last_msg, "HINT cost=20")
+        and !Str.contains(hinted.last_msg, "Paris")
+        and Str.contains(hinted_again.last_msg, "ERR hint_already_used")
+        and hinted_again.quiz_score == 80
+        and answered.quiz_score == 180 and answered.quiz_correct == 1
+}
+
+# Deck challenge oracle: deck answers do not leak, study commands lock,
+# reveal counts as a miss, undo cannot farm, restart wipes the run, and the
+# restarted deck game still wins without touching deck or progress.
+expect {
+    d0 = update(init(0), 1, "add Qone | secret-one")
+    d1 = update(d0, 1, "add Qtwo | secret-two")
+    decked = update(d1, 1, "add Qthree | secret-three")
+    m0 = update(decked, 1, "challenge")
+    locked = update(m0, 1, "deck")
+    hinted = update(m0, 1, "hint")
+    undone = update(hinted, 1, "undo")
+    revealed = update(undone, 1, "reveal")
+    farmed = update(revealed, 1, "answer secret-one")
+    restarted = update(farmed, 1, "restart")
+    w1 = update(restarted, 1, "answer secret-one")
+    w2 = update(update(w1, 1, "next"), 1, "answer secret-two")
+    w3 = update(update(w2, 1, "next"), 1, "answer secret-three")
+    m0.quiz_use_deck and m0.quiz_rounds_total == 3 and m0.quiz_needed == 2
+        and !Str.contains(records(m0), "secret-")
+        and !Str.contains(stdio_view(m0), "secret-")
+        and !Str.contains(view(m0), "secret-")
+        and Str.contains(locked.last_msg, "ERR quiz_locked") and deck_export(locked.cards) == deck_export(decked.cards)
+        and hinted.quiz_score == 80
+        and Str.contains(undone.last_msg, "ERR undo_unavailable_no_farming")
+        and undone.quiz_score == 80 and undone.quiz_lives == 3
+        and revealed.quiz_lives == 2 and revealed.quiz_answered
+        and Str.contains(revealed.last_msg, "REVEALED_COUNTS_AS_MISS")
+        and Str.contains(farmed.last_msg, "ERR already_answered") and farmed.quiz_score == 80
+        and restarted.quiz_score == 100 and restarted.quiz_lives == 3 and restarted.quiz_round == 1
+        and restarted.quiz_correct == 0 and restarted.quiz_quarters == 2
+        and w3.quiz_over and w3.quiz_won and w3.quiz_correct == 3 and w3.quiz_score == 580
+        and deck_export(w3.cards) == deck_export(decked.cards) and List.len(w3.reviews) == List.len(decked.reviews) and w3.day == decked.day
+}
+
+# Snapshot oracle: a legacy session-1 snapshot restores idle, while a new
+# snapshot resumes score, paid hint, lives and answered state exactly.
+expect {
+    legacy = restore("{\"session\":1,\"deck\":\"{\\\"v\\\":1,\\\"cards\\\":[{\\\"id\\\":\\\"card-1\\\",\\\"front\\\":\\\"猫\\\",\\\"back\\\":\\\"cat\\\"}]}\",\"progress\":\"{\\\"v\\\":1,\\\"day\\\":0,\\\"reviews\\\":[]}\",\"selected\":0,\"revealed\":false}")
+    m0 = update(init(0), 1, "challenge")
+    hinted = update(m0, 1, "hint")
+    resumed = restore(snapshot(hinted))
+    wrong = update(resumed, 1, "answer London")
+    resumed_wrong = restore(snapshot(wrong))
+    List.len(legacy.cards) == 1 and !legacy.quiz_active and legacy.quiz_score == 0
+        and resumed.quiz_active and resumed.quiz_round == 1 and resumed.quiz_score == 80
+        and resumed.quiz_hint_used and resumed.quiz_lives == 3 and resumed.quiz_front == hinted.quiz_front
+        and resumed_wrong.quiz_lives == 2 and resumed_wrong.quiz_answered and resumed_wrong.quiz_score == 80
 }

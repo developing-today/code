@@ -1,23 +1,79 @@
 # Study Cards
 
-Pure local-first flashcards shared by the browser and terminal hosts. Portable
+Pure local-first flashcards shared by the browser and terminal hosts, with an
+Arcade Quarter challenge/quiz mode layered over the same deck. Portable
 deck JSON contains card IDs, prompts, and explicitly retained answers; v2 can
 also store a reference-only source relation without quote plaintext. Personal
 progress JSON contains study day, box, and due day; import and progress restore
-validate the entire document before changing state.
+validate the entire document before changing state. Quiz play never grades or
+mutates the deck or progress.
 
 ## Commands
 
+- `challenge` (aliases `quiz`, `start`, `play`) — insert a quarter and start a run.
+- `answer <text>` (alias `guess <text>`) — answer the current challenge round;
+  matching ignores ASCII case and surrounding spaces, otherwise it is exact.
+- `hint` — buy a paid hint for the current round (once per round).
+- `reveal` — in a challenge, reveal the answer at the cost of a life; in study
+  mode, reveal or hide the selected card's answer (same as `show`).
+- `next` — advance to the next challenge round after answering, or in study
+  mode select the first card due today. It cannot skip an unanswered round.
+- `restart` (alias `reset`) — insert a new quarter: score, streak, correct
+  count, lives, and round all reset, so points cannot be kept while replaying.
+- `undo` — always rejected (`ERR undo_unavailable_no_farming`); a spent life,
+  hint, or answer cannot be taken back.
+- `study` — forfeit/close the challenge and return to flashcards.
 - `add <front> | <back>` — add a card (use a literal `|` separator).
-- `show` / `reveal` — reveal or hide the selected card's answer.
+- `show` — reveal or hide the selected card's answer in study mode; during a
+  challenge it behaves like `reveal` and costs a life.
 - `remember` / `miss` — grade a revealed card using the deterministic box schedule.
-- `next` — select the first card due today.
 - `day <n>` — move the explicit study day forward; it never moves backward.
 - `deck` — inspect the portable deck JSON in records as `deck_export`.
 - `import <json>` — atomically replace cards from a portable deck.
 - `progress` — inspect the private progress JSON as `progress_export`.
 - `restore <json>` — atomically restore personal progress, leaving the deck intact.
 - `status` / `help` / `quit` — inspect, list commands, or exit.
+
+## Arcade Quarter challenge
+
+Buttons: challenge, answer, hint, reveal, next, restart, status, help, quit
+
+That row is declared verbatim in the text view on every render, alongside
+`GOAL:` and `DANGER:` lines. **Goal:** clear the run's rounds with the needed
+number of correct answers before your 3 lives run out. A run uses distinct
+retained-answer deck cards when at least three exist (3–5 rounds, needing
+rounds − 1 correct); with fewer, a built-in five-card bank (needing 4 correct)
+makes the game completable from an empty deck. Reference-only cards are never
+used, since their answers are unavailable offline.
+
+Each run starts at 100 points (the quarter credit) and 3 lives. Rounds
+escalate: a correct answer in round *r* awards `100 + (r − 1) × 50` plus a
+10-point streak bonus per consecutive correct answer, while a hint costs
+`20 + (r − 1) × 10` points, deducted immediately and only once per round —
+a hint is never free, and it shows only the answer's initial (for answers
+longer than two bytes) and length. **DANGER:** a wrong answer or a reveal
+loses a life and breaks the streak; losing all 3 lives loses immediately, and
+finishing the rounds short of the needed correct count also loses. Reaching
+the needed count by the final round wins. `next` advances after a round is
+resolved; after game over, `restart` inserts a new quarter or `study` returns
+to flashcards. The best finished score is kept for display only.
+
+Anti-exploit rules: the current answer is absent from the text view, semantic
+view, and records until the round is answered or revealed at the cost of a
+life; during a live run `deck_export` and typed import/progress text are
+redacted in records, and `add`, `day`, `deck`, `import`, `progress`,
+`restore`, `remember`, and `miss` are locked (`ERR quiz_locked`) so the deck
+cannot be swapped or inspected mid-run and quiz answers never touch Leitner
+grades. Invalid moves (answering with no run, empty answer, skipping with
+`next`, answering twice, repeating a hint, unknown words) return specific
+`ERR …` feedback and change no score, lives, or round. Restart/reset wipes
+the run rather than preserving points, and `undo` is rejected outright.
+
+Host snapshots remain session 1: legacy snapshots without quiz fields restore
+exactly as before with the challenge idle, and new snapshots add `quiz_*`
+fields so a restart resumes score, lives, paid hint, and answered state
+exactly instead of refunding them. Portable deck JSON and personal progress
+JSON are unchanged.
 
 ## Source-linked cards
 
@@ -54,10 +110,10 @@ From `app.toml` and `core/App.roc`:
 - **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/study"`), `wasm_bundle = "web/study-web.wasm"`
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
 - **Capabilities**: `purity = "pure"`, `permissions = []`, `wants = "{}"`
-- **JSON event actions**: `apply_json_event` matches `action_id` or `kind` for `add_card`, `import_deck`, and `restore_progress`, and matches `action_id` only for `next`, `show`, `remember`, `miss`, `deck`, and `progress`
-- **Bounds**: up to `100` cards (`max_cards`), `2048` UTF-8 bytes per `front` or `back` (`max_text_bytes`), study day up to `365000` (`max_day`), and Leitner boxes `0`–`5` (`max_box`)
+- **JSON event actions**: `apply_json_event` matches `action_id` or `kind` for `add_card`, `import_deck`, `restore_progress`, and `answer` (with a `guess` value), and matches `action_id` only for `next`, `show`, `remember`, `miss`, `deck`, `progress`, `challenge`, `quiz`, `start`, `play`, `hint`, `reveal`, `restart`, `reset`, `undo`, `status`, and `help`
+- **Bounds**: up to `100` cards (`max_cards`), `2048` UTF-8 bytes per `front` or `back` (`max_text_bytes`), study day up to `365000` (`max_day`), Leitner boxes `0`–`5` (`max_box`), and challenge runs of at most `5` rounds (`quiz_max_rounds`) starting at `100` points and `3` lives
 
-Run the 10 inline `expect` tests in `core/App.roc` from `pkgs/id` with
+Run the 15 inline `expect` tests in `core/App.roc` from `pkgs/id` with
 `roc test apps/study/core/main.roc`, and build the world WebAssembly, browser
 WebAssembly, and native line-oriented stdio hosts with the `build.sh` scripts
 beside their respective `main.roc` files (`program/build.sh`, `web/build.sh`,
@@ -66,7 +122,14 @@ beside their respective `main.roc` files (`program/build.sh`, `web/build.sh`,
 Run the end-to-end model and compiled-host scenario with `bash verify.sh`.
 It exercises the same add, reveal, miss, next-day recall, deck export, progress
 export, and independent restore flow against both the browser WebAssembly
-runtime and native stdio binary. The shared semantic forms support creating cards, importing a deck, and restoring personal progress.
+runtime and native stdio binary. The shared semantic forms support creating cards, importing a deck, and restoring personal progress, and the challenge controls support inserting a quarter, buying a hint, revealing at a life cost, restarting, and submitting an answer.
+
+Note the `verify.test.mjs` divergence from the challenge change: its expected
+strings need updating for the new stdio `GOAL:`/`DANGER:`/Buttons lines, the
+expanded `help`/`status`/unknown-command messages, the semantic challenge
+panel and actions, the added `quiz_*` and `buttons` records fields (with
+`deck_export` redacted during a live run), and the extra `quiz_*` snapshot
+fields. Legacy session-1 snapshots without those fields still restore.
 
 A [metric-prefix practice deck and Anki Basic text export walkthrough](examples/README.md) show how to transfer authored cards. Session snapshots include both deck and review progress for private host restarts.
 

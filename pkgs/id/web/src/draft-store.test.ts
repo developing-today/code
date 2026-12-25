@@ -252,10 +252,14 @@ describe("DraftStore quota eviction (#26291)", () => {
     expect(callback).toHaveBeenCalledExactlyOnceWith(["old.md"], false);
     const notice = document.querySelector("[data-id-draft-quota-notice]");
     expect(notice?.getAttribute("role")).toBe("status");
-    expect(notice?.textContent).toBe("This browser removed 1 older local draft. Your latest draft could not be saved on this device.");
+    expect(notice?.textContent).toBe(
+      "This browser removed 1 older local draft. Your latest draft could not be saved on this device.",
+    );
     showDraftQuotaNotice(document, 2, true);
     expect(document.querySelectorAll("[data-id-draft-quota-notice]")).toHaveLength(1);
-    expect(notice?.textContent).toBe("This browser removed 2 older local drafts. Your latest draft was saved on this device.");
+    expect(notice?.textContent).toBe(
+      "This browser removed 2 older local drafts. Your latest draft was saved on this device.",
+    );
     notice?.remove();
   });
 

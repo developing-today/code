@@ -15,6 +15,13 @@
 # of the flames. Breaks can be taken back only before the first tick. Save
 # the target share of the burnable land by the time the fire is out.
 #
+# Buttons and typed words drive the same commands (case and brackets are
+# ignored, unknown words are rejected whole with a notice). Hint parks the
+# cursor on the nearest legal ring square, costs 50 points and is capped
+# at three per forest, so it cannot play the game for free. Every rejected
+# input records a one-character tape token, so a restored snapshot shows
+# the same notice the player saw.
+#
 # Easy is 12 by 8 with one fire, 8 breaks and a 40% target, Normal 16 by 10
 # with two fires, 12 breaks and 30%, and Hard 20 by 12 with three fires, 16
 # breaks and 25%.
@@ -26,7 +33,7 @@ import lib.RocList
 Land : { fuel : U64, damp : U64, threshold : U64 }
 Model : {
     seed : U64, difficulty : U64, land : List(Land), wind : U64, strength : U64, fires : List(U64),
-    state : List(U64), heat : List(U64), cursor : U64, breaks : U64, clock : U64, phase : Str, path : Str,
+    state : List(U64), heat : List(U64), cursor : U64, breaks : U64, clock : U64, phase : Str, path : Str, note : Str,
 }
 
 Game := {}.{
@@ -131,7 +138,7 @@ start = |seed, difficulty| {
         seed: s, difficulty, land: grown.land, wind: wd.index, strength: ws.index + 1, fires: lit.fires,
         state: List.map_with_index(blank, |_z, c| if List.any(lit.fires, |f| f == c) { 4 } else { 0 }),
         heat: blank, cursor: (height(difficulty) / 2) * width(difficulty) + width(difficulty) / 2,
-        breaks: budget(difficulty), clock: 0, phase: "in_progress", path: "",
+        breaks: budget(difficulty), clock: 0, phase: "in_progress", path: "", note: "",
     }
 }
 
@@ -224,15 +231,45 @@ too_close = |m, c| {
     })
 }
 
+## Rejected inputs still record a tape token, so restore replays the same
+## notice. The token characters are not commands: typing one just shows
+## its notice, and none of them can move, clear, step or reset anything.
+token_note : Str -> Str
+token_note = |token|
+    if token == "!" { "Unknown command: try Break, Step, Burn, Hint, Level, Next or Reset." }
+    else if token == "@" { "Edge of the forest: can't move that way." }
+    else if token == "#" { "Too close to the flames: crews won't clear within two squares." }
+    else if token == "$" { "Can't clear there: only unburnt grass, brush or forest." }
+    else if token == "%" { "Out of firebreaks: Step or Burn to let it play out." }
+    else if token == "&" { "Not now: Level is before tick 1, Next after the fire is out." }
+    else if token == "*" { "No hints left: three per forest, 50 pts each." }
+    else if token == "~" { "Already on the hint square: Break to cut it." }
+    else if token == "+" { "Firebreaks lock once the fire ticks: can't take that back." }
+    else { "Cut downwind first; breaks lock after tick 1, hints cost 50 pts." }
+
+feedback : Model, Str -> Model
+feedback = |m, token|
+    if Str.count_utf8_bytes(m.path) >= max_path {
+        { ..m, note: "Tape full: Reset to retry this forest." }
+    } else {
+        { ..m, note: token_note(token), path: "${m.path}${token}" }
+    }
+
 clear : Model -> Model
 clear = |m| {
     c = m.cursor
     s = state_at(m, c)
     if s == firebreak and m.clock == 0 {
-        { ..m, state: List.set(m.state, c, 0) ?? m.state, breaks: m.breaks + 1, path: "${m.path}x" }
-    } else if s == 0 and fuel_at(m.land, c) > 0 and m.breaks > 0 and !too_close(m, c) {
-        { ..m, state: List.set(m.state, c, firebreak) ?? m.state, breaks: m.breaks - 1, path: "${m.path}x" }
-    } else { m }
+        left = m.breaks + 1
+        { ..m, state: List.set(m.state, c, 0) ?? m.state, breaks: left, path: "${m.path}x", note: "Firebreak taken back: ${left.to_str()} left (only before tick 1)." }
+    } else if s == firebreak { feedback(m, "+") }
+    else if m.breaks == 0 { feedback(m, "%") }
+    else if too_close(m, c) { feedback(m, "#") }
+    else if s != 0 or fuel_at(m.land, c) == 0 { feedback(m, "$") }
+    else {
+        left = m.breaks - 1
+        { ..m, state: List.set(m.state, c, firebreak) ?? m.state, breaks: left, path: "${m.path}x", note: "Firebreak cleared: ${left.to_str()} left. Step, Burn, or keep cutting." }
+    }
 }
 
 steer : Model, Str -> Model
@@ -246,15 +283,46 @@ steer = |m, key| {
         else if key == "a" and x > 0 { m.cursor - 1 }
         else if key == "d" and x + 1 < w { m.cursor + 1 }
         else { missing }
-    if moved == missing { m } else { { ..m, cursor: moved, path: "${m.path}${key}" } }
+    if moved == missing { feedback(m, "@") } else { { ..m, cursor: moved, path: "${m.path}${key}", note: "" } }
 }
 
-## Arrow words (the on-screen buttons) steer exactly like WASD and record
-## the same tape letter, so snapshots replay identically either way.
-arrow : Str -> Str
-arrow = |key|
-    if key == "up" { "w" } else if key == "down" { "s" }
-    else if key == "left" { "a" } else if key == "right" { "d" } else { key }
+## Typed words and button labels are canonicalised whole: case, spaces,
+## brackets, hyphens and underscores are ignored, so "[Break]", "BREAK"
+## and "break" are one command, while "nextplease" is unknown whole and
+## never decomposes into letters. "v" stays the level key, so the down
+## button is labelled [Down], never [v].
+canonical : Str -> Str
+canonical = |raw| {
+    bytes = List.fold(Str.to_utf8(raw), [], |acc, b| {
+        if b == 32 or b == 9 or b == 91 or b == 93 or b == 45 or b == 95 { acc }
+        else if b >= 65 and b <= 90 { List.append(acc, b + 32) }
+        else { List.append(acc, b) }
+    })
+    Str.from_utf8(bytes) ?? ""
+}
+
+is_token : Str -> Bool
+is_token = |key|
+    key == "!" or key == "@" or key == "#" or key == "$" or key == "%"
+    or key == "&" or key == "*" or key == "~" or key == "+" or key == "?"
+
+command_of : Str -> Str
+command_of = |key|
+    if key == "w" or key == "up" or key == "north" or key == "^" { "w" }
+    else if key == "a" or key == "left" or key == "west" or key == "<" { "a" }
+    else if key == "s" or key == "down" or key == "south" { "s" }
+    else if key == "d" or key == "right" or key == "east" or key == ">" { "d" }
+    else if key == "x" or key == "break" or key == "clear" or key == "firebreak" or key == "cut" { "x" }
+    else if key == "n" or key == "step" or key == "tick" or key == "wait" { "n" }
+    else if key == "g" or key == "burn" or key == "go" or key == "burnout" { "g" }
+    else if key == "h" or key == "hint" { "h" }
+    else if key == "v" or key == "level" or key == "difficulty" { "v" }
+    else if key == "restart" { "reset" }
+    else if key == "help" { "?" }
+    else { key }
+
+hints_used : Model -> U64
+hints_used = |m| List.count_if(Str.to_utf8(m.path), |b| b == 104)
 
 ## Hint parks the cursor on the legal break square nearest the flames
 ## (highest fuel first): the ring a crew would cut first. Tape token h,
@@ -292,17 +360,34 @@ grade = |m|
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    key = arrow(if raw == "break" { "x" } else if raw == "step" { "n" } else if raw == "burn" { "g" } else if raw == "level" { "v" } else if raw == "hint" { "h" } else { raw })
-    if key == "reset" { start(m.seed, m.difficulty) }
-    else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
-    else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
-    else if key == "n" { settle(tick({ ..m, path: "${m.path}n" })) }
-    else if key == "g" { settle(burn_out({ ..m, path: "${m.path}g" })) }
-    else if key == "h" and m.breaks > 0 and hint_cell(m) != missing { { ..m, cursor: hint_cell(m), path: "${m.path}h" } }
-    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
-    else if key == "x" { clear(m) }
+    key = command_of(canonical(raw))
+    cell = hint_cell(m)
+    if key == "" { m }
+    else if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" {
+        if m.phase != "in_progress" { start(m.seed + 1, m.difficulty) } else { feedback(m, "&") }
+    } else if is_token(key) { feedback(m, key) }
+    else if key == "v" {
+        ## Level is setup: any time before the first tick, even after
+        ## moving, asking for help or mistyping. It keeps the seed.
+        if m.clock == 0 and m.phase == "in_progress" { start(m.seed, 1 + m.difficulty % 3) } else { feedback(m, "&") }
+    } else if m.phase != "in_progress" { feedback(m, "&") }
+    else if Str.count_utf8_bytes(m.path) >= max_path { feedback(m, "&") }
+    else if key == "n" {
+        stepped = settle(tick({ ..m, path: "${m.path}n", note: "" }))
+        if stepped.phase == "in_progress" {
+            { ..stepped, note: "Tick ${stepped.clock.to_str()}: fire spreads. Saved ${saved(stepped).to_str()}, target ${target(stepped).to_str()}." }
+        } else { stepped }
+    } else if key == "g" { settle(burn_out({ ..m, path: "${m.path}g", note: "" })) }
+    else if key == "h" {
+        if m.breaks == 0 { feedback(m, "%") }
+        else if hints_used(m) >= 3 { feedback(m, "*") }
+        else if cell == missing { feedback(m, "&") }
+        else if cell == m.cursor { feedback(m, "~") }
+        else { { ..m, cursor: cell, path: "${m.path}h", note: "Hint (-50 pts): cursor on nearest legal ring square. Break to cut it." } }
+    } else if key == "x" { clear(m) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
-    else { m }
+    else { feedback(m, "!") }
 }
 
 wants : Model -> Str
@@ -310,13 +395,18 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 ## Live score while it burns: 10 a saved square, less 5 a burnt one. The
 ## fire out with the target met adds 1000 and 25 an unspent break, so a
-## lean defence beats a maximal one.
+## lean defence beats a maximal one. Each hint costs 50, in every phase,
+## so hinting the whole wall up is never free.
 points : Model -> U64
-points = |m|
-    if m.phase == "won" { 1000 + 10 * saved(m) + 25 * m.breaks }
-    else if m.phase == "lost" { 10 * saved(m) }
-    else if 10 * saved(m) > 5 * burnt(m) { 10 * saved(m) - 5 * burnt(m) }
-    else { 0 }
+points = |m| {
+    base =
+        if m.phase == "won" { 1000 + 10 * saved(m) + 25 * m.breaks }
+        else if m.phase == "lost" { 10 * saved(m) }
+        else if 10 * saved(m) > 5 * burnt(m) { 10 * saved(m) - 5 * burnt(m) }
+        else { 0 }
+    cost = 50 * hints_used(m)
+    if base > cost { base - cost } else { 0 }
+}
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -354,23 +444,33 @@ wind_text = |m| {
     "Wind ${force}, blowing ${heading}"
 }
 
-## The message line is worked out from the state, so a replay shows the same.
+## The message line is worked out from the state (the recorded note wins),
+## so a replay shows the same. GOAL and DANGER ride their own line in the
+## view, so feedback can never mask them.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "The fire is out and you saved ${saved(m).to_str()} squares! Grade ${grade(m)}. Next for a new forest." }
+    if m.note != "" { m.note }
+    else if m.phase == "won" { "The fire is out and you saved ${saved(m).to_str()} squares! Grade ${grade(m)}. Next for a new forest." }
     else if m.phase == "lost" { "The fire is out, but only ${saved(m).to_str()} squares were saved (grade F). Next for a new forest, Reset to retry." }
-    else if saved(m) < target(m) + 10 { "DANGER: saved squares are near the target ${target(m).to_str()} — every break counts." }
     else if too_close(m, m.cursor) { "Too close to the flames: crews won't clear here." }
     else if m.breaks == 0 { "Out of breaks. N steps a tick, G lets it burn out." }
     else if m.clock == 0 { "Place firebreaks, then N steps a tick or G lets it burn." }
     else { "Breaks can't go within two squares of the flames." }
 
+goal_line : Model -> Str
+goal_line = |m| {
+    goal = "GOAL: save at least ${target(m).to_str()} of ${burnable(m).to_str()} burnable squares."
+    if m.phase == "in_progress" and saved(m) < target(m) + 10 {
+        "${goal} DANGER: only ${saved(m).to_str()} saved squares stand."
+    } else { goal }
+}
+
 view : Model -> Str
 view = |m| {
     status = "Breaks left ${m.breaks.to_str()}  Saved ${saved(m).to_str()} of ${burnable(m).to_str()}  Target ${target(m).to_str()}  Burnt ${burnt(m).to_str()}"
-    hint = if m.phase == "won" { "Next for a new forest  Reset to retry" } else if m.phase != "in_progress" { "Reset to retry" } else if m.path == "" { "WASD/arrows move  X break  N step  G burn  V level" } else { "WASD/arrows move  X break  N step  G burn" }
-    buttons = "[^] [<] [v] [>]  [Break]  [Step]  [Burn]  [Hint]  [Next]  [Reset]"
-    "WILDFIRE  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${wind_text(m)}\n${board(m)}\n${status}\n${notice(m)}\n${buttons}\n${hint}"
+    help_line = if m.phase != "in_progress" { "Next for a new forest  Reset to retry" } else { "WASD/arrows move  X break  N step  G burn  H hint (-50)  V level" }
+    buttons = "Buttons: [Up] [Left] [Down] [Right] [Break] [Step] [Burn] [Hint] [Level] [Next] [Reset]"
+    "WILDFIRE  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${wind_text(m)}\n${board(m)}\n${status}\n${goal_line(m)}\n${notice(m)}\n${buttons}\n${help_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -388,7 +488,8 @@ play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
-# input, so restore rebuilds the map, the breaks and the fire.
+# input plus a token per rejected one, so restore rebuilds the map, the
+# breaks, the fire and the notice. Legacy tapes replay unchanged.
 snapshot : Model -> Str
 snapshot = |m| Tape.write("WF1", m.seed, m.difficulty, m.path)
 
@@ -418,33 +519,33 @@ expect {
     hard.wind == 3 and hard.strength == 2 and hard.fires == [189, 65, 73] and target(hard) == 55
     and saved(play(hard, "g")) == 2 and burnt(play(hard, "g")) == 217 and play(hard, "g").clock == 28
 }
-expect play(init(0), "dwx").breaks == 12 and play(init(0), "dwx").path == "dw"
+expect play(init(0), "dwx").breaks == 12 and play(init(0), "dwx").path == "dw#" and Str.contains(play(init(0), "dwx").note, "Too close")
 expect {
     toggled = play(init(0), "xxx")
     toggled.breaks == 11 and toggled.path == "xxx" and state_at(toggled, 88) == firebreak
 }
-expect play(init(0), "nnnx").path == "nnn" and play(init(0), "nnnx").breaks == 12 and List.count_if(play(init(0), "nnnx").state, burning) == 9
-expect play(init(0), "xnx").path == "xn" and state_at(play(init(0), "xnx"), 88) == firebreak
+expect Str.count_utf8_bytes(play(init(0), "nnnx").path) == 4 and play(init(0), "nnnx").breaks == 12 and play(init(0), "nnnx").note != "" and List.count_if(play(init(0), "nnnx").state, burning) == 9
+expect play(init(0), "xnx").path == "xn+" and state_at(play(init(0), "xnx"), 88) == firebreak and Str.contains(play(init(0), "xnx").note, "lock")
 expect {
     five = play(init(0), "nnnnn")
     burnt(five) == 8 and saved(five) == 122 and Str.contains(view(five), "\n \" T T \" , , T o>* * * , o . , T\n")
 }
 expect Str.contains(view(init(0)), "WILDFIRE  Normal  tick 0  1420 pts\nWind light, blowing south\n o \" o o \" T , \" \" T , , \" \" \" ,\n")
-expect Str.contains(view(init(0)), "\nBreaks left 12  Saved 142 of 144  Target 44  Burnt 0\nPlace firebreaks, then N steps a tick or G lets it burn.\n[^] [<] [v] [>]  [Break]  [Step]  [Burn]  [Hint]  [Next]  [Reset]\nWASD/arrows move  X break  N step  G burn  V level")
+expect Str.contains(view(init(0)), "\nBreaks left 12  Saved 142 of 144  Target 44  Burnt 0\nGOAL: save at least 44 of 144 burnable squares.\nPlace firebreaks, then N steps a tick or G lets it burn.\nButtons: [Up] [Left] [Down] [Right] [Break] [Step] [Burn] [Hint] [Level] [Next] [Reset]\nWASD/arrows move  X break  N step  G burn  H hint (-50)  V level")
 expect Str.contains(view(play(init(0), route_zero)), "The fire is out and you saved 59 squares!") and Str.contains(records(play(init(0), route_zero)), "\"p1\":1640")
-expect play(init(0), "v").difficulty == 3 and play(init(0), "dv").difficulty == 2 and play(init(0), "vvv") == init(0)
-expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero) and init(95) == init(5)
-expect play(init(0), "wwwwwwwwww").cursor == 8 and play(init(0), "wwwwwwwwww").path == "wwwww" and play(init(0), "ddddddddddd").cursor == 95
+expect play(init(0), "v").difficulty == 3 and play(init(0), "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
+expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x").phase == "won" and Str.contains(update(play(init(0), route_zero), 1, "x").note, "Not now") and init(95) == init(5)
+expect play(init(0), "wwwwwwwwww").cursor == 8 and play(init(0), "wwwwwwwwww").path == "wwwww@@@@@" and play(init(0), "ddddddddddd").cursor == 95 and play(init(0), "ddddddddddd").path == "ddddddd@@@@"
 expect restore(snapshot(play(start(4, 1), "axnn"))) == play(start(4, 1), "axnn") and restore("${snapshot(play(init(0), "ax"))}q") == init(0)
 expect restore("WF1104") == init(0) and restore("WF1002") == init(0) and restore("WF1") == init(0) and restore("bad") == init(0)
 # Buttons/arrows, difficulty-keeping reset, next forest, live score.
-expect play(init(0), "up") == init(0) or play(init(0), "w").cursor == play(init(0), "up").cursor
+expect update(init(0), 1, "Down").cursor == 104 and update(init(0), 1, "Down").difficulty == 2 and update(init(0), 1, "Down").path == "s"
 expect update(init(0), 1, "up").path == "w" and update(init(0), 1, "left").path == "a"
 expect update(play(init(0), "v"), 1, "reset").difficulty == 3
 expect {
     won = play(init(0), route_zero)
     nxt = update(won, 1, "next")
-    nxt.seed == 1 and nxt.phase == "in_progress" and update(init(0), 1, "next") == init(0)
+    nxt.seed == 1 and nxt.phase == "in_progress" and update(init(0), 1, "next").path == "&" and update(init(0), 1, "next").seed == 0
 }
 expect points(play(init(0), "nnnnn")) > 0 and points(init(0)) == 1420
 
@@ -467,3 +568,46 @@ expect {
         and Str.contains(view(lost), "Next for a new forest")
         and grade(play(init(0), route_zero)) == "B"
 }
+
+# Lane WY: exact button labels, canonicalisation, feedback, hint cost/cap.
+expect update(init(0), 1, "[Break]") == update(init(0), 1, "x")
+    and update(init(0), 1, "BREAK") == update(init(0), 1, "x")
+    and update(init(0), 1, "Step") == update(init(0), 1, "n")
+    and Str.contains(update(init(0), 1, "Step").note, "Tick 1")
+    and update(init(0), 1, "Burn").phase == "lost"
+    and update(play(init(0), "d"), 1, "[RESET]") == init(0)
+    and update(init(0), 1, "S") == update(init(0), 1, "Down")
+    and update(init(0), 1, "^").path == "w" and update(init(0), 1, ">").path == "d"
+expect {
+    unknown = update(init(0), 1, "Banana")
+    unknown.path == "!" and unknown.breaks == 12 and unknown.clock == 0 and unknown.cursor == 88
+        and Str.contains(unknown.note, "Unknown command")
+        and update(init(0), 1, "nextplease") == unknown
+        and update(init(0), 1, "Breaks") == unknown
+        and restore(snapshot(unknown)) == unknown
+        and update(unknown, 1, "Level").difficulty == 3
+}
+expect {
+    helped = update(init(0), 1, "help")
+    helped.path == "?" and Str.contains(helped.note, "downwind")
+        and restore(snapshot(helped)) == helped
+        and update(init(0), 1, "Next").path == "&"
+        and update(play(init(0), "g"), 1, "Next").seed == 1
+}
+expect {
+    once = play(init(0), "h")
+    twice = play(init(0), "hh")
+    points(once) == 1370 and twice.path == "h~" and twice.cursor == once.cursor
+        and points(twice) == 1370 and hints_used(twice) == 1
+}
+expect {
+    capped = play(init(0), "hxhxhxh")
+    capped.path == "hxhxhx*" and capped.breaks == 9 and hints_used(capped) == 3
+        and points(capped) == 1240 and Str.contains(capped.note, "No hints left")
+        and restore(snapshot(capped)) == capped
+}
+expect play(init(0), "aaaaaaaawwwwwx").path == "aaaaaaaawwwww$"
+    and Str.contains(play(init(0), "aaaaaaaawwwwwx").note, "Can't clear there")
+expect Str.contains(view(play(init(0), "g")), "GOAL: save at least 44 of 144 burnable squares.")
+    and Str.contains(view(play(init(0), "g")), "Buttons: [Up] [Left] [Down] [Right]")
+    and Str.contains(view(play(init(0), "g")), "Next for a new forest  Reset to retry")

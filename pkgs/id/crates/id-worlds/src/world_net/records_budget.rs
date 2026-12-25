@@ -115,21 +115,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zero_alloc_measure_matches_to_vec_length() {
+    fn zero_alloc_measure_matches_to_vec_length() -> Result<()> {
         let sample = json!({"k": [1, 2, 3], "nested": {"ok": true, "msg": "hello"}});
-        let expected = serde_json::to_vec(&sample).unwrap().len();
-        let measured = measure_json_bytes(&sample).unwrap();
+        let expected = serde_json::to_vec(&sample)?.len();
+        let measured = measure_json_bytes(&sample)?;
         assert_eq!(measured, expected);
+        Ok(())
     }
 
     #[test]
-    fn rejects_out_of_order_without_mutating_record_count() {
+    fn rejects_out_of_order_without_mutating_record_count() -> Result<()> {
         let mut budget = RecordsBudget::default();
         assert_eq!(budget.record_count(), 0);
         assert_eq!(budget.remaining(), crate::world::MAX_RECORDS);
         assert_eq!(budget.last_key(), None);
 
-        budget.validate_record("b", &json!(1)).unwrap();
+        budget.validate_record("b", &json!(1))?;
         assert_eq!(budget.record_count(), 1);
         assert_eq!(budget.last_key(), Some("b"));
 
@@ -143,10 +144,11 @@ mod tests {
         assert_eq!(budget.record_count(), 1);
 
         // Strictly greater key succeeds.
-        budget.validate_record("c", &json!(4)).unwrap();
+        budget.validate_record("c", &json!(4))?;
         assert_eq!(budget.record_count(), 2);
         assert_eq!(budget.remaining(), crate::world::MAX_RECORDS - 2);
         assert_eq!(budget.last_key(), Some("c"));
+        Ok(())
     }
 
     #[test]

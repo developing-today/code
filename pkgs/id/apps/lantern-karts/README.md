@@ -1,20 +1,36 @@
 # Lantern Karts
 
-Two drivers share one keyboard or touch screen, or race solo: whoever accelerates first races the CPU in the other kart (any key for the CPU kart takes it over for two-player). Race three laps of a 24-row festival circuit. Both start when either accelerates. The two views scroll independently. The same track lies ahead for each driver, and a kart one row behind its rival in the same lane earns one charge by drafting. Karts can pass through each other. The first to reach 72 wins, with simultaneous finishes scored as draws.
+Two drivers share one keyboard or touch screen, or race solo: whoever accelerates first races the CPU in the other kart (any key for the CPU kart takes it over for two-player). Race three laps (72 rows) across three circuits:
+
+1. **Festival Route** — classic 24-row lantern loop (`=`, `>`/`<`, `~`, `#`, `*`).
+2. **Harbor Switch** — tighter S-curves with `^` boost pads and `o` shield lanterns.
+3. **Citadel Night** — technical chicane finale with boost pads, shields, and hazards.
+
+Choose between three AI rival personalities before a race with **V** (`rival`):
+
+- **Apex** — favors safe inside apex lanes and fuel, brakes on `~`, boosts clear straights.
+- **Drafter** — hunts your lane when trailing for slipstream drafts and applies light rubber-banding.
+- **Bully** — rushes boost pads and shields, blocks when narrowly ahead, and boosts aggressively.
 
 | Driver | High gear | Low gear | Steer | Boost |
 | ------ | --------- | -------- | ----- | ----- |
 | A      | w         | s        | a / d | x     |
 | B      | i         | k        | j / l | m     |
 
-High gear advances two rows per tick, low gear one. Steering moves one lane before advancing. An asterisk grants one charge up to three. A boost spends one charge to cross two extra rows. Every intervening tile counts.
+Additional controls: **C** (`circuit`) switches circuits between races, **V** (`rival`) cycles AI rival personality, **T** (`hint`) shows a tactical hint, **P**/**Esc** toggles pause (freezing `time.tick`), **H**/**?** toggles the controls and legend overlay (also freezing `time.tick`), **N**/**Enter** advances to the next circuit after a finish, and **R**/**reset** returns to the grid.
 
-- Avoid **#**. Cross **~** in low gear without boost, or take the marked inside lane at either speed.
-- A skid stops the kart on that tile and costs the following tick. You can steer during recovery.
-- **=** marks a lap line. The panels show lap, total distance, gear (**!** for skid) and charges (**+** when boost is armed).
-- Send **reset** to return to the grid. When running, the game requests `time.tick:300`. Line hosts may step manually with **tick**.
+## Mechanics
 
-For a quick race, send **w** and **i** then advance 45 ticks. Staying in the centre lane gives a draw. Instead, steer A right before the first tick and use **x** before the second to pull two rows ahead. This is local multiplayer. No network seat ownership is implied.
+- High gear advances two rows per tick, low gear one. Steering moves one lane before advancing.
+- Drafting 1 row behind your rival (1–2 rows on Circuits 2–3) in the same lane earns a free boost charge (`*`, up to 3).
+- Safe low-gear cornering on `~` builds drift charge; every 2 clean drifts grant 1 boost charge.
+- A boost (`x`/`m`) spends 1 charge to advance 2 extra rows; every intervening tile counts.
+- Crossing a boost pad (`^`) grants 1 extra forward row.
+- A shield lantern (`o`) arms 1 shield that absorbs the next `#` hazard or `~` overspeed skid without stopping.
+- **#** triggers a skid unless shielded; crossing **~** in high gear/boost also skids outside the marked apex lane (`>`/`<`).
+- Emits adaptive `synthwave` MML music (`records.mml` / `records.music`, scaling tempo on Circuits 1–3 and final lap), JSON-escaped SFX cues (`records.audio_cues` / `records.cues`), and a declarative 11×10 scrolling dual-track scene (`records.scene`) for `scene-canvas.mjs`.
+
+For a quick classic draw, send **w** and **i** on Circuit 1 then advance 45 ticks (72/72 tie).
 
 ## Manifest and platforms
 
@@ -23,7 +39,11 @@ For a quick race, send **w** and **i** then advance 45 ticks. Staying in the cen
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface and input:** `default_surface = "text"`, `line_mode = true`
 - **Web bundle:** `web/lantern-karts-web.wasm`
-- **Purity and permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:192` returns `{\"v\":1,\"subscribe\":[\"time.tick:300\"],\"requests\":[]}` while racing and `{}` when finished or idle)
+- **Purity and permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:300` / `270` / `240` by circuit while racing and returns an empty subscription when idle, paused, showing help, or finished)
+
+## Snapshots
+
+Supports both compact legacy `K1`/`K2` replay snapshots (default Circuit 1 races) and hardened JSON `{"v":1,...}` snapshots (multi-circuit, rival AI, pause, best score, cup wins) with overflow-safe bounded `restore()`.
 
 ## Build and test
 
@@ -36,4 +56,4 @@ bash pkgs/id/apps/lantern-karts/web/build.sh
 bash pkgs/id/apps/lantern-karts/stdio/build.sh
 ```
 
-All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` contains 20 `expect` checks.
+All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` passes 166 tests via `roc test`.

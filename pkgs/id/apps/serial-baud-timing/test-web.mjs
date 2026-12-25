@@ -42,7 +42,12 @@ const update = (line) => {
   return app.records();
 };
 
-assert.deepEqual(app.records().lines, [], "a fresh instance has no results");
+const IDLE = [
+  "GOAL: type play, clear 8 rounds by guessing exact answers.",
+  "hint helps once a round (-15); next banks a win, harder each time.",
+  "No game running. Type play to start the 8-round challenge.",
+];
+assert.deepEqual(app.records().lines, IDLE, "a fresh instance shows the challenge goal");
 
 // The worked example: 9600 8N1 on a 16 MHz clock.
 app.update(1, "example");
@@ -57,6 +62,7 @@ assert.deepEqual(
     "1 MiB: 1092.27 s",
     "Divider: 104",
     "Baud error: +0.16%",
+    ...IDLE,
   ],
   "the worked example is the hand calculation, not a reading of the app",
 );
@@ -81,7 +87,8 @@ for (const [line, baud, data, parity, stop, clock] of cases) {
     assert.equal(record.lines[4], `Divider: ${truth.divider}`, line);
     assert.equal(record.lines[5], `Baud error: ${signed(truth.error)}%`, line);
   } else {
-    assert.equal(record.lines.length, 4, line);
+    assert.equal(record.lines.length, 4 + IDLE.length, line);
+    assert.deepEqual(record.lines.slice(4), IDLE, line);
   }
 }
 
@@ -101,7 +108,7 @@ const refusals = [
 for (const line of refusals) {
   const refused = update(line);
   assert.equal(refused.ok, false, line);
-  assert.deepEqual(refused.lines, [], line);
+  assert.deepEqual(refused.lines, IDLE, line);
   assert.equal(app.snapshot(), before, `${line} kept the prior plan`);
 }
 
@@ -119,8 +126,30 @@ assert.equal(resumed.view(), app.view());
 // Reset returns a fresh instance.
 app.update(1, "reset");
 assert.equal(app.snapshot(), "");
-assert.deepEqual(app.records().lines, []);
+assert.deepEqual(app.records().lines, IDLE);
+
+// Challenge: invalid guesses and a forged saved-game line burn no try;
+// a full win banks into a harder campaign on next; a full loss retries.
+update("play");
+const live = app.snapshot();
+assert.equal(live, "game 1 0 3 3 1 0 0 1");
+for (const bad of ["guess abc", "guess 0", "guess 960 extra", "game 8 100000 3 3 2 0 8 1", "example", "quit now"]) {
+  assert.equal(update(bad).ok, false, bad);
+  assert.equal(app.snapshot(), live, `${bad} changed nothing`);
+}
+for (const answer of [960, 12, 11520, 1042, 104, 5760, 91, 22727]) {
+  assert.equal(update(`guess ${answer}`).ok, true, `guess ${answer}`);
+}
+assert.match(app.records().message, /YOU WIN! Final score: 2020/);
+update("next");
+assert.equal(app.snapshot(), "game 1 0 3 2 1 0 0 1 2020 2", "next banks 2020, campaign 2 has 2 tries");
+const loser = await WebWasmApp.instantiate(bytes);
+loser.update(1, "play");
+for (let i = 0; i < 9; i++) loser.update(1, "guess 999999");
+assert.match(loser.records().message, /GAME OVER/);
+loser.update(1, "next");
+assert.equal(loser.snapshot(), "game 1 0 3 3 1 0 0 1", "next after a loss retries campaign 1");
 
 console.log(
-  `Serial Baud Timing web WASM: worked example plus ${cases.length} independent cases matched; ${refusals.length} refusals kept prior state`,
+  `Serial Baud Timing web WASM: worked example plus ${cases.length} independent cases matched; ${refusals.length} refusals kept prior state; challenge win banks and loss retries`,
 );

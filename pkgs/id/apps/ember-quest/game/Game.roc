@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.Screen
 import lib.Key
+import lib.RocText
 import rng.Rng
 
 # Ember Quest — top-down action-adventure inspired by classic 8-bit dungeon quests.
@@ -18,6 +19,8 @@ import rng.Rng
 #   Pause:     P                  (stops time.tick subscription)
 #   Help:      ? / H              (filled help overlay)
 #   Restart:   R                  (preserves best_score; Enter/R after win starts Quest+1)
+#   Words:     up/down/left/right, slash, shield, boom, bomb, pause, help,
+#              restart, next/continue, tick/wait, reset -- any case, [bracketed] ok
 #
 # Sprite data uses the authentic 33-color Grove palette (`""` transparent + 32 hexes)
 # and compact 8x8 ASCII pixel matrices (`byte - 48` matching id-sprites) without any
@@ -602,16 +605,18 @@ update : Model, U64, Str -> Model
 update = |model, _from, raw| {
     # Clear per-tick audio cues at start of every new event
     m0 = { ..model, audio_cues: [] }
-    if Str.contains(raw, "\"time.tick\"") {
+    cmd = canonical_cmd(raw)
+    if Str.contains(raw, "\"time.tick\"") or cmd == "tick" {
         if m0.phase == "playing" and m0.help_open == 0 {
             step_tick(m0)
         } else {
             m0
         }
-    } else if raw == "help" {
-        { ..m0, help_open: if m0.help_open == 1 { 0 } else { 1 } }
-    } else if raw == "reset" or raw == "restart" {
+    } else if cmd == "reset" {
+        # Hard reset always starts Quest 1; "restart"/R after a win is Quest+1.
         fresh_quest(Rng.step(m0.rng), 1, 0, m0.best_score, 6)
+    } else if cmd != "" {
+        List.fold(Key.parse(cmd), m0, apply_key)
     } else {
         keys = Key.parse(raw)
         if List.is_empty(keys) {
@@ -620,6 +625,33 @@ update = |model, _from, raw| {
             List.fold(keys, m0, apply_key)
         }
     }
+}
+
+# Word commands (text box / Quake terminal / button deck) canonicalised to the
+# same single keys the keyboard sends, BEFORE Key.parse -- otherwise "slash"
+# would be read letter-by-letter (s=down, a=left, h=help...) and "HELP" would
+# open help, drop a bomb, and pause. Case-insensitive; "[Slash]" deck labels
+# and surrounding whitespace are accepted. Returns "" for non-word input
+# (single keys, arrows, escape sequences), which falls through to Key.parse.
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| {
+    t = RocText.lowercase(RocText.trim(raw))
+    w = RocText.drop_suffix(RocText.drop_prefix(t, "["), "]")
+    if w == "up" or w == "north" { "w" }
+    else if w == "down" or w == "south" { "s" }
+    else if w == "left" or w == "west" { "a" }
+    else if w == "right" or w == "east" { "d" }
+    else if w == "slash" or w == "attack" or w == "sword" { " " }
+    else if w == "shield" or w == "block" { "f" }
+    else if w == "boomerang" or w == "boom" { "b" }
+    else if w == "bomb" { "e" }
+    else if w == "pause" { "p" }
+    else if w == "help" { "h" }
+    else if w == "restart" { "r" }
+    else if w == "enter" or w == "next" or w == "continue" { "\r" }
+    else if w == "tick" or w == "wait" { "tick" }
+    else if w == "reset" { "reset" }
+    else { "" }
 }
 
 apply_key : Model, Key -> Model
@@ -716,7 +748,10 @@ move_player = |m, d| {
         } else if t == 71 {
             set_banner(m1, "Barred! Find switch _", 4)
         } else if is_solid_for_player(t) {
-            m1
+            if t == 37 { set_banner(m1, "Cracked wall: bomb it!", 4) }
+            else if t == 116 { set_banner(m1, "Bush: slash it!", 4) }
+            else if t == 126 { set_banner(m1, "Water/lava blocks you!", 4) }
+            else { m1 }
         } else {
             m2 = { ..m1, px: nx, py: ny }
             m3 = check_floor_effects(m2, t)
@@ -728,18 +763,24 @@ move_player = |m, d| {
 transition_room : Model, I64, I64, I64 -> Model
 transition_room = |m, next_room, nx, ny| {
     is_boss_room = next_room == 7 and m.boss_defeated == 0
+    # Crown respawn on Sanctum entry is in dyn_pickups below: clearing it
+    # used to delete the Crown while boss_defeated stayed 1 (win softlock).
     base = {
         ..m,
         room: next_room,
         px: nx,
         py: ny,
         projs: [],
-        dyn_pickups: [],
+        dyn_pickups: if next_room == 7 and m.crown_on == 1 {
+            [{ id: 9999, kind: 6, x: 11, y: 5, room: 7, value: 1 }]
+        } else { [] },
         slash_t: 0,
         blast_t: 0,
         boom: { on: 0, x: 0, y: 0, dx: 0, dy: 0, ret: 0, steps: 0 },
         enemies: spawn_room_enemies(next_room, m.quest, m.boss_defeated),
-        banner: if is_boss_room { "EMBER WARDEN!" } else { room_name(next_room) },
+        banner: if is_boss_room { "EMBER WARDEN!" }
+            else if next_room == 7 and m.crown_on == 1 { "Claim the Crown!" }
+            else { room_name(next_room) },
         banner_t: 5,
     }
     m1 = if next_room == 4 and m.room == 3 { add_cue(base, "door") }
@@ -959,7 +1000,7 @@ do_shield = |m|
 
 do_boomerang : Model -> Model
 do_boomerang = |m|
-    if m.boom.on == 1 { m }
+    if m.boom.on == 1 { set_banner(m, "Boomerang still out!", 3) }
     else {
         {
             ..m,
@@ -978,14 +1019,15 @@ do_boomerang = |m|
 do_bomb : Model -> Model
 do_bomb = |m|
     if m.bomb.on == 1 or m.bombs <= 0 {
-        if m.bombs <= 0 { set_banner(m, "No bombs left!", 3) } else { m }
+        if m.bombs <= 0 { set_banner(m, "No bombs left!", 3) }
+        else { set_banner(m, "Bomb already lit!", 3) }
     } else {
         bx = clamp_i64(m.px + dir_dx(m.dir), 1, room_w - 2)
         by = clamp_i64(m.py + dir_dy(m.dir), 1, room_h - 2)
         if is_solid_for_player(tile_at(m, bx, by)) and tile_at(m, bx, by) != 37 and tile_at(m, bx, by) != 116 {
-            { ..m, bombs: m.bombs - 1, bomb: { on: 1, room: m.room, x: m.px, y: m.py, fuse: 3 } }
+            set_banner({ ..m, bombs: m.bombs - 1, bomb: { on: 1, room: m.room, x: m.px, y: m.py, fuse: 3 } }, "DANGER: bomb lit - run!", 3)
         } else {
-            { ..m, bombs: m.bombs - 1, bomb: { on: 1, room: m.room, x: bx, y: by, fuse: 3 } }
+            set_banner({ ..m, bombs: m.bombs - 1, bomb: { on: 1, room: m.room, x: bx, y: by, fuse: 3 } }, "DANGER: bomb lit - run!", 3)
         }
     }
 
@@ -1101,7 +1143,20 @@ detonate_bomb = |m| {
                 else { m_wall.dir }
             hit_enemies_at_ex(m_wall, tx, ty, 4, push_dir, Bool.True, acc.hit_ids)
         })
-        res.model
+        if abs_i64(res.model.px - bx) <= 1 and abs_i64(res.model.py - by) <= 1 {
+            away = if res.model.px > bx { 1 }
+                else if res.model.px < bx { 3 }
+                else if res.model.py > by { 2 }
+                else { 0 }
+            hurt = hurt_player(res.model, 1, away)
+            if hurt.phase == "playing" and hurt.hp < res.model.hp {
+                set_banner(hurt, "DANGER: caught in blast!", 4)
+            } else {
+                hurt
+            }
+        } else {
+            res.model
+        }
     }
 }
 
@@ -1358,11 +1413,12 @@ frame = |m| {
     # Right sidebar (minimap + status + legend) at x=23..37
     s10 = draw_sidebar(s9, m, 23, 3)
 
-    # Bottom banner & controls legend
-    btxt = if m.banner_t > 0 { m.banner } else { "Secrets:${i64_str(m.secrets)} Best:${i64_str(m.best_score)}" }
+    # Bottom banner (or goal/danger hint) & declared button row for the
+    # default-controls deck: every [Label] canonicalises to a word command.
+    btxt = if m.banner_t > 0 { m.banner } else { objective_hint(m) }
     s11 = Screen.put_text(s10, 0, 15, btxt, st(226, 0, Bool.True))
-    s12 = Screen.put_text(s11, 0, 16, "Controls: WASD/Arrows Space:Slash", st(249, 0, Bool.False))
-    s13 = Screen.put_text(s12, 0, 17, "F:Shd B:Boom E:Bomb P:Pause H:? R:Rst", st(245, 0, Bool.False))
+    s12 = Screen.put_text(s11, 0, 16, "[Up][Down][Left][Right][Slash][Bomb]", st(249, 0, Bool.False))
+    s13 = Screen.put_text(s12, 0, 17, "[Shield][Boom][Pause][Help][Restart]", st(245, 0, Bool.False))
 
     if m.help_open == 1 {
         draw_help_overlay(s13)
@@ -1532,7 +1588,8 @@ draw_sidebar = |s, m, x, y| {
     } else {
         Screen.put_text(s7, x, y + 9, "SHD:${if m.shield_t > 0 { "ON " } else { "off" }}", st(51, 0, Bool.False))
     }
-    Screen.put_text(s8, x, y + 10, "KEYS:${i64_str(m.keys)} B:${i64_str(m.bombs)}", st(226, 0, Bool.False))
+    s9 = Screen.put_text(s8, x, y + 10, "KEYS:${i64_str(m.keys)} B:${i64_str(m.bombs)}", st(226, 0, Bool.False))
+    Screen.put_text(s9, x, y + 11, "BEST:${i64_str(m.best_score)}", st(221, 0, Bool.False))
 }
 
 minimap_row : I64, I64, I64 -> Str
@@ -1557,8 +1614,51 @@ draw_help_overlay = |s| {
     l6 = Screen.put_text(l5, 3, 9, "Bomb:      E / C (break % wall)", st(208, 235, Bool.False))
     l7 = Screen.put_text(l6, 3, 11, "s=Slime o=Octo K=Knight g=Ghost", st(46, 235, Bool.False))
     l8 = Screen.put_text(l7, 3, 12, "W=Boss C=Crown %=Cracked G=Gate", st(226, 235, Bool.False))
-    Screen.put_text(l8, 3, 14, "Press H/? or ESC to close", st(249, 235, Bool.False))
+    l9 = Screen.put_text(l8, 3, 13, "Goal: keys -> Warden -> Crown C", st(226, 235, Bool.True))
+    Screen.put_text(l9, 3, 14, "Press H/? or ESC to close", st(249, 235, Bool.False))
 }
+
+# --- goal / danger hint ------------------------------------------------------
+
+# True when the player should be warned right now: lit bomb in this room,
+# a Knight telegraphing its charge, low HP, or the enraged Warden.
+in_danger : Model -> Bool
+in_danger = |m|
+    m.phase == "playing"
+        and ((m.bomb.on == 1 and m.bomb.room == m.room)
+            or m.hp <= 2
+            or List.any(m.enemies, |e| e.tele == 1 and e.stun == 0)
+            or (m.room == 7 and m.boss_defeated == 0 and m.boss_phase >= 2))
+
+# One-line goal/hint for the banner row (and records), danger first.
+objective_hint : Model -> Str
+objective_hint = |m|
+    if m.phase == "won" { "Goal done! [Restart]=Quest+1" }
+    else if m.phase == "lost" { "Fallen. [Restart] to retry" }
+    else if m.phase == "paused" { "Paused. [Pause] to resume" }
+    else if m.crown_on == 1 { "Goal: claim the Crown (C)!" }
+    else if m.bomb.on == 1 and m.bomb.room == m.room { "DANGER: bomb fuse ${i64_str(m.bomb.fuse)} - run!" }
+    else if List.any(m.enemies, |e| e.tele == 1 and e.stun == 0) { "DANGER: Knight charging - move!" }
+    else if m.room == 7 and m.boss_defeated == 0 and m.boss_phase >= 2 { "DANGER: enraged! Stun, then slash" }
+    else if m.hp <= 2 { "DANGER: low HP! Shrine/hearts heal" }
+    else if m.room == 0 { "Goal: east/north; shrine (*) heals" }
+    else if m.room == 1 { "Hint: bomb the cracked wall %" }
+    else if m.room == 2 {
+        if list_has(m.switches, 2) { "Goal: take Key, head east/north" }
+        else { "Hint: step on switch _ for key" }
+    }
+    else if m.room == 3 { "Goal: north through portal D" }
+    else if m.room == 4 {
+        if Bool.not(list_has(m.switches, 4)) { "Hint: switch _ opens east gate" }
+        else if m.keys == 0 { "Hint: Key #2 east in Guarded Vault" }
+        else { "Goal: unlock north door L" }
+    }
+    else if m.room == 5 { "Goal: grab Key #2, return west" }
+    else if m.room == 6 {
+        if m.keys == 0 { "Hint: Key #3 south; Crest north" }
+        else { "Goal: unlock east door to Warden" }
+    }
+    else { "Goal: defeat the Ember Warden (W)" }
 
 # --- records, wants, snapshot, restore ---------------------------------------
 
@@ -1619,7 +1719,8 @@ records = |m| {
     sc = scene_json_str(m)
     rname = room_name(m.room)
     outcome = result_outcome(m)
-    "{\"phase\":\"${m.phase}\",\"quest\":${i64_str(m.quest)},\"room\":${i64_str(m.room)},\"room_name\":\"${rname}\",\"hp\":${i64_str(m.hp)},\"max_hp\":${i64_str(m.max_hp)},\"rupees\":${i64_str(m.rupees)},\"keys\":${i64_str(m.keys)},\"bombs\":${i64_str(m.bombs)},\"score\":${i64_str(m.score)},\"best_score\":${i64_str(m.best_score)},\"secrets\":${i64_str(m.secrets)},\"ticks\":${i64_str(m.ticks)},\"boss_hp\":${i64_str(m.boss_hp)},\"boss_phase\":${i64_str(m.boss_phase)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"${theme}\",\"boss\":${boss_str},\"intensity\":${intensity},\"track\":\"${active_track_name(m)}\",\"mml\":\"${mml}\"},\"audio_cues\":[${cues}],\"scene\":${sc},\"app_result\":{\"app_id\":\"ember-quest\",\"result_kind\":\"score\",\"players\":[\"player\"],\"score\":${i64_str(m.score)},\"outcome\":\"${outcome}\",\"summary\":\"Ember Quest Q${i64_str(m.quest)} ${rname} score ${i64_str(m.score)} (${m.phase})\"}}"
+    danger_str = if in_danger(m) { "true" } else { "false" }
+    "{\"phase\":\"${m.phase}\",\"quest\":${i64_str(m.quest)},\"room\":${i64_str(m.room)},\"room_name\":\"${rname}\",\"hp\":${i64_str(m.hp)},\"max_hp\":${i64_str(m.max_hp)},\"rupees\":${i64_str(m.rupees)},\"keys\":${i64_str(m.keys)},\"bombs\":${i64_str(m.bombs)},\"score\":${i64_str(m.score)},\"best_score\":${i64_str(m.best_score)},\"secrets\":${i64_str(m.secrets)},\"ticks\":${i64_str(m.ticks)},\"boss_hp\":${i64_str(m.boss_hp)},\"boss_phase\":${i64_str(m.boss_phase)},\"hint\":\"${objective_hint(m)}\",\"danger\":${danger_str},\"mml\":\"${mml}\",\"music\":{\"theme\":\"${theme}\",\"boss\":${boss_str},\"intensity\":${intensity},\"track\":\"${active_track_name(m)}\",\"mml\":\"${mml}\"},\"audio_cues\":[${cues}],\"scene\":${sc},\"app_result\":{\"app_id\":\"ember-quest\",\"result_kind\":\"score\",\"players\":[\"player\"],\"score\":${i64_str(m.score)},\"outcome\":\"${outcome}\",\"summary\":\"Ember Quest Q${i64_str(m.quest)} ${rname} score ${i64_str(m.score)} (${m.phase})\"}}"
 }
 
 ## Stop time.tick subscription while paused, won, lost, or viewing help!
@@ -2243,3 +2344,90 @@ expect {
         and Bool.not(Str.contains(view(m3), "***"))
 }
 
+# Oracle 42: Word/capital/[button] commands canonicalise to single keys (no
+# letter-by-letter parsing: "slash" must not move down/left or open help,
+# "HELP" must not drop a bomb or pause); restart/next after a win is Quest+1
+expect {
+    m0 = init(1)
+    ms = update(m0, 0, "SLASH")
+    mb = update(m0, 0, "[Bomb]")
+    mp = update(m0, 0, "Pause")
+    mh = update(m0, 0, "HELP")
+    me = update(m0, 0, "East")
+    mw = { ..init(1), phase: "won", quest: 1, score: 900, best_score: 900 }
+    mn = update(mw, 0, "next")
+    mr = update(mw, 0, "restart")
+    ms.slash_t == 2 and ms.px == 9 and ms.py == 6 and ms.help_open == 0
+        and mb.bombs == 3 and mb.boom.on == 0
+        and mp.phase == "paused" and mp.bombs == 4
+        and mh.help_open == 1 and mh.phase == "playing" and mh.bombs == 4
+        and me.px == 10 and me.py == 6
+        and mn.phase == "playing" and mn.quest == 2 and mn.score == 900
+        and mr.phase == "playing" and mr.quest == 2 and mr.score == 900
+}
+
+# Oracle 43: Crown survives leaving and re-entering the Sanctum (no win
+# softlock), and a legacy snapshot with crown_on=1 restores the Crown pickup
+expect {
+    crown = { id: 9999, kind: 6, x: 11, y: 5, room: 7, value: 1 }
+    m0 = { ..init(1), room: 7, px: 1, py: 5, boss_defeated: 1, crown_on: 1, unlocked_doors: [6], dyn_pickups: [crown], enemies: [] }
+    m1 = update(m0, 0, "left")
+    m2 = update(m1, 0, "right")
+    m3 = update({ ..m2, px: 10, py: 5 }, 0, "right")
+    legacy = restore("{\"v\":1,\"room\":7,\"px\":9,\"py\":6,\"boss_defeated\":1,\"crown_on\":1,\"enemies\":[]}")
+    m1.room == 6 and m2.room == 7
+        and List.any(m2.dyn_pickups, |p| p.kind == 6)
+        and m3.phase == "won"
+        and List.any(legacy.dyn_pickups, |p| p.kind == 6)
+}
+
+# Oracle 44: Bomb blast is DANGER to the player too -- staying in the 3x3
+# costs 1 HP with a warning banner; retreating during the fuse is safe
+expect {
+    m0 = { ..init(1), px: 9, py: 6, dir: 1, bombs: 2, enemies: [] }
+    lit = update(m0, 0, "bomb")
+    stayed = step_tick(step_tick(step_tick(lit)))
+    fled = step_tick(step_tick(step_tick(update(update(lit, 0, "left"), 0, "left"))))
+    lit.bomb.on == 1 and Str.contains(lit.banner, "DANGER")
+        and stayed.hp == 5 and Str.contains(stayed.banner, "DANGER")
+        and fled.hp == 6
+}
+
+# Oracle 45: Declared [button] row, goal hint, and DANGER warning render in
+# view text; records carries hint + danger for text surfaces
+expect {
+    v = view({ ..init(1), banner_t: 0 })
+    v_low = view({ ..init(1), banner_t: 0, hp: 2 })
+    rec = records({ ..init(1), hp: 2 })
+    Str.contains(v, "[Up][Down][Left][Right][Slash][Bomb]")
+        and Str.contains(v, "[Shield][Boom][Pause][Help][Restart]")
+        and Str.contains(v, "Goal: east/north")
+        and Str.contains(v_low, "DANGER: low HP")
+        and Str.contains(rec, "\"hint\":")
+        and Str.contains(rec, "\"danger\":true")
+}
+
+# Oracle 46: Win played to completion with word commands only -- slash the
+# 1-HP Warden, walk east onto the Crown, then "next" starts Quest+1
+expect {
+    w = { id: 70, kind: 4, x: 13, y: 5, hp: 1, max_hp: 12, dir: 3, cd: 2, stun: 0, tele: 0 }
+    m0 = { ..init(1), room: 7, px: 12, py: 5, dir: 1, boss_hp: 1, boss_max_hp: 12, boss_phase: 2, enemies: [w] }
+    m1 = update(m0, 0, "slash")
+    m2 = update({ ..m1, px: 10, py: 5 }, 0, "right")
+    m3 = update(m2, 0, "next")
+    m1.boss_defeated == 1 and m1.crown_on == 1
+        and m2.phase == "won" and m2.best_score >= 1000
+        and m3.phase == "playing" and m3.quest == 2 and m3.room == 0 and m3.score == m2.score
+}
+
+# Oracle 47: Lose played to completion -- contact damage at 1 HP ends the
+# run, then the "restart" word retries Quest 1 keeping best_score
+expect {
+    s = { id: 10, kind: 0, x: 9, y: 6, hp: 2, max_hp: 2, dir: 3, cd: 5, stun: 0, tele: 0 }
+    m0 = { ..init(1), hp: 1, iframe: 0, score: 300, best_score: 850, enemies: [s] }
+    m1 = update(m0, 0, "tick")
+    m2 = update(m1, 0, "restart")
+    m1.hp == 0 and m1.phase == "lost" and List.any(m1.audio_cues, |c| c == "game_over")
+        and m2.phase == "playing" and m2.quest == 1 and m2.room == 0
+        and m2.hp == 6 and m2.score == 0 and m2.best_score == 850
+}

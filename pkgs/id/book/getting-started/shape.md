@@ -151,7 +151,7 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
    and imports nothing — no WASI, no filesystem, no network, no clock,
    no randomness. Alongside the standalone example guests in `pkgs/id/examples/`,
-   375 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
+   379 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
    packaged two-player tic-tac-toe in `pkgs/id/apps/tic-tac-toe/`.
 3. **Host.** Only `id serve --world` hosts a world. Hosting requires
    `--world-admin-token`; the world name defaults to `lobby` and its

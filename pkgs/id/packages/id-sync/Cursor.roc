@@ -230,6 +230,56 @@ Cursor := {}.{
             { first: start, last: end }
         }
     }
+
+    ## True when `incoming` is a positive sequence ID already at or behind `committed`.
+    is_duplicate : U64, U64 -> Bool
+    is_duplicate = |committed, incoming| match inspect(committed, incoming) {
+        Duplicate => Bool.True
+        _ => Bool.False
+    }
+
+    ## True when `incoming` skips at least one sequence ID ahead of `committed`.
+    is_gap : U64, U64 -> Bool
+    is_gap = |committed, incoming| match inspect(committed, incoming) {
+        Gap(_) => Bool.True
+        _ => Bool.False
+    }
+
+    ## Smallest inclusive bounding window covering both replay windows.
+    ## Returns the non-empty window if only one is non-empty, or `{ first: 1, last: 0 }` if both are empty.
+    merge_windows : { first : U64, last : U64 }, { first : U64, last : U64 } -> { first : U64, last : U64 }
+    merge_windows = |a, b| {
+        a_empty = a.last < a.first
+        b_empty = b.last < b.first
+        if a_empty and b_empty {
+            { first: 1, last: 0 }
+        } else if a_empty {
+            b
+        } else if b_empty {
+            a
+        } else {
+            start = if a.first < b.first { a.first } else { b.first }
+            end = if a.last > b.last { a.last } else { b.last }
+            { first: start, last: end }
+        }
+    }
+
+    ## Split an inclusive replay window into a leading chunk of at most `limit` events (`head`)
+    ## and the remaining suffix (`tail`), without overflowing near `U64` max.
+    split_window : { first : U64, last : U64 }, U64 -> { head : { first : U64, last : U64 }, tail : { first : U64, last : U64 } }
+    split_window = |window, limit| {
+        if window.last < window.first or limit == 0 {
+            { head: { first: 1, last: 0 }, tail: window }
+        } else {
+            span = window.last - window.first
+            if limit - 1 >= span {
+                { head: window, tail: { first: 1, last: 0 } }
+            } else {
+                head_last = window.first + (limit - 1)
+                { head: { first: window.first, last: head_last }, tail: { first: head_last + 1, last: window.last } }
+            }
+        }
+    }
 }
 
 expect Cursor.lag(3, 10) == 7
@@ -323,4 +373,34 @@ expect {
     hit.first == 6 and hit.last == 9
         and touch.first == 7 and touch.last == 7
         and Cursor.is_window_empty(miss)
+}
+expect Cursor.is_duplicate(5, 5)
+expect Cursor.is_duplicate(5, 3)
+expect !Cursor.is_duplicate(5, 0)
+expect !Cursor.is_duplicate(5, 6)
+expect Cursor.is_gap(5, 7)
+expect !Cursor.is_gap(5, 6)
+expect !Cursor.is_gap(5, 5)
+expect !Cursor.is_gap(5, 0)
+expect {
+    merged = Cursor.merge_windows({ first: 4, last: 7 }, { first: 10, last: 12 })
+    left_only = Cursor.merge_windows({ first: 4, last: 7 }, { first: 9, last: 5 })
+    both_empty = Cursor.merge_windows({ first: 8, last: 4 }, { first: 9, last: 5 })
+    merged.first == 4 and merged.last == 12
+        and left_only.first == 4 and left_only.last == 7
+        and Cursor.is_window_empty(both_empty)
+}
+expect {
+    split = Cursor.split_window({ first: 4, last: 10 }, 3)
+    whole = Cursor.split_window({ first: 4, last: 6 }, 5)
+    zero = Cursor.split_window({ first: 4, last: 6 }, 0)
+    near_max = Cursor.split_window({ first: 18446744073709551613, last: 18446744073709551615 }, 2)
+    split.head.first == 4 and split.head.last == 6
+        and split.tail.first == 7 and split.tail.last == 10
+        and whole.head.first == 4 and whole.head.last == 6
+        and Cursor.is_window_empty(whole.tail)
+        and Cursor.is_window_empty(zero.head)
+        and zero.tail.first == 4 and zero.tail.last == 6
+        and near_max.head.first == 18446744073709551613 and near_max.head.last == 18446744073709551614
+        and near_max.tail.first == 18446744073709551615 and near_max.tail.last == 18446744073709551615
 }

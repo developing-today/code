@@ -26,9 +26,10 @@ import lib.RocList
 ## Winning and taking NEXT banks the course score into the total, raises
 ## the level and shrinks the pulse allowance (3, then 2, then 1). Losing
 ## and taking NEXT skips to the next course at the same level with nothing
-## banked. A hint costs 50 once per course attempt: while aiming it sets
-## a known pulse-free heading and power; in flight it names the pulse
-## direction toward the next gate without firing it.
+## banked. A hint costs 50 once per course (reset/retry keep the charge,
+## so a hinted launch cannot be kept for free by resetting): while aiming
+## it sets a known pulse-free heading and power; in flight it names the
+## pulse direction toward the next gate without firing it.
 
 Pulse : { t : U64, d : U64 }
 
@@ -264,12 +265,14 @@ step = |m| {
     } else {
         "flying"
     }
+    course_score = score({ ..m, gate: gate, phase: phase })
+    hint_note = if m.hint_used { ", hint -50" } else { "" }
     notice = if phase == "arrived" {
-        "Arrived in ${t.to_str()} ticks. NEXT banks ${score({ ..m, gate: gate, phase: phase }).to_str()} and raises the level; Retry reflys this course."
+        "Arrived in ${t.to_str()} ticks: score ${course_score.to_str()} (gates ${(100 * gate).to_str()}, arrival and unused pulses ${(100 + 50 * m.pulses).to_str()}${hint_note}). NEXT banks ${course_score.to_str()} and raises the level; Retry reflys this course and forfeits the unbanked score."
     } else if phase == "crashed" {
-        "Crashed into a well at tick ${t.to_str()}. Retry reflys this course; NEXT skips ahead with nothing banked."
+        "Crashed into a well at tick ${t.to_str()}: score ${course_score.to_str()} from ${gate.to_str()} gates is not banked. Retry reflys this course; NEXT skips ahead with nothing banked."
     } else if phase == "lost" {
-        "Lost at tick ${t.to_str()}. Retry reflys this course; NEXT skips ahead with nothing banked."
+        "Lost at tick ${t.to_str()}: score ${course_score.to_str()} from ${gate.to_str()} gates is not banked. Retry reflys this course; NEXT skips ahead with nothing banked."
     } else if gate > m.gate {
         "Gate ${gate.to_str()} cleared."
     } else {
@@ -344,19 +347,19 @@ compass : Str -> U64
 compass = |word|
     if word == "east" {
         0
-    } else if word == "ne" or word == "northeast" {
+    } else if word == "ne" or word == "northeast" or word == "north-east" {
         1
     } else if word == "north" {
         2
-    } else if word == "nw" or word == "northwest" {
+    } else if word == "nw" or word == "northwest" or word == "north-west" {
         3
     } else if word == "west" {
         4
-    } else if word == "sw" or word == "southwest" {
+    } else if word == "sw" or word == "southwest" or word == "south-west" {
         5
     } else if word == "south" {
         6
-    } else if word == "se" or word == "southeast" {
+    } else if word == "se" or word == "southeast" or word == "south-east" {
         7
     } else {
         99
@@ -364,6 +367,9 @@ compass = |word|
 
 direction_name : U64 -> Str
 direction_name = |d| List.get(["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"], d) ?? "east"
+
+heading_name : U64 -> Str
+heading_name = |k| List.get(["east", "east-northeast", "northeast", "north-northeast", "north", "north-northwest", "northwest", "west-northwest", "west", "west-southwest", "southwest", "south-southwest", "south", "south-southeast", "southeast", "east-southeast"], k) ?? "unknown"
 
 ## The pulse direction (of 8) from the probe toward the next gate's centre.
 pulse_toward_gate : Model -> U64
@@ -373,9 +379,20 @@ pulse_toward_gate = |m| match List.get(course_of(m.course).gates, m.gate) {
 }
 
 ## Reset/retry works in every phase, keeping seed, heading, power, level
-## and banked total; the hint may be bought again on the new attempt.
+## and banked total. The hint charge stays with the course: keeping a
+## hinted heading/power while dropping hint_used would make the hint free.
 reset_model : Model -> Model
-reset_model = |m| { ..fresh_level(m.seed, m.aim, m.power, m.level, m.total), notice: "Course reset: heading ${m.aim.to_str()} and power ${m.power.to_str()} kept." }
+reset_model = |m| {
+    hint_note = if m.hint_used { " Hint charge kept for this course." } else { "" }
+    bank_note = if m.phase == "arrived" {
+        " Unbanked score ${score(m).to_str()} forfeited; NEXT would have banked it."
+    } else if m.gate > 0 {
+        " Unbanked gate score ${score(m).to_str()} not banked."
+    } else {
+        ""
+    }
+    { ..fresh_level(m.seed, m.aim, m.power, m.level, m.total), hint_used: m.hint_used, notice: "Course reset: heading ${m.aim.to_str()} and power ${m.power.to_str()} kept.${hint_note}${bank_note}" }
+}
 
 ## NEXT after arrival banks the score and raises the level (fewer pulses);
 ## after a crash or loss it skips to the next course at the same level
@@ -389,24 +406,32 @@ next_model = |m| {
     seed = wrap_add(m.seed, 1)
     if m.phase == "arrived" {
         banked = score(m)
-        total = wrap_add(m.total, banked)
-        level = m.level + 1
-        { ..fresh_level(seed, 0, 5, level, total), notice: "Banked ${banked.to_str()}: level ${level.to_str()}, total ${total.to_str()}, ${pulses_for(level).to_str()} pulses." }
+        ## Saturate instead of wrapping the banked total back to a small
+        ## number, and cap the level at the largest level restore accepts
+        ## so a snapshot taken after NEXT always restores.
+        total = if m.total > 18446744073709551615 - banked { 18446744073709551615 } else { m.total + banked }
+        level = if m.level >= 100000 { 100000 } else { m.level + 1 }
+        cap_note = if m.level >= 100000 { " (level cap)" } else { "" }
+        { ..fresh_level(seed, 0, 5, level, total), notice: "Banked ${banked.to_str()}: level ${level.to_str()}${cap_note}, total ${total.to_str()}, ${pulses_for(level).to_str()} pulses. Heading 0, power 5." }
     } else {
-        { ..fresh_level(seed, 0, 5, m.level, m.total), notice: "Skipped ahead: nothing banked, still level ${m.level.to_str()} with ${pulses_for(m.level).to_str()} pulses." }
+        { ..fresh_level(seed, 0, 5, m.level, m.total), notice: "Skipped ahead: nothing banked, still level ${m.level.to_str()} with ${pulses_for(m.level).to_str()} pulses. Heading 0, power 5." }
     }
 }
 
-## The hint, once per course attempt for 50 points (floored at zero):
-## aiming sets a known pulse-free launch, flying names the pulse toward
-## the next gate without firing it.
+## The hint, once per course for 50 points (floored at zero): aiming sets
+## a known pulse-free launch, flying names the pulse toward the next gate
+## without firing it. Already holding the known launch is free to confirm.
 hint_model : Model -> Model
 hint_model = |m|
     if m.hint_used {
         { ..m, notice: "Hint already used on this course; no extra charge." }
     } else if m.phase == "aiming" {
         known = solution_of(m.course)
-        { ..m, aim: known.aim, power: known.power, hint_used: Bool.True, notice: "Hint (-50): heading ${known.aim.to_str()}, power ${known.power.to_str()} flies this course pulse-free." }
+        if m.aim == known.aim and m.power == known.power {
+            { ..m, notice: "Hint: heading ${known.aim.to_str()}, power ${known.power.to_str()} already flies this course pulse-free; no charge." }
+        } else {
+            { ..m, aim: known.aim, power: known.power, hint_used: Bool.True, notice: "Hint (-50): heading ${known.aim.to_str()}, power ${known.power.to_str()} flies this course pulse-free." }
+        }
     } else if m.pulses == 0 {
         { ..m, notice: "Hint: no pulses left to aim at the next gate." }
     } else {
@@ -421,10 +446,15 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = canonical(RocText.lowercase(List.get(args, 0) ?? ""))
+        named = canonical(RocText.lowercase(List.get(args, 0) ?? ""))
+        command = if named == "thrust" { "pulse" } else { named }
         word = RocText.lowercase(List.get(args, 1) ?? "")
         nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
         arg = |k| List.get(nums, k) ?? 1000000
+        ## Seeds are full U64s; the 1000000 sentinel above would reject a
+        ## valid seed of 1000000 or more, so parse the seed separately.
+        seed_arg = match U64.from_str(word) { Ok(v) => v Err(_) => 0 }
+        seed_ok = match U64.from_str(word) { Ok(_) => Bool.True Err(_) => Bool.False }
         count = List.len(args)
         aiming = model.phase == "aiming"
         flying = model.phase == "flying"
@@ -432,12 +462,8 @@ update = |model, _player, raw| {
         terminal = model.phase == "arrived" or model.phase == "crashed" or model.phase == "lost"
         if count == 1 and (command == "help" or command == "?") {
             { ..model, show_help: !model.show_help }
-        } else if count == 1 and (command == "reset" or command == "retry" or command == "r") {
+        } else if count == 1 and (command == "reset" or command == "retry" or command == "restart" or command == "r") {
             reset_model(model)
-        } else if command == "new" and count == 1 {
-            { ..init(wrap_add(model.seed, 1)), notice: "New course, seed ${wrap_add(model.seed, 1).to_str()}." }
-        } else if command == "new" and count == 2 and arg(0) < 1000000 {
-            { ..init(arg(0)), notice: "New course, seed ${arg(0).to_str()}." }
         } else if active and count == 1 and command == "p" {
             { ..model, paused: !model.paused, notice: if model.paused { "Resumed." } else { "Paused." } }
         } else if active and count == 1 and command == "pause" and !model.paused {
@@ -445,9 +471,13 @@ update = |model, _player, raw| {
         } else if active and count == 1 and command == "resume" and model.paused {
             { ..model, paused: Bool.False, notice: "Resumed." }
         } else if count == 1 and (command == "pause" or command == "resume" or command == "p") {
-            { ..model, notice: if terminal { "Nothing to pause: the flight is ${model.phase}. Retry or NEXT." } else if command == "resume" { "Not paused." } else { "Already paused. [Resume] to continue." } }
+            { ..model, notice: if terminal and command == "resume" { "Nothing to resume: the flight is ${model.phase}. Retry or NEXT." } else if terminal { "Nothing to pause: the flight is ${model.phase}. Retry or NEXT." } else if command == "resume" { "Not paused." } else { "Already paused. [Resume] to continue." } }
         } else if model.paused {
             { ..model, notice: "Paused: [Resume], [Reset] or [Help] only." }
+        } else if command == "new" and count == 1 {
+            { ..init(wrap_add(model.seed, 1)), notice: "New game: seed ${wrap_add(model.seed, 1).to_str()}, level 1, total 0, heading 0, power 5." }
+        } else if command == "new" and count == 2 and seed_ok {
+            { ..init(seed_arg), notice: "New game: seed ${seed_arg.to_str()}, level 1, total 0, heading 0, power 5." }
         } else if count == 1 and (command == "hint" or command == "h") and active {
             hint_model(model)
         } else if count == 1 and (command == "next" or command == "n") and terminal {
@@ -480,18 +510,18 @@ update = |model, _player, raw| {
             { ..model, notice: "Power already ${model.power.to_str()}." }
         } else if command == "power" and aiming {
             { ..model, notice: "Usage: power <1-9>." }
-        } else if command == "pulse" and count == 1 and flying and model.pulses > 0 {
+        } else if (command == "pulse" or command == "fire") and count == 1 and flying and model.pulses > 0 {
             fire(model, pulse_toward_gate(model))
-        } else if command == "pulse" and count == 2 and flying and model.pulses > 0 and arg(0) < 8 {
+        } else if (command == "pulse" or command == "fire") and count == 2 and flying and model.pulses > 0 and arg(0) < 8 {
             fire(model, arg(0))
-        } else if command == "pulse" and count == 2 and flying and model.pulses > 0 and compass(word) < 8 {
+        } else if (command == "pulse" or command == "fire") and count == 2 and flying and model.pulses > 0 and compass(word) < 8 {
             fire(model, compass(word))
         } else if count == 1 and flying and model.pulses > 0 and compass(command) < 8 {
             fire(model, compass(command))
-        } else if flying and model.pulses == 0 and (command == "pulse" or compass(command) < 8) {
+        } else if flying and model.pulses == 0 and (command == "pulse" or command == "fire" or compass(command) < 8) {
             { ..model, notice: "No pulses left; coast, or Reset to refly." }
-        } else if command == "pulse" and flying {
-            { ..model, notice: "Usage: pulse, pulse <0-7>, or pulse <ne|north|sw|...>." }
+        } else if (command == "pulse" or command == "fire") and flying {
+            { ..model, notice: "Usage: pulse/fire/thrust, pulse <0-7>, or pulse <ne|north|sw|...>." }
         } else if command == "tick" and count == 1 and flying {
             step(model)
         } else if command == "tick" and count == 2 and flying and arg(0) >= 1 and arg(0) <= max_ticks {
@@ -580,7 +610,9 @@ rows_text = |m| {
         }
     }
     blank = List.repeat(" ", (field_w * field_h).to_u64_wrap())
-    gated = List.fold(List.map_with_index(c.gates, |g, k| { g: g, k: k }), blank, |cells, e| {
+    ## Preview dots go down first so they never hide a gate or a well.
+    dotted = if m.phase == "aiming" { List.fold(preview(m, 40), blank, |cells, p| put(cells, p.x, p.y, ".")) } else { blank }
+    gated = List.fold(List.map_with_index(c.gates, |g, k| { g: g, k: k }), dotted, |cells, e| {
         glyph = if e.k < m.gate { ":" } else { "|" }
         List.fold(RocList.range(e.g.y0.to_u64_wrap(), e.g.y1.to_u64_wrap() + 1), cells, |acc, y| put(acc, e.g.x, y.to_i64_wrap(), glyph))
     })
@@ -588,8 +620,7 @@ rows_text = |m| {
         ring = if wl.radius > 1 { List.fold([{ dx: -1, dy: 0 }, { dx: 1, dy: 0 }, { dx: 0, dy: -1 }, { dx: 0, dy: 1 }], cells, |acc, o| put(acc, wl.x + o.dx, wl.y + o.dy, "o")) } else { cells }
         put(ring, wl.x, wl.y, "O")
     })
-    dotted = if m.phase == "aiming" { List.fold(preview(m, 40), welled, |cells, p| put(cells, p.x, p.y, ".")) } else { welled }
-    padded = put(dotted, start_x, start_y, "S")
+    padded = put(welled, start_x, start_y, "S")
     drawn = if m.phase == "aiming" { padded } else { put(padded, cell_of(m.px), cell_of(m.py), "@") }
     List.map(RocList.range(0, field_h.to_u64_wrap()), |y| Str.join_with(List.sublist(drawn, { start: y * w, len: w }), ""))
 }
@@ -604,20 +635,40 @@ goal_line = |m| {
     }
 }
 
-## Coasting danger: a crash or loss within 20 ticks, with the countdown,
-## or the next gate already behind the probe.
+## Coasting danger: while aiming, a preview crash/loss/arrival inside
+## the 40-tick preview; in flight, a crash or loss within 20 ticks with
+## the countdown, or the next gate already behind the probe. The advice
+## matches what is actually possible (paused, or out of pulses).
 danger_line : Model -> Str
 danger_line = |m|
-    if m.phase != "flying" {
+    if m.phase == "aiming" {
+        coast = advance(launch(m), 40)
+        if coast.phase == "crashed" or coast.phase == "lost" {
+            kind = if coast.phase == "crashed" { "crash" } else { "loss" }
+            advice = if m.paused { "Resume to adjust, or Reset" } else { "adjust heading/power or take a Hint" }
+            "DANGER: preview ${kind} in ${coast.t.to_str()} ticks - ${advice}"
+        } else if coast.phase == "arrived" {
+            "PREVIEW: this launch arrives in ${coast.t.to_str()} ticks - LAUNCH to fly it"
+        } else {
+            ""
+        }
+    } else if m.phase != "flying" {
         ""
     } else {
+        advice = if m.paused {
+            "Resume to pulse, or Reset"
+        } else if m.pulses == 0 {
+            "no pulses left - Reset to refly"
+        } else {
+            "pulse now or Reset"
+        }
         coast = advance(m, 20)
         if coast.phase == "crashed" or coast.phase == "lost" {
             kind = if coast.phase == "crashed" { "crash" } else { "loss" }
-            "DANGER: coasting ${kind} in ${(coast.t - m.t).to_str()} ticks - pulse now or Reset"
+            "DANGER: coasting ${kind} in ${(coast.t - m.t).to_str()} ticks - ${advice}"
         } else {
             match List.get(course_of(m.course).gates, m.gate) {
-                Ok(g) => if m.px > g.x * unit { "DANGER: gate ${(m.gate + 1).to_str()} at x=${g.x.to_str()} is behind you - pulse back toward it" } else { "" }
+                Ok(g) => if m.px > g.x * unit { "DANGER: gate ${(m.gate + 1).to_str()} at x=${g.x.to_str()} is behind you - ${advice}" } else { "" }
                 Err(_) => ""
             }
         }
@@ -627,16 +678,16 @@ view : Model -> Str
 view = |m| {
     gates = List.len(course_of(m.course).gates)
     paused_note = if m.paused { "  PAUSED" } else { "" }
-    head = "GRAVITY SLALOM seed=${m.seed.to_str()} course ${(m.course + 1).to_str()} level ${m.level.to_str()} total ${m.total.to_str()} - ${m.phase}, tick ${m.t.to_str()}, gates ${m.gate.to_str()}/${gates.to_str()}, pulses ${m.pulses.to_str()}, score ${score(m).to_str()}${paused_note}"
+    head = "GRAVITY SLALOM seed=${m.seed.to_str()} course ${(m.course + 1).to_str()} level ${m.level.to_str()} total ${m.total.to_str()} - ${m.phase}, tick ${m.t.to_str()}/600, gates ${m.gate.to_str()}/${gates.to_str()}, pulses ${m.pulses.to_str()} left, score ${score(m).to_str()}${paused_note}"
     edge = "+${Str.join_with(List.repeat("-", field_w.to_u64_wrap()), "")}+"
     body = List.map(rows_text(m), |row| "|${row}|")
-    aim = "heading ${m.aim.to_str()} (of 16, 0 east, 4 north), power ${m.power.to_str()}"
+    aim = "heading ${m.aim.to_str()} (of 16, 0 east, 4 north), power ${m.power.to_str()} (${heading_name(m.aim)})"
     buttons = if m.paused {
         "[Resume][Reset][Help]  P/resume, reset, ? help"
     } else if m.phase == "aiming" {
-        "[Hint][LAUNCH][<][>][^][v][Pause][Reset][Help]  aim <0-15>, power <1-9>, h hint, l launch, new [seed]"
+        "[Hint][LAUNCH][<][>][^][v][Pause][Reset][Help]  aim <0-15>, power <1-9>, h hint, l launch, restart, new [seed]"
     } else if m.phase == "flying" {
-        "[Hint][Pulse][Pause][Reset][Help]  pulse [0-7|ne|north|sw|...] (bare pulse aims at the gate), tick [n]"
+        "[Hint][Pulse][Pause][Reset][Help]  pulse/fire/thrust [0-7|ne|north|sw|...] (bare pulse aims at the gate), tick [n]"
     } else if m.phase == "arrived" {
         "[NEXT][Retry][Help]  n next course (banks score, level up), r retry"
     } else {
@@ -644,7 +695,7 @@ view = |m| {
     }
     danger = danger_line(m)
     alerts = List.concat(if danger == "" { [] } else { [danger] }, if m.notice == "" { [] } else { [Str.concat("NOTICE: ", m.notice)] })
-    extra = if m.show_help { ["Help: [<][>] or A/D or aim <0-15> steers, [^][v] or W/S or power <1-9> sets speed, [LAUNCH]/l/space flies, click or [Pulse]/pulse [0-7|compass] thrusts (bare pulse aims at the next gate), [Hint]/h costs 50 once per course, P pause, ? help, [Retry]/r or reset reflys keeping heading/power/level/total, [NEXT]/n after arrival banks the score and raises the level (3 then 2 then 1 pulses) or after a loss skips with nothing banked, new [seed] starts over."] } else { [] }
+    extra = if m.show_help { ["Help: clear the gates in order within 600 ticks; touching a well crashes and leaving the field loses. [<][>] or A/D/left/right or aim <0-15> steers, [^][v] or W/S/up/down or power <1-9> sets speed, [LAUNCH]/l/space/enter flies (secondary click too; primary click aims), click or [Pulse]/pulse/fire/thrust [0-7|compass] thrusts in flight (bare pulse aims at the next gate), [Hint]/h costs 50 once per course and reset keeps that charge, P/[Pause]/[Resume] pause and resume, ?/[Help] help, [Retry]/r/reset/restart reflys keeping heading/power/level/total, [NEXT]/n after arrival banks the score and raises the level (3 then 2 then 1 pulses) or after a crash/loss skips with nothing banked, new [seed] starts over at level 1 with total 0. Commands are case-insensitive."] } else { [] }
     Str.join_with(List.concat(List.concat([head, edge], body), List.concat([edge, aim, goal_line(m)], List.concat(alerts, List.concat([buttons], extra)))), "\n")
 }
 
@@ -751,10 +802,13 @@ replay = |launched, log, t| {
     }
 }
 
+## Wrong-typed or missing pulse fields decode to sentinels (tick past the
+## limit, direction past 7) that restore validation then refuses, instead
+## of silently becoming a pulse at tick 0 toward east.
 pair_of : RocJson -> Pulse
 pair_of = |json| match RocJson.as_array(json) {
-    Ok(values) => { t: RocJson.as_number_u64_or(List.get(values, 0) ?? RocJson.Null, 0), d: if List.len(values) == 2 { RocJson.as_number_u64_or(List.get(values, 1) ?? RocJson.Null, 0) } else { 99 } }
-    Err(_) => { t: 0, d: 99 }
+    Ok(values) => { t: RocJson.as_number_u64_or(List.get(values, 0) ?? RocJson.Null, 1000000), d: if List.len(values) == 2 { RocJson.as_number_u64_or(List.get(values, 1) ?? RocJson.Null, 99) } else { 99 } }
+    Err(_) => { t: 1000000, d: 99 }
 }
 
 restore : Str -> Model
@@ -787,13 +841,24 @@ restore = |text| match RocJson.decode(text) {
         notice = RocJson.get_string_or(doc, "notice", "")
         hint_used = RocJson.get_bool_or(doc, "hint_used", Bool.False)
         show_help = RocJson.get_bool_or(doc, "show_help", Bool.False)
+        launched_ok = match RocJson.get_bool(doc, "launched") {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+        pulses_ok = match RocJson.as_array(RocJson.get_or_null(doc, "pulses")) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
         log = match RocJson.as_array(RocJson.get_or_null(doc, "pulses")) {
             Ok(values) => List.map(values, pair_of)
             Err(_) => []
         }
         t = RocJson.get_number_u64_or(doc, "tick", 0)
         base = fresh_level(RocJson.get_number_u64_or(doc, "seed", 0), aim, power, level, total)
-        ok = paused_ok and level_ok and total_ok and notice_ok and hint_ok and help_ok and RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and level >= 1 and level <= 100000 and List.len(log) <= pulses_for(level)
+        ## The base fields are in every snapshot this game (or its legacy
+        ## form) writes, so a missing or wrong-typed one is corruption,
+        ## not a default: refuse rather than replay a different flight.
+        ok = paused_ok and level_ok and total_ok and notice_ok and hint_ok and help_ok and launched_ok and pulses_ok and RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and RocJson.has_number_u64(doc, "aim") and RocJson.has_number_u64(doc, "power") and RocJson.has_number_u64(doc, "tick") and aim < 16 and power >= 1 and power <= 9 and t <= max_ticks and level >= 1 and level <= 100000 and List.len(log) <= pulses_for(level) and List.all(log, |p| p.t <= max_ticks and p.d < 8)
         if !ok {
             init(0)
         } else if !launched {
@@ -1056,4 +1121,115 @@ expect {
         and legacy == play(init(5), ["aim 7"]) and legacy.level == 1 and legacy.total == 0 and !legacy.hint_used and !legacy.show_help
         and update(init(0), 0, "new").seed == 1
         and wrapped.seed == 0 and wrapped.level == 1
+}
+
+## Second pass: a hinted launch kept through reset still pays the 50 (no
+## free hint by resetting), while confirming a launch already held is
+## free; both then play the win to completion.
+expect {
+    hinted = update(init(0), 0, "hint")
+    reset = update(hinted, 0, "reset")
+    won = play(reset, ["launch", "tick 600"])
+    already = play(init(0), ["aim 2", "power 4", "hint"])
+    free_won = play(already, ["launch", "tick 600"])
+    reset.hint_used and reset.aim == 2 and reset.power == 4
+        and Str.contains(reset.notice, "Hint charge kept")
+        and restore(snapshot(reset)) == reset
+        and won.phase == "arrived" and score(won) == 600
+        and !already.hint_used and Str.contains(already.notice, "already")
+        and Str.contains(already.notice, "no charge")
+        and free_won.phase == "arrived" and score(free_won) == 650
+        and Str.contains(free_won.notice, "score 650")
+        and Str.contains(free_won.notice, "NEXT banks 650")
+}
+
+## Second pass: new cannot escape pause, takes a full-size seed, and
+## discloses the level/total reset; uppercase word commands, restart,
+## fire/thrust and hyphenated compass aliases all work; extra arguments
+## and a terminal resume give feedback without touching the flight.
+expect {
+    paused = play(init(0), ["aim 2", "power 4", "launch", "tick 5", "pause"])
+    blocked = update(paused, 0, "new")
+    big = update(init(0), 0, "new 1000000")
+    huge = update(init(0), 0, "new 18446744073709551615")
+    m = play(init(1), ["launch", "tick 10"])
+    shouted = play(init(0), ["HINT", "LAUNCH", "TICK 600"])
+    done = flight(0, 2, 4)
+    blocked.paused and blocked.seed == 0 and Str.contains(blocked.notice, "Paused")
+        and big.seed == 1000000 and Str.contains(big.notice, "level 1, total 0")
+        and huge.seed == 18446744073709551615
+        and update(m, 0, "FIRE SE") == update(m, 0, "pulse 7")
+        and update(m, 0, "THRUST NORTH-EAST").log == [{ t: 10, d: 1 }]
+        and update(m, 0, "RESTART").phase == "aiming" and update(m, 0, "RESTART").seed == 1
+        and shouted.phase == "arrived" and score(shouted) == 600
+        and update(shouted, 0, "NEXT").level == 2
+        and Str.contains(update(done, 0, "resume").notice, "Nothing to resume")
+        and List.all(["pulse 1 extra", "tick 5 extra", "hint extra", "fire 9", "thrust up"], |bad| {
+            refused = update(m, 0, bad)
+            refused.notice != "" and state(refused) == state(m) and refused.log == m.log
+        })
+        and List.all(["launch extra", "reset extra", "help extra"], |bad| {
+            refused = update(init(0), 0, bad)
+            refused.notice != "" and state(refused) == state(init(0)) and !refused.show_help
+        })
+}
+
+## Second pass: aiming DANGER previews the crash, flying DANGER advice
+## matches paused / out-of-pulses reality, preview dots never hide a
+## well ring, and the view names the heading and the tick limit.
+expect {
+    bad_aim = play(init(1), ["aim 0", "power 5"])
+    m = play(init(1), ["launch", "tick 10"])
+    dry = { ..m, pulses: 0 }
+    paused = update(m, 0, "pause")
+    row12 = List.get(rows_text(bad_aim), 12) ?? ""
+    Str.contains(view(bad_aim), "DANGER: preview crash in 25 ticks")
+        and Str.contains(view(dry), "DANGER: coasting crash in 15 ticks - no pulses left")
+        and Str.contains(view(paused), "Resume to pulse")
+        and Str.contains(row12, "o") and Str.contains(row12, ".")
+        and Str.contains(view(play(init(0), ["aim 2"])), "power 5 (northeast)")
+        and Str.contains(view(init(0)), "tick 0/600")
+        and Str.contains(view(update(init(0), 0, "help")), "within 600 ticks")
+}
+
+## Second pass: snapshot base fields are strict (wrong-typed launched /
+## pulses / pulse entries and missing aim/tick are refused, not defaulted
+## into a different flight), NEXT caps the level at what restore accepts
+## and saturates the banked total instead of wrapping it.
+expect {
+    m = play(init(3), ["aim 4", "launch", "tick 30", "pulse 7"])
+    snap = snapshot(m)
+    capped = update({ ..flight(0, 2, 4), level: 100000 }, 0, "next")
+    rich = update({ ..flight(0, 2, 4), total: 18446744073709551610 }, 0, "next")
+    restore(snap) == m
+        and restore(Str.replace_first(snap, "\"launched\":true", "\"launched\":\"true\"")) == init(0)
+        and restore(Str.replace_first(snap, "\"pulses\":[[30,7]]", "\"pulses\":\"x\"")) == init(0)
+        and restore(Str.replace_first(snap, "[[30,7]]", "[[\"30\",7]]")) == init(0)
+        and restore(Str.replace_first(snap, "[[30,7]]", "[[30,\"7\"]]")) == init(0)
+        and restore(Str.replace_first(snap, "\"aim\":4,", "")) == init(0)
+        and restore(Str.replace_first(snap, "\"tick\":30,", "")) == init(0)
+        and capped.level == 100000 and Str.contains(capped.notice, "level cap")
+        and restore(snapshot(capped)) == capped
+        and rich.total == 18446744073709551615
+}
+
+## Second pass: a loss plays to completion with its unbanked score named,
+## NEXT skips disclosing the heading/power reset, and the next course
+## then wins and banks; a gated crash names the score it does not bank.
+expect {
+    lost = flight(0, 0, 5)
+    skipped = update(lost, 0, "next")
+    won = play(skipped, ["hint", "launch", "tick 600"])
+    banked = update(won, 0, "next")
+    crashed = play(init(0), ["aim 2", "power 4", "launch", "tick 20", "pulse 1", "tick 600"])
+    retried = update(crashed, 0, "retry")
+    lost.phase == "lost" and Str.contains(lost.notice, "not banked")
+        and skipped.seed == 1 and skipped.level == 1 and skipped.total == 0
+        and Str.contains(skipped.notice, "Heading 0, power 5")
+        and won.phase == "arrived" and score(won) == 600
+        and banked.level == 2 and banked.total == 600 and banked.pulses == 2
+        and crashed.phase == "crashed" and Str.contains(crashed.notice, "score 100")
+        and Str.contains(crashed.notice, "not banked")
+        and retried.aim == 2 and retried.power == 4
+        and Str.contains(retried.notice, "not banked")
 }
