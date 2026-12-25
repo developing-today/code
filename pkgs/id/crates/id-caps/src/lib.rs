@@ -92,6 +92,7 @@ pub mod performance_rank;
 pub mod pinned_deps;
 pub mod platform_context;
 pub mod platform_declaration;
+pub mod platform_operand;
 pub mod platform_performance;
 pub mod platform_performance_fixture;
 pub mod population_budget;
