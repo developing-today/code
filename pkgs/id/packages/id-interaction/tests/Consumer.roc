@@ -10,6 +10,7 @@ import interaction.Pagination
 import interaction.ScrollAnchor
 import interaction.StepFlow
 import interaction.SplitPane
+import interaction.DragThreshold
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -306,3 +307,5 @@ expect StepFlow.init(0) == Err(EmptyFlow)
 
 ## SplitPane: one public behaviour each, through the package.
 expect SplitPane.init(5_000, 6_000, 4_000) == Err(InvalidBounds)
+
+expect DragThreshold.is_dragging(DragThreshold.update(DragThreshold.init(10, 10, 5), 13, 8))
