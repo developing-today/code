@@ -22,15 +22,16 @@ X and O) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` registers `connect-four` (`primary_genre = "board"`,
-`genres = ["board", "strategy"]`) on `/connect-four` (`mode = "adapter"`) and
-declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
-(`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/connect-four-web.wasm"`,
-`purity = "pure"`, `permissions = []`). `game/Game.roc` contains 40 `expect` tests and `stdio/main.roc` contains 7 `expect` tests (47 total).
+Declared in `app.toml` (`id = "connect-four"`, `name = "Connect Four"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`):
+
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/connect-four"` (`wasm_bundle = "web/connect-four-web.wasm"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc` (`40` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `47` total)
 
 ```sh
-# Unit tests (game/Game.roc via game/main.roc)
+# Unit tests (game/Game.roc via game/main.roc, and stdio/main.roc)
 roc test game/main.roc
+roc test stdio/main.roc
 
 # roc-world module (program/connect-four.wasm)
 bash program/build.sh
