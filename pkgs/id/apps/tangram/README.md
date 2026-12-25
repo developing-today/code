@@ -98,7 +98,7 @@ build with an independent JavaScript port after every command.
 
 ## Manifest & Platform Summary (`app.toml`)
 
-- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0`
+- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0` (`primary_genre = "indie"`, `genres = ["indie", "strategy"]`)
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/tangram"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
