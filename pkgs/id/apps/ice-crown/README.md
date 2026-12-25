@@ -6,22 +6,24 @@ A trapped player is skipped. When none of the other three can move, the last pla
 
 Easy follows a seeded route. Normal looks for landing squares with plenty of exits. Hard also weighs how many replies it leaves each rival and recognizes a winning slide into a dead end.
 
+The view shows `GOAL:`/`DANGER:` lines, the `Score:` line, and a `Grade:` (S–F) for skater A: A’s margin over the best rival, minus 8 points per Hint/Auto assist, 5 per undo and 10 per restart. A clean crown win grades S/A; leaning on the oracle, undoing, or rehearsing a seed drops it, and a heavy loss is F. The grade is projected during play and final at the finish.
+
 ## Controls
 
-The view declares its buttons (`Buttons: [Left] [Right] [Play] [Hint] …`, varying by phase); button labels, typed words and single keys all drive the same commands. Input is case-insensitive and ignores brackets/spaces, so `[PLAY]`, `Play` and `play` match (calls with `pid == 0` are ignored). Unknown or out-of-phase commands answer with a notice line instead of failing silently. The selected slide is previewed with its tile gain and exits after, a `DANGER:` line when it strands you, and a `CROWN SLIDE:` line when it traps every rival.
+The view declares its buttons as a verbatim, state-aware row of lowercase commands (`Buttons: left right play hint auto humans level reset e s se` at the opening — the trailing tokens are the compass slides actually open; `Buttons: cpu undo reset` on a CPU turn; `Buttons: next undo reset` after the finish). Every token in the row works exactly as written from buttons, a text box or a terminal; documented aliases (single keys, compass words) drive the same commands, and input is case-insensitive and ignores brackets/spaces, so `[PLAY]`, `Play` and `play` match (calls with `pid == 0` are ignored). Unknown or out-of-phase commands answer with a loud `ERROR:` notice and change nothing but that notice line. The selected slide is previewed with its tile gain and exits after, a `DANGER:` line when it strands you, and a `CROWN SLIDE:` line when it traps every rival; no preview brackets are shown on CPU turns.
 
 - Before the first move, `Humans`/`u` cycles humans `1`–`4` (humans take A first, then B, C, D) and `Level`/`v` cycles the computer level (`1` Easy, `2` Normal, `3` Hard). Both lock once play starts.
-- On a human turn: `Left`/`Right` (`a`/`d`) choose a slide, `Play` (`x`/Enter/Space) slides it, `Hint` (`h`/`?`) selects the strongest slide and explains it, `Auto` (`b`) plays that slide, and a compass word (`east`, `NW`, `south-west`, …) slides that way at once — a blocked direction replies with the open ones.
-- On a computer turn: `CPU` (`c`/`f`/Enter) runs every CPU seat until a human is to play or the match ends.
-- `Undo` (`z`) rewinds to the last human decision (dropping one CPU turn would just replay it identically), including taking back a finish.
-- `Reset` restarts the same seed keeping the humans/level setup. After a finish, `Next` starts a rematch on the next seed with the level stepped up toward Hard.
+- On a human turn: `left`/`right` (`a`/`d`) choose a slide (with one slide open they are an `ERROR:` — it is forced), `play` (`x`/Enter/Space) slides it, `hint` (`h`/`?`) selects the strongest slide and explains it, `auto` (`b`) plays that slide, and a compass token/word (`e`, `east`, `NW`, `south-west`, …) slides that way at once — a blocked direction replies with the open ones. `hint` and `auto` are oracles, so each press is an assist costing 8 grade points.
+- On a computer turn: `cpu` (`c`/`f`/Enter) runs every CPU seat until a human is to play or the match ends, and narrates how many CPU slides happened.
+- `undo` (`z`) rewinds to the last human decision (dropping one CPU turn would just replay it identically), including taking back a finish; each undo costs 5 grade points and never erases assists/restarts already charged.
+- `reset` restarts the same seed keeping the humans/level setup; resetting mid-match or after a finish counts as a restart (10 grade points, counters kept, so rehearsing a seed cannot farm a clean grade), while resetting before the first slide is free but still preserves counters. After a finish, `next` starts a rematch on the next seed with counters reset: the level steps up toward Hard after a human win and eases down toward Easy after a CPU win.
 - `records` (`roc-stdio` wrapper only, `stdio/main.roc`) displays `Game.program.records` JSON instead of the board view.
 
 ## Records, Wants, and Snapshots
 
 - **`wants`**: Returns `{"v":1,"subscribe":[],"requests":[]}` (pure; no host clock or capability requests).
-- **`records`**: Emits JSON with `p1`, `p2`, `p3`, `p4`, `score` (P1 score), `turns`, `humans`, `difficulty` (`1..3`), `seat` (`1..4`), `cpu` (`true`/`false`), and `app_result` (`app_id: "ice-crown"`, `result_kind: "match"`, `players: ["p1", "p2", "p3", "p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`).
-- **`snapshot` / `restore`**: Encodes `I1<seed:2><humans:2><difficulty:2><cursor:2><move_idx:2>*` (`10..=100` bytes, even length, `seed` `00..=99`, `humans` `01..=04`, `difficulty` `01..=03`). `restore` replays the ordered legal move indices, enforces cursor bounds (`0` on CPU or finished turns), and checks canonical equality with `snapshot`; invalid data restarts at `init(0)`. The transient `notice` feedback line is not encoded; restoring a match drops it.
+- **`records`**: Emits JSON with `p1`, `p2`, `p3`, `p4`, `score` (P1 score), `grade` (`"S"`–`"F"`), `assists`, `undos`, `restarts`, `turns`, `humans`, `difficulty` (`1..3`), `seat` (`1..4`), `cpu` (`true`/`false`), and `app_result` (`app_id: "ice-crown"`, `result_kind: "match"`, `players: ["p1", "p2", "p3", "p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`).
+- **`snapshot` / `restore`**: Encodes `I2<seed:2><humans:2><difficulty:2><cursor:2><restarts:2><undos:2><assists:2><move_idx:2>*` (even length, at most 45 move indices — only 45 empty tiles exist — `seed` `00..=99`, `humans` `01..=04`, `difficulty` `01..=03`, counters `00..=99`). Legacy `I1<seed:2><humans:2><difficulty:2><cursor:2><move_idx:2>*` snapshots still restore with counters at zero. `restore` replays the ordered legal move indices, enforces cursor bounds (`0` on CPU or finished turns), and checks byte-exact canonical equality (forged counters, non-digits and illegal turn indices are rejected); invalid data restarts at `init(0)`. The transient `notice` feedback line is not encoded; restoring a match drops it.
 
 ## Platforms, Build, and Tests
 
@@ -33,7 +35,7 @@ Declared in `app.toml`:
 
 Build and verification commands (from `pkgs/id/`):
 
-- `roc test apps/ice-crown/game/main.roc` — runs the 11 inline `expect` tests in `game/Game.roc`.
+- `roc test apps/ice-crown/game/main.roc` — runs the 14 inline `expect` tests in `game/Game.roc`.
 - `apps/ice-crown/program/build.sh` — builds the `roc-world` target.
 - `apps/ice-crown/web/build.sh` — builds `web/ice-crown-web.wasm`.
 - `apps/ice-crown/stdio/build.sh` — builds the `roc-stdio` binary.
