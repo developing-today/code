@@ -1587,6 +1587,19 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         return { ok: false, code: "unsupported_state_version", reason: `unsupported ZZT save version ${env.stateVersion}` };
       }
       const p = env.payload;
+      let validDialog = true;
+      if (p && p.dialog !== undefined) {
+        if (!Array.isArray(p.dialog)) {
+          validDialog = false;
+        } else {
+          for (let i = 0; i < p.dialog.length; i++) {
+            if (typeof p.dialog[i] !== "string") {
+              validDialog = false;
+              break;
+            }
+          }
+        }
+      }
       if (
         !p ||
         typeof p.boardsJson !== "string" ||
@@ -1598,7 +1611,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         typeof p.halted !== "boolean" ||
         typeof p.paused !== "boolean" ||
         !(p.errorCode === null || p.errorCode === undefined || (typeof p.errorCode === "string" && p.errorCode.length <= MAX_ERROR_CODE_LEN)) ||
-        (p.dialog !== undefined && (!Array.isArray(p.dialog) || !p.dialog.every((line) => typeof line === "string")))
+        !validDialog
       ) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "ZZT save payload invalid" };

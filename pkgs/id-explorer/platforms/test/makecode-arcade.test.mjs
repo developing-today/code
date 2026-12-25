@@ -12,6 +12,7 @@ import {
   ARCADE_HEIGHT,
   ARCADE_BUTTON,
   ARCADE_MAX_BYTES,
+  ARCADE_DEFAULT_FUEL_PER_FRAME,
   MAKECODE_ARCADE_SYSTEM_DESCRIPTOR,
 } from "../adapters/makecode-arcade.mjs";
 import { validateCartridgeManifest } from "../cartridge-manifest.mjs";
@@ -294,10 +295,20 @@ test("Arcade restore validates inner varsJson/entitiesJson/fbBase64/errorCode/TO
   assert.equal(adapter.restore(cloneEnv((e) => {
     e.payload.entitiesJson = JSON.stringify([{ id: "e0", sprite: "p", kind: 42, x: 0, y: 0, vx: 0, vy: 0, say: "" }]);
   })).ok, false);
+  // Oversized entity id, var key, and string var value rejected in restore().
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.entitiesJson = JSON.stringify([{ id: "i".repeat(65), sprite: "p", x: 0, y: 0, vx: 0, vy: 0, say: "" }]);
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.varsJson = JSON.stringify([["k".repeat(65), 1]]);
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.varsJson = JSON.stringify([["k", "v".repeat(257)]]);
+  })).ok, false);
 });
 
-test("Arcade scene.text spam halts fast (<25ms), drawLine/bg charge proportional fuel, and sprite_dash stays under budget (oracle: proportional GPU fuel)", () => {
-  // Loop 1000 times drawing 32-char text inside a single frame (cost = 80 per call -> halts at ~625 calls, well before 1000).
+test("Arcade scene.text spam halts on fuel bound (<250ms), drawLine/bg charge proportional fuel, and sprite_dash stays under budget (oracle: proportional GPU fuel)", () => {
+  // Loop 1000 times drawing 32-char text inside a single frame (cost = 80 per call -> halts at ~588 calls, well before 1000).
   const textDos = encJson({
     schema: "id.arcade-bundle/v1",
     title: "Text DoS",
@@ -318,7 +329,9 @@ test("Arcade scene.text spam halts fast (<25ms), drawLine/bg charge proportional
   const elapsedMs = performance.now() - t0;
   assert.equal(rText.ok, false);
   assert.equal(rText.code, "fuel_exhausted");
-  assert.equal(elapsedMs < 25, true, `scene.text DoS took ${elapsedMs.toFixed(2)}ms (expected <25ms)`);
+  assert.equal(rText.fuelUsed <= ARCADE_DEFAULT_FUEL_PER_FRAME, true, `expected fuelUsed <= ${ARCADE_DEFAULT_FUEL_PER_FRAME}, got ${rText.fuelUsed}`);
+  assert.equal(aText.getDiagnostics().cycles, 0);
+  assert.equal(elapsedMs < 250, true, `scene.text DoS took ${elapsedMs.toFixed(2)}ms (expected <250ms)`);
 
   // scene.drawLine and scene.bg charge proportional fuel.
   const drawBundle = encJson({
@@ -370,6 +383,10 @@ test("Arcade offline filter rejects zero-width URLs, protocol-relative URLs, com
     "REQUIRE/*x*/('fs')",
     "window['location']",
     "process['env']",
+    'f\u0000etch("x")',
+    'e\u0000val("x")',
+    'ev\u0080al("x")',
+    'window\u0000["location"]',
   ];
   for (const s of tokCases) {
     assert.equal(

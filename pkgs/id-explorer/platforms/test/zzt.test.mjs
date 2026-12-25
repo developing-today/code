@@ -399,12 +399,17 @@ test("ZZT restore validates inner boardsJson, b64 length, errorCode, dialog cont
   assert.equal(/[\x00-\x1f\x7f-\x9f]/.test(d1), false);
   assert.equal(d1, "31mAlert!");
 
-  // Non-string entries in restored dialog are rejected rather than coerced.
+  // Non-string entries and sparse array holes in restored dialog are rejected rather than coerced.
   assert.equal(adapter.restore(cloneEnv((e) => {
     e.payload.dialog = ["ok", 42];
   })).ok, false);
   assert.equal(adapter.restore(cloneEnv((e) => {
     e.payload.dialog = [null];
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    const sparse = ["ok"];
+    sparse[2] = "after-hole";
+    e.payload.dialog = sparse;
   })).ok, false);
 
   // TOCTOU getter on envelope.payload must not bypass validation.

@@ -192,7 +192,7 @@ function hasForbiddenUrl(str) {
 }
 
 function hasForbiddenToken(str) {
-  const stripped = str.replace(/\p{Cf}+/gu, "").replace(/\/\*[\s\S]*?\*\//g, " ");
+  const stripped = str.replace(/[\x00-\x1f\x7f-\x9f\p{Cf}]+/gu, "").replace(/\/\*[\s\S]*?\*\//g, " ");
   return (
     FORBIDDEN_TOKEN_RE.test(str) ||
     FORBIDDEN_CALL_RE.test(str) ||
@@ -599,7 +599,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
   }
 
   function drawText(text, x, y, col, budget = null) {
-    const up = String(text).toUpperCase().slice(0, 32);
+    const up = String(text).slice(0, 32).toUpperCase();
     if (budget && up.length > 0) {
       const cost = Math.max(1, Math.ceil((up.length * 20) / 8));
       if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
@@ -1118,7 +1118,14 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         }
         nextVars = new Map();
         for (const entry of vArr) {
-          if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || DANGEROUS_KEYS.has(entry[0])) {
+          if (
+            !Array.isArray(entry) ||
+            entry.length !== 2 ||
+            typeof entry[0] !== "string" ||
+            entry[0].length > 64 ||
+            DANGEROUS_KEYS.has(entry[0]) ||
+            (typeof entry[1] === "string" && entry[1].length > 256)
+          ) {
             throw new Error("bad var entry");
           }
           nextVars.set(entry[0], entry[1]);
@@ -1130,6 +1137,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
             typeof e !== "object" ||
             Array.isArray(e) ||
             typeof e.id !== "string" ||
+            e.id.length > 64 ||
             DANGEROUS_KEYS.has(e.id) ||
             typeof e.sprite !== "string" ||
             e.sprite.length > 64 ||

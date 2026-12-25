@@ -319,7 +319,7 @@ function buildSyntheticV32WithTexture(programWords, texW, texH) {
   return out;
 }
 
-test("Vircon32 GPU_CMD.LINE, FILL_RECT, and BLIT_TEX spam halt fast (<25ms) and PIXEL charges fuel (oracle: proportional GPU fuel)", async () => {
+test("Vircon32 GPU_CMD.LINE, FILL_RECT, and BLIT_TEX spam halt on fuel/cycle bounds (<250ms) and PIXEL/zero-area FILL_RECT charge fuel (oracle: proportional GPU fuel)", async () => {
   const { encodeV32Instruction, V32_OP, V32_PORT, V32_GPU_CMD, V32_WIDTH, V32_HEIGHT, V32_DEFAULT_FUEL_PER_FRAME } = await import("../adapters/vircon32.mjs");
 
   // 1. LINE spam: full diagonal (0,0) -> (639,359) in tight loop.
@@ -338,7 +338,9 @@ test("Vircon32 GPU_CMD.LINE, FILL_RECT, and BLIT_TEX spam halt fast (<25ms) and 
   let elapsedMs = performance.now() - t0;
   assert.equal(rLine.ok, false);
   assert.equal(rLine.code, "fuel_exhausted");
-  assert.equal(elapsedMs < 25, true, `LINE DoS took ${elapsedMs.toFixed(2)}ms (expected <25ms)`);
+  assert.equal(rLine.fuelUsed <= V32_DEFAULT_FUEL_PER_FRAME, true, `LINE DoS fuelUsed ${rLine.fuelUsed} > ${V32_DEFAULT_FUEL_PER_FRAME}`);
+  assert.equal(rLine.cycles <= 200, true, `LINE DoS should halt in <=200 cycles, ran ${rLine.cycles}`);
+  assert.equal(elapsedMs < 250, true, `LINE DoS took ${elapsedMs.toFixed(2)}ms (expected <250ms)`);
 
   // 2. FILL_RECT spam: full-screen 640x360 rect in tight loop.
   const rectProg = [
@@ -356,7 +358,9 @@ test("Vircon32 GPU_CMD.LINE, FILL_RECT, and BLIT_TEX spam halt fast (<25ms) and 
   elapsedMs = performance.now() - t0;
   assert.equal(rRect.ok, false);
   assert.equal(rRect.code, "fuel_exhausted");
-  assert.equal(elapsedMs < 25, true, `FILL_RECT DoS took ${elapsedMs.toFixed(2)}ms (expected <25ms)`);
+  assert.equal(rRect.fuelUsed <= V32_DEFAULT_FUEL_PER_FRAME, true, `FILL_RECT DoS fuelUsed ${rRect.fuelUsed} > ${V32_DEFAULT_FUEL_PER_FRAME}`);
+  assert.equal(rRect.cycles <= 40, true, `FILL_RECT DoS should halt in <=40 cycles, ran ${rRect.cycles}`);
+  assert.equal(elapsedMs < 250, true, `FILL_RECT DoS took ${elapsedMs.toFixed(2)}ms (expected <250ms)`);
 
   // 3. BLIT_TEX spam: 256x256 opaque texture in tight loop.
   const blitProg = [
@@ -373,9 +377,11 @@ test("Vircon32 GPU_CMD.LINE, FILL_RECT, and BLIT_TEX spam halt fast (<25ms) and 
   elapsedMs = performance.now() - t0;
   assert.equal(rBlit.ok, false);
   assert.equal(rBlit.code, "fuel_exhausted");
-  assert.equal(elapsedMs < 25, true, `BLIT_TEX DoS took ${elapsedMs.toFixed(2)}ms (expected <25ms)`);
+  assert.equal(rBlit.fuelUsed <= V32_DEFAULT_FUEL_PER_FRAME, true, `BLIT_TEX DoS fuelUsed ${rBlit.fuelUsed} > ${V32_DEFAULT_FUEL_PER_FRAME}`);
+  assert.equal(rBlit.cycles <= 80, true, `BLIT_TEX DoS should halt in <=80 cycles, ran ${rBlit.cycles}`);
+  assert.equal(elapsedMs < 250, true, `BLIT_TEX DoS took ${elapsedMs.toFixed(2)}ms (expected <250ms)`);
 
-  // 4. PIXEL charges GPU fuel (1 instruction + 1 GPU fuel = 2 fuel per OUT GPU_CMD, PIXEL).
+  // 4. PIXEL charges GPU fuel (1 instruction + 2 GPU fuel = 3 fuel per OUT GPU_CMD, PIXEL).
   const pixProg = [
     ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_GPU_CMD.PIXEL, V32_PORT.GPU_CMD),
     ...encodeV32Instruction(V32_OP.HLT),
@@ -384,7 +390,18 @@ test("Vircon32 GPU_CMD.LINE, FILL_RECT, and BLIT_TEX spam halt fast (<25ms) and 
   assert.equal(aPix.load(buildSyntheticV32(pixProg)).ok, true);
   const rPix = aPix.runFrame();
   assert.equal(rPix.ok, true);
-  assert.equal(rPix.fuelUsed, 3, "OUT PIXEL (2) + HLT (1) should charge 3 fuel");
+  assert.equal(rPix.fuelUsed, 4, "OUT PIXEL (1+2) + HLT (1) should charge 4 fuel");
+
+  // 4b. Zero-area FILL_RECT also charges 2 GPU fuel.
+  const zeroRectProg = [
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_GPU_CMD.FILL_RECT, V32_PORT.GPU_CMD),
+    ...encodeV32Instruction(V32_OP.HLT),
+  ];
+  const aZeroRect = createVircon32Adapter();
+  assert.equal(aZeroRect.load(buildSyntheticV32(zeroRectProg)).ok, true);
+  const rZeroRect = aZeroRect.runFrame();
+  assert.equal(rZeroRect.ok, true);
+  assert.equal(rZeroRect.fuelUsed, 4, "OUT zero-area FILL_RECT (1+2) + HLT (1) should charge 4 fuel");
 
   // 5. beacon.v32 still runs comfortably under 200k fuel budget.
   const aBeacon = createVircon32Adapter();

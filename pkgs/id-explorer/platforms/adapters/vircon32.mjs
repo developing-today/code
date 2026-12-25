@@ -37,7 +37,7 @@ export const V32_MEMCARD_BYTES = V32_MEMCARD_WORDS * 4;
 export const V32_ROM_BASE_ADDR = 0x2000_0000;
 export const V32_DEFAULT_FUEL_PER_FRAME = 200_000;
 const V32_FUEL_CLEAR = Math.max(1000, Math.ceil((V32_WIDTH * V32_HEIGHT) / 8)); // 28800
-const V32_FUEL_PIXEL = 1;
+const V32_FUEL_PIXEL = 2;
 const MAX_ERROR_CODE_LEN = 64;
 const MAX_AUDIO_EVENTS = 256;
 const BUDGET_MS = 1000 / 60;
@@ -523,8 +523,8 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       const x1 = Math.min(V32_WIDTH, (state.gpuX0 | 0) + Math.max(0, state.gpuW | 0));
       const y1 = Math.min(V32_HEIGHT, (state.gpuY0 | 0) + Math.max(0, state.gpuH | 0));
       const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
-      if (budget && area > 0) {
-        const cost = Math.ceil(area / 8);
+      if (budget) {
+        const cost = area > 0 ? Math.ceil(area / 8) : 2;
         if (budget.used + cost > budget.limit) {
           return { ok: false, code: "fuel_exhausted" };
         }
@@ -551,7 +551,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       const maxSteps = V32_WIDTH + V32_HEIGHT + 4;
       const estimatedSteps = Math.min(maxSteps, Math.max(dx, -dy) + 1);
       if (budget) {
-        const cost = Math.max(1, estimatedSteps);
+        const cost = Math.max(4, estimatedSteps * 4);
         if (budget.used + cost > budget.limit) {
           return { ok: false, code: "fuel_exhausted" };
         }
