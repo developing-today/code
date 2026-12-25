@@ -16,6 +16,12 @@ import lib.RocText
 ##   - `FrameTooLarge` (> 64 KiB) rejected with 0 buffer growth & credit unchanged
 ##   - Exact 256 MiB accepted; `+1B` rejected with `Oversize` before finish (0 growth, credit unchanged)
 ##   - `stream_abort` clears buffer to 0 with ZERO partial artifact persisted
+## - Arcade challenge (`challenge`): 3 escalating levels (seek into the second
+##   caption, degrade to captions, finish a >=1024 B stream) against a per-level
+##   move budget; `hint` costs score, `next` advances after a clear, `help`
+##   explains, `reset` restarts. While inactive, records/snapshot/stdio carry
+##   no challenge data (byte-identical to the pre-challenge form); the only
+##   always-on change is the [Challenge] [Hint] [Next] [Help] [Reset] button row.
 ##
 ## Wasm32 safety: never reuses a `Str` after `Str.to_utf8`, never uses `Str.split_on`.
 
@@ -58,6 +64,11 @@ Model : {
     stream_frames : U64,
     stream_error : Str,
     artifacts : List(Artifact),
+    challenge_status : Str,
+    challenge_level : U64,
+    challenge_score : U64,
+    challenge_moves : U64,
+    challenge_hints : U64,
     steps : U64,
     last_msg : Str,
 }
@@ -121,6 +132,11 @@ init = |_seed| {
     stream_frames: 0,
     stream_error: "",
     artifacts: [],
+    challenge_status: "",
+    challenge_level: 1,
+    challenge_score: 0,
+    challenge_moves: 0,
+    challenge_hints: 0,
     steps: 0,
     last_msg: "READY media-viewer pos=0ms cues=2 timescale=1000",
 }
@@ -129,7 +145,39 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw_ev| {
+update = |model, pid, raw_ev| {
+    parsed = split_raw_command(raw_ev)
+    cmd = parsed.cmd
+    if cmd == "challenge" {
+        arg = lowercase_ascii(Line.format_line(RocText.text_of(trim_ascii_ws(parsed.rest_bytes))))
+        if model.challenge_status == "playing" or model.challenge_status == "cleared" {
+            if arg == "restart" {
+                start_challenge(model, "CHALLENGE")
+            } else {
+                { ..model, steps: model.steps + 1, last_msg: challenge_line(model) }
+            }
+        } else {
+            start_challenge(model, "CHALLENGE")
+        }
+    } else if cmd == "hint" {
+        handle_hint(model)
+    } else if cmd == "next" {
+        handle_next(model)
+    } else if cmd == "help" {
+        { ..model, steps: model.steps + 1, last_msg: "HELP challenge: start/restart | hint: buy a hint | next: advance after a clear | reset: restart challenge | play pause seek <ms> mute unmute | audio absent/present | parse_vtt <text> | stream_open stream_push <bytes> stream_finish stream_abort | status quit" }
+    } else if cmd == "reset" {
+        if model.challenge_status == "" {
+            { ..model, steps: model.steps + 1, last_msg: "RESET no challenge active: start with challenge" }
+        } else {
+            start_challenge(model, "RESET CHALLENGE")
+        }
+    } else {
+        apply_challenge_move(model, update_base(model, pid, raw_ev), cmd)
+    }
+}
+
+update_base : Model, U64, Str -> Model
+update_base = |model, _pid, raw_ev| {
     parsed_ev = split_raw_command(raw_ev)
     cmd = parsed_ev.cmd
     rest_bytes = parsed_ev.rest_bytes
@@ -153,6 +201,11 @@ update = |model, _pid, raw_ev| {
             stream_frames: model.stream_frames,
             stream_error: model.stream_error,
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "PLAY pos=${U64.to_str(model.position_ms)}ms",
         }
@@ -174,6 +227,11 @@ update = |model, _pid, raw_ev| {
             stream_frames: model.stream_frames,
             stream_error: model.stream_error,
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "PAUSE pos=${U64.to_str(model.position_ms)}ms",
         }
@@ -200,6 +258,11 @@ update = |model, _pid, raw_ev| {
             stream_frames: model.stream_frames,
             stream_error: model.stream_error,
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "SEEK pos=${U64.to_str(clamped)}ms cue=${cue}",
         }
@@ -221,6 +284,11 @@ update = |model, _pid, raw_ev| {
             stream_frames: model.stream_frames,
             stream_error: model.stream_error,
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "MUTED",
         }
@@ -242,6 +310,11 @@ update = |model, _pid, raw_ev| {
             stream_frames: model.stream_frames,
             stream_error: model.stream_error,
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "UNMUTED",
         }
@@ -266,6 +339,11 @@ update = |model, _pid, raw_ev| {
                 stream_frames: model.stream_frames,
                 stream_error: model.stream_error,
                 artifacts: model.artifacts,
+                challenge_status: model.challenge_status,
+                challenge_level: model.challenge_level,
+                challenge_score: model.challenge_score,
+                challenge_moves: model.challenge_moves,
+                challenge_hints: model.challenge_hints,
                 steps: model.steps + 1,
                 last_msg: "AUDIO absent degraded_to_captions=true cues=${U64.to_str(List.len(cues))}",
             }
@@ -287,6 +365,11 @@ update = |model, _pid, raw_ev| {
                 stream_frames: model.stream_frames,
                 stream_error: model.stream_error,
                 artifacts: model.artifacts,
+                challenge_status: model.challenge_status,
+                challenge_level: model.challenge_level,
+                challenge_score: model.challenge_score,
+                challenge_moves: model.challenge_moves,
+                challenge_hints: model.challenge_hints,
                 steps: model.steps + 1,
                 last_msg: "AUDIO present degraded_to_captions=false cues=${U64.to_str(List.len(cues))}",
             }
@@ -312,6 +395,11 @@ update = |model, _pid, raw_ev| {
                 stream_frames: model.stream_frames,
                 stream_error: model.stream_error,
                 artifacts: model.artifacts,
+                challenge_status: model.challenge_status,
+                challenge_level: model.challenge_level,
+                challenge_score: model.challenge_score,
+                challenge_moves: model.challenge_moves,
+                challenge_hints: model.challenge_hints,
                 steps: model.steps + 1,
                 last_msg: "VTT ok cues=${U64.to_str(List.len(parsed.cues))} timescale=1000",
             }
@@ -333,6 +421,11 @@ update = |model, _pid, raw_ev| {
                 stream_frames: model.stream_frames,
                 stream_error: model.stream_error,
                 artifacts: model.artifacts,
+                challenge_status: model.challenge_status,
+                challenge_level: model.challenge_level,
+                challenge_score: model.challenge_score,
+                challenge_moves: model.challenge_moves,
+                challenge_hints: model.challenge_hints,
                 steps: model.steps + 1,
                 last_msg: "ERROR invalid_vtt",
             }
@@ -370,6 +463,11 @@ update = |model, _pid, raw_ev| {
             stream_frames: 0,
             stream_error: "",
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "STREAM_OPEN id=${U64.to_str(next_id)} ceiling=${U64.to_str(clamped_ceiling)} credit=${U64.to_str(req_credit)}",
         }
@@ -402,6 +500,11 @@ update = |model, _pid, raw_ev| {
             stream_frames: 0,
             stream_error: "",
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "STREAM_ABORT discarded=true buffered=0 artifacts=${U64.to_str(List.len(model.artifacts))}",
         }
@@ -428,6 +531,11 @@ update = |model, _pid, raw_ev| {
                 stream_frames: model.stream_frames,
                 stream_error: "",
                 artifacts: List.append(model.artifacts, art),
+                challenge_status: model.challenge_status,
+                challenge_level: model.challenge_level,
+                challenge_score: model.challenge_score,
+                challenge_moves: model.challenge_moves,
+                challenge_hints: model.challenge_hints,
                 steps: model.steps + 1,
                 last_msg: "STREAM_FINISH ok id=${art_id} size=${U64.to_str(model.stream_buffered)}",
             }
@@ -450,6 +558,11 @@ update = |model, _pid, raw_ev| {
             stream_frames: model.stream_frames,
             stream_error: model.stream_error,
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "BYE",
         }
@@ -471,11 +584,199 @@ update = |model, _pid, raw_ev| {
             stream_frames: model.stream_frames,
             stream_error: model.stream_error,
             artifacts: model.artifacts,
+            challenge_status: model.challenge_status,
+            challenge_level: model.challenge_level,
+            challenge_score: model.challenge_score,
+            challenge_moves: model.challenge_moves,
+            challenge_hints: model.challenge_hints,
             steps: model.steps + 1,
             last_msg: "STATUS playing=${bool_str(model.playing)} pos=${U64.to_str(model.position_ms)}ms stream=${model.stream_state} buffered=${U64.to_str(model.stream_buffered)}",
         }
     }
 }
+
+# =========================================================================
+# Arcade Challenge (goal / escalation / scoring / win-lose / hint / next)
+# =========================================================================
+# Level 1 (3 moves): seek into the second caption (2000-4999ms).
+# Level 2 (3 moves): degrade to captions (`audio absent`).
+# Level 3 (5 moves): open a stream, push >=1024 B, and `stream_finish` it.
+# Clearing a level awards 100*level + 10 per unused move; `hint` costs
+# 10*level score (floored at 0, no move spent); running out of moves loses.
+# `next` advances only from a cleared level (clearing level 3 then `next`
+# wins); `challenge`/`reset` (re)start, `challenge restart` restarts mid-run.
+
+challenge_moves_for : U64 -> U64
+challenge_moves_for = |level| if level >= 3 { 5 } else { 3 }
+
+challenge_goal : U64 -> Str
+challenge_goal = |level|
+    if level == 1 {
+        "seek into the second caption (2000-4999ms)"
+    } else if level == 2 {
+        "degrade to captions with: audio absent"
+    } else {
+        "stream_open, stream_push at least 1024 bytes, then stream_finish"
+    }
+
+challenge_hint_text : U64 -> Str
+challenge_hint_text = |level|
+    if level == 1 {
+        "try: seek 2500"
+    } else if level == 2 {
+        "try: audio absent (captions stay synchronized)"
+    } else {
+        "try: stream_open, then stream_push 1024, then stream_finish"
+    }
+
+challenge_line : Model -> Str
+challenge_line = |model|
+    if model.challenge_status == "won" {
+        "CHALLENGE status=won score=${U64.to_str(model.challenge_score)} hints=${U64.to_str(model.challenge_hints)} restart with: challenge or reset"
+    } else if model.challenge_status == "lost" {
+        "CHALLENGE status=lost level=${U64.to_str(model.challenge_level)}/3 score=${U64.to_str(model.challenge_score)} restart with: challenge or reset"
+    } else {
+        "CHALLENGE status=${model.challenge_status} level=${U64.to_str(model.challenge_level)}/3 score=${U64.to_str(model.challenge_score)} moves_left=${U64.to_str(model.challenge_moves)} hints=${U64.to_str(model.challenge_hints)} goal=${challenge_goal(model.challenge_level)}"
+    }
+
+start_challenge : Model, Str -> Model
+start_challenge = |model, verb| {
+    ..model,
+    playing: Bool.False,
+    position_ms: 0,
+    muted: Bool.False,
+    audio_available: Bool.True,
+    degraded_to_captions: Bool.False,
+    stream_state: "idle",
+    stream_buffered: 0,
+    stream_frames: 0,
+    stream_error: "",
+    challenge_status: "playing",
+    challenge_level: 1,
+    challenge_score: 0,
+    challenge_moves: challenge_moves_for(1),
+    challenge_hints: 0,
+    steps: model.steps + 1,
+    last_msg: "${verb} level=1/3 score=0 moves_left=${U64.to_str(challenge_moves_for(1))} goal=${challenge_goal(1)}",
+}
+
+handle_hint : Model -> Model
+handle_hint = |model|
+    if model.challenge_status == "playing" {
+        cost = 10 * model.challenge_level
+        new_score = if model.challenge_score > cost { model.challenge_score - cost } else { 0 }
+        {
+            ..model,
+            challenge_score: new_score,
+            challenge_hints: model.challenge_hints + 1,
+            steps: model.steps + 1,
+            last_msg: "HINT level=${U64.to_str(model.challenge_level)} cost=${U64.to_str(cost)} score=${U64.to_str(new_score)} ${challenge_hint_text(model.challenge_level)}",
+        }
+    } else {
+        { ..model, steps: model.steps + 1, last_msg: "HINT unavailable: start with challenge" }
+    }
+
+handle_next : Model -> Model
+handle_next = |model|
+    if model.challenge_status == "cleared" and model.challenge_level >= 3 {
+        { ..model, challenge_status: "won", steps: model.steps + 1, last_msg: "CHALLENGE WON score=${U64.to_str(model.challenge_score)} hints=${U64.to_str(model.challenge_hints)} restart with: challenge or reset" }
+    } else if model.challenge_status == "cleared" {
+        next_level = model.challenge_level + 1
+        {
+            ..model,
+            audio_available: Bool.True,
+            degraded_to_captions: Bool.False,
+            stream_state: "idle",
+            stream_buffered: 0,
+            stream_frames: 0,
+            stream_error: "",
+            challenge_status: "playing",
+            challenge_level: next_level,
+            challenge_moves: challenge_moves_for(next_level),
+            steps: model.steps + 1,
+            last_msg: "CHALLENGE level=${U64.to_str(next_level)}/3 score=${U64.to_str(model.challenge_score)} moves_left=${U64.to_str(challenge_moves_for(next_level))} goal=${challenge_goal(next_level)}",
+        }
+    } else if model.challenge_status == "playing" {
+        { ..model, steps: model.steps + 1, last_msg: "NEXT not cleared yet: ${challenge_line(model)}" }
+    } else {
+        { ..model, steps: model.steps + 1, last_msg: "NEXT no cleared level: start with challenge" }
+    }
+
+challenge_goal_met : Model, Str -> Bool
+challenge_goal_met = |model, cmd|
+    if model.challenge_level == 1 {
+        cmd == "seek" and model.position_ms >= 2000 and model.position_ms < 5000
+    } else if model.challenge_level == 2 {
+        cmd == "audio" and model.degraded_to_captions
+    } else {
+        cmd == "stream_finish" and model.stream_state == "finished" and model.stream_buffered >= 1024
+    }
+
+apply_challenge_move : Model, Model, Str -> Model
+apply_challenge_move = |before, after, cmd| {
+    gameplay = cmd == "play" or cmd == "pause" or cmd == "seek" or cmd == "mute" or cmd == "unmute" or cmd == "audio" or cmd == "parse_vtt" or cmd == "stream_open" or cmd == "stream_push" or cmd == "stream_finish" or cmd == "stream_abort"
+    if before.challenge_status != "playing" or !gameplay {
+        after
+    } else {
+        moves_left = if before.challenge_moves > 0 { before.challenge_moves - 1 } else { 0 }
+        if challenge_goal_met(after, cmd) {
+            award = 100 * before.challenge_level + 10 * moves_left
+            new_score = before.challenge_score + award
+            {
+                ..after,
+                challenge_status: "cleared",
+                challenge_score: new_score,
+                challenge_moves: moves_left,
+                last_msg: "CHALLENGE CLEARED level=${U64.to_str(before.challenge_level)}/3 award=${U64.to_str(award)} score=${U64.to_str(new_score)} moves_left=${U64.to_str(moves_left)} press Next",
+            }
+        } else if moves_left == 0 {
+            {
+                ..after,
+                challenge_status: "lost",
+                challenge_moves: 0,
+                last_msg: "CHALLENGE LOST level=${U64.to_str(before.challenge_level)}/3 score=${U64.to_str(before.challenge_score)} restart with: challenge or reset",
+            }
+        } else {
+            {
+                ..after,
+                challenge_moves: moves_left,
+                last_msg: "${after.last_msg} | CHALLENGE level=${U64.to_str(before.challenge_level)}/3 moves_left=${U64.to_str(moves_left)} goal=${challenge_goal(before.challenge_level)}",
+            }
+        }
+    }
+}
+
+challenge_obj : RocJson -> RocJson
+challenge_obj = |obj| match RocJson.get(obj, "challenge") {
+    Ok(v) => v
+    Err(_) => RocJson.Object([])
+}
+
+restored_challenge_status : RocJson -> Str
+restored_challenge_status = |obj| {
+    status = RocJson.get_string_or(challenge_obj(obj), "status", "")
+    if status == "playing" or status == "cleared" or status == "won" or status == "lost" {
+        status
+    } else {
+        ""
+    }
+}
+
+restored_challenge_level : RocJson -> U64
+restored_challenge_level = |obj| {
+    level = json_u64_or(challenge_obj(obj), "level", 1)
+    if level < 1 or level > 3 { 1 } else { level }
+}
+
+challenge_json : Model -> RocJson
+challenge_json = |model| RocJson.Object([
+    { key: "status", value: RocJson.String(model.challenge_status) },
+    { key: "level", value: RocJson.Number(U64.to_str(model.challenge_level)) },
+    { key: "score", value: RocJson.Number(U64.to_str(model.challenge_score)) },
+    { key: "moves_left", value: RocJson.Number(U64.to_str(model.challenge_moves)) },
+    { key: "hints", value: RocJson.Number(U64.to_str(model.challenge_hints)) },
+    { key: "goal", value: RocJson.String(challenge_goal(model.challenge_level)) },
+])
 
 # =========================================================================
 # MediaStream Ceiling Enforcement (64 KiB Frame / 256 MiB Total)
@@ -524,6 +825,11 @@ apply_stream_push = |model, frame_bytes, repeat_count| {
                 stream_frames: new_frames,
                 stream_error: "",
                 artifacts: model.artifacts,
+                challenge_status: model.challenge_status,
+                challenge_level: model.challenge_level,
+                challenge_score: model.challenge_score,
+                challenge_moves: model.challenge_moves,
+                challenge_hints: model.challenge_hints,
                 steps: model.steps + 1,
                 last_msg: "STREAM_PUSH ok buffered=${U64.to_str(new_buffered)} credit=${U64.to_str(new_credit)}",
             }
@@ -549,6 +855,11 @@ set_stream_err = |model, err_code| {
     stream_frames: model.stream_frames,
     stream_error: err_code,
     artifacts: model.artifacts,
+    challenge_status: model.challenge_status,
+    challenge_level: model.challenge_level,
+    challenge_score: model.challenge_score,
+    challenge_moves: model.challenge_moves,
+    challenge_hints: model.challenge_hints,
     steps: model.steps + 1,
     last_msg: "ERROR ${err_code} credit=${U64.to_str(model.stream_credit)} buffered=${U64.to_str(model.stream_buffered)}",
 }
@@ -788,6 +1099,23 @@ render_semantic = |model, _w, _h| {
         ],
     )
 
+    challenge_toolbar = Ui.toolbar(
+        "Arcade Challenge",
+        [
+            Ui.button("challenge", "Challenge"),
+            Ui.button("hint", "Hint"),
+            Ui.button("next", "Next"),
+            Ui.button("help", "Help"),
+            Ui.button("reset", "Reset"),
+        ],
+    )
+
+    challenge_cards = if model.challenge_status == "" {
+        []
+    } else {
+        [Ui.card("Arcade Challenge", [Ui.text(challenge_line(model))])]
+    }
+
     degrade_alerts = if model.degraded_to_captions {
         [Ui.alert("warning", "Audio device absent: degraded cleanly to synchronized WebVTT captions")]
     } else {
@@ -851,7 +1179,7 @@ render_semantic = |model, _w, _h| {
     status = Ui.status_bar_text("Media Status", model.last_msg)
 
     root = Ui.document([
-        Ui.page("Media Viewer - ${model.title}", [toolbar, playback_card, stream_card, status]),
+        Ui.page("Media Viewer - ${model.title}", List.concat([toolbar, challenge_toolbar], List.concat(challenge_cards, [playback_card, stream_card, status]))),
     ])
 
     actions = [
@@ -875,7 +1203,11 @@ stdio_view = |model| {
         "STREAM id=${U64.to_str(model.stream_id)} state=${model.stream_state} buffered=${U64.to_str(model.stream_buffered)}/${U64.to_str(model.stream_ceiling)} credit=${U64.to_str(model.stream_credit)} err=${if model.stream_error == "" { "none" } else { model.stream_error }} artifacts=${U64.to_str(List.len(model.artifacts))}",
         model.last_msg,
     ]
-    Line.format_lines(lines)
+    if model.challenge_status == "" {
+        Line.format_lines(lines)
+    } else {
+        Line.format_lines(List.append(lines, challenge_line(model)))
+    }
 }
 
 records : Model -> Str
@@ -885,18 +1217,18 @@ records = |model| {
 
     cues_json = List.map(cues, |c| {
         RocJson.Object([
-            { key: "start_ms", value: RocJson.Number(U64.to_str(c.start_ms)) },
-            { key: "end_ms", value: RocJson.Number(U64.to_str(c.end_ms)) },
-            { key: "timescale", value: RocJson.Number(U64.to_str(c.timescale)) },
-            { key: "text", value: RocJson.String(c.text) },
+        { key: "start_ms", value: RocJson.Number(U64.to_str(c.start_ms)) },
+        { key: "end_ms", value: RocJson.Number(U64.to_str(c.end_ms)) },
+        { key: "timescale", value: RocJson.Number(U64.to_str(c.timescale)) },
+        { key: "text", value: RocJson.String(c.text) },
         ])
     })
 
     arts_json = List.map(model.artifacts, |a| {
         RocJson.Object([
-            { key: "id", value: RocJson.String(a.id) },
-            { key: "size", value: RocJson.Number(U64.to_str(a.size)) },
-            { key: "frames", value: RocJson.Number(U64.to_str(a.frames)) },
+        { key: "id", value: RocJson.String(a.id) },
+        { key: "size", value: RocJson.Number(U64.to_str(a.size)) },
+        { key: "frames", value: RocJson.Number(U64.to_str(a.frames)) },
         ])
     })
 
@@ -911,61 +1243,69 @@ records = |model| {
         { key: "error", value: RocJson.String(model.stream_error) },
     ])
 
-    RocJson.encode_or(
-        RocJson.Object([
-            { key: "app_id", value: RocJson.String("media-viewer") },
-            { key: "title", value: RocJson.String(model.title) },
-            { key: "playing", value: RocJson.Bool(model.playing) },
-            { key: "position_ms", value: RocJson.Number(U64.to_str(model.position_ms)) },
-            { key: "duration_ms", value: RocJson.Number(U64.to_str(model.duration_ms)) },
-            { key: "muted", value: RocJson.Bool(model.muted) },
-            { key: "audio_available", value: RocJson.Bool(model.audio_available) },
-            { key: "degraded_to_captions", value: RocJson.Bool(model.degraded_to_captions) },
-            { key: "captions_format", value: RocJson.String("text/vtt") },
-            { key: "active_cue", value: RocJson.String(cur_cue) },
-            { key: "cue_count", value: RocJson.Number(U64.to_str(List.len(cues))) },
-            { key: "cues", value: RocJson.Array(cues_json) },
-            { key: "stream", value: stream_obj },
-            { key: "artifact_count", value: RocJson.Number(U64.to_str(List.len(model.artifacts))) },
-            { key: "artifacts", value: RocJson.Array(arts_json) },
-            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-        ]),
-    "{}")
+    base_fields = [
+        { key: "app_id", value: RocJson.String("media-viewer") },
+        { key: "title", value: RocJson.String(model.title) },
+        { key: "playing", value: RocJson.Bool(model.playing) },
+        { key: "position_ms", value: RocJson.Number(U64.to_str(model.position_ms)) },
+        { key: "duration_ms", value: RocJson.Number(U64.to_str(model.duration_ms)) },
+        { key: "muted", value: RocJson.Bool(model.muted) },
+        { key: "audio_available", value: RocJson.Bool(model.audio_available) },
+        { key: "degraded_to_captions", value: RocJson.Bool(model.degraded_to_captions) },
+        { key: "captions_format", value: RocJson.String("text/vtt") },
+        { key: "active_cue", value: RocJson.String(cur_cue) },
+        { key: "cue_count", value: RocJson.Number(U64.to_str(List.len(cues))) },
+        { key: "cues", value: RocJson.Array(cues_json) },
+        { key: "stream", value: stream_obj },
+        { key: "artifact_count", value: RocJson.Number(U64.to_str(List.len(model.artifacts))) },
+        { key: "artifacts", value: RocJson.Array(arts_json) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    ]
+    fields = if model.challenge_status == "" {
+        base_fields
+    } else {
+        List.append(base_fields, { key: "challenge", value: challenge_json(model) })
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
     arts_json = List.map(model.artifacts, |a| {
         RocJson.Object([
-            { key: "id", value: RocJson.String(a.id) },
-            { key: "size", value: RocJson.Number(U64.to_str(a.size)) },
-            { key: "frames", value: RocJson.Number(U64.to_str(a.frames)) },
+        { key: "id", value: RocJson.String(a.id) },
+        { key: "size", value: RocJson.Number(U64.to_str(a.size)) },
+        { key: "frames", value: RocJson.Number(U64.to_str(a.frames)) },
         ])
     })
 
-    RocJson.encode_or(
-        RocJson.Object([
-            { key: "v", value: RocJson.Number("1") },
-            { key: "title", value: RocJson.String(model.title) },
-            { key: "playing", value: RocJson.Bool(model.playing) },
-            { key: "position_ms", value: RocJson.Number(U64.to_str(model.position_ms)) },
-            { key: "duration_ms", value: RocJson.Number(U64.to_str(model.duration_ms)) },
-            { key: "muted", value: RocJson.Bool(model.muted) },
-            { key: "audio_available", value: RocJson.Bool(model.audio_available) },
-            { key: "degraded_to_captions", value: RocJson.Bool(model.degraded_to_captions) },
-            { key: "webvtt", value: RocJson.String(model.webvtt) },
-            { key: "stream_id", value: RocJson.Number(U64.to_str(model.stream_id)) },
-            { key: "stream_state", value: RocJson.String(model.stream_state) },
-            { key: "stream_ceiling", value: RocJson.Number(U64.to_str(model.stream_ceiling)) },
-            { key: "stream_credit", value: RocJson.Number(U64.to_str(model.stream_credit)) },
-            { key: "stream_buffered", value: RocJson.Number(U64.to_str(model.stream_buffered)) },
-            { key: "stream_frames", value: RocJson.Number(U64.to_str(model.stream_frames)) },
-            { key: "stream_error", value: RocJson.String(model.stream_error) },
-            { key: "artifacts", value: RocJson.Array(arts_json) },
-            { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
-            { key: "last_msg", value: RocJson.String(model.last_msg) },
-        ]),
-    "{}")
+    base_fields = [
+        { key: "v", value: RocJson.Number("1") },
+        { key: "title", value: RocJson.String(model.title) },
+        { key: "playing", value: RocJson.Bool(model.playing) },
+        { key: "position_ms", value: RocJson.Number(U64.to_str(model.position_ms)) },
+        { key: "duration_ms", value: RocJson.Number(U64.to_str(model.duration_ms)) },
+        { key: "muted", value: RocJson.Bool(model.muted) },
+        { key: "audio_available", value: RocJson.Bool(model.audio_available) },
+        { key: "degraded_to_captions", value: RocJson.Bool(model.degraded_to_captions) },
+        { key: "webvtt", value: RocJson.String(model.webvtt) },
+        { key: "stream_id", value: RocJson.Number(U64.to_str(model.stream_id)) },
+        { key: "stream_state", value: RocJson.String(model.stream_state) },
+        { key: "stream_ceiling", value: RocJson.Number(U64.to_str(model.stream_ceiling)) },
+        { key: "stream_credit", value: RocJson.Number(U64.to_str(model.stream_credit)) },
+        { key: "stream_buffered", value: RocJson.Number(U64.to_str(model.stream_buffered)) },
+        { key: "stream_frames", value: RocJson.Number(U64.to_str(model.stream_frames)) },
+        { key: "stream_error", value: RocJson.String(model.stream_error) },
+        { key: "artifacts", value: RocJson.Array(arts_json) },
+        { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+        { key: "last_msg", value: RocJson.String(model.last_msg) },
+    ]
+    fields = if model.challenge_status == "" {
+        base_fields
+    } else {
+        List.append(base_fields, { key: "challenge", value: challenge_json(model) })
+    }
+    RocJson.encode_or(RocJson.Object(fields), "{}")
 }
 
 restore : Str -> Model
@@ -1000,6 +1340,11 @@ restore = |raw| {
                     stream_frames: json_u64_or(obj, "stream_frames", 0),
                     stream_error: RocJson.get_string_or(obj, "stream_error", ""),
                     artifacts: decode_artifacts(obj),
+                    challenge_status: restored_challenge_status(obj),
+                    challenge_level: restored_challenge_level(obj),
+                    challenge_score: json_u64_or(challenge_obj(obj), "score", 0),
+                    challenge_moves: json_u64_or(challenge_obj(obj), "moves_left", 0),
+                    challenge_hints: json_u64_or(challenge_obj(obj), "hints", 0),
                     steps: json_u64_or(obj, "steps", 0),
                     last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
@@ -1428,4 +1773,75 @@ expect {
     and Str.contains(records(real_time), "\"active_cue\":\"NOTE is caption text here\"")
     and Str.contains(records(trailing_time), "\"active_cue\":\"\"")
     and records(restore(snapshot(real_time))) == records(real_time)
+}
+
+# Arcade challenge: inactive carries no challenge data; win path to completion
+# (seek caption -> hint -> degrade -> stream finish -> next wins), scoring checked
+expect {
+    m0 = init(0)
+    v = view(m0)
+    c1 = update(m0, 1, "challenge")
+    cleared1 = update(c1, 1, "seek 2500")
+    c2 = update(cleared1, 1, "next")
+    hinted = update(c2, 1, "hint")
+    cleared2 = update(hinted, 1, "audio absent")
+    c3 = update(cleared2, 1, "next")
+    opened = update(c3, 1, "stream_open")
+    pushed = update(opened, 1, "stream_push 1024")
+    cleared3 = update(pushed, 1, "stream_finish")
+    won = update(cleared3, 1, "next")
+    rt = restore(snapshot(won))
+    m0.challenge_status == ""
+    and !Str.contains(snapshot(m0), "challenge")
+    and !Str.contains(records(m0), "challenge")
+    and !Str.contains(stdio_view(m0), "CHALLENGE")
+    and Str.contains(v, "Challenge")
+    and Str.contains(v, "Hint")
+    and Str.contains(v, "Next")
+    and Str.contains(v, "Help")
+    and Str.contains(v, "Reset")
+    and c1.challenge_status == "playing"
+    and c1.challenge_level == 1
+    and c1.challenge_moves == 3
+    and cleared1.challenge_status == "cleared"
+    and cleared1.challenge_score == 120
+    and c2.challenge_level == 2
+    and hinted.challenge_hints == 1
+    and hinted.challenge_score == 100
+    and hinted.challenge_moves == 3
+    and cleared2.challenge_status == "cleared"
+    and cleared2.challenge_score == 320
+    and c3.challenge_level == 3
+    and c3.challenge_moves == 5
+    and cleared3.challenge_status == "cleared"
+    and cleared3.challenge_score == 640
+    and won.challenge_status == "won"
+    and won.challenge_score == 640
+    and Str.contains(records(won), "\"challenge\"")
+    and rt.challenge_status == "won"
+    and rt.challenge_score == 640
+    and snapshot(rt) == snapshot(won)
+}
+
+# Arcade challenge: lose by exhausting moves, then help/next guards and reset restart
+expect {
+    c1 = update(init(0), 1, "challenge")
+    early_next = update(c1, 1, "next")
+    helped = update(early_next, 1, "help")
+    miss1 = update(helped, 1, "seek 0")
+    miss2 = update(miss1, 1, "seek 0")
+    lost = update(miss2, 1, "seek 0")
+    restarted = update(lost, 1, "reset")
+    early_next.challenge_status == "playing"
+    and early_next.challenge_level == 1
+    and Str.contains(helped.last_msg, "challenge")
+    and miss1.challenge_moves == 2
+    and miss2.challenge_moves == 1
+    and lost.challenge_status == "lost"
+    and lost.challenge_moves == 0
+    and restarted.challenge_status == "playing"
+    and restarted.challenge_level == 1
+    and restarted.challenge_score == 0
+    and restarted.challenge_moves == 3
+    and restarted.position_ms == 0
 }

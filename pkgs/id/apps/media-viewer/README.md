@@ -30,11 +30,28 @@ zero `0x1B` escape bytes on stdio, and via `line_mode = true`
 - `stream_finish` — finalize buffered stream into a persisted artifact
 - `stream_abort` — discard stream buffer with zero partial artifact persisted
 - `status` / `quit`
+- `challenge` / `hint` / `next` / `help` / `reset` — arcade challenge (below)
+
+## Arcade challenge
+
+Button row in the semantic view: **[Challenge] [Hint] [Next] [Help] [Reset]**.
+Three escalating levels against a per-level move budget (only playback/stream
+commands spend a move): **1** (3 moves) seek into the second caption
+(2000–4999 ms); **2** (3 moves) degrade to captions with `audio absent`;
+**3** (5 moves) `stream_open`, `stream_push` at least 1024 bytes, then
+`stream_finish`. Clearing a level awards `100 × level + 10` per unused move;
+`hint` costs `10 × level` score (floored at 0, no move spent); `next` advances
+only after a clear — clearing level 3 and pressing `next` wins, running out of
+moves loses. `challenge` (or `challenge restart`) and `reset` restart from
+level 1; `help` lists all commands. While the challenge is inactive,
+`records`/`snapshot`/`stdio_view` carry no challenge data at all
+(byte-identical to the pre-challenge form); the only always-on change is the
+button row. Active challenge state round-trips through snapshot/restore.
 
 ## Manifest contract (`app.toml`) and build
 
 - **Identity:** `id = "media-viewer"`, `name = "Media Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/media-viewer"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/media-viewer-web.wasm"`
-- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 10 inline `expect` tests)
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 12 inline `expect` tests)
 - **Build & test:** `roc test apps/media-viewer/core/main.roc`, `program/build.sh` (`program/media-viewer.wasm`), `web/build.sh` (`web/media-viewer-web.wasm`), and `stdio/build.sh` (`stdio/media-viewer-stdio`)
