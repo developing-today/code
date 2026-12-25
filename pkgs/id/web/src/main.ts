@@ -10,7 +10,7 @@ import { initHome } from "./home";
 import "./world";
 import { AutoSaveManager, isStaleSaveConflict, type SaveResult } from "./auto-save";
 import { bindServerOpener } from "./server-opener";
-import { DraftStore, restoreOfflineDraftState } from "./draft-store";
+import { DraftStore, restoreOfflineDraftState, showDraftQuotaNotice } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -56,7 +56,9 @@ let draftStorePromise: Promise<DraftStore | null> | null = null;
 
 function getDraftStore(): Promise<DraftStore | null> {
   if (draftStorePromise === null) {
-    draftStorePromise = DraftStore.open().catch((err: unknown) => {
+    draftStorePromise = DraftStore.open({
+      onQuotaEviction: (names, latestSaved) => showDraftQuotaNotice(document, names.length, latestSaved),
+    }).catch((err: unknown) => {
       console.warn("[id] Draft store unavailable:", err);
       return null;
     });
