@@ -14,6 +14,7 @@ import runtime.HealthGate
 import runtime.TimeoutBudget
 import runtime.Cooldown
 import runtime.HeartbeatWatch
+import runtime.HedgeTimer
 
 Consumer := {}.{}
 
@@ -174,3 +175,5 @@ expect TimeoutBudget.init(0, 1_000) == Err(InvalidBudget)
 ## Cooldown, HeartbeatWatch: one public behaviour each, through the package.
 expect Cooldown.init(0) == Err(InvalidInterval)
 expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)
+
+expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)

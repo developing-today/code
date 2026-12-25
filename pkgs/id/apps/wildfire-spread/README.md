@@ -72,7 +72,7 @@ Declared in `app.toml` (`id = "wildfire-spread"`,
 - **Surface & input:** `default_surface = "text"`,
   `line_mode = true`, `wasm_bundle = "web/wildfire-spread-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
-  (`wants` emits `{"v":1,"subscribe":[],"requests":[]}` in
+  (`wants` returns `{}` in
   `game/Game.roc`; 33 inline `expect` checks)
 
 ## Test

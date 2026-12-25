@@ -183,13 +183,20 @@ function restoreBody(text) {
   return m;
 }
 
+// The paste desk's own lines, without the arcade's intro and button rows.
+const deskLines = () =>
+  app.records().lines.filter(
+    (line) => !line.startsWith("Arcade challenge:") && !line.startsWith("Buttons:"),
+  );
 let checks = 0;
 let ref = init();
 const same = (cmd, where) => {
   const got = app.records();
   assert.equal(got.ok, ref.ok, `${where}: ${JSON.stringify(cmd)} ok`);
   assert.equal(got.message, ref.message, `${where}: ${JSON.stringify(cmd)} message`);
-  assert.deepEqual(got.lines, lines(ref), `${where}: ${JSON.stringify(cmd)} lines`);
+  // The reference model covers the paste desk; the arcade's intro and
+  // button rows that sit beside it outside a challenge are the app's own.
+  assert.deepEqual(deskLines(), lines(ref), `${where}: ${JSON.stringify(cmd)} lines`);
   checks++;
 };
 const send = (cmd, where) => {
@@ -252,7 +259,7 @@ assert.deepEqual(app.records().lines, ["  two leading", "", "tab\there", "traili
 // Bad snapshots restore the empty pastebin.
 for (const bad of ["get beef", "help", "line a\nbogus", "paste"]) {
   app.restore(bad);
-  assert.deepEqual(app.records().lines, [], bad);
+  assert.deepEqual(deskLines(), [], bad);
   checks++;
 }
 console.log(`Pastebin web WASM matched the reference after ${checks} checks`);
