@@ -54,6 +54,6 @@ jobs:
               exit 1
             fi
           done
-          python3 -m unittest test.test_prune_ci_events
+          python3 test/test_prune_ci_events.py
           npm ci
           npm test
