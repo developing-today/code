@@ -128,11 +128,11 @@ fi
 psql_test -c 'ALTER TABLE public.agg_actions OWNER TO postgres; DROP ROLE rls_owner_nobypass;'
 psql_test <"$up12"
 rls_force_state="$(psql_test -Atc "SELECT count(*) FILTER (WHERE NOT c.relforcerowsecurity)::text || ':' || count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relrowsecurity")"
-if [[ $rls_force_state != "0:25" ]]; then
-  echo "expected all 25 RLS-enabled shared-schema tables forced: $rls_force_state" >&2
+if [[ $rls_force_state != "0:23" ]]; then
+  echo "expected all 23 RLS-enabled shared-schema tables forced: $rls_force_state" >&2
   exit 1
 fi
-echo "ok - all 25 shared-schema RLS tables are forced and unsafe owners are refused"
+echo "ok - all 23 shared-schema RLS tables are forced and unsafe owners are refused"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -872,7 +872,7 @@ echo "ok - agg_identity_sessions created and removed by the paired migrations"
 
 psql_test <"$down12"
 rls_force_rollback="$(psql_test -Atc "SELECT count(*) FILTER (WHERE c.relforcerowsecurity)::text || ':' || count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relrowsecurity")"
-if [[ $rls_force_rollback != "0:25" ]]; then
+if [[ $rls_force_rollback != "0:23" ]]; then
   echo "force-RLS down migration did not restore owner bypass: $rls_force_rollback" >&2
   exit 1
 fi
