@@ -16,7 +16,7 @@ Zero-I/O, escape-free (`0x1B`-free), line-mode ASCII (`<= 78` columns) supportin
 
 `app.toml` declares app ID `cage-sudoku` (`name = "Cage Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cage-sudoku` (`mode = "adapter"`, `wasm_bundle = "web/cage-sudoku-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 35 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 42 inline `expect` checks.
 
 ## Puzzles (All Verified Uniquely Solvable)
 
@@ -29,34 +29,61 @@ Zero-I/O, escape-free (`0x1B`-free), line-mode ASCII (`<= 78` columns) supportin
 
 `init(seed)` normalizes `seed % 1000000` and deterministically selects puzzle `(seed % 4) + 1`.
 
+## Campaign, Lives, Hints, Score, Grade
+
+Goal: solve all 4 puzzles in one campaign (`next` advances to the next
+unsolved puzzle, wrapping; after all four it cycles for a replay lap, and
+solving the last one announces campaign completion). A wrong digit is a
+strike: 5 lives on the 4x4 puzzles, 8 on the 9x9 puzzles. At 0 lives the
+puzzle is **lost** and the board locks — `set`/`clear`/`note`/`hint`/`undo`/
+`check` cannot resurrect it; `reset` retries the same puzzle or `next`
+moves on. Hints are budgeted per puzzle (4 on 4x4, 10 on 9x9), so hint
+spam cannot solve a board. Undo never refunds a strike or a hint.
+Re-setting a cell to the digit it already holds spends no move or strike,
+and extra arguments (`hint now`, `set 1 1 1 junk`) are rejected, not
+silently ignored.
+
+Score is live in the header: +1000 per solved puzzle, +10 per correct
+non-given cell currently on the board (derived from the board, so
+clear/re-set cannot farm it), -15 per strike, -25 per hint (floored at 0).
+Winning grades S/A/B/C from strikes+hints spent on that puzzle
+(0 = S, 1-2 = A, 3-5 = B, 6+ = C), shown in the notice, header, and
+`records` JSON.
+
+The declared button row `[Hint] [Undo] [Check] [Next] [Reset] [Help]`
+works verbatim; the text box and Quake-style terminal accept the same
+commands, including `/hint` and `[hint]` forms, which normalize to the
+same verb (and the same canonical snapshot tape entry).
+
 ## Controls
 
 | Command                               | Effect                                                                |
 | ------------------------------------- | --------------------------------------------------------------------- |
-| `set <r> <c> <v>` (`put`, `s`)        | Place digit `v` at 1-based row `r`, col `c`                           |
-| `clear <r> <c>` (`erase`, `del`)      | Clear cell `(r, c)` back to empty                                     |
+| `set <r> <c> <v>` (`put`, `s`, `place`, `fill`)        | Place digit `v` at 1-based row `r`, col `c`                           |
+| `clear <r> <c>` (`erase`, `del`, `remove`, `delete`)      | Clear cell `(r, c)` back to empty                                     |
 | `note <r> <c> <v>` (`mark`, `pencil`) | Toggle pencil mark `v` on a blank cell                                |
 | `notes`                               | Toggle detailed pencil notes overlay                                  |
 | `cages`                               | Toggle full cage target/operator legend                               |
-| `check`                               | Validate rows, cols, boxes, and cages via `id-cage-sudoku` + cage ops |
-| `hint`                                | Fix a wrong cell or fill a blank cell with `Grid.candidates`          |
-| `undo`                                | Revert the previous board/note edit                                   |
+| `check` (`validate`, `verify`)        | Validate rows/cols/boxes/cages; report wrong cells, lives, hints left |
+| `hint` (`clue`)                       | Fix a wrong cell or fill a blank cell (budget 4 on 4x4, 10 on 9x9)   |
+| `undo` (`back`)                       | Revert the previous edit (strikes/hints not refunded)                 |
+| `next` (`go`, `continue`)             | Next unsolved puzzle, keeping campaign progress and score             |
 | `puzzle <1..4>` / `mode <name>`       | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)         |
-| `reset`                               | Reset the current seed                                                |
-| `seed <n>`                            | Load deterministic seed `n`                                           |
-| `records`                             | Toggle raw JSON export (`app_result` completion schema)               |
-| `help` / `?`                          | Toggle command help overlay                                           |
+| `reset` (`restart`, `retry`)          | Retry the current puzzle; campaign progress/score totals are kept     |
+| `seed <n>`                            | Start a fresh campaign at deterministic seed `n`                      |
+| `records` (`export`, `json`)          | Toggle raw JSON export (`app_result` completion schema)               |
+| `help` / `?` / `rules`                | Toggle command help overlay                                           |
 
 ## Export & Save Schemas
 
 ### `records` JSON
 
-Single JSON object containing `app_id` (`"cage-sudoku"`), `seed`, `puzzle`, `puzzle_name`, `side`, `phase`, `puzzles_solved`, `hints_used`, `moves`, `conflicts`, `score`, and `app_result` (`"result_kind":"completion"`).
+Single JSON object containing `app_id` (`"cage-sudoku"`), `seed`, `puzzle`, `puzzle_name`, `side`, `phase` (`in_progress`/`won`/`lost`), `puzzles_solved`, `hints_used`, `mistakes`, `puzzle_mistakes`, `lives_left`, `hints_left`, `grade`, `moves`, `conflicts`, `cells`, `notes`, `clashes`, `cages`, `score`, and `app_result` (`"result_kind":"completion"`).
 
 ### Canonical Snapshot / Restore
 
 `snapshot` emits `CS1:<seed>:<count>:<semicolon_separated_commands>`.
-`restore` strictly validates the `CS1` prefix, canonical decimal `seed` (`< 1000000`) and `count`, replays from `init(seed)`, and verifies `snapshot(replayed) == raw`. Any malformed input falls back cleanly to `init(0)`.
+`restore` strictly validates the `CS1` prefix, canonical decimal `seed` (`< 1000000`) and `count`, replays from `init(seed)`, and verifies `snapshot(replayed) == raw`. Any malformed input falls back cleanly to `init(0)`. Legacy `CS1` tapes still restore: `reset` is now recorded on the tape (it keeps campaign state, so replay must see it), while pre-existing tapes without it replay unchanged.
 
 ## Verification
 

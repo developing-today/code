@@ -17,6 +17,9 @@ import rng.Rng
 #   - Specialty bubbles & Candy drops: Speed (S), Long-Range (L), Rapid-Fire (R),
 #     Lightning row-bolt (Z), Fire column-scorch (F), plus EXTEND bonus letters (+1 life!).
 #   - Stage 5+ Boss: King Slime takes multiple bubble hits or chain-pop blasts!
+#   - Goal: clear all five stages to WIN, then [Next] starts a harder loop
+#     (angry foes, tougher boss, faster ticks) or [Restart] starts fresh.
+#     [Hint] always names the goal or the current DANGER.
 
 Pos : {
     x : I64,
@@ -757,7 +760,7 @@ start_stage = |seed, rng, stage, lp, lives, score, best, ticks, speed_ticks, spe
 init : U64 -> Model
 init = |raw_seed| {
     seed = Rng.initialize(raw_seed)
-    start_stage(seed, seed, 1, 1, 3, 0, 0, 0, 0, "normal", 0, 0, [], "Trap foes, then pop bubbles!")
+    start_stage(seed, seed, 1, 1, 3, 0, 0, 0, 0, "normal", 0, 0, [], "Goal: trap+pop all foes!")
 }
 
 restart_keeping_best : Model -> Model
@@ -789,7 +792,9 @@ mml_gameover = "t116 v11 o4 l8 e-4 d4 c#4 c2 r4"
 
 mml_for : Model -> Str
 mml_for = |m|
-    if m.phase == "lost" {
+    if m.phase == "won" {
+        mml_clear
+    } else if m.phase == "lost" {
         mml_gameover
     } else if m.clear_ticks > 0 {
         mml_clear
@@ -820,7 +825,11 @@ try_walk : Model, I64 -> Model
 try_walk = |m, dir| {
     step_count = if m.speed_ticks > 0 { 2 } else { 1 }
     nx = clamp_x(m.px + dir * step_count)
-    { ..m, px: nx, facing: dir }
+    if nx == m.px {
+        { ..m, facing: dir, notice: "Wall! Turn around." }
+    } else {
+        { ..m, px: nx, facing: dir }
+    }
 }
 
 try_jump : Model -> Model
@@ -834,14 +843,30 @@ try_jump = |m| {
             cues: push_cue(m.cues, "jump"),
         }
     } else {
-        { ..m, jump_buffer: 2 }
+        { ..m, jump_buffer: 2, notice: "Jump buffered!" }
     }
 }
 
+# [Down] / s / Down-arrow: cancel a rise and fast-fall; on the ground it
+# explains itself instead of being a dead control.
+try_drop : Model -> Model
+try_drop = |m|
+    if m.jump_ticks >= 3 {
+        { ..m, jump_ticks: 2, notice: "Fast fall!" }
+    } else if m.jump_ticks > 0 {
+        step_player_vertical({ ..m, jump_ticks: 0, notice: "Fast fall!" })
+    } else if floor_below(m.stage, m.px, m.py) or can_step_on_bubble(m.bubbles, m.px, m.py) {
+        { ..m, notice: "Jump first, then [Down] falls" }
+    } else {
+        step_player_vertical({ ..m, notice: "Fast fall!" })
+    }
+
 try_shoot_bubble : Model -> Model
 try_shoot_bubble = |m|
-    if m.shoot_cd > 0 or List.len(m.bubbles) >= max_bubbles {
-        m
+    if m.shoot_cd > 0 {
+        { ..m, notice: "Bubble reloading..." }
+    } else if List.len(m.bubbles) >= max_bubbles {
+        { ..m, notice: "Too many bubbles! Pop one!" }
     } else {
         range_ticks = if m.long_ticks > 0 { 5 } else { 3 }
         cd = if m.rapid_ticks > 0 { 0 } else { 2 }
@@ -1486,6 +1511,15 @@ check_hazards_then_clear = |m| {
     }
 }
 
+# Foes still standing between the player and a stage clear: free enemies,
+# trapped-but-unpopped bubbles, and King Slime while he lives.
+remaining_foes : Model -> U64
+remaining_foes = |m| {
+    trapped = List.len(List.keep_if(m.bubbles, |b| b.trapped != ""))
+    boss = if m.stage == 5 and m.boss_hp > 0 { 1 } else { 0 }
+    List.len(m.enemies) + trapped + boss
+}
+
 check_stage_clear : Model -> Model
 check_stage_clear = |m|
     if m.phase != "playing" or m.clear_ticks > 0 {
@@ -1510,30 +1544,71 @@ check_stage_clear = |m|
 
 # --- main tick & input loop --------------------------------------------------
 
+# Leaving a cleared stage: stages 1-4 roll into the next stage; clearing
+# stage 5 WINS the run (lives bonus paid once, here) and waits for [Next]
+# (harder loop) or [Restart] (fresh run) instead of silently looping.
+advance_stage : Model -> Model
+advance_stage = |m|
+    if m.stage >= 5 {
+        win_bonus = m.lives * 1000
+        update_best({
+            ..m,
+            ticks: inc_ticks(m.ticks),
+            score: m.score + win_bonus,
+            clear_ticks: 0,
+            phase: "won",
+            paused: Bool.False,
+            show_help: Bool.False,
+            ghost_active: Bool.False,
+            cues: push_cue(m.cues, "stage_clear"),
+            notice: "YOU WIN! +${win_bonus.to_str()} [Next]=Loop ${(m.loop + 1).to_str()}",
+        })
+    } else {
+        start_stage(
+            m.seed,
+            m.rng,
+            m.stage + 1,
+            m.loop,
+            m.lives,
+            m.score,
+            m.best_score,
+            inc_ticks(m.ticks),
+            m.speed_ticks,
+            m.special_kind,
+            m.special_shots,
+            m.extend_mask,
+            m.cues,
+            "S${(m.stage + 1).to_str()} ${stage_title(m.stage + 1)}: clear foes!",
+        )
+    }
+
+# [Next] from the won screen: same score/lives, loop+1 escalation.
+next_loop : Model -> Model
+next_loop = |m|
+    start_stage(
+        m.seed,
+        m.rng,
+        1,
+        m.loop + 1,
+        m.lives,
+        m.score,
+        m.best_score,
+        inc_ticks(m.ticks),
+        m.speed_ticks,
+        m.special_kind,
+        m.special_shots,
+        m.extend_mask,
+        m.cues,
+        "Loop ${(m.loop + 1).to_str()}: foes are angry!",
+    )
+
 tick : Model -> Model
 tick = |m|
     if m.phase != "playing" or m.paused or m.show_help {
         m
     } else if m.clear_ticks > 0 {
         if m.clear_ticks == 1 {
-            next_stage = if m.stage >= 5 { 1 } else { m.stage + 1 }
-            next_loop = if m.stage >= 5 { m.loop + 1 } else { m.loop }
-            start_stage(
-                m.seed,
-                m.rng,
-                next_stage,
-                next_loop,
-                m.lives,
-                m.score,
-                m.best_score,
-                inc_ticks(m.ticks),
-                m.speed_ticks,
-                m.special_kind,
-                m.special_shots,
-                m.extend_mask,
-                m.cues,
-                "Stage ${next_stage.to_str()}: ${stage_title(next_stage)}!",
-            )
+            advance_stage(m)
         } else {
             { ..m, ticks: inc_ticks(m.ticks), clear_ticks: m.clear_ticks - 1 }
         }
@@ -1570,43 +1645,130 @@ tick = |m|
         check_hazards_then_clear(m9)
     }
 
+# Every spelling a surface can send -- keyboard keys, the declared [Button]
+# row in view text, capitalised words from a text box / Quake terminal --
+# canonicalises to one command before dispatch, so alias == key exactly.
+# (Previously "[R]", "[?]", "Left", "Jump", "Restart", "Space", "Esc" and
+# friends were declared on screen but silently rejected here.)
+canonical_command : Str -> Str
+canonical_command = |tok|
+    if tok == "a" or tok == "A" or tok == "left" or tok == "Left" or tok == "LEFT" or tok == "[Left]" or tok == "[left]" or tok == "[A]" or tok == "<" or tok == "[<]" {
+        "left"
+    } else if tok == "d" or tok == "D" or tok == "right" or tok == "Right" or tok == "RIGHT" or tok == "[Right]" or tok == "[right]" or tok == "[D]" or tok == ">" or tok == "[>]" {
+        "right"
+    } else if tok == "w" or tok == "W" or tok == "up" or tok == "Up" or tok == "UP" or tok == "[Up]" or tok == "[up]" or tok == "[W]" or tok == "jump" or tok == "Jump" or tok == "JUMP" or tok == "[Jump]" or tok == "[jump]" or tok == " " or tok == "space" or tok == "Space" or tok == "SPACE" or tok == "[Space]" or tok == "k" or tok == "K" {
+        "jump"
+    } else if tok == "s" or tok == "S" or tok == "down" or tok == "Down" or tok == "DOWN" or tok == "[Down]" or tok == "[down]" or tok == "[S]" {
+        "down"
+    } else if tok == "f" or tok == "F" or tok == "z" or tok == "Z" or tok == "x" or tok == "X" or tok == "j" or tok == "J" or tok == "bubble" or tok == "Bubble" or tok == "BUBBLE" or tok == "[Bubble]" or tok == "[bubble]" or tok == "fire" or tok == "Fire" or tok == "FIRE" or tok == "[Fire]" or tok == "[F]" {
+        "bubble"
+    } else if tok == "p" or tok == "P" or tok == "[P]" {
+        "pause-toggle"
+    } else if tok == "pause" or tok == "Pause" or tok == "PAUSE" or tok == "[Pause]" {
+        "pause"
+    } else if tok == "resume" or tok == "Resume" or tok == "RESUME" or tok == "[Resume]" {
+        "resume"
+    } else if tok == "?" or tok == "[?]" or tok == "h" or tok == "H" or tok == "[H]" or tok == "help" or tok == "Help" or tok == "HELP" or tok == "[Help]" {
+        "help"
+    } else if tok == "hint" or tok == "Hint" or tok == "HINT" or tok == "[Hint]" {
+        "hint"
+    } else if tok == "r" or tok == "R" or tok == "[R]" or tok == "reset" or tok == "Reset" or tok == "RESET" or tok == "[Reset]" or tok == "restart" or tok == "Restart" or tok == "RESTART" or tok == "[Restart]" or tok == "new" or tok == "New" or tok == "NEW" or tok == "[New]" {
+        "restart"
+    } else if tok == "n" or tok == "N" or tok == "[N]" or tok == "next" or tok == "Next" or tok == "NEXT" or tok == "[Next]" or tok == "continue" or tok == "Continue" or tok == "CONTINUE" or tok == "[Continue]" {
+        "next"
+    } else if tok == "enter" or tok == "Enter" or tok == "ENTER" or tok == "[Enter]" {
+        "enter"
+    } else if tok == "Escape" or tok == "escape" or tok == "ESCAPE" or tok == "Esc" or tok == "esc" or tok == "ESC" or tok == "[Esc]" or tok == "[Escape]" {
+        "escape"
+    } else if tok == "tick" or tok == "Tick" or tok == "TICK" {
+        "tick"
+    } else {
+        tok
+    }
+
+# [Hint]: the goal, or the loudest current DANGER, in one line.
+hint_for : Model -> Str
+hint_for = |m|
+    if m.phase == "won" {
+        "Won! [Next] harder / [Restart]"
+    } else if m.phase == "lost" {
+        "Game over. [Restart] new run"
+    } else if m.ghost_active {
+        "DANGER GHOST! Keep moving!"
+    } else if List.any(m.bubbles, |b| b.trapped != "" and b.angry) {
+        "DANGER angry bubble: pop it now!"
+    } else if m.clear_ticks > 0 {
+        "Clear! [Next] next stage"
+    } else if List.any(m.bubbles, |b| b.trapped != "") {
+        "Hint: jump into B to pop chain!"
+    } else if m.stage == 5 and m.boss_hp > 0 {
+        "Hint: bubble King Slime (${m.boss_hp.to_str()} HP)!"
+    } else if m.hurry_ticks <= hurry_warn_at {
+        "DANGER hurry! Ghost at T:0"
+    } else {
+        "Goal S${m.stage.to_str()}/5: trap+pop ${remaining_foes(m).to_str()} foes!"
+    }
+
 handle_token : Model, Str -> Model
-handle_token = |m, tok|
-    if tok == "r" or tok == "R" or tok == "reset" or tok == "RESET" or tok == "restart" {
+handle_token = |m, raw_tok| {
+    tok = canonical_command(raw_tok)
+    if tok == "restart" {
         restart_keeping_best(m)
-    } else if tok == "?" or tok == "h" or tok == "H" or tok == "help" or tok == "HELP" {
+    } else if tok == "help" {
         { ..m, show_help: !m.show_help }
-    } else if tok == "Escape" or tok == "escape" or tok == "esc" {
+    } else if tok == "escape" {
         { ..m, show_help: Bool.False }
-    } else if tok == "p" or tok == "P" {
+    } else if tok == "hint" {
+        { ..m, show_help: Bool.False, notice: hint_for(m) }
+    } else if tok == "pause-toggle" {
         if m.phase == "playing" { { ..m, paused: !m.paused } } else { m }
-    } else if tok == "pause" or tok == "Pause" or tok == "PAUSE" {
+    } else if tok == "pause" {
         if m.phase == "playing" { { ..m, paused: Bool.True } } else { m }
-    } else if tok == "resume" or tok == "Resume" or tok == "RESUME" {
+    } else if tok == "resume" {
         { ..m, paused: Bool.False }
+    } else if tok == "next" or tok == "enter" {
+        if m.phase == "won" {
+            next_loop(m)
+        } else if m.phase == "lost" {
+            restart_keeping_best(m)
+        } else if m.paused or m.show_help {
+            m
+        } else if m.clear_ticks > 0 {
+            advance_stage(m)
+        } else if tok == "enter" {
+            try_shoot_bubble(m)
+        } else {
+            { ..m, notice: hint_for(m) }
+        }
     } else if m.phase != "playing" or m.paused or m.show_help {
         m
     } else if tok == "tick" {
         tick(m)
-    } else if tok == "a" or tok == "A" or tok == "left" {
+    } else if tok == "left" {
         m1 = try_walk(m, -1)
         m2 = check_player_bubble_pops(m1)
         m3 = check_pickups(m2)
         check_hazards_then_clear(m3)
-    } else if tok == "d" or tok == "D" or tok == "right" {
+    } else if tok == "right" {
         m1 = try_walk(m, 1)
         m2 = check_player_bubble_pops(m1)
         m3 = check_pickups(m2)
         check_hazards_then_clear(m3)
-    } else if tok == "w" or tok == "W" or tok == "up" or tok == " " or tok == "space" or tok == "k" or tok == "K" or tok == "jump" {
+    } else if tok == "jump" {
         m1 = try_jump(m)
         m2 = check_player_bubble_pops(m1)
         check_pickups(m2)
-    } else if tok == "f" or tok == "F" or tok == "z" or tok == "Z" or tok == "x" or tok == "X" or tok == "j" or tok == "J" or tok == "bubble" or tok == "fire" {
+    } else if tok == "down" {
+        m1 = try_drop(m)
+        m2 = check_player_bubble_pops(m1)
+        m3 = check_pickups(m2)
+        check_hazards_then_clear(m3)
+    } else if tok == "bubble" {
         try_shoot_bubble(m)
     } else {
         m
     }
+}
 
 decode_raw_bytes : Model, Str -> Model
 decode_raw_bytes = |m, raw|
@@ -1616,10 +1778,12 @@ decode_raw_bytes = |m, raw|
         handle_token(m, "right")
     } else if raw == "\u(1b)[D" or raw == "\u(1b)OD" {
         handle_token(m, "left")
+    } else if raw == "\u(1b)[B" or raw == "\u(1b)OB" {
+        handle_token(m, "down")
     } else if raw == "\u(1b)" {
         { ..m, show_help: Bool.False }
     } else if raw == "\r" or raw == "\n" {
-        if m.phase == "lost" { restart_keeping_best(m) } else { handle_token(m, "bubble") }
+        handle_token(m, "enter")
     } else {
         m
     }
@@ -1748,7 +1912,7 @@ frame = |m| {
         if m.stage == 5 and m.boss_hp > 0 { "BOSS:${m.boss_hp.to_str()}/${m.boss_max_hp.to_str()}" }
         else if m.ghost_active { "HURRY!" }
         else { "T:${m.hurry_ticks.to_str()}" }
-    hud1 = "HI:${m.best_score.to_str()} x${m.combo.to_str()} ${timer_str} [${pwr_tag(m)}]"
+    hud1 = "HI:${m.best_score.to_str()} x${m.combo.to_str()} ${timer_str} F:${remaining_foes(m).to_str()} [${pwr_tag(m)}]"
     t_fg = if m.ghost_active or m.hurry_ticks <= hurry_warn_at { 196 } else { 226 }
     s1 = Screen.put_text(s0, 0, 1, hud1, sty(t_fg, 0, Bool.True))
     s2 = draw_borders_and_platforms(s1, m)
@@ -1823,31 +1987,36 @@ frame = |m| {
     s9 = Screen.put_text(s8, 3 + i64_to_u64(m.px), 3 + i64_to_u64(m.py), pch, sty(pfg, 0, Bool.True))
     # Status / notice bar (row 22)
     status =
-        if m.phase == "lost" { "GAME OVER! [R] Restart" }
-        else if m.paused { "PAUSED  [P] Resume  [R] Reset" }
+        if m.phase == "won" { "YOU WIN! [Next] [Restart]" }
+        else if m.phase == "lost" { "GAME OVER! [Restart]" }
+        else if m.paused { "PAUSED [Resume] [Restart]" }
+        else if m.ghost_active { "DANGER GHOST! Keep moving!" }
         else { m.notice }
     s10 = Screen.put_text(s9, 0, 22, status, sty(229, 0, Bool.False))
     # Legend bar (row 23)
-    legend = "Controls: a/d w/sp f/z p ? r"
+    # Declared button row for the default-controls deck; every label here
+    # canonicalises in canonical_command (text box / terminal included).
+    legend = "[Left][Right][Jump][Bubble][P][?]"
     s11 = Screen.put_text(s10, 0, 23, legend, sty(245, 0, Bool.False))
     # Filled Help overlay clears bleed-through!
     if m.show_help {
         panel = fill_rect(s11, 2, 4, 15, "                              ", sty(231, 17, Bool.False))
         h0 = Screen.put_text(panel, 4, 5, "=== BUBBLE KEEP HELP ===", sty(51, 17, Bool.True))
-        h1 = Screen.put_text(h0, 4, 7, "a/d Arrows : Move", sty(231, 17, Bool.False))
-        h2 = Screen.put_text(h1, 4, 8, "w/Space/k  : Jump (1-way)", sty(231, 17, Bool.False))
-        h3 = Screen.put_text(h2, 4, 9, "f/z/x/j    : Blow bubble", sty(231, 17, Bool.False))
-        h4 = Screen.put_text(h3, 4, 10, "p / Pause  : Toggle pause", sty(231, 17, Bool.False))
-        h5 = Screen.put_text(h4, 4, 11, "r / Reset  : New (keep HI)", sty(231, 17, Bool.False))
-        h6 = Screen.put_text(h5, 4, 12, "Pop B for 2x/4x/8x chains!", sty(226, 17, Bool.False))
-        h7 = Screen.put_text(h6, 4, 13, "Bounce on O to climb high!", sty(117, 17, Bool.False))
-        h8 = Screen.put_text(h7, 4, 14, "S/L/R/Z/F Candy EXTEND=+1", sty(213, 17, Bool.False))
-        h9 = Screen.put_text(h8, 4, 15, "Beat King Slime Stage 5!", sty(201, 17, Bool.False))
-        Screen.put_text(h9, 4, 17, "[?] / [H] / Esc to close", sty(51, 17, Bool.True))
+        h1 = Screen.put_text(h0, 4, 7, "[Left][Right] a/d : Move", sty(231, 17, Bool.False))
+        h2 = Screen.put_text(h1, 4, 8, "[Jump] w/Space/k 1-way", sty(231, 17, Bool.False))
+        h3 = Screen.put_text(h2, 4, 9, "[Bubble] f/z/x/j : Blow", sty(231, 17, Bool.False))
+        h4 = Screen.put_text(h3, 4, 10, "[Down] s : Fast-fall", sty(231, 17, Bool.False))
+        h5 = Screen.put_text(h4, 4, 11, "[P] Pause  [Hint] Danger", sty(231, 17, Bool.False))
+        h6 = Screen.put_text(h5, 4, 12, "[Restart] r : New (keep HI)", sty(231, 17, Bool.False))
+        h7 = Screen.put_text(h6, 4, 13, "Pop B for 2x/4x/8x chains!", sty(226, 17, Bool.False))
+        h8 = Screen.put_text(h7, 4, 14, "Bounce on O; EXTEND=+1 life", sty(213, 17, Bool.False))
+        h9 = Screen.put_text(h8, 4, 15, "Goal: clear 5, beat King!", sty(201, 17, Bool.False))
+        h10 = Screen.put_text(h9, 4, 16, "[Next] after clear / win", sty(226, 17, Bool.False))
+        Screen.put_text(h10, 4, 17, "[Help] / [?] / Esc close", sty(51, 17, Bool.True))
     } else if m.paused {
         pbox = fill_rect(s11, 8, 9, 5, "                  ", sty(231, 236, Bool.False))
         p1 = Screen.put_text(pbox, 13, 10, "PAUSED", sty(226, 236, Bool.True))
-        Screen.put_text(p1, 9, 12, "p Resume  r Reset", sty(231, 236, Bool.False))
+        Screen.put_text(p1, 9, 12, "[Resume]  [Restart]", sty(231, 236, Bool.False))
     } else {
         s11
     }
@@ -1890,12 +2059,12 @@ encode_scene_enemies = |items|
 
 records : Model -> Str
 records = |m| {
-    outcome = if m.phase == "lost" { "lost" } else { "in_progress" }
+    outcome = if m.phase == "won" { "won" } else if m.phase == "lost" { "lost" } else { "in_progress" }
     boss_json = if m.stage == 5 { "true" } else { "false" }
     paused_json = if m.paused { "true" } else { "false" }
     mml = mml_for(m)
     scene = "{\"w\":${board_w.to_str()},\"h\":${board_h.to_str()},\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"player\":{\"x\":${m.px.to_str()},\"y\":${m.py.to_str()},\"dir\":${m.facing.to_str()},\"air\":${if m.jump_ticks > 0 { "1" } else { "0" }}},\"boss\":{\"hp\":${m.boss_hp.to_str()},\"max_hp\":${m.boss_max_hp.to_str()},\"x\":${m.boss_x.to_str()},\"y\":${m.boss_y.to_str()}},\"ghost\":{\"on\":${if m.ghost_active { "1" } else { "0" }},\"x\":${m.ghost_x.to_str()},\"y\":${m.ghost_y.to_str()}},\"bubbles\":${encode_scene_bubbles(m.bubbles)},\"enemies\":${encode_scene_enemies(m.enemies)},\"sprites\":\"grove-8x8\"}"
-    "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"best_score\":${m.best_score.to_str()},\"combo\":${m.combo.to_str()},\"hurry_ticks\":${m.hurry_ticks.to_str()},\"boss_hp\":${m.boss_hp.to_str()},\"extend\":\"${extend_str(m.extend_mask)}\",\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"bubble-keep\",\"result_kind\":\"score\",\"players\":[\"dragon\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}\"}}"
+    "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"best_score\":${m.best_score.to_str()},\"combo\":${m.combo.to_str()},\"foes_left\":${remaining_foes(m).to_str()},\"hurry_ticks\":${m.hurry_ticks.to_str()},\"boss_hp\":${m.boss_hp.to_str()},\"extend\":\"${extend_str(m.extend_mask)}\",\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"bubble-keep\",\"result_kind\":\"score\",\"players\":[\"dragon\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}\"}}"
 }
 
 # --- snapshot / restore (versioned, strictly clamped) ------------------------
@@ -2095,7 +2264,7 @@ restore = |raw|
                 lp = clamp_u64(get_u64(doc, "loop", 1), 1, 99)
                 lives = clamp_u64(get_u64(doc, "lives", 3), 0, 9)
                 phase_raw = get_str(doc, "phase", "playing")
-                phase = if phase_raw == "lost" or lives == 0 { "lost" } else { "playing" }
+                phase = if lives == 0 or phase_raw == "lost" { "lost" } else if phase_raw == "won" { "won" } else { "playing" }
                 spec_raw = get_str(doc, "special_kind", "normal")
                 special_kind = if spec_raw == "lightning" or spec_raw == "fire" { spec_raw } else { "normal" }
                 bubbles = match RocJson.get_array(doc, "bubbles") {
@@ -2167,7 +2336,7 @@ restore = |raw|
                     special_kind,
                     special_shots: clamp_u64(get_u64(doc, "special_shots", 0), 0, 9),
                     extend_mask: clamp_u64(get_u64(doc, "extend_mask", 0), 0, 31),
-                    clear_ticks: clamp_u64(get_u64(doc, "clear_ticks", 0), 0, 10),
+                    clear_ticks: if phase == "playing" { clamp_u64(get_u64(doc, "clear_ticks", 0), 0, 10) } else { 0 },
                     phase,
                     paused: get_bool(doc, "paused", Bool.False),
                     show_help: get_bool(doc, "show_help", Bool.False),
@@ -2646,4 +2815,94 @@ expect {
     and List.len(m1.bubbles) == 1
     and extend_str(31) == "EXTEND"
     and extend_str(0) == "______"
+}
+
+# Oracle 43 (BUTTONS-ALIASES): declared [Button] row, capitalised text-box
+# words, and raw keys canonicalise to identical models; view declares the row.
+expect {
+    m0 = init(43)
+    snapshot(update(m0, 0, "[Right]")) == snapshot(update(m0, 0, "d"))
+    and snapshot(update(m0, 0, "Right")) == snapshot(update(m0, 0, "RIGHT"))
+    and snapshot(update(m0, 0, "[Bubble]")) == snapshot(update(m0, 0, "Bubble"))
+    and snapshot(update(m0, 0, "[Jump]")) == snapshot(update(m0, 0, "Space"))
+    and snapshot(update(m0, 0, "[P]")) == snapshot(update(m0, 0, "Pause"))
+    and snapshot(update(m0, 0, "[?]")) == snapshot(update(m0, 0, "Help"))
+    and snapshot(update(m0, 0, "[Restart]")) == snapshot(update(m0, 0, "Restart"))
+    and Str.contains(view(m0), "[Left][Right][Jump][Bubble][P][?]")
+    and Str.contains(update(m0, 0, "Hint").notice, "Goal S1/5")
+}
+
+# Oracle 44 (WIN-TO-COMPLETION + NEXT-LOOP): bubble the last King Slime HP,
+# ride the stage-clear countdown to phase "won", then [Next] starts the
+# harder loop 2 with score/lives kept; won survives snapshot/restore.
+expect {
+    boss = {
+        ..start_stage(44, 44, 5, 1, 3, 0, 0, 0, 0, "normal", 0, 0, [], ""),
+        px: 10,
+        py: 4,
+        facing: 1,
+        enemies: [],
+        boss_x: 13,
+        boss_y: 4,
+        boss_hp: 1,
+        boss_max_hp: 6,
+        invuln_ticks: 20,
+        hurry_ticks: 90,
+    }
+    shot = update(boss, 0, "[Bubble]")
+    hit = update(shot, 0, "tick")
+    c1 = update(hit, 0, "tick")
+    c2 = update(c1, 0, "tick")
+    c3 = update(c2, 0, "tick")
+    c4 = update(c3, 0, "tick")
+    c5 = update(c4, 0, "tick")
+    won = update(c5, 0, "tick")
+    loop2 = update(won, 0, "[Next]")
+    hit.boss_hp == 0 and hit.clear_ticks == 6
+    and won.phase == "won" and won.clear_ticks == 0 and won.score > hit.score
+    and wants(won) == "{}"
+    and Str.contains(view(won), "YOU WIN! [Next] [Restart]")
+    and Str.contains(records(won), "\"outcome\":\"won\"")
+    and restore(snapshot(won)).phase == "won"
+    and loop2.phase == "playing" and loop2.stage == 1 and loop2.loop == 2
+    and loop2.score == won.score and loop2.lives == 3
+    and List.any(loop2.enemies, |e| e.angry)
+}
+
+# Oracle 45 (LOSE-TO-COMPLETION + RESTART + LEGACY-RESTORE): last life lost
+# to the ghost ends the run; [Restart] starts fresh keeping best; legacy
+# v1 snapshots without a won phase still restore playing/lost as before.
+expect {
+    m0 = { ..init(45), lives: 1, score: 700, best_score: 700, invuln_ticks: 0, px: 10, py: 16, ghost_active: Bool.True, ghost_x: 10, ghost_y: 16 }
+    dead = update(m0, 0, "tick")
+    again = update(dead, 0, "[Restart]")
+    legacy_lost = restore("{\"v\":1,\"phase\":\"lost\",\"lives\":0,\"score\":700}")
+    legacy_play = restore("{\"v\":1,\"stage\":2,\"lives\":2}")
+    dead.phase == "lost" and dead.lives == 0 and wants(dead) == "{}"
+    and Str.contains(view(dead), "GAME OVER! [Restart]")
+    and Str.contains(records(dead), "\"outcome\":\"lost\"")
+    and again.phase == "playing" and again.stage == 1 and again.lives == 3
+    and again.score == 0 and again.best_score == 700
+    and legacy_lost.phase == "lost" and legacy_lost.score == 700
+    and legacy_play.phase == "playing" and legacy_play.stage == 2
+}
+
+# Oracle 46 (HINT-DANGER + NEXT-FEEDBACK + DOWN-FASTFALL): [Hint] names the
+# ghost DANGER, [Next] mid-stage explains the goal instead of skipping, and
+# [Down]/Down-arrow cancels a rise (grounded [Down] explains itself).
+expect {
+    ghost = { ..init(46), ghost_active: Bool.True }
+    hinted = update(ghost, 0, "[Hint]")
+    early_next = update(init(46), 0, "[Next]")
+    rising = { ..init(46), px: 10, py: 10, jump_ticks: 6, bubbles: [], enemies: [] }
+    dropped = update(rising, 0, "[Down]")
+    dropped_arrow = update(rising, 0, "\u(1b)[B")
+    grounded = update(init(46), 0, "Down")
+    Str.contains(hinted.notice, "DANGER GHOST")
+    and Str.contains(view(ghost), "DANGER GHOST")
+    and early_next.stage == 1 and early_next.phase == "playing"
+    and Str.contains(early_next.notice, "Goal S1/5")
+    and dropped.jump_ticks == 2
+    and snapshot(dropped_arrow) == snapshot(dropped)
+    and Str.contains(grounded.notice, "[Down]")
 }

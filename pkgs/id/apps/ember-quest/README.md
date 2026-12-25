@@ -35,10 +35,21 @@ A top-down action-adventure written in pure Roc (`roc-world` + `roc-web-wasm` + 
 | Sword Slash | `Space` / `J` / `Z` / `Enter` | `slash` |
 | Shield Block (4 ticks, blocks front shots) | `F` / `X` | `shield` |
 | Boomerang (stun & fetch pickups) | `B` / `K` | `boomerang` |
-| Bomb (3×3 blast, breaks `%` & boss armor) | `E` / `C` | `bomb` |
+| Bomb (3×3 blast, breaks `%` & boss armor; **hurts you too — retreat during the fuse**) | `E` / `C` | `bomb` |
 | Pause / Resume | `P` | `pause` |
 | Help Overlay | `?` / `H` | `help` |
 | Restart (keeps `best_score`; `Enter`/`R` after win = Quest+1) | `R` | `restart` |
+| Next / Continue (Enter: slash in play, Quest+1 after win) | `Enter` | `next`, `continue`, `enter` |
+| Wait one tick | `T` / `.` | `tick`, `wait` |
+
+Word commands work everywhere (text box, terminal, stdio), in any case, and
+the on-screen button row (`[Up][Down][Left][Right][Slash][Bomb]` /
+`[Shield][Boom][Pause][Help][Restart]`) can be sent verbatim, brackets and
+all. Aliases: `north`/`south`/`east`/`west`, `attack`/`sword`, `block`,
+`boom`. The banner row shows a contextual goal/hint, or a `DANGER:` warning
+(lit bomb fuse, charging Knight, enraged Warden, low HP); `records` carries
+the same text as `hint` plus a `danger` flag. Leaving the Ember Sanctum
+before claiming the Crown is safe — it respawns on re-entry.
 
 ## Enemies & Boss
 

@@ -13,7 +13,22 @@ units as `:`, enemy tanks as their number and shells as `*`. Nearer marks are
 taller and hide farther ones.
 
 The radar below shows the whole arena from above in cells of 250 units: `#`
-blocks, `1` to `3` enemies, `*` shells and `@` you.
+blocks, `1` to `4` enemies, `*` shells and `@` you.
+
+Above the view, a goal line always states the round's job (destroy every
+enemy; how many hits you can still take), and a status line warns `DANGER`
+when an enemy has line of sight and range on you — or when one hit is left —
+and points at the nearest enemy (ahead / left / right, about how far, and
+whether `x` will fire or is still reloading). The last line of the view is a
+declared button row of bracketed commands for the current state, e.g.
+`[w] [s] [a] [d] [q] [e] [x] [.] [p] [?]` in play, `[next] [?] [restart]`
+after a win and `[rematch] [?] [restart]` after a loss; tapping one sends
+exactly that token, the same token the text box accepts. `restart` only
+appears once there is something to restart. Anything the game refuses —
+unknown words, extra arguments, a bad `new` seed, acting while paused or
+after the round ends — changes nothing but adds a `Notice:` line saying why
+and what to do instead; a blocked drive and firing while reloading still
+pass the tick, but say so, and the notice stays up through host wait ticks.
 
 ## A tick
 
@@ -33,18 +48,19 @@ clockwise on the radar. Every action is one tick, in this order:
    within 90 units of. Shells last 16 ticks.
 4. Reloads count down.
 
-One shell destroys an enemy in round 1, for 100 points times the round; you can take three hits. Destroying all enemies wins the round — `c` continues into the next: fresh blocks, a repaired tank (max five hits), tougher enemy tanks (extra hit per round, capped at three), a fourth tank from round 3, and faster enemy reloads.
+One shell destroys an enemy in round 1, for 100 points times the round; you can take three hits. Destroying all enemies wins the round — `next` continues into the next, harder one: fresh blocks, a repaired tank (max five hits), tougher enemy tanks (extra hit per round, capped at three), a fourth tank from round 3, and faster enemy reloads. Losing is no longer a dead end either: `rematch` re-deals the same round at the hits and score you started it with (so tanks killed before you fell cannot be farmed) in a fresh arena seeded by when you fell.
 
 ## Commands
 
-- `w` (or `f`, `fwd`, `forward`), `s` (or `b`, `back`): drive.
-- `a` (or `l`, `left`), `d` (or `r`, `right`): turn a step. `q`/`e`: snap-turn 45 degrees in one tick (a plain turn is 1/32 per 200 ms tick, so a full turn otherwise takes 6.4 s).
-- `c` (or `continue`): after a win, start the next round.
-- `x` (or `fire`): fire.
-- `p` (or `P`, `pause`, `resume`): pause or resume the duel clock.
-- `help` (or `?`): toggle controls help without advancing a tick.
-- `.` or `wait`: let a tick pass. The host clock does this every 200 ms.
-- `restart`, `new <seed>`: start again.
+- `w` (or `f`, `fwd`, `forward`, `up`), `s` (or `b`, `back`, `down`): drive.
+- `a` (or `l`, `left`), `d` (or `r`, `right`): turn a step. `q`/`e` (or `snap-left`/`snap-right`): snap-turn 45 degrees in one tick (a plain turn is 1/32 per 200 ms tick, so a full turn otherwise takes 6.4 s).
+- `next` (or `c`, `continue`, `again`): after a win, start the harder next round; after a loss, rematch this round.
+- `rematch` (or `retry`): after a loss, replay this round at its starting hits and score in a fresh arena.
+- `x` (or `fire`, `shoot`, `space`, or a literal space): fire.
+- `p` (or `P`, `pause`): pause or resume the duel clock; `resume`/`unpause` only resume.
+- `help` (or `h`, `?`): toggle controls help without advancing a tick.
+- `.` (or `wait`, `hold`): let a tick pass. The host clock does this every 200 ms.
+- `restart` (or `reset`), `new <seed>` (seed 0 to 999999): start again from round 1.
 
 On the view, a click on the left third turns left and on the right third
 turns right; in the middle a click above the horizon drives forward, below it
@@ -55,8 +71,12 @@ backs up and on it fires. A secondary click fires.
 `records` reports your tank and every enemy (`[id, x, y, heading, hits,
 reload, attacking]`), every shell, the blocks, score, phase, the view and the
 radar, with an `app_result` score. A snapshot holds the seed and the actions
-so far; restoring replays them and checks the tick and score, so an edited
-snapshot restores a fresh game instead.
+so far (digit `6` is `next` after a win and `rematch` after a loss, as it
+was logged); restoring replays them and checks the tick and score, so an
+edited snapshot restores a fresh game instead. The snapshot format is
+unchanged: notices set by a tick (blocked, reloading, hit, round won/lost)
+are reproduced by the replay, while a notice for rejected input is
+transient and is not saved.
 
 ## Platforms & Manifest
 
@@ -65,10 +85,12 @@ Declared in `app.toml` (`id = "vector-tank"`, `version = "0.1.0"`, `primary_genr
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vector-tank-web.wasm"`
 - **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:200` while `m.phase == "play"` and emits `{"v":1,"subscribe":[],"requests":[]}` otherwise)
-- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 17 `expect` checks in `game/Game.roc`
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 28 `expect` checks in `game/Game.roc`
 
 ## Tests
 
 `roc test game/main.roc` checks the layouts, aiming helpers, the view, three
-bot wins and a loss, snapshots and input. `test-web.mjs` runs the web build
-against an independent model, renderer and bot.
+bot wins and a loss, snapshots and input, plus the goal/danger/button-row
+view, rejected-input notices, and win→`next` / lose→`rematch` played to
+completion (including a bot loss rematching through snapshot replay).
+`test-web.mjs` runs the web build against an independent model, renderer and bot.

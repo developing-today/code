@@ -909,7 +909,8 @@ and `Snapshot ingest` source pointers from `src/server.ts` to
 ## Surface 7 — Cloudflare Worker cron triggers (16 entries)
 
 Cron triggers on Cloudflare Workers in this account, from each Worker's
-`wrangler.jsonc` (`triggers.crons`) and deployed from the flake. They
+`wrangler.jsonc` (`triggers.crons`) or `wrangler.toml` (`[triggers]`)
+and deployed from the flake. They
 run on Cloudflare, off every fleet host. Cadence is the trigger's cron
 expression in UTC. The row was read from the repo and confirmed against
 the Worker's live schedule (Cloudflare `workers/scripts/<name>/schedules`)

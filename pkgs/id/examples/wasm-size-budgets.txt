@@ -85,6 +85,7 @@ skat 786432 # measured 698703 bytes, 2026-12-25
 sprite-studio 1179648 # measured 1018008 bytes, 2026-12-23
 stair-stringer 851968 # measured 718279 bytes, 2026-12-25
 star-sector-bbs 3801088 # measured 3407562 bytes, 2026-12-25
+star-swarm 851968 # measured 739357 bytes, 2026-12-25
 street-brawler 1048576 # measured 925067 bytes, 2026-12-23
 telnet-viewer 458752 # measured 414633 bytes, 2026-12-25
 tile-grout-calc 655360 # measured 593305 bytes, 2026-12-25

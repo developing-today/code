@@ -55,7 +55,8 @@ All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
 ## Manifest metadata (`app.toml`)
 
-- **App:** `lights-out` (`Lights Out`, `0.1.0`), web adapter route `/lights-out`
+- **App:** `lights-out` (`Lights Out`, `0.1.0`), `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/lights-out"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lights-out-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 17 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 20 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)

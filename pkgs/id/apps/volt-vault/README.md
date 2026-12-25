@@ -1,24 +1,38 @@
 # Volt Vault
 
-Cross three towers in 100 turns. The prism (*) opens each exit: a locked exit shows as `h` and turns into `H` once you hold the prism, and reaching it early tells you to go back for the prism. Grab the optional spark (+) for a bonus. Three lives cover the entire run. A fall into ~ or contact with the sentry (!) costs one life and restarts the current room, including its pickups. Running out of turns is a separate loss from running out of lives, and the end screen says which one happened, on which tower, with your banked points.
+Cross three vault towers in 100 turns — then press **N** or **C** to challenge bonus **Tower 4: Overload Core**! The prism (`*`) opens each exit: a locked exit shows as `h` and turns into `H` once you hold the prism (and once the Volt Core boss is cracked on Tower 4). Grab the optional spark (`+`) for a bonus and shield recharge. Three lives cover the run.
 
-Move with A and D. W jumps one step in your last direction. Steer for three more turns to land. Jump just before a gap and keep moving to clear up to three spaces. S holds your column for a turn even in the air. Press X once per room to disable the sentry for the current turn and your next two moves; pressed in mid-air it is a pulse jump instead — the arc restarts and the sentry still stuns, so one charge can rescue a bad jump, skip a gap, or buy a safe sentry crossing, but not all three. The sentry still moves while disabled (shown as `o`). It sweeps through its current and next heights each turn, and the status line shows both (`Sentry 2->3`), along with whether you hold the prism and spark and your current combo.
+## AI Enemies & Tactics
 
-Press V before play for Easy, Normal or Hard; the skill locks once you move, and the declared button row in the view stops offering it. The sentry patrols heights one through four on Easy, one through three on Normal, and one and two on Hard. A ground crossing on Hard requires the pulse, though a well-timed jump apex passes over it on any skill.
+- **Vertical Sentry (`!`, stunned `o`)** — patrols column 9 across difficulty-scaled heights (Easy 1–4, Normal 1–3, Hard 1–2) and telegraphs its next row (`Sentry 2->3`).
+- **Spark-Drone AI (`d`, stunned `q`)** — hovers at `y=2` in patrol/alert (duck underneath or vault over!) and escalates from **patrol** to **alert** (on prism/proximity) to **chase** (actively tracking your column and swooping to `y=1` in Overload mode, Tower 4, or late Hard stages).
+- **Arc-Turret AI (`T`, disabled `t`)** — guards Towers 3 and 4 at column 16, cycling through idle, telegraph, and vertical arc beam firing unless stunned by EMP or disabled via Breaker Switch.
+- **Volt Core Boss (`C`)** — guards Tower 4 (`3 HP`); damage it by flipping the Breaker Switch (`B` on `=`) or firing EMP (`X`) near the Core (`x >= 11`, EMP recharges on Tower 4 after the stun window clears so the boss is clearable with 0 deaths).
+- **Phase Shield (`Q`)** — arms a 1-hit barrier that parries any sentry/drone/turret zap for `+35` pts (recharges on grabbing `+` or clearing a tower with pulse saved).
+- **Overload Mode (`E`)** — risk-reward toggle: doubles pickup bonuses (`2×`) while speeding up the clock and switching the Spark-Drone into chase mode.
+- **Breaker Switch (`=`, press `B`)** — on Towers 2–4, shuts down the Spark-Drone and Arc-Turret (`+40` pts, and deals 1 damage to the Volt Core on Tower 4).
 
-Scoring rewards clean, bold runs. Pickups pay a growing combo (25, 50, 75, ... for consecutive pickups without dying; death resets it). A cleared tower earns 150, 200, then 250 as the towers rise, plus 50 if you collected its spark and 25 more if you finish with the pulse unspent — safety now or points later. The final exit awards another 100, ten per life and one per unused turn. A canonical replay stores the starting seed, selected difficulty and at most 100 accepted turns; only canonical keys (a/d/w/s/x) are ever stored.
+## Controls
 
-Your first move starts the clock (`time.tick` via `wants`: 600 ms on Easy, 420 ms on Normal, and 300 ms on Hard while `in_progress`, beating 60 ms faster on each successive tower). While airborne, you keep moving in the facing direction. On the ground you wait, but the sentry keeps moving. Use Pause to stop the clock or Step to advance a beat. Death causes and pickup notices stay on screen while you wait, so an idle beat does not erase them.
+- Move: **A**/`left`, **D**/`right`, **W**/`jump`/`up`/`space`, **S**/`wait`/`down`
+- Tactics: **X**/`pulse`/`fire` (EMP stun, or mid-air **Pulse Jump**), **Q**/`shield`, **E**/`overload`, **B**/`breaker`
+- UX & flow: **P**/`pause` and **Esc** toggle pause (freezing `time.tick`), **H**/`?`/`help` opens the controls & legend overlay (also freezing `time.tick`), **I**/`hint` shows a tactical tip, **V**/`skill` cycles Easy/Normal/Hard before play, **N**/`next` or **C**/`challenge` enters Tower 4 Overload Core, **R**/`restart`/`reset` restarts keeping chosen difficulty.
 
-Controls are declared in the view as a button row for the default-controls deck (`Buttons: [A Left] [D Right] [W Jump] [S Wait] [X Pulse] [V Skill] [R Restart]`, shrinking to just `[R Restart]` when the game ends). The text box and the Quake-style terminal take the same commands by name — `left`, `right`, `jump`/`up`/`space`, `wait`/`down`, `pulse`/`fire`, `skill`/`difficulty`, `restart`/`reset` — and shifted single keys (`A`, `D`, `W`, `S`, `X`, `V`, `R`) work too; every spelling lands on the same canonical key, so snapshots are unaffected. In the terminal, enter `tick` for one idle beat, or `reset` to restart from the current seed at the chosen difficulty.
+## Audio & Declarative Scene
+
+- Emits adaptive `arcade` MML music (`records.mml` / `records.music`, scaling tempo across Towers 1–3, Overload, and Tower 4 Boss), JSON-escaped SFX cues (`records.audio_cues` / `records.cues`), and a declarative 18×5 tile/entity scene (`records.scene`) for `scene-canvas.mjs`.
+
+## Snapshots
+
+Supports both compact canonical `VV1...` replay snapshots (classic Tower 1–3 runs) and hardened JSON `{"v":1,...}` snapshots (Tower 4, Overload, shield, breaker, pause, best score) with overflow-safe bounded `restore()`.
 
 ## Platforms, build, and test
 
-Per `app.toml` (`id = "volt-vault"`, `name = "Volt Vault"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/volt-vault"`), this app declares `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/volt-vault-web.wasm"`, and targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the shared `game/Game.roc` package:
+Per `app.toml` (`id = "volt-vault"`, `name = "Volt Vault"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platform", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/volt-vault"`), this app declares `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/volt-vault-web.wasm"`, and targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the shared `game/Game.roc` package:
 
 ```sh
-roc test game/main.roc        # 63 in-source expect checks in game/Game.roc
-bash program/build.sh         # builds the roc-world module via scripts/build-midway.sh
-bash web/build.sh             # builds web/volt-vault-web.wasm (roc-web-wasm)
-bash stdio/build.sh           # builds the roc-stdio binary via scripts/build-midway.sh
+roc test pkgs/id/apps/volt-vault/game/main.roc   # 303 tests passed
+bash pkgs/id/apps/volt-vault/program/build.sh
+bash pkgs/id/apps/volt-vault/web/build.sh
+bash pkgs/id/apps/volt-vault/stdio/build.sh
 ```
