@@ -64,7 +64,9 @@ pub fn sizing(entries: usize, one_in: u32) -> (u32, u8) {
     let bits = (-entries * rate.ln() / (ln2 * ln2)).ceil().max(8.0);
     let max_bits = ((MAX_HINT_BYTES - HEADER_BYTES) * 8) as f64;
     let bits = bits.min(max_bits);
-    let hashes = (bits / entries * ln2).round().clamp(1.0, f64::from(MAX_HASHES));
+    let hashes = (bits / entries * ln2)
+        .round()
+        .clamp(1.0, f64::from(MAX_HASHES));
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     (bits as u32, hashes as u8)
 }
@@ -74,7 +76,11 @@ impl HolderBloom {
     /// about `1 / one_in`. A world too large for [`MAX_HINT_BYTES`] at
     /// that rate gets the largest hint allowed and a higher rate.
     #[must_use]
-    pub fn build<'a>(world: &str, held: impl IntoIterator<Item = &'a [u8; 32]>, one_in: u32) -> Self {
+    pub fn build<'a>(
+        world: &str,
+        held: impl IntoIterator<Item = &'a [u8; 32]>,
+        one_in: u32,
+    ) -> Self {
         let held: Vec<&[u8; 32]> = held.into_iter().collect();
         let (bit_len, hashes) = sizing(held.len(), one_in);
         let mut bloom = Self {
@@ -84,7 +90,8 @@ impl HolderBloom {
             bit_len,
         };
         for hash in held {
-            for position in bloom.positions(hash) {
+            let positions: Vec<usize> = bloom.positions(hash).collect();
+            for position in positions {
                 bloom.bits[position / 8] |= 1 << (position % 8);
             }
         }

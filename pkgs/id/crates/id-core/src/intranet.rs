@@ -355,7 +355,11 @@ impl IntranetDeclaration {
         if self.overlay_peers.iter().any(std::string::String::is_empty) {
             return Err(IntranetError::EmptyIdentity("overlay peer"));
         }
-        if self.mtls_identities.iter().any(std::string::String::is_empty) {
+        if self
+            .mtls_identities
+            .iter()
+            .any(std::string::String::is_empty)
+        {
             return Err(IntranetError::EmptyIdentity("mTLS identity"));
         }
         if self.idp_issuers.iter().any(std::string::String::is_empty) {
