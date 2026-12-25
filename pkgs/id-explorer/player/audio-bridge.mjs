@@ -207,7 +207,7 @@ const GAME_IDS_BY_GENRE = Object.freeze({
     "honey-run", "horde-survival", "lantern-karts", "missile-command",
     "pacifism", "paddle-ball", "paper-comet", "pinball-table",
     "rain-diver", "reef-rush", "rhythm-lanes", "ribbon-rush",
-    "slipstream-sleds", "space-invaders", "stix-slice", "tetromino-well",
+    "slipstream-sleds", "space-invaders", "star-swarm", "stix-slice", "tetromino-well",
     "twinstick-arena", "vector-tank",
   ],
   "bbs-door": ["dragon-inn-door", "star-sector-bbs"],

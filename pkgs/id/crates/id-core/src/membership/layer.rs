@@ -298,12 +298,11 @@ impl Membership {
         let mut positions: HashMap<Hash, usize> = HashMap::new();
         for event in canonical_feed_order(&history) {
             for (id, outcome) in fresh.receive(event)? {
-                match positions.get(&id).copied() {
-                    Some(slot) => latest[slot].1 = outcome,
-                    None => {
-                        positions.insert(id, latest.len());
-                        latest.push((id, outcome));
-                    }
+                if let Some(slot) = positions.get(&id).copied() {
+                    latest[slot].1 = outcome;
+                } else {
+                    positions.insert(id, latest.len());
+                    latest.push((id, outcome));
                 }
             }
         }

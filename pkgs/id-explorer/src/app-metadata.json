@@ -11277,6 +11277,42 @@
     ],
     "title": "Star Sector BBS"
   },
+  "star-swarm": {
+    "cabinetIcon": "/try/store/cabinet-icons/star-swarm.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "arcade",
+      "shooter"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "star-swarm",
+    "mechanics": [
+      "boss-waves",
+      "high-score",
+      "power-ups",
+      "waves"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "tags": [
+      "arcade",
+      "canvas-screen",
+      "cli",
+      "game",
+      "real-time",
+      "shooter",
+      "solo",
+      "wasm",
+      "world"
+    ],
+    "title": "Star Swarm"
+  },
   "sticky-didit": {
     "cabinetIcon": "/try/store/cabinet-icons/sticky-didit.svg",
     "category": "tool",
