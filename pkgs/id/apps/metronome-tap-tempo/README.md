@@ -1,41 +1,46 @@
 # Metronome & Tap Tempo
 
-Set a steady beat and see exactly when each beat falls. Tap a tempo in, or type it; choose a time signature and which beats of the bar are accented; then list beats from the start with their times in milliseconds. Or play it: `challenge` starts a tap-along game at the current tempo (or `challenge 90` picks one), and your taps are scored against the target beat — accuracy, streak and a grade (S/A/B/C/D). Five taps averaging at least 90% accuracy clear the tempo, and `next` raises the target by 12 BPM; `hint` states the beat length and the streak tolerance. The panel ends with a button row: `[Tap tap] [Challenge challenge] [Next next] [Hint hint] [Help help]`.
+Set a steady beat and see exactly when each beat falls. Tap a tempo in, or type it; choose a time signature and which beats of the bar are accented; then list beats from the start with their times in milliseconds. Or play it: `challenge` starts a fresh tap-along game at the current tempo (or `challenge 90` picks one), and your taps are scored against the target beat — accuracy, streak, a grade (S/A/B/C/D), banked points and lives. The panel shows GOAL and DANGER lines during a challenge, hides the exact beat length, and ends with a declared `Buttons: [...]` row offering only commands that succeed in the current state (for example `Buttons: [Challenge challenge] [Hint hint] [Help help]` before a game, `[Next next]` only once a round is cleared). Commands are case-insensitive, with aliases (`tempo`, `signature`, `accents`, `play`/`start`, `advance`, `clue`, `clear`); unknown commands and extra words are refused and change nothing.
 
-Four taps half a second apart, `taps 0 500 1000 1500`, average to 120 BPM. In 3/4 at 90 BPM, `bpm 90`, `sig 3/4` and `beats 7` list beats 666.67 ms apart with an accent on every third beat. In a challenge at 120 BPM, `taps 0 500 1000 1500 2000` scores 100% accuracy, streak 4, grade S, and unlocks `next` at 132 BPM. The `example`, `help` and `reset` commands work across hosts. Initial state starts at 120 BPM in 4/4 with beat 1 accented and 0 beats listed; single-line inputs are capped at 160 UTF-8 bytes.
+Four taps half a second apart, `taps 0 500 1000 1500`, average to 120 BPM in the plain metronome. In 3/4 at 90 BPM, `bpm 90`, `sig 3/4` and `beats 7` list beats 666.67 ms apart with an accent on every third beat. In a challenge you tap on the beat with `tap <ms>`; the round is judged as soon as the required taps are in. The `example`, `help` and `reset` commands work across hosts. Seed 0 starts at 120 BPM in 4/4 with beat 1 accented and 0 beats listed; other seeds start at a different tempo and step differently on `next`, so replays vary. Single-line inputs are capped at 160 UTF-8 bytes.
 
 | Command           | What it does                                                                                          |
 | ----------------- | ----------------------------------------------------------------------------------------------------- |
 | `bpm 92.5`        | Sets the tempo, from 20 to 300 BPM with up to two decimals. Clears the tap run and any challenge.     |
 | `tap 1500`        | Adds a tap at a time in whole milliseconds. Two or more taps set the tempo to their average interval (in a challenge they are scored instead). |
 | `taps 0 500 1000` | Adds up to nine taps at once. If any is refused, none is kept.                                        |
-| `tap clear`       | Clears the tap run and keeps the tempo (in a challenge, retries the same target).                     |
+| `tap clear` / `retry` | Clears the tap run. In a challenge, retrying a judged miss is free, forfeiting a bad unjudged run costs a life, and a cleared round cannot be cleared. |
 | `sig 6/8`         | Sets 1 to 16 beats of a 1, 2, 4, 8, 16 or 32 note. Accents reset to beat 1.                           |
 | `accent 1 4`      | Accents those beats of the bar; `accent none` removes all accents.                                    |
-| `beats 12`        | Lists the first 0 to 64 beats with bar, beat and start time.                                          |
-| `challenge`       | Starts a tap-along challenge at the current tempo; `challenge 90` picks a target from 40 to 240 BPM; `challenge off` ends it. |
-| `next`            | After five taps at 90% accuracy or better, raises the target by 12 BPM (top tempo 240) and clears the run. Refused before the goal. |
-| `hint`            | States the target beat length and how close each gap must be to hold the streak.                      |
+| `beats 12`        | Lists the first 0 to 64 beats with bar and beat; start times are shown outside a challenge and hidden during one. |
+| `challenge`       | Starts a fresh game (score 0, three lives, level 1) at the current tempo; `challenge 90` picks a target from 40 to 240 BPM; `challenge off` ends the game. |
+| `next`            | After a cleared round, raises the target by 8, 12 or 16 BPM depending on seed and level (top tempo 240) and clears the run. Clearing 240 BPM wins; `next` then starts a victory lap with a 250-point bonus and a life back. Refused before the goal and after game over. |
+| `hint`            | Once per round, for 15 points off the round's banked score: how the last gap felt and the tolerances, never the exact beat length. |
 
 BPM counts beats of the time signature's own unit, so 6/8 at 120 BPM is 120 eighth notes a minute.
 
 Taps must come in order. A gap under 200 ms is faster than 300 BPM and is refused, with the run left as it was. A gap over 3 seconds starts a new run. The run keeps its latest nine taps, so the tempo is the average of up to eight intervals.
 
-Challenge scoring is derived from the tap run and the target, with no extra state: accuracy is 100 minus the mean gap error as a percentage of the target beat, the streak counts trailing gaps within 8% of the beat, and the grade is S at 97%+, A at 90%+, B at 80%+, C at 70%+, else D (pending until four gaps are in). While a challenge runs the tempo stays on the target instead of following the taps; `bpm` or `challenge off` returns to the plain metronome.
+Challenge scoring: accuracy is 100 minus the mean gap error as a percentage of the target beat, the streak counts trailing gaps within 8% of the beat, and the grade is S at 97%+, A at the goal, B at 80%+, C at 70%+, else D (pending until the required gaps are in). A round starts at five taps averaging at least 90% accuracy; every two levels raise the goal by a point (to 95%) and every three levels add a required gap (to eight). The round is judged the moment the required gaps are in and then locks: a pass banks points (accuracy plus 5 per streak gap plus 10 per level, minus any hint cost), a miss costs one of three lives, and losing the last life is game over until `challenge` starts fresh. Sending more taps than the round needs is refused, a long gap counts as the bad gap it is instead of resetting the run, and re-challenging always starts a fresh game, so points cannot be farmed or re-earned; `next` is the only way to carry a score forward. While a challenge runs the tempo stays on the target instead of following the taps and exact beat times are hidden; `bpm` or `challenge off` returns to the plain metronome.
 
 Tempo is kept in hundredths of a BPM and times in hundredths of a millisecond. Each beat's start is computed from zero and rounded half up, so long lists never drift. The app makes no network requests.
 
 ## Snapshots
 
-`snapshot` encodes the state as seven space-separated fields:
-`metronome <bpm> <beats>/<unit> <accents> <taps> <show> <target>`, where
-`<accents>` and `<taps>` are comma-separated lists or `-` when empty and
-`<target>` is the challenge tempo or `0` for none. `restore` replays the
+`snapshot` encodes the state as eight space-separated fields:
+`metronome <bpm> <beats>/<unit> <accents> <taps> <show> <target>
+<score>,<lives>,<level>,<hints>,<seed>,<check>`, where
+`<accents>` and `<taps>` are comma-separated lists or `-` when empty,
+`<target>` is the challenge tempo or `0` for none, and `<check>` is a
+tamper-evident checksum over every field, so editing the score (or any
+field) without recomputing it restores fresh. `restore` replays the
 fields through `sig`, `bpm`, `accent`, `challenge` (before the taps, so they
-score rather than set the tempo), `taps`, and `beats` from `init(0)` and
-checks that `snapshot(state) == text`; otherwise it falls back to `init(0)`.
-A legacy six-field snapshot without `<target>` still restores, as no
-challenge.
+score rather than set the tempo), `taps`, and `beats` from `init(0)`, applies
+the arcade field, and checks that `snapshot(state) == text`; otherwise it
+falls back to `init(0)`. Legacy six-field snapshots without `<target>` and
+seven-field snapshots without the arcade field still restore exactly as
+before, with arcade defaults (score 0, three lives, level 1, no hint used,
+seed 0) — including legacy challenge runs of up to nine taps.
 
 ## Manifest and capabilities
 
@@ -50,7 +55,7 @@ In `app.toml`, `metronome-tap-tempo` declares `primary_genre = "calculator"`,
 ## Build and test
 
 From the repository root (remote CI is the supported verification path;
-`core/App.roc` contains 40 `expect` checks):
+`core/App.roc` contains 66 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/metronome-tap-tempo/core/main.roc
