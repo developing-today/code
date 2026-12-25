@@ -10,10 +10,10 @@ yacht (five of a kind, 50) and chance. Each category is used once, so a game is
 thirteen turns, and 63 or more in the upper six earns a 35-point bonus. There
 are no extra-yacht bonuses or joker rules.
 
-Inputs are `roll`, a die number `1`-`5` to hold or release it after a roll,
-a category name (`ones` ... `sixes`, `three_kind`, `four_kind`, `full_house`,
-`small_straight`, `large_straight`, `yacht`, `chance`) to score there, and
-`reset`. Click-classified primary pointer `release`s work too: on a die in row
+Inputs are `roll`/`r`, a die number `1`-`5` or `hold 1`-`hold 5` to hold or release it after a roll,
+a category name (`ones` ... `sixes`, `three_kind`/`three kind`, `four_kind`, `full_house`/`full house`,
+`small_straight`, `large_straight`, `yacht`, `chance`, optionally `score <category>`) to score there, and
+`reset`. Open categories preview what they would pay now, `*` marking the best. Click-classified primary pointer `release`s work too: on a die in row
 0 (four columns per die) to hold it, anywhere on the roll line (row 1) to roll,
 and on a category's row (rows 2-14) to score it.
 
@@ -35,11 +35,11 @@ Per `app.toml`, this pure, permission-free app (`purity = "pure"`,
 `permissions = []`, `default_surface = "text"`, `line_mode = true`, web adapter
 route `/yacht`, `wasm_bundle = "web/yacht-web.wasm"`) supports `roc-world`,
 `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
-and `roc-ssh` from the shared `game/Game.roc` package (which carries the 44
+and `roc-ssh` from the shared `game/Game.roc` package (which carries the 49
 in-source `expect` tests):
 
 ```sh
-roc test game/main.roc        # 44 in-source expect tests in game/Game.roc
+roc test game/main.roc        # 49 in-source expect tests in game/Game.roc
 bash program/build.sh         # builds program/yacht.wasm (roc-world)
 bash web/build.sh             # builds web/yacht-web.wasm (roc-web-wasm)
 bash stdio/build.sh           # builds stdio/yacht-stdio (roc-stdio)

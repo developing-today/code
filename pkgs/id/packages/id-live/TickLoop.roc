@@ -205,6 +205,32 @@ TickLoop := {}.{
             "\"offline\":${offline}}",
         ], ",")
     }
+
+    ## Whether the run is currently in Playing mode.
+    is_playing : State -> Bool
+    is_playing = |state| match state.run_mode {
+        Playing => Bool.True
+        _ => Bool.False
+    }
+
+    ## Whether the run has reached the terminal Ended mode.
+    is_ended : State -> Bool
+    is_ended = |state| match state.run_mode {
+        Ended => Bool.True
+        _ => Bool.False
+    }
+
+    ## Whether the run has no next_tick assists, runtime adjustments, or offline flag.
+    is_unmodified : State -> Bool
+    is_unmodified = |state| !state.next_tick_assisted and !state.adjusted and !state.offline
+
+    ## Whether step_play is currently permitted for this state.
+    can_step_play : State -> Bool
+    can_step_play = |state| is_playing(state)
+
+    ## Whether step_next_tick is currently permitted for this state.
+    can_step_next_tick : State -> Bool
+    can_step_next_tick = |state| is_paused(state)
 }
 
 quote_json : Str -> Str

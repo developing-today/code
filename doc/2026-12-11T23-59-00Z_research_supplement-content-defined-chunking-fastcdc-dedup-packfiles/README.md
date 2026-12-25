@@ -51,3 +51,15 @@ Content-addressed blob stores solve immutability and integrity, but naive whole-
 3. Restic Documentation, _Design & References_: https://restic.readthedocs.io/en/stable/100_references.html
 4. Nathan Fiedler, _fastcdc-rs_ (GitHub): https://github.com/nlfiedler/fastcdc-rs
 5. n0-computer, _iroh-blobs_ (GitHub): https://github.com/n0-computer/iroh-blobs
+- **FastCDC (USENIX ATC '16)**: Xia et al. replaced expensive Rabin fingerprinting with a Gear-based rolling hash, added minimum-chunk cut-point skipping, and introduced *normalized chunking* (using a stricter bitmask before the target average size and a looser mask after) to tighten chunk-size variance while increasing throughput by an order of magnitude ([FastCDC USENIX ATC '16](https://www.usenix.org/conference/atc16/technical-sessions/presentation/xia)).
+| Technique | Boundary Stability on Insert | Random-Access Verification | Small-File Overhead | Primary Use in ID |
+| :--- | :--- | :--- | :--- | :--- |
+| Whole-file hash | None (full re-hash) | Full file required | High (1 file per blob) | Small notes (< 64 KiB) |
+| Fixed-size chunks + BLAKE3/Bao | Poor (boundary shift) | O(log N) per 1 KiB | Medium | Verified P2P range streaming |
+| FastCDC (Gear rolling hash) | High (local resync) | Per-chunk hash | Medium (needs manifest) | Dedup across edits & backups |
+| Packfile (Git / Restic style) | Inherits chunking layer | Index lookup + decompress | Low (amortized packs) | Archival snapshots & cold storage |
+1. Wen Xia et al., *FastCDC: A Fast and Efficient Content-Defined Chunking Approach for Data Deduplication* (USENIX ATC '16): https://www.usenix.org/conference/atc16/technical-sessions/presentation/xia
+2. Git Documentation, *Git Packfile Format*: https://git-scm.com/docs/pack-format
+3. Restic Documentation, *Design & References*: https://restic.readthedocs.io/en/stable/100_references.html
+4. Nathan Fiedler, *fastcdc-rs* (GitHub): https://github.com/nlfiedler/fastcdc-rs
+5. n0-computer, *iroh-blobs* (GitHub): https://github.com/n0-computer/iroh-blobs

@@ -11,7 +11,7 @@ Pure simultaneous-move 8×8 AI duel snake arena built for `roc-world`, `roc-web-
 
 ## Controls
 
-- `north` / `w`, `east` / `d`, `south` / `s`, `west` / `a`: Turn player snake (opposite 180° turns ignored).
+- `north`/`w`/`up`, `east`/`d`/`right`, `south`/`s`/`down`, `west`/`a`/`left` (buttons `[^][<][v][>]`): turn **and move one cell per press** (opposite 180° turns ignored, snake continues straight).
 - `tick` / `.` / `step <n>`: Advance simulation by 1 or `n` simultaneous ticks.
 - `next` / `x`: Start the next round after a round ends.
 - `reset`: Restart the match on the current seed.
@@ -30,4 +30,4 @@ bash stdio/build.sh
 - **App:** `snake-arena` (`Snake Arena`, `0.1.0`), web adapter route `/snake-arena`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/snake-arena-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 15 `expect` tests in `game/Game.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 18 `expect` tests in `game/Game.roc`)

@@ -38,3 +38,8 @@ This supplement synthesizes transport mapping, stream concurrency, 0-RTT replay 
 ## 5. Sources
 
 - [RFC 9250: DNS over Dedicated QUIC Connections -- RFC Editor](https://www.rfc-editor.org/info/rfc9250/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Non-zero DNS Message ID leaks or proxy correlation collisions | Forwarding raw UDP Message IDs onto DoQ or failing to allocate fresh IDs when proxying DoQ to UDP | Enforce `Message ID == 0` on all outbound DoQ streams and maintain a stream-to-ID translation table in DoQ-to-UDP/TCP proxies |
+| Replay attacks via QUIC 0-RTT | Sending `UPDATE` or other state-mutating DNS opcodes in 0-RTT early data | Restrict 0-RTT early data strictly to `QUERY` and `NOTIFY` opcodes and disable 0-RTT when cross-session linkability is unacceptable |
+| Repeated handshake stalls against non-DoQ servers | Continuously retrying DoQ against endpoints that drop UDP/853 | Back off DoQ attempts per server (e.g., ~1 hour per RFC 9250) unless an out-of-band key-pinned profile is configured |

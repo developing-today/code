@@ -20,7 +20,7 @@ import lib.RocList
 # first move.
 Model : {
     seed : U64, difficulty : U64, clear : List(Bool), keys : List(U64), left : List(U64),
-    route : List(U64), pos : U64, beat : U64, phase : Str, path : Str,
+    route : List(U64), pos : U64, beat : U64, bumps : U64, phase : Str, path : Str,
 }
 
 Game := {}.{
@@ -194,7 +194,7 @@ start = |seed, difficulty| {
     placed = place_keys(difficulty, { rng: carved.rng, keys: [] })
     {
         seed: s, difficulty, clear: carved.clear, keys: placed.keys, left: placed.keys,
-        route: ghost_route(difficulty, carved.clear, placed.keys), pos: 0, beat: 0, phase: "in_progress", path: "",
+        route: ghost_route(difficulty, carved.clear, placed.keys), pos: 0, beat: 0, bumps: 0, phase: "in_progress", path: "",
     }
 }
 
@@ -222,16 +222,22 @@ tick = |m| {
     if (m.beat + 1) / pace(m.difficulty) >= List.len(m.route) - 1 { { ..beaten, phase: "lost" } } else { beaten }
 }
 
+## Every step costs a beat, and so does walking into a wall: the ghost
+## advances on your inputs as well as on the clock, so spamming keys
+## cannot outrun it and wall-bumps are never free.
 stride : Model, Str -> Model
 stride = |m, key| {
     dir = if key == "w" { 0 } else if key == "d" { 1 } else if key == "s" { 2 } else { 3 }
     n = reach(m.difficulty, m.clear, m.pos, dir)
     if n == missing {
-        m
+        bumped = { ..m, beat: m.beat + 1, bumps: m.bumps + 1, path: "${m.path}${key}" }
+        if ghost_steps(bumped) >= List.len(m.route) - 1 { { ..bumped, phase: "lost" } } else { bumped }
     } else {
         left = List.keep_if(m.left, |k| k != n)
-        moved = { ..m, pos: n, left, path: "${m.path}${key}" }
-        if n == door(m.difficulty) and List.is_empty(left) { { ..moved, phase: "won" } } else { moved }
+        moved = { ..m, pos: n, left, beat: m.beat + 1, path: "${m.path}${key}" }
+        if n == door(m.difficulty) and List.is_empty(left) { { ..moved, phase: "won" } }
+        else if ghost_steps(moved) >= List.len(m.route) - 1 { { ..moved, phase: "lost" } }
+        else { moved }
     }
 }
 
@@ -254,11 +260,13 @@ wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 
 keys_found : Model -> U64
 keys_found = |m| List.len(m.keys) - List.len(m.left)
 
-## A win scores 1000 plus 10 for every step the ghost still had to go.
+## A win scores 1000 plus 10 for every step the ghost still had to go;
+## every wall-bump costs 5, win or lose.
 points : Model -> U64
 points = |m| {
     behind = List.len(m.route) - 1 - ghost_steps(m)
-    if m.phase == "won" { 1000 + 10 * behind } else { 100 * keys_found(m) }
+    base = if m.phase == "won" { 1000 + 10 * behind } else { 100 * keys_found(m) }
+    if 5 * m.bumps >= base { 0 } else { base - 5 * m.bumps }
 }
 
 ## ---- view ----------------------------------------------------------------------
@@ -289,12 +297,13 @@ notice = |m|
     else if m.phase == "lost" and Str.count_utf8_bytes(m.path) >= max_path { "Out of moves. Reset to retry." }
     else if m.phase == "lost" { "The ghost reached the door first. Reset to retry." }
     else if m.path == "" { "Collect every key (k), then reach the door (D) before the ghost (G)." }
+    else if List.len(m.route) - 1 - ghost_steps(m) <= 5 { "The ghost is nearly home — hurry!" }
     else if List.is_empty(m.left) { "Door open! Get to E." }
     else { "Keys open the door. The ghost never takes a wrong turn." }
 
 view : Model -> Str
 view = |m| {
-    status = "Keys ${keys_found(m).to_str()} of ${List.len(m.keys).to_str()}  Ghost ${(List.len(m.route) - 1 - ghost_steps(m)).to_str()} steps from the door"
+    status = "Keys ${keys_found(m).to_str()} of ${List.len(m.keys).to_str()}  Ghost ${(List.len(m.route) - 1 - ghost_steps(m)).to_str()} steps from the door  Bumps ${m.bumps.to_str()}"
     hint = if m.path == "" { "WASD move  V level before play" } else { "WASD move" }
     "MAZE RACE  ${level(m)}  ${points(m).to_str()} pts\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
 }
@@ -305,7 +314,7 @@ layout = |m, _width, _height| view(m)
 records : Model -> Str
 records = |m| Record.completion({
     app_id: "maze-race", title: "Maze Race", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "keys", value: keys_found(m) }, { name: "beats", value: m.beat }],
+    fields: [{ name: "keys", value: keys_found(m) }, { name: "beats", value: m.beat }, { name: "bumps", value: m.bumps }],
 })
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -337,7 +346,7 @@ dots = |n| Str.join_with(List.repeat(".", n), "")
 
 expect {
     out = play(init(0), route_zero)
-    out.phase == "won" and out.beat == 87 and points(out) == 1450 and restore(snapshot(out)) == out
+    out.phase == "won" and out.beat == 175 and points(out) == 1010 and restore(snapshot(out)) == out
 }
 expect init(0).keys == [12, 29] and List.len(init(0).route) == 89 and List.take_first(init(0).route, 12) == [0, 1, 10, 9, 18, 19, 20, 21, 22, 23, 24, 15]
 expect List.count_if(init(0).clear, |o| o) == 125 and List.count_if(start(5, 3).clear, |o| o) == 197 and start(5, 3).keys == [74, 71, 38] and start(7, 1).keys == [21]
@@ -346,10 +355,15 @@ expect Str.contains(view(init(0)), "###################\n#@..#.#...#.......#\n##
 expect Str.contains(view(init(0)), "#...#.....#......D#\n###################\n")
 expect {
     partway = play(init(0), "d.s.a.s.d.d.d.d.d.d.w.d.s.")
-    partway.pos == 25 and partway.left == [12, 29] and partway.beat == 13 and ghost_cell(partway) == 20
+    partway.pos == 25 and partway.left == [12, 29] and partway.beat == 26 and ghost_steps(partway) == 13
 }
-expect play(init(0), "....").beat == 0 and play(init(0), "w").path == "" and play(init(0), "s").path == ""
-expect play(init(0), "d${dots(175)}").phase == "in_progress" and play(init(0), "d${dots(176)}").phase == "lost" and points(play(init(0), "d${dots(176)}")) == 0
+expect play(init(0), "....").beat == 0
+## Walking into a wall costs a beat and 5 points; it is never free.
+expect {
+    bumped = play(init(0), "w")
+    bumped.path == "w" and bumped.beat == 1 and bumped.bumps == 1 and bumped.pos == 0 and points(bumped) == 0
+}
+expect play(init(0), "d${dots(174)}").phase == "in_progress" and play(init(0), "d${dots(175)}").phase == "lost" and points(play(init(0), "d${dots(175)}")) == 0
 expect {
     harder = play(init(0), "v")
     harder.difficulty == 3 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)

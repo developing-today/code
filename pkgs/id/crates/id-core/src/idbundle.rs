@@ -1109,7 +1109,7 @@ mod tests {
             copy_verified_idbundle_v2_entry(Cursor::new(&encoded), "missing.txt", &mut restored,),
             Err(IdBundleError::EntryNotFound("missing.txt".into()))
         );
-        assert!(restored.is_empty());
+        assert_eq!(restored, [] as [u8; 0]);
     }
 
     #[test]

@@ -44,3 +44,4 @@ For Diffie-Hellman key exchange, peers compute shared secret `K` and exchange ha
   2. Reject packets with `padding_length < 4` or `(packet_length + 4) % max(8, block_size) != 0`.
   3. Verify `first_kex_packet_follows = TRUE` with mismatched first preference discards exactly one subsequent KEX packet.
   4. Verify `session_id` remains anchored to initial `H` and `sequence_number` increments monotonically across `SSH_MSG_NEWKEYS` rekeying.
+- **Primary Source**: T. Ylonen and C. Lonvick, *The Secure Shell (SSH) Transport Layer Protocol*, RFC 4253, January 2006 -- https://www.rfc-editor.org/rfc/rfc4253

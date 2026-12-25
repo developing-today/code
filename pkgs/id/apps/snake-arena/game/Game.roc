@@ -1,4 +1,5 @@
 import lib.Line
+import lib.RocCap
 import sim.BitBoard
 import sim.SimSnapshot
 import graph.RunGraph
@@ -6,7 +7,8 @@ import graph.RunGraph
 ## Pure simultaneous-move 8x8 AI duel snake arena (Refs #26001).
 ## Preserves tail-vacation collision semantics, adds 2-ply escape-exit AI
 ## lookahead, multi-round match progression, id.run/v1 + RunGraph records,
-## pure wants = |_m| "{}", and FNV-1a checksum-verified SA2 snapshots.
+## a beat clock that quickens with pellets/rounds, first-to-three
+## match end, and FNV-1a checksum-verified SA2 snapshots.
 
 Snake : {
     body : List(U64),
@@ -119,11 +121,15 @@ opposite = |left, right| (left + 2) % 4 == right
 
 turn : U64, Str -> U64
 turn = |direction, command|
-    if (command == "north" or command == "w") and !opposite(direction, 0) { 0 }
-    else if (command == "east" or command == "d") and !opposite(direction, 1) { 1 }
-    else if (command == "south" or command == "s") and !opposite(direction, 2) { 2 }
-    else if (command == "west" or command == "a") and !opposite(direction, 3) { 3 }
+    if (command == "north" or command == "w" or command == "up") and !opposite(direction, 0) { 0 }
+    else if (command == "east" or command == "d" or command == "right") and !opposite(direction, 1) { 1 }
+    else if (command == "south" or command == "s" or command == "down") and !opposite(direction, 2) { 2 }
+    else if (command == "west" or command == "a" or command == "left") and !opposite(direction, 3) { 3 }
     else { direction }
+
+is_direction : Str -> Bool
+is_direction = |command|
+    List.contains(["north", "east", "south", "west", "w", "a", "s", "d", "up", "down", "left", "right"], command)
 
 body_blocks : Snake, Bool -> BitBoard.BitBoard
 body_blocks = |snake, eats| {
@@ -270,22 +276,28 @@ update = |model, _pid, raw| {
     command = Str.trim(raw)
     if command == "reset" { init(model.seed) }
     else if model.outcome != "playing" and (command == "next" or command == "x") {
-        if model.round < max_round {
+        if model.wins >= 3 or model.rival_wins >= 3 {
+            model
+        } else if model.round < max_round {
             init_round(model.seed, model.round + 1, model.wins, model.rival_wins, model.total_score)
         } else {
             model
         }
     }
     else if model.outcome != "playing" { model }
-    else if command == "tick" or command == "." { advance(model) }
+    else if command == "tick" or command == "." or RocCap.is_beat(command) { advance(model) }
     else if Str.starts_with(command, "step ") {
         arg = bytes_to_str(List.drop_first(Str.to_utf8(command), 5))
         n = parse_step_n(Str.trim(arg))
         if n > 0 { List.fold(indices(n), model, |m, _| advance(m)) } else { model }
     }
-    else {
+    else if is_direction(command) {
+        # Arcade controls: one press turns AND moves one cell. The old
+        # turn-then-tick two-step made every move cost two inputs.
         direction = turn(model.player.direction, command)
-        { ..model, player: { ..model.player, direction } }
+        advance({ ..model, player: { ..model.player, direction } })
+    } else {
+        model
     }
 }
 
@@ -464,7 +476,10 @@ view = |model| {
         "|${line}|"
     })
     status = "Player ${head(model.player).to_str()} (${model.player.score.to_str()})  Rival ${head(model.rival).to_str()} (${model.rival.score.to_str()})  Pellet ${model.pellet.to_str()}  ${model.outcome}"
-    hint = if model.outcome == "playing" { "Use north/east/south/west (w/d/s/a), then tick or step N." } else { "Round ended — send next/x for next round, or reset." }
+    hint = if model.wins >= 3 { "CHAMPION! You take the match — reset to play again." }
+        else if model.rival_wins >= 3 { "Rival takes the match — reset to retry." }
+        else if model.outcome == "playing" { "WASD steers and moves; eat * , first to 3 rounds." }
+        else { "Round ended — send next/x for next round, or reset." }
     Str.join_with(List.concat([hdr], List.concat(rows, [status, hint])), "\n")
 }
 
@@ -552,7 +567,11 @@ records = |model| {
 }
 
 wants : Model -> Str
-wants = |_model| "{}"
+wants = |model| {
+    pace = (model.round - 1) * 40 + (model.player.score + model.rival.score) * 15
+    ms = 420 - (if pace > 240 { 240 } else { pace })
+    RocCap.beat_subscription(model.tick > 0 and model.outcome == "playing", ms)
+}
 
 ## Oracle: seeded traces have byte-identical snapshots; restoring the exact
 ## midpoint and continuing produces the uninterrupted simultaneous result.
@@ -580,8 +599,20 @@ collision = {
 }
 expect resolve_moves(collision, 1, 3).outcome == "draw"
 
-## Pure wants() returns literal "{}"
-expect wants(init(0)) == "{}"
+## No clock before the first move; after it the beat runs and quickens.
+expect Str.contains(wants(init(0)), "\"subscribe\":[]")
+expect Str.contains(wants(update(init(0), 1, "d")), "time.tick:420")
+expect {
+    hot = { ..init(0), round: 3, player: { body: [27, 26, 25], direction: 1, score: 4 } }
+    Str.contains(wants(update(hot, 1, "d")), "time.tick:280")
+}
+
+## First to three round wins ends the match: next refused, view crowns.
+expect {
+    champ = { ..init(0), wins: 3, tick: 9, outcome: "player_won" }
+    update(champ, 1, "next") == champ and Str.contains(view(champ), "CHAMPION")
+    and update({ ..champ, wins: 2 }, 1, "next").round == 2
+}
 
 ## 2-ply AI avoids stepping into a dead-end corner even if it is the pellet
 trapped = {
@@ -669,4 +700,13 @@ expect {
     restore(ps_u64max) == init(0)
     and restore(ps_u64max_minus2) == init(0)
     and restore(rs_u64max) == init(0)
+}
+
+## Lane QU: one direction press turns AND moves (no separate tick needed);
+## arrow words work; a full scripted run reaches a round outcome.
+expect update(init(7), 1, "east").tick == 1
+expect update(init(7), 1, "right").tick == 1 and update(init(7), 1, "up").tick == 1
+expect {
+    played = List.fold(List.repeat("east", 12), init(7), |m, cmd| update(m, 1, cmd))
+    played.tick >= 1 and played.outcome != "playing"
 }

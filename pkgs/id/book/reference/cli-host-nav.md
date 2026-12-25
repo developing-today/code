@@ -15,6 +15,8 @@ The 26 `id host` verbs (`HostCommand` in `cli/host.rs`) fall into seven groups:
 - **Host-file editors** — `pin`, `wake-mode`, `disk-limit`, `jurisdiction`, `region`, and `snapshots` act on the running host when one answers on `host.sock` in the data root; otherwise they edit the host file directly, which `id serve --world-host` and the next `id host run` pick up.
 - **Adoption and import** — `adopt` records a world directory copied into the data root as an asleep world, and `import` verifies and unpacks a signed world export bundle into the data root; both reach the running host when one answers, or update the host file directly.
 - **Running-host verbs** — `start`, `stop`, `archive`, `restore`, `export`, `migrate-out`, and `abort-migration` reach the running host over `host.sock`, a socket only the operator who runs the host can use.
+- **Offline verbs** — `drill`, `drill-all`, and `delete-world` work on the data root directly, without the running host, so they operate only when no host holds the target world live.
+- **Offline verbs** — `drill`, `drill-all`, and `delete-world` work on the data root directly, without the running host, so they act on asleep or archived worlds (stop the host before `delete-world` or drilling a live world).
 - **Offline verbs** — `drill`, `drill-all`, `drill-status`, and `delete-world` work on the data root directly, without the running host (`drill` and `delete-world` require no host to hold the world live).
 - **LAN and multi-instance pool verbs** — `lan` (`start`, `discover`, `ticket`, `status`) hosts and inspects LAN games with signed Shape 2 tickets, and `pool` (`status`, `spawn`, `route`, `scale`, `peers`, `drain`) operates a multi-instance game/utility pool.
 
@@ -35,6 +37,8 @@ id host list <ROOT> [--json]
 ```
 
 List every world under a data root with its lifecycle state, storage bytes, and last state change — without opening any world and without writing the host file. This is the read-only census of a root; `id serve --world-host` refers operators to it for world states.
+Propose which asleep worlds to archive to bring asleep storage within the `<ASLEEP_BYTES>` budget (in bytes), least recently changed first, never proposing a pinned world. Read-only: nothing is archived until you run `id host archive`.
+Propose which asleep worlds to archive to bring asleep storage within `<ASLEEP_BYTES>`, least recently changed first and never proposing a pinned world. Proposes only: nothing is archived until you run `id host archive`.
 
 ### `id host propose-archive`
 
@@ -83,6 +87,13 @@ id host wake-mode <ROOT> <WORLD> <connect|operator> [--json]
 ```
 
 Set how an asleep world wakes: `connect` (a client's connection wakes it — the default) or `operator` (only `id host start` wakes it).
+Set the maximum number of bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host when one answers on `host.sock`, otherwise edits the host file directly as `pin` does.
+Bind a world to a jurisdiction label such as `eu` (#3898; lowercase ASCII letters, digits, or hyphens). The binding is permanent: repeating the same label changes nothing, and binding another label is refused. Reaches the host file as `pin` does.
+Bind a region of a coordinator world to a shard world (#3898). The shard must be another world with the same jurisdiction. The binding is permanent: repeating the same binding changes nothing, and binding another shard for the same region is refused. Reaches the host file as `pin` does.
+id host disk-limit <ROOT> <WORLD> <LIMIT> [--json]
+Set the maximum bytes a world's directory may hold for it to wake, or lift the limit with `off` (#13748). Over its limit a world wakes neither for a client nor for `id host start`; a live world is not paused, only refused at its next wake. Reaches the running host on `host.sock` when one answers; otherwise edits the host file directly.
+Bind a world to a jurisdiction label such as `eu` (lowercase ASCII letters, digits, or hyphens; #3898). The binding is permanent: repeating the same label changes nothing, and setting a different label is refused. Reaches the host file as `pin` does.
+Bind a region of a coordinator world (`<WORLD>`) to a shard world (`<SHARD>`) in the same jurisdiction (#3898). The binding is permanent: repeating it changes nothing, and binding a different shard for the same region is refused. Reaches the host file as `pin` does.
 
 ### `id host disk-limit`
 
@@ -283,6 +294,8 @@ Paging is explicit: a page ends with a `next:` cursor line to pass back with `--
 
 Worked example (toy data):
 
+The lifecycle verbs fall into five groups:
+- **Read-only** — `list`, `propose-archive`, `inspect`, `drill-status`, and `key` open no world and write nothing (except `key`, which creates `host.key` when missing).
 ```
 $ id nav neighbors NOTE --graph graph.json
 $ id nav backlinks NOTE --graph graph.json --edge references

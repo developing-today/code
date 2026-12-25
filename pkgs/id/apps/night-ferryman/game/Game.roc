@@ -1,3 +1,4 @@
+import lib.Pointer
 import lib.RocJson
 import lib.RocText
 import kit.Tape
@@ -16,6 +17,7 @@ Model : {
     tape : Str,
     phase : Str,
     overload : Bool,
+    streak : U64,
 }
 
 Game := {}.{
@@ -55,6 +57,7 @@ init = |seed| {
     tape: "",
     phase: "in_progress",
     overload: Bool.False,
+    streak: 0,
 }
 
 island : U64, U64 -> Bool
@@ -127,6 +130,7 @@ tick = |m|
             tape: "${m.tape}${m.pending}",
             phase: phase,
             overload: overload or (m.overload and m.pending == "."),
+            streak: if overload { 0 } else if unload { m.streak + 1 } else { m.streak },
         }
     }
 
@@ -152,11 +156,48 @@ clock = |ev|
         Err(_) => Bool.False
     }
 
+## 100 a rescue, a streak bonus for clean consecutive landings
+## (25 for the second in a row, 50 for the third), plus the
+## flood/trip bonus for saving everyone.
+score : Model -> U64
+score = |m| {
+    bonus = if m.phase == "rescued" { 120 - m.ticks + 25 * m.trips } else { 0 }
+    streak_bonus = if m.streak >= 2 { 25 * m.streak * (m.streak - 1) / 2 } else { 0 }
+    100 * m.rescued + streak_bonus + bonus
+}
+
+## On-screen buttons (last view line): [<] [^] [v] [>] [Dock X]
+## [Anchor Z] [Reset], so nav and docking need no keyboard.
+button_key : U64 -> Str
+button_key = |x|
+    if x < 4 { "a" }
+    else if x < 8 { "w" }
+    else if x < 12 { "s" }
+    else if x < 16 { "d" }
+    else if x < 25 { "x" }
+    else if x < 36 { "z" }
+    else if x < 43 { "reset" }
+    else { "" }
+
+pointer : Model, Str -> Model
+pointer = |m, key| match RocJson.decode(key) {
+    Ok(doc) => {
+        tap = Pointer.read(doc)
+        if tap.release and tap.is_click and tap.button == "primary" and (tap.y == 13 or tap.y == 14) {
+            update(m, 0, button_key(tap.x))
+        } else {
+            m
+        }
+    }
+    Err(_) => m
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.shift) }
     else if command(key) { queue(m, key) }
     else if key == "tick" or clock(key) { tick(m) }
+    else if Str.contains(key, "{") { pointer(m, key) }
     else { m }
 
 tile : Model, U64, U64 -> Str
@@ -194,7 +235,7 @@ view = |m| {
     grid = Str.join_with(rows, "\n")
     left = 120 - m.ticks
     tide = m.ticks / 32 + 1
-    "NIGHT FERRYMAN    Safe ${m.rescued.to_str()}/5\n${grid}\nAboard ${m.aboard.to_str()}/2   Trips ${m.trips.to_str()}   Tide ${tide.to_str()}\nFlood in ${left.to_str()}   Next ${m.pending}\n${hint(m)}\nWASD row  X dock  Z anchor"
+    "NIGHT FERRYMAN    Safe ${m.rescued.to_str()}/5   Score ${score(m).to_str()}\n${grid}\nAboard ${m.aboard.to_str()}/2   Trips ${m.trips.to_str()}   Tide ${tide.to_str()}   Streak ${m.streak.to_str()}\nFlood in ${left.to_str()}   Next ${m.pending}\n${hint(m)}\nWASD row  X dock  Z anchor\n[<] [^] [v] [>] [Dock X] [Anchor Z] [Reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -210,9 +251,7 @@ wants = |m|
 
 records : Model -> Str
 records = |m| {
-    bonus = if m.phase == "rescued" { 120 - m.ticks + 25 * m.trips } else { 0 }
-    score = 100 * m.rescued + bonus
-    "{\"rescued\":${m.rescued.to_str()},\"aboard\":${m.aboard.to_str()},\"trips\":${m.trips.to_str()},\"ticks\":${m.ticks.to_str()},\"app_result\":{\"app_id\":\"night-ferryman\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${m.phase}\",\"score\":${score.to_str()},\"summary\":\"${m.rescued.to_str()}/5 safe, ${m.phase}\"}}"
+    "{\"rescued\":${m.rescued.to_str()},\"aboard\":${m.aboard.to_str()},\"trips\":${m.trips.to_str()},\"ticks\":${m.ticks.to_str()},\"app_result\":{\"app_id\":\"night-ferryman\",\"result_kind\":\"completion\",\"players\":[\"pilot\"],\"outcome\":\"${m.phase}\",\"score\":${score(m).to_str()},\"summary\":\"${m.rescued.to_str()}/5 safe, ${m.phase}\"}}"
 }
 
 # A canonical replay is at most 125 bytes, including the format tag,
@@ -259,9 +298,11 @@ expect play(loaded, "wwddw").y == 5 and play(loaded, "wwdwd").x == 4
 expect first_trip.rescued == 2 and first_trip.ticks == 14
 expect second_trip.rescued == 4 and second_trip.ticks == 38
 expect last_trip.phase == "rescued" and last_trip.ticks == 62 and last_trip.trips == 1
-expect Str.contains(records(last_trip), "\"score\":583")
+expect Str.contains(records(last_trip), "\"score\":658") and last_trip.streak == 3 and score(first_trip) == 200
 expect tick(last_trip) == last_trip and update(last_trip, 1, "reset") == init(0)
 expect List.fold(List.repeat(".", 119), play(init(0), "x"), |m, _v| tick(m)).phase == "flooded"
 expect restore(snapshot(queue(play(init(13), "x.w"), "z"))) == queue(play(init(13), "x.w"), "z")
 expect restore(snapshot(last_trip)) == last_trip and restore("${snapshot(last_trip)}.") == init(0)
+expect queue(init(0), "x") == update(init(0), 0, Pointer.click("primary", 20, 14)) and update(init(0), 0, Pointer.click("primary", 1, 14)).pending == "a" and update(play(init(0), "x"), 0, Pointer.click("primary", 40, 14)) == init(0)
+expect Str.contains(view(init(0)), "[Dock X]") and Str.contains(view(init(0)), "Score 0")
 expect restore("N100.x?") == init(0) and restore("N116.x") == init(0) and restore("N200.x") == init(0)

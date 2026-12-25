@@ -39,3 +39,8 @@ This supplement synthesizes Google's Megastore architecture -- specifically enti
 ## 5. Sources
 
 - [Megastore: Providing Scalable, Highly Available Storage for Interactive Services -- CIDR 2011 (PDF)](https://www.cidrdb.org/cidr2011/Papers/CIDR11_Paper32.pdf)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Write-throughput bottleneck on a single entity group | Grouping too many unrelated records into one entity group (all writes serialize through one Paxos log) | Partition entity groups along natural ownership boundaries (e.g., per user profile or per blog) so hot writes stay independent |
+| High-latency or aborted multi-entity workflows | Designing frequent transactions that span multiple entity groups instead of co-locating transactional state | Co-locate strictly atomic state inside one entity group and use asynchronous queues for cross-group side effects |
+| Stale local reads after replica lag or partition | Serving local reads without verifying Coordinator tracking membership | Enforce Coordinator validation on current reads and fall back to Paxos catch-up whenever a replica drops out of the Coordinator set |

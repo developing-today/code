@@ -23,7 +23,7 @@ fn recovery_slots_and_deterministic_code_commitments() {
         entropies[usize::from(slot.index())]
     });
     let slot0 = RecoverySlot::new(0).unwrap();
-    assert!(!slot0.label().is_empty());
+    assert_ne!(slot0.label(), "");
 
     let code0 = generated.code(slot0);
     assert_eq!(code0.canonical().len(), RECOVERY_CODE_LEN);

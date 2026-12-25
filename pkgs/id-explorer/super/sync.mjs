@@ -265,6 +265,7 @@ export function connect(api,route=null) {
   const shop=privateLink('shop',online,send,'Connection lost. Check your shop receipts before retrying.')
   const stationPages=privateLink('freight-page',online,send,'Reconnect to load older stops.')
   const friendsClient=privateLink('friends',online,send,'Connection lost. Reconnect to manage friends.')
+  const chatLogClient=privateLink('chat-log',online,send,'Connection lost. Reconnect to view chat logs.')
   let admitted=!route,finishAdmission
   const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
   function denyRoom(reason=''){
@@ -316,6 +317,7 @@ export function connect(api,route=null) {
     ready=false
     mail.clear()
     safety.clear()
+    chatLogClient.clear()
     link.clear()
     shop.clear()
     friendsClient.clear()
@@ -530,6 +532,8 @@ export function connect(api,route=null) {
       if(m.blocks)dirty=true
       return safety.receive(m)
     }
+    if(m.type==='chat-log')return chatLogClient.receive(m)
+    if(m.type==='chat-blocked')return api.chatBlocked?.(m.seq)
     if(m.type==='subscribed'){
       if(m.error)lastSentInterest=''
       else if(Array.isArray(m.people)&&online()){
@@ -622,6 +626,7 @@ export function connect(api,route=null) {
   function disconnected() {
     link.clear()
     safety.clear()
+    chatLogClient.clear()
     shop.clear()
     friendsClient.clear()
     stationPages.clear()
@@ -763,5 +768,6 @@ export function connect(api,route=null) {
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
     subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,
+    chatLog:guarded(chatLogClient.request),
   }
 }

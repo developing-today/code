@@ -38,3 +38,8 @@ This supplement synthesizes the graph-specific data model, hierarchical write-th
 
 - [TAO: Facebook's Distributed Data Store for the Social Graph -- USENIX ATC '13](https://www.usenix.org/conference/atc13/technical-sessions/presentation/bronson)
 - [TAO: Facebook's Distributed Data Store for the Social Graph (PDF) -- USENIX](https://files.usenix.org/s3fs-public/cdn/atc13-bronson.pdf)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Cache stampede / thundering herd on hot graph nodes | Look-aside caches allowing concurrent misses to hit the backing database directly | Use a write-through, leader-serialized cache tier that coalesces misses and serves edge lists/counts natively |
+| Stale cross-region reads after write | Asynchronous invalidation/replication across geographically distributed cache tiers | Route consistency-sensitive workflows to the master/leader region or enforce explicit version/timestamp checks |
+| Over-generalized cache API limiting hit rates | Storing raw serialized blobs that force full-list reloads on single-edge mutations | Model domain access patterns (objects, edges, counts, time-ordered ranges) directly in the cache API |

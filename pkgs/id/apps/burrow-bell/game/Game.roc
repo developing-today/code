@@ -98,8 +98,16 @@ init = |seed| {
 stone : U64 -> Bool
 stone = |p| p == 14 or p == 25 or p == 29 or p == 30 or p == 45 or p == 46 or p == 63 or p == 73 or p == 70 or p == 81
 
-chime : U64 -> Bool
-chime = |p| p == 10 or p == 88 or p == 98
+## Each seed deals its chimes to different perimeter cells, so the
+## winning route changes with the seed instead of being memorised once.
+chime : Model, U64 -> Bool
+chime = |m, p|
+    if m.seed == 1 { p == 10 or p == 90 or p == 96 }
+    else if m.seed == 2 { p == 6 or p == 88 or p == 94 }
+    else if m.seed == 3 { p == 10 or p == 92 or p == 98 }
+    else if m.seed == 4 { p == 4 or p == 88 or p == 98 }
+    else if m.seed == 5 { p == 10 or p == 91 or p == 98 }
+    else { p == 10 or p == 88 or p == 98 }
 
 crystal : Model, U64 -> Bool
 crystal = |m, p| p == 16 + m.seed % 3 or p == 75 or p == 34 + m.seed % 2 or p == 82 + m.seed % 3
@@ -133,6 +141,13 @@ hunts = |difficulty, turn|
     else if difficulty == 2 { turn % 2 == 0 }
     else { turn % 3 != 1 }
 
+## The shade wakes up as chimes are taken: from the second chime it
+## hunts on its resting beats too (Normal and Hard), and with all
+## three taken it hunts every beat, so the run home is a chase.
+hunts_now : Model, U64 -> Bool
+hunts_now = |m, turn|
+    hunts(m.difficulty, turn) or m.chimes >= 3 or (m.chimes == 2 and m.difficulty >= 2 and turn % 2 == 1)
+
 step : Model, Str -> Model
 step = |m, key| {
     p = destination(m.pos, key)
@@ -142,11 +157,11 @@ step = |m, key| {
     } else {
         turns = m.turns + 1
         ice = if ring { 5 } else { m.frozen }
-        shade = if ice == 0 and hunts(m.difficulty, turns) { pursue(m.shade, p) } else { m.shade }
+        shade = if ice == 0 and hunts_now(m, turns) { pursue(m.shade, p) } else { m.shade }
         fresh = !dug(m, p) and p != shade
-        chimes = if fresh and chime(p) { m.chimes + 1 } else { m.chimes }
+        chimes = if fresh and chime(m, p) { m.chimes + 1 } else { m.chimes }
         ore = if fresh and crystal(m, p) { m.ore + 1 } else { m.ore }
-        rings = if ring { m.rings - 1 } else if chimes > m.chimes { m.rings + 1 } else { m.rings }
+        rings = if ring { m.rings - 1 } else if chimes > m.chimes { m.rings + 1 } else if ore > m.ore and ore % 2 == 0 { m.rings + 1 } else { m.rings }
         phase =
             if p == shade { "lost" }
             else if p == 0 and chimes == 3 { "won" }
@@ -176,7 +191,7 @@ tile = |m, p|
     else if p == 0 { "H" }
     else if stone(p) { "#" }
     else if dug(m, p) { "." }
-    else if chime(p) { "*" }
+    else if chime(m, p) { "*" }
     else if crystal(m, p) { "+" }
     else { ":" }
 
@@ -195,16 +210,16 @@ view = |m| {
         else { "Collect 3 * then return to H." }
     danger =
         if m.frozen > 0 { "Frozen ${m.frozen.to_str()}" }
-        else if hunts(m.difficulty, m.turns + 1) { "Hunting" }
+        else if hunts_now(m, m.turns + 1) { "Hunting" }
         else { "Resting" }
-    "BURROW BELL  ${level(m)}  ${score(m).to_str()} pts\n${board}\nChimes ${m.chimes.to_str()}/3  Rings ${m.rings.to_str()}  Time ${(52 - m.turns).to_str()}\n! ${danger}  + ore ${m.ore.to_str()}/4\n${hint}\nWASD dig  X ring  V skill before play"
+    "BURROW BELL  ${level(m)}  ${score(m).to_str()} pts\n${board}\nChimes ${m.chimes.to_str()}/3  Rings ${m.rings.to_str()}  Time ${(52 - m.turns).to_str()}\n! ${danger}  + ore ${m.ore.to_str()}/4 (every 2 = +ring)\n${hint}\nWASD dig  X ring  V skill before play"
 }
 
-# Oracles: the outside loop takes 36 turns and visits all chimes.
-# The shade never reaches the perimeter at the same turn as the player.
+# Oracles: the outside loop, rung once to slip the escalated shade on
+# the way home, takes 37 turns and visits all chimes.
 finish : Model
-finish = play(init(0), "ddddddddddssssssssaaaaaaaaaawwwwwwww")
-expect finish.phase == "won" and finish.turns == 36 and finish.rings == 5 and score(finish) == 441
+finish = play(init(0), "ssssssssddddddddddwwwxwwwwwaaaaaaaaaa")
+expect finish.phase == "won" and finish.turns == 37 and finish.rings == 4 and score(finish) == 435
 expect play(init(0), "aw") == init(0)
 expect play(init(0), "ddds") == play(init(0), "ddd")
 expect play(init(0), "ddv") == play(init(0), "dd")
@@ -241,3 +256,7 @@ expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WI
 expect Str.contains(wants(init(0)), "\"subscribe\":[]")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
+# Seed-dealt chimes, escalating shade, ore paying rings.
+expect tile(init(1), 90) == "*" and tile(init(1), 88) == ":" and tile(init(4), 4) == "*"
+expect !hunts_now(init(0), 3) and hunts_now({ ..init(0), chimes: 2 }, 3) and hunts_now({ ..init(0), chimes: 3, difficulty: 1 }, 4)
+expect step({ ..init(0), pos: 15, ore: 1 }, "d").rings == 3 and step({ ..init(0), pos: 15, ore: 1 }, "d").ore == 2

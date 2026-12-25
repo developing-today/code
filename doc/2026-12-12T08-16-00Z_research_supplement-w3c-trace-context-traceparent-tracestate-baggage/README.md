@@ -55,3 +55,8 @@ Primary references:
 3. **Keep `baggage` Small, Non-Sensitive & Bounded**: Stay well below the
    64-member / 8192-byte W3C floor and never copy raw `baggage` keys blindly
    into metric attributes.
+| Header | Purpose & Format | Normative Propagation Rules |
+| --- | --- | --- |
+| **`traceparent`** | Fixed-length trace position: `version-trace_id-parent_id-trace_flags` (e.g., `00-<32hex>-<16hex>-01`) | Forwarders MUST preserve unchanged; participants MUST update `parent-id` to the current span ID and reflect recording in the `sampled` flag; invalid `traceparent` requires starting a new trace and dropping `tracestate` |
+| **`tracestate`** | Comma-separated vendor-specific `key=value` list extending `traceparent` | Modified or newly added vendor keys MUST be moved to the leftmost position; participants SHOULD NOT delete other vendors' keys; malformed `tracestate` MUST NOT invalidate `traceparent` |
+| **`baggage`** | Independent application key-value pairs with optional `;property` metadata (percent-encoded in HTTP/gRPC) | Platforms MUST propagate all list-members when total count `<= 64` members AND combined size `<= 8192` bytes; MUST NOT emit partial truncated members |

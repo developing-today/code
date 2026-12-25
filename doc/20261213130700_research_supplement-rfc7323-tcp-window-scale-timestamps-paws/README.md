@@ -43,3 +43,8 @@ This supplement synthesizes high-bandwidth-delay TCP extensions -- Window Scale 
 
 - [RFC 7323: TCP Extensions for High Performance -- RFC Editor](https://www.rfc-editor.org/rfc/rfc7323)
 - [RFC 1323: TCP Extensions for High Performance (historical predecessor) -- RFC Editor](https://www.rfc-editor.org/info/rfc1323/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Throughput capped at ~64 KiB / RTT on high-latency links | Middlebox strips `WSopt` (`Kind=3`) from `<SYN>` or endpoint disables window scaling | Verify `WSopt` negotiation in packet captures on both `<SYN>` and `<SYN,ACK>` |
+| Spurious packet drops behind NATs sharing IP addresses | Per-host timestamp caching or non-monotonic `TSval` clocks across hosts behind a single NAT IP | Keep PAWS strictly connection-scoped (`TS.Recent` in TCB) and avoid aggressive cross-connection timestamp recycling |
+| Corrupted streams on 10GbE+ long-lived flows | Disabling `TSopt` removes PAWS protection when 32-bit sequence numbers wrap within MSL | Keep TCP timestamps (`TSopt` / PAWS) enabled on high-throughput links |

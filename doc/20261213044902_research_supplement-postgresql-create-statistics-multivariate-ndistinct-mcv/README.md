@@ -46,3 +46,9 @@ By default, PostgreSQL `ANALYZE` collects per-column histograms and Most-Common 
 
 - [CREATE STATISTICS -- PostgreSQL Documentation](https://www.postgresql.org/docs/current/sql-createstatistics.html)
 - [Documentation: 69.2. Multivariate Statistics Examples -- PostgreSQL](https://www.postgresql.org/docs/current/multivariate-statistics-examples.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Plan unchanged immediately after `CREATE STATISTICS` | `CREATE STATISTICS` does not compute stats on creation | Always run `ANALYZE <table>` immediately after `CREATE STATISTICS` and verify with `EXPLAIN ANALYZE` |
+| Wrong `GROUP BY a, b` memory / hash-agg spills | Independent `ndistinct` product overestimates group count | Create `CREATE STATISTICS ... (ndistinct) ON a, b FROM t` |
+| Catastrophic nested loops on correlated `WHERE a = X AND b = Y` | Planner multiplies independent column selectivities | Create `(dependencies, mcv)` statistics on correlated filter columns (prefer `mcv` when skewed/invalid pairs occur) |
+| Bloated `ANALYZE` times across wide tables | Creating one giant statistics object over many unrelated columns | Scope each `CREATE STATISTICS` object narrowly to 2-4 genuinely correlated columns observed in slow plans |

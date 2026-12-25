@@ -73,7 +73,7 @@ fn link_nodes_and_budget_radius_cuts() {
         },
     )
     .unwrap();
-    assert!(invariants(&g, &full).is_empty());
+    assert_eq!(invariants(&g, &full), [] as [std::string::String; 0]);
     let link_node = full.node("l1").unwrap();
     assert_eq!(link_node.kind, "link");
     assert_eq!(link_node.role, Role::Neighbour);

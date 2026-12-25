@@ -28,3 +28,8 @@ RFC 8732 combines RFC 4462 Section 2.1 GSS-API context establishment with RFC 56
 1. **Disable RFC 4462 SHA-1 and 1024-bit `group1` GSS-API KEX methods** across Kerberos/enterprise SSH fleets once both clients and servers support RFC 8732.
 2. **Prefer `gss-curve25519-sha256-*` or `gss-nistp256-sha256-*` over large MODP groups** for faster handshakes and resistance to fixed-prime pre-computation while preserving single-sign-on Kerberos host authentication via `GSS_VerifyMIC`.
 3. **Apply all RFC 5656 Section 4 ephemeral public-key validation checks** on both sides before computing the shared secret `K`.
+- **Primary Source**: S. Sorce & H. Kario, *Generic Security Service Application Program Interface (GSS-API) Key Exchange with SHA-2*, RFC 8732 (Proposed Standard, February 2020; updates RFC 4462), https://www.rfc-editor.org/info/rfc8732/
+| Primitive Family | Groups / Curves Added | Hash Pairing |
+| --- | --- | --- |
+| **NIST Elliptic Curves** | `P-256`, `P-384`, `P-521` | Consistent with RFC 5656 curve-to-hash pairings. |
+| **Montgomery Curves** (RFC 7748) | `X25519`, `X448` | SHA-2 (`SHA-256` / `SHA-512`). |
