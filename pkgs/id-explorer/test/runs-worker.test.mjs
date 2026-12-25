@@ -1236,6 +1236,16 @@ test("Oracle: omitted consent uses default sync and /frames auto-publishes eligi
   assert.equal(anonBundle.header.consent.publicGraph, true);
   assert.equal(anonBundle.summary.trust, "verified");
 
+  const syncOffId = "r5m1-sync-off-001";
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ ...headerNoConsent, runId: syncOffId, consent: { privateArchive: false } }),
+  }));
+  const syncOff = await (await ok(api(mf, `/try/runs/${syncOffId}`, { headers: { cookie: alice.cookie } }))).json();
+  assert.equal(syncOff.header.consent.privateArchive, false);
+  assert.equal(syncOff.header.consent.publicGraph, false, "disabling sync must also disable publication");
+
   const pubList = await (await ok(api(mf, "/try/runs?appId=rally"))).json();
   assert.ok(pubList.items.some((r) => r.runId === rallyId && r.trust === "verified"));
 
