@@ -314,7 +314,7 @@ export function createTouch(id, { send, active = () => true }) {
       if (event.button > 0) return;
       start = [event.clientX, event.clientY];
       if (!boards.get(canvas)?.drag) return;
-      canvas.setPointerCapture?.(event.pointerId);
+      try { canvas.setPointerCapture?.(event.pointerId); } catch {}
       touchBoard(canvas, event, false);
     });
     canvas.addEventListener("pointermove", event => { if (start && boards.get(canvas)?.drag && event.buttons & 1) touchBoard(canvas, event, true); });

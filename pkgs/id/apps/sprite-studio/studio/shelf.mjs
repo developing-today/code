@@ -34,7 +34,7 @@ async function run(write,operation){
     const tx=db.transaction('drawings',write?'readwrite':'readonly');
     const request=operation(tx.objectStore('drawings'));
     tx.oncomplete=()=>resolve(request.result);
-    tx.onabort=()=>reject(tx.error || Error('Drawing transaction failed.'));
+    tx.onabort=()=>reject(tx.error || request?.error || Error('Drawing transaction failed.'));
   });
 }
 export async function readShelf(){
@@ -46,11 +46,19 @@ export async function readShelf(){
     for(const artwork of old){
       if(!artwork?.name || rows.some(item=>item.name===artwork.name))continue;
       const row={name:artwork.name,artwork};
-      await run(true,store=>store.add(row));
-      rows.push(row);
-      globalThis.idSaveChanged?.('sprite',row.name);
+      try{
+        await run(true,store=>store.add(row));
+        rows.push(row);
+        globalThis.idSaveChanged?.('sprite',row.name);
+      }catch(error){
+        if(error?.name!=='ConstraintError')throw error;
+        const existing=await run(false,store=>store.get(row.name));
+        if(existing&&!rows.some(item=>item.name===existing.name))rows.push(existing);
+      }
     }
-    if(old.length)localStorage.removeItem(legacy);
+    if(old.length){
+      try{localStorage.removeItem(legacy);}catch{}
+    }
   }
   return rows;
 }
