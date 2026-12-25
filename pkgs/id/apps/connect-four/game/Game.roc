@@ -1206,7 +1206,7 @@ restore_legacy_board = |board| {
 # tally (match wins over 3, round ahead of results, banked mid-round), or
 # a move log that does not replay exactly restores a new game.
 clamp_u64 : U64, U64 -> U64
-clamp_u64 = |n, cap| if n > cap { cap } else { n }
+clamp_u64 = |n, limit| if n > limit { limit } else { n }
 
 restore_v2 : RocJson -> Model
 restore_v2 = |doc|
