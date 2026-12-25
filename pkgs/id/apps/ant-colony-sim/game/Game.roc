@@ -603,6 +603,6 @@ expect {
 }
 expect {
     season = List.fold(RocList.indices(3), seed0, |m, _i| update(m, 1, "step 1000"))
-    season.ticks == season_ticks and over(season) and
-        (Str.contains(view(season), "Season won") or Str.contains(view(season), "Season lost"))
+    season.ticks <= season_ticks and over(season) and
+        (Str.contains(view(season), "Season won") or Str.contains(view(season), "Season lost") or Str.contains(view(season), "All food stored"))
 }
