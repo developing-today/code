@@ -20,7 +20,11 @@
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
-import { deepFreeze, validateSystemDescriptor } from "../system-registry.mjs";
+import {
+  deepFreeze,
+  resolveSingleSystemAdapterDescriptor,
+  validateSystemDescriptor,
+} from "../system-registry.mjs";
 
 const MAX_ROM_BYTES = 2_097_152;
 const MAX_ENTRY_BYTES = 524_288;
@@ -3790,11 +3794,21 @@ function createPyxelVm(parsed, maxFuel) {
  * Create a Contract #3 compliant clean-room Pyxel adapter.
  */
 export function createPyxelAdapter(options = {}) {
-  const maxFuelPerFrame =
-    Number.isInteger(options.maxFuelPerFrame) && options.maxFuelPerFrame > 0
+  const { descriptor: validatedDesc, isDirectDescriptor } = resolveSingleSystemAdapterDescriptor(
+    options,
+    "pyxel",
+    "Pyxel",
+    PYXEL_SYSTEM_DESCRIPTOR,
+  );
+  const rawMaxFuel =
+    !isDirectDescriptor && options !== null && typeof options === "object" && !Array.isArray(options)
       ? options.maxFuelPerFrame
-      : DEFAULT_MAX_FUEL;
-  const descRes = validateSystemDescriptor(PYXEL_SYSTEM_DESCRIPTOR);
+      : undefined;
+  const maxFuelPerFrame =
+    Number.isInteger(rawMaxFuel) && rawMaxFuel > 0
+      ? rawMaxFuel
+      : validatedDesc.limits.maxFuelPerFrame || DEFAULT_MAX_FUEL;
+  const descRes = validateSystemDescriptor(validatedDesc);
   if (!descRes.ok) throw new Error(`invalid Pyxel descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
@@ -4089,4 +4103,8 @@ export function createPyxelAdapter(options = {}) {
     getStorage: () => (vm ? vm.getStorage() : new Uint8Array(STORAGE_BYTES)),
     getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
   });
+}
+
+export function createAdapter(options) {
+  return createPyxelAdapter(options);
 }

@@ -2542,9 +2542,9 @@ mod tests {
 
     #[test]
     fn test_provider_registry_matches_the_legacy_catalog_and_carries_manifests() {
-        // #31852 appends these host requests in declaration order. Pin
-        // the names independently of the registry and its default ceiling.
-        const CONSOLE_REQUESTS: [&str; 12] = [
+        // #31852 and Epic #31813 M7 append these host requests in declaration
+        // order. Pin the names independently of the registry and its default ceiling.
+        const CONSOLE_REQUESTS: [&str; 27] = [
             "display.framebuffer",
             "input.gamepad",
             "input.keypad",
@@ -2557,6 +2557,21 @@ mod tests {
             "timer.delay",
             "timer.sound",
             "netplay.rollback",
+            "display.text-stream",
+            "display.tile-text",
+            "input.controller",
+            "input.keyboard-text",
+            "program.bundle",
+            "program.gba",
+            "program.rom",
+            "program.story",
+            "program.world",
+            "step.frame",
+            "step.instruction",
+            "step.turn",
+            "storage.memory-card",
+            "storage.snapshot",
+            "storage.sram",
         ];
         let entry_names = PROVIDER_REGISTRY.ordered_names();
         // The registry assembles the production catalog plus any

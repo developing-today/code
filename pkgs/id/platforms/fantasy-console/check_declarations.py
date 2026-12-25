@@ -184,7 +184,8 @@ def check_format(decl, label):
 
 
 def check_profile(profile):
-    check(profile.get("format_version") == 1, "profile: format_version must be 1")
+    fmt = profile.get("format_version")
+    check(is_int(fmt) and fmt == 1, "profile: format_version must be 1")
     check(profile.get("kind") == "profile", "profile: kind must be 'profile'")
     check(
         is_int(profile.get("version")) and profile["version"] >= 1,
@@ -200,7 +201,8 @@ def check_profile(profile):
         "profile: a minimal profile has no optional capabilities",
     )
     step = profile.get("step", {})
-    check(step.get("hz") == 60, "profile: the step clock must be 60 Hz")
+    step_hz = step.get("hz")
+    check(is_int(step_hz) and step_hz == 60, "profile: the step clock must be 60 Hz")
     check(
         step.get("wall_clock_visible") is False,
         "profile: the cartridge must never see a wall clock",

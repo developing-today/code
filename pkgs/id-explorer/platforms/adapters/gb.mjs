@@ -14,7 +14,7 @@
 //     DMG-compat palette mode on CGB hardware (cgbMode: "dmg-compat"). Rejects
 //     any "gb" save envelope without mutating live state.
 
-import { deepFreeze } from "../system-registry.mjs";
+import { assertDescriptorForSystem, deepFreeze } from "../system-registry.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
 import { sha256Hex } from "../sha256.mjs";
 
@@ -1722,16 +1722,47 @@ export function createGbcAdapter(rawOptions) {
 }
 
 export function createAdapter(rawOptions) {
-  const options = rawOptions && typeof rawOptions === "object" ? rawOptions : null;
-  const rawSysId = options ? options.systemId : undefined; // single read
-  let sysId = rawSysId;
-  if (sysId === undefined || sysId === null || sysId === "") {
-    const rawDesc = options ? options.descriptor : undefined;
-    const descSysId = rawDesc && typeof rawDesc === "object" ? rawDesc.systemId : undefined;
-    sysId = descSysId === undefined || descSysId === null || descSysId === "" ? "gb" : descSysId;
+  if (rawOptions === undefined || rawOptions === null || typeof rawOptions !== "object") {
+    return createGbAdapter(null);
   }
-  if (sysId === "gbc") return createGbcAdapter(options);
-  if (sysId === "gb") return createGbAdapter(options);
-  const label = typeof sysId === "string" ? sysId : typeof sysId;
-  throw new Error(`Unsupported GB/GBC systemId: ${label}`);
+  if (Array.isArray(rawOptions)) {
+    return createGbAdapter(null);
+  }
+  const isDirectDescriptor =
+    !("descriptor" in rawOptions) &&
+    !("systemDescriptor" in rawOptions) &&
+    !("coreWasm" in rawOptions) &&
+    ("limits" in rawOptions ||
+      "capabilities" in rawOptions ||
+      "license" in rawOptions ||
+      "cabinetRoute" in rawOptions ||
+      "displayName" in rawOptions);
+  if (isDirectDescriptor) {
+    const checked = assertDescriptorForSystem(rawOptions, ["gb", "gbc"], "GB/GBC");
+    return checked.systemId === "gbc" ? createGbcAdapter(null) : createGbAdapter(null);
+  }
+
+  const rawSysId = rawOptions.systemId; // single read
+  const rawSysDesc = rawOptions.systemDescriptor; // single read
+  const rawDesc = rawOptions.descriptor; // single read
+
+  if (rawSysId !== undefined && rawSysId !== "gb" && rawSysId !== "gbc") {
+    const label = typeof rawSysId === "string" ? rawSysId : typeof rawSysId;
+    throw new Error(`Unsupported GB/GBC systemId: ${label}`);
+  }
+  let descSysId;
+  const chosenDesc = rawSysDesc !== undefined ? rawSysDesc : rawDesc;
+  if (rawSysDesc !== undefined && rawDesc !== undefined) {
+    assertDescriptorForSystem(rawDesc, ["gb", "gbc"], "GB/GBC");
+  }
+  if (chosenDesc !== undefined) {
+    const checked = assertDescriptorForSystem(chosenDesc, ["gb", "gbc"], "GB/GBC");
+    descSysId = checked.systemId;
+  }
+  if (rawSysId !== undefined && descSysId !== undefined && rawSysId !== descSysId) {
+    throw new Error(`Unsupported GB/GBC systemId: ${rawSysId}`);
+  }
+  const sysId = rawSysId !== undefined ? rawSysId : descSysId !== undefined ? descSysId : "gb";
+  if (sysId === "gbc") return createGbcAdapter(rawOptions);
+  return createGbAdapter(rawOptions);
 }
