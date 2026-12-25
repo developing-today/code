@@ -1964,6 +1964,20 @@
       "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "id.scripts.linux-install-oracle-args",
+      "paths": ["pkgs/id/scripts/linux-install-oracle-args-test.sh"],
+      "invocation": "bash pkgs/id/scripts/linux-install-oracle-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id linux install oracle argument contract tests (#23089)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23089],
+      "notes": "Argument contract, manifest guard and pack refusals of the clean-distro Linux installation oracle; the oracle itself runs in id-e2e-nightly.yml."
+    },
+    {
       "id": "identity.provider.core-static",
       "paths": ["pkgs/identity/provider/core-static-test.sh"],
       "invocation": "bash pkgs/identity/provider/core-static-test.sh",

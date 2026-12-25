@@ -46,7 +46,9 @@ fn omitted_ceiling_never_widens_live_ceiling_on_replay() {
 
     let steps = plan(&manifest, &state);
     assert!(
-        !steps.iter().any(|s| matches!(s, ApplyStep::SetCeiling { .. })),
+        !steps
+            .iter()
+            .any(|s| matches!(s, ApplyStep::SetCeiling { .. })),
         "omitted ceiling field must not plan a SetCeiling step"
     );
 

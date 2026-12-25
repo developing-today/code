@@ -33,9 +33,10 @@ expect match Form.text(entries, "page") {
   in the adapter. `text` requires exactly one text value and accepts empty text,
   while `optional_text` returns `Present(Str)` or `Absent`. `failures` walks a schema
   in declaration order, scanning entries once per name. Nontext values are errors and
-  duplicates take priority. Unknown fields are ignored. Also exposes `text_or`, `all_texts`, `field_names`, `is_valid`,
-  `present_count`, `has_field`, `has_text`, `is_missing`, `is_duplicate`, and
-  `is_not_text`.
+  duplicates take priority. Unknown fields are ignored. Also exposes `text_or`, `all_texts`, `field_names`, `distinct_field_names`,
+  `duplicate_fields`, `non_text_fields`, `unexpected_fields`, `has_unexpected_fields`,
+  `failure_count`, `is_valid`, `present_count`, `has_field`, `has_text`,
+  `is_missing`, `is_duplicate`, and `is_not_text`.
 - **Validate** preserves text exactly. `required` checks a UTF-8 byte limit before
   rejecting empty or ASCII-blank input. `natural` accepts one or more ASCII digits
   within inclusive U64 bounds, including leading zeros (`natural_with_limit` adds a
@@ -48,7 +49,8 @@ expect match Form.text(entries, "page") {
   `first_enabled`, `last_enabled`, `is_focused`, `is_at`, `is_valid_cursor`,
   `enabled_count`, `disabled_count`, `has_enabled`, `all_enabled`,
   `all_disabled`, `can_move_next`, `can_move_previous`, `enabled_indices`,
-  `nth_enabled`, `position_in_enabled`, `ensure_focused`, `focus_or_first`)
+  `nth_enabled`, `position_in_enabled`, `ensure_focused`, `focus_or_first`,
+  `focus_or_last`, `is_first_enabled`, `is_last_enabled`)
   takes a list of enabled
   flags, a cursor (`None` or `At(index)`), a movement and a wrap flag. Map Tab and
   Shift+Tab to `Next` and `Previous`, or choose `First` and `Last` directly. With
@@ -67,13 +69,13 @@ expect match Form.text(entries, "page") {
   `extend` flag), `jump` (`ToStart`/`ToEnd` edge jump with an `extend`
   flag), `toggle` (single-row toggle), `flip` (swaps normalized `anchor`
   and `cursor`), `collapse` (`ToStart`, `ToEnd`, `ToAnchor`, `ToCursor`),
-  `collapse_to_cursor`, `collapse_to_anchor`, `from_bounds` (constructs a forward selection for half-open `[start, end)` clamped to `total`, or `Empty`), `first_row` and `last_row` (`Try(U64, [Empty])`), `intersects` (half-open `[start, end)` overlap check), and `normalize_direction` (reorients an active selection so `anchor <= cursor` while preserving the covered span).
+  `collapse_to_cursor`, `collapse_to_anchor`, `from_bounds` (constructs a forward selection for half-open `[start, end)` clamped to `total`, or `Empty`), `first_row` and `last_row` (`Try(U64, [Empty])`), `is_multi` (two or more rows), `select_single`, `extend_to` (Shift+Click extension preserving anchor), `shift` (translates span up/down by `delta` clamped to `[0, total - 1]`), `expand_by` (expands outward by `delta` on both ends while preserving direction), `contains_range` (checks full coverage of `[start, end)`), `intersects` (half-open `[start, end)` overlap check), `intersection_bounds` (half-open intersection with `[start, end)`), and `normalize_direction` (reorients an active selection so `anchor <= cursor` while preserving the covered span).
 - **Page** returns half-open offsets and zero-based page numbers. `window` clamps
   outdated page numbers, `reveal` finds the page for a row index, and `reflow`
   preserves focus across page-size changes (plus `count`, `is_empty`,
   `first`, `last`, `has_prev`, `has_next`, `prev`, `next`, `advance_by`,
   `retreat_by`, `contains`, `page_of` returning `Try(U64, [ZeroSize, OutOfRange])`,
-  `local_index` / `global_index` returning `OutOfWindow`, `remaining_pages` (pages strictly following this window), `rows_after` (rows in `total` strictly after `end`), `is_first`, and `is_last`). Zero page size produces `Err(ZeroSize)`. Empty lists have zero
+  `local_index` / `global_index` returning `OutOfWindow`, `page_count` (`Try(U64, [ZeroSize])`), `remaining_pages` (pages strictly following this window), `rows_before`, `rows_after` (rows in `total` strictly after `end`), `is_first`, `is_last`, `is_single_page`, `is_full`, `first_row`, `last_row`, `clamp_row`, `prev_row`, `next_row` (each returning `Try(U64, [EmptyWindow])`), `contains_range`, `overlaps_range`, and `page_progress_permille` (`0..=1000`, `1000` when empty)). Zero page size produces `Err(ZeroSize)`. Empty lists have zero
   pages and offsets. Both page calculation and selection use constant space even for
   U64-sized lists.
 
@@ -88,6 +90,8 @@ anchor and keeps the cursor visible when a final page disappears.
 - **`Selection`**: `Range`, `Bounds`.
 - **`Page`**: `Window`.
 - **`Toast`**: `Severity` (`Info`, `Success`, `Warning`, `Error`), `Item`, `Queue`; bounded FIFO notification queue with `init` (`InvalidCapacity`), `push` (`EmptyMessage`, `Exhausted`), `dismiss`, `dismiss_all`, `prune_expired`, `count`, `is_empty`, `has_severity`, and `next_expiry_ms` (`NoneScheduled`).
+- **`Shortcut`**: platform-neutral keyboard shortcut normalization, matching, and labels; types `Modifiers`, `Chord`, and `Platform` (`Mac`, `Other`); presets `none`, `primary_only`, `primary_shift`; helpers `normalize_key`, `chord` (`Try(Chord, [EmptyKey])`), `matches`, `conflicts`, `has_modifier`, and `format_label` (`Cmd+`/`Opt+` on `Mac`, `Ctrl+`/`Alt+` on `Other`).
+- **`Filter`**: ASCII case-insensitive substring and multi-token list filtering with `query_tokens`, `starts_with_ci`, `ends_with_ci`, `contains_ci`, `matches_query`, `matching_indices`, `match_count`, `first_match` (`Try(U64, [NoMatch])`), and `filter_items`.
 - **`Pagination`**: 1-indexed pager state with `new` (`InvalidPageSize`), `total_pages`, `offset`, `item_count_on_page`, `has_prev`, `has_next`, `go_to_page`, `next_page`, `prev_page`, `with_total_items`, and `page_window` (`{ start_page, end_page }`).
 
 The importing test package exercises the public API with `roc test
