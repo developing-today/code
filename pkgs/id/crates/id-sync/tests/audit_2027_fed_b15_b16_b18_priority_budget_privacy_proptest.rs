@@ -237,6 +237,9 @@ proptest! {
         let mut grant_vec = Vector::new();
         grant_vec.insert(Dimension::Hops, hops);
         grant_vec.insert(Dimension::Bytes, bytes);
+        // Every allocation costs the parent one peer slot for the
+        // forward itself, so the grant must carry PeerSlots.
+        grant_vec.insert(Dimension::PeerSlots, 4);
         let mut alloc = ChildAllocator::new(Grant {
             request_id: RequestId(req_id),
             vector: grant_vec,
