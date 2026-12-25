@@ -815,3 +815,353 @@ test("oracle: touch/view.mjs drawTiles renders pixel sprites for entity games, p
     assert.ok(env.texts.some(t => t.text === "§"), "unmapped token falls back to text icon");
   });
 });
+
+test("regression (1A): 8-digit #132245ff forbidden fill is rejected in resolveCliSprite and sanitized in drawPixelSprite", () => {
+  for (const forbidden of ["#132245", "#132245ff", "#132245FF", "#13224580"]) {
+    const sp = resolveCliSprite("roguelike", "@", { theme: { floor: forbidden } });
+    assert.ok(sp);
+    assert.equal(sp.bg, undefined, `theme.floor=${forbidden} must not leak into sprite.bg`);
+
+    const fills = [];
+    const ctx = {
+      set fillStyle(v) { fills.push(v); },
+      fillRect() {},
+    };
+    const drew = drawPixelSprite(ctx, { matrix: ["AA", "AA"], palette: { A: forbidden } }, 0, 0, 16, 16);
+    assert.equal(drew, true);
+    assert.ok(fills.length > 0);
+    for (const fill of fills) {
+      assert.ok(!fill.toLowerCase().startsWith("#132245"), `forbidden fill leaked: ${fill}`);
+    }
+    const expected = "#142346" + forbidden.slice(7);
+    assert.equal(fills[0], expected, `alpha suffix preserved for ${forbidden}`);
+  }
+});
+
+test("regression (1B & 2A): copper-current Y, boids-flock |/-, and orb-merge v resolve cleanly without cross-game leaks", () => {
+  // copper-current Y -> dedicated track_fork sprite (not frog)
+  const fork = resolveCliSprite("platformer-runner", "Y", { id: "copper-current" });
+  assert.ok(fork);
+  assert.equal(fork.name, "track_fork");
+  assert.ok(Object.isFrozen(CLI_SPRITE_LIBRARY.track_fork));
+  assert.ok(Object.isFrozen(CLI_SPRITE_LIBRARY.track_fork.matrix));
+  assert.ok(Object.isFrozen(CLI_SPRITE_LIBRARY.track_fork.palette));
+
+  // boids-flock | and - -> dedicated bird_v / bird_h sprites (not traffic signals)
+  const bv = resolveCliSprite("sim-sandbox", "|", { id: "boids-flock" });
+  const bh = resolveCliSprite("sim-sandbox", "-", { id: "boids-flock" });
+  assert.ok(bv && bh);
+  assert.equal(bv.name, "bird_v");
+  assert.equal(bh.name, "bird_h");
+  assert.notEqual(bv.matrix.join("|"), bh.matrix.join("|"));
+
+  // orb-merge v -> null override short-circuits TYPE_TOKEN_MAP and generic-cli
+  assert.equal(resolveCliSprite("sim-sandbox", "v", { id: "orb-merge" }), null);
+  assert.equal(resolveCliSprite("sim-sandbox", "v", { id: "orb-merge", preserveDigits: true }), null);
+
+  // touch/view.mjs orb-merge renders yellow indicator (▼ at wide width, arc dot at narrow width) and zero car_down rects
+  withFakeDom(env => {
+    const surface = env.makeNode("div");
+    const touch = createTouch("orb-merge", { send: () => {} });
+    assert.ok(touch);
+    const topLine = "|" + " ".repeat(19) + "v" + " ".repeat(20) + "|";
+    const emptyLine = "|" + ".".repeat(40) + "|";
+    const orbLine = "|" + ".".repeat(16) + "11223344" + ".".repeat(16) + "|";
+    const text = [
+      "ORB MERGE  Target: T5 Jade",
+      topLine,
+      emptyLine,
+      orbLine,
+      orbLine,
+    ].join("\n");
+    const rec = { score: 40, phase: "playing", over: false, target_tier: 5, next: [1, 2] };
+    assert.equal(touch.paint(surface, rec, text), true);
+    // At narrow clientWidth=360 (w=9), v draws its #ffd86b indicator without car_down (#fb7185)
+    assert.ok(env.fills.includes("#ffd86b"), "orb-merge v must paint yellow #ffd86b drop indicator");
+    assert.ok(!env.fills.includes("#fb7185"), "orb-merge v must never draw red car_down sprite");
+    // At wide clientWidth=480 (w=12 >= 11), v draws fillText('▼') directly
+    const origCreate = env.document.createElement;
+    env.document.createElement = tag => {
+      const node = origCreate(tag);
+      if (tag === "canvas") node.clientWidth = 480;
+      return node;
+    };
+    env.fills.length = 0;
+    env.rects.length = 0;
+    env.texts.length = 0;
+    const wideSurface = env.makeNode("div");
+    const wideTouch = createTouch("orb-merge", { send: () => {} });
+    assert.equal(wideTouch.paint(wideSurface, rec, text), true);
+    assert.ok(env.texts.some(t => t.text === "▼"), "orb-merge v must render its ▼ drop arrow icon at wide width");
+    assert.ok(!env.fills.includes("#fb7185"), "orb-merge v must never draw red car_down sprite at wide width");
+    const nonBgFills = env.rects.filter(r => r.op === "fillRect");
+    assert.ok(nonBgFills.length <= 1 + 40 * 4, `orb-merge pure-fill board must not draw sprite sub-rects (got ${nonBgFills.length})`);
+  });
+});
+
+test("regression (3A & 3B): extractGameGrid handles ragged/narrow-top Sokoban (records=null) and trimmed turn-0 rogue-fov-dungeon with ram", () => {
+  // 3A-1: Real Sokoban Episode 5 ("Back Room"), trimmed, records === null
+  const sokobanEp5 = [
+    "SOKOBAN episode 5/7 Back Room seed=0",
+    "  #####",
+    "###   #",
+    "# . $ ##",
+    "# #@ . #",
+    "# $  $ #",
+    "##.  ###",
+    " #####",
+    "Moves 0 - pushes 0",
+  ].join("\n");
+  const gEp5 = extractGameGrid("sokoban", sokobanEp5, null);
+  assert.ok(gEp5, "trimmed Sokoban Ep5 must extract");
+  assert.equal(gEp5.rows.length, 7);
+  assert.equal(gEp5.rows[0].length, 8);
+  assert.equal(gEp5.startLine, 1);
+  assert.equal(gEp5.endLine, 7);
+
+  // 3A-2: Uniformly padded narrow-top Sokoban, records === null
+  const sokobanNarrowTop = [
+    "SOKOBAN episode 1/7 Narrow Top seed=0",
+    "  ####    ",
+    "  #..#    ",
+    "###$$#####",
+    "#@  $  . #",
+    "##########",
+    "Moves 0 - pushes 0",
+  ].join("\n");
+  const gNarrow = extractGameGrid("sokoban", sokobanNarrowTop, null);
+  assert.ok(gNarrow, "narrow-top Sokoban must extract all 5 rows");
+  assert.equal(gNarrow.rows.length, 5);
+  assert.equal(gNarrow.rows[0].length, 10);
+
+  // 3B: Trimmed sparse turn-0 rogue-fov-dungeon containing 3-letter 'ram'
+  const rogueTurn0 = [
+    "ROGUE FOV  F1/5  Normal  DEPTH 1  HP 20/20  ATK 5  DEF 2",
+    "LVL 1  XP 0/40  GOLD 0  POT 1  SCR 1  KILLS 0  FOES 6  SCORE 0  HINT 3/3  T0",
+    "",
+    "",
+    "   #######",
+    "   #..@..#",
+    "   #..ram#",
+    "   #.$!?>#",
+    "   #######",
+    "",
+    "Entered Floor 1.",
+  ].join("\n");
+  const gRogue = extractGameGrid("rogue-fov-dungeon", rogueTurn0, null);
+  assert.ok(gRogue, "trimmed turn-0 rogue-fov-dungeon with ram must extract");
+  assert.equal(gRogue.rows.length, 5);
+  assert.equal(gRogue.rows[0].length, 10);
+  assert.equal(gRogue.rows[2].join(""), "   #..ram#");
+
+  // Prose still rejected for both
+  const prose = "Tempo: 120 BPM\nStatus: ready\nScore: 100\nLevel: 1";
+  assert.equal(extractGameGrid("sokoban", prose, null), null);
+  assert.equal(extractGameGrid("rogue-fov-dungeon", prose, null), null);
+});
+
+test("regression (4A–4H): playhouse defaultBoard() parses real Game.roc views cleanly across all 8 fixed formats", () => {
+  // 4A: shikaku dot-only row not shadowed by isBinairoRow
+  {
+    const rec = makeRoundRectOnlyRecorder();
+    const lines = [
+      "SHIKAKU  Easy  0 pts",
+      "[2] .  .  4 ",
+      " .  .  .  . ",
+      " 3  .  .  . ",
+      " .  .  2  . ",
+      "Covered 0 of 16",
+    ];
+    assert.deepEqual(drawPlayhouse(rec.c, "shikaku", lines, { tiles: "dusk" }), [1, 4]);
+    rec.balanced();
+    assert.ok(rec.labels.includes("2") && rec.labels.includes("4") && rec.labels.includes("3"));
+  }
+
+  // 4B: real pipe-puzzle 5-row and 4-row boards with leading/trailing > margins
+  {
+    const rec5 = makeRoundRectOnlyRecorder();
+    const lines5 = [
+      "PIPE PUZZLE  Normal",
+      ">[┏] ━  ┐  │  └  ",
+      "  ┃ (┼) │  ─  ┘  ",
+      "  │  └  ┐  ─  │  ",
+      "  ┗  ─  ┘  │  ─ >",
+      "  ─  │  ┌  ┐  ┘  ",
+      "GOAL: join source row 1 to drain row 4",
+    ];
+    assert.deepEqual(drawPlayhouse(rec5.c, "pipe-puzzle", lines5, { tiles: "dusk" }), [1, 5]);
+    rec5.balanced();
+    assert.ok(!rec5.labels.some(l => l.includes("[") || l.includes("]") || l.includes("(")));
+    assert.ok(rec5.ops.some(o => o.op === "roundRect" && o.r === 0));
+
+    const rec4 = makeRoundRectOnlyRecorder();
+    const lines4 = [
+      "PIPE PUZZLE  Normal",
+      ">[│] ─ (└) ┌  ",
+      "  ┐  ┘  ┼  ┃  ",
+      "  ━  ┗  ┏  ┓  ",
+      "  ┛  ╋  │  ─ >",
+      "GOAL: join source row 1 to drain row 4",
+    ];
+    assert.deepEqual(drawPlayhouse(rec4.c, "pipe-puzzle", lines4, { tiles: "mint" }), [1, 4]);
+    rec4.balanced();
+    assert.ok(!rec4.labels.some(l => l.includes("[") || l.includes("]") || l.includes("(")));
+  }
+
+  // 4C: lantern-logic & window-tax with over-flagged rows (" !") & column-clue footer excluded
+  {
+    const recL = makeRoundRectOnlyRecorder();
+    const lanternLines = [
+      "LANTERN LOGIC  Normal  0 pts",
+      "GOAL: light every switch",
+      " .  L (2) .  .   2",
+      "[.](1! .  .  -   1 !",
+      " .  .  .  L  .   1",
+      " L  . (1) .  .   2",
+      " .  .  .  .  .   0",
+      " 1  1  0  1  0 ",
+      "    !          ",
+      "Too many lanterns where ! shows.",
+    ];
+    assert.deepEqual(drawPlayhouse(recL.c, "lantern-logic", lanternLines, { tiles: "dusk" }), [2, 6]);
+    recL.balanced();
+    assert.ok(recL.labels.includes("1 !"), "over-flagged row clue preserved in waitNotes");
+    assert.ok(recL.labels.includes("2"), "normal row clue preserved in waitNotes");
+
+    const recW = makeRoundRectOnlyRecorder();
+    const windowLines = [
+      "WINDOW TAX  Normal",
+      " .  # (3) .   2",
+      "[.](2! .  -   1 !",
+      " #  .  .  .   1",
+      " .  . (1) .   0",
+      " 1  1  1  0 ",
+    ];
+    assert.deepEqual(drawPlayhouse(recW.c, "window-tax", windowLines, { tiles: "ember" }), [1, 4]);
+    recW.balanced();
+    assert.ok(recW.labels.includes("1 !"));
+
+    // Anchored isBracketRow must not match arbitrary non-board lines beginning with " X "
+    const badLines = [
+      "LANTERN LOGIC",
+      " X  this is prose not a board",
+      " Y  also prose not a board",
+      " Z  still prose not a board",
+    ];
+    assert.equal(drawPlayhouse(makeRoundRectOnlyRecorder().c, "lantern-logic", badLines, { tiles: "dusk" }), null);
+  }
+
+  // 4D: real tower-defense-grid, river-crossing, and reef-rush with ':' rows
+  {
+    const tdLines = [
+      "TOWER DEFENSE  Normal  Wave 1",
+      "...........",
+      "^....+.....",
+      "...........",
+      ">:::::::::>",
+      "...........",
+      "....^..^...",
+      "..^........",
+      "GOAL: hold all 6 waves",
+    ];
+    const recTd = makeRoundRectOnlyRecorder();
+    assert.deepEqual(drawPlayhouse(recTd.c, "tower-defense-grid", tdLines, { tiles: "dusk" }), [1, 7]);
+    recTd.balanced();
+
+    const rcLines = [
+      "RIVER CROSSING  Normal",
+      "#_###!###_#",
+      "=~~===~~~==",
+      "~~~~oo~~ooo",
+      "====~~~==~~",
+      ":::::::::::",
+      "..C....CC..",
+      "...C...CC..",
+      "...C....C..",
+      ":::::Y:::::",
+      "Goal: fill all 3",
+    ];
+    const recRc = makeRoundRectOnlyRecorder();
+    assert.deepEqual(drawPlayhouse(recRc.c, "river-crossing", rcLines, { tiles: "mint" }), [1, 9]);
+    recRc.balanced();
+
+    const reefLines = [
+      "REEF RUSH  Normal",
+      "....:..*...",
+      "..#.:...+..",
+      "....:......",
+      "..*.:..#...",
+      "Goal: collect kelp",
+    ];
+    const recReef = makeRoundRectOnlyRecorder();
+    assert.deepEqual(drawPlayhouse(recReef.c, "reef-rush", reefLines, { tiles: "ember" }), [1, 4]);
+    recReef.balanced();
+    assert.ok(recReef.ops.some(o => o.op === "roundRect" && o.r === 0));
+  }
+
+  // 4E & 4F: real centipede-trail compact letter runs & inline vertical laser '|'
+  {
+    const centipedeLines = [
+      "CENTIPEDE TRAIL  Wave 1",
+      "oooooooooO.....",
+      "....M..........",
+      "........M......",
+      "..M............",
+      "........ooM.ooo",
+      "....M.MM.O..Ooo",
+      ".......|.......",
+      ".......@.......",
+      "Lives 3  Score 0",
+    ];
+    const recC = makeRoundRectOnlyRecorder();
+    assert.deepEqual(drawPlayhouse(recC.c, "centipede-trail", centipedeLines, { tiles: "dusk" }), [1, 8]);
+    recC.balanced();
+    assert.ok(!recC.labels.includes(".."), "inline '|' laser row must NOT be split into '..' text labels");
+    assert.ok(recC.ops.some(o => o.op === "roundRect" && o.r === 0));
+  }
+
+  // 4G: real orbit-arcade with "Ring N (P/beat) " prefix
+  {
+    const orbitLines = [
+      "GRAVITY GUNNER  Normal  0 pts",
+      "Ring 3 (1/beat) ....o.....*.......",
+      "Ring 2 (2/beat) A.....o.........*.",
+      "Ring 1 (3/beat) ..o........*......",
+      "Satellites 6  Hull 3  Fuel 5",
+    ];
+    const recO = makeRoundRectOnlyRecorder();
+    assert.deepEqual(drawPlayhouse(recO.c, "orbit-arcade", orbitLines, { tiles: "dusk" }), [1, 3]);
+    recO.balanced();
+    assert.ok(recO.ops.some(o => o.op === "roundRect" && o.r === 0));
+  }
+
+  // 4H: real wildfire-spread & epidemic-grid 2-char cursor-prefixed pair rows
+  {
+    const wildfireLines = [
+      "WILDFIRE SPREAD  Normal",
+      ">T T \" , o * =",
+      " T , \" o . * =",
+      " , o T \" = . T",
+      "Wind light, blowing north",
+    ];
+    const recWf = makeRoundRectOnlyRecorder();
+    assert.deepEqual(drawPlayhouse(recWf.c, "wildfire-spread", wildfireLines, { tiles: "dusk" }), [1, 3]);
+    recWf.balanced();
+    assert.ok(!recWf.labels.includes(">T"), "wildfire cursor cell >T must render as sprite, not '>T' text");
+    assert.ok(recWf.ops.some(o => o.op === "roundRect" && o.r === 0));
+
+    const epidemicLines = [
+      "EPIDEMIC GRID  Normal",
+      ">o o * . o o",
+      " o * o o . o",
+      " . o o * o o",
+      "Untouched 12 of 18",
+    ];
+    const recEp = makeRoundRectOnlyRecorder();
+    assert.deepEqual(drawPlayhouse(recEp.c, "epidemic-grid", epidemicLines, { tiles: "mint" }), [1, 3]);
+    recEp.balanced();
+    assert.ok(!recEp.labels.includes(">o"), "epidemic cursor cell >o must render as sprite, not '>o' text");
+    assert.ok(recEp.ops.some(o => o.op === "roundRect" && o.r === 0));
+  }
+});
+

@@ -5,6 +5,15 @@
 const FORBIDDEN_FILL = "#132245";
 const HEX_COLOR_RE = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
 
+function isForbiddenFill(hex) {
+  return typeof hex === "string" && hex.toLowerCase().startsWith(FORBIDDEN_FILL);
+}
+
+function sanitizeForbiddenFill(hex) {
+  if (!isForbiddenFill(hex)) return hex;
+  return "#142346" + hex.slice(FORBIDDEN_FILL.length);
+}
+
 export const CLI_GAME_TYPES = Object.freeze([
   "roguelike",
   "snake",
@@ -2807,6 +2816,39 @@ const RAW_SPRITES = {
     "..BWWB..",
     "..BWWB..",
   ], { B: "#0284c7", W: "#68dffa" }),
+
+  track_fork: defSprite([
+    "CY....YC",
+    ".CY..YC.",
+    "..CYYC..",
+    "...YY...",
+    "..SYYS..",
+    "...YY...",
+    "..SYYS..",
+    "...YY...",
+  ], { C: "#f97316", Y: "#ffd86b", S: "#94a3b8" }),
+
+  bird_v: defSprite([
+    "...YY...",
+    "..BBBB..",
+    ".WWBBWW.",
+    "WWBBBBWW",
+    "W..BB..W",
+    "...BB...",
+    "..S..S..",
+    "........",
+  ], { Y: "#ffd86b", B: "#38bdf8", W: "#e0f2fe", S: "#0284c7" }),
+
+  bird_h: defSprite([
+    "...WW...",
+    "..WW....",
+    ".SBB....",
+    "SBBBBBY.",
+    "SBBBBBY.",
+    ".SBB....",
+    "..WW....",
+    "...WW...",
+  ], { Y: "#ffd86b", B: "#38bdf8", W: "#e0f2fe", S: "#0284c7" }),
 };
 
 export const CLI_SPRITE_LIBRARY = Object.freeze(RAW_SPRITES);
@@ -3381,6 +3423,7 @@ const GAME_ID_OVERRIDES = Object.freeze({
     "@": "cart_runner",
     "=": "track_rail",
     "F": "checkered_flag",
+    "Y": "track_fork",
   }),
   "core-arena": Object.freeze({
     "@": "cyber_hero",
@@ -3497,6 +3540,11 @@ const GAME_ID_OVERRIDES = Object.freeze({
     "<": "fish_left",
     "^": "bolt_up",
     "v": "bolt_down",
+    "|": "bird_v",
+    "-": "bird_h",
+  }),
+  "orb-merge": Object.freeze({
+    "v": null,
   }),
 });
 
@@ -3614,7 +3662,7 @@ function formatHexRgb(r, g, b) {
     .map(v => v.toString(16).padStart(2, "0"))
     .join("");
   // Guarantee forbidden fill #132245 can never be produced by blending.
-  return hex.toLowerCase() === FORBIDDEN_FILL ? "#142346" : hex;
+  return isForbiddenFill(hex) ? "#142346" : hex;
 }
 
 function blendHex(baseHex, tintHex, strength = 0.25) {
@@ -3667,6 +3715,7 @@ export function resolveCliSprite(gameType, token, options = {}) {
 
   if (normId && Object.hasOwn(GAME_ID_OVERRIDES, normId) && Object.hasOwn(GAME_ID_OVERRIDES[normId], key)) {
     spriteName = GAME_ID_OVERRIDES[normId][key];
+    if (spriteName === null) return null;
   }
 
   if (!spriteName && typeof gameType === "string" && Object.hasOwn(TYPE_TOKEN_MAP, gameType)) {
@@ -3694,7 +3743,7 @@ export function resolveCliSprite(gameType, token, options = {}) {
     palette,
   };
 
-  if (theme && typeof theme.floor === "string" && theme.floor.toLowerCase() !== FORBIDDEN_FILL) {
+  if (theme && typeof theme.floor === "string" && !isForbiddenFill(theme.floor)) {
     result.bg = theme.floor;
   }
   return result;
@@ -3746,7 +3795,7 @@ export function drawPixelSprite(ctx, sprite, x, y, w, h, options = {}) {
       return null;
     }
     let resolved = tint ? blendHex(base, tint, tintStrength) : base;
-    if (resolved.toLowerCase() === FORBIDDEN_FILL) resolved = "#142346";
+    if (isForbiddenFill(resolved)) resolved = sanitizeForbiddenFill(resolved);
     colorCache.set(ch, resolved);
     return resolved;
   };

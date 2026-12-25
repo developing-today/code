@@ -334,21 +334,27 @@ function extractCartRunnerGrid(lines) {
 }
 
 function extractRogueFovGrid(lines) {
-  const rowRe = /^[ #@.,>*$!?+^rgamW]{12,64}$/;
+  const rowRe = /^[ #@.,>*$!?+^rgamW]{5,64}$/;
   let bestStart = -1, bestLen = 0;
   let curStart = -1, curLen = 0;
-  const isCandidate = line => rowRe.test(line);
+  const isCandidate = line => {
+    const clean = line.replace(/\r$/, "");
+    if (!rowRe.test(clean)) return false;
+    if (clean.trim().length > 0 && !/[#@.,>*$!?+^]/.test(clean) && /[a-z]{3,}/i.test(clean)) return false;
+    return true;
+  };
   const commit = () => {
-    if (curLen >= 5 && curLen > bestLen) {
+    if (curLen >= 3 && curLen > bestLen) {
       const joined = lines.slice(curStart, curStart + curLen).join("");
-      if (joined.includes("@") || joined.includes("#")) {
+      const nonSpace = new Set([...joined].filter(ch => ch !== " "));
+      if (joined.includes("#") && nonSpace.size >= 2) {
         bestStart = curStart;
         bestLen = curLen;
       }
     }
   };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line = lines[i].replace(/\r$/, "");
     if (isCandidate(line)) {
       if (curLen === 0) curStart = i;
       curLen++;
@@ -359,11 +365,51 @@ function extractRogueFovGrid(lines) {
     }
   }
   commit();
-  if (bestStart < 0 || bestLen < 5) return null;
-  const slice = lines.slice(bestStart, bestStart + bestLen);
-  const width = Math.max(12, ...slice.map(r => r.length));
+  if (bestStart < 0 || bestLen < 3) return null;
+  const slice = lines.slice(bestStart, bestStart + bestLen).map(r => r.replace(/\r$/, ""));
+  const width = Math.max(5, ...slice.map(r => r.length));
   const rows = slice.map(r => [...r.padEnd(width, " ")]);
-  const tokenSet = new Set(rows.flat().map(t => t.trim()));
+  const tokenSet = new Set(rows.flat().map(t => t.trim()).filter(Boolean));
+  if (tokenSet.size < 2) return null;
+  return {
+    startLine: bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+  };
+}
+
+function extractSokobanGrid(lines) {
+  const rowRe = /^[ #@+$*.]{3,64}$/;
+  let bestStart = -1, bestLen = 0;
+  let curStart = -1, curLen = 0;
+  const commit = () => {
+    if (curLen >= 3 && curLen > bestLen) {
+      const joined = lines.slice(curStart, curStart + curLen).join("");
+      const nonSpace = new Set([...joined].filter(ch => ch !== " "));
+      if (joined.includes("#") && nonSpace.size >= 2) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    if (rowRe.test(line) && line.trim().length >= 2) {
+      if (curLen === 0) curStart = i;
+      curLen++;
+    } else {
+      commit();
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  commit();
+  if (bestStart < 0 || bestLen < 3) return null;
+  const slice = lines.slice(bestStart, bestStart + bestLen).map(r => r.replace(/\r$/, ""));
+  const width = Math.max(3, ...slice.map(r => r.length));
+  const rows = slice.map(r => [...r.padEnd(width, " ")]);
+  const tokenSet = new Set(rows.flat().map(t => t.trim()).filter(Boolean));
   if (tokenSet.size < 2) return null;
   return {
     startLine: bestStart,
@@ -377,6 +423,15 @@ export function extractGameGrid(id, text, records) {
   const unwrapped = unwrapScreenText(text);
   const displayText = unwrapped.text;
   const lines = displayText.replace(/\r/g, "").split("\n");
+  if (id === "sokoban") {
+    const hasRecGrid = records && typeof records === "object" &&
+      (Array.isArray(records.grid) || Array.isArray(records.cells) || Array.isArray(records.rows));
+    if (hasRecGrid) {
+      const fromRec = extractTextGrid(displayText, records);
+      if (fromRec) return fromRec;
+    }
+    return extractSokobanGrid(lines) ?? extractTextGrid(displayText, records);
+  }
   if (id === "defender-scroll") return extractDefenderGrid(lines) ?? extractTextGrid(displayText, records);
   if (id === "sonar-hunt") return extractSonarHuntGrid(lines) ?? extractTextGrid(displayText, records);
   if (id === "lunar-lander") return extractLunarLanderGrid(displayText, lines, records);

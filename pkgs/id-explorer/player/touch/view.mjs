@@ -184,8 +184,7 @@ function drawTiles(canvas, tiles, id = "") {
     const isDefaultWallOrWater = !customFillWall && !look?.[ch]?.fill && (ch === "#" || ch === "~");
     const allowSprite = Math.min(w, h) >= 4 && ch !== " " && (ch !== "." || Boolean(look?.[ch]?.icon)) && (
       isTetrominoBlock ||
-      (!pureFillGame && (Boolean(icon) || isDefaultWallOrWater)) ||
-      (pureFillGame && Boolean(icon))
+      (!pureFillGame && (Boolean(icon) || isDefaultWallOrWater))
     );
     if (allowSprite) {
       const sprite = resolveCliSprite(gameType, ch, { id, preserveDigits });
