@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9673 - IPv6 Hop-by-Hop Options Processing Procedures
 
 - **Batch / Track**: 21513-b669 / Track B (B886-B888)
-- **Primary Source**: IETF RFC 9673, *IPv6 Hop-by-Hop Options Processing Procedures*, Proposed Standard, October 2024 (Updates RFC 8200)
+- **Primary Source**: IETF RFC 9673, _IPv6 Hop-by-Hop Options Processing Procedures_, Proposed Standard, October 2024 (Updates RFC 8200)
 - **Authors / Area**: R. Hinden, G. Fairhurst, 6MAN Working Group / Internet Area
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9673/ (DOI: 10.17487/RFC9673)
 - **References**: Refs #21513, Refs #18437, Refs #20785

@@ -3,13 +3,14 @@
 - **Track / Cells**: Track G (`G883-G885`)
 - **Batch**: `21513-b668` (`offset-producer-seat`)
 - **Refs**: `#21513`, `#18437`, `#20785`
-- **Primary Source**: IJ. Wijnands, M. Mishra (Ed.), K. Raza, Z. Zhang, and A. Gulko, *Multipoint LDP Extensions for Multi-Topology Routing*, IETF RFC 9658, Proposed Standard, October 2024, https://www.rfc-editor.org/info/rfc9658/ (DOI: `10.17487/RFC9658`, updates RFC 7307)
+- **Primary Source**: IJ. Wijnands, M. Mishra (Ed.), K. Raza, Z. Zhang, and A. Gulko, _Multipoint LDP Extensions for Multi-Topology Routing_, IETF RFC 9658, Proposed Standard, October 2024, https://www.rfc-editor.org/info/rfc9658/ (DOI: `10.17487/RFC9658`, updates RFC 7307)
 
 ## 1. Summary of Primary Source
 
 RFC 9658 (MPLS Working Group, Routing Area) extends Multipoint LDP (mLDP, RFC 6388) so point-to-multipoint (P2MP) and multipoint-to-multipoint (MP2MP) Label Switched Paths (LSPs) can be scoped to a specific Multi-Topology Routing (MTR) topology and IGP Algorithm (IPA, such as Flexible Algorithm per RFC 9350).
 
 Key protocol specifications:
+
 - **2-Tuple Sub-Topology Scope `{MT-ID, IPA}`**: Updates RFC 7307 by allocating 8 bits of the previously 16-bit Reserved field in the `MT IP` and `MT IPv6` address families to carry an 8-bit `IPA` identifier (from the IANA IGP Algorithm Types registry).
 - **MT-Scoped MP FEC Elements**: Embeds `{MT-ID, IPA}` directly in the root-node address encoding of P2MP (`0x6`), MP2MP-up (`0x7`), MP2MP-down (`0x8`), and Typed Wildcard (`0x5`, RFC 5918) FEC elements, as well as MVPN PMSI tunnel identifiers (RFC 6514). Because the tuple is part of the FEC itself, each MP LSP receives a unique local label without needing separate per-topology label forwarding tables.
 - **MT Multipoint Capability (`0x0510`)**: Defines a new LDP capability TLV (IANA LDP TLV Type `0x0510`) negotiated at session initialization or dynamically (RFC 5561) to announce topology-scoped mLDP support, while preserving End-of-LIB convergence signaling (RFC 5919).
