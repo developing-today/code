@@ -35,3 +35,4 @@ This supplement synthesizes [The Cargo Book: `cargo update`](https://doc.rust-la
 ## 6. References
 
 - [The Cargo Book: `cargo update`](https://doc.rust-lang.org/cargo/commands/cargo-update.html)
+- **Unscoped vs scoped behavior**: Running bare `cargo update` refreshes every dependency in `Cargo.lock` to the latest compatible version (creating `Cargo.lock` if absent). Passing one or more package specs (`cargo update foo bar`) triggers a *conservative update*: only the named `SPEC` is updated, its transitive dependencies move only if required to satisfy the updated `SPEC`, and all unrelated crates remain locked at their current versions.

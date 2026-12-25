@@ -25,10 +25,15 @@ Rows and columns are numbered from 1 in text commands.
 | stdio, text | `fill <row> <col>`, `mark <row> <col>`, `clear <row> <col>`                                                                      |
 | stdio, text | `row <row> <pattern>`: set a whole row, `#` filled, `x` marked, `.` unknown                                                      |
 | stdio, text | `reset` repeats the deal; `new <seed> [5\|10\|15]` deals again                                                                   |
+| stdio, text | `undo` takes back a move; `hint` fills one picture cell (costs score); `next` after a win deals the next size up              |
+| web, world  | Button row under the grid: `[Undo] [Hint] [Next] [Reset] [New 5] [New 10] [New 15]` by tap/click                                |
 | web, world  | Tap a cell (primary) to fill or clear it; secondary click marks or clears it. Pointer `x` is the column and `y` the row, from 0. |
 
 The view prints the column clues above the grid and the row clues to its
 left, with `ok` beside every line whose filled cells already match its clue.
+Live arcade score: +10 per correct fill, +25 per finished line, −15 per
+wrong fill, −30 per hint, plus a size bonus on the win; mistakes and
+finished lines are shown in the status line.
 Illegal moves (out of range, malformed, a cell already in that state, or
 any move after the win) leave the state unchanged.
 

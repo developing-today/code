@@ -37,3 +37,7 @@ This supplement synthesizes the TLS `application_layer_protocol_negotiation` ext
 ## 5. Sources
 
 - [RFC 7301: Transport Layer Security (TLS) Application-Layer Protocol Negotiation Extension -- RFC Editor](https://www.rfc-editor.org/info/rfc7301/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Cross-protocol confusion on shared TLS listeners | Dispatching application data by payload sniffing rather than the negotiated `ServerHello` ALPN value | Dispatch handlers strictly from the TLS-negotiated ALPN token and forbid switching protocols mid-connection |
+| Unregistered or conflicting protocol IDs | Inventing ad-hoc ALPN strings that collide with IANA-registered tokens | Use IANA-registered ALPN Protocol IDs (e.g., `http/1.1`, `h2`, `h3`, `doq`) or namespace private tokens explicitly |

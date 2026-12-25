@@ -41,3 +41,8 @@ This supplement synthesizes Enrollment over Secure Transport (`EST`) endpoints, 
 - [RFC 8295: EST Extensions -- RFC Editor](https://www.rfc-editor.org/info/rfc8295/)
 - [RFC 9148: EST-coaps -- RFC Editor](https://www.rfc-editor.org/info/rfc9148/)
 - [RFC 9152: SODP Server Interfaces -- RFC Editor](https://www.rfc-editor.org/info/rfc9152/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Enrollment hijacking via HTTP redirect | Using a default HTTP client that automatically follows `301`/`302`/`307` redirects on `/.well-known/est/*` | Disable automatic HTTP redirects in EST clients and fail closed on any `3xx` response per RFC 7030 Section 3.2.1 |
+| Trusting arbitrary WebPKI CAs for device enrollment | Validating EST servers against the OS global root store instead of an explicit TA database | Pin an explicit EST Trust Anchor database and enforce `id-kp-cmcRA` EKU on EST/RA server certificates |
+| Private key exposure during provisioning | Defaulting to `/serverkeygen` instead of on-device key generation | Generate private keys locally on the device (ideally in TPM/HSM) and use `/simpleenroll` + `/simplereenroll` |

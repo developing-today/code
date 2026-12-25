@@ -26,3 +26,4 @@ Because WebSocket frames are asynchronous and can carry interleaved requests, re
 
 - Always include a unique `"id"` on every pipelined `"Request"` frame and correlate replies strictly by `"requestId"` rather than assuming FIFO ordering across concurrent server workers.
 - Bound inbound frame sizes and enforce `permessage-deflate` decompression limits to prevent zip-bomb memory amplification on long-lived WebSocket sessions.
+  - K. Murchison, *A JSON Meta Application Protocol (JMAP) Subprotocol for WebSocket*, RFC 8887 (Proposed Standard, August 2020): https://www.rfc-editor.org/info/rfc8887/

@@ -149,6 +149,30 @@ clock = |key|
         }
     }
 
+# Solo arcade mode: C launches against the CPU tug. Helm 64 ('@', moored)
+# on B is the CPU sentinel: each tick the CPU searches every helm code,
+# sails it in simulation, and picks the one that gains the most distance
+# with the fewest new snags (bursting only when trailing A). The chosen
+# code enters the tape like any human command, so replays stay canonical.
+cpu_score : Tug, U8 -> U64
+cpu_score = |boat, code| {
+    next = sail(boat, code)
+    gained = next.distance - boat.distance
+    snagged = if next.snag == "" { 0 } else { 1 }
+    gained * 10 + (1 - snagged) * 5
+}
+
+cpu_code : Model -> U8
+cpu_code = |m| {
+    codes = if m.b.distance + 2 <= m.a.distance and m.b.bursts > 0 {
+        [65, 66, 67, 68, 69, 70, 71, 72, 73]
+    } else {
+        [65, 66, 67, 68, 69, 70]
+    }
+    List.fold(codes, 65, |best, code|
+        if valid(m.b, code) and cpu_score(m.b, code) > cpu_score(m.b, best) { code } else { best })
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(0) }
@@ -157,13 +181,20 @@ update = |m, _pid, key|
         if key == "w" or key == "i" {
             launched = { ..moored, helm: 65 }
             { ..m, a: launched, b: launched }
+        } else if key == "c" {
+            { ..m, a: { ..moored, helm: 65 }, b: moored }
         } else { m }
     } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "x" {
         { ..m, a: steer(m.a, key) }
-    } else if key == "i" or key == "j" or key == "k" or key == "l" or key == "m" {
+    } else if (key == "i" or key == "j" or key == "k" or key == "l" or key == "m") and m.b.helm != 64 {
         { ..m, b: steer(m.b, key) }
     } else if clock(key) {
-        race(m, m.a.helm, m.b.helm)
+        if m.b.helm == 64 {
+            next = race(m, m.a.helm, cpu_code(m))
+            { ..next, b: { ..next.b, helm: 64 } }
+        } else {
+            race(m, m.a.helm, m.b.helm)
+        }
     } else { m }
 
 channel : Tug, Str, Str, U64 -> Str
@@ -200,7 +231,8 @@ view = |m| {
     board = Str.join_with(rows, "\n")
     status =
         if over(m) { if winner(m) == "draw" { "Tie! reset to rematch" } else { "${winner(m)} wins! reset to rematch" } }
-        else if m.a.helm == 64 { "W or I starts both. Tow a/b to =" }
+        else if m.a.helm == 64 { "C solo vs CPU. W/I two-player. Tow to =" }
+        else if m.b.helm == 64 { "CPU tug racing. Keep clear of # and |" }
         else { "Keep tug and tow clear of # and |" }
     ticks = elapsed(m).to_str()
     left = panel(m.a, "A")
@@ -254,7 +286,7 @@ restore = |text| {
         indices = List.map_with_index(tape, |_z, i| i)
         m = List.fold(indices, init(0), |prior, i|
             if i % 2 == 0 { race(prior, byte_at(tape, i), byte_at(tape, i + 1)) } else { prior })
-        candidate = if over(m) or !valid(m.a, a) or !valid(m.b, b) { m } else {
+        candidate = if !(valid(m.a, a) or a == 64) or !(valid(m.b, b) or b == 64) { m } else {
             { ..m, a: pending(m.a, a), b: pending(m.b, b) }
         }
         if snapshot(candidate) == text { candidate } else { init(0) }
@@ -300,3 +332,12 @@ expect restore("D2AA") == init(0)
 expect restore("D1AAA") == init(0)
 expect restore("D1AAGAGAGA") == init(0)
 expect restore("${snapshot(finish)}AA") == init(0)
+
+# Solo CPU oracles: C launches a CPU tug that sails itself, avoids the
+# opening pilings better than a straight helm, and replays canonically.
+solo_dash : Model
+solo_dash = run(List.concat(["c"], List.repeat("tick", 18)))
+expect solo_dash.b.helm == 64 and solo_dash.b.distance >= 10
+expect restore(snapshot(solo_dash)) == solo_dash
+expect run(["c", "j", "tick"]).b.helm == 64
+expect Str.contains(view(run(["c"])), "CPU tug")

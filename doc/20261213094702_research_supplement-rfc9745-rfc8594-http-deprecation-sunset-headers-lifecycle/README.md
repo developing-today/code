@@ -42,3 +42,8 @@ Both headers are **non-behavior-altering runtime hints** that communicate resour
 - [RFC 9745: The Deprecation HTTP Response Header Field -- RFC Editor](https://www.rfc-editor.org/info/rfc9745/)
 - [RFC 8594: The Sunset HTTP Header Field -- RFC Editor](https://www.rfc-editor.org/info/rfc8594/)
 - [What are the Deprecation and Sunset headers for retiring APIs? -- Safeguard.sh](https://safeguard.sh/resources/blog/api-deprecation-and-sunset-headers-explained)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Clients fail to parse `Deprecation` header | Emitting an RFC 8594 HTTP-date string or legacy boolean `true` instead of an RFC 9651 Structured Field Date | Serialize `Deprecation` strictly as an `@<unix-seconds>` Structured Field Date per RFC 9745, and `Sunset` as an HTTP-date per RFC 8594 |
+| Deprecated endpoint lingers indefinitely as shadow API | Emitting `Deprecation` without a firm `Sunset` date or caller telemetry | Pair `Deprecation` + `Link; rel="deprecation"` with traffic-by-caller logging, then attach `Sunset` once a firm decommission date is set |
+| Security regressions on deprecated endpoints | Dropping auth/rate-limit updates on old API versions prior to sunset | Keep full security middleware active on deprecated routes until traffic drains and routes are removed |

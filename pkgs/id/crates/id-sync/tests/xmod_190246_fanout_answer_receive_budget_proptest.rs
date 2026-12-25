@@ -49,11 +49,13 @@ proptest! {
             + usize::from(status.leaves_partial());
         prop_assert_eq!(buckets, 1);
 
-        // Local-only collector produces a local-only complete answer.
+        // Local-only collector produces a local-only answer; with no remotes
+        // asked, the current design records no completeness verdict.
         let local_only = FanoutCollector::new("local".to_owned(), local_items.clone(), 10, deadline);
         let ans_local = local_only.finish();
         prop_assert!(ans_local.is_local_only());
-        prop_assert!(ans_local.is_complete());
+        prop_assert!(ans_local.completeness.is_none());
+        prop_assert!(!ans_local.is_complete());
         prop_assert!(!ans_local.is_partial());
         prop_assert_eq!(ans_local.unanswered_count(), 0);
 

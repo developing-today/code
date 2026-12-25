@@ -17,6 +17,7 @@ test('oracle: preferred defaults match Screenshot #44 and include dragWalk and g
     gamepadAction:0,
     gamepadJump:1,
     gamepadRun:5,
+    chatButton:'bottom',
   })
 })
 test('untrusted stale settings cannot lock out all movement or break the camera',()=>{

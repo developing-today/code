@@ -57,3 +57,8 @@ distributed.
 
 - RFC 9591 -- The Flexible Round-Optimized Schnorr Threshold (FROST) Protocol for Two-Round Schnorr Signatures (IRTF CFRG, June 2024):
   https://www.rfc-editor.org/info/rfc9591/
+| Phase | Actors | Outputs & State Rules |
+| --- | --- | --- |
+| **Round 1 (Commitment)** | Each selected participant `P_i` (`>= t` signers) | Generates a fresh pair of secret nonces `(hiding_nonce, binding_nonce)` from secure randomness + public commitments `(D_i, E_i)`; stores nonces locally and sends commitments to the Coordinator |
+| **Round 2 (Signature Share)** | Coordinator + participants `P_i` | Coordinator broadcasts `(message, commitment_list)`; each `P_i` computes binding factor via domain-separated hashes (`H1`..`H5`), produces its signature share `z_i`, and **immediately deletes** its stored nonces |
+| **Aggregation** | Coordinator (untrusted for unforgeability) | Verifies each signature share against Round 1 commitments (identifying misbehaving signers) and aggregates them into a single standard Schnorr signature `(R, z)` |

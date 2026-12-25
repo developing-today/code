@@ -58,3 +58,10 @@ the authoritative defense.
   https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html
 - W3C Secure Web Application Guidelines (SWAG) -- Section 1.8 Framing Restrictions:
   https://www.w3.org/community/reports/swag/CG-FINAL-secure-webapp-guidelines-20261005/
+| Mechanism | Supported Policies | Precedence & Limitations |
+| --- | --- | --- |
+| **`Content-Security-Policy: frame-ancestors`** | `'none'`, `'self'`, or multiple `<host-source>` / `<scheme-source>` allowlist entries | **Obsoletes `X-Frame-Options`**: modern browsers ignore `X-Frame-Options` whenever `frame-ancestors` is present; validates **every** ancestor in a nested frame chain |
+| **`X-Frame-Options` (RFC 7034)** | `DENY`, `SAMEORIGIN` (legacy `ALLOW-FROM` is obsolete and non-interoperable across browsers) | Informational RFC; cannot express multi-origin allowlists; useful only as a legacy fallback (e.g., Internet Explorer) alongside `frame-ancestors` |
+- **Inbound vs Outbound Confusion**: `frame-ancestors` controls *who may embed
+  this document*, whereas `frame-src` controls *which URLs this document may
+  embed in its own iframes*.

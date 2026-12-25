@@ -30,3 +30,10 @@ In production logical backup workflows, operators commonly pair `pg_dumpall --gl
 - **Multi-Connection Authentication**: Because `pg_dumpall` opens an initial connection plus one connection per database, interactive password prompts repeat for every database; use `~/.pgpass` or certificate/GSSAPI auth in automated jobs.
 - **Least-Privilege Role Escalation (`--role=rolename`)**: Connects as a regular login user (`-U`) and executes `SET ROLE rolename` after authentication, supporting environments that prohibit direct superuser login.
 - **Durability (`--no-sync`)**: By default `pg_dumpall` fsyncs output files safely to disk; `--no-sync` is intended only for disposable test runs and must not be used for production backups.
+| Flag | Scope / Effect | Typical Use Case |
+| --- | --- | --- |
+| `-g` / `--globals-only` | Dumps only roles and tablespaces (no databases). | Paired with parallel `pg_dump -Fd -j` + `pg_restore -j` for fast cluster migrations. |
+| `-r` / `--roles-only` | Dumps only roles (no databases or tablespaces). | Migrating accounts into managed cloud PostgreSQL where custom tablespaces are disallowed. |
+| `--no-tablespaces` | Omits `CREATE TABLESPACE` and tablespace assignment statements. | Restoring onto hosts with different mount layouts or default tablespaces. |
+| `-O` / `--no-owner` | Omits `ALTER ... OWNER TO` statements. | Allowing non-superuser restores where the connecting user takes ownership of restored objects. |
+| `--no-table-access-method` / `--no-toast-compression` | Omits explicit table access method or TOAST compression clauses. | Cross-version or storage-engine migrations using target cluster defaults. |

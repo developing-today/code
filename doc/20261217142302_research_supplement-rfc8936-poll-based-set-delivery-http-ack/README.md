@@ -36,3 +36,4 @@ The transmitter responds with HTTP `200 OK` and a JSON object containing:
 - Verify poll clients support `maxEvents: 0` for clean final acknowledgement drains during shutdown.
 - Ensure `setErrs` is strictly limited to SET syntax/signature/validation failures and never leaks downstream domain state.
 - Confirm deduplication on `jti` is idempotent across repeated redeliveries when an `ack` request times out.
+- **At-least-once delivery**: Because a recipient validates and persists received SETs *before* sending `ack` in a subsequent poll, network failures after `200 OK` cause unacknowledged SETs to be redelivered on the next poll. Recipients must deduplicate by `jti`.

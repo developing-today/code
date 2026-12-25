@@ -1,11 +1,12 @@
 # Twin-Stick Arena
 
-A horde room shooter for `id`. You move and fire in two independent directions inside an 18 by 10 room, against five fixed waves that come through four doors.
+A horde room shooter for `id`. You move and fire in two independent directions inside an 18 by 10 room, against five fixed waves that come through four doors — and, if you clear them, generated endless waves that keep growing.
 
 ## Controls
 
-- **Move:** `w`, `a`, `s` and `d`, or `move n` through `move nw` for any of eight directions; `x` or `move stop` stands still.
-- **Fire:** `i`, `j`, `k` and `l`, or `fire n` through `fire nw`; `o` or `fire stop` holds fire.
+- **Move:** `q w e` / `a s d` / `z x c` for all eight directions from the keyboard (`s`/`x` stops), or `move n` through `move nw`.
+- **Fire:** `7 8 9` / `4 5 6` / `1 2 3` the same way (`5`/`o` holds fire), `i`, `j`, `k` and `l` for cardinals, or `fire n` through `fire nw`.
+- **Continue:** after clearing wave 5, `c`/`continue` banks an extra life (max nine) and deals generated wave 6, escalating from there.
 - **Clock:** the program subscribes to `time.tick` every 50 ms. `tick` and `step N` (up to 1000) move it without a host, and `reset` starts the seed again.
 
 Both directions stay set until you change them. You move one cell a tick and fire every third tick while a slot is free in a pool of six projectiles, each flying two cells a tick.
@@ -27,7 +28,7 @@ Both directions stay set until you change them. You move one cell a tick and fir
 
 Every fourth tick the next queued enemy enters through a door picked from the seed. Kills score times the multiplier, and clearing a wave adds 1000 times its number, then ten quiet ticks before the next.
 
-You have five lives. A touch costs one, resets the multiplier and sends you back to the centre with 20 ticks of shield, while the chasers and spinners in the room fall back into the door queue. Clearing wave 5 wins.
+You have five lives. A touch costs one, resets the multiplier and sends you back to the centre with 20 ticks of shield, while the chasers and spinners in the room fall back into the door queue. Clearing wave 5 wins; continuing deals endless generated waves (more chasers/spinners, a third spawner from wave 8).
 
 ## Determinism
 

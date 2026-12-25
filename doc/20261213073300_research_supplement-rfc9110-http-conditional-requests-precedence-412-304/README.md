@@ -43,3 +43,8 @@ When a server receives multiple conditional headers on the same request, RFC 911
 
 - [RFC 9110: HTTP Semantics (Section 13) -- IETF Datatracker](https://datatracker.ietf.org/doc/html/rfc9110)
 - [Conditional Requests: ETag, If-None-Match, and 304](https://medium.com/@annxsa/conditional-requests-in-php-etag-if-none-match-and-the-304-youre-not-sending-78480a934b5c)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Stale client receives `304 Not Modified` after content changed | Server evaluates `If-Modified-Since` before or despite `If-None-Match` | Strictly ignore `If-Modified-Since` whenever `If-None-Match` is present (RFC 9110 Section 13.2.2) |
+| Weak ETag silently accepted on conditional write | Using weak comparison for `If-Match` instead of strong comparison | Enforce strong comparison for `If-Match` (reject `W/"..."`) and weak comparison for `If-None-Match` |
+| Lost update despite `If-Match` header | Non-atomic check-then-write between HTTP layer and storage layer | Push the expected ETag/version token into the database `UPDATE ... WHERE version = ...` clause |

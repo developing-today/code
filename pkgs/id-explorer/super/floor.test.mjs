@@ -436,3 +436,31 @@ test('The floor follows the shared game, chess moves, checker colors and crowns,
   state.chess={...chess,flipped:true}
   assert.deepEqual(paint(),{...moved,rotations:[Math.PI]})
 })
+
+test('Oracle • bounds(x,y) returns tight room plans for all 7 rooms (not exterior), immutable copies, and east-to-west Backroom south-wall fixture order (#28237)',()=>{
+  const expected=[
+    ['Arcade',-700,1000,{name:'Arcade',left:-1460,top:220,right:-72,bottom:1840}],
+    ['Backroom',400,1300,{name:'Backroom',left:-72,top:780,right:840,bottom:1840}],
+    ['Backroom',0,400,{name:'Backroom',left:-72,top:220,right:840,bottom:1840}],
+    ['Atrium',-400,2200,{name:'Atrium',left:-1460,top:1840,right:840,bottom:2640}],
+    ['Reception',-550,2950,{name:'Reception',left:-1460,top:2640,right:840,bottom:3792}],
+    ['Bar',-400,4500,{name:'Bar',left:-1460,top:3792,right:840,bottom:5336}],
+    ['Den',2000,800,{name:'Den',left:840,top:220,right:3072,bottom:1300}],
+    ['Hall',1500,2800,{name:'Hall',left:840,top:220,right:3072,bottom:5336}],
+    ['Hall',900,1500,{name:'Hall',left:840,top:220,right:3072,bottom:5336}],
+  ]
+  for(const [name,x,y,want] of expected){
+    const got=bounds(x,y)
+    assert.equal(room(x,y),name)
+    assert.deepEqual(got,want,`tight bounds mismatch for ${name} at (${x},${y})`)
+    got.left=-99999
+    assert.deepEqual(bounds(x,y),want,`mutating returned bounds for ${name} must not corrupt floor plan`)
+  }
+  // Doc #1 & #28237 east-to-west South wall order: L-counter (SE corner) -> sink -> fridge.
+  const shelves=all('shelf')
+  const sink=all('sink')[0]
+  const fridge=all('fridge')[0]
+  const southCounter=shelves.find(s=>s.w>s.h)
+  assert.ok(southCounter&&southCounter.x>sink.x&&sink.x>fridge.x,'Backroom south-wall fixtures run east->west: L-counter -> sink -> fridge')
+})
+

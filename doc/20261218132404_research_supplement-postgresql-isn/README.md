@@ -42,3 +42,4 @@ Real-world catalogs frequently contain historical misprinted barcodes with inval
   2. Verify wildcard `'0-393-04002-?'::isbn` computes the exact check digit `X`.
   3. Verify `isn_weak(true)` accepts an invalid check digit, outputs a trailing `!`, returns `is_valid(...) = false`, and transitions to `is_valid(...) = true` after `make_valid(...)`.
   4. Verify `ean13` -> `isbn13` cast succeeds for `978-...` and fails for non-ISBN prefixes such as `977-...`.
+- **Primary Source**: PostgreSQL Documentation, *F.21. isn -- data types for international standard numbers (ISBN, ISMN, ISSN, EAN13, UPC)* -- https://www.postgresql.org/docs/current/isn.html

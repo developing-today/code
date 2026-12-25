@@ -34,3 +34,4 @@ Both `cargo install` and `cargo uninstall` resolve the active installation root 
 ## 4. Spec-Gen and Verification Implications
 
 - CLI lifecycle specs for Rust toolchains should explicitly assert the 5-level installation root precedence chain and handle `--no-track` untracked binaries cleanly rather than assuming every executable under `$CARGO_HOME/bin` is registered for `cargo uninstall`.
+  - The Cargo Book: *Configuration* (`https://doc.rust-lang.org/cargo/reference/config.html`).

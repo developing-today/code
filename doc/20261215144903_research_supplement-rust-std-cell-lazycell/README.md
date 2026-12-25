@@ -33,3 +33,11 @@
 
 - Prefer `LazyCell` over `LazyLock` inside `thread_local!` or single-threaded structs to avoid unnecessary synchronization.
 - Use `LazyCell::get` / `get_mut` in destructors or diagnostics where triggering lazy initialization or panicking on a poisoned cell is undesirable.
+| API | Stabilization | Behavior |
+| --- | --- | --- |
+| `LazyCell::new(f)` | `1.80.0` (`const`) | Constructs an uninitialized `LazyCell` storing initializer `f`. |
+| `LazyCell::force(&cell)` / `Deref` | `1.80.0` | Initializes on first access and returns `&T`. |
+| `DerefMut` | `1.89.0` | Initializes on first access and returns `&mut T`. |
+| `LazyCell::force_mut(&mut cell)` | `1.94.0` | Explicitly forces initialization and returns `&mut T`. |
+| `LazyCell::get(&cell)` / `get_mut(&mut cell)` | `1.94.0` | Non-forcing inspection; returns `Some(&T)` / `Some(&mut T)` if initialized, or `None` if uninitialized or poisoned. |
+| `From<T>` | `1.96.0` | Constructs an already-initialized `LazyCell` from `T`. |
