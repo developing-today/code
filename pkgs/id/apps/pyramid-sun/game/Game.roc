@@ -158,12 +158,43 @@ canonical = |key|
     else if key == "pin" or key == "pair" or key == "king" or key == "enter" or key == "space" { "x" }
     else if key == "sun" { "z" }
     else if key == "rotate" or key == "wheel" { "w" }
+    else if key == "hint" { "h" }
     else { key }
+
+# Hint moves the cursor to a free king, else a free card that pairs
+# with the sun, else a free card that pairs with another free card.
+hint_target : Model -> U64
+hint_target = |m| {
+    cells = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    rank = |i| at(m.cards, i) / 4
+    kings = List.keep_if(cells, |i| free(m, i) and rank(i) == 13)
+    sun = List.keep_if(cells, |i| free(m, i) and rank(i) + at(m.reserve, 0) / 4 == 13)
+    pairs = List.keep_if(cells, |i| free(m, i) and List.any(cells, |j| j != i and free(m, j) and rank(i) + rank(j) == 13))
+    List.first(List.concat(List.concat(kings, sun), pairs)) ?? m.pos
+}
+
+# Undo replays the journal without its last entry.
+undo_step : Model -> Model
+undo_step = |m| {
+    bytes = Str.to_utf8(m.journal)
+    kept = List.drop_last(bytes, 3)
+    steps = List.map_with_index(kept, |_b, i| i)
+    List.fold(steps, init(m.seed), |state, i|
+        if i % 3 == 0 {
+            prior = position(state, number(kept, i + 1), number(kept, i + 2))
+            update(prior, 1, char_at(kept, i))
+        } else {
+            state
+        }
+    )
+}
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     key = canonical(raw)
     if key == "reset" { init(m.seed) }
+    else if key == "undo" { if m.journal == "" { m } else { undo_step(m) } }
+    else if key == "h" and m.phase == "in_progress" { { ..m, pos: hint_target(m) } }
     else if key == "next" and m.phase != "in_progress" { init(m.seed + 1) }
     else if m.phase != "in_progress" { m }
     else if key == "a" { { ..m, pos: (m.pos + 9) % 10 } }
@@ -204,7 +235,7 @@ view = |m| {
         else if rank + at(m.cards, m.choice) / 4 == 13 { "x pair" }
         else { "Need sum 13" }
     pin = face(at(m.cards, m.choice))
-    "${title}\n${wheel}\n${top}\n${base}\nPin ${pin}   ${status}\nControls: a/d move  x pin/pair/K  z use sun  w rotate  reset\n[< left] [> right] [Pin x] [Sun z] [Rotate w] [Next next] [Reset reset]\nLegend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty"
+    "${title}\n${wheel}\n${top}\n${base}\nPin ${pin}   ${status}\nControls: a/d move  x pin/pair/K  z use sun  w rotate  h hint  undo  reset\n[< left] [> right] [Pin x] [Sun z] [Rotate w] [Hint hint] [Undo undo] [Next next] [Reset reset]\nLegend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty"
 }
 
 records : Model -> Str
@@ -281,7 +312,7 @@ expect {
 # Oracle: controls legend names every accepted command and glyph without ANSI escapes.
 expect {
     v = view(init(0))
-    Str.contains(v, "Controls: a/d move  x pin/pair/K  z use sun  w rotate  reset")
+    Str.contains(v, "Controls: a/d move  x pin/pair/K  z use sun  w rotate  h hint  undo  reset")
     and Str.contains(v, "Legend: > cursor  + pin  ! both  A=1 J=11 Q=12 K=13  -- empty")
     and !Str.contains(v, "\u(001b)")
 }
@@ -306,3 +337,15 @@ expect update(init(0), 1, "left") == update(init(0), 1, "a")
     and Str.contains(view(init(0)), "[Pin x]")
     and Str.contains(view(init(0)), "Score 0")
     and Str.contains(view(play(init(0), "wwwwwwwwwww")), "DANGER last daylight")
+
+# Lane SM: hint finds a playable card; undo replays without the
+# last journal entry, including after dusk.
+expect {
+    m = init(0)
+    hinted = update(m, 1, "hint")
+    free(hinted, hinted.pos) and Str.contains(view(m), "[Hint hint]")
+    and update(m, 1, "undo") == m
+    and update(play(m, "xdx"), 1, "undo").cleared == 0
+    and update(play(m, "wwwwwwwwwwww"), 1, "undo").phase == "in_progress"
+    and restore(snapshot(update(play(m, "xdxw"), 1, "undo"))) == update(play(m, "xdxw"), 1, "undo")
+}
