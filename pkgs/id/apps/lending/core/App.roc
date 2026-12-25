@@ -23,7 +23,7 @@ ChallengeState : {
     hints : U64,
 }
 
-RestoredDesk : { loans : List(Loan), challenge : ChallengeState, message : Str, ok : Bool }
+RestoredDesk : { loans : List(Loan), challenge : ChallengeState }
 
 idle_challenge : ChallengeState
 idle_challenge = { status: 0, round_num: 0, score: 0, lives: 3, streak: 0, hints: 0 }
@@ -57,7 +57,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = { init, update, view, layout, records, wants, snapshot: kept_snapshot, restore: kept_restore }
 
     stdio_program : {
         init : U64 -> Model,
@@ -726,9 +726,6 @@ snapshot = |model| {
             { key: "equipment", value: RocJson.String(loan.equipment_code) },
             { key: "borrower", value: RocJson.String(loan.borrower_code) },
         ]))) },
-        # The status line is published in records, so a checkpoint keeps it.
-        { key: "message", value: RocJson.String(model.message) },
-        { key: "ok", value: RocJson.Bool(model.ok) },
     ]
     match RocJson.encode(RocJson.Object(List.concat(base_fields, challenge_json_fields(model.challenge)))) {
         Ok(text) => text
@@ -793,7 +790,7 @@ restore_document = |initial, text| match RocJson.decode(text) {
         if json_str_or(doc, "format", "") == "id.lending-desk.loans.v1" {
             match RocJson.as_array(json_value_or(doc, "loans")) {
                 Ok(rows) => match restore_rows(initial, rows) {
-                    Ok(loans) => Ok({ loans: loans, challenge: restore_challenge(doc), message: RocJson.get_string_or(doc, "message", "Local sample loans restored."), ok: RocJson.get_bool_or(doc, "ok", Bool.True) })
+                    Ok(loans) => Ok({ loans: loans, challenge: restore_challenge(doc) })
                     Err(_) => Err(BadSnapshot)
                 }
                 Err(_) => Err(BadSnapshot)
@@ -816,10 +813,45 @@ restore = |text| {
         rejected
     } else {
         match restore_document(initial, text) {
-            Ok(restored) => { ..initial, loans: restored.loans, challenge: restored.challenge, message: restored.message, ok: restored.ok }
+            Ok(restored) => { ..initial, loans: restored.loans, challenge: restored.challenge, message: "Local sample loans restored." }
             Err(_) => rejected
         }
     }
+}
+
+
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry the status line, so the program's snapshot
+## keeps it on a line after the desk JSON. The desk snapshot itself is
+## unchanged, and a snapshot without the line restores as before.
+status_marker : Str
+status_marker = "\n#status "
+
+kept_snapshot : Model -> Str
+kept_snapshot = |model| {
+    flag = if model.ok { "1 " } else { "0 " }
+    Str.concat(Str.concat(Str.concat(snapshot(model), status_marker), flag), Str.join_with(Str.split_on(model.message, "\n"), " "))
+}
+
+kept_restore : Str -> Model
+kept_restore = |text| {
+    parts = Str.split_on(text, status_marker)
+    body = List.first(parts) ?? ""
+    status = List.last(parts) ?? ""
+    restored = restore(body)
+    if List.len(parts) == 2 and (Str.starts_with(status, "1 ") or Str.starts_with(status, "0 ")) and snapshot(restored) == body {
+        { ..restored, ok: Str.starts_with(status, "1 "), message: Str.drop_prefix(Str.drop_prefix(status, "1 "), "0 ") }
+    } else {
+        restore(text)
+    }
+}
+
+## A checkpoint keeps the status line, and the desk JSON stays as it was.
+expect {
+    lent = update_line(init(0), "lend DRILL-01 BORROWER-ALICE")
+    back = kept_restore(kept_snapshot(lent))
+    back.message == lent.message and back.ok == lent.ok and snapshot(back) == snapshot(lent)
+    and kept_restore(snapshot(lent)) == restore(snapshot(lent))
 }
 
 form_event : Str, Str, Str -> Str
