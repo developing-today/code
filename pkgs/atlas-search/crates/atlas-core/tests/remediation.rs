@@ -899,7 +899,11 @@ fn progress_round_trips_so_an_interrupted_run_can_resume() {
     let mut foreign = resumed.clone();
     foreign.format = "atlas-remediation-purge-progress/v0".to_string();
     let foreign_path = temp_path("foreign-progress");
-    write_progress(&foreign_path, &foreign).expect("write foreign");
+    std::fs::write(
+        &foreign_path,
+        serde_json::to_vec(&foreign).expect("serialize foreign record"),
+    )
+    .expect("write foreign record");
     assert!(
         read_progress(&foreign_path).is_err(),
         "a foreign progress format must be refused"
