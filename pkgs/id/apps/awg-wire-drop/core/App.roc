@@ -75,12 +75,12 @@ metric = [
 ]
 
 ## Lengths in mm, current in mA, voltage in mV, limit in tenths of a percent.
-Model : { size : [NoSize, Picked(Size)], metal : [Copper, Aluminium], run : U64, current : U64, volts : U64, most : U64, message : Str, ok : Bool, ch_active : Bool, ch_done : Bool, ch_won : Bool, ch_solved : Bool, ch_hinted : Bool, ch_round : U64, ch_score : U64, ch_streak : U64, ch_lives : U64, ch_seed : U64 }
+Model : { size : [NoSize, Picked(Size)], metal : [Copper, Aluminium], run : U64, current : U64, volts : U64, most : U64, message : Str, ok : Bool, game_level : U64, game_score : U64, game_lives : U64, game_tries : U64, game_status : U64, game_hints : U64, game_streak : U64, game_pick : U64 }
 
 title = "Wire Gauge Ampacity & Voltage-Drop Calculator"
 app_id = "awg-wire-drop"
-help = "Enter wire <gauge> like wire 12 or wire 4/0 for AWG, or wire 2.5mm2 for metric, then run <metres> (or run 50ft) one way, current <amps> and volts <supply>. Also metal copper|aluminium and max <percent> for the drop to size for. Resistance is at 20°C. Arcade: [Challenge] [Hint] [Next] [Help] — type challenge for a 5-round wire-sizing quiz, answer <gauge> (or guess), hint (-25 points), next to advance or skip."
-arcade_idle = "Arcade [Challenge] [Hint] [Next] [Help]: type challenge for a 5-round wire-sizing quiz (Score 0, Goal 400)."
+help = "Enter wire <gauge> like wire 12 or wire 4/0 for AWG, or wire 2.5mm2 for metric, then run <metres> (or run 50ft) one way, current <amps> and volts <supply>. Also metal copper|aluminium and max <percent> for the drop to size for. Resistance is at 20°C. Challenge: play starts 8 rounds; guess <n> or a bare number answers, + / - and up / down move the pick, hint helps for points, next restarts after a win or loss, quit leaves."
+arcade_idle = "Challenge: type play for 8 rounds, guess the exact answer, hint helps, next restarts."
 
 limit : U64
 limit = 512
@@ -125,12 +125,13 @@ layout = |model, _w, _h| {
     }
     body = List.prepend(rows, calculator)
     Ui.render_json(Ui.doc(title, Ui.document([Ui.page(title, body)]), [
+        Ui.action("play", "play", "Play"),
+        Ui.action("guess", "guess", "Guess"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Next"),
         Ui.action("example", "example", "Try an example"),
         Ui.action("reset", "reset", "Start over"),
         Ui.action("help", "help", "How to use"),
-        Ui.action("challenge", "challenge", "Challenge"),
-        Ui.action("hint", "hint", "Hint"),
-        Ui.action("next", "next", "Next"),
     ]))
 }
 
@@ -141,7 +142,7 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 init : U64 -> Model
-init = |_seed| { size: NoSize, metal: Copper, run: 0, current: 0, volts: 12000, most: 30, message: help, ok: Bool.True, ch_active: Bool.False, ch_done: Bool.False, ch_won: Bool.False, ch_solved: Bool.False, ch_hinted: Bool.False, ch_round: 0, ch_score: 0, ch_streak: 0, ch_lives: 0, ch_seed: 0 }
+init = |_seed| { size: NoSize, metal: Copper, run: 0, current: 0, volts: 12000, most: 30, message: help, ok: Bool.True, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| if Str.starts_with(raw, "{") and Str.count_utf8_bytes(raw) <= limit {
@@ -163,7 +164,9 @@ value_of = |doc, key| match RocJson.get(doc, key) {
 }
 
 calculate : Model, RocJson -> Model
-calculate = |model, doc| {
+calculate = |model, doc| if model.game_status == 1 {
+    Commands.fail(model, paused_text(model))
+} else {
     values = match RocJson.get(doc, "values") {
         Ok(fields) => fields
         Err(_) => RocJson.Null
@@ -192,12 +195,35 @@ update_line = |model, raw| match Commands.read(raw, limit) {
     Multiline => Commands.fail(model, "Enter one command at a time.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
-    Example => List.fold([["wire", "12"], ["run", "15"], ["current", "10"], ["volts", "12"]], init(0), apply)
+    Example => if model.game_status == 1 { Commands.fail(model, paused_text(model)) } else { List.fold([["wire", "12"], ["run", "15"], ["current", "10"], ["volts", "12"]], init(0), apply) }
     Submit(words) => apply(model, words)
 }
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match words {
+apply = |model, words| if model.game_status == 1 and List.contains(["wire", "metal", "run", "current", "volts", "max"], List.get(words, 0) ?? "") {
+    Commands.fail(model, paused_text(model))
+} else match words {
+    ["play"] => challenge_route(model, words)
+    ["start"] => challenge_route(model, words)
+    ["next"] => challenge_route(model, words)
+    ["again"] => challenge_route(model, words)
+    ["hint"] => challenge_route(model, words)
+    ["clue"] => challenge_route(model, words)
+    ["score"] => challenge_route(model, words)
+    ["quit"] => challenge_route(model, words)
+    ["stop"] => challenge_route(model, words)
+    ["+"] => challenge_route(model, words)
+    ["-"] => challenge_route(model, words)
+    ["up"] => challenge_route(model, words)
+    ["down"] => challenge_route(model, words)
+    ["more"] => challenge_route(model, words)
+    ["less"] => challenge_route(model, words)
+    ["enter"] => challenge_route(model, words)
+    ["go"] => challenge_route(model, words)
+    ["guess"] => challenge_route(model, words)
+    ["guess", _] => challenge_route(model, words)
+    ["answer"] => challenge_route(model, words)
+    ["answer", _] => challenge_route(model, words)
     ["wire", text] => pick(model, text)
     ["wire", text, metal_text] => match metal_of(metal_text) {
         Ok(metal) => {
@@ -226,17 +252,7 @@ apply = |model, words| match words {
         Ok(tenths) if tenths >= 1 and tenths <= 500 => Commands.succeed({ ..model, most: tenths }, "Sizing for a drop of at most ${tenths_text(tenths)}% out and back.")
         _ => Commands.fail(model, "Give max a percentage from 0.1 to 50 with one decimal, like max 3.")
     }
-    ["challenge"] => start_challenge(model)
-    ["challenge", "restart"] => start_challenge(model)
-    ["restart"] => start_challenge(model)
-    ["answer", text] => answer_challenge(model, text)
-    ["guess", text] => answer_challenge(model, text)
-    ["answer", text, "awg"] => answer_challenge(model, text)
-    ["guess", text, "awg"] => answer_challenge(model, text)
-    ["hint"] => hint_challenge(model)
-    ["next"] => next_challenge(model)
-    ["skip"] => next_challenge(model)
-    _ => Commands.fail(model, help)
+    _ => challenge_fallback(model, words)
 }
 
 metal_of : Str -> Try([Copper, Aluminium], Str)
@@ -480,218 +496,218 @@ calculator_lines = |model| match model.size {
     }
 }
 
-# --- Arcade challenge ---
-# A fixed, seeded 5-round quiz: name the thinnest AWG gauge whose drop out
-# and back stays within the limit, using the same test as advice above.
-# Correct: 100 + 10 per current streak. Hint: -25, once per round.
-# Wrong answer or skipping with next: -1 of 3 lives. Goal: 400 points.
-
-challenge_params : U64 -> { run : U64, current : U64, volts : U64, most : U64, metal : [Copper, Aluminium] }
-challenge_params = |round| match round {
-    1 => { run: 15000, current: 10000, volts: 12000, most: 30, metal: Copper }
-    2 => { run: 30000, current: 20000, volts: 24000, most: 30, metal: Copper }
-    3 => { run: 50000, current: 30000, volts: 48000, most: 20, metal: Copper }
-    4 => { run: 75000, current: 40000, volts: 120000, most: 20, metal: Aluminium }
-    _ => { run: 100000, current: 50000, volts: 230000, most: 10, metal: Copper }
-}
-
-challenge_resistance : [Copper, Aluminium], Size -> U64
-challenge_resistance = |metal, size| match metal {
-    Copper => size.copper
-    Aluminium => size.aluminium
-}
-
-challenge_answer : U64 -> Size
-challenge_answer = |round| {
-    params = challenge_params(round)
-    allowed = params.volts * params.most * 1000000000
-    match List.find_first(awg, |s| 2 * challenge_resistance(params.metal, s) * params.current * params.run <= allowed) {
-        Ok(fit) => fit
-        Err(_) => { label: "4/0 AWG", area: 10722, copper: 160805, aluminium: 263614, copper_amps: [195, 230, 260], aluminium_amps: [150, 180, 205] }
-    }
-}
-
+# --- Challenge mode ---
+## Eight escalating rounds over this calculator's own tables and formulas.
+## Guess the exact whole-number answer: three tries a round, three lives a
+## campaign, hints shave the award, streaks raise it. Status: 0 idle,
+## 1 playing, 2 won, 3 lost. The calculator pauses while a round is live.
 challenge_prompt : U64 -> Str
-challenge_prompt = |round| {
-    params = challenge_params(round)
-    "Level ${round.to_str()}/5: ${metal_name(params.metal)} run ${thousandths(params.run)} m one way, ${thousandths(params.current)} A, ${thousandths(params.volts)} V supply, max ${tenths_text(params.most)}% drop out and back. Answer with the thinnest AWG gauge, like answer 4 or answer 2/0."
-}
+challenge_prompt = |level| if level == 1 { "12 AWG copper: NEC 310.16 ampacity at 60°C, in whole amps?" } else if level == 2 { "14 AWG copper: resistance at 20°C in whole mΩ/m, rounded?" } else if level == 3 { "12 AWG copper, 10 A over 15 m one way: one conductor drops how many whole mV, rounded?" } else if level == 4 { "That run out and back on a 12 V supply: drop in tenths of a percent, rounded (130 means 13.0%)?" } else if level == 5 { "10 AWG copper, 20 A, 25 m one way: out-and-back drop in whole mV, rounded?" } else if level == 6 { "12 AWG aluminium, 15 A, 20 m one way: out-and-back drop in whole mV, rounded?" } else if level == 7 { "4 AWG copper, 60 A, 50 m one way: out-and-back drop in whole mV, rounded?" } else if level == 8 { "8 AWG aluminium, 30 A, 35 m one way: out-and-back drop in whole mV, rounded?" } else { "No round." }
 
-challenge_status : Model -> Str
-challenge_status = |model| {
-    danger = if model.ch_active and model.ch_lives == 1 { " DANGER: 1 life left!" } else { "" }
-    "Arcade Level ${model.ch_round.to_str()}/5 | Score ${model.ch_score.to_str()}/400 Goal | Streak ${model.ch_streak.to_str()} | Lives ${model.ch_lives.to_str()}${danger}"
+challenge_answer : U64 -> U64
+challenge_answer = |level| if level == 1 { 20 } else if level == 2 { 8 } else if level == 3 { 782 } else if level == 4 { 130 } else if level == 5 { 3277 } else if level == 6 { 5125 } else if level == 7 { 4891 } else if level == 8 { 7095 } else { 0 }
+
+challenge_hint : U64 -> Str
+challenge_hint = |level| if level == 1 { "First NEC 310.16 column for 12 AWG copper; also its breaker limit." } else if level == 2 { "About 8.286 mΩ/m." } else if level == 3 { "5.211 mΩ/m x 10 A x 15 m is about 0.78 V." } else if level == 4 { "Double the one-way drop; about 13% of 12 V." } else if level == 5 { "3.277 mΩ/m x 20 A x 50 m of wire." } else if level == 6 { "Aluminium is 8.542 mΩ/m here; x 15 A x 40 m of wire." } else if level == 7 { "0.815 mΩ/m x 60 A x 100 m of wire." } else if level == 8 { "Aluminium is 3.379 mΩ/m here; x 30 A x 70 m of wire." } else { "No hint." }
+
+paused_text : Model -> Str
+paused_text = |model| "The calculator is paused during round ${model.game_level.to_str()}/8 - guess, hint, or quit first."
+
+challenge_score_text : Model -> Str
+challenge_score_text = |model| if model.game_status == 1 {
+    "Score: ${model.game_score.to_str()}  Round: ${model.game_level.to_str()}/8  Lives: ${model.game_lives.to_str()}  Tries: ${model.game_tries.to_str()}  Streak: ${model.game_streak.to_str()}  Pick: ${model.game_pick.to_str()}"
+} else if model.game_status == 2 {
+    "YOU WIN! Final score: ${model.game_score.to_str()}. Type next to play again."
+} else if model.game_status == 3 {
+    "GAME OVER. Final score: ${model.game_score.to_str()}. Type next to retry."
+} else {
+    "No game running. Type play to start the 8-round challenge."
 }
 
 challenge_lines : Model -> List(Str)
-challenge_lines = |model| if model.ch_active {
-    prompt = if model.ch_solved {
-        if model.ch_round >= 5 { "Final round solved. Type next for the result." } else { "Round solved. Type next for Level ${(model.ch_round + 1).to_str()}." }
-    } else {
-        challenge_prompt(model.ch_round)
-    }
-    [challenge_status(model), prompt, "[Challenge] [Hint] [Next] [Help]"]
-} else if model.ch_done {
-    outcome = if model.ch_won { "YOU WIN!" } else { "GAME OVER" }
-    ["Arcade ${outcome} | Score ${model.ch_score.to_str()}/400 Goal | Streak ${model.ch_streak.to_str()} | Lives ${model.ch_lives.to_str()}", "Type challenge, restart or next to play again. [Challenge] [Hint] [Next] [Help]"]
-} else {
+challenge_lines = |model| if model.game_status == 0 {
     [arcade_idle]
-}
-
-start_challenge : Model -> Model
-start_challenge = |model| {
-    seed = model.ch_seed + 1
-    started = { ..model, ch_active: Bool.True, ch_done: Bool.False, ch_won: Bool.False, ch_solved: Bool.False, ch_hinted: Bool.False, ch_round: 1, ch_score: 0, ch_streak: 0, ch_lives: 3, ch_seed: seed }
-    Commands.succeed(started, "Challenge started (seed ${seed.to_str()}): Score 0/400 Goal, Lives 3. ${challenge_prompt(1)} [Challenge] [Hint] [Next] [Help]")
-}
-
-finish_challenge : Model, Bool -> Model
-finish_challenge = |model, won| {
-    done = { ..model, ch_active: Bool.False, ch_done: Bool.True, ch_won: won }
-    outcome = if won { "YOU WIN!" } else { "GAME OVER" }
-    text = "${outcome} Final Score ${done.ch_score.to_str()}/400 Goal, Streak ${done.ch_streak.to_str()}, Lives ${done.ch_lives.to_str()}. Type challenge, restart or next to play again. [Challenge] [Hint] [Next] [Help]"
-    if won { Commands.succeed(done, text) } else { Commands.fail(done, text) }
-}
-
-answer_challenge : Model, Str -> Model
-answer_challenge = |model, text| if !model.ch_active {
-    Commands.fail(model, "No challenge running. Type challenge to start. [Challenge] [Hint] [Next] [Help]")
-} else if model.ch_solved {
-    Commands.fail(model, "Round already solved. Type next to continue. [Challenge] [Hint] [Next] [Help]")
+} else if model.game_status == 1 {
+    danger = if model.game_lives == 1 or model.game_tries == 1 { ["DANGER: last ${if model.game_lives == 1 { "life" } else { "try" }} - a wrong guess costs ${if model.game_tries == 1 { "a life" } else { "a try" }}!"] } else { [] }
+    List.concat(["GOAL round ${model.game_level.to_str()}/8: ${challenge_prompt(model.game_level)}", challenge_score_text(model), "Guess with guess <n> or a bare number; + / - moves the pick by 1, up / down by 10, guess commits it."], danger)
 } else {
-    match size_of(text) {
-        Err(_) => Commands.fail(model, "Answer with an AWG gauge like answer 4 or answer 2/0 (no life lost).")
-        Ok(size) => {
-            fit = challenge_answer(model.ch_round)
-            if size.label == fit.label {
-                points = 100 + 10 * model.ch_streak
-                scored = { ..model, ch_solved: Bool.True, ch_score: model.ch_score + points, ch_streak: model.ch_streak + 1 }
-                Commands.succeed(scored, "Correct! ${fit.label} earns +${points.to_str()} points. Score ${scored.ch_score.to_str()}/400 Goal, Streak ${scored.ch_streak.to_str()}, Lives ${scored.ch_lives.to_str()}. Type next to continue.")
-            } else {
-                lives = if model.ch_lives > 0 { model.ch_lives - 1 } else { 0 }
-                hurt = { ..model, ch_streak: 0, ch_lives: lives }
-                if lives == 0 {
-                    finish_challenge(hurt, Bool.False)
-                } else {
-                    danger = if lives == 1 { " DANGER: 1 life left!" } else { "" }
-                    Commands.fail(hurt, "Wrong — ${size.label} drops too much. Lives ${lives.to_str()} left.${danger} Try again, or hint (-25 points).")
-                }
-            }
+    [challenge_score_text(model)]
+}
+
+challenge_start : Model -> Model
+challenge_start = |model| { ..model, game_level: 1, game_score: 0, game_lives: 3, game_tries: 3, game_status: 1, game_hints: 0, game_streak: 0, game_pick: 1, ok: Bool.True, message: "Round 1/8: ${challenge_prompt(1)} Guess the exact whole number." }
+
+challenge_quit : Model -> Model
+challenge_quit = |model| if model.game_status == 0 {
+    Commands.fail(model, "No game running. Type play to start the 8-round challenge.")
+} else {
+    { ..model, game_level: 0, game_score: 0, game_lives: 3, game_tries: 3, game_status: 0, game_hints: 0, game_streak: 0, game_pick: 1, ok: Bool.True, message: "Left the challenge at round ${model.game_level.to_str()}/8 with score ${model.game_score.to_str()}. Type play to start again, or use the calculator." }
+}
+
+challenge_hint_cmd : Model -> Model
+challenge_hint_cmd = |model| if model.game_status != 1 {
+    Commands.fail(model, "No round live. Type play to start the challenge.")
+} else {
+    { ..model, game_hints: model.game_hints + 1, ok: Bool.True, message: "Hint (-15 award): ${challenge_hint(model.game_level)}" }
+}
+
+challenge_adjust : Model, U64, Bool -> Model
+challenge_adjust = |model, step, up| if model.game_status != 1 {
+    Commands.fail(model, "No round live. Type play to start the challenge.")
+} else {
+    pick_now = if up { model.game_pick + step } else if model.game_pick > step { model.game_pick - step } else { 1 }
+    { ..model, game_pick: pick_now, ok: Bool.True, message: "Pick: ${pick_now.to_str()}. Type guess to commit it, or + / - to move it." }
+}
+
+challenge_guess : Model, U64 -> Model
+challenge_guess = |model, guess| {
+    if model.game_status != 1 {
+        Commands.fail(model, "No round live. Type play to start the challenge, then guess <n>.")
+    } else if guess == challenge_answer(model.game_level) {
+        award = 60 + 20 * model.game_tries + 10 * model.game_level + 25 * model.game_streak
+        paid = if award > 15 * model.game_hints { award - 15 * model.game_hints } else { 40 }
+        score = model.game_score + paid
+        if model.game_level >= 8 {
+            { ..model, game_score: score, game_status: 2, game_streak: model.game_streak + 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. YOU WIN! Final score: ${score.to_str()}. Type next to play again." }
+        } else {
+            next_level = model.game_level + 1
+            { ..model, game_level: next_level, game_score: score, game_tries: 3, game_hints: 0, game_streak: model.game_streak + 1, game_pick: 1, ok: Bool.True, message: "Correct! +${paid.to_str()} points. Round ${next_level.to_str()}/8: ${challenge_prompt(next_level)}" }
+        }
+    } else {
+        answer = challenge_answer(model.game_level)
+        gap = if guess > answer { guess - answer } else { answer - guess }
+        near = if gap * 10 <= answer { "Close! " } else { "" }
+        direction = if guess < answer { "too low" } else { "too high" }
+        if model.game_tries > 1 {
+            tries = model.game_tries - 1
+            { ..model, game_tries: tries, game_pick: guess, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction}. ${tries.to_str()} tries left this round." }
+        } else if model.game_lives > 1 {
+            lives = model.game_lives - 1
+            { ..model, game_lives: lives, game_tries: 3, game_streak: 0, game_pick: 1, game_hints: 0, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction} - round failed, the answer was ${answer.to_str()}. ${lives.to_str()} lives left; same round again: ${challenge_prompt(model.game_level)}" }
+        } else {
+            { ..model, game_lives: 0, game_tries: 0, game_status: 3, game_streak: 0, ok: Bool.True, message: "${near}${guess.to_str()} is ${direction} - the answer was ${answer.to_str()}. GAME OVER. Final score: ${model.game_score.to_str()}. Type next to retry." }
         }
     }
 }
 
-hint_challenge : Model -> Model
-hint_challenge = |model| if !model.ch_active {
-    Commands.fail(model, "No challenge running. Type challenge to start. [Challenge] [Hint] [Next] [Help]")
-} else if model.ch_solved {
-    Commands.fail(model, "Round already solved. Type next to continue. [Challenge] [Hint] [Next] [Help]")
-} else if model.ch_hinted {
-    Commands.fail(model, "Hint already used this round. Answer, or next to skip (costs a life).")
-} else {
-    params = challenge_params(model.ch_round)
-    ceiling = (params.volts * params.most * 1000000000) // (2 * params.current * params.run)
-    fit = challenge_answer(model.ch_round)
-    versus = if fit.area > 331 { "thicker than 12 AWG" } else if fit.area == 331 { "exactly 12 AWG" } else { "thinner than 12 AWG" }
-    score = if model.ch_score >= 25 { model.ch_score - 25 } else { 0 }
-    hinted = { ..model, ch_hinted: Bool.True, ch_score: score }
-    Commands.succeed(hinted, "Hint (-25 points): you need at most ${three(rounded(ceiling, 1000))} mΩ/m, ${versus}. Score ${score.to_str()}/400 Goal.")
+## A typed guess must be a whole number from 1; a bad one costs no try.
+challenge_guess_text : Model, Str -> Model
+challenge_guess_text = |model, text| match digits_of(Str.to_utf8(text)) {
+    Ok(n) if n >= 1 => challenge_guess(model, n)
+    _ => Commands.fail(model, "Guess a whole number from 1, like guess 20.")
 }
 
-next_challenge : Model -> Model
-next_challenge = |model| if model.ch_done {
-    start_challenge(model)
-} else if !model.ch_active {
-    Commands.fail(model, "No challenge running. Type challenge to start. [Challenge] [Hint] [Next] [Help]")
-} else if model.ch_solved {
-    if model.ch_round >= 5 {
-        finish_challenge(model, model.ch_score >= 400)
-    } else {
-        advanced = { ..model, ch_round: model.ch_round + 1, ch_solved: Bool.False, ch_hinted: Bool.False }
-        Commands.succeed(advanced, "Score ${advanced.ch_score.to_str()}/400 Goal, Streak ${advanced.ch_streak.to_str()}, Lives ${advanced.ch_lives.to_str()}. ${challenge_prompt(advanced.ch_round)}")
+challenge_route : Model, List(Str) -> Model
+challenge_route = |model, words| match List.get(words, 0) ?? "" {
+    "play" => if model.game_status == 1 { Commands.fail(model, "Finish round ${model.game_level.to_str()}/8 first: guess, hint, or quit.") } else { challenge_start(model) }
+    "start" => if model.game_status == 1 { Commands.fail(model, "Finish round ${model.game_level.to_str()}/8 first: guess, hint, or quit.") } else { challenge_start(model) }
+    "next" => if model.game_status == 1 { Commands.fail(model, "Finish round ${model.game_level.to_str()}/8 first: guess, hint, or quit. Next restarts after a win or loss.") } else { challenge_start(model) }
+    "again" => if model.game_status == 1 { Commands.fail(model, "Finish round ${model.game_level.to_str()}/8 first: guess, hint, or quit.") } else { challenge_start(model) }
+    "hint" => challenge_hint_cmd(model)
+    "clue" => challenge_hint_cmd(model)
+    "score" => Commands.succeed(model, challenge_score_text(model))
+    "quit" => challenge_quit(model)
+    "stop" => challenge_quit(model)
+    "+" => challenge_adjust(model, 1, Bool.True)
+    "more" => challenge_adjust(model, 1, Bool.True)
+    "up" => challenge_adjust(model, 10, Bool.True)
+    "-" => challenge_adjust(model, 1, Bool.False)
+    "less" => challenge_adjust(model, 1, Bool.False)
+    "down" => challenge_adjust(model, 10, Bool.False)
+    "guess" => match List.get(words, 1) {
+        Ok(text) => challenge_guess_text(model, text)
+        Err(_) => challenge_guess(model, model.game_pick)
     }
-} else {
-    lives = if model.ch_lives > 0 { model.ch_lives - 1 } else { 0 }
-    hurt = { ..model, ch_streak: 0, ch_lives: lives }
-    if lives == 0 {
-        finish_challenge(hurt, Bool.False)
-    } else if model.ch_round >= 5 {
-        finish_challenge(hurt, hurt.ch_score >= 400)
-    } else {
-        advanced = { ..hurt, ch_round: model.ch_round + 1, ch_solved: Bool.False, ch_hinted: Bool.False }
-        danger = if lives == 1 { " DANGER: 1 life left!" } else { "" }
-        Commands.succeed(advanced, "Skipped — Lives ${lives.to_str()} left.${danger} ${challenge_prompt(advanced.ch_round)}")
+    "answer" => match List.get(words, 1) {
+        Ok(text) => challenge_guess_text(model, text)
+        Err(_) => challenge_guess(model, model.game_pick)
     }
+    "enter" => challenge_guess(model, model.game_pick)
+    "go" => challenge_guess(model, model.game_pick)
+    _ => Commands.fail(model, help)
+}
+
+## Anything else: a bare number guesses while a round is live, other words
+## meet the pause; idle, the old help refusal stands.
+challenge_fallback : Model, List(Str) -> Model
+challenge_fallback = |model, words| match words {
+    [text] if model.game_status == 1 => match digits_of(Str.to_utf8(text)) {
+        Ok(n) if n >= 1 => challenge_guess(model, n)
+        _ => Commands.fail(model, paused_text(model))
+    }
+    _ => if model.game_status == 1 { Commands.fail(model, paused_text(model)) } else { Commands.fail(model, help) }
 }
 
 # --- Snapshots ---
 
-## The original 9-line format. New snapshots append one challenge line;
-## legacy snapshots without it still restore, with no challenge running.
-legacy_snapshot : Model -> Str
-legacy_snapshot = |model| {
+## Challenge state rides as a tenth line, only while a campaign exists
+## (playing, won or lost), so an idle snapshot is byte-for-byte the legacy
+## nine-line form and legacy snapshots restore idle. The message is stored,
+## so the canonical-form check below compares the whole state exactly.
+snapshot : Model -> Str
+snapshot = |model| {
     size_line = match model.size {
         NoSize => "wire none"
         Picked(size) => "wire ${size.label}"
     }
     ok_line = if model.ok { "ok 1" } else { "ok 0" }
-    Str.join_with(["awg-wire-drop 1", size_line, "metal ${metal_name(model.metal)}", "run ${model.run.to_str()}", "current ${model.current.to_str()}", "volts ${model.volts.to_str()}", "max ${model.most.to_str()}", ok_line, "message ${model.message}"], "\n")
+    base = ["awg-wire-drop 1", size_line, "metal ${metal_name(model.metal)}", "run ${model.run.to_str()}", "current ${model.current.to_str()}", "volts ${model.volts.to_str()}", "max ${model.most.to_str()}", ok_line, "message ${model.message}"]
+    game_line = "game ${model.game_level.to_str()} ${model.game_score.to_str()} ${model.game_lives.to_str()} ${model.game_tries.to_str()} ${model.game_status.to_str()} ${model.game_hints.to_str()} ${model.game_streak.to_str()} ${model.game_pick.to_str()}"
+    Str.join_with(if model.game_status == 0 { base } else { List.append(base, game_line) }, "\n")
 }
 
-bool_num : Bool -> U64
-bool_num = |flag| if flag { 1 } else { 0 }
+Game : { level : U64, score : U64, lives : U64, tries : U64, status : U64, hints : U64, streak : U64, pick : U64 }
 
-snapshot : Model -> Str
-snapshot = |model| "${legacy_snapshot(model)}\nchallenge ${bool_num(model.ch_active).to_str()} ${bool_num(model.ch_done).to_str()} ${bool_num(model.ch_won).to_str()} ${bool_num(model.ch_solved).to_str()} ${bool_num(model.ch_hinted).to_str()} ${model.ch_round.to_str()} ${model.ch_score.to_str()} ${model.ch_streak.to_str()} ${model.ch_lives.to_str()} ${model.ch_seed.to_str()}"
+idle_game : Game
+idle_game = { level: 0, score: 0, lives: 3, tries: 3, status: 0, hints: 0, streak: 0, pick: 1 }
+
+game_of : Str -> Try(Game, [Invalid])
+game_of = |line| match Str.split_on(line, " ") {
+    ["game", a, b, c, d, e, f, g, h] => match (digits_of(Str.to_utf8(a)), digits_of(Str.to_utf8(b)), digits_of(Str.to_utf8(c)), digits_of(Str.to_utf8(d)), digits_of(Str.to_utf8(e)), digits_of(Str.to_utf8(f)), digits_of(Str.to_utf8(g)), digits_of(Str.to_utf8(h))) {
+        (Ok(level), Ok(score), Ok(lives), Ok(tries), Ok(status), Ok(hints), Ok(streak), Ok(pick_val)) if level >= 1 and level <= 8 and score <= 100000 and lives <= 3 and tries <= 3 and status >= 1 and status <= 3 and hints <= 99 and streak <= 8 and pick_val >= 1 and pick_val <= 1000000 and (status != 1 or (lives >= 1 and tries >= 1)) and (status != 2 or level == 8) and (status != 3 or lives == 0) =>
+            Ok({ level, score, lives, tries, status, hints, streak, pick: pick_val })
+        _ => Err(Invalid)
+    }
+    _ => Err(Invalid)
+}
 
 restore : Str -> Model
 restore = |text| {
-    parts = Str.split_on(text, "\n")
-    extra = List.drop_first(parts, 9)
-    rebuilt = match List.take_first(parts, 9) {
-        ["awg-wire-drop 1", size_line, metal_line, run_line, current_line, volts_line, max_line, ok_line, message_line] => {
-            chosen = if size_line == "wire none" {
-                Ok(NoSize)
-            } else {
-                match List.find_first(List.concat(awg, metric), |s| "wire ${s.label}" == size_line) {
-                    Ok(size) => Ok(Picked(size))
-                    Err(_) => Err(Invalid)
-                }
-            }
-            metal = match metal_line {
-                "metal copper" => Ok(Copper)
-                "metal aluminium" => Ok(Aluminium)
-                _ => Err(Invalid)
-            }
-            match (chosen, metal, field(run_line, "run "), field(current_line, "current "), field(volts_line, "volts "), field(max_line, "max ")) {
-                (Ok(s), Ok(m), Ok(r), Ok(c), Ok(v), Ok(x)) if (r == 0 or (r >= 100 and r <= 300000)) and c <= 200000 and v >= 1000 and v <= 1000000 and x >= 1 and x <= 500 and Str.starts_with(message_line, "message ") =>
-                    Ok({ size: s, metal: m, run: r, current: c, volts: v, most: x, ok: ok_line == "ok 1", message: Str.from_utf8_lossy(List.drop_first(Str.to_utf8(message_line), 8)), ch_active: Bool.False, ch_done: Bool.False, ch_won: Bool.False, ch_solved: Bool.False, ch_hinted: Bool.False, ch_round: 0, ch_score: 0, ch_streak: 0, ch_lives: 0, ch_seed: 0 })
-                _ => Err(Invalid)
-            }
+    rebuilt = match Str.split_on(text, "\n") {
+        ["awg-wire-drop 1", size_line, metal_line, run_line, current_line, volts_line, max_line, ok_line, message_line] =>
+            rebuild(size_line, metal_line, run_line, current_line, volts_line, max_line, ok_line, message_line, idle_game)
+        ["awg-wire-drop 1", size_line, metal_line, run_line, current_line, volts_line, max_line, ok_line, message_line, game_line] => match game_of(game_line) {
+            Ok(game) => rebuild(size_line, metal_line, run_line, current_line, volts_line, max_line, ok_line, message_line, game)
+            Err(e) => Err(e)
         }
         _ => Err(Invalid)
     }
-    match (rebuilt, parse_challenge(extra)) {
-        (Ok(state), Ok(ch)) => {
-            full = { ..state, ch_active: ch.active, ch_done: ch.done, ch_won: ch.won, ch_solved: ch.solved, ch_hinted: ch.hinted, ch_round: ch.round, ch_score: ch.score, ch_streak: ch.streak, ch_lives: ch.lives, ch_seed: ch.seed }
-            if snapshot(full) == text or (List.is_empty(extra) and legacy_snapshot(full) == text) { full } else { init(0) }
-        }
+    match rebuilt {
+        Ok(state) if snapshot(state) == text => state
         _ => init(0)
     }
 }
 
-parse_challenge : List(Str) -> Try({ active : Bool, done : Bool, won : Bool, solved : Bool, hinted : Bool, round : U64, score : U64, streak : U64, lives : U64, seed : U64 }, [Invalid])
-parse_challenge = |extra| match extra {
-    [] => Ok({ active: Bool.False, done: Bool.False, won: Bool.False, solved: Bool.False, hinted: Bool.False, round: 0, score: 0, streak: 0, lives: 0, seed: 0 })
-    [line] => match Str.split_on(line, " ") {
-        ["challenge", a, d, w, s, h, r, score, streak, lives, seed] => match (digits_of(Str.to_utf8(a)), digits_of(Str.to_utf8(d)), digits_of(Str.to_utf8(w)), digits_of(Str.to_utf8(s)), digits_of(Str.to_utf8(h)), digits_of(Str.to_utf8(r)), digits_of(Str.to_utf8(score)), digits_of(Str.to_utf8(streak)), digits_of(Str.to_utf8(lives)), digits_of(Str.to_utf8(seed))) {
-            (Ok(av), Ok(dv), Ok(wv), Ok(sv), Ok(hv), Ok(rv), Ok(score_v), Ok(streak_v), Ok(lives_v), Ok(seed_v)) if av <= 1 and dv <= 1 and wv <= 1 and sv <= 1 and hv <= 1 and rv <= 5 and score_v <= 600 and streak_v <= 5 and lives_v <= 3 and (av == 0 or dv == 0) and (av == 0 or (rv >= 1 and lives_v >= 1)) =>
-                Ok({ active: av == 1, done: dv == 1, won: wv == 1, solved: sv == 1, hinted: hv == 1, round: rv, score: score_v, streak: streak_v, lives: lives_v, seed: seed_v })
-            _ => Err(Invalid)
+rebuild : Str, Str, Str, Str, Str, Str, Str, Str, Game -> Try(Model, [Invalid])
+rebuild = |size_line, metal_line, run_line, current_line, volts_line, max_line, ok_line, message_line, game| {
+    chosen = if size_line == "wire none" {
+        Ok(NoSize)
+    } else {
+        match List.find_first(List.concat(awg, metric), |s| "wire ${s.label}" == size_line) {
+            Ok(size) => Ok(Picked(size))
+            Err(_) => Err(Invalid)
         }
+    }
+    metal = match metal_line {
+        "metal copper" => Ok(Copper)
+        "metal aluminium" => Ok(Aluminium)
         _ => Err(Invalid)
     }
-    _ => Err(Invalid)
+    match (chosen, metal, field(run_line, "run "), field(current_line, "current "), field(volts_line, "volts "), field(max_line, "max ")) {
+        (Ok(s), Ok(m), Ok(r), Ok(c), Ok(v), Ok(x)) if (r == 0 or (r >= 100 and r <= 300000)) and c <= 200000 and v >= 1000 and v <= 1000000 and x >= 1 and x <= 500 and Str.starts_with(message_line, "message ") =>
+            Ok({ size: s, metal: m, run: r, current: c, volts: v, most: x, ok: ok_line == "ok 1", message: Str.from_utf8_lossy(List.drop_first(Str.to_utf8(message_line), 8)), game_level: game.level, game_score: game.score, game_lives: game.lives, game_tries: game.tries, game_status: game.status, game_hints: game.hints, game_streak: game.streak, game_pick: game.pick })
+        _ => Err(Invalid)
+    }
 }
 
 field : Str, Str -> Try(U64, [Invalid])
@@ -758,36 +774,50 @@ expect {
 expect restore(snapshot(init(0))) == init(0)
 expect restore("awg-wire-drop 1\nwire 13 AWG\nmetal copper\nrun 15000\ncurrent 10000\nvolts 12000\nmax 30\nok 1\nmessage hi") == init(0)
 
-# Arcade challenge: seeded rounds, answers from the same drop test as advice.
+# Challenge: a full winning campaign, a losing one, hint/quit/snapshot.
 expect {
-    won = enter(init(0), ["challenge", "answer 4", "next", "answer 2", "next", "guess 2/0", "next", "answer 3/0", "next", "answer 3/0", "next"])
-    won.ch_done and won.ch_won and !won.ch_active and won.ch_score == 600 and won.ch_streak == 5 and won.ch_lives == 3 and won.message == "YOU WIN! Final Score 600/400 Goal, Streak 5, Lives 3. Type challenge, restart or next to play again. [Challenge] [Hint] [Next] [Help]"
+    won = enter(init(0), ["play", "guess 20", "guess 8", "guess 782", "guess 130", "guess 3277", "guess 5125", "guess 4891", "guess 7095"])
+    won.game_status == 2 and won.game_score > 500 and Str.contains(won.message, "YOU WIN")
+    and enter(won, ["next"]).game_level == 1 and enter(won, ["next"]).game_score == 0
+}
+expect enter(init(0), ["play", "guess 999999", "guess 999999", "guess 999999"]).game_lives == 2
+expect {
+    lost = enter(init(0), List.concat(["play"], List.repeat("guess 999999", 9)))
+    lost.game_status == 3 and lost.game_lives == 0 and Str.contains(lost.message, "GAME OVER")
+    and enter(lost, ["again"]).game_status == 1 and enter(lost, ["again"]).game_lives == 3
 }
 expect {
-    lost = enter(init(0), ["challenge", "answer 18", "answer 16", "answer 14"])
-    lost.ch_done and !lost.ch_won and lost.ch_lives == 0 and lost.ch_score == 0
-}
-expect List.get(lines(enter(init(0), ["challenge", "answer 18", "answer 16"])), 0) == Ok("Arcade Level 1/5 | Score 0/400 Goal | Streak 0 | Lives 1 DANGER: 1 life left!")
-expect {
-    hinted = enter(init(0), ["challenge", "answer 4", "next", "hint"])
-    hinted.ch_score == 75 and hinted.ch_hinted and hinted.message == "Hint (-25 points): you need at most 0.600 mΩ/m, thicker than 12 AWG. Score 75/400 Goal." and update(hinted, 1, "hint").ch_score == 75
-}
-expect List.get(lines(enter(init(0), ["challenge", "answer 4", "next"])), 1) == Ok("Level 2/5: copper run 30 m one way, 20 A, 24 V supply, max 3.0% drop out and back. Answer with the thinnest AWG gauge, like answer 4 or answer 2/0.")
-expect {
-    skipped = enter(init(0), ["challenge", "next"])
-    skipped.ch_active and skipped.ch_round == 2 and skipped.ch_lives == 2 and skipped.ch_streak == 0
+    hinted = enter(init(0), ["play", "hint", "guess 20"])
+    plain = enter(init(0), ["play", "guess 20"])
+    hinted.game_hints == 0 and hinted.game_score + 15 == plain.game_score and hinted.game_level == 2
 }
 expect {
-    restarted = enter(init(0), ["challenge", "answer 4", "next", "answer 2", "next", "answer 2/0", "next", "answer 3/0", "next", "answer 3/0", "next", "next"])
-    restarted.ch_active and restarted.ch_round == 1 and restarted.ch_score == 0 and restarted.ch_lives == 3 and restarted.ch_seed == 2
+    left = enter(fixture, ["play", "guess 20", "quit"])
+    left.game_status == 0 and update(left, 1, "wire 14").ok
 }
 expect {
-    playing = enter(fixture, ["challenge", "answer banana", "answer 4"])
-    playing.ch_lives == 3 and playing.ch_score == 100 and playing.size == fixture.size and playing.run == fixture.run and playing.current == fixture.current and playing.volts == fixture.volts and !update(init(0), 1, "answer 4").ok
+    paused = enter(fixture, ["play", "wire 14"])
+    !paused.ok and paused.size == fixture.size and paused.game_status == 1 and Str.contains(paused.message, "paused during round 1/8")
 }
 expect {
-    mid = enter(init(0), ["challenge", "hint", "answer 4", "next"])
-    restore(snapshot(mid)) == mid
+    picked = enter(init(0), ["play", "up", "+", "-", "down"])
+    picked.game_pick == 1 and enter(picked, ["guess"]).game_tries == 2
+}
+expect {
+    near = enter(init(0), ["play", "19"])
+    near.game_tries == 2 and Str.contains(near.message, "Close! 19 is too low")
+    and Str.contains(enter(near, ["guess 21"]).message, "Close! 21 is too high")
+    and Str.contains(view(enter(near, ["guess 21"])), "DANGER")
+}
+expect {
+    mid = enter(fixture, ["play", "guess 20", "hint"])
+    restore(snapshot(mid)) == mid and restore(snapshot(mid)).game_status == 1 and restore(snapshot(mid)).game_level == 2
+}
+expect {
+    legacy = "awg-wire-drop 1\nwire 12 AWG\nmetal copper\nrun 15000\ncurrent 10000\nvolts 12000\nmax 30\nok 1\nmessage hi"
+    restore(legacy).game_status == 0 and snapshot(restore(legacy)) == legacy
 }
 # Legacy 9-line snapshots (no challenge line) still restore.
 expect restore("awg-wire-drop 1\nwire 12 AWG\nmetal copper\nrun 15000\ncurrent 10000\nvolts 12000\nmax 30\nok 1\nmessage Supply 12 V.") == fixture
+expect Str.contains(view(update(init(0), 1, "play")), "GOAL round 1/8")
+expect Str.contains(view(init(0)), "Play") and Str.contains(view(init(0)), "Guess") and Str.contains(view(init(0)), "Hint") and Str.contains(view(init(0)), "Next")

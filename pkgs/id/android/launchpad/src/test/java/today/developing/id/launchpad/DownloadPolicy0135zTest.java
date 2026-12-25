@@ -63,7 +63,7 @@ public class DownloadPolicy0135zTest {
                 CatalogRouting.ORIGIN + "/try/files/next.bin",
                 DownloadPolicy.resolveSameOriginRedirect(base, "next.bin"));
         assertNull(DownloadPolicy.resolveSameOriginRedirect(base, "https://example.com/evil.bin"));
-        assertNull(DownloadPolicy.resolveSameOriginRedirect(base, "/try/store/?approveLink=1"));
+        assertNull(DownloadPolicy.resolveSameOriginRedirect(base, "/try/store/?approve-link=1"));
         assertNull(DownloadPolicy.resolveSameOriginRedirect(base, "bad\nlocation"));
     }
 
