@@ -249,7 +249,11 @@ The bridge joins with `screen_patches`, so after the first full screen the host
 can send each change as the cells that changed (#31584). The bridge applies the
 patch to the screen it holds, with the same id-core code the host diffs with, and
 the app draws the whole screen as before. A patch that does not fit the held
-screen is never guessed at: the bridge rejoins and gets a full screen.
+screen is never guessed at: the bridge rejoins and gets a full screen. The join
+also offers `screen_msgpack` and `screen_compress` (#32055), so a patch travels
+as a binary MessagePack frame, DEFLATE-compressed when that is smaller still,
+rather than JSON text. The bridge decodes it with id-core's `screen_codec`, and
+a frame that does not decode is handled like a patch that does not fit.
 
 "Put a small file into this world" opens the system file picker and stores the
 chosen file, 4 KiB at most, in the joined world's private blob store (#32029,
