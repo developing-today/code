@@ -481,7 +481,7 @@ test("restore() rejects invalid frameCount and non-boolean paused atomically (or
   assert.equal(adapter.getDiagnostics().paused, false);
 });
 
-test("validate() and load() accept ArrayBuffer input with exact sizeBytes and profileId (oracle: Contract #3 binary input parity)", () => {
+test("validate() and load() accept ArrayBuffer input and isolate pinned ROM from caller mutation (oracle: Contract #3 binary input parity & pinned ROM immutability against caller mutation)", () => {
   const buf = beaconBytes.buffer.slice(
     beaconBytes.byteOffset,
     beaconBytes.byteOffset + beaconBytes.byteLength
@@ -496,4 +496,10 @@ test("validate() and load() accept ArrayBuffer input with exact sizeBytes and pr
   assert.equal(loadRes.ok, true);
   assert.equal(loadRes.sizeBytes, beaconBytes.byteLength);
   assert.equal(adapter.getDiagnostics().profileId, "wasm4-v1");
+
+  // Caller mutating the original ArrayBuffer after load() must not corrupt pinnedRomBytes.
+  new Uint8Array(buf)[0] = 0xff;
+  const resetRes = adapter.resetSameRom();
+  assert.equal(resetRes.ok, true);
+  assert.equal(resetRes.digest, v.digest);
 });
