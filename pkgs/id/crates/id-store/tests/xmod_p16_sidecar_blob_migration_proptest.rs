@@ -11,8 +11,10 @@ use id_core::id_shape::{ContentId, HashProfile};
 use id_store::blob_migration::{
     BlobMigrationStoreError, MAX_ABORT_REASON_BYTES, MigrationState,
 };
+use id_core::signed_envelope::EnvelopeId;
 use id_store::migration_record::{
-    MigrationRecord, MigrationRecordError, SourceReference, digest_hex,
+    MigrationRecord, MigrationRecordError, PropertyOutcome, PropertyRecord, SourceReference,
+    digest_hex,
 };
 use id_store::sidecar_migration::{LegacySourceView, legacy_source_digest};
 use id_store::sidecar_snapshot::{
@@ -70,8 +72,8 @@ proptest! {
         prop_assert_eq!(decoded, view);
 
         let cid = ContentId::new(HashProfile::RawBlake3_256, seed);
-        let name_a = snapshot_file_name(&cid);
-        let name_b = snapshot_file_name(&cid);
+        let name_a = snapshot_file_name(&EnvelopeId::from_content_id(cid));
+        let name_b = snapshot_file_name(&EnvelopeId::from_content_id(cid));
         prop_assert_eq!(&name_a, &name_b);
         prop_assert!(!name_a.is_empty());
     }
@@ -85,11 +87,11 @@ proptest! {
         let d_a2 = legacy_source_digest(&bytes_a);
         prop_assert_eq!(d_a, d_a2);
 
-        let ok_view = LegacySourceView::from_double_read(bytes_a.clone(), bytes_a.clone());
+        let ok_view = LegacySourceView::from_double_read(&bytes_a, &bytes_a);
         prop_assert!(ok_view.is_ok());
 
         if bytes_a != bytes_b {
-            prop_assert!(LegacySourceView::from_double_read(bytes_a, bytes_b).is_err());
+            prop_assert!(LegacySourceView::from_double_read(&bytes_a, &bytes_b).is_err());
         }
     }
 
@@ -101,21 +103,58 @@ proptest! {
         source_uri in "file:///[a-z0-9/_-]{1,24}",
     ) {
         let orig_hex = digest_hex(&src_bytes);
-        let src_ref = SourceReference::new(source_uri.clone(), orig_hex.clone());
-        prop_assert_eq!(src_ref.reader_view(true), Some(source_uri.as_str()));
-        prop_assert_eq!(src_ref.reader_view(false), None);
+        // The current SourceReference always exposes its identifier; the
+        // title and private fields are visible only to authorised readers.
+        let src_ref = SourceReference {
+            source_id: source_uri.clone(),
+            authorized: true,
+            title: Some("source title".to_owned()),
+            private_fields: BTreeMap::from([("origin_digest".to_owned(), orig_hex.clone())]),
+        };
+        let authorised_view = src_ref.reader_view();
+        prop_assert_eq!(authorised_view.source_id, source_uri);
+        prop_assert_eq!(authorised_view.title.as_deref(), Some("source title"));
+        prop_assert_eq!(
+            authorised_view.private_fields.get("origin_digest"),
+            Some(&orig_hex)
+        );
+        let mut denied_ref = src_ref.clone();
+        denied_ref.authorized = false;
+        let denied_view = denied_ref.reader_view();
+        prop_assert_eq!(denied_view.source_id, source_uri);
+        prop_assert_eq!(denied_view.title, None);
+        prop_assert!(denied_view.private_fields.is_empty());
 
-        let rec = MigrationRecord::new(src_ref, &res_bytes).unwrap();
-        prop_assert!(rec.validate(&src_bytes, &res_bytes).is_ok());
-        prop_assert!(rec.traces_result(&res_bytes));
+        let mut rec = MigrationRecord::new(
+            "record-1".to_owned(),
+            src_bytes.clone(),
+            res_bytes.clone(),
+            "profile-a".to_owned(),
+            "profile-b".to_owned(),
+            "converter".to_owned(),
+            "1".to_owned(),
+            BTreeMap::new(),
+            1_700_000_000,
+            vec![PropertyRecord {
+                name: "cell_order".to_owned(),
+                outcome: PropertyOutcome::Preserved,
+                evidence: "checked".to_owned(),
+                source_value_digest: None,
+                result_value_digest: None,
+            }],
+            src_ref,
+        )
+        .unwrap();
+        prop_assert!(rec.validate().is_ok());
+        prop_assert!(rec.traces_result(&digest_hex(&res_bytes)));
+        prop_assert!(!rec.traces_result(&digest_hex(&src_bytes)));
 
-        let mut tampered = res_bytes.clone();
-        tampered[0] = tampered[0].wrapping_add(tamper_byte.max(1));
-        if tampered != res_bytes {
-            prop_assert!(matches!(
-                rec.validate(&src_bytes, &tampered),
-                Err(MigrationRecordError::DigestMismatch { .. })
-            ));
-        }
+        // Mutating the retained result bytes breaks the stored digest, and
+        // validate() reports the mismatch against the result field.
+        rec.result_bytes[0] = rec.result_bytes[0].wrapping_add(tamper_byte.max(1));
+        prop_assert!(matches!(
+            rec.validate(),
+            Err(MigrationRecordError::DigestMismatch("result"))
+        ));
     }
 }

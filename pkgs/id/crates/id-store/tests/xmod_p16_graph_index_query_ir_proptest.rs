@@ -31,39 +31,55 @@ proptest! {
         auth_ref in any::<[u8; 32]>(),
     ) {
         prop_assert!(ROW_CEILING > 0);
-        prop_assert!(!INDEX_SCHEMA.is_empty());
+        prop_assert!(INDEX_SCHEMA > 0);
 
+        // Current codec shape: entries carry an AssertionKey (record,
+        // index); type-time values ride in the entry's summary bytes and
+        // decode takes (key, value).
         let tt_entry = TypeTimeEntry {
             graph,
-            type_id,
-            timestamp_ms,
-            assertion_id,
+            type_tag: type_id.to_vec(),
+            created_or_seq: timestamp_ms,
+            subject_id: assertion_id.to_vec(),
+            key: AssertionKey {
+                record: assertion_id,
+                index: 0,
+            },
+            summary_bytes: target.to_vec(),
         };
         let tt_key = type_time_key(&tt_entry);
-        prop_assert_eq!(decode_type_time(&tt_key).unwrap(), tt_entry);
+        prop_assert_eq!(
+            decode_type_time(&tt_key, &tt_entry.summary_bytes).unwrap(),
+            tt_entry
+        );
 
         let as_entry = AuthorSeqEntry {
             graph,
-            author,
+            author_pk: author,
             seq,
-            assertion_id,
+            key: AssertionKey {
+                record: assertion_id,
+                index: 0,
+            },
         };
         let as_key = author_seq_key(&as_entry);
         prop_assert_eq!(decode_author_seq(&as_key).unwrap(), as_entry);
 
         let ret_entry = RetractionEntry {
             graph,
-            target,
-            assertion_id,
+            target_record: target,
+            target_index: Some(0),
+            retraction_record: assertion_id,
         };
         let ret_key = retraction_key(&ret_entry);
         prop_assert_eq!(decode_retraction(&ret_key).unwrap(), ret_entry);
 
         let w_entry = WillowEntry {
-            graph,
-            subspace,
+            namespace_id: graph,
+            subspace_id: subspace,
             path,
-            timestamp_ms,
+            timestamp: timestamp_ms,
+            record: assertion_id,
             payload_digest,
             payload_len,
             auth_ref,
@@ -82,25 +98,33 @@ proptest! {
     ) {
         let pat = Pattern {
             graph,
-            subject: s,
-            predicate: p,
-            object: o,
+            subject: s.map(<[u8; 32]>::to_vec),
+            predicate: p.map(<[u8; 32]>::to_vec),
+            object: o.map(<[u8; 32]>::to_vec),
         };
         let planned = plan(&pat);
         let planned_again = plan(&pat);
-        prop_assert_eq!(planned.order, planned_again.order);
-        prop_assert_eq!(planned.prefix, planned_again.prefix);
+        prop_assert_eq!(planned.0, planned_again.0);
+        prop_assert_eq!(planned.1, planned_again.1);
 
-        if s.is_some() {
-            prop_assert_eq!(planned.order, Order::Spo);
+        // Current plan() truth table: subject-led patterns plan Spo,
+        // except subject+object without predicate, which plans Osp;
+        // predicate-led patterns plan Pos; object-only plans Osp; the
+        // empty pattern defaults to Spo.
+        if s.is_some() && p.is_none() && o.is_some() {
+            prop_assert_eq!(planned.0, Order::Osp);
+        } else if s.is_some() {
+            prop_assert_eq!(planned.0, Order::Spo);
         } else if p.is_some() {
-            prop_assert_eq!(planned.order, Order::Pos);
+            prop_assert_eq!(planned.0, Order::Pos);
         } else if o.is_some() {
-            prop_assert_eq!(planned.order, Order::Osp);
+            prop_assert_eq!(planned.0, Order::Osp);
+        } else {
+            prop_assert_eq!(planned.0, Order::Spo);
         }
         let _ak = AssertionKey {
-            graph,
-            assertion_id: s.unwrap_or([0u8; 32]),
+            record: s.unwrap_or([0u8; 32]),
+            index: 0,
         };
     }
 }

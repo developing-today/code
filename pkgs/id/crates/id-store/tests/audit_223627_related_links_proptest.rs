@@ -74,17 +74,17 @@ proptest! {
 
         let leading = format!("/{path}");
         let err_leading = PathRef::new(&leading).unwrap_err();
-        prop_assert!(matches!(err_leading, LinkError::InvalidPathRef { .. }));
+        prop_assert!(matches!(err_leading, LinkError::InvalidPathRef { .. }), "expected LinkError::InvalidPathRef");
         prop_assert_eq!(err_leading.class(), "invalid_path_ref");
 
         let dotdot = format!("{path}/../escape");
         let err_dotdot = PathRef::new(&dotdot).unwrap_err();
-        prop_assert!(matches!(err_dotdot, LinkError::InvalidPathRef { .. }));
+        prop_assert!(matches!(err_dotdot, LinkError::InvalidPathRef { .. }), "expected LinkError::InvalidPathRef");
         prop_assert_eq!(err_dotdot.class(), "invalid_path_ref");
 
         let empty_seg = format!("{path}//tail");
         let err_empty = PathRef::new(&empty_seg).unwrap_err();
-        prop_assert!(matches!(err_empty, LinkError::InvalidPathRef { .. }));
+        prop_assert!(matches!(err_empty, LinkError::InvalidPathRef { .. }), "expected LinkError::InvalidPathRef");
 
         let oversized = "a".repeat(MAX_PATH_REF_BYTES + extra_bytes);
         let err_cap = PathRef::new(&oversized).unwrap_err();
@@ -92,7 +92,7 @@ proptest! {
             err_cap,
             LinkError::ResourceLimit { limit, actual }
                 if limit == MAX_PATH_REF_BYTES && actual == MAX_PATH_REF_BYTES + extra_bytes
-        ));
+        ), "expected LinkError::ResourceLimit");
         prop_assert_eq!(err_cap.class(), "resource_limit");
     }
 
@@ -156,9 +156,9 @@ proptest! {
             };
             prop_assert_eq!(res.is_dangling(), !expected_exists);
             if expected_exists {
-                prop_assert!(matches!(res, LinkResolution::Resolved { .. }));
+                prop_assert!(matches!(res, LinkResolution::Resolved { .. }), "expected LinkResolution::Resolved");
             } else {
-                prop_assert!(matches!(res, LinkResolution::Dangling { .. }));
+                prop_assert!(matches!(res, LinkResolution::Dangling { .. }), "expected LinkResolution::Dangling");
             }
         }
     }
@@ -178,7 +178,7 @@ proptest! {
         prop_assert!(matches!(
             err,
             LinkError::UnsupportedTargetKind { ref kind } if kind == &bad_kind
-        ));
+        ), "expected LinkError::UnsupportedTargetKind");
         prop_assert_eq!(err.class(), "unsupported_target_kind");
     }
 }

@@ -68,13 +68,18 @@ proptest! {
         membership in arb_membership(),
         hide in prop::option::of(arb_hide()),
     ) {
-        let vis = RemovalVisibility::evaluate(kind, membership, hide.as_ref());
-        let expected_hidden =
-            matches!(membership, MembershipState::Voided) && hide.is_some();
-        if expected_hidden {
-            prop_assert!(matches!(vis, Visibility::Hidden(_)));
+        // Current policy oracle (removal_visibility::RemovalVisibility::
+        // visibility): a record built by `kept` is concurrent with the
+        // removal, and it is hidden exactly when an explicit hide directive
+        // is present; membership is recorded context and never decides.
+        let mut record = RemovalVisibility::kept("content-1", kind, membership);
+        record.hide = hide;
+        let vis = record.visibility();
+        if record.hide.is_some() {
+            prop_assert_eq!(vis, Visibility::Hidden);
         } else {
             prop_assert_eq!(vis, Visibility::Visible);
         }
+        prop_assert_eq!(record.is_visible(), record.hide.is_none());
     }
 }

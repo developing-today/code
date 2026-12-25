@@ -42,9 +42,10 @@ proptest! {
         declared in prop::collection::vec(arb_policy_token(), 0..=16),
         scope in arb_scope(),
         outcome in arb_outcome(),
+        condition_met in any::<bool>(),
     ) {
-        prop_assert!(!TXN_MULTI_RECORD.is_empty());
-        prop_assert!(!TXN_WHOLE_DATABASE.is_empty());
+        prop_assert!(!TXN_MULTI_RECORD.0.is_empty());
+        prop_assert!(!TXN_WHOLE_DATABASE.0.is_empty());
         prop_assert!(!STORE_PATH.is_empty());
 
         let local = redb_profile().with_enforced_write_policies(declared.iter().cloned());
@@ -67,13 +68,19 @@ proptest! {
             prop_assert!(local.enforces_write_policy(tok));
         }
 
-        // check_commit agreement with declares_scope
-        prop_assert_eq!(local.check_commit(scope).is_ok(), local.declares_scope(scope));
-        prop_assert_eq!(hosted.check_commit(scope).is_ok(), hosted.declares_scope(scope));
+        // check_commit agreement with declares_scope under one condition
+        prop_assert_eq!(
+            local.check_commit(scope, condition_met).is_ok(),
+            local.declares_scope(scope, condition_met)
+        );
+        prop_assert_eq!(
+            hosted.check_commit(scope, condition_met).is_ok(),
+            hosted.declares_scope(scope, condition_met)
+        );
 
-        // resolve_outcome determinism
-        let r1 = local.resolve_outcome(outcome);
-        let r2 = local.resolve_outcome(outcome);
+        // resolve_outcome determinism (no readback supplied)
+        let r1 = local.resolve_outcome(outcome, None);
+        let r2 = local.resolve_outcome(outcome, None);
         prop_assert_eq!(r1, r2);
     }
 

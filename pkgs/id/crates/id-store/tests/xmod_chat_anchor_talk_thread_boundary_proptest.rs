@@ -279,7 +279,7 @@ proptest! {
         };
         prop_assert!(matches!(
             TalkPost::sign(bad_draft, &signing_key),
-            Err(TalkPageError::EmptyObjectId)
+            Err(TalkPageError::Invalid("object id must be non-empty and within the size limit"))
         ));
 
         // ChangeKind and RedactionReason token round-trips.
@@ -292,7 +292,7 @@ proptest! {
 
         // Genesis + follow-up ChangelogEntry chain verification.
         let received_1 = authored_at.saturating_add(received_delta);
-        let genesis_draft = EntryDraft::genesis(object_id.clone(), ChangeKind::Create, authored_at)
+        let genesis_draft = EntryDraft::genesis(object_id.clone(), ChangeKind::Edit, authored_at)
             .with_op_log(OpLogRange::single(op_id));
         let entry_1 = match SignedEntry::sign(genesis_draft, &signing_key) {
             Ok(s) => s.receive(received_1),

@@ -13,7 +13,7 @@ use id_store::device_delegations::{
 use id_store::grant_authority::{identity_key, may_read_with_grants, requester_for};
 use id_store::grant_store::{GRANT_STORE_FILE_NAME, GrantStore};
 use id_store::note_checkpoints::NoteCheckpoints;
-use id_store::policy::GroupRoles;
+use id_store::note_checkpoints::GroupRoles;
 use id_store::read_authority::ReadDefaults;
 use p2panda_core::Hash;
 use proptest::prelude::*;
@@ -182,7 +182,7 @@ proptest! {
         if let Err(err) = store.save(owner_a, &set_a) {
             return Err(TestCaseError::fail(format!("GrantStore::save owner_a failed: {err}")));
         }
-        if let Err(err) = store.update(owner_b, |set| set.grants().count()) {
+        if let Err(err) = store.update(owner_b, |set| Ok(set.grants().count())) {
             return Err(TestCaseError::fail(format!("GrantStore::update owner_b failed: {err}")));
         }
 

@@ -82,17 +82,17 @@ proptest! {
         prop_assert!(matches!(
             MutationContext::new("", tenant.clone(), scope.clone()),
             Err(RegistryStateError::InvalidContext { field: "principal", .. })
-        ));
+        ), "expected Err(RegistryStateError::InvalidContext)");
         prop_assert!(matches!(
             MutationContext::new(format!("{principal} "), tenant.clone(), scope.clone()),
             Err(RegistryStateError::InvalidContext { field: "principal", .. })
-        ));
+        ), "expected Err(RegistryStateError::InvalidContext)");
 
         let oversized = "a".repeat(MAX_CONTEXT_LEN + extra);
         prop_assert!(matches!(
             MutationContext::new(principal, oversized, scope),
             Err(RegistryStateError::InvalidContext { field: "tenant_scope", .. })
-        ));
+        ), "expected Err(RegistryStateError::InvalidContext)");
     }
 
     #[test]
@@ -137,7 +137,7 @@ proptest! {
                 ref found,
                 ..
             }) if expected == profile_a && found == profile_b
-        ));
+        ), "expected Err(RegistryStateError::StoreProfileChange)");
         prop_assert_eq!(&state, &before_err);
 
         let g2 = state.revoke(&auth, &ctx, 1, &ns_id).unwrap();
@@ -196,13 +196,13 @@ proptest! {
             state.resolve_live(&ns_id, first_expiry),
             Err(RegistryStateError::LeaseExpired { expires_at, now: read_now, .. })
                 if expires_at == first_expiry && read_now == first_expiry
-        ));
+        ), "expected Err(RegistryStateError::LeaseExpired)");
 
         let renew_now = now + (early_offset % term1);
         prop_assert!(matches!(
             state.grant_lease(&auth, &ctx, 2, &ns_id, renew_now, term2),
             Err(RegistryStateError::LeaseLive { expires_at, .. }) if expires_at == first_expiry
-        ));
+        ), "expected Err(RegistryStateError::LeaseLive)");
 
         let g_renew = state
             .renew_lease(&auth, &ctx, 2, &ns_id, renew_now, term2)
@@ -217,7 +217,7 @@ proptest! {
             state.renew_lease(&auth, &ctx, 3, &ns_id, extended_expiry, term2),
             Err(RegistryStateError::LeaseExpired { expires_at, now: read_now, .. })
                 if expires_at == extended_expiry && read_now == extended_expiry
-        ));
+        ), "expected Err(RegistryStateError::LeaseExpired)");
 
         let encoded = state.encode().unwrap();
         let decoded = RegistryState::decode(&encoded).unwrap();
@@ -264,7 +264,7 @@ proptest! {
         prop_assert!(matches!(
             cache.validate(&state, &first),
             Err(RegistryStateError::GenerationConflict { expected: 1, actual: 2 })
-        ));
+        ), "expected Err(RegistryStateError::GenerationConflict)");
 
         let refreshed = cache.resolve(&state, authority, &ns_id).unwrap();
         prop_assert_eq!(refreshed.registry_generation(), 2);

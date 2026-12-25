@@ -27,7 +27,7 @@ use id_store::vfs_projector::{
 };
 use proptest::prelude::*;
 use serde_json::Value as Json;
-use vfs_fixture::{NAMESPACE, TENANT, vectors};
+use vfs_fixture::{GENESIS, NAMESPACE, Producer, TENANT, vectors};
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(16))]
@@ -36,7 +36,7 @@ proptest! {
     fn fold_with_diff_keeps_materialized_rows_equal_to_full_projection(
         prefix_len in 1usize..=6,
     ) {
-        let records = vectors();
+        let records = vectors(&GENESIS);
         let take = prefix_len.min(records.len());
         let dispatch = ProfileDispatch::default();
 
@@ -44,14 +44,19 @@ proptest! {
         let mut materialized = MaterializedRows::new();
         prop_assert!(materialized.is_empty());
 
-        for record in &records[..take] {
-            let (fold, diff) = state.fold_with_diff(record, &dispatch).unwrap();
-            prop_assert!(matches!(fold, Fold::Applied { .. }));
+        // The current fold API consumes signed snapshot records; snapshot
+        // k asserts the first k genesis locations, so folding the sequence
+        // accumulates rows exactly as per-record folds did.
+        let mut producer = Producer::new();
+        for k in 1..=take {
+            let record = producer.snapshot(&records[..k]);
+            let (fold, diff) = state.fold_with_diff(&record, &dispatch).unwrap();
+            prop_assert!(matches!(fold, Fold::Applied { .. }), "expected Fold::Applied");
             prop_assert!(materialized.apply(&diff));
             prop_assert_eq!(materialized.rows(), state.rows());
             prop_assert_eq!(materialized.len(), state.rows().len());
 
-            let (replay_fold, replay_diff) = state.fold_with_diff(record, &dispatch).unwrap();
+            let (replay_fold, replay_diff) = state.fold_with_diff(&record, &dispatch).unwrap();
             prop_assert_eq!(replay_fold, Fold::AlreadyFolded);
             prop_assert!(replay_diff.is_empty());
         }
@@ -74,15 +79,15 @@ proptest! {
         locator in "path:[a-z0-9/]{1,16}",
         content_id in "b3:[a-f0-9]{8,16}",
         cause in "env:[a-f0-9]{8,16}",
-        gen in 0u64..=1_000,
+        generation in 0u64..=1_000,
         seq in 0u64..=100,
         is_tombstone in any::<bool>(),
         is_assert in any::<bool>(),
     ) {
         let epoch = if is_tombstone {
-            EpochKey::tombstone(gen, seq)
+            EpochKey::tombstone(generation, seq)
         } else {
-            EpochKey::snapshot(gen)
+            EpochKey::snapshot(generation)
         };
         let kind = if is_assert {
             SignalKind::Assert

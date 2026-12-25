@@ -108,7 +108,7 @@ proptest! {
             prop_assert!(matches!(
                 replay.status,
                 JournalStatus::Clean { head_seq: h, .. } if h == head_seq
-            ));
+            ), "expected JournalStatus::Clean");
         }
 
         let reopened = GraphJournalStore::open(&db_path).unwrap();
@@ -187,6 +187,6 @@ proptest! {
         prop_assert!(matches!(
             replay.status,
             JournalStatus::Clean { head_seq: 2, .. }
-        ));
+        ), "expected JournalStatus::Clean");
     }
 }

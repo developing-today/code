@@ -143,20 +143,20 @@ proptest! {
         prop_assert!(matches!(
             check_session_checkpoint(&bad_kind, &cp0),
             Err(CheckpointError::KindMismatch { ref kind }) if kind == &bad_kind
-        ));
+        ), "expected Err(CheckpointError::KindMismatch)");
 
         cp0.segment.prev_checkpoint = Some(Hash::digest(b"unexpected-prev"));
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &cp0),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
 
         let mut cp_later = valid_checkpoint("collab".to_owned(), &[1, 2], 1_000, 0, 500, nonzero_seq, true, false);
         cp_later.segment.prev_checkpoint = None;
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &cp_later),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
     }
 
     #[test]
@@ -172,28 +172,28 @@ proptest! {
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &before_session),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
 
         let mut inverted_segment = valid_checkpoint("collab".to_owned(), &[dup_seed], started_ms, 50, 100, 0, false, false);
         inverted_segment.segment.end_ms = inverted_segment.segment.start_ms - 1;
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &inverted_segment),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
 
         let mut dup_participants = valid_checkpoint("collab".to_owned(), &[dup_seed], started_ms, 0, 100, 0, false, false);
         dup_participants.header.participants.push(participant_key(dup_seed));
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &dup_participants),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
 
         let mut empty_participants = valid_checkpoint("collab".to_owned(), &[dup_seed], started_ms, 0, 100, 0, false, false);
         empty_participants.header.participants.clear();
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &empty_participants),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
 
         let too_many: Vec<VerifyingKey> = (1u8..=(MAX_PARTICIPANTS as u8 + 1))
             .map(participant_key)
@@ -203,17 +203,17 @@ proptest! {
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &over_limit),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
 
         let mut empty_purpose = valid_checkpoint(String::new(), &[dup_seed], started_ms, 0, 100, 0, false, false);
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &empty_purpose),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
         empty_purpose.header.purpose = "p".repeat(MAX_PURPOSE_BYTES + extra_bytes);
         prop_assert!(matches!(
             check_session_checkpoint(CHECKPOINT_KIND, &empty_purpose),
             Err(CheckpointError::Field(_))
-        ));
+        ), "expected Err(CheckpointError::Field)");
     }
 }

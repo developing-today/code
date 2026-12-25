@@ -121,7 +121,7 @@ fn make_tenant_migration_plan(
             },
             source_residency: source.blob.residency_scope.clone(),
             target_residency: BlobResidencyScope::Scoped {
-                jurisdictions: vec![jurisdiction.to_owned()],
+                jurisdictions: BTreeSet::from([jurisdiction.to_owned()]),
             },
             operator_pk: operator.verifying_key().to_bytes(),
             reason: "xmod boundary proptest".to_owned(),
@@ -227,8 +227,8 @@ proptest! {
             &table,
         )
         .unwrap_err();
-        prop_assert_eq!(empty_jur_err, DedupError::EmptyJurisdiction);
         prop_assert_eq!(empty_jur_err.class(), "empty_jurisdiction");
+        prop_assert_eq!(empty_jur_err, DedupError::EmptyJurisdiction);
 
         let missing_err = dedup_key(
             &DedupScope::Tenant {
@@ -239,8 +239,8 @@ proptest! {
             &table,
         )
         .unwrap_err();
-        prop_assert_eq!(missing_err, DedupError::MissingScopeSecret);
         prop_assert_eq!(missing_err.class(), "missing_scope_secret");
+        prop_assert_eq!(missing_err, DedupError::MissingScopeSecret);
     }
 
     #[test]
