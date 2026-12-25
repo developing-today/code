@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BridgeRevocationRegistry, type B02BridgeRevocationSnapshot, type BridgeStore } from "../src/bridge-admission.ts";
+import { BridgeRevocationRegistry, type B02Snapshot } from "../src/bridge-admission.ts";
+import type { BridgeStore } from "../src/bridge-store.ts";
 
 function memoryStore(): BridgeStore {
   const meta = new Map<string, string>();
@@ -17,40 +18,36 @@ function memoryStore(): BridgeStore {
 const KEY_A = "a".repeat(64);
 const KEY_B = "b".repeat(64);
 
-function sampleSnapshot(): B02BridgeRevocationSnapshot {
+function sampleSnapshot(): B02Snapshot {
   return {
-    version: 1,
     bindingId: "tenant-alpha",
     sequence: 7,
     issuedAtMs: 1_000,
     expiresAtMs: 10_000,
     records: [
       {
-        id: "rev-peer-active",
-        kind: "peer_disabled",
-        subjectId: "peer-1",
-        keyHex: null,
+        recordId: "rev-peer-active",
+        subject: { kind: "peer", value: "peer-1" },
         effectiveFromMs: 1_500,
         effectiveUntilMs: 8_000,
-        reason: "compromised",
+        reason: "peer_compromise",
+        recordedAtMs: 1_000,
       },
       {
-        id: "rev-key-active",
-        kind: "author_key_revoked",
-        subjectId: null,
-        keyHex: KEY_A,
+        recordId: "rev-key-active",
+        subject: { kind: "key", value: KEY_A },
         effectiveFromMs: 2_000,
         effectiveUntilMs: null,
-        reason: "rotated",
+        reason: "key_compromise",
+        recordedAtMs: 1_000,
       },
       {
-        id: "rev-key-future",
-        kind: "author_key_revoked",
-        subjectId: null,
-        keyHex: KEY_B,
+        recordId: "rev-key-future",
+        subject: { kind: "key", value: KEY_B },
         effectiveFromMs: 9_000,
         effectiveUntilMs: null,
-        reason: "scheduled",
+        reason: "key_compromise",
+        recordedAtMs: 1_000,
       },
     ],
   };
@@ -83,11 +80,11 @@ test("BridgeRevocationRegistry.activeRecordsAt respects half-open windows", () =
   registry.install(sampleSnapshot(), "tenant-alpha", 1_000);
 
   assert.deepEqual(
-    registry.activeRecordsAt(1_500).map((r) => r.id),
+    registry.activeRecordsAt(1_500).map((r) => r.recordId),
     ["rev-peer-active"],
   );
   assert.deepEqual(
-    registry.activeRecordsAt(8_000).map((r) => r.id),
+    registry.activeRecordsAt(8_000).map((r) => r.recordId),
     ["rev-key-active"],
   );
   assert.throws(() => registry.status(-1), /nonnegative safe integer/);
