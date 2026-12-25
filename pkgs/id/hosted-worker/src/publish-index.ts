@@ -95,8 +95,6 @@ export const PUBLISH_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
    )`,
   `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant
      ON publish_index_entry (tenant_id, published_at DESC, content_hash)`,
-  `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant_kind
-     ON publish_index_entry (tenant_id, kind, published_at DESC, content_hash)`,
 ];
 
 /** The publish_record kind vocabulary (tenancy baseline §2.1). */
@@ -177,12 +175,6 @@ export interface PublishListPage {
   items: PublishIndexEntry[];
   hasMore: boolean;
   nextCursor: PublishListCursor | null;
-}
-
-export interface TenantPublishStats {
-  tenantId: string;
-  liveEntries: number;
-  byKind: Record<string, number>;
 }
 
 export interface PublishIndexStats {
@@ -553,31 +545,34 @@ export function listPublishedByTenant(
   return { items, hasMore, nextCursor };
 }
 
-/** Aggregate live entry telemetry for public-plane observability in a single join scan. */
+/** Aggregate live entry telemetry for public-plane observability. */
 export function publishIndexStats(sql: PublishIndexSql): PublishIndexStats {
-  const rows = sql
+  const kindRows = sql
     .exec(
-      `SELECT e.tenant_id, e.kind, COUNT(*) AS n
+      `SELECT e.kind, COUNT(*) AS n
        FROM publish_index_entry e
        JOIN publish_record r ON r.publish_id = e.publish_id
        WHERE r.retracted_at IS NULL
-       GROUP BY e.tenant_id, e.kind`,
+       GROUP BY e.kind`,
     )
     .toArray();
   const byKind: Record<string, number> = {};
-  const tenants = new Set<string>();
   let liveEntries = 0;
-  for (const row of rows) {
+  for (const row of kindRows) {
     const n = Number(row.n ?? 0);
-    if (n <= 0) continue;
-    const kind = String(row.kind);
-    tenants.add(String(row.tenant_id));
-    byKind[kind] = (byKind[kind] ?? 0) + n;
+    byKind[String(row.kind)] = n;
     liveEntries += n;
   }
+  const tenantRow = one(
+    sql,
+    `SELECT COUNT(DISTINCT e.tenant_id) AS n
+     FROM publish_index_entry e
+     JOIN publish_record r ON r.publish_id = e.publish_id
+     WHERE r.retracted_at IS NULL`,
+  );
   return {
     liveEntries,
-    distinctTenants: tenants.size,
+    distinctTenants: Number(tenantRow?.n ?? 0),
     byKind,
   };
 }
@@ -635,4 +630,52 @@ export function publishIndexStatsForTenant(sql: PublishIndexSql, tenantId: strin
     liveEntries += n;
   }
   return { tenantId, liveEntries, byKind };
+}
+
+const VALID_CONTENT_HASH_RE = /^[0-9a-f]{64}$/;
+
+/** Return true if `kind` is one of the canonical supported publish kinds. */
+export function isValidPublishKind(kind: string): boolean {
+  return PUBLISH_KIND_SET.has(kind);
+}
+
+/** Return true if `contentHash` is a canonical 64-character lowercase SHA-256 hex digest. */
+export function isValidContentHash(contentHash: string): boolean {
+  return VALID_CONTENT_HASH_RE.test(contentHash);
+}
+
+/**
+ * Lightweight live-existence probe for a content hash using the primary key
+ * without hydrating full `PublishIndexEntry` rows.
+ */
+export function existsPublished(sql: PublishIndexSql, contentHash: string): boolean {
+  if (!VALID_CONTENT_HASH_RE.test(contentHash)) return false;
+  const row = one(
+    sql,
+    `SELECT 1 AS found
+     FROM publish_index_entry e
+     JOIN publish_record r ON r.publish_id = e.publish_id
+     WHERE e.content_hash = ? AND r.retracted_at IS NULL
+     LIMIT 1`,
+    contentHash,
+  );
+  return row !== undefined;
+}
+
+/**
+ * Point lookup for a live published entry by `publish_id` using the unique
+ * `publish_id` index. Returns `null` when missing or retracted.
+ */
+export function lookupPublishById(sql: PublishIndexSql, publishId: string): PublishIndexEntry | null {
+  if (typeof publishId !== "string" || publishId.trim() === "") return null;
+  const row = one(
+    sql,
+    `SELECT e.content_hash, e.publish_id, e.tenant_id, e.kind, e.published_at
+     FROM publish_index_entry e
+     JOIN publish_record r ON r.publish_id = e.publish_id
+     WHERE e.publish_id = ? AND r.retracted_at IS NULL
+     LIMIT 1`,
+    publishId,
+  );
+  return row ? rowToPublishEntry(row) : null;
 }

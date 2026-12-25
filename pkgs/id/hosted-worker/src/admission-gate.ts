@@ -207,8 +207,12 @@ const BODY_FIELDS = new Set([
 
 type MapEntries = [CborValue, CborValue][];
 
-function indexMapFields(entries: MapEntries, allowed: ReadonlySet<string>, what: string): Map<string, CborValue> {
-  const fields = new Map<string, CborValue>();
+function indexAllowedMap(
+  entries: MapEntries,
+  what: string,
+  allowed: ReadonlySet<string>,
+): Map<string, CborValue> {
+  const indexed = new Map<string, CborValue>();
   for (const [key, value] of entries) {
     if (key.kind !== "text") {
       throw malformed(`${what}: map keys must be text`);
@@ -216,9 +220,12 @@ function indexMapFields(entries: MapEntries, allowed: ReadonlySet<string>, what:
     if (!allowed.has(key.value)) {
       throw malformed(`${what}: unknown field ${key.value}`);
     }
-    fields.set(key.value, value);
+    if (indexed.has(key.value)) {
+      throw malformed(`${what}: duplicate field ${key.value}`);
+    }
+    indexed.set(key.value, value);
   }
-  return fields;
+  return indexed;
 }
 
 function requireMap(value: CborValue, what: string): MapEntries {
@@ -272,11 +279,14 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
+const HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).padStart(2, "0"),
+);
+
 function toHex(data: Uint8Array): string {
   let out = "";
   for (let i = 0; i < data.length; i++) {
-    const b = data[i];
-    out += b < 16 ? `0${b.toString(16)}` : b.toString(16);
+    out += HEX_TABLE[data[i]];
   }
   return out;
 }
@@ -297,17 +307,21 @@ interface ParsedEnvelope {
 
 /** Strict structural extraction, mirroring the Rust `Fields` discipline. */
 function parseEnvelope(decoded: CborValue): ParsedEnvelope {
-  const envelope = indexMapFields(requireMap(decoded, "envelope"), ENVELOPE_FIELDS, "envelope");
+  const envelope = indexAllowedMap(requireMap(decoded, "envelope"), "envelope", ENVELOPE_FIELDS);
   const bodyValue = envelope.get("body");
   if (bodyValue === undefined) throw malformed("field body: missing");
-  const body = indexMapFields(requireMap(bodyValue, "body"), BODY_FIELDS, "body");
+  const body = indexAllowedMap(requireMap(bodyValue, "body"), "body", BODY_FIELDS);
   const version = requireUint(body.get("v"), "v");
   if (version !== BODY_VERSION) {
     throw new AdmissionRejection("unsupported", `unsupported body version ${version}`);
   }
   const payloadIdValue = body.get("payload_id");
   if (payloadIdValue === undefined) throw malformed("field payload_id: missing");
-  const payloadId = indexMapFields(requireMap(payloadIdValue, "payload_id"), PAYLOAD_ID_FIELDS, "payload_id");
+  const payloadId = indexAllowedMap(
+    requireMap(payloadIdValue, "payload_id"),
+    "payload_id",
+    PAYLOAD_ID_FIELDS,
+  );
   return {
     bodyValue,
     domain: requireText(body.get("domain"), "domain"),
@@ -356,6 +370,69 @@ export interface AdmissionGateStats {
   readonly rejectionsByClass: Readonly<Record<AdmissionRejectionClass, number>>;
 }
 
+const DEFAULT_BATCH_CONCURRENCY = 8;
+
+/** Options for {@link AdmissionGate.admitCanonicalBatch}. */
+export interface AdmissionBatchOptions {
+  /** Maximum number of envelopes verified concurrently (default 8). */
+  concurrency?: number;
+}
+
+/** Per-envelope result returned by {@link AdmissionGate.admitCanonicalBatch}. */
+export type AdmissionBatchOutcome =
+  | { readonly ok: true; readonly receipt: AdmissionReceipt }
+  | { readonly ok: false; readonly error: AdmissionRejection };
+
+/** Aggregate acceptance rate and per-stage rejection counts for a batch run. */
+export interface AdmissionBatchSummary {
+  readonly total: number;
+  readonly admitted: number;
+  readonly rejected: number;
+  readonly acceptanceRate: number;
+  readonly rejectionsByClass: Readonly<Record<AdmissionRejectionClass, number>>;
+}
+
+/** Summarizes a completed {@link AdmissionGate.admitCanonicalBatch} result array. */
+export function summarizeAdmissionBatch(outcomes: readonly AdmissionBatchOutcome[]): AdmissionBatchSummary {
+  const rejectionsByClass: Record<AdmissionRejectionClass, number> = {
+    malformed: 0,
+    unsupported: 0,
+    payload: 0,
+    bad_signature: 0,
+    signer_binding: 0,
+    unauthorized: 0,
+    policy: 0,
+  };
+  let admitted = 0;
+  let rejected = 0;
+  for (const item of outcomes) {
+    if (item.ok) {
+      admitted += 1;
+    } else {
+      rejected += 1;
+      rejectionsByClass[item.error.rejectionClass] += 1;
+    }
+  }
+  const total = outcomes.length;
+  return {
+    total,
+    admitted,
+    rejected,
+    acceptanceRate: total === 0 ? 0 : admitted / total,
+    rejectionsByClass,
+  };
+}
+
+/** Snapshot of the admission gate's Ed25519 CryptoKey LRU cache telemetry. */
+export interface KeyCacheStats {
+  readonly size: number;
+  readonly maxSize: number;
+  readonly hits: number;
+  readonly misses: number;
+  readonly evictions: number;
+  readonly coalescedImports: number;
+}
+
 /** Snapshot of the admission gate's Ed25519 CryptoKey LRU cache telemetry. */
 export interface KeyCacheStats {
   readonly size: number;
@@ -375,6 +452,7 @@ export class AdmissionGate {
   readonly #maxEnvelopeBytes: number | undefined;
   readonly #keyCache = new Map<string, CryptoKey>();
   readonly #pendingKeyImports = new Map<string, Promise<CryptoKey>>();
+  #keyCacheEpoch = 0;
   #keyCacheHits = 0;
   #keyCacheMisses = 0;
   #keyCacheEvictions = 0;
@@ -479,6 +557,53 @@ export class AdmissionGate {
     this.#keyCacheCoalesced = 0;
   }
 
+  /** Returns a point-in-time snapshot of Ed25519 key-cache telemetry. */
+  keyCacheStats(): KeyCacheStats {
+    return {
+      size: this.#keyCache.size,
+      maxSize: this.#maxKeyCacheSize,
+      hits: this.#keyCacheHits,
+      misses: this.#keyCacheMisses,
+      evictions: this.#keyCacheEvictions,
+      coalescedImports: this.#keyCacheCoalesced,
+    };
+  }
+
+  /**
+   * Clears cached CryptoKey entries (for example after signer key rotation or
+   * memory pressure) while retaining monotonic lifetime telemetry counters.
+   * Advances the cache epoch so any in-flight `importKey` started before the
+   * clear does not repopulate the cache when it settles.
+   */
+  clearKeyCache(): void {
+    this.#keyCacheEpoch += 1;
+    this.#keyCache.clear();
+  }
+
+  /** Returns a point-in-time snapshot of admission acceptance and per-class rejection counts. */
+  stats(): AdmissionGateStats {
+    return {
+      admitted: this.#admitted,
+      rejected: this.#rejected,
+      rejectionsByClass: { ...this.#rejectionsByClass },
+    };
+  }
+
+  /** Resets admission and rejection counters without clearing the Ed25519 key cache. */
+  resetStats(): void {
+    this.#admitted = 0;
+    this.#rejected = 0;
+    this.#rejectionsByClass = {
+      malformed: 0,
+      unsupported: 0,
+      payload: 0,
+      bad_signature: 0,
+      signer_binding: 0,
+      unauthorized: 0,
+      policy: 0,
+    };
+  }
+
   /**
    * Runs the full admission pipeline over canonical envelope
    * bytes. Resolves with the receipt on acceptance; rejects with
@@ -496,6 +621,51 @@ export class AdmissionGate {
       }
       throw error;
     }
+  }
+
+  /**
+   * Verifies a batch of canonical envelopes with bounded concurrency while
+   * preserving input order. Individual {@link AdmissionRejection} errors are
+   * captured per element so one invalid envelope never aborts the batch; any
+   * unexpected non-rejection error still propagates.
+   */
+  async admitCanonicalBatch(
+    envelopes: readonly Uint8Array[],
+    context: AdmissionContext,
+    options?: AdmissionBatchOptions,
+  ): Promise<AdmissionBatchOutcome[]> {
+    const concurrency = options?.concurrency ?? DEFAULT_BATCH_CONCURRENCY;
+    if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
+      throw new RangeError(`invalid batch concurrency: ${String(concurrency)}`);
+    }
+    if (envelopes.length === 0) return [];
+    const results = new Array<AdmissionBatchOutcome>(envelopes.length);
+    let nextIndex = 0;
+    const workerCount = Math.min(concurrency, envelopes.length);
+    const workers: Promise<void>[] = [];
+    for (let w = 0; w < workerCount; w += 1) {
+      workers.push(
+        (async () => {
+          while (true) {
+            const index = nextIndex;
+            if (index >= envelopes.length) return;
+            nextIndex += 1;
+            try {
+              const receipt = await this.admitCanonical(envelopes[index], context);
+              results[index] = { ok: true, receipt };
+            } catch (error) {
+              if (error instanceof AdmissionRejection) {
+                results[index] = { ok: false, error };
+                continue;
+              }
+              throw error;
+            }
+          }
+        })(),
+      );
+    }
+    await Promise.all(workers);
+    return results;
   }
 
   async #admitCanonicalInner(bytes: Uint8Array, context: AdmissionContext): Promise<AdmissionReceipt> {
@@ -625,6 +795,7 @@ export class AdmissionGate {
       this.#keyCache.set(cacheKey, key);
     } else {
       this.#keyCacheMisses += 1;
+      const cacheEpoch = this.#keyCacheEpoch;
       // Coalesce concurrent cold-cache imports for the same raw public key.
       let pending = this.#pendingKeyImports.get(cacheKey);
       if (pending === undefined) {
@@ -645,7 +816,7 @@ export class AdmissionGate {
           `signer ${JSON.stringify(parsed.signerId)}: the body key is not a valid Ed25519 public key`,
         );
       }
-      if (this.#maxKeyCacheSize > 0) {
+      if (this.#maxKeyCacheSize > 0 && cacheEpoch === this.#keyCacheEpoch) {
         if (this.#keyCache.has(cacheKey)) {
           this.#keyCache.delete(cacheKey);
         } else if (this.#keyCache.size >= this.#maxKeyCacheSize) {

@@ -39,8 +39,10 @@ export const CUSTODY_STATES = ["saved", "pending", "accepted", "retained-until"]
 /** One of the four verbatim custody words. */
 export type CustodyState = (typeof CUSTODY_STATES)[number];
 
+const CUSTODY_STATE_SET: ReadonlySet<string> = new Set(CUSTODY_STATES);
+
 export function isCustodyState(value: unknown): value is CustodyState {
-  return typeof value === "string" && (CUSTODY_STATES as readonly string[]).includes(value);
+  return typeof value === "string" && CUSTODY_STATE_SET.has(value);
 }
 
 /** Parse a word received on the wire. Anything that is not one of the
@@ -103,14 +105,14 @@ export interface CustodyReport {
  * ISO timestamps.
  */
 export function custodyReport(evidence: CustodyEvidence, now: string): CustodyReport | null {
-  const nowMs = Date.parse(now);
-  if (evidence.retainedUntil !== null && !Number.isNaN(nowMs)) {
+  if (evidence.retainedUntil !== null) {
     const retainedMs = Date.parse(evidence.retainedUntil);
-    if (!Number.isNaN(retainedMs) && retainedMs > nowMs) {
+    const nowMs = Date.parse(now);
+    if (!Number.isNaN(retainedMs) && !Number.isNaN(nowMs) && retainedMs > nowMs) {
       return { state: "retained-until", accepted_by: null, retained_until: evidence.retainedUntil };
     }
   }
-  if (evidence.acceptedBy !== null && evidence.acceptedBy.trim().length > 0) {
+  if (evidence.acceptedBy !== null && evidence.acceptedBy.trim() !== "") {
     return { state: "accepted", accepted_by: evidence.acceptedBy, retained_until: null };
   }
   if (evidence.pendingDelivery) {

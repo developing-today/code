@@ -257,7 +257,11 @@ export interface FenceStatusSnapshot {
 }
 
 /** Pure observability snapshot of a store's migration fence and epoch floor. */
-export function describeFenceStatus(fence: SourceFence | null, floor: number, nowMs: number): FenceStatusSnapshot {
+export function describeFenceStatus(
+  fence: SourceFence | null,
+  floor: number,
+  nowMs: number,
+): FenceStatusSnapshot {
   if (typeof floor !== "number" || !Number.isSafeInteger(floor) || floor < 0) {
     throw fenceCorrupt();
   }
@@ -313,4 +317,92 @@ export function nextEpochFloor(currentFloor: number, observedEpoch: number): num
 export function fenceAgeMs(fence: SourceFence, nowMs: number): number {
   if (!Number.isFinite(nowMs) || !Number.isFinite(fence.frozen_at_ms)) return 0;
   return nowMs > fence.frozen_at_ms ? nowMs - fence.frozen_at_ms : 0;
+}
+export interface FenceFleetSummary {
+  total: number;
+  open: number;
+  frozen: number;
+  sealed: number;
+  staleFrozen: number;
+  maxEpochFloor: number;
+  maxFrozenAgeMs: number;
+}
+
+/** Whether a frozen fence has met or exceeded `maxAgeMs`. Sealed fences are permanent and never expire. */
+export function isFenceExpired(fence: SourceFence, nowMs: number, maxAgeMs: number): boolean {
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs) || nowMs < 0) {
+    throw new FailClosed(500, "invalid_timestamp", "nowMs must be a non-negative finite number");
+  }
+  if (typeof maxAgeMs !== "number" || !Number.isFinite(maxAgeMs) || maxAgeMs < 0) {
+    throw new FailClosed(400, "invalid_max_age", "maxAgeMs must be a non-negative finite number");
+  }
+  return fence.state === "frozen" && fenceAgeMs(fence, nowMs) >= maxAgeMs;
+}
+
+/** Pure O(1) check for whether `candidateEpoch` can reopen or take over a store's routing state. */
+export function canResumeWithEpoch(fence: SourceFence | null, floor: number, candidateEpoch: number): boolean {
+  if (!Number.isSafeInteger(floor) || floor < 0) return false;
+  if (!Number.isSafeInteger(candidateEpoch) || candidateEpoch < 1) return false;
+  if (fence !== null) {
+    if (fence.state === "sealed") return false;
+    return candidateEpoch > Math.max(floor, fence.routing_epoch);
+  }
+  return candidateEpoch > floor;
+}
+
+/** Single-pass O(n) observability rollup of migration fences across a fleet of tenant stores. */
+export function summarizeFenceFleet(
+  entries: Iterable<{ fence: SourceFence | null; floor: number }>,
+  nowMs: number,
+  staleThresholdMs?: number,
+): FenceFleetSummary {
+  if (typeof nowMs !== "number" || !Number.isFinite(nowMs) || nowMs < 0) {
+    throw new FailClosed(500, "invalid_timestamp", "nowMs must be a non-negative finite number");
+  }
+  if (
+    staleThresholdMs !== undefined &&
+    (typeof staleThresholdMs !== "number" || !Number.isFinite(staleThresholdMs) || staleThresholdMs < 0)
+  ) {
+    throw new FailClosed(400, "invalid_max_age", "staleThresholdMs must be a non-negative finite number");
+  }
+
+  let total = 0;
+  let open = 0;
+  let frozen = 0;
+  let sealed = 0;
+  let staleFrozen = 0;
+  let maxEpochFloor = 0;
+  let maxFrozenAgeMs = 0;
+
+  for (const entry of entries) {
+    if (typeof entry.floor !== "number" || !Number.isSafeInteger(entry.floor) || entry.floor < 0) {
+      throw fenceCorrupt();
+    }
+    total += 1;
+    const effectiveFloor = entry.fence ? Math.max(entry.floor, entry.fence.routing_epoch) : entry.floor;
+    if (effectiveFloor > maxEpochFloor) maxEpochFloor = effectiveFloor;
+
+    if (entry.fence === null) {
+      open += 1;
+    } else if (entry.fence.state === "sealed") {
+      sealed += 1;
+    } else {
+      frozen += 1;
+      const age = fenceAgeMs(entry.fence, nowMs);
+      if (age > maxFrozenAgeMs) maxFrozenAgeMs = age;
+      if (staleThresholdMs !== undefined && age >= staleThresholdMs) {
+        staleFrozen += 1;
+      }
+    }
+  }
+
+  return {
+    total,
+    open,
+    frozen,
+    sealed,
+    staleFrozen,
+    maxEpochFloor,
+    maxFrozenAgeMs,
+  };
 }

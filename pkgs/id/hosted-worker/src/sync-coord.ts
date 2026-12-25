@@ -425,6 +425,61 @@ export class SyncCoord {
       total: Number(rows[0].total_n),
     };
   }
+
+  /** Indexed O(1) lookup by session id using `sync_coord_session`. */
+  getBySession(sessionId: string): SyncCoordRow | null {
+    if (!sessionId || !sessionId.trim()) return null;
+    const rows = this.sql
+      .exec(
+        `SELECT tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms
+         FROM sync_coord WHERE tenant_id = ? AND session_id = ? LIMIT 1`,
+        this.tenantId,
+        sessionId,
+      )
+      .toArray();
+    if (rows.length === 0) return null;
+    return parseSyncCoordRow(rows[0]);
+  }
+
+  /**
+   * Delete at most `limit` (clamped to 1..500) long-idle peer rows whose
+   * `updated_ms <= nowMs - olderThanMs`, oldest first, to bound SQLite
+   * write-lock duration and metadata growth on high-churn tenants.
+   */
+  pruneIdleBatch(
+    olderThanMs: number,
+    limit: number = DEFAULT_ACTIVE_LIST_LIMIT,
+    nowMs: number = this.now(),
+  ): number {
+    if (!Number.isFinite(olderThanMs) || olderThanMs < 0) {
+      throw new Error("invalid idle retention window");
+    }
+    const bounded = Number.isInteger(limit)
+      ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
+      : DEFAULT_ACTIVE_LIST_LIMIT;
+    const cutoff = requireTimestamp(nowMs) - olderThanMs;
+    const rows = this.sql
+      .exec(
+        `SELECT peer_id FROM sync_coord
+         WHERE tenant_id = ? AND state = 'idle' AND updated_ms <= ?
+         ORDER BY updated_ms ASC, peer_id ASC
+         LIMIT ?`,
+        this.tenantId,
+        cutoff,
+        bounded,
+      )
+      .toArray();
+    if (rows.length === 0) return 0;
+    const placeholders = rows.map(() => "?").join(", ");
+    this.sql.exec(
+      `DELETE FROM sync_coord
+       WHERE tenant_id = ? AND state = 'idle' AND updated_ms <= ? AND peer_id IN (${placeholders})`,
+      this.tenantId,
+      cutoff,
+      ...rows.map((row) => String(row.peer_id)),
+    );
+    return rows.length;
+  }
 }
 
 function parseSyncCoordRow(row: Record<string, unknown>): SyncCoordRow {
@@ -469,4 +524,45 @@ function canonicalWatermark(watermark: SyncWatermark[]): SyncWatermark[] {
     return { author: head.author, next_seq: head.next_seq, head: head.head };
   });
   return result.sort((a, b) => a.author.localeCompare(b.author));
+}
+/** Total `next_seq` progress across all authors in a sync watermark. */
+export function watermarkProgress(watermark: readonly SyncWatermark[]): number {
+  let total = 0;
+  for (const entry of watermark) {
+    if (!Number.isSafeInteger(entry.next_seq) || entry.next_seq < 0) {
+      throw new Error("invalid sync watermark");
+    }
+    total += entry.next_seq;
+  }
+  return total;
+}
+
+/** Deterministic component-wise max merge of two watermarks by author, sorted canonically. */
+export function mergeWatermarks(
+  a: readonly SyncWatermark[],
+  b: readonly SyncWatermark[],
+): SyncWatermark[] {
+  const left = canonicalWatermark([...a]);
+  const right = canonicalWatermark([...b]);
+  const merged = new Map<string, SyncWatermark>();
+  for (const entry of left) {
+    merged.set(entry.author, entry);
+  }
+  for (const entry of right) {
+    const existing = merged.get(entry.author);
+    if (!existing) {
+      merged.set(entry.author, entry);
+      continue;
+    }
+    if (entry.next_seq > existing.next_seq) {
+      merged.set(entry.author, entry);
+    } else if (entry.next_seq === existing.next_seq) {
+      if (existing.head === null && entry.head !== null) {
+        merged.set(entry.author, entry);
+      } else if (existing.head !== null && entry.head !== null && entry.head.localeCompare(existing.head) > 0) {
+        merged.set(entry.author, entry);
+      }
+    }
+  }
+  return Array.from(merged.values()).sort((x, y) => x.author.localeCompare(y.author));
 }

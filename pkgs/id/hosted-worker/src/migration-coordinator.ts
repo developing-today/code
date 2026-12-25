@@ -115,10 +115,7 @@ function validateRunConfig(run: MigrationRun): { concurrency: number; renewInter
       `blobCopyConcurrency must be an integer in 1..=${MAX_BLOB_COPY_CONCURRENCY}`,
     );
   }
-  if (
-    run.leaseRenewIntervalMs !== undefined &&
-    (!Number.isFinite(run.leaseRenewIntervalMs) || run.leaseRenewIntervalMs <= 0)
-  ) {
+  if (run.leaseRenewIntervalMs !== undefined && (!Number.isFinite(run.leaseRenewIntervalMs) || run.leaseRenewIntervalMs <= 0)) {
     throw new FailClosed(400, "invalid_migration_config", "leaseRenewIntervalMs must be a positive finite number");
   }
   return { concurrency, renewIntervalMs: run.leaseRenewIntervalMs ?? null };
@@ -131,7 +128,7 @@ async function copyBlobsBounded(
   from: Jurisdiction,
   to: Jurisdiction,
   cse: boolean,
-  blobs: readonly Readonly<Record<string, unknown>>[],
+  blobs: readonly { hash: unknown; size: unknown }[],
   concurrency: number,
   renewIntervalMs: number | null,
   setLease: (lease: MigrationLease) => void,
@@ -364,6 +361,7 @@ export async function abortMigration(
   ports: MigrationPorts,
   run: Omit<MigrationRun, "targetJurisdiction">,
 ): Promise<HostedAccountRecord> {
+  validateRunLeaseInputs(run);
   let lease: MigrationLease = await ports.directory.acquireLease(
     run.subjectKey,
     run.owner,

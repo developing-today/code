@@ -165,3 +165,106 @@ export function transitionMigration(state: MigrationState, event: MigrationEvent
       throw new MigrationTransitionError(`unknown migration event ${String((event as { type?: unknown })?.type)}`);
   }
 }
+export interface MigrationFleetSummary {
+  total: number;
+  active: number;
+  inFlight: number;
+  aborted: number;
+  frozenCount: number;
+  targetServingCount: number;
+  byPhase: Record<MigrationState["phase"], number>;
+  maxRoutingEpoch: number;
+}
+
+/** Whether a migration has reached a terminal phase (`active` or `aborted`). */
+export function isTerminalMigrationPhase(phase: MigrationState["phase"]): boolean {
+  return phase === "active" || phase === "aborted";
+}
+
+/** Pure non-throwing check for whether a migration state can still be aborted safely. */
+export function canAbortMigration(state: MigrationState): boolean {
+  return (
+    (state.phase === "pending" || state.phase === "frozen" || state.phase === "verified") &&
+    Number.isSafeInteger(state.routingEpoch) &&
+    state.routingEpoch >= 1 &&
+    state.routingEpoch < Number.MAX_SAFE_INTEGER
+  );
+}
+
+/** Valid next event types permitted from `state`, respecting epoch-advance headroom. */
+export function allowedMigrationEvents(state: MigrationState): readonly MigrationEvent["type"][] {
+  assertState(state);
+  const canAdvanceEpoch = state.routingEpoch < Number.MAX_SAFE_INTEGER;
+  switch (state.phase) {
+    case "pending":
+      return canAdvanceEpoch ? ["freeze-acknowledged", "abort"] : ["freeze-acknowledged"];
+    case "frozen":
+      return canAdvanceEpoch ? ["snapshot-verified", "abort"] : ["snapshot-verified"];
+    case "verified":
+      return canAdvanceEpoch ? ["switch", "abort"] : [];
+    case "switched":
+      return ["activate-target"];
+    case "active":
+    case "aborted":
+      return [];
+  }
+}
+
+/** Deterministically fold a sequence of migration events from a validated initial state. */
+export function applyMigrationEvents(
+  initial: MigrationState,
+  events: readonly MigrationEvent[],
+): MigrationState {
+  assertState(initial);
+  let current = initial;
+  for (const event of events) {
+    current = transitionMigration(current, event);
+  }
+  return current;
+}
+
+/** Single-pass O(n) observability rollup across a fleet of tenant migration states. */
+export function summarizeMigrations(states: Iterable<MigrationState>): MigrationFleetSummary {
+  const byPhase: Record<MigrationState["phase"], number> = {
+    pending: 0,
+    frozen: 0,
+    verified: 0,
+    switched: 0,
+    active: 0,
+    aborted: 0,
+  };
+  let total = 0;
+  let active = 0;
+  let inFlight = 0;
+  let aborted = 0;
+  let frozenCount = 0;
+  let targetServingCount = 0;
+  let maxRoutingEpoch = 0;
+
+  for (const state of states) {
+    assertState(state);
+    total += 1;
+    byPhase[state.phase] += 1;
+    if (state.phase === "active") {
+      active += 1;
+    } else if (state.phase === "aborted") {
+      aborted += 1;
+    } else {
+      inFlight += 1;
+    }
+    if (state.sourceFrozen) frozenCount += 1;
+    if (state.targetServing) targetServingCount += 1;
+    if (state.routingEpoch > maxRoutingEpoch) maxRoutingEpoch = state.routingEpoch;
+  }
+
+  return {
+    total,
+    active,
+    inFlight,
+    aborted,
+    frozenCount,
+    targetServingCount,
+    byPhase,
+    maxRoutingEpoch,
+  };
+}

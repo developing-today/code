@@ -43,12 +43,10 @@ export const DEFAULT_RANGE_PARAMS: RangeParams = {
 
 export function checkParams(params: RangeParams): RangeParams {
   if (!Number.isSafeInteger(params.k) || params.k < 2) {
-    throw new Error(`K must be a safe integer of at least 2, or a split makes no progress (got ${params.k})`);
+    throw new Error(`K must be an integer at least 2, or a split makes no progress (got ${params.k})`);
   }
   if (!Number.isSafeInteger(params.t) || params.t < 1) {
-    throw new Error(
-      `T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`,
-    );
+    throw new Error(`T must be an integer at least 1, or one mismatched key never ends the sync (got ${params.t})`);
   }
   if (
     !Number.isSafeInteger(params.frameBudget) ||
@@ -56,12 +54,12 @@ export function checkParams(params: RangeParams): RangeParams {
     params.frameBudget > FRAME_CAP
   ) {
     throw new Error(
-      `the frame budget must be a safe integer from ${MIN_FRAME_BUDGET} bytes to the ${FRAME_CAP}-byte frame cap (got ${params.frameBudget})`,
+      `the frame budget must be an integer from ${MIN_FRAME_BUDGET} bytes to the ${FRAME_CAP}-byte frame cap (got ${params.frameBudget})`,
     );
   }
   if (!Number.isSafeInteger(params.sessionBudget) || params.sessionBudget < MIN_FRAME_BUDGET) {
     throw new Error(
-      `the session budget must be a safe integer of at least ${MIN_FRAME_BUDGET} bytes (got ${params.sessionBudget})`,
+      `the session budget must be an integer at least ${MIN_FRAME_BUDGET} bytes (got ${params.sessionBudget})`,
     );
   }
   return params;
@@ -108,10 +106,10 @@ export function keyBytes(key: SyncKey): Uint8Array {
 
 export function keyFromBytes(bytes: Uint8Array): SyncKey {
   if (bytes.length !== KEY_LEN) {
-    throw new Error(`a sync key must contain ${KEY_LEN} bytes (got ${bytes.length})`);
+    throw new RangeError(`sync key must be exactly ${KEY_LEN} bytes (got ${bytes.length})`);
   }
-  const hi = ((bytes[32] << 24) | (bytes[33] << 16) | (bytes[34] << 8) | bytes[35]) >>> 0;
-  const lo = ((bytes[36] << 24) | (bytes[37] << 16) | (bytes[38] << 8) | bytes[39]) >>> 0;
+  let seq = 0n;
+  for (let i = 0; i < 8; i++) seq = (seq << 8n) | BigInt(bytes[32 + i]);
   return {
     author: bytesToHex(bytes.subarray(0, 32)),
     seq: hi * 0x100000000 + lo,

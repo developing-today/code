@@ -43,6 +43,16 @@ export const HDR_REGISTRY_CACHED = "x-hosted-registry-cached";
 
 const STAMP = /^[0-9a-f]{32}$/;
 
+/** True when `stamp` matches the canonical 32-character lowercase hex stamp format. */
+export function isValidRegistryStamp(stamp: string): boolean {
+  return STAMP.test(stamp);
+}
+
+/** Effective destination verify max-age for a request based on write/cache routing. */
+export function effectiveVerifyMaxAgeMs(isWrite: boolean, isCachedRoute: boolean): number {
+  return isWrite && isCachedRoute ? REGISTRY_WRITE_VERIFY_MAX_AGE_MS : REGISTRY_VERIFY_MAX_AGE_MS;
+}
+
 /** How long a destination trusts a stamp it verified before it reads
  * the central row again (#29625). This is the longest a changed row
  * can go unnoticed by an object that no writer told to drop it. */
@@ -78,6 +88,15 @@ export async function registryStamp(binding: RegistryBinding): Promise<string> {
   return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Counters for observing `RegistryStampCheck` hit rate and coalescing. */
+export interface RegistryStampCheckStats {
+  verifiedHits: number;
+  centralReads: number;
+  coalescedReads: number;
+  staleRejections: number;
+  drops: number;
+}
+
 /** The stamp a destination last verified against the central row.
  * Memory only: an evicted object starts with none and verifies its
  * first stamped request. */
@@ -109,30 +128,18 @@ export class RegistryStampCheck {
    * other stamp is read against the central row, and refused unless
    * the fresh row has that same stamp. Concurrent misses coalesce onto
    * a single central read while `drop()` fences stale completions. */
-  async check(stamp: string, read: () => Promise<RegistryBinding | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
-    return this.checkStamp(
-      stamp,
-      async () => {
-        const row = await read();
-        return row === null ? null : await registryStamp(row);
-      },
-      maxAgeMs,
-    );
-  }
-
-  /** `check`, given the central row's stamp rather than the row: a
-   * tenant Worker's UserDO reads it from TenantOpsDO (#30203). */
-  async checkStamp(stamp: string, readStamp: () => Promise<string | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
+  async check(stamp: string, read: () => Promise<RegistryBinding | null>): Promise<void> {
     if (!STAMP.test(stamp)) {
       throw new FailClosed(400, "invalid_registry_stamp", "registry stamp is malformed");
     }
-    if (stamp === this.verified && this.now() - this.verifiedAt < Math.min(maxAgeMs, this.maxAgeMs)) return;
+    if (stamp === this.verified && this.now() - this.verifiedAt < this.maxAgeMs) return;
     const epoch = this.dropEpoch;
     let pending = this.inflight;
     if (!pending || pending.epoch !== epoch) {
       const readAt = this.now();
       const promise = (async () => {
-        const fresh = await readStamp();
+        const row = await read();
+        const fresh = row === null ? null : await registryStamp(row);
         if (this.dropEpoch === epoch) {
           this.verified = fresh;
           this.verifiedAt = readAt;
@@ -146,6 +153,7 @@ export class RegistryStampCheck {
     }
     const fresh = await pending.promise;
     if (fresh !== stamp) {
+      this.staleRejections++;
       throw new FailClosed(409, "registry_stale", "the request was routed on a stale registry row; retry");
     }
   }
@@ -215,6 +223,32 @@ export class RegistryRowCache {
 
   delete(bindingId: string): void {
     this.rows.delete(bindingId);
+  }
+
+  /** Remove all cached entries unconditionally without altering hit/eviction counters. */
+  clear(): void {
+    this.rows.clear();
+  }
+
+  /** Proactively sweep entries whose age is at least `ttlMs` (or all entries if `ttlMs <= 0`),
+   * incrementing `expirations` for each removed entry and returning the number pruned. */
+  pruneExpired(ttlMs: number): number {
+    if (ttlMs <= 0) {
+      const removed = this.rows.size;
+      this.rows.clear();
+      this.expirations += removed;
+      return removed;
+    }
+    const now = this.now();
+    let removed = 0;
+    for (const [bindingId, entry] of this.rows) {
+      if (now - entry.at >= ttlMs) {
+        this.rows.delete(bindingId);
+        this.expirations++;
+        removed++;
+      }
+    }
+    return removed;
   }
 
   get size(): number {
