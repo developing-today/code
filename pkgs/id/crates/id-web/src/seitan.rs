@@ -232,23 +232,28 @@ pub(crate) async fn seitan_invite_handler(
     };
     let invite_id = invite.id().to_hex();
     // Registration is idempotent for an invite ID the registry
-    // already holds (Codex P2 on PR #8529): the ID is deterministic
-    // for a token, and `Invite::create` starts with `used: None`, so
-    // replacing an existing entry on a retried or duplicated
-    // registration would reset a redeemed invite's single-use state
-    // (and could silently rebind its world). Preserve the existing
-    // entry; a genuinely new invite uses a new token.
-    state
-        .seitan
-        .inner
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .invites
-        .entry(invite_id.clone())
-        .or_insert(RegisteredInvite {
-            world: request.world,
-            invite,
-        });
+    // already holds for the *same* world (Codex P2 on PR #8529): the
+    // ID is deterministic for a token, and `Invite::create` starts
+    // with `used: None`, so replacing an existing entry on a retried
+    // registration would reset a redeemed invite's single-use state.
+    // Re-registering an existing token for a *different* world is a
+    // conflict — refuse with 409 instead of returning 200 OK while
+    // silently keeping the first world binding.
+    let mut inner = state.seitan.inner.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = inner.invites.get(&invite_id) {
+        if existing.world != request.world {
+            return error_response(StatusCode::CONFLICT, "invite_world_mismatch");
+        }
+    } else {
+        inner.invites.insert(
+            invite_id.clone(),
+            RegisteredInvite {
+                world: request.world,
+                invite,
+            },
+        );
+    }
+    drop(inner);
     Json(SeitanInviteResponse { invite_id }).into_response()
 }
 

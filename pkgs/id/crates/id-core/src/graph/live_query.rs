@@ -221,24 +221,52 @@ pub struct SubQuerySpec {
 }
 
 #[derive(Serialize, Deserialize)]
-enum WireTermPattern { Exact(Vec<u8>), Var(String) }
+enum WireTermPattern {
+    Exact(Vec<u8>),
+    Var(String),
+}
 
 #[derive(Serialize, Deserialize)]
-struct WireTriplePattern { graph: Option<[u8; 32]>, subject: Option<WireTermPattern>, predicate: Option<WireTermPattern>, object: Option<WireTermPattern> }
+struct WireTriplePattern {
+    graph: Option<[u8; 32]>,
+    subject: Option<WireTermPattern>,
+    predicate: Option<WireTermPattern>,
+    object: Option<WireTermPattern>,
+}
 
 #[derive(Serialize, Deserialize)]
-struct WireSubQuerySpec { version: u16, patterns: Vec<WireTriplePattern>, projection: Vec<String>, limit: Option<u32>, max_rows: Option<u32>, graph_scope: Option<[u8; 32]> }
+struct WireSubQuerySpec {
+    version: u16,
+    patterns: Vec<WireTriplePattern>,
+    projection: Vec<String>,
+    limit: Option<u32>,
+    max_rows: Option<u32>,
+    graph_scope: Option<[u8; 32]>,
+}
 
 impl SubQuerySpec {
     /// Constructs a [`SubQuerySpec`] wrapping `query` at [`SUB_QUERY_SPEC_VERSION`].
     #[must_use]
-    pub const fn new(query: Query) -> Self { Self { version: SUB_QUERY_SPEC_VERSION, query, max_rows: None, graph_scope: None } }
+    pub const fn new(query: Query) -> Self {
+        Self {
+            version: SUB_QUERY_SPEC_VERSION,
+            query,
+            max_rows: None,
+            graph_scope: None,
+        }
+    }
     /// Sets the requested row cap.
     #[must_use]
-    pub const fn with_max_rows(mut self, max_rows: u32) -> Self { self.max_rows = Some(max_rows); self }
+    pub const fn with_max_rows(mut self, max_rows: u32) -> Self {
+        self.max_rows = Some(max_rows);
+        self
+    }
     /// Sets an explicit logical graph scope hint.
     #[must_use]
-    pub const fn with_graph_scope(mut self, graph: [u8; 32]) -> Self { self.graph_scope = Some(graph); self }
+    pub const fn with_graph_scope(mut self, graph: [u8; 32]) -> Self {
+        self.graph_scope = Some(graph);
+        self
+    }
 
     /// Validates version, pattern bounds, term encoding, projection variables, and ceilings.
     ///
@@ -246,25 +274,42 @@ impl SubQuerySpec {
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
     pub fn validate(&self) -> Result<(), FeedError> {
-        if self.version != SUB_QUERY_SPEC_VERSION { return Err(FeedError::Encoding); }
+        if self.version != SUB_QUERY_SPEC_VERSION {
+            return Err(FeedError::Encoding);
+        }
         if self.query.patterns.is_empty() || self.query.patterns.len() > MAX_PATTERNS {
-            return Err(FeedError::Query(QueryError::InvalidPattern("invalid pattern count")));
+            return Err(FeedError::Query(QueryError::InvalidPattern(
+                "invalid pattern count",
+            )));
         }
         if self.query.limit == Some(0) || self.max_rows == Some(0) {
-            return Err(FeedError::Query(QueryError::InvalidPattern("limit must be >= 1")));
+            return Err(FeedError::Query(QueryError::InvalidPattern(
+                "limit must be >= 1",
+            )));
         }
         let mut bound = BTreeSet::new();
         for p in &self.query.patterns {
             for pos in [&p.subject, &p.predicate, &p.object] {
                 match pos {
                     None => {}
-                    Some(TermPattern::Exact(t)) => { let _ = canonical_term_bytes(t)?; }
-                    Some(TermPattern::Var(v)) => { bound.insert(v.name().to_owned()); }
+                    Some(TermPattern::Exact(t)) => {
+                        let _ = canonical_term_bytes(t)?;
+                    }
+                    Some(TermPattern::Var(v)) => {
+                        bound.insert(v.name().to_owned());
+                    }
                 }
             }
         }
-        if !self.query.projection.iter().all(|v| bound.contains(v.name())) {
-            return Err(FeedError::Query(QueryError::InvalidPattern("unbound projection var")));
+        if !self
+            .query
+            .projection
+            .iter()
+            .all(|v| bound.contains(v.name()))
+        {
+            return Err(FeedError::Query(QueryError::InvalidPattern(
+                "unbound projection var",
+            )));
         }
         Ok(())
     }
@@ -272,27 +317,82 @@ impl SubQuerySpec {
     fn to_wire(&self) -> Result<WireSubQuerySpec, FeedError> {
         self.validate()?;
         let enc_p = |pos: Option<&TermPattern>| -> Result<Option<WireTermPattern>, FeedError> {
-            Ok(match pos { None => None, Some(TermPattern::Exact(t)) => Some(WireTermPattern::Exact(canonical_term_bytes(t)?)), Some(TermPattern::Var(v)) => Some(WireTermPattern::Var(v.name().to_owned())) })
+            Ok(match pos {
+                None => None,
+                Some(TermPattern::Exact(t)) => {
+                    Some(WireTermPattern::Exact(canonical_term_bytes(t)?))
+                }
+                Some(TermPattern::Var(v)) => Some(WireTermPattern::Var(v.name().to_owned())),
+            })
         };
-        let patterns = self.query.patterns.iter().map(|p| Ok(WireTriplePattern {
-            graph: p.graph.map(|g| *g.as_bytes()), subject: enc_p(p.subject.as_ref())?, predicate: enc_p(p.predicate.as_ref())?, object: enc_p(p.object.as_ref())?,
-        })).collect::<Result<Vec<_>, FeedError>>()?;
-        Ok(WireSubQuerySpec { version: self.version, patterns, projection: self.query.projection.iter().map(|v| v.name().to_owned()).collect(), limit: self.query.limit, max_rows: self.max_rows, graph_scope: self.graph_scope })
+        let patterns = self
+            .query
+            .patterns
+            .iter()
+            .map(|p| {
+                Ok(WireTriplePattern {
+                    graph: p.graph.map(|g| *g.as_bytes()),
+                    subject: enc_p(p.subject.as_ref())?,
+                    predicate: enc_p(p.predicate.as_ref())?,
+                    object: enc_p(p.object.as_ref())?,
+                })
+            })
+            .collect::<Result<Vec<_>, FeedError>>()?;
+        Ok(WireSubQuerySpec {
+            version: self.version,
+            patterns,
+            projection: self
+                .query
+                .projection
+                .iter()
+                .map(|v| v.name().to_owned())
+                .collect(),
+            limit: self.query.limit,
+            max_rows: self.max_rows,
+            graph_scope: self.graph_scope,
+        })
     }
 
     fn from_wire(w: WireSubQuerySpec) -> Result<Self, FeedError> {
         let dec_p = |pos: Option<WireTermPattern>| -> Result<Option<TermPattern>, FeedError> {
             Ok(match pos {
                 None => None,
-                Some(WireTermPattern::Exact(r)) => Some(TermPattern::Exact(Term::from_bytes(&r).map_err(|_| FeedError::Encoding)?)),
-                Some(WireTermPattern::Var(n)) => Some(TermPattern::Var(Variable::new(&n).map_err(|_| FeedError::Encoding)?)),
+                Some(WireTermPattern::Exact(r)) => Some(TermPattern::Exact(
+                    Term::from_bytes(&r).map_err(|_| FeedError::Encoding)?,
+                )),
+                Some(WireTermPattern::Var(n)) => Some(TermPattern::Var(
+                    Variable::new(&n).map_err(|_| FeedError::Encoding)?,
+                )),
             })
         };
-        let patterns = w.patterns.into_iter().map(|p| Ok(TriplePattern {
-            graph: p.graph.map(LogicalGraphId::new), subject: dec_p(p.subject)?, predicate: dec_p(p.predicate)?, object: dec_p(p.object)?,
-        })).collect::<Result<Vec<_>, FeedError>>()?;
-        let projection = w.projection.iter().map(|n| Variable::new(n).map_err(|_| FeedError::Encoding)).collect::<Result<Vec<_>, _>>()?;
-        let spec = Self { version: w.version, query: Query { patterns, projection, limit: w.limit, cursor: None }, max_rows: w.max_rows, graph_scope: w.graph_scope };
+        let patterns = w
+            .patterns
+            .into_iter()
+            .map(|p| {
+                Ok(TriplePattern {
+                    graph: p.graph.map(LogicalGraphId::new),
+                    subject: dec_p(p.subject)?,
+                    predicate: dec_p(p.predicate)?,
+                    object: dec_p(p.object)?,
+                })
+            })
+            .collect::<Result<Vec<_>, FeedError>>()?;
+        let projection = w
+            .projection
+            .iter()
+            .map(|n| Variable::new(n).map_err(|_| FeedError::Encoding))
+            .collect::<Result<Vec<_>, _>>()?;
+        let spec = Self {
+            version: w.version,
+            query: Query {
+                patterns,
+                projection,
+                limit: w.limit,
+                cursor: None,
+            },
+            max_rows: w.max_rows,
+            graph_scope: w.graph_scope,
+        };
         spec.validate()?;
         Ok(spec)
     }
@@ -306,14 +406,36 @@ impl SubQuerySpec {
         let w = self.to_wire()?;
         let ep = |p: Option<&WireTermPattern>| match p {
             None => Value::Null,
-            Some(WireTermPattern::Exact(b)) => Value::Array(vec![Value::UInt(0), Value::Bytes(b.clone())]),
-            Some(WireTermPattern::Var(v)) => Value::Array(vec![Value::UInt(1), Value::Text(v.clone())]),
+            Some(WireTermPattern::Exact(b)) => {
+                Value::Array(vec![Value::UInt(0), Value::Bytes(b.clone())])
+            }
+            Some(WireTermPattern::Var(v)) => {
+                Value::Array(vec![Value::UInt(1), Value::Text(v.clone())])
+            }
         };
-        let pats = w.patterns.iter().map(|p| Value::Array(vec![p.graph.map_or(Value::Null, |g| Value::Bytes(g.to_vec())), ep(p.subject.as_ref()), ep(p.predicate.as_ref()), ep(p.object.as_ref())])).collect();
+        let pats = w
+            .patterns
+            .iter()
+            .map(|p| {
+                Value::Array(vec![
+                    p.graph.map_or(Value::Null, |g| Value::Bytes(g.to_vec())),
+                    ep(p.subject.as_ref()),
+                    ep(p.predicate.as_ref()),
+                    ep(p.object.as_ref()),
+                ])
+            })
+            .collect();
         encode_canonical(&Value::Array(vec![
-            Value::UInt(u64::from(w.version)), Value::Array(pats), Value::Array(w.projection.into_iter().map(Value::Text).collect()),
-            w.limit.map_or(Value::Null, |l| Value::UInt(u64::from(l))), w.max_rows.map_or(Value::Null, |m| Value::UInt(u64::from(m))), w.graph_scope.map_or(Value::Null, |g| Value::Bytes(g.to_vec())),
-        ])).map_err(|_| FeedError::Encoding)
+            Value::UInt(u64::from(w.version)),
+            Value::Array(pats),
+            Value::Array(w.projection.into_iter().map(Value::Text).collect()),
+            w.limit.map_or(Value::Null, |l| Value::UInt(u64::from(l))),
+            w.max_rows
+                .map_or(Value::Null, |m| Value::UInt(u64::from(m))),
+            w.graph_scope
+                .map_or(Value::Null, |g| Value::Bytes(g.to_vec())),
+        ]))
+        .map_err(|_| FeedError::Encoding)
     }
 
     /// Decodes a canonical CBOR [`SubQuerySpec`].
@@ -322,23 +444,78 @@ impl SubQuerySpec {
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
     pub fn decode_cbor(bytes: &[u8]) -> Result<Self, FeedError> {
-        let Value::Array(items) = decode_canonical(bytes).map_err(|_| FeedError::Encoding)? else { return Err(FeedError::Encoding); };
-        let [Value::UInt(ver), Value::Array(rp), Value::Array(rj), rl, rm, rs] = items.as_slice() else { return Err(FeedError::Encoding); };
+        let Value::Array(items) = decode_canonical(bytes).map_err(|_| FeedError::Encoding)? else {
+            return Err(FeedError::Encoding);
+        };
+        let [
+            Value::UInt(ver),
+            Value::Array(rp),
+            Value::Array(rj),
+            rl,
+            rm,
+            rs,
+        ] = items.as_slice()
+        else {
+            return Err(FeedError::Encoding);
+        };
         let dp = |v: &Value| match v {
             Value::Null => Ok(None),
-            Value::Array(a) => match a.as_slice() { [Value::UInt(0), Value::Bytes(b)] => Ok(Some(WireTermPattern::Exact(b.clone()))), [Value::UInt(1), Value::Text(n)] => Ok(Some(WireTermPattern::Var(n.clone()))), _ => Err(FeedError::Encoding) },
+            Value::Array(a) => match a.as_slice() {
+                [Value::UInt(0), Value::Bytes(b)] => Ok(Some(WireTermPattern::Exact(b.clone()))),
+                [Value::UInt(1), Value::Text(n)] => Ok(Some(WireTermPattern::Var(n.clone()))),
+                _ => Err(FeedError::Encoding),
+            },
             _ => Err(FeedError::Encoding),
         };
-        let patterns = rp.iter().map(|e| {
-            let Value::Array(f) = e else { return Err(FeedError::Encoding); };
-            let [g, s, p, o] = f.as_slice() else { return Err(FeedError::Encoding); };
-            let graph = match g { Value::Null => None, Value::Bytes(b) => Some(b.as_slice().try_into().map_err(|_| FeedError::Encoding)?), _ => return Err(FeedError::Encoding) };
-            Ok(WireTriplePattern { graph, subject: dp(s)?, predicate: dp(p)?, object: dp(o)? })
-        }).collect::<Result<Vec<_>, FeedError>>()?;
-        let projection = rj.iter().map(|v| match v { Value::Text(s) => Ok(s.clone()), _ => Err(FeedError::Encoding) }).collect::<Result<Vec<_>, _>>()?;
-        let du = |v: &Value| match v { Value::Null => Ok(None), Value::UInt(n) => Ok(Some(u32::try_from(*n).map_err(|_| FeedError::Encoding)?)), _ => Err(FeedError::Encoding) };
-        let graph_scope = match rs { Value::Null => None, Value::Bytes(b) => Some(b.as_slice().try_into().map_err(|_| FeedError::Encoding)?), _ => return Err(FeedError::Encoding) };
-        Self::from_wire(WireSubQuerySpec { version: u16::try_from(*ver).map_err(|_| FeedError::Encoding)?, patterns, projection, limit: du(rl)?, max_rows: du(rm)?, graph_scope })
+        let patterns = rp
+            .iter()
+            .map(|e| {
+                let Value::Array(f) = e else {
+                    return Err(FeedError::Encoding);
+                };
+                let [g, s, p, o] = f.as_slice() else {
+                    return Err(FeedError::Encoding);
+                };
+                let graph = match g {
+                    Value::Null => None,
+                    Value::Bytes(b) => {
+                        Some(b.as_slice().try_into().map_err(|_| FeedError::Encoding)?)
+                    }
+                    _ => return Err(FeedError::Encoding),
+                };
+                Ok(WireTriplePattern {
+                    graph,
+                    subject: dp(s)?,
+                    predicate: dp(p)?,
+                    object: dp(o)?,
+                })
+            })
+            .collect::<Result<Vec<_>, FeedError>>()?;
+        let projection = rj
+            .iter()
+            .map(|v| match v {
+                Value::Text(s) => Ok(s.clone()),
+                _ => Err(FeedError::Encoding),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let du = |v: &Value| match v {
+            Value::Null => Ok(None),
+            Value::UInt(n) => Ok(Some(u32::try_from(*n).map_err(|_| FeedError::Encoding)?)),
+            _ => Err(FeedError::Encoding),
+        };
+        let graph_scope = match rs {
+            Value::Null => None,
+            Value::Bytes(b) => Some(b.as_slice().try_into().map_err(|_| FeedError::Encoding)?),
+            _ => return Err(FeedError::Encoding),
+        };
+        Self::from_wire(WireSubQuerySpec {
+            version: u16::try_from(*ver).map_err(|_| FeedError::Encoding)?,
+            patterns,
+            projection,
+            limit: du(rl)?,
+            max_rows: du(rm)?,
+            graph_scope,
+        })
     }
 
     /// Encodes as version-prefixed postcard (`[1] || postcard(WireSubQuerySpec)`).
@@ -348,7 +525,9 @@ impl SubQuerySpec {
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
     pub fn encode_postcard(&self) -> Result<Vec<u8>, FeedError> {
         let mut out = vec![POSTCARD_SPEC_WIRE_VERSION];
-        out.extend_from_slice(&postcard::to_allocvec(&self.to_wire()?).map_err(|_| FeedError::Encoding)?);
+        out.extend_from_slice(
+            &postcard::to_allocvec(&self.to_wire()?).map_err(|_| FeedError::Encoding)?,
+        );
         Ok(out)
     }
 
@@ -359,9 +538,14 @@ impl SubQuerySpec {
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
     pub fn decode_postcard(bytes: &[u8]) -> Result<Self, FeedError> {
         let (&tag, body) = bytes.split_first().ok_or(FeedError::Encoding)?;
-        if tag != POSTCARD_SPEC_WIRE_VERSION { return Err(FeedError::Encoding); }
-        let (wire, rest): (WireSubQuerySpec, &[u8]) = postcard::take_from_bytes(body).map_err(|_| FeedError::Encoding)?;
-        if !rest.is_empty() { return Err(FeedError::Encoding); }
+        if tag != POSTCARD_SPEC_WIRE_VERSION {
+            return Err(FeedError::Encoding);
+        }
+        let (wire, rest): (WireSubQuerySpec, &[u8]) =
+            postcard::take_from_bytes(body).map_err(|_| FeedError::Encoding)?;
+        if !rest.is_empty() {
+            return Err(FeedError::Encoding);
+        }
         Self::from_wire(wire)
     }
 
@@ -370,7 +554,9 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
-    pub fn encode(&self) -> Result<Vec<u8>, FeedError> { self.encode_cbor() }
+    pub fn encode(&self) -> Result<Vec<u8>, FeedError> {
+        self.encode_cbor()
+    }
 
     /// Decodes either canonical CBOR or version-1 postcard.
     ///
@@ -506,7 +692,13 @@ impl QueryFeed {
     /// # Errors
     ///
     /// [`FeedError`] on query failure, row ceiling overflow, encoding error, or host error.
-    pub fn refresh_with_source(&mut self, source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy, profile: &Profile, host: &mut LiveSubHost) -> Result<FeedOutcome, FeedError> {
+    pub fn refresh_with_source(
+        &mut self,
+        source: &dyn TriplePatternSource,
+        policy: &dyn GraphReadPolicy,
+        profile: &Profile,
+        host: &mut LiveSubHost,
+    ) -> Result<FeedOutcome, FeedError> {
         let (generation, initial_seed) = (policy.authority_generation(), self.authority.is_none());
         let policy_reset = self.authority.is_some_and(|prev| prev != generation);
         let next = evaluate_source(&self.query, source, policy, profile, self.max_rows)?;
@@ -520,8 +712,13 @@ impl QueryFeed {
     ///
     /// [`FeedError`] on query failure, row ceiling overflow, encoding error, or host error.
     pub fn refresh_delta_batch(
-        &mut self, added: &[query::StoredAssertion], removed: &[query::StoredAssertion], source: &dyn TriplePatternSource,
-        policy: &dyn GraphReadPolicy, profile: &Profile, host: &mut LiveSubHost,
+        &mut self,
+        added: &[query::StoredAssertion],
+        removed: &[query::StoredAssertion],
+        source: &dyn TriplePatternSource,
+        policy: &dyn GraphReadPolicy,
+        profile: &Profile,
+        host: &mut LiveSubHost,
     ) -> Result<FeedOutcome, FeedError> {
         let (generation, initial_seed) = (policy.authority_generation(), self.authority.is_none());
         let policy_reset = self.authority.is_some_and(|prev| prev != generation);
@@ -532,14 +729,39 @@ impl QueryFeed {
         } else if delta_has_collision(added, removed, source, policy)? {
             evaluate_source(&self.query, source, policy, profile, self.max_rows)?
         } else if self.query.patterns.len() == 1 {
-            evaluate_single_pattern_delta_source(&self.query, &self.rows, added, removed, source, policy, profile, self.max_rows)?
+            evaluate_single_pattern_delta_source(
+                &self.query,
+                &self.rows,
+                added,
+                removed,
+                source,
+                policy,
+                profile,
+                self.max_rows,
+            )?
         } else {
-            evaluate_multi_pattern_delta_source(&self.query, &self.rows, added, removed, source, policy, profile, self.max_rows)?
+            evaluate_multi_pattern_delta_source(
+                &self.query,
+                &self.rows,
+                added,
+                removed,
+                source,
+                policy,
+                profile,
+                self.max_rows,
+            )?
         };
         self.commit_next_rows(next, generation, initial_seed, policy_reset, host)
     }
 
-    fn commit_next_rows(&mut self, next: Rows, generation: u64, initial_seed: bool, policy_reset: bool, host: &mut LiveSubHost) -> Result<FeedOutcome, FeedError> {
+    fn commit_next_rows(
+        &mut self,
+        next: Rows,
+        generation: u64,
+        initial_seed: bool,
+        policy_reset: bool,
+        host: &mut LiveSubHost,
+    ) -> Result<FeedOutcome, FeedError> {
         let changes = diff(&self.rows, &next);
         self.commit_evaluated_rows(next, changes, generation, initial_seed, policy_reset, host)
     }
@@ -553,14 +775,26 @@ impl QueryFeed {
         policy_reset: bool,
         host: &mut LiveSubHost,
     ) -> Result<FeedOutcome, FeedError> {
-        let asserted = changes.iter().filter(|c| matches!(c, Change::Assert { .. })).count();
+        let asserted = changes
+            .iter()
+            .filter(|c| matches!(c, Change::Assert { .. }))
+            .count();
         let withdrawn = changes.len() - asserted;
-        if initial_seed { host.sync_policy_epoch(&self.vis_key, generation); }
+        if initial_seed {
+            host.sync_policy_epoch(&self.vis_key, generation);
+        }
         let head = host.commit(self.vis_key, changes)?;
         self.rows = next;
-        if policy_reset { host.sync_policy_epoch(&self.vis_key, generation); }
+        if policy_reset {
+            host.sync_policy_epoch(&self.vis_key, generation);
+        }
         self.authority = Some(generation);
-        Ok(FeedOutcome { head, asserted, withdrawn, policy_reset })
+        Ok(FeedOutcome {
+            head,
+            asserted,
+            withdrawn,
+            policy_reset,
+        })
     }
 }
 
@@ -568,7 +802,7 @@ impl QueryFeed {
 /// digest and its position in that record — the identity
 /// [`Snapshot::new`](query::Snapshot::new) dedups by, so a signed record's
 /// assertion slot is one store entry however often it is committed.
-fn assertion_identity(assertion: &query::StoredAssertion) -> ([u8; 32], [u8; 32], u32) {
+const fn assertion_identity(assertion: &query::StoredAssertion) -> ([u8; 32], [u8; 32], u32) {
     (
         *assertion.graph.as_bytes(),
         *assertion.record.content_id().digest(),
@@ -622,7 +856,7 @@ pub struct FeedDriver {
 impl FeedDriver {
     /// An empty committed set with no feeds.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             assertions: Vec::new(),
             feeds: Vec::new(),
@@ -649,7 +883,7 @@ impl FeedDriver {
 
     /// How many feeds each commit refreshes.
     #[must_use]
-    pub fn feed_count(&self) -> usize {
+    pub const fn feed_count(&self) -> usize {
         self.feeds.len()
     }
 
@@ -736,29 +970,48 @@ impl Default for FeedDriver {
     }
 }
 
-struct SyncDrivenFeed { feed: QueryFeed, policy: Box<dyn GraphReadPolicySync>, profile: Profile }
+struct SyncDrivenFeed {
+    feed: QueryFeed,
+    policy: Box<dyn GraphReadPolicySync>,
+    profile: Profile,
+}
 
 /// Thread-safe, snapshot-free feed driver (`Send + Sync`) backed by [`TriplePatternSource`].
-pub struct SyncFeedDriver { feeds: Vec<SyncDrivenFeed> }
+pub struct SyncFeedDriver {
+    feeds: Vec<SyncDrivenFeed>,
+}
 
 impl fmt::Debug for SyncFeedDriver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SyncFeedDriver").field("feed_count", &self.feeds.len()).finish()
+        f.debug_struct("SyncFeedDriver")
+            .field("feed_count", &self.feeds.len())
+            .finish()
     }
 }
 
 impl SyncFeedDriver {
     /// Empty snapshot-free feed driver.
     #[must_use]
-    pub const fn new() -> Self { Self { feeds: Vec::new() } }
+    pub const fn new() -> Self {
+        Self { feeds: Vec::new() }
+    }
     /// Registers `feed` under `policy` and `profile` (updating existing `vis_key`).
-    pub fn register(&mut self, feed: QueryFeed, policy: Box<dyn GraphReadPolicySync>, profile: Profile) -> VisKey {
+    pub fn register(
+        &mut self,
+        feed: QueryFeed,
+        policy: Box<dyn GraphReadPolicySync>,
+        profile: Profile,
+    ) -> VisKey {
         let vis_key = feed.vis_key();
         if let Some(d) = self.feeds.iter_mut().find(|d| d.feed.vis_key() == vis_key) {
             d.policy = policy;
             d.profile = profile;
         } else {
-            self.feeds.push(SyncDrivenFeed { feed, policy, profile });
+            self.feeds.push(SyncDrivenFeed {
+                feed,
+                policy,
+                profile,
+            });
         }
         vis_key
     }
@@ -773,11 +1026,16 @@ impl SyncFeedDriver {
     /// Returns the registered feed for `vis_key`.
     #[must_use]
     pub fn feed(&self, vis_key: &VisKey) -> Option<&QueryFeed> {
-        self.feeds.iter().find(|d| d.feed.vis_key() == *vis_key).map(|d| &d.feed)
+        self.feeds
+            .iter()
+            .find(|d| d.feed.vis_key() == *vis_key)
+            .map(|d| &d.feed)
     }
     /// Number of registered feeds.
     #[must_use]
-    pub fn feed_count(&self) -> usize { self.feeds.len() }
+    pub const fn feed_count(&self) -> usize {
+        self.feeds.len()
+    }
     /// Registers `feed` (or refreshes an existing `vis_key`) against `source`.
     /// Fails closed without mutating existing feed state or `host` if an
     /// existing `vis_key` has a wider `max_rows` cap than `feed.max_rows()`,
@@ -823,9 +1081,12 @@ impl SyncFeedDriver {
         let incoming_max_rows = feed.max_rows();
         if let Some(d) = self.feeds.iter_mut().find(|d| d.feed.vis_key() == vis_key) {
             if incoming_max_rows < d.feed.max_rows() {
-                return Err(FeedError::TooManyRows { limit: incoming_max_rows });
+                return Err(FeedError::TooManyRows {
+                    limit: incoming_max_rows,
+                });
             }
-            let (generation, initial_seed) = (policy.authority_generation(), d.feed.authority.is_none());
+            let (generation, initial_seed) =
+                (policy.authority_generation(), d.feed.authority.is_none());
             let policy_reset = d.feed.authority.is_some_and(|prev| prev != generation);
             let next = evaluate_source(&d.feed.query, source, &*policy, &profile, d.feed.max_rows)?;
             let changes = diff(&d.feed.rows, &next);
@@ -834,7 +1095,14 @@ impl SyncFeedDriver {
             }
             let old_policy = std::mem::replace(&mut d.policy, policy);
             let old_profile = std::mem::replace(&mut d.profile, profile);
-            match d.feed.commit_evaluated_rows(next, changes, generation, initial_seed, policy_reset, host) {
+            match d.feed.commit_evaluated_rows(
+                next,
+                changes,
+                generation,
+                initial_seed,
+                policy_reset,
+                host,
+            ) {
                 Ok(outcome) => Ok((vis_key, true, outcome)),
                 Err(err) => {
                     d.policy = old_policy;
@@ -843,16 +1111,28 @@ impl SyncFeedDriver {
                 }
             }
         } else {
-            let (generation, initial_seed) = (policy.authority_generation(), feed.authority.is_none());
+            let (generation, initial_seed) =
+                (policy.authority_generation(), feed.authority.is_none());
             let policy_reset = feed.authority.is_some_and(|prev| prev != generation);
             let next = evaluate_source(&feed.query, source, &*policy, &profile, feed.max_rows)?;
             let changes = diff(&feed.rows, &next);
             if let Some(reg) = registration {
                 host.preview_register(reg, generation, &changes, initial_seed, policy_reset)?;
             }
-            self.feeds.push(SyncDrivenFeed { feed, policy, profile });
+            self.feeds.push(SyncDrivenFeed {
+                feed,
+                policy,
+                profile,
+            });
             let res = if let Some(d) = self.feeds.last_mut() {
-                d.feed.commit_evaluated_rows(next, changes, generation, initial_seed, policy_reset, host)
+                d.feed.commit_evaluated_rows(
+                    next,
+                    changes,
+                    generation,
+                    initial_seed,
+                    policy_reset,
+                    host,
+                )
             } else {
                 return Err(FeedError::Host(live_sub::SubError::UnknownSub(0)));
             };
@@ -867,30 +1147,87 @@ impl SyncFeedDriver {
     }
     /// Drives all registered feeds from `(added, removed)` deltas + post-commit `source`,
     /// returning each feed's [`VisKey`] alongside its outcome for selective pumping.
-    pub fn commit_deltas_keyed(&mut self, added: &[query::StoredAssertion], removed: &[query::StoredAssertion], source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<(VisKey, Result<FeedOutcome, FeedError>)> {
-        self.feeds.iter_mut().map(|d| (d.feed.vis_key(), d.feed.refresh_delta_batch(added, removed, source, &*d.policy, &d.profile, host))).collect()
+    pub fn commit_deltas_keyed(
+        &mut self,
+        added: &[query::StoredAssertion],
+        removed: &[query::StoredAssertion],
+        source: &dyn TriplePatternSource,
+        host: &mut LiveSubHost,
+    ) -> Vec<(VisKey, Result<FeedOutcome, FeedError>)> {
+        self.feeds
+            .iter_mut()
+            .map(|d| {
+                (
+                    d.feed.vis_key(),
+                    d.feed
+                        .refresh_delta_batch(added, removed, source, &*d.policy, &d.profile, host),
+                )
+            })
+            .collect()
     }
     /// Drives all registered feeds from `(added, removed)` deltas + post-commit `source`.
-    pub fn commit_deltas(&mut self, added: &[query::StoredAssertion], removed: &[query::StoredAssertion], source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
-        self.commit_deltas_keyed(added, removed, source, host).into_iter().map(|(_, r)| r).collect()
+    pub fn commit_deltas(
+        &mut self,
+        added: &[query::StoredAssertion],
+        removed: &[query::StoredAssertion],
+        source: &dyn TriplePatternSource,
+        host: &mut LiveSubHost,
+    ) -> Vec<Result<FeedOutcome, FeedError>> {
+        self.commit_deltas_keyed(added, removed, source, host)
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect()
     }
     /// Refreshes one feed against `source`.
-    pub fn refresh_one(&mut self, vis_key: &VisKey, source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Option<Result<FeedOutcome, FeedError>> {
-        let d = self.feeds.iter_mut().find(|d| d.feed.vis_key() == *vis_key)?;
-        Some(d.feed.refresh_with_source(source, &*d.policy, &d.profile, host))
+    pub fn refresh_one(
+        &mut self,
+        vis_key: &VisKey,
+        source: &dyn TriplePatternSource,
+        host: &mut LiveSubHost,
+    ) -> Option<Result<FeedOutcome, FeedError>> {
+        let d = self
+            .feeds
+            .iter_mut()
+            .find(|d| d.feed.vis_key() == *vis_key)?;
+        Some(
+            d.feed
+                .refresh_with_source(source, &*d.policy, &d.profile, host),
+        )
     }
     /// Refreshes all feeds against `source`, returning each feed's [`VisKey`] alongside its outcome.
-    pub fn refresh_all_keyed(&mut self, source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<(VisKey, Result<FeedOutcome, FeedError>)> {
-        self.feeds.iter_mut().map(|d| (d.feed.vis_key(), d.feed.refresh_with_source(source, &*d.policy, &d.profile, host))).collect()
+    pub fn refresh_all_keyed(
+        &mut self,
+        source: &dyn TriplePatternSource,
+        host: &mut LiveSubHost,
+    ) -> Vec<(VisKey, Result<FeedOutcome, FeedError>)> {
+        self.feeds
+            .iter_mut()
+            .map(|d| {
+                (
+                    d.feed.vis_key(),
+                    d.feed
+                        .refresh_with_source(source, &*d.policy, &d.profile, host),
+                )
+            })
+            .collect()
     }
     /// Refreshes all feeds against `source`.
-    pub fn refresh_all(&mut self, source: &dyn TriplePatternSource, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
-        self.refresh_all_keyed(source, host).into_iter().map(|(_, r)| r).collect()
+    pub fn refresh_all(
+        &mut self,
+        source: &dyn TriplePatternSource,
+        host: &mut LiveSubHost,
+    ) -> Vec<Result<FeedOutcome, FeedError>> {
+        self.refresh_all_keyed(source, host)
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect()
     }
 }
 
 impl Default for SyncFeedDriver {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn previous_supports_are_duplicated(assertions: &[query::StoredAssertion]) -> bool {
@@ -1093,7 +1430,13 @@ fn evaluate(
     }
 }
 
-fn evaluate_source(query: &Query, source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy, profile: &Profile, max_rows: usize) -> Result<Rows, FeedError> {
+fn evaluate_source(
+    query: &Query,
+    source: &dyn TriplePatternSource,
+    policy: &dyn GraphReadPolicy,
+    profile: &Profile,
+    max_rows: usize,
+) -> Result<Rows, FeedError> {
     let mut paged = query.clone();
     paged.limit = Some(profile.row_ceiling);
     paged.cursor = None;
@@ -1101,31 +1444,80 @@ fn evaluate_source(query: &Query, source: &dyn TriplePatternSource, policy: &dyn
     loop {
         let page = query::run_with_source(&paged, source, policy, profile)?;
         seen = seen.saturating_add(page.rows.len());
-        if seen > max_rows { return Err(FeedError::TooManyRows { limit: max_rows }); }
-        for row in page.rows { rows.entry(row_key(&row.values)?).or_default().insert(support_of(&row.matched)); }
-        match page.next_cursor { Some(next) if !page.complete => paged.cursor = Some(next), _ => return Ok(rows) }
+        if seen > max_rows {
+            return Err(FeedError::TooManyRows { limit: max_rows });
+        }
+        for row in page.rows {
+            rows.entry(row_key(&row.values)?)
+                .or_default()
+                .insert(support_of(&row.matched));
+        }
+        match page.next_cursor {
+            Some(next) if !page.complete => paged.cursor = Some(next),
+            _ => return Ok(rows),
+        }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_single_pattern_delta_source(
-    query: &Query, current: &Rows, added: &[query::StoredAssertion], removed: &[query::StoredAssertion],
-    source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy, profile: &Profile, max_rows: usize,
+    query: &Query,
+    current: &Rows,
+    added: &[query::StoredAssertion],
+    removed: &[query::StoredAssertion],
+    source: &dyn TriplePatternSource,
+    policy: &dyn GraphReadPolicy,
+    profile: &Profile,
+    max_rows: usize,
 ) -> Result<Rows, FeedError> {
-    let added_rows = if added.is_empty() { Rows::new() } else { evaluate(query, &Snapshot::new(added.to_vec()), policy, profile, usize::MAX)? };
-    let removed_rows = if removed.is_empty() { Rows::new() } else { evaluate(query, &Snapshot::new(removed.to_vec()), policy, profile, usize::MAX)? };
+    let added_rows = if added.is_empty() {
+        Rows::new()
+    } else {
+        evaluate(
+            query,
+            &Snapshot::new(added.to_vec()),
+            policy,
+            profile,
+            usize::MAX,
+        )?
+    };
+    let removed_rows = if removed.is_empty() {
+        Rows::new()
+    } else {
+        evaluate(
+            query,
+            &Snapshot::new(removed.to_vec()),
+            policy,
+            profile,
+            usize::MAX,
+        )?
+    };
     let mut next = current.clone();
-    let readable = if removed_rows.is_empty() { Vec::new() } else { source.readable_graphs(policy)? };
+    let readable = if removed_rows.is_empty() {
+        Vec::new()
+    } else {
+        source.readable_graphs(policy)?
+    };
     for (key, supports) in removed_rows {
         if let Some(cur) = next.get_mut(&key) {
             for s in supports {
-                if !support_still_matches_in_source(query, &key, s, &readable, source, policy)? { cur.remove(&s); }
+                if !support_still_matches_in_source(query, &key, s, &readable, source, policy)? {
+                    cur.remove(&s);
+                }
             }
-            if cur.is_empty() { next.remove(&key); }
+            if cur.is_empty() {
+                next.remove(&key);
+            }
         }
     }
-    for (key, supports) in added_rows { next.entry(key).or_default().extend(supports); }
-    if next.values().fold(0usize, |acc, s| acc.saturating_add(s.len())) > max_rows {
+    for (key, supports) in added_rows {
+        next.entry(key).or_default().extend(supports);
+    }
+    if next
+        .values()
+        .fold(0usize, |acc, s| acc.saturating_add(s.len()))
+        > max_rows
+    {
         return Err(FeedError::TooManyRows { limit: max_rows });
     }
     Ok(next)
@@ -1168,21 +1560,44 @@ fn delta_has_collision(
 }
 
 fn support_still_matches_in_source(
-    query: &Query, target_key: &[u8], support: Support, readable: &[[u8; 32]],
-    source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy,
+    query: &Query,
+    target_key: &[u8],
+    support: Support,
+    readable: &[[u8; 32]],
+    source: &dyn TriplePatternSource,
+    policy: &dyn GraphReadPolicy,
 ) -> Result<bool, FeedError> {
-    let Some(pat) = query.patterns.first() else { return Ok(false); };
+    let Some(pat) = query.patterns.first() else {
+        return Ok(false);
+    };
     let graphs: Vec<[u8; 32]> = match pat.graph {
-        Some(g) => if policy.may_read(&g) { vec![*g.as_bytes()] } else { Vec::new() },
+        Some(g) => {
+            if policy.may_read(&g) {
+                vec![*g.as_bytes()]
+            } else {
+                Vec::new()
+            }
+        }
         None => readable.to_vec(),
     };
     for graph in graphs {
         for hp in HashProfile::ALL {
-            let aref = AssertionRef { graph, tag: hp.tag(), digest: support.envelope, index: support.index };
+            let aref = AssertionRef {
+                graph,
+                tag: hp.tag(),
+                digest: support.envelope,
+                index: support.index,
+            };
             for a in source.lookup_assertions(&aref, policy)? {
                 let mut b = BTreeMap::new();
                 if query::assertion_matches_pattern(pat, &a, &mut b)
-                    && row_key(&query.projection.iter().map(|v| b[v].clone()).collect::<Vec<_>>())? == target_key
+                    && row_key(
+                        &query
+                            .projection
+                            .iter()
+                            .map(|v| b[v].clone())
+                            .collect::<Vec<_>>(),
+                    )? == target_key
                 {
                     return Ok(true);
                 }
@@ -1214,7 +1629,12 @@ fn removed_support_may_survive(
         }
         for &graph in &readable {
             for hp in HashProfile::ALL {
-                let aref = AssertionRef { graph, tag: hp.tag(), digest, index };
+                let aref = AssertionRef {
+                    graph,
+                    tag: hp.tag(),
+                    digest,
+                    index,
+                };
                 if source.lookup_assertion(&aref, policy)?.is_some() {
                     return Ok(true);
                 }
@@ -1226,8 +1646,14 @@ fn removed_support_may_survive(
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_multi_pattern_delta_source(
-    query: &Query, current: &Rows, added: &[query::StoredAssertion], removed: &[query::StoredAssertion],
-    source: &dyn TriplePatternSource, policy: &dyn GraphReadPolicy, profile: &Profile, max_rows: usize,
+    query: &Query,
+    current: &Rows,
+    added: &[query::StoredAssertion],
+    removed: &[query::StoredAssertion],
+    source: &dyn TriplePatternSource,
+    policy: &dyn GraphReadPolicy,
+    profile: &Profile,
+    max_rows: usize,
 ) -> Result<Rows, FeedError> {
     if removed_support_may_survive(added, removed, source, policy)? {
         return evaluate_source(query, source, policy, profile, max_rows);
@@ -1235,44 +1661,91 @@ fn evaluate_multi_pattern_delta_source(
     let mut next = current.clone();
     if !removed.is_empty() {
         let overlay = OverlaySource::new(source, added, removed);
-        for a in removed { remove_rows(&mut next, evaluate_assertion_joins_source(query, &overlay, a, policy, profile)?); }
+        for a in removed {
+            remove_rows(
+                &mut next,
+                evaluate_assertion_joins_source(query, &overlay, a, policy, profile)?,
+            );
+        }
     }
-    for a in added { add_rows(&mut next, evaluate_assertion_joins_source(query, source, a, policy, profile)?); }
-    if next.values().fold(0usize, |acc, s| acc.saturating_add(s.len())) > max_rows {
+    for a in added {
+        add_rows(
+            &mut next,
+            evaluate_assertion_joins_source(query, source, a, policy, profile)?,
+        );
+    }
+    if next
+        .values()
+        .fold(0usize, |acc, s| acc.saturating_add(s.len()))
+        > max_rows
+    {
         return Err(FeedError::TooManyRows { limit: max_rows });
     }
     Ok(next)
 }
 
-fn evaluate_assertion_joins_source(query: &Query, source: &dyn TriplePatternSource, assertion: &query::StoredAssertion, policy: &dyn GraphReadPolicy, profile: &Profile) -> Result<Rows, FeedError> {
+fn evaluate_assertion_joins_source(
+    query: &Query,
+    source: &dyn TriplePatternSource,
+    assertion: &query::StoredAssertion,
+    policy: &dyn GraphReadPolicy,
+    profile: &Profile,
+) -> Result<Rows, FeedError> {
     let mut rows = Rows::new();
     for pos in 0..query.patterns.len() {
         let (mut paged, mut cur) = (query.clone(), None);
         paged.limit = Some(profile.row_ceiling);
         loop {
             paged.cursor = cur;
-            let page = query::run_with_assertion_source(&paged, source, policy, profile, pos, assertion)?;
+            let page =
+                query::run_with_assertion_source(&paged, source, policy, profile, pos, assertion)?;
             for row in page.rows {
-                if row.matched.get(pos).is_some_and(|m| m.record == assertion.record && m.index == assertion.index) {
-                    rows.entry(row_key(&row.values)?).or_default().insert(support_of(&row.matched));
+                if row
+                    .matched
+                    .get(pos)
+                    .is_some_and(|m| m.record == assertion.record && m.index == assertion.index)
+                {
+                    rows.entry(row_key(&row.values)?)
+                        .or_default()
+                        .insert(support_of(&row.matched));
                 }
             }
-            match page.next_cursor { Some(next) if !page.complete => cur = Some(next), _ => break }
+            match page.next_cursor {
+                Some(next) if !page.complete => cur = Some(next),
+                _ => break,
+            }
         }
     }
     Ok(rows)
 }
 
-struct OverlaySource<'a> { base: &'a dyn TriplePatternSource, exclude_refs: BTreeSet<AssertionRef>, extra: Snapshot }
+struct OverlaySource<'a> {
+    base: &'a dyn TriplePatternSource,
+    exclude_refs: BTreeSet<AssertionRef>,
+    extra: Snapshot,
+}
 impl<'a> OverlaySource<'a> {
-    fn new(base: &'a dyn TriplePatternSource, added: &[query::StoredAssertion], removed: &[query::StoredAssertion]) -> Self {
-        let mut exclude_refs: BTreeSet<AssertionRef> = added.iter().map(query::StoredAssertion::assertion_ref).collect();
+    fn new(
+        base: &'a dyn TriplePatternSource,
+        added: &[query::StoredAssertion],
+        removed: &[query::StoredAssertion],
+    ) -> Self {
+        let mut exclude_refs: BTreeSet<AssertionRef> = added
+            .iter()
+            .map(query::StoredAssertion::assertion_ref)
+            .collect();
         exclude_refs.extend(removed.iter().map(query::StoredAssertion::assertion_ref));
-        Self { base, exclude_refs, extra: Snapshot::new(removed.to_vec()) }
+        Self {
+            base,
+            exclude_refs,
+            extra: Snapshot::new(removed.to_vec()),
+        }
     }
 }
 
-fn enc_overlay_tok(phase: u8, inner: &[u8]) -> Vec<u8> { [ &[phase][..], inner ].concat() }
+fn enc_overlay_tok(phase: u8, inner: &[u8]) -> Vec<u8> {
+    [&[phase][..], inner].concat()
+}
 
 impl TriplePatternSource for OverlaySource<'_> {
     fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, QueryError> {
@@ -1280,13 +1753,25 @@ impl TriplePatternSource for OverlaySource<'_> {
         set.extend(TriplePatternSource::readable_graphs(&self.extra, policy)?);
         Ok(set.into_iter().collect())
     }
-    fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Result<Frontier, QueryError> { self.base.visible_frontier(policy) }
-    fn scan_pattern(&self, pattern: &ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<PatternScanPage, QueryError> {
-        if limit == 0 { return Err(QueryError::InvalidPattern("limit must be at least 1")); }
+    fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Result<Frontier, QueryError> {
+        self.base.visible_frontier(policy)
+    }
+    fn scan_pattern(
+        &self,
+        pattern: &ByteTriplePattern<'_>,
+        policy: &dyn GraphReadPolicy,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<PatternScanPage, QueryError> {
+        if limit == 0 {
+            return Err(QueryError::InvalidPattern("limit must be at least 1"));
+        }
         let (phase, inner) = match after {
             Some(b) => {
                 let (&p, rest) = b.split_first().ok_or(QueryError::CursorMismatch)?;
-                if p > 1 { return Err(QueryError::CursorMismatch); }
+                if p > 1 {
+                    return Err(QueryError::CursorMismatch);
+                }
                 (p, if rest.is_empty() { None } else { Some(rest) })
             }
             None => (0, None),
@@ -1295,49 +1780,102 @@ impl TriplePatternSource for OverlaySource<'_> {
         if phase == 0 {
             let mut base_after = inner.map(<[u8]>::to_vec);
             loop {
-                let bp = self.base.scan_pattern(pattern, policy, base_after.as_deref(), limit.saturating_sub(rows.len()).max(1))?;
+                let bp = self.base.scan_pattern(
+                    pattern,
+                    policy,
+                    base_after.as_deref(),
+                    limit.saturating_sub(rows.len()).max(1),
+                )?;
                 scanned_steps = scanned_steps.saturating_add(bp.scanned_steps);
-                for r in bp.rows { if !self.exclude_refs.contains(&r.assertion_ref()) { rows.push(r); } }
+                for r in bp.rows {
+                    if !self.exclude_refs.contains(&r.assertion_ref()) {
+                        rows.push(r);
+                    }
+                }
                 if rows.len() == limit {
                     let next = match bp.next_after {
                         Some(t) => Some(enc_overlay_tok(0, &t)),
-                        None => (!self.extra.scan_pattern(pattern, policy, None, 1)?.rows.is_empty()).then(|| enc_overlay_tok(1, &[])),
+                        None => (!self
+                            .extra
+                            .scan_pattern(pattern, policy, None, 1)?
+                            .rows
+                            .is_empty())
+                        .then(|| enc_overlay_tok(1, &[])),
                     };
-                    return Ok(PatternScanPage { rows, next_after: next, scanned_steps });
+                    return Ok(PatternScanPage {
+                        rows,
+                        next_after: next,
+                        scanned_steps,
+                    });
                 }
-                match bp.next_after { Some(t) => base_after = Some(t), None => break }
+                match bp.next_after {
+                    Some(t) => base_after = Some(t),
+                    None => break,
+                }
             }
             let rem = limit.saturating_sub(rows.len());
             if rem > 0 && !self.extra.is_empty() {
                 let ep = self.extra.scan_pattern(pattern, policy, None, rem)?;
                 rows.extend(ep.rows);
-                return Ok(PatternScanPage { rows, next_after: ep.next_after.map(|t| enc_overlay_tok(1, &t)), scanned_steps: scanned_steps.saturating_add(ep.scanned_steps) });
+                return Ok(PatternScanPage {
+                    rows,
+                    next_after: ep.next_after.map(|t| enc_overlay_tok(1, &t)),
+                    scanned_steps: scanned_steps.saturating_add(ep.scanned_steps),
+                });
             }
-            return Ok(PatternScanPage { rows, next_after: None, scanned_steps });
+            return Ok(PatternScanPage {
+                rows,
+                next_after: None,
+                scanned_steps,
+            });
         }
         let ep = self.extra.scan_pattern(pattern, policy, inner, limit)?;
-        Ok(PatternScanPage { rows: ep.rows, next_after: ep.next_after.map(|t| enc_overlay_tok(1, &t)), scanned_steps: ep.scanned_steps })
+        Ok(PatternScanPage {
+            rows: ep.rows,
+            next_after: ep.next_after.map(|t| enc_overlay_tok(1, &t)),
+            scanned_steps: ep.scanned_steps,
+        })
     }
-    fn lookup_assertion(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<query::StoredAssertion>, QueryError> {
-        if let Some(found) = self.extra.lookup_assertion(id, policy)? { return Ok(Some(found)); }
-        if self.exclude_refs.contains(id) { return Ok(None); }
+    fn lookup_assertion(
+        &self,
+        id: &AssertionRef,
+        policy: &dyn GraphReadPolicy,
+    ) -> Result<Option<query::StoredAssertion>, QueryError> {
+        if let Some(found) = self.extra.lookup_assertion(id, policy)? {
+            return Ok(Some(found));
+        }
+        if self.exclude_refs.contains(id) {
+            return Ok(None);
+        }
         self.base.lookup_assertion(id, policy)
     }
-    fn lookup_assertions(&self, id: &AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Vec<query::StoredAssertion>, QueryError> {
+    fn lookup_assertions(
+        &self,
+        id: &AssertionRef,
+        policy: &dyn GraphReadPolicy,
+    ) -> Result<Vec<query::StoredAssertion>, QueryError> {
         let mut out = self.extra.lookup_assertions(id, policy)?;
         if !self.exclude_refs.contains(id) {
             out.extend(self.base.lookup_assertions(id, policy)?);
         }
         Ok(out)
     }
-    fn resume_token(&self, a: &query::StoredAssertion, pat: &ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, QueryError> {
+    fn resume_token(
+        &self,
+        a: &query::StoredAssertion,
+        pat: &ByteTriplePattern<'_>,
+        inc: bool,
+    ) -> Result<Option<Vec<u8>>, QueryError> {
         if let Some(tok) = self.extra.resume_token(a, pat, inc)? {
             return Ok(Some(enc_overlay_tok(1, &tok)));
         }
         if self.exclude_refs.contains(&a.assertion_ref()) {
             return Ok(None);
         }
-        Ok(self.base.resume_token(a, pat, inc)?.map(|tok| enc_overlay_tok(0, &tok)))
+        Ok(self
+            .base
+            .resume_token(a, pat, inc)?
+            .map(|tok| enc_overlay_tok(0, &tok)))
     }
 }
 
@@ -1376,17 +1914,25 @@ mod tests {
     use std::collections::BTreeSet;
 
     use crate::graph::live_sub::{HostConfig, LiveSubHost};
-    use crate::graph::query::{DisclosureProfile, GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
+    use crate::graph::query::{
+        DisclosureProfile, GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern,
+        TriplePattern, Variable,
+    };
     use crate::graph::term::{Term, Triple};
     use crate::id_shape::{ContentId, HashProfile};
     use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
 
     use super::QueryFeed;
 
-    fn term(s: &str) -> Term { Term::typed(1, s.as_bytes().to_vec()) }
+    fn term(s: &str) -> Term {
+        Term::typed(1, s.as_bytes().to_vec())
+    }
     fn assertion(g: u8, rec: u8, s: &str, p: &str, o: &str) -> StoredAssertion {
         StoredAssertion {
-            record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [rec; 32])),
+            record: EnvelopeId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                [rec; 32],
+            )),
             index: 0,
             graph: LogicalGraphId::new([g; 32]),
             triple: Triple::new(term(s), term(p), term(o)),
@@ -1395,9 +1941,15 @@ mod tests {
     }
     struct Pol(BTreeSet<[u8; 32]>);
     impl GraphReadPolicy for Pol {
-        fn may_read(&self, g: &LogicalGraphId) -> bool { self.0.contains(g.as_bytes()) }
-        fn authority_generation(&self) -> u64 { 1 }
-        fn disclosure_profile(&self) -> DisclosureProfile { DisclosureProfile::LowDisclosure }
+        fn may_read(&self, g: &LogicalGraphId) -> bool {
+            self.0.contains(g.as_bytes())
+        }
+        fn authority_generation(&self) -> u64 {
+            1
+        }
+        fn disclosure_profile(&self) -> DisclosureProfile {
+            DisclosureProfile::LowDisclosure
+        }
     }
 
     /// Regression test (Wave 1 Challenger 2 FAIL-1): OverlaySource pagination with
@@ -1405,11 +1957,25 @@ mod tests {
     #[test]
     fn refresh_delta_batch_overlay_pagination_retracts_cleanly() {
         let g1 = LogicalGraphId::new([1u8; 32]);
-        let (x, y, z) = (Variable::new("x").unwrap(), Variable::new("y").unwrap(), Variable::new("z").unwrap());
+        let (x, y, z) = (
+            Variable::new("x").unwrap(),
+            Variable::new("y").unwrap(),
+            Variable::new("z").unwrap(),
+        );
         let query = Query {
             patterns: vec![
-                TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Var(y.clone())) },
-                TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(y)), predicate: Some(TermPattern::Exact(term("next"))), object: Some(TermPattern::Var(z.clone())) },
+                TriplePattern {
+                    graph: Some(g1),
+                    subject: Some(TermPattern::Var(x.clone())),
+                    predicate: Some(TermPattern::Exact(term("edge"))),
+                    object: Some(TermPattern::Var(y.clone())),
+                },
+                TriplePattern {
+                    graph: Some(g1),
+                    subject: Some(TermPattern::Var(y)),
+                    predicate: Some(TermPattern::Exact(term("next"))),
+                    object: Some(TermPattern::Var(z.clone())),
+                },
             ],
             projection: vec![x, z],
             limit: None,
@@ -1419,29 +1985,61 @@ mod tests {
         let n_rem = assertion(1, 2, "hub", "next", "a");
         let e_keep = assertion(1, 3, "z", "edge", "hub");
         let n_keep = assertion(1, 4, "hub", "next", "z");
-        let pre = Snapshot::new(vec![e_rem.clone(), n_rem.clone(), e_keep.clone(), n_keep.clone()]);
+        let pre = Snapshot::new(vec![
+            e_rem.clone(),
+            n_rem.clone(),
+            e_keep.clone(),
+            n_keep.clone(),
+        ]);
         let post = Snapshot::new(vec![e_keep, n_keep]);
         let pol = Pol(BTreeSet::from([[1u8; 32]]));
-        let tiny = Profile { page_default: 1, row_ceiling: 1, max_steps: 10_000 };
-        let mut host = LiveSubHost::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let tiny = Profile {
+            page_default: 1,
+            row_ceiling: 1,
+            max_steps: 10_000,
+        };
+        let mut host = LiveSubHost::new(HostConfig {
+            store_epoch: 1,
+            retention: 16,
+            ring_cap: 8,
+        });
         let mut feed = QueryFeed::new(&[9u8; 32], query, 100);
-        feed.refresh_with_source(&pre, &pol, &tiny, &mut host).unwrap();
+        feed.refresh_with_source(&pre, &pol, &tiny, &mut host)
+            .unwrap();
         assert_eq!(feed.rows().len(), 4);
-        feed.refresh_delta_batch(&[], &[e_rem, n_rem], &post, &pol, &tiny, &mut host).unwrap();
+        feed.refresh_delta_batch(&[], &[e_rem, n_rem], &post, &pol, &tiny, &mut host)
+            .unwrap();
         let rows = feed.rows();
         assert_eq!(rows.len(), 1);
-        assert_eq!(super::decode_row_key(&rows[0].0).unwrap(), vec![term("z"), term("z")]);
+        assert_eq!(
+            super::decode_row_key(&rows[0].0).unwrap(),
+            vec![term("z"), term("z")]
+        );
     }
 
     /// Regression test (Wave 1 Challenger 2 FAIL-2): Retracting g1 copies of shared
     /// cross-graph (record.digest, index) must preserve still-valid g2 join match.
     #[test]
     fn refresh_delta_batch_preserves_duplicate_cross_graph_support() {
-        let (x, y, z) = (Variable::new("x").unwrap(), Variable::new("y").unwrap(), Variable::new("z").unwrap());
+        let (x, y, z) = (
+            Variable::new("x").unwrap(),
+            Variable::new("y").unwrap(),
+            Variable::new("z").unwrap(),
+        );
         let query = Query {
             patterns: vec![
-                TriplePattern { graph: None, subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Var(y.clone())) },
-                TriplePattern { graph: None, subject: Some(TermPattern::Var(y)), predicate: Some(TermPattern::Exact(term("next"))), object: Some(TermPattern::Var(z.clone())) },
+                TriplePattern {
+                    graph: None,
+                    subject: Some(TermPattern::Var(x.clone())),
+                    predicate: Some(TermPattern::Exact(term("edge"))),
+                    object: Some(TermPattern::Var(y.clone())),
+                },
+                TriplePattern {
+                    graph: None,
+                    subject: Some(TermPattern::Var(y)),
+                    predicate: Some(TermPattern::Exact(term("next"))),
+                    object: Some(TermPattern::Var(z.clone())),
+                },
             ],
             projection: vec![x, z],
             limit: None,
@@ -1454,28 +2052,55 @@ mod tests {
         let pre = Snapshot::new(vec![g1_e.clone(), g1_n.clone(), g2_e.clone(), g2_n.clone()]);
         let post = Snapshot::new(vec![g2_e, g2_n]);
         let pol = Pol(BTreeSet::from([[1u8; 32], [2u8; 32]]));
-        let mut host = LiveSubHost::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let mut host = LiveSubHost::new(HostConfig {
+            store_epoch: 1,
+            retention: 16,
+            ring_cap: 8,
+        });
         let mut feed = QueryFeed::new(&[9u8; 32], query, 100);
-        feed.refresh_with_source(&pre, &pol, &Profile::INITIAL, &mut host).unwrap();
+        feed.refresh_with_source(&pre, &pol, &Profile::INITIAL, &mut host)
+            .unwrap();
         assert_eq!(feed.rows().len(), 1);
-        feed.refresh_delta_batch(&[], &[g1_e, g1_n], &post, &pol, &Profile::INITIAL, &mut host).unwrap();
+        feed.refresh_delta_batch(
+            &[],
+            &[g1_e, g1_n],
+            &post,
+            &pol,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
         assert_eq!(feed.rows().len(), 1);
     }
 
     struct MultiSource(Vec<StoredAssertion>);
     impl crate::graph::query::TriplePatternSource for MultiSource {
-        fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Result<Vec<[u8; 32]>, crate::graph::query::QueryError> {
+        fn readable_graphs(
+            &self,
+            policy: &dyn GraphReadPolicy,
+        ) -> Result<Vec<[u8; 32]>, crate::graph::query::QueryError> {
             let mut g = BTreeSet::new();
             for a in &self.0 {
-                if policy.may_read(&a.graph) { g.insert(*a.graph.as_bytes()); }
+                if policy.may_read(&a.graph) {
+                    g.insert(*a.graph.as_bytes());
+                }
             }
             Ok(g.into_iter().collect())
         }
-        fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Result<crate::graph::cursor::Frontier, crate::graph::query::QueryError> {
+        fn visible_frontier(
+            &self,
+            policy: &dyn GraphReadPolicy,
+        ) -> Result<crate::graph::cursor::Frontier, crate::graph::query::QueryError> {
             let _ = policy;
             Ok(crate::graph::cursor::Frontier([0u8; 32]))
         }
-        fn scan_pattern(&self, pat: &crate::graph::query::ByteTriplePattern<'_>, policy: &dyn GraphReadPolicy, after: Option<&[u8]>, limit: usize) -> Result<crate::graph::query::PatternScanPage, crate::graph::query::QueryError> {
+        fn scan_pattern(
+            &self,
+            pat: &crate::graph::query::ByteTriplePattern<'_>,
+            policy: &dyn GraphReadPolicy,
+            after: Option<&[u8]>,
+            limit: usize,
+        ) -> Result<crate::graph::query::PatternScanPage, crate::graph::query::QueryError> {
             let start = after.map_or(0usize, |b| usize::from_be_bytes(b.try_into().unwrap()));
             let mut rows = Vec::new();
             let mut idx = start;
@@ -1484,25 +2109,71 @@ mod tests {
                 steps += 1;
                 let a = &self.0[idx];
                 idx += 1;
-                if !policy.may_read(&a.graph) { continue; }
-                if let Some(g) = pat.graph && *a.graph.as_bytes() != g { continue; }
-                if let Some(s) = pat.subject && a.triple.subject.to_bytes().unwrap() != s { continue; }
-                if let Some(p) = pat.predicate && a.triple.predicate.to_bytes().unwrap() != p { continue; }
-                if let Some(o) = pat.object && a.triple.object.to_bytes().unwrap() != o { continue; }
+                if !policy.may_read(&a.graph) {
+                    continue;
+                }
+                if let Some(g) = pat.graph
+                    && *a.graph.as_bytes() != g
+                {
+                    continue;
+                }
+                if let Some(s) = pat.subject
+                    && a.triple.subject.to_bytes().unwrap() != s
+                {
+                    continue;
+                }
+                if let Some(p) = pat.predicate
+                    && a.triple.predicate.to_bytes().unwrap() != p
+                {
+                    continue;
+                }
+                if let Some(o) = pat.object
+                    && a.triple.object.to_bytes().unwrap() != o
+                {
+                    continue;
+                }
                 rows.push(a.clone());
             }
             let next_after = (idx < self.0.len()).then(|| idx.to_be_bytes().to_vec());
-            Ok(crate::graph::query::PatternScanPage { rows, next_after, scanned_steps: steps })
+            Ok(crate::graph::query::PatternScanPage {
+                rows,
+                next_after,
+                scanned_steps: steps,
+            })
         }
-        fn lookup_assertion(&self, id: &crate::graph::cursor::AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Option<StoredAssertion>, crate::graph::query::QueryError> {
+        fn lookup_assertion(
+            &self,
+            id: &crate::graph::cursor::AssertionRef,
+            policy: &dyn GraphReadPolicy,
+        ) -> Result<Option<StoredAssertion>, crate::graph::query::QueryError> {
             Ok(self.lookup_assertions(id, policy)?.into_iter().next())
         }
-        fn lookup_assertions(&self, id: &crate::graph::cursor::AssertionRef, policy: &dyn GraphReadPolicy) -> Result<Vec<StoredAssertion>, crate::graph::query::QueryError> {
-            if !policy.may_read(&LogicalGraphId::new(id.graph)) { return Ok(Vec::new()); }
-            Ok(self.0.iter().filter(|a| a.assertion_ref() == *id).cloned().collect())
+        fn lookup_assertions(
+            &self,
+            id: &crate::graph::cursor::AssertionRef,
+            policy: &dyn GraphReadPolicy,
+        ) -> Result<Vec<StoredAssertion>, crate::graph::query::QueryError> {
+            if !policy.may_read(&LogicalGraphId::new(id.graph)) {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .0
+                .iter()
+                .filter(|a| a.assertion_ref() == *id)
+                .cloned()
+                .collect())
         }
-        fn resume_token(&self, a: &StoredAssertion, _pat: &crate::graph::query::ByteTriplePattern<'_>, inc: bool) -> Result<Option<Vec<u8>>, crate::graph::query::QueryError> {
-            let pos = self.0.iter().position(|x| x == a).map(|i| if inc { i } else { i + 1 });
+        fn resume_token(
+            &self,
+            a: &StoredAssertion,
+            _pat: &crate::graph::query::ByteTriplePattern<'_>,
+            inc: bool,
+        ) -> Result<Option<Vec<u8>>, crate::graph::query::QueryError> {
+            let pos = self
+                .0
+                .iter()
+                .position(|x| x == a)
+                .map(|i| if inc { i } else { i + 1 });
             Ok(pos.map(|p| p.to_be_bytes().to_vec()))
         }
     }
@@ -1513,15 +2184,33 @@ mod tests {
     #[test]
     fn refresh_delta_batch_colliding_refs_and_cross_graph_support() {
         let g1 = LogicalGraphId::new([1u8; 32]);
-        let (x, y, z) = (Variable::new("x").unwrap(), Variable::new("y").unwrap(), Variable::new("z").unwrap());
+        let (x, y, z) = (
+            Variable::new("x").unwrap(),
+            Variable::new("y").unwrap(),
+            Variable::new("z").unwrap(),
+        );
         let pol = Pol(BTreeSet::from([[1u8; 32], [2u8; 32]]));
-        let mut host = LiveSubHost::new(HostConfig { store_epoch: 1, retention: 16, ring_cap: 8 });
+        let mut host = LiveSubHost::new(HostConfig {
+            store_epoch: 1,
+            retention: 16,
+            ring_cap: 8,
+        });
 
         // Multi-pattern colliding retract (W2-FAIL 1).
         let q2 = Query {
             patterns: vec![
-                TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Var(y.clone())) },
-                TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(y)), predicate: Some(TermPattern::Exact(term("next"))), object: Some(TermPattern::Var(z.clone())) },
+                TriplePattern {
+                    graph: Some(g1),
+                    subject: Some(TermPattern::Var(x.clone())),
+                    predicate: Some(TermPattern::Exact(term("edge"))),
+                    object: Some(TermPattern::Var(y.clone())),
+                },
+                TriplePattern {
+                    graph: Some(g1),
+                    subject: Some(TermPattern::Var(y)),
+                    predicate: Some(TermPattern::Exact(term("next"))),
+                    object: Some(TermPattern::Var(z.clone())),
+                },
             ],
             projection: vec![x.clone(), z],
             limit: None,
@@ -1531,38 +2220,102 @@ mod tests {
         let a2 = assertion(1, 5, "b", "edge", "hub");
         let next = assertion(1, 6, "hub", "next", "z");
         let mut f2 = QueryFeed::new(&[1u8; 32], q2.clone(), 100);
-        let init = f2.refresh_with_source(&MultiSource(vec![a1.clone(), a2.clone(), next.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        let init = f2
+            .refresh_with_source(
+                &MultiSource(vec![a1.clone(), a2.clone(), next.clone()]),
+                &pol,
+                &Profile::INITIAL,
+                &mut host,
+            )
+            .unwrap();
         assert_eq!(init.asserted, 2);
-        let ret = f2.refresh_delta_batch(&[], &[a1.clone(), a2.clone()], &MultiSource(vec![next.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        let ret = f2
+            .refresh_delta_batch(
+                &[],
+                &[a1.clone(), a2.clone()],
+                &MultiSource(vec![next.clone()]),
+                &pol,
+                &Profile::INITIAL,
+                &mut host,
+            )
+            .unwrap();
         assert_eq!(ret.withdrawn, 2);
-        assert!(f2.rows().is_empty());
+        assert_eq!(f2.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Cross-batch colliding add + other retract (W2-FAIL 3).
         let mut f3 = QueryFeed::new(&[2u8; 32], q2, 100);
-        assert_eq!(f3.refresh_with_source(&MultiSource(vec![a1.clone(), next.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap().asserted, 1);
-        let cross = f3.refresh_delta_batch(&[a2.clone()], &[next], &MultiSource(vec![a1.clone(), a2.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(
+            f3.refresh_with_source(
+                &MultiSource(vec![a1.clone(), next.clone()]),
+                &pol,
+                &Profile::INITIAL,
+                &mut host
+            )
+            .unwrap()
+            .asserted,
+            1
+        );
+        let cross = f3
+            .refresh_delta_batch(
+                &[a2.clone()],
+                &[next],
+                &MultiSource(vec![a1.clone(), a2.clone()]),
+                &pol,
+                &Profile::INITIAL,
+                &mut host,
+            )
+            .unwrap();
         assert_eq!(cross.withdrawn, 1);
-        assert!(f3.rows().is_empty());
+        assert_eq!(f3.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Single-pattern colliding add and retract (W2-FAIL 2).
         let q1 = Query {
-            patterns: vec![TriplePattern { graph: Some(g1), subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Exact(term("hub"))) }],
+            patterns: vec![TriplePattern {
+                graph: Some(g1),
+                subject: Some(TermPattern::Var(x.clone())),
+                predicate: Some(TermPattern::Exact(term("edge"))),
+                object: Some(TermPattern::Exact(term("hub"))),
+            }],
             projection: vec![x.clone()],
             limit: None,
             cursor: None,
         };
         let mut f1 = QueryFeed::new(&[3u8; 32], q1, 100);
-        f1.refresh_with_source(&MultiSource(vec![]), &pol, &Profile::INITIAL, &mut host).unwrap();
-        let added = f1.refresh_delta_batch(&[a1.clone(), a2.clone()], &[], &MultiSource(vec![a1.clone(), a2.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        f1.refresh_with_source(&MultiSource(vec![]), &pol, &Profile::INITIAL, &mut host)
+            .unwrap();
+        let added = f1
+            .refresh_delta_batch(
+                &[a1.clone(), a2.clone()],
+                &[],
+                &MultiSource(vec![a1.clone(), a2.clone()]),
+                &pol,
+                &Profile::INITIAL,
+                &mut host,
+            )
+            .unwrap();
         assert_eq!(added.asserted, 2);
         assert_eq!(f1.rows().len(), 2);
-        let removed = f1.refresh_delta_batch(&[], &[a1, a2], &MultiSource(vec![]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        let removed = f1
+            .refresh_delta_batch(
+                &[],
+                &[a1, a2],
+                &MultiSource(vec![]),
+                &pol,
+                &Profile::INITIAL,
+                &mut host,
+            )
+            .unwrap();
         assert_eq!(removed.withdrawn, 2);
-        assert!(f1.rows().is_empty());
+        assert_eq!(f1.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
 
         // Single-pattern cross-graph colliding support where non-matching sibling is returned first (W2-FAIL 4).
         let qx = Query {
-            patterns: vec![TriplePattern { graph: None, subject: Some(TermPattern::Var(x.clone())), predicate: Some(TermPattern::Exact(term("edge"))), object: Some(TermPattern::Exact(term("hub"))) }],
+            patterns: vec![TriplePattern {
+                graph: None,
+                subject: Some(TermPattern::Var(x.clone())),
+                predicate: Some(TermPattern::Exact(term("edge"))),
+                object: Some(TermPattern::Exact(term("hub"))),
+            }],
             projection: vec![x],
             limit: None,
             cursor: None,
@@ -1571,8 +2324,26 @@ mod tests {
         let keep_g1 = assertion(1, 5, "z", "edge", "hub");
         let rem_g2 = assertion(2, 5, "z", "edge", "hub");
         let mut fx = QueryFeed::new(&[4u8; 32], qx, 100);
-        assert_eq!(fx.refresh_with_source(&MultiSource(vec![nm.clone(), keep_g1.clone(), rem_g2.clone()]), &pol, &Profile::INITIAL, &mut host).unwrap().asserted, 1);
-        fx.refresh_delta_batch(&[], &[rem_g2], &MultiSource(vec![nm, keep_g1]), &pol, &Profile::INITIAL, &mut host).unwrap();
+        assert_eq!(
+            fx.refresh_with_source(
+                &MultiSource(vec![nm.clone(), keep_g1.clone(), rem_g2.clone()]),
+                &pol,
+                &Profile::INITIAL,
+                &mut host
+            )
+            .unwrap()
+            .asserted,
+            1
+        );
+        fx.refresh_delta_batch(
+            &[],
+            &[rem_g2],
+            &MultiSource(vec![nm, keep_g1]),
+            &pol,
+            &Profile::INITIAL,
+            &mut host,
+        )
+        .unwrap();
         assert_eq!(fx.rows().len(), 1);
     }
 }

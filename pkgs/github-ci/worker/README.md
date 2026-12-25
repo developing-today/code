@@ -1,12 +1,16 @@
 # github-ci Worker
 
 The GitHub webhook receiver (developing-today/code#5693). It writes
-only to Turso; it is the sole receiver for every fleet repo.
+over the libSQL `/v2/pipeline` client to Cloudflare D1 via the `D1GW`
+service binding (`d1-gateway` Worker, moved from Turso 2026-11-25 in
+`wrangler.toml`, with direct Turso HTTP still supported); it is the
+sole receiver for every fleet repo.
 
 ## Shape
 
 - `src/index.ts` — HMAC-SHA256 gate (Web Crypto), routing,
-  workflow_run ingest. The gate is
+  workflow_run ingest, and the Cloudflare `scheduled()` cron handler
+  dispatching both `[triggers]` crons in `wrangler.toml`. The gate is
   unconditional (#6936): with `GITHUB_WEBHOOK_SECRET` unset or empty,
   every POST is rejected 503 "webhook secret not configured" before
   any write — the Worker fails closed, never open.
@@ -14,7 +18,10 @@ only to Turso; it is the sole receiver for every fleet repo.
   completed runs only, conclusion != skipped, raw payload kept
   only for failures, dedupe_key `github:<repo>:<run>:<attempt>:<action>`.
 - `src/turso.ts` — minimal libSQL `/v2/pipeline` client with typed
-  args (no string interpolation).
+  args (no string interpolation), routed through the `D1GW` service
+  binding (`d1-gateway` Worker) when `TURSO_PLATFORM_URL` /
+  `TURSO_QUEUE_URL` use `d1gw://<db>` (moved 2026-11-25 in
+  `wrangler.toml`).
 - `src/sink.ts` — the #5690 agent-events sink (POST the queue
   broker's `/events-append` when `EVENTS_BROKER_URL` is set; the
   broker route is public since #6925 — see below — and the Worker's
@@ -22,6 +29,12 @@ only to Turso; it is the sole receiver for every fleet repo.
   fallback when the var is unset), plus the fleet-queue stores that
   replace PG `agent.repo_snapshots` (`agent_repo_snapshots`) and
   `agent.watermarks` (`agent_watermarks`, `dirty:<repo>` keys).
+- `src/drain.ts` + `src/thresholds.ts` — the #15834 C2 drain age sweep
+  run by the `*/5 * * * *` Worker cron trigger (design D4.2), setting
+  `drain-due:<kind>` when a queued kind's oldest un-drained item
+  reaches its configured age threshold.
+- `src/mirror.ts` — the #8580 GitHub issue/PR/comment read-model
+  mirror (`mirror.sql`).
 
 ## Broker route (#6925)
 
@@ -39,7 +52,7 @@ agent token → 401 from the broker; both correct → the broker
 answers. Unsetting `EVENTS_BROKER_URL` reverts the sink to the
 direct-Turso INSERT fallback with no code change.
 
-## Writes (Turso only — no Postgres anywhere)
+## Writes (D1 via `D1GW` / libSQL — no Postgres anywhere)
 
 - `workflow_run` → `ci_events` in **fleet-platform**,
   `INSERT OR IGNORE` on `dedupe_key`, `id` unset (dedupe_key is
@@ -119,12 +132,29 @@ The flip is complete and the Edge Function is retired:
   verified live after the deletion (new `ci_events` rows within a
   minute). Rollback, if ever needed, is a redeploy of this Worker.
 
+## Scheduled triggers (`wrangler.toml` `[triggers]`)
+
+Both Worker cron triggers are declared in `wrangler.toml`, dispatched by
+`scheduled()` in `src/index.ts`, and registered in
+`doc/fleet-schedule-registry.md` (Surface 7):
+
+- **`*/5 * * * *` (every 5 min UTC) — C2 drain age sweep (#15834):**
+  calls `ageSweep` (`src/drain.ts`) against `src/thresholds.ts`,
+  reading each C2 queued kind's oldest item past its `drain:<kind>`
+  cursor in `fleet-queue` and setting `drain-due:<kind>` when it
+  reaches its age threshold (design D4.2). Standing signals are never
+  moved; the count leg fires on append in the same Worker.
+- **`17 4 * * *` (daily 04:17 UTC) — `ci_events` 90-day retention prune (#6581, #5693):**
+  deletes `ci_events` rows older than 90 days from `fleet-platform`
+  through the Worker's `TURSO_PLATFORM_*` / `D1GW` binding; idempotent
+  on repeat runs.
+
 ## Retention (90 days hot)
 
-`ci_events` keeps 90 days hot in Turso, per the #5693 design. The
-Worker's daily `17 4 * * *` cron prunes rows older than 90 days when
-deployed. The manual `scripts/prune-ci-events.py` remains available
-for an operator-run dry-run or repair:
+`ci_events` keeps 90 days hot in `fleet-platform`, per the #5693 design.
+The Worker's daily `17 4 * * *` cron (above) prunes rows older than 90
+days. The manual `scripts/prune-ci-events.py` remains available for an
+operator-run dry-run or repair:
 
 ```sh
 python3 scripts/prune-ci-events.py            # delete past 90 days

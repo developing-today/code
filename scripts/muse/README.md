@@ -150,16 +150,20 @@ group. All value options accept `--option value` or `--option=value`,
 reject empty values and duplicates, and reject unknown arguments before
 any subprocess or write. For values beginning with `-`, use equals syntax.
 
-The gate runs immediately before the backup and swap. It is a
-**point-in-time check, not a lock**: it does not coordinate a claim or make
-concurrent keepers race-free. The caller must externally synchronize both
-concurrent keepers and broker-refresh/work admission for the entire
-check/backup/swap/post-swap-health interval. A timer cadence alone, or a
-lock that refresh/admission paths do not also honor, is not sufficient.
-A stale "safe" answer does not by itself make a swap safe.
+On drift, the keeper nonblockingly acquires the shared transition lock
+`$HOME/tools/.muse-binary-transition.lock` (override with
+`FLEET_BINARY_TRANSITION_LOCK_FILE`) before running either gate, and holds it
+through post-swap health. The secrets broker uses the same path when admitting
+both background and manual refreshes; while the keeper holds it, a refresh is
+refused before `refreshing` becomes true. If a refresh owns the lock, the
+keeper records `deferred-refresh` and leaves the target and prior binary
+untouched. The point-in-time health response remains useful for status, but
+the shared lock—not a stale `refreshing: false` answer—closes the admission
+race. Match and `--check-only` do not take the lock.
+
 After an allowed swap, the old binary is retained at `<target>.keeper-prev`;
 post-swap health failure restores it (exit 1). This change installs no
-hooks, synchronization, live service changes or schedules.
+live binary, service, or schedule changes.
 
 Every run appends one line to
 `~/.local/state/fleet/fleet-binary-keeper.log` (matches included), so

@@ -55,3 +55,8 @@ HTTP Datagrams (Context ID `0`):
   https://www.rfc-editor.org/info/rfc9484/
 - IETF RFC 9297 -- HTTP Datagrams and the Capsule Protocol (August 2022):
   https://www.rfc-editor.org/info/rfc9297/
+| Capsule | Purpose | Semantics |
+| --- | --- | --- |
+| **`ADDRESS_REQUEST` (type `0x02`)** | Client requests IP address assignment from its peer | Optionally includes a preferred address/prefix |
+| **`ADDRESS_ASSIGN`** | Assigns one or more IP prefixes to the peer's tunnel interface | Commonly replies to `ADDRESS_REQUEST`, but endpoints MAY also send `ADDRESS_ASSIGN` unprompted |
+| **`ROUTE_ADVERTISEMENT`** | Advertises routable destination IP prefixes and allowed IP protocols | Tells the peer which traffic should be routed into the tunnel (e.g., default route vs split-tunnel CIDRs) |

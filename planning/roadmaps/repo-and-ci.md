@@ -4,23 +4,27 @@ This file covers `.github/workflows`, the pm-dispatch automation (formerly Jules
 
 ## Now
 
-| Title                                     | Status   | Intent                                                                                                                                                                  | Links               |
-| ----------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Queue fleet reliability                   | proposed | Lane-style shifts for every repo queue and shift completion certified from queue state, so the fleet runs a week without operator repairs.                              | #1233, #1130, #1131 |
-| OpenChamber session dispatch + babysitter | proposed | Larger code tasks run as OpenChamber sessions on plan pools, dispatched with admission control and watched by one babysitter — the token-cheap executor for fleet work. | #1234, #1185, #1187 |
-| Pool & routing intelligence               | proposed | Lanes everywhere plus session dispatch and the babysitter live now; the steward, meta-reviewer, and pool intelligence run oversight on top of them.                     | #1340               |
+Queue fleet reliability, OpenChamber dispatch, and pool and routing intelligence were listed here as well as in the fleet's roadmap. They are kept in one place now: [fleet](fleet.md).
+
+| Title                            | Status      | Intent                                                                                                                                                                                                            | Links                                         |
+| -------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| Main is green and stays readable | in-progress | Get a full `id` verdict after the runner disk fixes and restore the benchmark check. Track new failures under #8976.                                                                                              | #8976, #29822, #30424                         |
+| Main runs finish                 | in-progress | Since #29704 a new manual `id` dispatch on main waits for the active run. Check that three consecutive full dispatches reach a verdict. A replaced pending run does not count.                                    | #29507, #8985                                 |
+| Open-PR clearance                | in-progress | Every open PR is merged, fixed and merged, or has a task.                                                                                                                                                         | #14166                                        |
 
 ## Next
 
-| Title                     | Status      | Intent                                                | Links                           |
-| ------------------------- | ----------- | ----------------------------------------------------- | ------------------------------- |
-| Adopt the planning folder | in-progress | New plans and roadmap changes go through `planning/`. | [planning README](../README.md) |
+| Title                              | Status      | Intent                                                                                                            | Links                           |
+| ---------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Adopt the planning folder          | in-progress | New plans and roadmap changes go through `planning/`.                                                             | [planning README](../README.md) |
+| GitHub and dynamic compute         | in-progress | Rulesets, CI capacity and elastic runners across the orgs, sized to what the fleet merges.                        | #8985                           |
+| Everything keeps itself up to date | in-progress | A pin names the intended version, a gated path moves the running thing to it, and a census says when they differ. | #14134                          |
 
 ## Ideas
 
-| Title                                | Status | Intent                                                                                                           | Links        |
-| ------------------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------- | ------------ |
-| Prevent repeated Bolt/Palette themes | idea   | The guard belongs in account-managed Jules prompts, outside this repo; carry it into the Bolt/Palette migration. | #310, #15345 |
+| Title                                | Status | Intent                                                                                                           | Links  |
+| ------------------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------- | ------ |
+| Prevent repeated Bolt/Palette themes | idea   | The guard belongs in account-managed Jules prompts, outside this repo; carry it into the Bolt/Palette migration. | #15345 |
 
 ## Done
 

@@ -133,6 +133,7 @@ update = |model, _pid, raw_ev| {
             "find" => find(model, rest_after(line, 1))
             "remove" => remove(model, arg)
             "export" => export(model)
+            "graph" => export_graph(model, lower(arg))
             "import" => mode(model, 0, Bool.True, [], "IMPORT paste a bookmark file; end or </DL> finishes, cancel stops")
             _ => say(model, "ERROR unknown command ${cmd.command}")
         }
@@ -764,15 +765,59 @@ layout = |model, _w, _h| {
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    state = if model.clipping != 0 { " clipping" } else if model.importing { " importing" } else { "" }
-    header = "BOOKMARKS ${List.len(model.marks).to_str()}${state}"
-    Line.format_lines(List.concat([header], Str.split_on(model.last_msg, "\n")))
+    if Str.starts_with(model.last_msg, "id.bookmarks/v1:") {
+        model.last_msg
+    } else {
+        state = if model.clipping != 0 { " clipping" } else if model.importing { " importing" } else { "" }
+        header = "BOOKMARKS ${List.len(model.marks).to_str()}${state}"
+        Line.format_lines(List.concat([header], Str.split_on(model.last_msg, "\n")))
+    }
 }
 
 ## ---- records, snapshot, restore ----------------------------------------------
 
+export_graph : Model, Str -> Model
+export_graph = |model, sub| {
+    if sub == "export" {
+        exported = graph_records_of(model.marks)
+        say(model, if exported == "" { "GRAPH_EXPORT empty" } else { exported })
+    } else if sub == "" {
+        tag_edges = List.fold(model.marks, 0, |acc, b| acc + List.len(b.tags))
+        say(model, "GRAPH marks=${List.len(model.marks).to_str()} tags=${tag_edges.to_str()}")
+    } else {
+        say(model, "ERROR usage: graph [export]")
+    }
+}
+
+## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
+## under id.bookmarks/v1 for every bookmark and tag edge. Page archive bodies are
+## omitted to keep graph records concise and bounded.
+graph_records_of : List(Bookmark) -> Str
+graph_records_of = |marks| {
+    lines = List.fold(marks, [], |acc, b| {
+        subject = "id.bookmarks/v1:mark:${b.id.to_str()}"
+        read_j = if b.read { "true" } else { "false" }
+        archived_j = if List.is_empty(b.archive) { "false" } else { "true" }
+        base = [
+            triple_line(subject, "type", Line.json_quote("bookmark")),
+            triple_line(subject, "id", b.id.to_str()),
+            triple_line(subject, "url", Line.json_quote(b.url)),
+            triple_line(subject, "title", Line.json_quote(b.title)),
+            triple_line(subject, "read", read_j),
+            triple_line(subject, "archived", archived_j),
+        ]
+        note_lines = if b.note == "" { [] } else { [triple_line(subject, "note", Line.json_quote(b.note))] }
+        tag_lines = List.map(b.tags, |t| triple_line(subject, "tagged", Line.json_quote(t)))
+        List.concat(acc, List.concat(base, List.concat(note_lines, tag_lines)))
+    })
+    Str.join_with(lines, "\n")
+}
+
+triple_line : Str, Str, Str -> Str
+triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
+
 strings : List(Str) -> RocJson
-strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
+strings = |items| RocJson.from_strings(items)
 
 mark_json : Bookmark -> RocJson
 mark_json = |b| RocJson.Object([
@@ -799,6 +844,7 @@ records = |model| encode_or_empty(
                 { key: "read", value: RocJson.Bool(b.read) },
             ]))),
         },
+        { key: "graph_records", value: RocJson.String(graph_records_of(model.marks)) },
     ]),
 )
 
@@ -823,8 +869,8 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        marks = List.fold(List.take_first(array_field(doc, "bookmarks"), max_marks), [], |acc, v| {
-            id = num_field(v, "id")
+        marks = List.fold(List.take_first(RocJson.get_array_or(doc, "bookmarks", []), max_marks), [], |acc, v| {
+            id = RocJson.get_number_u64_or(v, "id", 0)
             taken = List.any(acc, |b| b.id == id)
             match check_url(acc, str_field(v, "url")) {
                 Ok(url) => {
@@ -843,8 +889,8 @@ restore = |text| match RocJson.decode(text) {
             }
         })
         highest = List.fold(marks, 0, |acc, b| if b.id > acc { b.id } else { acc })
-        stored_next = num_field(doc, "next_id")
-        selected = num_field(doc, "selected")
+        stored_next = RocJson.get_number_u64_or(doc, "next_id", 0)
+        selected = RocJson.get_number_u64_or(doc, "selected", 0)
         {
             marks,
             next_id: if stored_next > highest { stored_next } else { highest + 1 },
@@ -852,23 +898,14 @@ restore = |text| match RocJson.decode(text) {
             clipping: 0,
             importing: Bool.False,
             buffer: [],
-            steps: num_field(doc, "steps"),
+            steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED ${List.len(marks).to_str()} bookmarks",
         }
     }
 }
 
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
-
 strings_field : RocJson, Str -> List(Str)
-strings_field = |doc, key| List.map(array_field(doc, key), |v| match RocJson.as_string(v) {
+strings_field = |doc, key| List.map(RocJson.get_array_or(doc, key, []), |v| match RocJson.as_string(v) {
     Ok(t) => Line.format_line(t)
     Err(_) => ""
 })
@@ -880,15 +917,6 @@ str_field = |doc, key| match RocJson.get(doc, key) {
         Err(_) => ""
     }
     Err(_) => ""
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 bool_field : RocJson, Str -> Bool
@@ -998,3 +1026,37 @@ expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect Str.contains(view(run(["add https://a.example/ A", "open 1"])), "url https://a.example/")
 expect !Line.has_escape(stdio_view(run(["add https://a.example/", "clip 1", "\u(001b)[31mred", "end", "open 1"])))
 expect Str.contains(records(run(["add https://a.example/ A"])), "\"url\":\"https://a.example/\"")
+
+## ID Graph emission: records().graph_records and `graph export` triples.
+expect {
+    empty = init(0)
+    empty_exp = update(empty, 1, "graph export")
+    m = run([
+        "add https://a.example/ Page \"One\" \\ end",
+        "tag 1 news rust",
+        "note 1 see \"docs\"\\tnow",
+        "clip 1",
+        "archived body omitted from graph",
+        "end",
+        "open 1",
+    ])
+    m_sum = update(m, 1, "graph")
+    m_exp = update(m, 1, "graph export")
+    exported = stdio_view(m_exp)
+    rec = records(m)
+    empty_exp.last_msg == "GRAPH_EXPORT empty"
+    and m_sum.last_msg == "GRAPH marks=1 tags=2"
+    and Str.contains(exported, "id.bookmarks/v1:mark:1\ttype\t\"bookmark\"")
+    and Str.contains(exported, "id.bookmarks/v1:mark:1\turl\t\"https://a.example/\"")
+    and Str.contains(exported, "id.bookmarks/v1:mark:1\ttitle\t\"Page \\\"One\\\" \\\\ end\"")
+    and Str.contains(exported, "id.bookmarks/v1:mark:1\tread\ttrue")
+    and Str.contains(exported, "id.bookmarks/v1:mark:1\tarchived\ttrue")
+    and Str.contains(exported, "id.bookmarks/v1:mark:1\tnote\t\"see \\\"docs\\\"\\\\tnow\"")
+    and Str.contains(exported, "id.bookmarks/v1:mark:1\ttagged\t\"news\"")
+    and Str.contains(exported, "id.bookmarks/v1:mark:1\ttagged\t\"rust\"")
+    and !Str.contains(exported, "archived body omitted")
+    and !Line.has_escape(exported)
+    and Str.contains(rec, "\"graph_records\":\"id.bookmarks/v1:mark:1\\ttype\\t\\\"bookmark\\\"")
+    and Str.contains(rec, "\"app_id\":\"bookmarks\"")
+}
+

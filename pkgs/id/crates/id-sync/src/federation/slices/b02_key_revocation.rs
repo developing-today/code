@@ -558,7 +558,10 @@ impl RevocationRegistry {
             .position(|r| r.record_id == record_id)
             .ok_or_else(|| RevocationError::UnknownRecord(record_id.to_string()))?;
         let (admitted_at, bytes) = {
-            let rec = &self.records[index];
+            let rec = self
+                .records
+                .get(index)
+                .ok_or_else(|| RevocationError::UnknownRecord(record_id.to_string()))?;
             if !matches!(
                 rec.status,
                 RecordStatus::Flagged { .. } | RecordStatus::Quarantined { .. }
@@ -591,10 +594,151 @@ impl RevocationRegistry {
                 RevalidationMethod::Reattestation
             }
         };
-        self.records[index].status = RecordStatus::Revalidated {
+        let target = self
+            .records
+            .get_mut(index)
+            .ok_or_else(|| RevocationError::UnknownRecord(record_id.to_string()))?;
+        target.status = RecordStatus::Revalidated {
             revalidated_at: now,
             method,
         };
         Ok(method)
+    }
+
+    /// Count revocations whose effective interval covers `at`.
+    #[must_use]
+    pub fn active_revocations_at(&self, at: LogicalTime) -> usize {
+        self.revocations.iter().filter(|r| r.covers(at)).count()
+    }
+
+    /// Count stored records currently withheld in `Quarantined` status.
+    #[must_use]
+    pub fn quarantined_count(&self) -> usize {
+        self.records
+            .iter()
+            .filter(|r| matches!(r.status, RecordStatus::Quarantined { .. }))
+            .count()
+    }
+
+    /// Count stored records currently releasable to normal query/sync.
+    #[must_use]
+    pub fn releasable_count(&self) -> usize {
+        self.records
+            .iter()
+            .filter(|r| r.status.is_releasable())
+            .count()
+    }
+
+    /// Point-in-time observability summary of revocations and record quarantine states.
+    #[must_use]
+    pub fn summary_at(&self, at: LogicalTime) -> RevocationSummary {
+        let mut summary = RevocationSummary {
+            total_revocations: self.revocations.len(),
+            active_revocations: self.active_revocations_at(at),
+            total_records: self.records.len(),
+            ..RevocationSummary::default()
+        };
+        for rec in &self.records {
+            match rec.status {
+                RecordStatus::Accepted => summary.accepted_records += 1,
+                RecordStatus::Flagged { .. } => summary.flagged_records += 1,
+                RecordStatus::Quarantined { .. } => summary.quarantined_records += 1,
+                RecordStatus::Revalidated { .. } => summary.revalidated_records += 1,
+            }
+        }
+        summary
+    }
+}
+
+/// Point-in-time telemetry snapshot of a [`RevocationRegistry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RevocationSummary {
+    /// Total revocation records retained in the registry.
+    pub total_revocations: usize,
+    /// Revocations whose effective interval covers the query instant.
+    pub active_revocations: usize,
+    /// Total admitted records under quarantine management.
+    pub total_records: usize,
+    /// Records currently in `Accepted` status.
+    pub accepted_records: usize,
+    /// Records currently in `Flagged` status.
+    pub flagged_records: usize,
+    /// Records currently in `Quarantined` status.
+    pub quarantined_records: usize,
+    /// Records explicitly cleared to `Revalidated` status.
+    pub revalidated_records: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        RevalidationEvidence, RevocationReason, RevocationRecord, RevocationRegistry,
+        RevocationSubject,
+    };
+
+    #[test]
+    fn revocation_summary_tracks_sweep_and_revalidation() {
+        let mut reg = RevocationRegistry::new();
+        let key = [7u8; 32];
+        assert_eq!(reg.summary_at(100).total_records, 0);
+        assert_eq!(reg.quarantined_count(), 0);
+        assert_eq!(reg.releasable_count(), 0);
+
+        assert!(
+            reg.admit(
+                "r1".into(),
+                key,
+                "peer-a".into(),
+                50,
+                1,
+                None,
+                b"a".to_vec()
+            )
+            .is_ok()
+        );
+        assert!(
+            reg.admit(
+                "r2".into(),
+                key,
+                "peer-a".into(),
+                120,
+                1,
+                None,
+                b"b".to_vec()
+            )
+            .is_ok()
+        );
+
+        let rev = RevocationRecord {
+            record_id: "rev-1".into(),
+            subject: RevocationSubject::Key(key),
+            effective_from: 100,
+            effective_until: Some(200),
+            reason: RevocationReason::KeyCompromise,
+            recorded_at: 130,
+        };
+        assert!(reg.apply_revocation(rev).is_ok());
+
+        let s_active = reg.summary_at(150);
+        assert_eq!(s_active.total_revocations, 1);
+        assert_eq!(s_active.active_revocations, 1);
+        assert_eq!(s_active.flagged_records, 1);
+        assert_eq!(s_active.quarantined_records, 1);
+        assert_eq!(reg.quarantined_count(), 1);
+        assert_eq!(reg.releasable_count(), 1);
+        assert_eq!(reg.active_revocations_at(200), 0);
+
+        assert!(
+            reg.revalidate(
+                "r2",
+                &RevalidationEvidence::WitnessedGoodThrough { through: 120 },
+                160,
+            )
+            .is_ok()
+        );
+        let s_after = reg.summary_at(160);
+        assert_eq!(s_after.quarantined_records, 0);
+        assert_eq!(s_after.revalidated_records, 1);
+        assert_eq!(reg.releasable_count(), 2);
     }
 }

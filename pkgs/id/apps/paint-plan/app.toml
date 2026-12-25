@@ -3,6 +3,8 @@ id = "paint-plan"
 name = "Paint Plan"
 version = "0.1.0"
 description = "Estimate paint cans for a surface, multiple coats and extra coverage."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

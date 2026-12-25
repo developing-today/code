@@ -78,7 +78,7 @@ proptest = "1.12"
 ring = "0.17"
 # The graph encoding bake-off (#10219) measures real SQLite JSONB and BLOB-row
 # candidates and hashes its fixture with SHA-256 for the Python validator.
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.11"
 tempfile = "3"
 

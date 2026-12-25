@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { applySkinState, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry } from './main.mjs'
+import { applySkinState, bindDialogClose, fetchBootStore, formatRoomDeniedMessage, hydrateSkinMarks, makeChatEntry, painterOrderY } from './main.mjs'
 import { ROOM_REFUSAL_LABELS } from './places.mjs'
 import { floor } from './floor.mjs'
+import { near } from './play.mjs'
 import { skin, tailor } from './wardrobe.mjs'
 import * as marks from './marks.mjs'
 
@@ -143,3 +144,318 @@ test('main.mjs live applySkin oracle • frost -> house restores labels and pale
   assert.match(src, /api\.skin\?\.id\?\?''/)
   assert.match(src, /chrome\?\.badgeBg\?\?''/)
 })
+
+test('main.mjs bindDialogClose oracle • native close event restores canvas focus without oncancel, avoids double clean/wake, and respects roomClosed/compose', () => {
+  const makeHarness = ({ open = true, composeHidden = true, roomClosed = false } = {}) => {
+    const listeners = new Map()
+    const focusCalls = []
+    const deferred = []
+    let cleans = 0
+    let wakes = 0
+    let closes = 0
+    let closedFlag = roomClosed
+    const dialog = {
+      open,
+      addEventListener(type, fn) { listeners.set(type, fn) },
+      close() { closes++; this.open = false },
+    }
+    const canvas = { focus(opts) { focusCalls.push(opts) } }
+    const compose = { hidden: composeHidden }
+    const api = bindDialogClose({
+      dialog,
+      canvas,
+      compose,
+      clean: () => cleans++,
+      wake: () => wakes++,
+      isRoomClosed: () => closedFlag,
+      defer: (fn) => deferred.push(fn),
+    })
+    return {
+      api,
+      dialog,
+      compose,
+      focusCalls,
+      deferred,
+      counts: () => ({ cleans, wakes, closes, focuses: focusCalls.length }),
+      fireNativeClose() { dialog.open = false; listeners.get('close')?.() },
+      flushDeferred() { while (deferred.length) deferred.shift()() },
+      setRoomClosed(v) { closedFlag = v },
+    }
+  }
+
+  // 1) Native close event bypassing oncancel / close() runs clean(), focuses canvas, calls wake(), and queues refocus.
+  const native = makeHarness({ open: true })
+  native.fireNativeClose()
+  assert.deepEqual(native.counts(), { cleans: 1, wakes: 1, closes: 0, focuses: 1 })
+  assert.deepEqual(native.focusCalls[0], { preventScroll: true })
+  native.flushDeferred()
+  assert.equal(native.focusCalls.length, 2)
+  assert.deepEqual(native.focusCalls[1], { preventScroll: true })
+
+  // 2) Explicit close() followed by async close event runs clean() and wake() exactly once.
+  const explicit = makeHarness({ open: true })
+  explicit.api.close()
+  assert.deepEqual(explicit.counts(), { cleans: 1, wakes: 1, closes: 1, focuses: 1 })
+  explicit.fireNativeClose()
+  assert.deepEqual(explicit.counts(), { cleans: 1, wakes: 1, closes: 1, focuses: 1 })
+  explicit.flushDeferred()
+  assert.equal(explicit.focusCalls.length, 3)
+
+  // 3) Deferred refocus skips when chat compose is visible or dialog re-opened.
+  const openAgain = makeHarness({ open: true })
+  openAgain.fireNativeClose()
+  openAgain.dialog.open = true
+  openAgain.flushDeferred()
+  assert.equal(openAgain.focusCalls.length, 1)
+
+  const composing = makeHarness({ open: true, composeHidden: false })
+  composing.fireNativeClose()
+  composing.flushDeferred()
+  assert.equal(composing.focusCalls.length, 0)
+
+  const composingClose = makeHarness({ open: true, composeHidden: false })
+  composingClose.api.close()
+  composingClose.flushDeferred()
+  assert.equal(composingClose.focusCalls.length, 0)
+
+  // 4) roomClosed prevents focusing a hidden canvas both immediately and in deferred task.
+  const closedRoom = makeHarness({ open: true, roomClosed: true })
+  closedRoom.fireNativeClose()
+  closedRoom.flushDeferred()
+  assert.deepEqual(closedRoom.counts(), { cleans: 1, wakes: 1, closes: 0, focuses: 0 })
+
+  // 5) Throwing clean() during close() must not poison closeHandled for the next native close.
+  let throwClean = true
+  const throwListeners = new Map()
+  let throwCleans = 0
+  let throwWakes = 0
+  let throwCloses = 0
+  const throwFocuses = []
+  const throwDialog = {
+    open: true,
+    addEventListener(type, fn) { throwListeners.set(type, fn) },
+    close() { throwCloses++; this.open = false },
+  }
+  const throwApi = bindDialogClose({
+    dialog: throwDialog,
+    canvas: { focus(opts) { throwFocuses.push(opts) } },
+    compose: { hidden: true },
+    clean: () => {
+      throwCleans++
+      if (throwClean) throw new Error('clean boom')
+    },
+    wake: () => throwWakes++,
+    defer: () => {},
+  })
+  assert.throws(() => throwApi.close(), /clean boom/)
+  assert.equal(throwDialog.open, true)
+  assert.equal(throwCloses, 0)
+  throwClean = false
+  throwDialog.open = false
+  throwListeners.get('close')?.()
+  assert.equal(throwCleans, 2)
+  assert.equal(throwWakes, 1)
+  assert.equal(throwFocuses.length, 1)
+
+  // 6) Double native close event runs clean() and wake() at most once per open cycle,
+  //    and re-opening via showModal() starts a fresh cycle.
+  const dblListeners = new Map()
+  let dblCleans = 0
+  let dblWakes = 0
+  const dblFocuses = []
+  const dblDialog = {
+    open: true,
+    addEventListener(type, fn) { dblListeners.set(type, fn) },
+    showModal() { this.open = true },
+    close() { this.open = false },
+  }
+  bindDialogClose({
+    dialog: dblDialog,
+    canvas: { focus(opts) { dblFocuses.push(opts) } },
+    compose: { hidden: true },
+    clean: () => dblCleans++,
+    wake: () => dblWakes++,
+    defer: () => {},
+  })
+  dblDialog.open = false
+  dblListeners.get('close')?.()
+  dblListeners.get('close')?.()
+  assert.equal(dblCleans, 1)
+  assert.equal(dblWakes, 1)
+  assert.equal(dblFocuses.length, 1)
+  dblDialog.showModal()
+  dblDialog.open = false
+  dblListeners.get('close')?.()
+  assert.equal(dblCleans, 2)
+  assert.equal(dblWakes, 2)
+  assert.equal(dblFocuses.length, 2)
+})
+
+test('floor.mjs & play.mjs gate oracle • pitch gates use directional labels, tighten near() range to 64px, and paint breakroom open doorway trim', () => {
+  const hotel = floor({ read: (k, f) => (k === 'breakroom' ? false : f) })
+  const pitchGates = hotel.objects.filter((o) => o.kind === 'gate')
+  assert.ok(pitchGates.length >= 3, 'expected at least 3 pitch gates')
+  for (const g of pitchGates) {
+    assert.notEqual(g.label, 'Gate', `gate ${g.key} must have a directional label`)
+    if (g.key.endsWith('w')) assert.equal(g.label, 'West gate')
+    if (g.key.endsWith('s')) assert.equal(g.label, 'South gate')
+    if (g.key.endsWith('e')) assert.equal(g.label, 'East gate')
+  }
+
+  // Inside Arcade pitch directly in front of left goal (-1110, 560): 84px from gate2w edge (y=644) -> no gate prompt.
+  const atLeftGoal = near({ x: -1110, y: 560 }, hotel.objects)
+  assert.notEqual(atLeftGoal?.key, 'gate2w', 'standing at left goal must not trigger West gate prompt')
+
+  // Walking beside gate2w (-1110, 600): 44px from gate2w edge -> West gate prompt.
+  const besideWestGate = near({ x: -1110, y: 600 }, hotel.objects)
+  assert.equal(besideWestGate?.key, 'gate2w')
+  assert.equal(besideWestGate?.label, 'West gate')
+
+  // Open vertical breakroom shutter (-72, 1310) renders subtle threshold trim instead of drawing nothing.
+  const breakroom = hotel.objects.find((o) => o.key === 'breakroom')
+  assert.ok(breakroom && breakroom.solid === false)
+  const rects = []
+  const ctx = {
+    fillStyle: '',
+    save() {},
+    restore() {},
+    translate() {},
+    fillRect(x, y, w, h) { rects.push({ x, y, w, h, fill: this.fillStyle }) },
+  }
+  hotel.paint(ctx, breakroom)
+  assert.ok(rects.length >= 5, 'open vertical breakroom shutter must render threshold mat and jamb trim')
+  assert.ok(rects.some((r) => r.fill === '#ffd99966'), 'expected warm amber doorway threshold accent')
+})
+
+test('main.mjs painterOrderY oracle (#28294) • Backroom fridge sorts after South wall so lower closed handle stays unoccluded without shifting colliders', () => {
+  const hotel = floor({ read: (_k, f) => f })
+  const fridge = hotel.objects.find((o) => o.kind === 'fridge')
+  const southWall = hotel.objects.find((o) => o.kind === 'wall' && o.w > o.h && o.y === 1840 && o.x - o.w / 2 < fridge.x && o.x + o.w / 2 > fridge.x)
+  assert.ok(fridge && southWall)
+  // Collider / walkability geometry stays strictly unchanged.
+  assert.equal(fridge.x, 446)
+  assert.equal(fridge.y, 1788)
+  assert.equal(fridge.w, 76)
+  assert.equal(fridge.h, 78)
+  // Painter order places South wall before fridge, and Atrium actor south of the wall after both.
+  const backroomActor = { id: 'p-br', x: 446, y: 1738 }
+  const atriumActor = { id: 'p-at', x: 446, y: 1861 }
+  const sorted = [fridge, southWall, backroomActor, atriumActor].sort((a, b) => painterOrderY(a) - painterOrderY(b))
+  assert.deepEqual(sorted, [backroomActor, southWall, fridge, atriumActor])
+  // Closed fridge handle spans world y=1773..1806, which extends below the South wall rim (1774).
+  const rects = []
+  const ctx = {
+    fillStyle: '',
+    save() {},
+    restore() {},
+    translate() {},
+    fillRect(x, y, w, h) { rects.push({ x: fridge.x + x, y: fridge.y + y, w, h, fill: this.fillStyle }) },
+  }
+  hotel.paint(ctx, fridge)
+  const handle = rects.find((r) => r.fill === '#fff0c4' && r.w === 6 && r.h === 33)
+  assert.ok(handle, 'expected closed fridge handle')
+  assert.ok(handle.y < 1774 && handle.y + handle.h > 1774, 'handle crosses South wall rim line so painterOrderY fix is required')
+  assert.ok(painterOrderY(fridge) > painterOrderY(southWall), 'fridge must paint after South wall')
+})
+
+test('main.mjs fetchBootStore oracle • bypasses stale pre-auth /try/store/api preload after openDeviceSession or cross-tab sign-in while preserving preload win when signed in', async () => {
+  const realId = 'u-' + 'a'.repeat(64)
+  const guestActor = { id: 'u-' + '0'.repeat(64), guest: true, admin: false }
+  const realActor = { id: realId, guest: false, admin: false }
+  const listings = [{ id: 'bricks' }]
+
+  // Chrome serves a preloaded URL from the preload whatever the cache mode, so only
+  // a different URL reaches the server. Answer the plain URL with the stale body.
+  const fresh = '/try/store/api?session=fresh'
+
+  // 1. Fresh visit: openSession() mints cookie and returns true -> MUST bypass the preload.
+  const calls1 = []
+  const store1 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => true,
+    fetchFn: async (url, opts) => {
+      calls1.push({ url, cache: opts?.cache ?? 'default', credentials: opts?.credentials })
+      return Response.json(url === fresh ? { actor: realActor, listings } : { actor: guestActor, listings })
+    },
+  })
+  assert.deepEqual(store1.actor, realActor)
+  assert.deepEqual(calls1, [{ url: fresh, cache: 'no-store', credentials: 'same-origin' }])
+
+  // 2. Returning signed-in visit: openSession() returns false, preload already has realActor -> zero extra fetches.
+  const calls2 = []
+  const store2 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => false,
+    fetchFn: async (url, opts) => {
+      calls2.push({ url, cache: opts?.cache ?? 'default' })
+      return Response.json({ actor: realActor, listings })
+    },
+  })
+  assert.deepEqual(store2.actor, realActor)
+  assert.deepEqual(calls2, [{ url: '/try/store/api', cache: 'default' }])
+
+  // 3. Cross-tab race: openSession() returns false, preload was guest, /try/player/profile reports realId -> refetch no-store.
+  const calls3 = []
+  const store3 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => false,
+    fetchFn: async (url, opts) => {
+      calls3.push({ url, cache: opts?.cache ?? 'default' })
+      if (url === '/try/player/profile') return Response.json({ id: realId })
+      return Response.json(url === fresh ? { actor: realActor, listings } : { actor: guestActor, listings })
+    },
+  })
+  assert.deepEqual(store3.actor, realActor)
+  assert.deepEqual(calls3, [
+    { url: '/try/store/api', cache: 'default' },
+    { url: '/try/player/profile', cache: 'no-store' },
+    { url: fresh, cache: 'no-store' },
+  ])
+
+  // 4. Cross-tab race where no-store refetch fails: preserve preload listings and never drop back to guest.
+  const store4 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => false,
+    fetchFn: async (url, opts) => {
+      if (url === '/try/player/profile') return Response.json({ id: realId })
+      if (url === fresh) throw new Error('timeout')
+      return Response.json({ actor: guestActor, listings })
+    },
+  })
+  assert.deepEqual(store4.actor, { id: realId, guest: false })
+  assert.deepEqual(store4.listings, listings)
+
+  // 5. Explicitly signed-out guest: profile returns { id: null } -> stay guest without refetching /try/store/api.
+  const calls5 = []
+  const store5 = await fetchBootStore({
+    canAutoSignIn: true,
+    openSession: async () => false,
+    fetchFn: async (url, opts) => {
+      calls5.push({ url, cache: opts?.cache ?? 'default' })
+      if (url === '/try/player/profile') return Response.json({ id: null })
+      return Response.json({ actor: guestActor, listings })
+    },
+  })
+  assert.deepEqual(store5.actor, guestActor)
+  assert.deepEqual(calls5, [
+    { url: '/try/store/api', cache: 'default' },
+    { url: '/try/player/profile', cache: 'no-store' },
+  ])
+
+  // 6. canAutoSignIn=false (http / framed): single default fetch, no session/profile calls.
+  let opened6 = false
+  const calls6 = []
+  const store6 = await fetchBootStore({
+    canAutoSignIn: false,
+    openSession: async () => { opened6 = true; return true },
+    fetchFn: async (url, opts) => {
+      calls6.push({ url, cache: opts?.cache ?? 'default' })
+      return Response.json({ actor: guestActor, listings })
+    },
+  })
+  assert.equal(opened6, false)
+  assert.deepEqual(store6.actor, guestActor)
+  assert.deepEqual(calls6, [{ url: '/try/store/api', cache: 'default' }])
+})
+
+

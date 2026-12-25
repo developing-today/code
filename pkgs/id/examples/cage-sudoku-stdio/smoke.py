@@ -1,4 +1,8 @@
 """Play the complete standalone Cage Sudoku tutorial through public commands."""
+# Subprocess stdin/stdout smoke harness for the native `roc-stdio` binary;
+# invokes no `roc_init`/`roc_update`/`roc_view` callbacks or Wasm32 guest ABI
+# exports directly (see `../roc-stdio/platform.roc`, `../roc-stdio/README.md`,
+# and `../roc-world/ABI.md`).
 from pathlib import Path
 import re
 import subprocess
@@ -89,3 +93,21 @@ assert saved[18][-1] == "EMPTY 37" and saved[19][-1] == "SAVE " + partial_nine, 
 assert saved[20][:-1] == saved[1][:-1] and saved[21][-1] == "Nothing to undo.", saved
 assert saved[22][-1] == "SAVE " + four and saved[23][-1] == "BYE cage-sudoku", saved
 print("ID_CAGE_SUDOKU_CHECKPOINT_OK")
+
+commands = ("candidates 1", "save", "undo", "set 1 2", "candidates 1", "undo",
+            "candidates 0", "candidates nope", "candidates 16", "puzzle 9",
+            "candidates 4", "candidates 81", "quit")
+run = subprocess.run([str(binary)], input="\n".join(commands) + "\n",
+                     check=True, capture_output=True, text=True, timeout=20)
+preview = [part.splitlines() for part in re.split(r"(?m)(?=^CAGE SUDOKU )", run.stdout)
+           if part.startswith("CAGE SUDOKU ")]
+assert len(preview) == len(commands) + 1, preview
+assert preview[1][-1] == "CANDIDATES 1: 2" and preview[1][:-1] == preview[0][:-1], preview
+assert preview[2][-1] == "SAVE CS1:4:1004040000404001" and preview[3][-1] == "Nothing to undo.", preview
+assert preview[5][:-1] == preview[4][:-1] and "Clear the cell" in preview[5][-1], preview
+assert preview[6][-1] == "UNDONE" and preview[6][:-1] == preview[0][:-1], preview
+assert [f[-1] for f in preview[7:10]] == ["ERROR fixed clue", "ERROR expected a cell index",
+                                           "ERROR cell out of range"], preview
+assert preview[11][-1] == "CANDIDATES 4: 5" and preview[11][:-1] == preview[10][:-1], preview
+assert preview[12][-1] == "ERROR cell out of range", preview
+print("ID_CAGE_SUDOKU_CANDIDATES_OK")

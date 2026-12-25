@@ -19,6 +19,17 @@ pub enum DisclosureError {
     UndeclaredUsage(BTreeSet<String>),
 }
 
+impl DisclosureError {
+    /// Stable lowercase diagnostic code for this disclosure error.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownRequested(_) => "unknown_requested",
+            Self::UndeclaredUsage(_) => "undeclared_usage",
+        }
+    }
+}
+
 /// Serialize-only fragment: callers cannot invent a certified used set.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CapabilityDisclosure {
@@ -51,6 +62,43 @@ struct PartialUsage {
 }
 
 impl CapabilityDisclosure {
+    /// Capability names declared as requested by the manifest.
+    #[must_use]
+    pub const fn requested_caps(&self) -> &BTreeSet<String> {
+        &self.requested.caps
+    }
+
+    /// Whether the discovered capability usage comes from a certified whole-program scan.
+    #[must_use]
+    pub const fn is_certified(&self) -> bool {
+        matches!(self.discovered_used, Discovered::Certified { .. })
+    }
+
+    /// Whether capability usage analysis is absent (`unknown`).
+    #[must_use]
+    pub const fn is_unknown(&self) -> bool {
+        matches!(self.discovered_used, Discovered::Unknown)
+    }
+
+    /// Authoritative discovered capability set if and only if the scan is certified.
+    #[must_use]
+    pub const fn certified_used(&self) -> Option<&BTreeSet<String>> {
+        match &self.discovered_used {
+            Discovered::Certified { caps } => Some(caps),
+            Discovered::NotCertified { .. } | Discovered::Unknown => None,
+        }
+    }
+
+    /// Stable snake_case state name (`"certified"`, `"not_certified"`, or `"unknown"`).
+    #[must_use]
+    pub const fn state_name(&self) -> &'static str {
+        match self.discovered_used {
+            Discovered::Certified { .. } => "certified",
+            Discovered::NotCertified { .. } => "not_certified",
+            Discovered::Unknown => "unknown",
+        }
+    }
+
     /// Names requested by the manifest but not observed in a certified scan.
     ///
     /// Unknown and uncertified analyses return `None`, never an empty result
@@ -144,6 +192,17 @@ pub enum ReleaseDisclosureError {
     Disclosure(DisclosureError),
 }
 
+impl ReleaseDisclosureError {
+    /// Stable lowercase diagnostic code for this release disclosure error.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::TargetMismatch => "target_mismatch",
+            Self::Disclosure(err) => err.code(),
+        }
+    }
+}
+
 /// Serialize-only audit envelope. This matches provided digests but does not
 /// authenticate the caller, verify signatures, or admit capabilities.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -156,6 +215,36 @@ pub struct ReleaseCapabilityDisclosure {
 }
 
 impl ReleaseCapabilityDisclosure {
+    /// Audit envelope format identifier (`"id.release-capability-audit.v1"`).
+    #[must_use]
+    pub const fn format_name(&self) -> &'static str {
+        self.format
+    }
+
+    /// Hex-encoded BLAKE3 digest of the audited release record.
+    #[must_use]
+    pub fn release_blake3(&self) -> &str {
+        &self.release_blake3
+    }
+
+    /// Hex-encoded BLAKE3 digest of the audited program artifact.
+    #[must_use]
+    pub fn program_blake3(&self) -> &str {
+        &self.program_blake3
+    }
+
+    /// Hex-encoded BLAKE3 digest of the analyzer artifact when a bound scan was supplied.
+    #[must_use]
+    pub fn analyzer_blake3(&self) -> Option<&str> {
+        self.analyzer_blake3.as_deref()
+    }
+
+    /// Underlying capability disclosure fragment.
+    #[must_use]
+    pub const fn disclosure(&self) -> &CapabilityDisclosure {
+        &self.disclosure
+    }
+
     /// Bind a requested set to optional analysis for the same release and
     /// program. A missing scan stays unknown, with no analyzer attributed.
     ///
@@ -351,6 +440,73 @@ mod tests {
             Err(DisclosureError::UnknownRequested(set(&[
                 "not.a.capability"
             ])))
+        );
+    }
+
+    #[test]
+    fn disclosure_introspection_and_error_codes() {
+        let req = set(&["time.now", "chat.say"]);
+        let unknown = CapabilityDisclosure::from_scan(req.clone(), None).unwrap();
+        assert_eq!(unknown.requested_caps(), &req);
+        assert!(unknown.is_unknown());
+        assert!(!unknown.is_certified());
+        assert_eq!(unknown.certified_used(), None);
+        assert_eq!(unknown.state_name(), "unknown");
+
+        let partial_scan = scan(set(&["time.now"]), false, true);
+        let uncertified =
+            CapabilityDisclosure::from_scan(req.clone(), Some(&partial_scan)).unwrap();
+        assert!(!uncertified.is_unknown());
+        assert!(!uncertified.is_certified());
+        assert_eq!(uncertified.certified_used(), None);
+        assert_eq!(uncertified.state_name(), "not_certified");
+
+        let cert_scan = scan(set(&["time.now"]), true, false);
+        let certified = CapabilityDisclosure::from_scan(req.clone(), Some(&cert_scan)).unwrap();
+        assert!(certified.is_certified());
+        assert!(!certified.is_unknown());
+        assert_eq!(certified.certified_used(), Some(&set(&["time.now"])));
+        assert_eq!(certified.state_name(), "certified");
+
+        let target = ReleaseAuditTarget {
+            release: [0x11; 32],
+            program: [0x22; 32],
+        };
+        let bound = BoundCapabilityScan {
+            target,
+            analyzer: [0x33; 32],
+            used: &cert_scan,
+        };
+        let release_report =
+            ReleaseCapabilityDisclosure::from_bound_scan(target, req, Some(bound)).unwrap();
+        assert_eq!(
+            release_report.format_name(),
+            "id.release-capability-audit.v1"
+        );
+        assert_eq!(release_report.release_blake3(), "11".repeat(32));
+        assert_eq!(release_report.program_blake3(), "22".repeat(32));
+        assert_eq!(
+            release_report.analyzer_blake3(),
+            Some("33".repeat(32).as_str())
+        );
+        assert!(release_report.disclosure().is_certified());
+
+        assert_eq!(
+            DisclosureError::UnknownRequested(BTreeSet::new()).code(),
+            "unknown_requested"
+        );
+        assert_eq!(
+            DisclosureError::UndeclaredUsage(BTreeSet::new()).code(),
+            "undeclared_usage"
+        );
+        assert_eq!(
+            ReleaseDisclosureError::TargetMismatch.code(),
+            "target_mismatch"
+        );
+        assert_eq!(
+            ReleaseDisclosureError::Disclosure(DisclosureError::UndeclaredUsage(BTreeSet::new()))
+                .code(),
+            "undeclared_usage"
         );
     }
 

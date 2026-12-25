@@ -26,6 +26,35 @@ const tracked = Bun.spawnSync(
 /** The `name` a wrangler file gives its Worker. */
 const nameIn = (file: string) =>
   /^\s*"?name"?\s*[:=]\s*"([^"]+)"/m.exec(readFileSync(join(ROOT, file), "utf8"))?.[1] ?? "";
+/** The `main` entrypoint a wrangler file declares. */
+const mainIn = (file: string) =>
+  /^\s*"?main"?\s*[:=]\s*"([^"]+)"/m.exec(readFileSync(join(ROOT, file), "utf8"))?.[1] ?? "";
+/** Non-wrangler Workers built with a prebuilt manifest generator in-repo. */
+const NON_WRANGLER_GENERATORS: readonly { file: string; dir: string; namePattern: RegExp }[] = [
+  {
+    file: "pkgs/bedside-and-away/external/cf-build.mjs",
+    dir: "pkgs/bedside-and-away",
+    namePattern: /BEDAWAY_WORKER_NAME\|\|'([^']+)'/,
+  },
+  {
+    file: "nixos/services/id-mail/worker/config.json",
+    dir: "nixos/services/id-mail/worker",
+    namePattern: /"retire"\s*:\s*\[\s*"([^"]+)"\s*\]/,
+  },
+];
+/** Whether a Worker's tracked wrangler config + main module declare an internal-only RPC Worker (workers_dev = false, WorkerEntrypoint, no default fetch export). */
+const isInternalRpcOnly = (name: string, dir: string): boolean => {
+  const cfg = tracked.find((f) => dirname(f) === dir && nameIn(f) === name);
+  if (!cfg) return false;
+  const raw = readFileSync(join(ROOT, cfg), "utf8");
+  if (!/^\s*"?workers_dev"?\s*[:=]\s*false\b/m.test(raw)) return false;
+  const main = mainIn(cfg);
+  if (!main) return false;
+  const entry = join(ROOT, dir, main);
+  if (!existsSync(entry)) return false;
+  const src = readFileSync(entry, "utf8");
+  return /\bextends\s+WorkerEntrypoint\b/.test(src) && !/^\s*export\s+default\b/m.test(src);
+};
 
 test("the list reads whole: every entry is well formed, and no name is there twice", () => {
   expect(listed.malformed).toBe(0);
@@ -39,7 +68,15 @@ test("every Worker in the repository is in the list, under its own name and dire
   for (const file of tracked) {
     const name = nameIn(file);
     expect([file, name]).not.toEqual([file, ""]);
+    // A generated room template has no concrete account deployment.
+    if (file === "pkgs/id/examples/roc-kit-live/room/wrangler.jsonc" && name === "id-live-__KIT_APP_ID__") continue;
     inRepo.set(name, [...(inRepo.get(name) ?? []), dirname(file)]);
+  }
+  for (const gen of NON_WRANGLER_GENERATORS) {
+    expect([gen.file, existsSync(join(ROOT, gen.file))]).toEqual([gen.file, true]);
+    const name = gen.namePattern.exec(readFileSync(join(ROOT, gen.file), "utf8"))?.[1] ?? "";
+    expect([gen.file, name]).not.toEqual([gen.file, ""]);
+    inRepo.set(name, [...(inRepo.get(name) ?? []), gen.dir]);
   }
   const names = listed.workers.map((w) => w.name).sort();
   // Nothing in the repository is missing from the list, and nothing in
@@ -61,13 +98,25 @@ test("a Worker said to be deployed from Actions has a workflow that deploys it a
     const workflow = readFileSync(file, "utf8");
     expect([w.name, workflow.includes("workflow_dispatch")]).toEqual([w.name, true]);
     expect([w.name, workflow.includes(w.path)]).toEqual([w.name, true]);
-    // A deploy runs wrangler, uploads a version, or runs the Worker's
-    // own deploy entry point: its flake deploy app (`nix run
-    // .#<name>-deploy`, as message-bridge does) or its package's
-    // upload/deploy script (`npm run upload`, as voice-line does).
+    // Resolve the repository's named versions wrapper only for a matching target.
+    if (workflow.includes("uses: ./.github/workflows/cf-worker-versions-release.yml")) {
+      expect(workflow.match(/^ +worker: (\S+)$/m)?.[1]).toBe(w.name);
+      expect(workflow).toMatch(/^ +operation: deploy$/m);
+      const shared = readFileSync(join(ROOT, ".github/workflows/cf-worker-versions-release.yml"), "utf8");
+      expect(shared).toContain("workflow_call:");
+      expect(shared).toContain("inputs.worker");
+      expect(shared).toContain("cf-worker-version-release.sh");
+      continue;
+    }
+    // A deploy runs wrangler, native `cf workers versions create`, uploads a
+    // version, or runs the Worker's own deploy entry point: its flake deploy
+    // app (`nix run .#<name>-deploy`, as message-bridge does) or its
+    // package's upload/deploy script (`npm run upload`, as voice-line does).
     expect([
       w.name,
-      /wrangler|upload-version|nix run [^\n]*#[\w-]+-deploy|(?:npm|bun) run (?:upload|deploy)\b/.test(workflow),
+      /wrangler|cf workers versions create|upload-version|nix run [^\n]*#[\w-]+-deploy|(?:npm|bun) run (?:upload|deploy)\b/.test(
+        workflow,
+      ),
     ]).toEqual([w.name, true]);
   }
 });
@@ -98,12 +147,14 @@ test("oracle: the separately released Launchpad Worker is discoverable by the li
   });
 });
 
-test("what is not deployed has no address, and what is in service has one", () => {
+test("what is not deployed or internal RPC-only has no address, and public in-service Workers have one", () => {
   for (const w of listed.workers) {
-    expect([w.name, w.state === "in service", w.address !== null]).toEqual([
+    const expectAddress = w.state === "in service" && !isInternalRpcOnly(w.name, w.path);
+    expect([w.name, w.state, expectAddress, w.address !== null]).toEqual([
       w.name,
-      w.address !== null,
-      w.address !== null,
+      w.state,
+      expectAddress,
+      expectAddress,
     ]);
   }
 });

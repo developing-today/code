@@ -22,8 +22,22 @@ export function validDecor(k,v) {
   return v.length===options.length && Object.keys(v).length===options.length &&
     options.every((row,i)=>Number.isInteger(v[i]) && v[i]>=0 && v[i]<row.length-1)
 }
-const hall=k=>/^booth[6-8]$/.test(k)
+const hall=k=>typeof k==='string'&&/^booth[6-8]$/.test(k)
+export const isHallBooth=hall
+export function decorOptionCount(key) {
+  if(!isDecor(key))return 0
+  return key==='festival'?festivalOptions.length:tableOptions.length
+}
+export function defaultDecor(key) {
+  if(!isDecor(key))return null
+  return [...(key==='festival'?house:regular)]
+}
+export function normalizeDecor(key,value) {
+  if(!isDecor(key))return null
+  return validDecor(key,value)?[...value]:defaultDecor(key)
+}
 export function serves(o,key) {
+  if(!o||typeof o!=='object')return false
   return (o.kind==='cards'||o.kind==='table')&&isDecor(key)&&
     (key==='festival'?hall(o.booth):o.booth===key)
 }
@@ -91,12 +105,13 @@ function theme(api,key){
   return [ink,ink,center||[0,1,3,2][layout],ink]
 }
 export function boothTone(api,o,slot,fallbackTone) {
-  return o.booth?colors[theme(api,o.booth)[slot]]||fallbackTone:fallbackTone
+  if(!o||!o.booth)return fallbackTone
+  return colors[theme(api,o.booth)[slot]]||fallbackTone
 }
 
 // Paint only within the existing top of a table. The card deck is drawn last.
 export function setting(api,p,o,rect) {
-  if(!o.booth)return false
+  if(!o||!o.booth)return false
   const [,cloth,center]=theme(api,o.booth)
   if(!cloth&&!center)return false
   const color=p[colors[cloth]]||p.maple

@@ -1,15 +1,23 @@
 app [program] {
     pf: platform "../roc-stdio/platform.roc",
     maze: "../../packages/id-chomper-maze/package.roc",
+    input: "../../packages/id-directional-input/package.roc",
 }
 
 import maze.Maze
+import input.DirectionInput
+import input.Contacts
+
+# Host ABI contract: targets `../roc-stdio/platform.roc` (native `x64musl`
+# 3-callback stdio ABI: `roc_init`, `roc_update`, `roc_view`), driven by
+# `../roc-stdio/host/src/stdio_host.zig` with escape-free stdout framing.
+# Distinct from the 8-callback Wasm32 Plaza ABI v1 in `../roc-world/ABI.md`.
 
 Stage := [Chase, Tutorial, PowerDrill].{}
 Best : { points : U64, turns : U64 }
 Record : Try(Best, [Unset])
 Records : { chase : Record, tutorial : Record, power : Record }
-Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), records : Records, reply : Str }
+Model : { state : Try(Maze.State, Maze.Failure), stage : Stage, turns : List(Str), records : Records, held : DirectionInput.State, fingers : Contacts.State, tracked : Bool, reply : Str }
 
 program = { init, update, view }
 
@@ -23,7 +31,7 @@ start = |stage| {
         Stage.Tutorial => ["#######", "#P.  G#", "#######", "#######", "#######", "#######", "#######"]
         Stage.PowerDrill => ["#######", "#PoG..#", "#######", "#######", "#######", "#######", "#######"]
     }
-    { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], records: { chase: Err(Unset), tutorial: Err(Unset), power: Err(Unset) }, reply: "Eat the pellets; avoid the ghost. Type help." }
+    { state: Maze.from_map(Str.join_with(rows, "")), stage, turns: [], records: { chase: Err(Unset), tutorial: Err(Unset), power: Err(Unset) }, held: DirectionInput.start({}), fingers: Contacts.start({}), tracked: Bool.False, reply: "Eat the pellets; avoid the ghost. Type help." }
 }
 
 update : Model, Str -> Model
@@ -33,8 +41,10 @@ update = |model, raw| match Str.trim(raw) {
     "power" => open_board(model, Stage.PowerDrill)
     "boards" => { ..model, reply: "BOARDS tutorial: learn movement; power: practice timing a power pellet; chase: play the full maze." }
     "restart" => open_board(model, model.stage)
-    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; undo; look; quit." }
+    "help" => { ..model, reply: "Use n/e/s/w or north/east/south/west; wait; press/release <key|pad|touch> <n|e|s|w>; contact <id> <n|e|s|w>; lift <id>; step; blur; moves; boards; tutorial; power; chase; restart; save; load <CM1 token>; records; record <CM1 token>; audit <CM1 token> [turn]; undo; look; quit." }
     "look" => model
+    "step" => held_step(model)
+    "blur" => { ..model, held: DirectionInput.start({}), fingers: Contacts.start({}), tracked: Bool.False, reply: "CLEARED held input" }
     "moves" => { ..model, reply: preview_moves(model) }
     "records" => { ..model, reply: show_records(model.records) }
     "save" => { ..model, reply: checkpoint(model) }
@@ -51,9 +61,94 @@ update = |model, raw| match Str.trim(raw) {
             Err(_) => { ..model, reply: "ERROR invalid CM1 checkpoint" }
             Ok(next) => { ..next, records: model.records, reply: "LOADED CM1" }
         }
+        ["contact", id, direction] => match (read_id(id), read_direction(direction)) {
+            (Ok(pointer), Ok(axis)) => match Contacts.hold(model.fingers, pointer, axis) {
+                Err(_) => { ..model, reply: "ERROR too many contacts" }
+                Ok(fingers) => { ..model, fingers, tracked: Bool.True,
+                    held: Contacts.project(fingers, model.held), reply: "CONTACT HELD" }
+            }
+            _ => { ..model, reply: "ERROR invalid contact ID or direction" }
+        }
+        ["lift", id] => match read_id(id) {
+            Err(_) => { ..model, reply: "ERROR invalid contact ID" }
+            Ok(pointer) => if !model.tracked { { ..model, reply: "No tracked contacts." } }
+                else {
+                    fingers = Contacts.release(model.fingers, pointer)
+                    { ..model, fingers, held: Contacts.project(fingers, model.held), reply: "CONTACT RELEASED" }
+                }
+        }
+        ["audit", token, turn] => { ..model, reply: audit(token, turn) }
+        [verb, source, direction] => if verb == "press" or verb == "release" {
+            match (read_source(source), read_direction(direction)) {
+                (Ok(device), Ok(axis)) => {
+                    down = verb == "press"
+                    reply = if down { "PRESSED" } else { "RELEASED" }
+                    match device {
+                        DirectionInput.Source.Touch => {
+                            clean = if model.tracked { DirectionInput.cancel(model.held, device) } else { model.held }
+                            { ..model, held: DirectionInput.set(clean, device, axis, down), fingers: Contacts.start({}),
+                                tracked: Bool.False, reply }
+                        }
+                        _ => { ..model, held: DirectionInput.set(model.held, device, axis, down), reply }
+                    }
+                }
+                _ => { ..model, reply: "ERROR unknown input source or direction" }
+            }
+        } else { { ..model, reply: "Unknown command. Type help." } }
+        ["cancel", source] => match read_source(source) {
+            Ok(DirectionInput.Source.Touch) => { ..model, fingers: Contacts.start({}), tracked: Bool.False,
+                held: DirectionInput.cancel(model.held, DirectionInput.Source.Touch), reply: "CLEARED source" }
+            Ok(device) => { ..model, held: DirectionInput.cancel(model.held, device), reply: "CLEARED source" }
+            Err(_) => { ..model, reply: "ERROR unknown input source" }
+        }
         ["record", token] => import_record(model, token)
+        ["audit", token] => { ..model, reply: audit(token, "") }
         _ => { ..model, reply: "Unknown command. Type help." }
     }
+}
+
+read_id : Str -> Try(U64, [Invalid])
+read_id = |value| {
+    bytes = Str.to_utf8(value)
+    if List.len(bytes) == 0 or List.len(bytes) > 10 { Err(Invalid) }
+    else {
+        parsed = List.fold(bytes, Ok(0.U64), |prior, byte| match prior {
+            Err(_) => Err(Invalid)
+            Ok(n) => if byte >= 48 and byte <= 57 { Ok(n * 10 + U8.to_u64(byte - 48)) } else { Err(Invalid) }
+        })
+        match parsed {
+            Ok(n) => if n <= 4294967295 and U64.to_str(n) == value { Ok(n) } else { Err(Invalid) }
+            Err(_) => Err(Invalid)
+        }
+    }
+}
+
+read_source : Str -> Try(DirectionInput.Source, [Invalid])
+read_source = |source| match source {
+    "key" => Ok(DirectionInput.Source.Keyboard)
+    "pad" => Ok(DirectionInput.Source.Pad)
+    "touch" => Ok(DirectionInput.Source.Touch)
+    _ => Err(Invalid)
+}
+
+read_direction : Str -> Try(DirectionInput.Direction, [Invalid])
+read_direction = |direction| match direction {
+    "n" => Ok(DirectionInput.Direction.North)
+    "e" => Ok(DirectionInput.Direction.East)
+    "s" => Ok(DirectionInput.Direction.South)
+    "w" => Ok(DirectionInput.Direction.West)
+    _ => Err(Invalid)
+}
+
+held_step : Model -> Model
+held_step = |model| {
+    axes = DirectionInput.axes(model.held)
+    if axes.x != 0 and axes.y != 0 { { ..model, reply: "Diagonal held: choose one direction." } }
+    else if axes.x > 0 { move(model, Maze.Direction.East) }
+    else if axes.x < 0 { move(model, Maze.Direction.West) }
+    else if axes.y > 0 { move(model, Maze.Direction.South) }
+    else if axes.y < 0 { move(model, Maze.Direction.North) }
+    else { { ..model, reply: "No direction held." } }
 }
 
 open_board : Model, Stage -> Model
@@ -219,6 +314,55 @@ replay = |stage, turns| {
         }
         _ => Err(Invalid)
     }) }
+}
+
+audit : Str, Str -> Str
+audit = |token, raw_turn| match restore(token) {
+    Err(_) => "ERROR invalid CM1 checkpoint"
+    Ok(full) => {
+        total = List.len(full.turns)
+        if raw_turn == "" { audit_text(full, total) }
+        else { match audit_turn(raw_turn) {
+            Err(_) => "ERROR expected a replay turn from 0 to 512"
+            Ok(turn) => if turn > total { "ERROR turn exceeds checkpoint length" }
+                else { match replay(full.stage, List.take_first(full.turns, turn)) {
+                    Err(_) => "ERROR invalid CM1 checkpoint"
+                    Ok(part) => audit_text(part, total)
+                } }
+        } }
+    }
+}
+
+audit_turn : Str -> Try(U64, [Invalid])
+audit_turn = |raw| {
+    bytes = Str.to_utf8(raw)
+    if List.len(bytes) == 0 or List.len(bytes) > 3 { Err(Invalid) }
+    else {
+        parsed = List.fold(bytes, Ok(0.U64), |acc, byte| match acc {
+            Err(_) => Err(Invalid)
+            Ok(n) => if byte >= 48 and byte <= 57 { Ok(n * 10 + U8.to_u64(byte - 48)) } else { Err(Invalid) }
+        })
+        match parsed {
+            Err(_) => Err(Invalid)
+            Ok(n) => if n <= 512 and U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
+        }
+    }
+}
+
+audit_text : Model, U64 -> Str
+audit_text = |model, total| match model.state {
+    Err(_) => "ERROR invalid CM1 checkpoint"
+    Ok(state) => {
+        status = match state.status {
+            Maze.Status.Playing => "playing"
+            Maze.Status.Won => "won"
+            Maze.Status.Lost => "lost"
+        }
+        Str.join_with(["AUDIT ", stage_name(model.stage), " turn=", U64.to_str(List.len(model.turns)),
+            "/", U64.to_str(total), " ", status, " score=", U64.to_str(state.points),
+            " power=", U64.to_str(state.power), " pellets=", U64.to_str(Maze.remaining(state)),
+            " player=", U64.to_str(state.player), " ghost=", U64.to_str(state.ghost)], "")
+    }
 }
 
 undo : Model -> Model

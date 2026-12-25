@@ -6,13 +6,20 @@ app [program] {
 
 import sector.Sector
 import widgets.Meter
+import widgets.TradeReview
 
-Model : { state : Sector.State, completed : Bool, history : List(Str), reply : Str }
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Ignores the host `U64` seed/mode code in `init`, bounds `SS1` checkpoints to
+## 2307 UTF-8 bytes / 256 actions, and emits escape-free plain text from `view`.
+
+Staged : { dest : Sector.Port, goods : Sector.Goods, units : U64, word : Str, review : TradeReview.Review }
+Model : { state : Sector.State, completed : Bool, history : List(Str), pending : List(Staged), reply : Str }
 
 program = { init, update, view }
 
 init : U64 -> Model
-init = |_| { state: Sector.start({}), completed: Bool.False, history: [], reply: "Return to hub with 80 credits. Type help to see commands." }
+init = |_| { state: Sector.start({}), completed: Bool.False, history: [], pending: [], reply: "Return to hub with 80 credits. Type help to see commands." }
 
 port_name : Sector.Port -> Str
 port_name = |port| match port {
@@ -46,7 +53,7 @@ update : Model, Str -> Model
 update = |model, raw| {
     state = model.state
     match List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "") {
-        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; market; routes; deals; gauges; ledger; audit <SS1 token>; save; load <SS1 token>; undo; restart; quit." }
+        ["help"] => { ..model, reply: "go <hub|mine|garden>; buy/sell <ore|food> <units>; fuel <units>; quote <port> <goods> <units>; trade <port> <goods> <units>; review <port> <goods> <units>; confirm; cancel; market; routes; deals; gauges; ledger; audit <SS1 token>; save; load <SS1 token>; undo; restart; quit." }
         ["market"] => { ..model, reply: "Market quotes shown above. First price is buy, second is sell." }
         ["routes"] => { ..model, reply: "Route numbers show fuel needed from this port. Zero is your current port." }
         ["deals"] => { ..model, reply: describe_deals(state) }
@@ -86,6 +93,16 @@ update = |model, raw| {
             }
             _ => { ..model, reply: "ERROR enter quote <port> <ore|food> <units>." }
         }
+        ["review", destination, word, value] => match (read_port(destination), read_goods(word), read_amount(value)) {
+            (Ok(dest), Ok(goods), Ok(units)) => stage_trade(model, dest, goods, units, word)
+            _ => { ..model, pending: [], reply: "ERROR enter review <port> <ore|food> <units>." }
+        }
+        ["confirm"] => confirm_trade(model)
+        ["cancel"] => { ..model, pending: [], reply: "Trade review cleared." }
+        ["trade", destination, word, value] => match (read_port(destination), read_goods(word), read_amount(value)) {
+            (Ok(dest), Ok(goods), Ok(units)) => trade(model, dest, goods, units, word)
+            _ => { ..model, reply: "ERROR enter trade <port> <ore|food> <units>." }
+        }
         ["buy", word, value] => match (read_goods(word), read_amount(value)) {
             (Ok(goods), Ok(units)) => apply(model, Sector.buy(state, goods, units), "BOUGHT", Str.join_with(["b", word, value], ":"))
             _ => { ..model, reply: "ERROR enter buy ore/food and units 1 through 6." }
@@ -99,12 +116,70 @@ update = |model, raw| {
     }
 }
 
+terms : Model, Sector.Port, Str, U64, Sector.Preview -> TradeReview.Offer
+terms = |model, dest, word, units, plan| {
+    label = Str.join_with([port_name(model.state.port), port_name(dest), word, U64.to_str(units)], ":")
+    { trade_id: label, revision: List.len(model.history),
+        give: [{ item: "credits", units: plan.spent }, { item: "fuel", units: plan.fuel_used }],
+        receive: [{ item: "credits", units: plan.earned }] }
+}
+
+stage_trade : Model, Sector.Port, Sector.Goods, U64, Str -> Model
+stage_trade = |model, dest, goods, units, word| {
+    cleared = { ..model, pending: [] }
+    if List.len(model.history) > 253 { { ..cleared, reply: "Trade needs three voyage slots. Undo or restart." } }
+    else { match Sector.preview(model.state, dest, goods, units) {
+        Err(reason) => apply(cleared, Err(reason), "", "")
+        Ok(plan) => match TradeReview.review(terms(model, dest, word, units, plan)) {
+            Err(_) => { ..cleared, reply: "ERROR unavailable trade review." }
+            Ok(review) => {
+                proposal : Staged
+                proposal = { dest, goods, units, word, review }
+                { ..model, pending: [proposal],
+                    reply: Str.join_with(["REVIEW ", U64.to_str(units), " ", word, " to ", port_name(dest),
+                        ": ", describe_quote(plan), "; type confirm or cancel."], "") }
+            }
+        }
+    } }
+}
+
+confirm_trade : Model -> Model
+confirm_trade = |model| {
+    cleared = { ..model, pending: [] }
+    match List.get(model.pending, 0) {
+        Err(_) => { ..cleared, reply: "No reviewed trade to confirm." }
+        Ok(proposal) => match Sector.preview(model.state, proposal.dest, proposal.goods, proposal.units) {
+            Err(reason) => apply(cleared, Err(reason), "", "")
+            Ok(plan) => match TradeReview.confirm(proposal.review, terms(model, proposal.dest, proposal.word, proposal.units, plan)) {
+                Err(_) => { ..cleared, reply: "Trade terms changed. Review again." }
+                Ok(_) => trade(cleared, proposal.dest, proposal.goods, proposal.units, proposal.word)
+            }
+        }
+    }
+}
+
+trade : Model, Sector.Port, Sector.Goods, U64, Str -> Model
+trade = |model, dest, goods, units, word| {
+    if List.len(model.history) > 253 { { ..model, reply: "Trade needs three voyage slots. Undo or restart." } }
+    else { match Sector.preview(model.state, dest, goods, units) {
+        Err(reason) => apply(model, Err(reason), "", "")
+        Ok(plan) => {
+            value = U64.to_str(units)
+            actions = [Str.join_with(["b", word, value], ":"), Str.join_with(["j", port_name(dest)], ":"),
+                Str.join_with(["s", word, value], ":")]
+            { state: plan.after_sale, completed: model.completed or Sector.milestone(plan.after_sale),
+                history: List.concat(model.history, actions), pending: [],
+                reply: Str.join_with(["TRADED: ", describe_quote(plan)], "") }
+        }
+    } }
+}
+
 apply : Model, Try(Sector.State, Sector.Failure), Str, Str -> Model
 apply = |model, result, reply, code| match result {
     Ok(state) => if List.len(model.history) >= 256 {
         { ..model, reply: "Voyage limit reached. Undo or restart." }
     } else {
-        { state, completed: model.completed or Sector.milestone(state), history: List.append(model.history, code), reply }
+        { state, completed: model.completed or Sector.milestone(state), history: List.append(model.history, code), pending: [], reply }
     }
     Err(reason) => {
         message = match reason {
@@ -223,7 +298,7 @@ decode = |code| match Str.split_on(code, ":") {
 replay_codes : List(Str) -> Try(Model, [Invalid])
 replay_codes = |history| match ledger_codes(history) {
     Err(_) => Err(Invalid)
-    Ok(result) => Ok({ state: result.voyage.state, completed: result.voyage.completed, history, reply: "Replayed." })
+    Ok(result) => Ok({ state: result.voyage.state, completed: result.voyage.completed, history, pending: [], reply: "Replayed." })
 }
 
 ledger_codes : List(Str) -> Try(Sector.Ledger, [Invalid])

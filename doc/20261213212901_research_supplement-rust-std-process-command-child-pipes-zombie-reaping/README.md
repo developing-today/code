@@ -40,3 +40,8 @@ This supplement synthesizes subprocess lifecycle, zombie-reaping obligations, pi
 - [`std::process::Command` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/process/struct.Command.html)
 - [`std::process::Child` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/process/struct.Child.html)
 - [`std/process.rs` Source -- Rust Standard Library](https://doc.rust-lang.org/src/std/process.rs.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Zombie (`<defunct>`) process accumulation & PID exhaustion | Spawning with `Command::spawn()` and dropping `Child` on early return or timeout without calling `wait()` | Always pair `kill()` with `wait()` (or use `Command::output()` / `status()` / RAII wrapper that reaps on drop) |
+| Parent/child hang on large piped I/O | Writing to `ChildStdin` and reading `ChildStdout`/`ChildStderr` sequentially on one thread | Take `child.stdin.take()` into a background writer thread (and drop it to send EOF) while draining stdout/stderr concurrently |
+| Command injection on Windows `.bat` invocations | Passing unvalidated user arguments to batch files via `Command::new("tool.bat")` | Invoke native executables directly, validate untrusted arguments against an allowlist, and avoid `.bat` wrappers |

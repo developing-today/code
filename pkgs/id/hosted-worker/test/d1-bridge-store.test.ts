@@ -457,3 +457,226 @@ test("the waiting set honours the per-author and total limits and expires by age
   assert.ok((await store.waitingEvent("a6".repeat(32))) !== null);
   assert.equal(await store.holdEvent(third, [], true, 130, limits), "held", "expiry frees room");
 });
+
+test("ensureSchema batches DDL and heads/heldEvent/releasable avoid N+1 D1 queries", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  let batches = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      batches += 1;
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  assert.equal(batches, 1, "ensureSchema should send all DDL statements in one batch");
+
+  const authorC = "dd".repeat(32);
+  for (const author of [AUTHOR, AUTHOR_B, authorC]) {
+    await store.appendEvent({ author, seq: 0, id: eventId(author, 0), bytes: EVENT_BYTES });
+  }
+  await store.holdEvent({ author: AUTHOR, seq: 2, id: "e2".repeat(32), bytes: EVENT_BYTES }, [], false, 10);
+  await store.holdEvent({ author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: EVENT_BYTES }, [], false, 11);
+
+  prepares = 0;
+  const allHeads = await store.heads();
+  assert.equal(allHeads.length, 3);
+  assert.equal(prepares, 2, "heads() should run knownAuthors + bridge_chains without N+1 queries");
+
+  prepares = 0;
+  const subsetHeads = await store.heads([authorC, AUTHOR, "ff".repeat(32)]);
+  assert.equal(subsetHeads.length, 3);
+  assert.equal(subsetHeads[0].next_seq, 1);
+  assert.equal(subsetHeads[2].next_seq, 0);
+  assert.equal(prepares, 1, "heads(authors) should resolve multiple authors in one IN query");
+
+  prepares = 0;
+  const held = await store.heldEvent("e3".repeat(32));
+  assert.ok(held !== null);
+  assert.equal(held.author, AUTHOR_B);
+  assert.equal(prepares, 1, "heldEvent() should probe all three tables in one UNION ALL query");
+
+  prepares = 0;
+  const ready = await store.releasable();
+  assert.equal(ready.length, 2);
+  assert.deepEqual(ready[0].deps, []);
+  assert.equal(prepares, 1, "releasable() should fetch all ready waiting rows in one query");
+});
+
+test("heldIds checks a whole batch in one query per 99 ids (#29742, #29915)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  await store.appendEvent({ author: AUTHOR, seq: 0, id: eventId(AUTHOR, 0), bytes: EVENT_BYTES });
+  await store.holdEvent({ author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: EVENT_BYTES }, [], false, 11);
+  await inner
+    .prepare("INSERT INTO bridge_proof_headers (id, author, seq, bytes) VALUES (?, ?, ?, ?)")
+    .bind("e4".repeat(32), AUTHOR_B, 5, EVENT_BYTES)
+    .run();
+
+  const absent = Array.from({ length: 110 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const asked = [eventId(AUTHOR, 0), ...absent, "e3".repeat(32), "e4".repeat(32), eventId(AUTHOR, 0)];
+  prepares = 0;
+  const held = await store.heldIds(asked);
+  assert.deepEqual([...held].sort(), [eventId(AUTHOR, 0), "e3".repeat(32), "e4".repeat(32)].sort());
+  assert.equal(prepares, 2, "113 distinct ids are two queries, not one per id");
+  prepares = 0;
+  await store.heldIds(asked.slice(0, 64));
+  assert.equal(prepares, 1, "a 64-event push is one query");
+  for (const id of asked) assert.equal(held.has(id), (await store.heldEvent(id)) !== null, id);
+  assert.equal((await store.heldIds([])).size, 0);
+});
+
+test("heldEventsById reads a whole want with its bytes, as heldEvent would (#29745)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  await store.appendEvent({ author: AUTHOR, seq: 0, id: eventId(AUTHOR, 0), bytes: EVENT_BYTES });
+  await store.holdEvent(
+    { author: AUTHOR_B, seq: 2, id: "e3".repeat(32), bytes: new Uint8Array([3, 3]) },
+    [],
+    false,
+    11,
+  );
+  await inner
+    .prepare("INSERT INTO bridge_proof_headers (id, author, seq, bytes) VALUES (?, ?, ?, ?)")
+    .bind("e4".repeat(32), AUTHOR_B, 5, new Uint8Array([4]))
+    .run();
+  // The same id as a proof header and a waiting event: the header wins.
+  await inner
+    .prepare("INSERT INTO bridge_proof_headers (id, author, seq, bytes) VALUES (?, ?, ?, ?)")
+    .bind("e3".repeat(32), AUTHOR_B, 2, new Uint8Array([9]))
+    .run();
+
+  const absent = Array.from({ length: 100 }, (_, i) => i.toString(16).padStart(64, "0"));
+  const asked = ["e3".repeat(32), ...absent, eventId(AUTHOR, 0), "e4".repeat(32)];
+  prepares = 0;
+  const found = await store.heldEventsById(asked);
+  assert.equal(prepares, 2, "103 ids are two queries");
+  assert.equal(found.size, 3);
+  for (const id of asked) assert.deepEqual(found.get(id) ?? null, await store.heldEvent(id), id);
+  assert.deepEqual([...(found.get("e3".repeat(32))?.bytes ?? [])], [9]);
+});
+
+test("a pull page over 30 authors is one tops read and one group read, not 31 (#29765, #30045)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  const authors = Array.from({ length: 30 }, (_, i) => (i + 16).toString(16).repeat(32));
+  for (const author of authors) {
+    await store.appendEvent({ author, seq: 0, id: eventId(author, 0), bytes: EVENT_BYTES });
+  }
+  prepares = 0;
+  const page = await store.eventsFrom(new Map(), 64);
+  assert.equal(page.events.length, 30);
+  assert.equal(page.more, false);
+  assert.deepEqual(
+    page.events.map((e) => e.author),
+    [...authors].sort(),
+  );
+  assert.equal(prepares, 2);
+});
+
+test("a pull page over 120 authors is one tops read and three group reads (#30045)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  const authors = Array.from({ length: 120 }, (_, i) => (i + 16).toString(16).repeat(32));
+  for (const author of authors) {
+    await store.appendEvent({ author, seq: 0, id: eventId(author, 0), bytes: EVENT_BYTES });
+    await store.appendEvent({ author, seq: 1, id: eventId(author, 1), bytes: EVENT_BYTES });
+  }
+  // Frontiers past seq 0 for half the authors: each part still reads
+  // only its own author from its own frontier.
+  const positions = new Map(authors.filter((_, i) => i % 2 === 0).map((a) => [a, 1]));
+  prepares = 0;
+  const page = await store.eventsFrom(positions, 512);
+  assert.equal(prepares, 4);
+  assert.equal(page.more, false);
+  const expected = [...authors].sort().flatMap((a) => (positions.has(a) ? [`${a}:1`] : [`${a}:0`, `${a}:1`]));
+  assert.deepEqual(
+    page.events.map((e) => `${e.author}:${e.seq}`),
+    expected,
+  );
+  // A page that fills mid-group stops there and says more remains.
+  const short = await store.eventsFrom(positions, 70);
+  assert.equal(short.events.length, 70);
+  assert.equal(short.more, true);
+  assert.deepEqual(
+    short.events.map((e) => `${e.author}:${e.seq}`),
+    expected.slice(0, 70),
+  );
+});
+
+test("bucketKeysMany reads 33 buckets a query, each bound once (#30012)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  const authors = Array.from({ length: 40 }, (_, i) => (i + 1).toString(16).padStart(64, "a"));
+  const idOf = (author: string) => `e${author.slice(1)}`;
+  for (const author of authors) {
+    await store.appendEvent({ author, seq: 0, id: idOf(author), bytes: EVENT_BYTES });
+  }
+  prepares = 0;
+  const keys = await store.bucketKeysMany(authors.map((author) => ({ author, bucket: 0 })));
+  assert.equal(prepares, 2, "40 buckets are two queries");
+  for (const author of authors) {
+    assert.deepEqual(keys.get(`${author}/0`), [{ author, seq: 0, id: idOf(author) }]);
+  }
+  assert.deepEqual((await store.bucketKeysMany([{ author: authors[0], bucket: 1 }])).get(`${authors[0]}/1`), []);
+});

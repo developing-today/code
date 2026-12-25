@@ -6,13 +6,21 @@ Meter := {}.{
         whole_segments : U64, partial_bps : U64, segments : U64 }.{}
     Failure := [BadCapacity, BadThresholds, BadSegments].{}
 
+    ## Maximum supported meter capacity.
+    max_capacity : U64
+    max_capacity = 1_000_000_000_000
+
+    ## Maximum supported discrete segments.
+    max_segments : U64
+    max_segments = 128
+
     ## Partial segment fill and whole fill percentage use integer flooring.
     ## The semantic thresholds are inclusive and compare the unrounded ratio.
     project : U64, U64, Thresholds, U64 -> Try(Projection, Failure)
     project = |value, capacity, limits, segments| {
-        if capacity == 0 or capacity > 1_000_000_000_000 { Err(Failure.BadCapacity) }
+        if capacity == 0 or capacity > max_capacity { Err(Failure.BadCapacity) }
         else if limits.critical_bps >= limits.warning_bps or limits.warning_bps >= 10_000 { Err(Failure.BadThresholds) }
-        else if segments == 0 or segments > 128 { Err(Failure.BadSegments) }
+        else if segments == 0 or segments > max_segments { Err(Failure.BadSegments) }
         else {
             bounded = if value > capacity { capacity } else { value }
             scaled = bounded * 10_000
@@ -26,50 +34,106 @@ Meter := {}.{
                 whole_segments: position / capacity, partial_bps: (position % capacity) * 10_000 / capacity, segments })
         }
     }
+    Segmented := { meter : Projection, fills : List(U64) }.{}
 
-    ## Standard 15% critical / 35% warning resource thresholds.
-    default_thresholds : Thresholds
-    default_thresholds = { critical_bps: 1_500, warning_bps: 3_500 }
+    ## Renderer-ready basis points per segment, in fill order.
+    ## Return exactly the requested number of segments after validation.
+    project_segments : U64, U64, Thresholds, U64 -> Try(Segmented, Failure)
+    project_segments = |value, capacity, limits, segments| match project(value, capacity, limits, segments) {
+        Err(reason) => Err(reason)
+        Ok(meter) => {
+            fills = List.map_with_index(List.repeat(Bool.True, meter.segments), |_, index|
+                if index < meter.whole_segments { 10_000 }
+                else if index == meter.whole_segments { meter.partial_bps }
+                else { 0 }
+            )
+            Ok({ meter, fills })
+        }
+    }
 
-    ## Whole floored percentage (`0..=100`) derived from `basis_points`.
-    percent : Projection -> U64
-    percent = |projection| projection.basis_points / 100
 
-    ## True when the meter is empty or in the critical threshold band.
-    is_critical : Projection -> Bool
-    is_critical = |projection| match projection.band {
+    Transition := { change_bps : I64, band_changed : Bool, overflow_changed : Bool, scale_changed : Bool }.{}
+
+    ## Compare rendered snapshots. Positive delta means a higher fill ratio.
+    ## The scale flag lets callers reset animation on capacity changes.
+    transition : Projection, Projection -> Transition
+    transition = |before, after| {
+        old_fill = if before.basis_points > 10_000 { 10_000 } else { before.basis_points }
+        new_fill = if after.basis_points > 10_000 { 10_000 } else { after.basis_points }
+        { change_bps: U64.to_i64_wrap(new_fill) - U64.to_i64_wrap(old_fill),
+            band_changed: bands_differ(before.band, after.band),
+            overflow_changed: before.overflow != after.overflow,
+            scale_changed: before.capacity != after.capacity or before.segments != after.segments }
+    }
+
+    ## Whether the projected meter is empty.
+    is_empty : Projection -> Bool
+    is_empty = |p| match p.band {
         Band.Empty => Bool.True
-        Band.Critical => Bool.True
         _ => Bool.False
     }
 
-    ## True when the meter has reached or exceeded full capacity.
+    ## Whether the projected meter reached or exceeded capacity.
     is_full : Projection -> Bool
-    is_full = |projection| match projection.band {
+    is_full = |p| match p.band {
         Band.Full => Bool.True
         _ => Bool.False
     }
 
-    ## True when `value` exceeded `capacity`.
-    has_overflow : Projection -> Bool
-    has_overflow = |projection| projection.overflow > 0
+    ## Whether the input value exceeded capacity.
+    is_overflowing : Projection -> Bool
+    is_overflowing = |p| p.overflow > 0
 
-    ## Saturating remaining capacity before the meter reaches full (`0` when full or overflowing).
-    remaining : Projection -> U64
-    remaining = |projection| {
-        if projection.value >= projection.capacity { 0 }
-        else { projection.capacity - projection.value }
+    ## Whether the meter is in Empty, Critical, or Low band.
+    needs_attention : Projection -> Bool
+    needs_attention = |p| match p.band {
+        Band.Empty | Band.Critical | Band.Low => Bool.True
+        _ => Bool.False
     }
+
+    ## Remaining capacity before reaching full, saturating at 0.
+    remaining : Projection -> U64
+    remaining = |p| if p.value >= p.capacity { 0 } else { p.capacity - p.value }
+
+    ## Whole percentage filled (`0..=100`) using integer flooring.
+    fill_percent : Projection -> U64
+    fill_percent = |p| p.basis_points / 100
 }
 
-expect Meter.project(0, 0, Meter.default_thresholds, 10) == Err(Meter.Failure.BadCapacity)
-expect Meter.project(50, 100, { critical_bps: 3_500, warning_bps: 3_500 }, 10) == Err(Meter.Failure.BadThresholds)
-expect Meter.project(50, 100, Meter.default_thresholds, 0) == Err(Meter.Failure.BadSegments)
-expect match Meter.project(15, 100, Meter.default_thresholds, 10) {
-    Ok(p) => Meter.percent(p) == 15 and Meter.is_critical(p) and !Meter.is_full(p) and !Meter.has_overflow(p) and Meter.remaining(p) == 85
-    Err(_) => Bool.False
+bands_differ : Meter.Band, Meter.Band -> Bool
+bands_differ = |before, after| match (before, after) {
+    (Meter.Band.Empty, Meter.Band.Empty) => Bool.False
+    (Meter.Band.Critical, Meter.Band.Critical) => Bool.False
+    (Meter.Band.Low, Meter.Band.Low) => Bool.False
+    (Meter.Band.Normal, Meter.Band.Normal) => Bool.False
+    (Meter.Band.Full, Meter.Band.Full) => Bool.False
+    _ => Bool.True
 }
-expect match Meter.project(120, 100, Meter.default_thresholds, 10) {
-    Ok(p) => Meter.percent(p) == 100 and !Meter.is_critical(p) and Meter.is_full(p) and Meter.has_overflow(p) and Meter.remaining(p) == 0 and p.overflow == 20
-    Err(_) => Bool.False
+
+expect {
+    limits = { critical_bps: 2_000, warning_bps: 5_000 }
+    empty = Meter.project(0, 100, limits, 10) ?? crash "empty meter"
+    crit = Meter.project(20, 100, limits, 10) ?? crash "critical meter"
+    low = Meter.project(50, 100, limits, 10) ?? crash "low meter"
+    normal = Meter.project(75, 100, limits, 10) ?? crash "normal meter"
+    full = Meter.project(125, 100, limits, 10) ?? crash "full meter"
+    Meter.is_empty(empty)
+        and Meter.needs_attention(empty)
+        and Meter.remaining(empty) == 100
+        and Meter.fill_percent(empty) == 0
+        and Meter.needs_attention(crit)
+        and Meter.fill_percent(crit) == 20
+        and Meter.needs_attention(low)
+        and Meter.fill_percent(low) == 50
+        and !Meter.needs_attention(normal)
+        and Meter.remaining(normal) == 25
+        and Meter.fill_percent(normal) == 75
+        and Meter.is_full(full)
+        and Meter.is_overflowing(full)
+        and !Meter.needs_attention(full)
+        and Meter.remaining(full) == 0
+        and Meter.fill_percent(full) == 100
+        and match Meter.project(1, 0, limits, 10) { Err(Meter.Failure.BadCapacity) => Bool.True, _ => Bool.False }
+        and match Meter.project(1, 100, { critical_bps: 5_000, warning_bps: 5_000 }, 10) { Err(Meter.Failure.BadThresholds) => Bool.True, _ => Bool.False }
+        and match Meter.project(1, 100, limits, 0) { Err(Meter.Failure.BadSegments) => Bool.True, _ => Bool.False }
 }

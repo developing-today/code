@@ -130,4 +130,38 @@ EOF
 expect_pass 'literal public wildcard, no credentials'
 rm -f "$TMP/src/g.go"
 
+# Bracket assignments use the same literal/dynamic and credentials rules.
+cat >"$TMP/src/h.ts" <<'EOF'
+headers["access-control-allow-origin"] = "*";
+EOF
+expect_pass 'literal wildcard in a header map'
+echo 'headers["access-control-allow-credentials"] = "true";' >>"$TMP/src/h.ts"
+expect_fail 'credentialed bracket wildcard (R3)'
+cat >"$TMP/src/h.ts" <<'EOF'
+headers["access-control-allow-origin"] = origin;
+EOF
+expect_fail 'unvalidated bracket reflection (R1)'
+rm -f "$TMP/src/h.ts"
+
+# An explicit rejection does not grant trust to an opaque origin.
+cat >"$TMP/src/i.mjs" <<'EOF'
+function handle(e) {
+  if (!e.origin || e.origin === "null" || e.origin !== location.origin) return
+}
+function requireUrl(base) {
+  if (base.protocol !== 'https:' || base.origin === 'null')
+    throw Error('Invalid origin')
+}
+EOF
+expect_pass 'reject opaque origins with return or throw'
+echo 'function trusted(origin) { return origin === "null" }' >>"$TMP/src/i.mjs"
+expect_fail 'a rejection cannot mask another acceptance (R4)'
+cat >"$TMP/src/i.mjs" <<'EOF'
+function trusted(origin) {
+  if (origin === "null") return true
+}
+EOF
+expect_fail 'positive return is still acceptance (R4)'
+rm -f "$TMP/src/i.mjs"
+
 echo 'check-cors-policy.test: all cases passed'

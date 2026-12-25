@@ -28,6 +28,48 @@ pub(super) fn check_contract(text: &str) -> Result<String> {
     )
 }
 
+/// Resolve a file named by a suite manifest without allowing it to escape the
+/// manifest directory. Component checks reject rooted, prefixed, and parent
+/// paths before canonical containment catches symlink escapes.
+pub(super) fn resolve_suite_reference(
+    base: &std::path::Path,
+    relative: &str,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::path::{Component, Path};
+
+    let path = Path::new(relative);
+    let mut has_normal = false;
+    let mut valid = !relative.is_empty() && !path.is_absolute();
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                valid = false;
+                break;
+            }
+        }
+    }
+    if !valid || !has_normal {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "suite path {relative:?} must be relative and contain no root, prefix, or parent components"
+            ),
+        ));
+    }
+
+    let root = base.canonicalize()?;
+    let resolved = root.join(path).canonicalize()?;
+    if resolved.strip_prefix(&root).is_err() || resolved == root {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("suite path {relative:?} resolves outside the manifest directory"),
+        ));
+    }
+    Ok(resolved)
+}
+
 /// Run a conformance-suite manifest: every shell's capability
 /// statement validated, every recorded session checked, in one
 /// pass. Returns the per-shell report.
@@ -58,12 +100,17 @@ pub(super) fn check_suite_file(path: &std::path::Path, json_report: bool) -> Res
             "legacy",
         )
     };
-    let base = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let base = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
     let workflow_evidence_report = if profile == "strict-public/v1" {
         let relative = manifest_value["workflow_evidence"]
             .as_str()
             .context("strict public suite has no workflow_evidence path")?;
-        let evidence_bytes = std::fs::read(base.join(relative))
+        let evidence_path = resolve_suite_reference(base, relative)
+            .with_context(|| format!("resolve workflow evidence {relative}"))?;
+        let evidence_bytes = std::fs::read(&evidence_path)
             .with_context(|| format!("read workflow evidence {relative}"))?;
         let evidence_text = std::str::from_utf8(&evidence_bytes)
             .with_context(|| format!("workflow evidence {relative} is not UTF-8"))?;
@@ -86,12 +133,18 @@ pub(super) fn check_suite_file(path: &std::path::Path, json_report: bool) -> Res
         .shells
         .iter()
         .map(|shell| {
-            shell.session.as_ref().map(|relative| {
-                let full = base.join(relative);
-                std::fs::read(&full).map_err(|error| format!("read {}: {error}", full.display()))
-            })
+            shell
+                .session
+                .as_ref()
+                .map(|relative| {
+                    let full = resolve_suite_reference(base, relative)
+                        .with_context(|| format!("resolve suite session {relative}"))?;
+                    Ok(std::fs::read(&full)
+                        .map_err(|error| format!("read {}: {error}", full.display())))
+                })
+                .transpose()
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let transcript_texts: Vec<Option<Result<String, String>>> = loaded
         .iter()
         .map(|loaded| {

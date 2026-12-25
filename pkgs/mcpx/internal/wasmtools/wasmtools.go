@@ -126,7 +126,7 @@ type Source struct {
 // grant set — WASI included — makes Load fail.
 func Load(ctx context.Context, src []byte, grants ...string) (*Source, error) {
 	s := &Source{}
-	rt := wazero.NewRuntime(ctx)
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCloseOnContextDone(true))
 	s.rt = rt
 
 	granted := map[string]bool{}

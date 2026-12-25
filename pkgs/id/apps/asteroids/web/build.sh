@@ -15,3 +15,5 @@ $WASM_TOOLS strip asteroids-web.wasm -o asteroids-web.wasm.stripped
 mv asteroids-web.wasm.stripped asteroids-web.wasm
 $WASM_TOOLS validate asteroids-web.wasm
 echo "Built asteroids-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget asteroids asteroids-web.wasm

@@ -118,6 +118,7 @@ function start(n, navigate = true) {
   $("board").className = "size" + game.size;
   cells = game.tiles.map((_,i) => {
     const cell = document.createElement("button");
+    cell.type = "button";
     cell.className = "tile";
     cell.tabIndex = i === selected ? 0 : -1;
     cell.onclick = () => {

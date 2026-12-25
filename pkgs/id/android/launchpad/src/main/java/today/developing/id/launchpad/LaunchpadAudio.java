@@ -16,12 +16,10 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,8 +37,11 @@ final class LaunchpadAudio {
     private static final int WAVE_SINE = 0;
     private static final int WAVE_TRI = 1;
     private static final int WAVE_SQUARE = 2;
-    private static final double DEFAULT_INTENSITY = 0.55;
-    private static final Set<String> THEMES = Set.of("harbor", "arcade", "cavern", "parlor");
+
+    private static final double[] SCALE_HARBOR = {261.63, 329.63, 392.00, 493.88};
+    private static final double[] SCALE_ARCADE = {293.66, 369.99, 440.00, 587.33};
+    private static final double[] SCALE_CAVERN = {196.00, 233.08, 293.66, 392.00};
+    private static final double[] SCALE_PARLOR = {246.94, 311.13, 392.00, 493.88};
 
     private static final Map<String, CueSpec> CUES;
     static {
@@ -187,8 +188,7 @@ final class LaunchpadAudio {
         if (sampleId == null) sampleId = cueIds.get("click");
         SoundPool sp = this.pool;
         if (sampleId == null || sp == null || !Boolean.TRUE.equals(loadedReady.get(sampleId))) return;
-        double safeGain = Double.isFinite(gain) ? gain : 1.0;
-        float vol = Math.max(0.05f, Math.min(1f, baseGain * (float) Math.max(0.1, Math.min(1.0, safeGain))));
+        float vol = computePlaybackVolume(baseGain, gain);
         sp.play(sampleId, vol, vol, 1, 0, 1.0f);
     }
 
@@ -199,13 +199,10 @@ final class LaunchpadAudio {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastToneMs < 24) return;
         lastToneMs = now;
-        final double safeFreq = Double.isFinite(freq) ? freq : 440.0;
-        final double safeDuration = Double.isFinite(durationSec) ? durationSec : 0.12;
-        final double safeGain = Double.isFinite(gain) ? gain : 1.0;
-        final double clampedFreq = Math.max(55.0, Math.min(3520.0, safeFreq));
-        final int ms = (int) Math.max(18, Math.min(450, Math.round(safeDuration * 1000.0)));
-        final int w = "square".equals(wave) ? WAVE_SQUARE : "sine".equals(wave) ? WAVE_SINE : WAVE_TRI;
-        final float vol = Math.max(0.05f, Math.min(1f, baseGain * (float) Math.max(0.1, Math.min(1.0, safeGain))));
+        final double clampedFreq = clampToneFrequency(freq);
+        final int ms = clampToneDurationMs(durationSec);
+        final int w = parseWaveType(wave);
+        final float vol = computePlaybackVolume(baseGain, gain);
         loader.execute(() -> {
             if (released || paused) return;
             short[] pcm = synthesize(new CueSpec(clampedFreq, clampedFreq, ms, w));
@@ -241,8 +238,8 @@ final class LaunchpadAudio {
 
     synchronized void startMusic(String theme, double intensity) {
         if (released) return;
-        this.musicTheme = normalizeTheme(theme);
-        this.musicIntensity = clampIntensity(intensity);
+        this.musicTheme = normalizeMusicTheme(theme);
+        this.musicIntensity = clampMusicIntensity(intensity);
         if (prefs.effectiveMusicGain() <= 0f) {
             stopMusic();
             return;
@@ -360,38 +357,60 @@ final class LaunchpadAudio {
         loader.shutdownNow();
     }
 
-    static Set<String> cueNames() {
+    static java.util.Set<String> cueNames() {
         return CUES.keySet();
     }
 
-    static boolean hasCue(String name) {
-        return name != null && CUES.containsKey(name.trim().toLowerCase(Locale.ROOT));
-    }
-
-    static Set<String> themeNames() {
-        return THEMES;
-    }
-
-    static String normalizeTheme(String theme) {
-        if (theme == null) return "harbor";
-        String key = theme.trim().toLowerCase(Locale.ROOT);
-        return THEMES.contains(key) ? key : "harbor";
-    }
-
-    static double clampIntensity(double intensity) {
-        if (!Double.isFinite(intensity)) return DEFAULT_INTENSITY;
-        return Math.max(0.1, Math.min(1.0, intensity));
-    }
-
-    private static String normalizeCueName(String name) {
+    static String normalizeCueName(String name) {
         if (name == null) return "click";
         String key = name.trim().toLowerCase(Locale.ROOT);
-        return key.isEmpty() ? "click" : key;
+        return CUES.containsKey(key) ? key : "click";
+    }
+
+    static double clampToneFrequency(double freq) {
+        if (!Double.isFinite(freq)) return 440.0;
+        return Math.max(55.0, Math.min(3520.0, freq));
+    }
+
+    static int clampToneDurationMs(double durationSec) {
+        if (!Double.isFinite(durationSec)) return 120;
+        return (int) Math.max(18, Math.min(450, Math.round(durationSec * 1000.0)));
+    }
+
+    static int parseWaveType(String wave) {
+        if (wave == null) return WAVE_TRI;
+        String normalized = wave.trim().toLowerCase(Locale.ROOT);
+        if ("square".equals(normalized)) return WAVE_SQUARE;
+        if ("sine".equals(normalized)) return WAVE_SINE;
+        return WAVE_TRI;
+    }
+
+    static float computePlaybackVolume(float baseGain, double gain) {
+        if (!Float.isFinite(baseGain) || baseGain <= 0f) return 0f;
+        double safeGain = Double.isFinite(gain) ? Math.max(0.1, Math.min(1.0, gain)) : 1.0;
+        return Math.max(0.05f, Math.min(1f, baseGain * (float) safeGain));
+    }
+
+    static String normalizeMusicTheme(String theme) {
+        if (theme == null) return "harbor";
+        return switch (theme.trim().toLowerCase(Locale.ROOT)) {
+            case "arcade" -> "arcade";
+            case "cavern" -> "cavern";
+            case "parlor" -> "parlor";
+            default -> "harbor";
+        };
+    }
+
+    static double clampMusicIntensity(double intensity) {
+        return Double.isFinite(intensity) ? Math.max(0.1, Math.min(1.0, intensity)) : 0.55;
+    }
+
+    static int wavByteLength(int sampleCount) {
+        return 44 + Math.max(0, sampleCount) * 2;
     }
 
     static short[] synthesizeCue(String name) {
-        CueSpec spec = CUES.get(normalizeCueName(name));
-        return synthesize(spec != null ? spec : CUES.get("click"));
+        return synthesize(CUES.get(normalizeCueName(name)));
     }
 
     static short[] synthesizeSpec(double freqA, double freqB, int durationMs, int wave) {
@@ -408,24 +427,20 @@ final class LaunchpadAudio {
     ) {
         if (frame == null || frame.length == 0) return;
         if (!Float.isFinite(gain) || gain <= 0f) {
-            Arrays.fill(frame, (short) 0);
+            java.util.Arrays.fill(frame, (short) 0);
             return;
         }
-        double[] harborScale = {261.63, 329.63, 392.00, 493.88};
-        double[] arcadeScale = {293.66, 369.99, 440.00, 587.33};
-        double[] cavernScale = {196.00, 233.08, 293.66, 392.00};
-        double[] parlorScale = {246.94, 311.13, 392.00, 493.88};
-        double[] scale = switch (normalizeTheme(theme)) {
-            case "arcade" -> arcadeScale;
-            case "cavern" -> cavernScale;
-            case "parlor" -> parlorScale;
-            default -> harborScale;
+        double[] scale = switch (normalizeMusicTheme(theme)) {
+            case "arcade" -> SCALE_ARCADE;
+            case "cavern" -> SCALE_CAVERN;
+            case "parlor" -> SCALE_PARLOR;
+            default -> SCALE_HARBOR;
         };
-        double clampedIntensity = clampIntensity(intensity);
-        double phaseA = (phases != null && phases.length > 0 && Double.isFinite(phases[0])) ? phases[0] : 0.0;
-        double phaseB = (phases != null && phases.length > 1 && Double.isFinite(phases[1])) ? phases[1] : 0.0;
-        double phaseC = (phases != null && phases.length > 2 && Double.isFinite(phases[2])) ? phases[2] : 0.0;
-        long sampleIndex = startSampleIndex;
+        double clampedIntensity = clampMusicIntensity(intensity);
+        double phaseA = (phases != null && phases.length > 0) ? phases[0] : 0.0;
+        double phaseB = (phases != null && phases.length > 1) ? phases[1] : 0.0;
+        double phaseC = (phases != null && phases.length > 2) ? phases[2] : 0.0;
+        long sampleIndex = Math.max(0L, startSampleIndex);
         for (int i = 0; i < frame.length; i++, sampleIndex++) {
             int step = (int) ((sampleIndex / (SAMPLE_RATE / 2)) % scale.length);
             double root = scale[step] * 0.5;

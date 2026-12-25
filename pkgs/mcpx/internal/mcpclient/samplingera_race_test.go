@@ -6,12 +6,9 @@ import (
 	"testing"
 )
 
-// TestAnswerNegotiatedSnapshotRace guards the Codex finding on PR 2443:
-// handleServerRequest runs answer in a separate goroutine while a legacy
-// HTTP reinitialization (finishLegacy, after a session-ending 404) writes
-// the negotiated version. answer must read the version through the atomic
-// mirror, never the plain field. Run with -race: reverting answer to read
-// c.Negotiated makes this fail.
+// TestAnswerNegotiatedSnapshotRace guards sampling-era reads while a legacy
+// recovery publishes replacement metadata. Run with -race: answer must take
+// the version and era from the same synchronized handshake snapshot.
 func TestAnswerNegotiatedSnapshotRace(t *testing.T) {
 	c := &Client{}
 	versions := []string{"2025-06-18", "2025-11-25"}
@@ -21,8 +18,7 @@ func TestAnswerNegotiatedSnapshotRace(t *testing.T) {
 		defer wg.Done()
 		for i := 0; i < 200; i++ {
 			v := versions[i%len(versions)]
-			c.Negotiated = v
-			c.negotiated.Store(v)
+			c.publishMetadata(ClientMetadata{Era: EraLegacy, Negotiated: v})
 		}
 	}()
 	go func() {
@@ -35,7 +31,7 @@ func TestAnswerNegotiatedSnapshotRace(t *testing.T) {
 		}
 	}()
 	wg.Wait()
-	if got := c.negotiatedVersion(); got != "2025-06-18" && got != "2025-11-25" {
-		t.Errorf("negotiatedVersion = %q, want a published version", got)
+	if got := c.Metadata().Negotiated; got != "2025-06-18" && got != "2025-11-25" {
+		t.Errorf("metadata negotiated version = %q, want a published version", got)
 	}
 }

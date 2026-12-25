@@ -1,0 +1,15 @@
+{
+  "result": {
+    "id": "b8e3fcebec6447719cacf962ed7bef6c",
+    "tag": "b8e3fcebec6447719cacf962ed7bef6c",
+    "name": "",
+    "matchers": [{ "type": "all" }],
+    "actions": [{ "type": "drop" }],
+    "enabled": false,
+    "priority": 2147483647,
+    "source": "api"
+  },
+  "success": true,
+  "errors": [],
+  "messages": []
+}

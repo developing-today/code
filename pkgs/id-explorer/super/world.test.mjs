@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {SuperWorld,rallyTurn,superRequest,validateTrace,destination,allowedEdit,obstacleMap,occluderMap,controls,safe} from './world.mjs'
 import {floor,spawn} from './floor.mjs'
+import {hasCapability} from './themes/roles.mjs'
 
 test('origin and upgrade oracle • no cross-site or HTTP admission',async()=>{
   const url='https://hotel.example/api/super/world'
@@ -37,7 +38,8 @@ test('floor oracle • cannot cross walls, service door remains walkable, closin
   assert.ok(cross(1310))
   room.arcade=true
   assert.equal(cross(1310),null)
-  assert.ok(blocked({x:2700,y:480}))
+  assert.ok(blocked({x:470,y:480}))
+  assert.ok(!blocked({x:2700,y:480}))
   assert.ok(!blocked({x:0,y:225}))
 })
 
@@ -55,6 +57,15 @@ test('compare-and-swap and shutter oracle • every occupant protects a room, on
   assert.ok(allowedEdit('chess',{board:'K'},0,0,p))
   assert.ok(allowedEdit('fridge',{open:true,privateNote:'ignored'},0,0,p))
   assert.equal(allowedEdit('pool',{balls:Array(16).fill(null),racked:true},0,0,p),'')
+  // Ball fixture oracle (#30256 M3-NEG-13): the mask carries eleven
+  // barrier bits, so 1024 (breakroom) and 2047 are valid shapes and
+  // only 2048+ is an invalid fixture; out-of-bounds coordinates,
+  // z-height, velocity and stale timestamps are invalid too.
+  const ball={x:1450,y:1830,z:0,vx:620,vy:0,vz:54,t:Date.now(),mask:0}
+  assert.equal(allowedEdit('ball0',{...ball,mask:1024},0,0,p),'')
+  assert.equal(allowedEdit('ball0',{...ball,mask:2047},0,0,p),'')
+  for(const bad of [{mask:2048},{x:-9999},{z:221},{vx:801},{t:ball.t-130000}])
+    assert.equal(allowedEdit('ball0',{...ball,...bad},0,0,p),'Invalid fixture',JSON.stringify(bad))
 })
 
 test('control oracle • shutters require reach and pitch gates cannot close on a body',()=>{
@@ -813,30 +824,31 @@ test('adaptive batching & hi.batch=1 protocol oracle (#27718/#27744) • 32-move
   }
   world.flushPoses()
   assert.equal(world.recentMovers.size,32)
-  assert.ok(delays.some(d=>d===3||d===5),`expected escalated delay in ${JSON.stringify(delays)}`)
-  // Round 1 (cold ramp): movers 1..3 flush immediately (3 frames), movers 4..19 (16) and 20..32 (13) batch (2 frames) -> 5 total poses, 0 pose!
+  assert.ok(delays.includes(2),`expected COMMIT_MS delay in ${JSON.stringify(delays)}`)
+  assert.equal(delays.includes(3),false,`unexpected extra 3ms timer in ${JSON.stringify(delays)}`)
+  // Round 1 (cold ramp): movers 1..3 flush immediately (3 frames), movers 4..32 (29) commit in one transaction and emit immediately (1 frame) -> 4 total poses, 0 pose!
   for(const ws of peers){
     const poseCount=ws.packets.filter(m=>m.type==='pose').length
     const posesCount=ws.packets.filter(m=>m.type==='poses').length
     assert.equal(poseCount,0)
-    assert.ok(posesCount>=1&&posesCount<=5,`expected batched poses on cold ramp, got ${posesCount}`)
+    assert.ok(posesCount>=1&&posesCount<=4,`expected <=4 batched poses on cold ramp, got ${posesCount}`)
     for(const m of ws.packets.filter(p=>p.type==='poses')){
       assert.ok(m.players.every(p=>p.syncState===undefined))
     }
     ws.packets.length=0
   }
-  // Round 2 (warm burst, active===32): all 32 movers coalesce into <=2 batched poses frames (zero unbatched pose frames).
+  // Round 2 (warm burst, active===32): all 32 movers coalesce into 1 batched poses frame with zero extra 3ms timer.
   clock+=150
   delays.length=0
   for(let i=0;i<peers.length;i++){
     await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+2,y:spawn.y,n:2,ms:150}]}))
   }
   world.flushPoses()
-  assert.ok(delays.some(d=>d===3||d===5),`expected escalated delay in ${JSON.stringify(delays)}`)
+  assert.deepEqual(delays,[2])
   for(const ws of peers){
     assert.equal(ws.packets.filter(m=>m.type==='pose').length,0)
     const posesCount=ws.packets.filter(m=>m.type==='poses').length
-    assert.ok(posesCount>=1&&posesCount<=2,`expected <=2 batched poses on warm round, got ${posesCount}`)
+    assert.equal(posesCount,1,`expected 1 batched poses frame on warm round, got ${posesCount}`)
   }
 })
 
@@ -1097,7 +1109,10 @@ test('R4 revoked reception_greeter & malformed pose null-guard oracle',async t=>
     deserializeAttachment:()=>structuredClone(att)}
   sockets.push(ws)
   await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
-  const issued=world.issueAchievement(u1,'reception_greeter',{worldProof:'chat:seed',now:clock})
+  // Oracle: the world uses the signer's normalized reference boundaries.
+  assert.equal(world.issueAchievement(u1,'reception_greeter',{runId:'p%6Fol',now:clock}),null)
+  assert.equal(world.issueAchievement(u1,'reception_greeter',{worldProof:'p%6Fol',now:clock}),null)
+  const issued=world.issueAchievement(u1,'reception_greeter',{worldProof:'carpool:42',now:clock})
   assert.ok(issued?.proofId)
   await world.webSocketMessage(ws,JSON.stringify({type:'achievement-display',achievementId:'reception_greeter'}))
   assert.equal(ws.packets.at(-1).badge.id,'reception_greeter')
@@ -1663,3 +1678,309 @@ test('Wave 2A oracle (#28270) • breakroom shutter, dual chess + history trim, 
   assert.ok(spId&&nfId&&feId)
 })
 
+test('96-guest single-transaction chunked commit oracle (#27692) • 1 transactionSync, <=80 bound params per statement, immediate burst emit',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const delays=[],timers=[]
+  t.mock.method(globalThis,'setTimeout',(fn,ms)=>{delays.push(ms);timers.push(fn);return timers.length})
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let txCount=0
+  const insertParams=[]
+  const sql={exec:(q,...args)=>{
+    if(q.startsWith('INSERT INTO events(at,actor,kind,payload) VALUES ')||q.startsWith('INSERT OR REPLACE INTO anchors VALUES '))
+      insertParams.push({kind:q.startsWith('INSERT INTO events')?'events':'anchors',count:args.length})
+    return db.prepare(q).all(...args)
+  }}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{txCount++;db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=i=>{
+    let a={user:`u-${i.toString(16).padStart(32,'0')}`,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:code=>{ws.readyState=3;ws.closed=code},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const peers=Array.from({length:96},(_,i)=>mk(i+1))
+  for(const ws of peers){
+    await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'e'.repeat(36),batch:1,commit:1}))
+  }
+  // Warm activeMoverCount so all 96 guests enter grouped commit immediately.
+  for(const ws of peers)world.recentMovers.set(ws.deserializeAttachment().player.id,clock)
+  for(const ws of peers)ws.packets.length=0
+  txCount=0
+  insertParams.length=0
+  delays.length=0
+  clock+=150
+  for(let i=0;i<peers.length;i++){
+    await world.webSocketMessage(peers[i],JSON.stringify({type:'pose',points:[{x:spawn.x+1,y:spawn.y,n:1,ms:150}]}))
+  }
+  assert.equal(txCount,1,`expected 96-guest burst to commit in 1 transactionSync, got ${txCount}`)
+  assert.equal(world.commits,null)
+  assert.equal(world.frame??null,null)
+  assert.deepEqual(delays,[2])
+  const eventInserts=insertParams.filter(p=>p.kind==='events')
+  const anchorInserts=insertParams.filter(p=>p.kind==='anchors')
+  assert.equal(eventInserts.length,6)
+  assert.equal(anchorInserts.length,6)
+  for(const stmt of insertParams){
+    assert.ok(stmt.count<=80,`${stmt.kind} statement exceeded 80 bound params: ${stmt.count}`)
+  }
+  assert.equal(sql.exec("SELECT COUNT(*) AS c FROM events WHERE kind='pose'")[0].c,96)
+  assert.equal(sql.exec('SELECT COUNT(*) AS c FROM anchors WHERE n=1')[0].c,96)
+  for(const ws of peers){
+    assert.equal(ws.packets.filter(m=>m.type==='ack'&&m.n===1).length,1)
+    const frames=ws.packets.filter(m=>m.type==='poses')
+    assert.equal(frames.length,1)
+    assert.equal(frames[0].players.length,96)
+    assert.equal(ws.packets.filter(m=>m.type==='pose').length,0)
+  }
+})
+
+test('chunked commit rollback & duplicate coalescing oracle (#27692) • mid-chunk failure rolls back all chunks; duplicates coalesce to latest pose',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const delays=[],timers=[]
+  t.mock.method(globalThis,'setTimeout',(fn,ms)=>{delays.push(ms);timers.push(fn);return timers.length})
+  t.mock.method(globalThis,'clearTimeout',()=>{})
+  let clock=1800000000000
+  t.mock.method(Date,'now',()=>clock)
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  let failAtChunk=0,eventChunkSeen=0
+  const sql={exec:(q,...args)=>{
+    if(q.startsWith('INSERT INTO events(at,actor,kind,payload) VALUES ')){
+      eventChunkSeen++
+      if(failAtChunk&&eventChunkSeen===failAtChunk)throw Error('SQLITE_BUSY: mid-chunk')
+    }
+    return db.prepare(q).all(...args)
+  }}
+  const sockets=[]
+  const ctx={storage:{sql,transactionSync:fn=>{db.exec('BEGIN');try{const r=fn();db.exec('COMMIT');return r}catch(e){db.exec('ROLLBACK');throw e}}},
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)}
+  const world=new SuperWorld(ctx)
+  const mk=i=>{
+    let a={user:`u-${i.toString(16).padStart(32,'0')}`,tokens:35,at:clock}
+    const ws={readyState:1,packets:[],close:code=>{ws.readyState=3;ws.closed=code},
+      send:v=>ws.packets.push(JSON.parse(v)),
+      serializeAttachment:v=>a=structuredClone(v),
+      deserializeAttachment:()=>structuredClone(a)}
+    sockets.push(ws)
+    return ws
+  }
+  const peers=Array.from({length:40},(_,i)=>mk(i+1))
+  for(const ws of peers){
+    await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'f'.repeat(36),batch:1,commit:1}))
+    world.recentMovers.set(ws.deserializeAttachment().player.id,clock)
+    ws.packets.length=0
+  }
+  // 1) Mid-chunk failure on chunk 3 of 3 rolls back chunks 1 & 2 completely.
+  clock+=150
+  failAtChunk=3
+  eventChunkSeen=0
+  for(const ws of peers){
+    await world.webSocketMessage(ws,JSON.stringify({type:'pose',points:[{x:spawn.x+1,y:spawn.y,n:1,ms:150}]}))
+  }
+  assert.throws(()=>world.commitPoses(),/SQLITE_BUSY: mid-chunk/)
+  assert.equal(eventChunkSeen,3)
+  assert.equal(sql.exec("SELECT COUNT(*) AS c FROM events WHERE kind='pose'")[0].c,0)
+  assert.equal(sql.exec('SELECT COUNT(*) AS c FROM anchors WHERE n=1')[0].c,0)
+  for(const ws of peers){
+    assert.equal(ws.closed,1011)
+    assert.equal(ws.packets.filter(m=>m.type==='ack').length,0)
+  }
+  // 2) Duplicate actor IDs across queued sockets coalesce to latest pose in anchors; small batch keeps 3ms timer.
+  failAtChunk=0
+  const fresh=Array.from({length:4},(_,i)=>mk(100+i))
+  for(const ws of fresh){
+    await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1,commit:1}))
+    world.recentMovers.set(ws.deserializeAttachment().player.id,clock)
+    ws.packets.length=0
+  }
+  const shared=fresh[0].deserializeAttachment()
+  const dupA={...shared,n:5,time:clock,player:{...shared.player,x:spawn.x+5}}
+  const dupB={...shared,n:6,time:clock+1,player:{...shared.player,x:spawn.x+6}}
+  const anchorParams=[]
+  const origExec=sql.exec
+  sql.exec=(q,...args)=>{
+    if(q.startsWith('INSERT OR REPLACE INTO anchors VALUES '))anchorParams.push(args.length)
+    return origExec(q,...args)
+  }
+  delays.length=0
+  world.queueCommit(fresh[0],dupA,{type:'pose',points:[]})
+  world.queueCommit(fresh[1],dupB,{type:'pose',points:[]})
+  world.commitPoses()
+  // Both entries share the same actor ID -> anchors writes only 1 coalesced row (5 bound params) with latest x/n.
+  assert.deepEqual(anchorParams,[5])
+  const row=sql.exec('SELECT x,n FROM anchors WHERE id=?',shared.player.id)[0]
+  assert.equal(row.x,spawn.x+6)
+  assert.equal(row.n,6)
+  // Quiet small batch (<16) preserves the 3ms frame coalescing timer instead of immediate emit.
+  assert.deepEqual(delays,[2,3])
+  assert.ok(world.frame!==null)
+})
+
+
+
+test('#27665 fixture status oracle • an old live snapshot stays stale until reconnected',async t=>{
+  const {browser,sockets,sync}=await browserRoom(t)
+  const state={
+    fridge:{rev:1,value:{open:false},syncState:'live'},
+    cards:{rev:1,value:{index:3},syncState:'stale'},
+    chess:{rev:1,value:{},syncState:'offline-authored*'},
+    rack:{rev:1,value:{}}
+  }
+  await sockets[0].join({state})
+  assert.equal(sync.syncState('fridge'),'live')
+  assert.equal(sync.syncState('cards'),'stale')
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.deepEqual(sync.fixtureStates(),{fridge:'stale',cards:'stale',chess:'offline-authored*',rack:'stale'})
+  assert.equal(sync.read('fridge').open,false)
+  sync.write('cards',{index:4})
+  assert.equal(sync.syncState('cards'),'offline-authored*')
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  assert.equal(sync.syncState('fridge'),'stale')
+  await sockets[1].join({state:{fridge:{rev:2,value:{open:true},syncState:'live'}}})
+  assert.equal(sync.syncState('fridge'),'live')
+  assert.equal(sync.read('fridge').open,true)
+})
+
+test('offline walk oracle: 450 samples reconnect in order, no correction or early writes',async t=>{
+  const {browser,sockets,player,sync,events}=await browserRoom(t)
+  await sockets[0].join()
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  for(let i=0;i<450;i++){
+    player.x+=i%20<10?1:-1
+    sync.pose()
+  }
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  const ws=sockets[1]
+  await ws.join()
+  let n=0
+  for(const count of [128,128,128,66]){
+    assert.equal(sync.online(),false)
+    const batch=ws.sent.at(-1)
+    assert.equal(batch.points.length,count)
+    assert.equal(batch.points[0].n,n+1)
+    assert.ok(JSON.stringify(batch).length<=24576)
+    n+=count
+    assert.equal(batch.more,n<450)
+    ws.receive({type:'ack',...batch.points.at(-1)})
+  }
+  assert.equal(events.corrected,undefined)
+  assert.equal(sync.online(),true)
+  assert.equal(player.x,spawn.x+10)
+})
+
+test('replay budget oracle: remaining distance carries across batches but cannot be spent twice',()=>{
+  let start={...spawn,n:0},credit=45000
+  for(let i=0;i<3;i++){
+    const points=Array.from({length:128},(_,j)=>({x:spawn.x+((j%2)?0:40),y:spawn.y,n:i*128+j+1,ms:150}))
+    start=validateTrace(start,points,credit,()=>false,true)
+    credit=start.credit
+    assert.equal(credit,45000-12800*(i+1))
+  }
+  const next=Array.from({length:128},(_,j)=>({x:spawn.x+((j%2)?0:40),y:spawn.y,n:385+j,ms:150}))
+  assert.equal(validateTrace(start,next,credit),null)
+  assert.equal(validateTrace(start,next.slice(0,1),credit).credit,500)
+  assert.equal(validateTrace(start,next.slice(0,1),credit,()=>true,true),null)
+})
+
+test('Peer pose oracle • a stationary drink change, fall and recovery reach a second player in order',async t=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const room=[]
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const world=new SuperWorld({storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>room})
+  const visitor=user=>{
+    let data={user,tokens:35,at:Date.now()}
+    const socket={readyState:1,packets:[],send:line=>socket.packets.push(JSON.parse(line)),
+      serializeAttachment:a=>data=structuredClone(a),deserializeAttachment:()=>structuredClone(data),
+      close:code=>assert.fail('Unexpected room closure '+code)}
+    room.push(socket)
+    return socket
+  }
+  const {sockets,player,sync}=await browserRoom(t)
+  const client=sockets[0]
+  await client.join()
+  const hello=client.sent[0],sender=visitor(hello.expected),observer=visitor('u-'+'1'.repeat(32))
+  const post=(socket,msg)=>world.webSocketMessage(socket,JSON.stringify(msg))
+  await post(sender,hello)
+  await post(observer,{type:'hi',key:'c'.repeat(36),batch:1,syncState:1})
+  assert.equal(observer.packets[0].people[0].drunk,0)
+  for(const [degree,expected,emote] of [[.32,.3,''],[.87,.9,''],[.87,.9,'fall'],[0,0,'']]){
+    player.drunk=degree
+    player.emote=emote
+    const before=client.sent.length
+    sync.pose()
+    sync.pose()
+    assert.equal(client.sent.length,before+1,'only one packet per stationary change')
+    const msg=client.sent.at(-1)
+    assert.deepEqual(msg.points,[])
+    assert.equal(msg.drunk,expected)
+    await post(sender,msg)
+    const packet=observer.packets.at(-1)
+    assert.equal(packet.type,'poses')
+    const peer=packet.players.find(p=>p.id===hello.expected)
+    assert.equal(peer.syncState,'live')
+    assert.equal(peer.drunk,expected)
+    assert.equal(peer.emote,emote)
+  }
+})
+
+test('Sparse receipt oracle • acknowledge only committed and checkpointed poses before peer delivery',()=>{
+  for(const fail of ['', 'record', 'anchor', 'commit', 'checkpoint', 'receipt']){
+    const events=[],packets=[]
+    const mark=stage=>{
+      events.push(stage)
+      if(stage===fail)throw Error('simulated '+stage)
+    }
+    const world=Object.create(SuperWorld.prototype)
+    world.ctx={storage:{transactionSync:fn=>{fn();mark('commit')}}}
+    world.sql={exec:()=>mark('anchor')}
+    world.record=()=>mark('record')
+    world.queuePose=()=>mark('peers')
+    const ws={serializeAttachment:()=>mark('checkpoint'),send:raw=>{mark('receipt');packets.push(JSON.parse(raw))}}
+    const save=()=>world.save(ws,{player:{id:'player',x:15,y:38},n:7,time:500},'pose',{points:[]})
+    if(fail&&fail!=='receipt'){
+      assert.throws(save,/simulated/)
+      assert.ok(!events.includes('receipt')&&!events.includes('peers'))
+    }else{
+      save()
+      assert.deepEqual(events,['record','anchor','commit','checkpoint','receipt','peers'])
+      assert.deepEqual(packets,fail?[]:[{type:'ack',x:15,y:38,n:7}])
+    }
+  }
+})
+
+test('QX #31089 oracle \u2022 SUPER_MOD_ACTORS bootstrap grants curator only to listed signed-in actors',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires Node with built-in sqlite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const ctx={storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>[]}
+  const owner='u-'+'a'.repeat(32),other='u-'+'b'.repeat(32)
+  const world=new SuperWorld(ctx,{SUPER_MOD_ACTORS:' '+owner+' , u-'+'c'.repeat(32)})
+  assert.equal(world.getRole(owner),'curator')
+  assert.equal(hasCapability(world.getRole(owner),'canModerate'),true)
+  assert.equal(world.getRole(other),'guest')
+  assert.equal(world.getRole('g-'+'a'.repeat(32)),'guest')
+  const bare=new SuperWorld(ctx)
+  assert.equal(bare.getRole(owner),'guest')
+  // Table assignment still wins for non-bootstrap actors.
+  bare.setRoleAssignment(other,'receptionist')
+  assert.equal(bare.getRole(other),'receptionist')
+})

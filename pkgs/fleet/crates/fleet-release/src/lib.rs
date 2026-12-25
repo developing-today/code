@@ -9,6 +9,7 @@
 
 pub mod attest;
 pub mod bump;
+pub mod cf_versions;
 pub mod grammar;
 pub mod grandfather;
 pub mod ledger;

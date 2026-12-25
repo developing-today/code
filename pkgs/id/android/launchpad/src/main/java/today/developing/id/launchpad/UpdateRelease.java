@@ -25,7 +25,7 @@ final class UpdateRelease {
     private static final int MAX_METADATA = 4096, MAX_APK = 128 * 1024 * 1024;
 
     final int code, size;
-    final String version, hash;
+    final String version, hash, commit;
     private final String metadata;
 
     private UpdateRelease(String metadata) throws JSONException {
@@ -38,7 +38,7 @@ final class UpdateRelease {
         String n = "(0|[1-9][0-9]{0,8})";
         version = field(json, "versionName", n + "\\." + n + "\\." + n);
         hash = field(json, "sha256", "[0-9a-f]{64}");
-        field(json, "commit", "[0-9a-f]{40}");
+        commit = field(json, "commit", "[0-9a-f]{40}");
         this.metadata = metadata;
     }
 
@@ -63,15 +63,37 @@ final class UpdateRelease {
 
     String metadata() { return metadata; }
 
+    String tag() {
+        return "id-launchpad-v" + version;
+    }
+
+    String apkFileName() {
+        return "ID-Launchpad-" + version + ".apk";
+    }
+
+    String shortCommit() {
+        return commit.substring(0, 7);
+    }
+
     String url() {
-        return ORIGIN + "id-launchpad-v" + version + "/ID-Launchpad-" + version + ".apk";
+        return ORIGIN + tag() + "/" + apkFileName();
+    }
+
+    boolean isNewerThan(long installedCode) {
+        return installedCode > 0 && code > installedCode;
     }
 
     boolean accepts(long installedCode, String installedSigner, String packageName, long apkCode,
                     String apkVersion, boolean debuggable, String apkSigner) {
-        return installedCode > 0 && code > installedCode && code == apkCode
+        return isNewerThan(installedCode) && code == apkCode
                 && PACKAGE.equals(packageName) && version.equals(apkVersion) && !debuggable
                 && CERTIFICATE.equals(installedSigner) && CERTIFICATE.equals(apkSigner);
+    }
+
+    static long nextCheckAt(long lastAttempt, long lastSuccess) {
+        if (lastAttempt <= 0) return 0L;
+        long interval = lastAttempt == lastSuccess ? 24 * 60 * 60_000L : 60 * 60_000L;
+        return lastAttempt + interval;
     }
 
     static boolean due(boolean enabled, long now, long lastAttempt, long lastSuccess) {
@@ -86,8 +108,9 @@ final class UpdateRelease {
                 || !url.getHost().equals(url.getAuthority())
                 || url.getRef() != null || url.toString().contains("\\")) return false;
         String path = url.getPath();
-        if (path == null || path.contains("//") || path.contains("/.") || path.contains("..")
-                || path.toLowerCase(java.util.Locale.ROOT).contains("%2e")) return false;
+        if (path == null || path.isEmpty() || path.contains("//") || path.contains("/.") || path.contains("..")) return false;
+        String lowerPath = path.toLowerCase(java.util.Locale.ROOT);
+        if (lowerPath.contains("%2e") || lowerPath.contains("%2f") || lowerPath.contains("%5c")) return false;
         return url.toString().startsWith(ORIGIN)
                 || url.getHost().equals("release-assets.githubusercontent.com")
                 || url.getHost().equals("objects.githubusercontent.com");
@@ -143,6 +166,7 @@ final class UpdateRelease {
 
     // One bounded pass for both the initial download and rechecking a cached APK before installation.
     void verify(InputStream in, OutputStream out, IntConsumer progress) throws IOException {
+        if (in == null) throw new IOException("Missing release stream");
         MessageDigest digest = sha256();
         byte[] buffer = new byte[65536];
         int count = 0, previous = -1;

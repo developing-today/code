@@ -10,6 +10,7 @@ on:
     paths:
       - "pkgs/fleet/conductor-hosted/**"
       - ".github/workflows/fleet-conductor-hosted-deploy.yml"
+  workflow_dispatch: {}
 
 permissions:
   contents: write

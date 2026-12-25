@@ -9,3 +9,24 @@ Use the image width and height in whole pixels from 1 to 999999, then the printa
 Both layouts preserve the original aspect ratio. Crop percentages express the total removed from the named dimension across both edges. Size and loss estimates round to hundredths. Density rounds down to whole pixels per inch. All comparisons use exact input ratios before rounding.
 
 The web, world and line hosts share the same pure Roc logic. Use `example` to load the sample or `reset` to clear it. A snapshot stores the last valid command in normalized form. Rejected inputs retain that save.
+
+## Workspace commands
+
+- `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets` — manage named presets.
+- `history`, `history clear` — list recent calculations (newest first) or clear history.
+- `pin a`, `pin b`, `compare` — pin calculations to A/B slots and compare them side by side.
+- `undo`, `redo` — step backward and forward through committed calculations.
+- `export csv`, `export md`, `export json`, `export graph` — export workspace state.
+
+## Platforms and build
+
+`app.toml` (`id = "print-fit"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/print-fit`) declares all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, and `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 14 inline `expect` checks).
+
+Run these commands in the pinned ID build environment, starting in this app's directory:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

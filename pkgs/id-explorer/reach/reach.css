@@ -3,22 +3,21 @@
 }
 :root {
   color-scheme: dark;
-  --paper: #fff3d9;
-  --gold: #ffdb88;
-  --mint: #95f2e0;
-  --soft: #c6bdd5;
-  --border: #ffffff24;
-  --panel: #27213f;
+  --paper: var(--id-text, #fff3d9);
+  --gold: var(--id-warm, #ffdb88);
+  --mint: var(--id-accent, #95f2e0);
+  --soft: var(--id-muted, #c6bdd5);
+  --border: var(--id-border, #ffffff24);
+  --panel: var(--id-panel, #27213f);
   --radius: 21px;
-  font:
-    100% / 1.4 system-ui,
-    sans-serif;
+  font: 100% / 1.4 var(--id-font, system-ui, sans-serif);
   font-variant-numeric: tabular-nums;
   color: var(--paper);
-  background: #14132b;
+  background: var(--id-bg, #14132b);
 }
 body {
   min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
   padding: max(14px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
     max(14px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
@@ -60,7 +59,7 @@ h2 {
   font-family: Georgia, "Times New Roman", serif;
   font-weight: 500;
 }
-header {
+header:not(.id-shell) {
   position: relative;
   z-index: 2;
   gap: 1.5rem;
@@ -477,7 +476,7 @@ canvas {
   body {
     padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right));
   }
-  header {
+  header:not(.id-shell) {
     display: grid;
     grid-template-columns: 1fr auto;
     gap: 8px;
@@ -631,7 +630,7 @@ canvas {
   .crest {
     width: 36px;
   }
-  header {
+  header:not(.id-shell) {
     display: flex;
     gap: 6px;
     margin-bottom: 6px;
@@ -785,8 +784,8 @@ body.campaign {
 #rescue button,
 #rescue nav a {
   user-select: none;
-  min-height: 42px;
-  min-width: 42px;
+  min-height: 44px;
+  min-width: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1252,16 +1251,16 @@ body.campaign {
     gap: 5px;
   }
   .r-brand small {
-    font-size: 9px;
-    letter-spacing: 0.17em;
+    font-size: 11px;
+    letter-spacing: 0.14em;
   }
   #rescue h1 {
     font-size: clamp(17px, 4.95vw, 24px);
   }
   #rescue nav button,
   #rescue nav a {
-    min-height: 38px;
-    min-width: 36px;
+    min-height: 44px;
+    min-width: 44px;
     border-radius: 10px;
   }
   #rescue nav a {
@@ -1306,7 +1305,7 @@ body.campaign {
     font-size: 13px;
   }
   #crewList small {
-    font-size: 10px;
+    font-size: 11px;
     margin: 0;
   }
   #crewList canvas {
@@ -1322,7 +1321,7 @@ body.campaign {
     font-size: 17px;
   }
   .r-gauges div > span:first-child {
-    font-size: 10px;
+    font-size: 11px;
   }
   #hearts {
     font-size: 16px;
@@ -1354,7 +1353,7 @@ body.campaign {
     display: none;
   }
   #rescue nav a {
-    font-size: 10px;
+    font-size: 11px;
   }
   #rescue h1 {
     font-size: clamp(14px, 4.6vw, 17px);
@@ -1363,7 +1362,7 @@ body.campaign {
     width: 30px;
   }
   #crewList small {
-    font-size: 9px;
+    font-size: 11px;
   }
 }
 
@@ -1735,9 +1734,9 @@ body.surfing {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(#fb724c, #df3f3d);
+  background: linear-gradient(#c43e1b, #a52424);
   border: 3px solid #0a243c;
-  box-shadow: inset 0 -6px 0 #94243280;
+  box-shadow: inset 0 -6px 0 #6e172280;
 }
 #surfDash.cool > span {
   background: #224965;
@@ -1884,8 +1883,8 @@ body.surfing {
     width: 40px;
   }
   .wakeBrand span {
-    font-size: 8px;
-    letter-spacing: 0.16em;
+    font-size: 11px;
+    letter-spacing: 0.1em;
   }
   #surf h1 {
     font-size: clamp(18px, 5.8vw, 26px);
@@ -2259,20 +2258,15 @@ body.surfing {
 #wakeScores summary {
   cursor: pointer;
 }
-#wakeScores .consent {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-block: 12px;
-}
-#wakeScores .consent input {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
-  min-height: 22px;
-}
-#wakeScores .publish {
+#wakeScores .sync-status,
+#wakeScores .rank-summary {
+  margin-block: 6px;
+  font-size: 0.92rem;
   color: #98f6dd;
+}
+#wakeScores .sync-status[data-state="offline"],
+#wakeScores .sync-status[data-state="queued"] {
+  color: #ffd380;
 }
 #wakeScores article small:only-child {
   grid-column: 1 / -1;
@@ -2400,7 +2394,7 @@ body[data-cabinet="1"] #surf:is([data-mode="playing"], [data-mode="paused"]) .wa
     min-height: 44px;
   }
   body[data-cabinet="1"] #surf .wakeLevel button {
-    min-height: 40px;
+    min-height: 44px;
   }
 }
 @media (orientation: landscape) and (max-height: 625px) and (min-width: 531px) {
@@ -2474,7 +2468,7 @@ body[data-cabinet="1"] #surf:is([data-mode="playing"], [data-mode="paused"]) .wa
     padding: 1px;
   }
   body[data-cabinet="1"] #surf .wakeLevel button {
-    min-height: 40px;
+    min-height: 44px;
     font-size: 12px;
     padding: 3px 1px;
   }
@@ -2496,4 +2490,51 @@ body[data-cabinet="1"] #surf:is([data-mode="playing"], [data-mode="paused"]) .wa
   body[data-cabinet="1"] .wakeModes {
     grid-column: 1 / -1;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Keep Aurora Reach's dark cosmic/deep-sea chrome and links readable when community/appearance.css
+   is injected after reach.css with a light Launchpad theme (paper, meadow, sky, ink). */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  --paper: #fff3d9;
+  --gold: #ffdb88;
+  --mint: #95f2e0;
+  --soft: #c6bdd5;
+  --border: #ffffff24;
+  --panel: #27213f;
+  background-color: #14132b;
+  color: #fff3d9;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #14132b;
+  color: #fff3d9;
+}
+html[data-id-theme][data-id-theme] body.surfing {
+  background-color: #071429;
+  color: #fffaee;
+}
+html[data-id-theme][data-id-theme] body.campaign {
+  background-color: #081728;
+  color: #fef5dc;
+}
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: var(--mint);
+}
+html[data-id-theme][data-id-theme] body :focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+html[data-id-theme][data-id-theme] body #surf :is(button, a):focus-visible {
+  outline: 3px solid var(--ice);
+  outline-offset: 3px;
 }

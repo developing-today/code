@@ -897,7 +897,7 @@ in
       antigravity-ide # google agentic IDE (unfree). `antigravity` is an alias.
       # antigravity-cli moved out of this list: the nixpkgs-unstable package
       # here is unoverlaid 1.4.8. Taken from pkgs instead, where
-      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.20 -- see the
+      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.25 -- see the
       # `++ (with pkgs; [ antigravity-cli ])` block just below.
       # gemini-cli: nixpkgs carries a removal notice ("Unpaid tier and Google AI
       # Pro/Ultra users: Gemini CLI was replaced by Antigravity CLI"), which is

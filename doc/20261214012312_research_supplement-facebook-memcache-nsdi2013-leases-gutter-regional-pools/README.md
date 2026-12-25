@@ -37,3 +37,8 @@ This supplement synthesizes look-aside cache concurrency control, failure isolat
 ## 5. Sources
 
 - [Scaling Memcache at Facebook -- USENIX NSDI '13 (PDF)](https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170.pdf)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Stale cache values surviving a database write | Uncoordinated look-aside `get` -> DB read -> `set` racing with a concurrent delete/invalidation | Attach monotonic/lease tokens to cache misses and reject `set` calls whose lease was invalidated |
+| Database meltdown on hot-key expiry or cache-node crash | Unrestricted concurrent miss refills (thundering herd) or rehashing dead-node keys onto loaded peers | Rate-limit miss-refill leases per key and fail over unreachable cache shards to a short-TTL Gutter pool rather than immediately rehashing |
+| Memory waste on large, infrequently accessed objects | Replicating low-access large values across every frontend cluster's local cache pool | Partition cache workloads into dedicated pools (e.g., shared regional pools for low-churn/large items vs. cluster-local pools for hot items) |

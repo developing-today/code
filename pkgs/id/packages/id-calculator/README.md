@@ -2,11 +2,11 @@
 
 A shared integer calculator for adapters that need consistent parsing, results, and error messages.
 
-- `Arithmetic`: evaluate typed integer operations; failures include division by zero and out-of-range arithmetic. `Arithmetic.divide_exact` returns a reduced signed fraction without changing integer division.
-- `Input`: parse operation names and integer operands.
-- `Presentation`: describe a submission as a result or a displayable error.
-- `Fields`: turn named form values into a calculator submission and reject malformed field sets.
-- `TextEntry`: parse a one-line command and return the same response type.
+- `Arithmetic`: evaluate typed integer operations (`Operation`: `Add`, `Subtract`, `Multiply`, `Divide`) bounded to `[min_value, max_magnitude]` (`-1,000,000,000` to `1,000,000,000`, checked with `is_within_range`); exports `eval`, `divide_exact` (reduced signed fraction independent of truncating integer division), `negate`, `abs`, `div_rem` (truncating quotient and signed remainder), `clamp`, `sign`, `is_zero`, and `square`, with `ArithmeticError` (`DivisionByZero`, `OutOfRange`).
+- `Input`: `Input.evaluate` parses operation names and integer operands (`Input.Failure`: `{ code, field }`).
+- `Presentation`: `Presentation.submit` describes a submission as a `Presentation.Response` (`outcome` and displayable `summary`).
+- `Fields`: `Fields.submit` and `Fields.extract` (returning `Fields.Extracted`) turn named form values (`Fields.Entry`, built via `text_entry`) into a calculator submission using `operation_field`, `left_field`, `right_field`, and `required_fields`, rejecting malformed field sets (`Fields.ShapeFailure`: `Missing`, `Duplicate`, `NotText`).
+- `TextEntry`: `TextEntry.parse` (returning `TextEntry.Parsed`) and `TextEntry.submit` parse a one-line command bounded by `max_command_bytes` and `expected_arity` (`TextEntry.Failure`: `TooLong`, `WrongArity`) and return the same `Presentation.Response` type.
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 

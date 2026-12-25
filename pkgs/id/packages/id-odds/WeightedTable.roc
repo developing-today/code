@@ -29,42 +29,32 @@ WeightedTable := {}.{
         }
     }
 
-    ## Select from a precomputed Table without rebuilding bucket intervals.
     ## Refuses tickets outside the table instead of reducing them modulo its total.
-    select_from : Table, U64 -> Try(U64, Failure)
-    select_from = |table, ticket| {
+    select : List(U64), U64 -> Try(U64, Failure)
+    select = |weights, ticket| match layout(weights) {
+        Err(reason) => Err(reason)
+        Ok(table) => lookup_ticket(table, ticket)
+    }
+
+    BatchFailure := [TooManyTickets, InvalidWeights(Failure)].{}
+
+    ## Resolve up to 128 tickets against one checked layout, in input order.
+    ## A bad ticket has its own Outside result and does not discard its peers.
+    select_many : List(U64), List(U64) -> Try(List(Try(U64, Failure)), BatchFailure)
+    select_many = |weights, tickets| {
+        if List.len(tickets) > 128 { Err(BatchFailure.TooManyTickets) }
+        else match layout(weights) {
+            Err(reason) => Err(BatchFailure.InvalidWeights(reason))
+            Ok(table) => Ok(List.map(tickets, |ticket| lookup_ticket(table, ticket)))
+        }
+    }
+
+    lookup_ticket : Table, U64 -> Try(U64, Failure)
+    lookup_ticket = |table, ticket| {
         if ticket >= table.total { Err(Failure.Outside) }
         else { List.fold_until(table.buckets, Err(Failure.Outside), |state, bucket| {
             if ticket >= bucket.start and ticket < bucket.end { Break(Ok(bucket.index)) }
             else { Continue(state) }
         }) }
     }
-
-    ## Refuses tickets outside the table instead of reducing them modulo its total.
-    select : List(U64), U64 -> Try(U64, Failure)
-    select = |weights, ticket| match layout(weights) {
-        Err(reason) => Err(reason)
-        Ok(table) => select_from(table, ticket)
-    }
-
-    ## Return the total weight across all buckets in a precomputed table.
-    total_weight : Table -> U64
-    total_weight = |table| table.total
-
-    ## Return whether a ticket falls within [0, table.total).
-    contains_ticket : Table, U64 -> Bool
-    contains_ticket = |table, ticket| ticket < table.total
-
-    ## Return the individual weight of the bucket at index, or Outside if out of bounds.
-    weight_of : Table, U64 -> Try(U64, Failure)
-    weight_of = |table, index| match List.get(table.buckets, index) {
-        Ok(bucket) => Ok(bucket.end - bucket.start)
-        Err(_) => Err(Failure.Outside)
-    }
-
-    ## Count buckets with strictly positive weight.
-    nonzero_count : Table -> U64
-    nonzero_count = |table| List.fold(table.buckets, 0.U64, |acc, bucket| {
-        if bucket.end > bucket.start { acc + 1 } else { acc }
-    })
 }

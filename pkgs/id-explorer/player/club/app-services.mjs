@@ -1,6 +1,6 @@
 // Host policy. No guest code, ambient fetch, storage or DOM at import time.
 // A new score adapter must describe a *terminal* outcome, not a round win.
-import { matchesRunIssuer, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
+import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
 function yachtComplete(record) {
@@ -22,12 +22,27 @@ const solo = new Map([
   ["space-invaders", { player:"player", phase:"lost", outcome:"game_over" }],
   ["trio-drop",      { player:"player", phase:"over", outcome:"finished", max:999999 }],
 ]);
+// Super native JS-reducer games (`super/lanterns.mjs`, `super/rally.mjs`).
+// Kept distinct from `solo` so `scoreGame()` in `src/score-verifier.mjs`
+// continues routing them through `super/sdk.mjs` / `JS_REDUCERS` instead of
+// the WASM `roc-web-wasm` verifier. Pool is explicitly excluded.
+const superBoards = new Map([
+  ["lanterns", { max: 5575, step: 5, metric: "points", order: "desc" }],
+  ["rally",    { max: 9999, step: 1, metric: "points", order: "desc" }],
+]);
 export const hasSoloBoard = id => solo.has(id);
-export const maxPoints = id => solo.get(id)?.max ?? 1e9;
+export const hasSuperBoard = id => superBoards.has(id);
+export const superBoardRule = id => superBoards.get(id) ?? null;
+export const maxPoints = id => solo.get(id)?.max ?? superBoards.get(id)?.max ?? 1e9;
 
 export function validPoints(id, score) {
-  return Number.isSafeInteger(score) && score >= 0 && score <= maxPoints(id) &&
-    (id !== "bricks" || score % 10 === 0);
+  if (typeof score !== "number" || !Number.isSafeInteger(score) || score < 0 || score > maxPoints(id)) {
+    return false;
+  }
+  if (id === "bricks") return score % 10 === 0;
+  const superRule = superBoards.get(id);
+  if (superRule) return score % superRule.step === 0;
+  return true;
 }
 
 export function soloFinished(id, record) {
@@ -155,7 +170,7 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       throw Error(verificationError(status) ||
         "No verified result. The run is unsupported, incomplete or ineligible.");
     }
-    const keys=await send("/.well-known/id-run-keys.json");
+    const keys=await readRunKeys(send);
     if (!await matches(receipt,header.runId,viewer,keys) || receipt.buildSha256!==header.buildSha256 ||
         (!canBeLive && receipt.mode!=="replay") || receipt.evidenceSha256!==await scoreEvidenceDigest({header,frames},canonicalRunJson))
       throw Error("Could not authenticate the replay receipt.");
@@ -170,12 +185,18 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       }));
     },
     async verifiedStandings(friends=false,filters={}) {
-      const {build,revision,since,until,trust="verified_tier"}=filters;
-      if (!["verified_tier","verified","audited"].includes(trust) ||
+      const {build,revision,since,until,trust="all",aroundViewer=false,limit,offset=0}=filters;
+      if (!["all","verified_tier","verified","audited"].includes(trust) ||
           build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
           [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
           since>until) throw Error("Invalid release or date filter.");
+      const safeOffset=Number.isSafeInteger(offset) && offset>=0 ? offset : 0;
+      const safeLimit=Number.isSafeInteger(limit) && limit>0 ? Math.min(250,limit) : undefined;
       const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust});
+      if (aroundViewer) query.set("aroundViewer","1");
+      if (safeLimit!==undefined) query.set("limit",String(safeLimit));
+      if (safeOffset>0) query.set("offset",String(safeOffset));
+      if (trust==="all") query.set("includeOffline","1");
       if (build) query.set("build",build);
       if (revision) query.set("revision",revision);
       if (since!==undefined) query.set("since",String(since));
@@ -183,19 +204,44 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       const board=await send("/try/league/api?"+query);
       if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
         throw Error("Verified standings unavailable on this host.");
-      const keys=await send("/.well-known/id-run-keys.json").catch(()=>null);
+      const keys=await readRunKeys(send).catch(()=>null);
       const supported=matchesRunIssuer(keys?.issuer,globalThis.location?.origin) &&
         Array.isArray(keys.keys) && keys.keys.length>0 && typeof canonicalRunJson==="function" && !!globalThis.crypto?.subtle;
+      const claimedVerified=board.rows.filter(r=>r?.trust==="verified" || r?.trust==="audited");
+      const rawCount=board.rows.length;
       const rows=[];
       if (supported) {
-        const checked=await Promise.all(board.rows.slice(0,100).map(async row=>
+        const checked=await Promise.all(claimedVerified.map(async row=>
           row?.trust===(row?.receipt?.mode==="live"?"audited":"verified") && !row.adjusted && !row.nextTickAssisted &&
-          (trust==="verified_tier" || row.trust===trust) && (!build || row.receipt?.buildSha256===build) &&
+          (trust==="all" || trust==="verified_tier" || row.trust===trust) && (!build || row.receipt?.buildSha256===build) &&
           (!revision || row.receipt?.revision===revision) && !(row.receipt?.receivedAt<since || row.receipt?.receivedAt>until) &&
           row.score===row.receipt?.score && await matches(row.receipt,row.runId,row.playerId,keys)));
-        checked.forEach((ok,i)=>{ if (ok) rows.push(board.rows[i]); });
+        checked.forEach((ok,i)=>{ if (ok) rows.push(claimedVerified[i]); });
       }
-      return {rows,viewer:board.viewer,supported,hidden:board.rows.length-rows.length};
+      const selfReportedRows=Array.isArray(board.selfReportedRows) ? board.selfReportedRows : [];
+      const stepAssistedRows=Array.isArray(board.stepAssistedRows) ? board.stepAssistedRows : [];
+      const offlineRows=Array.isArray(board.offlineRows) ? board.offlineRows : [];
+      const totalPlayers=Number.isSafeInteger(board.totalPlayers) && board.totalPlayers>0 ? board.totalPlayers : null;
+      const viewerRank=board.viewerRank && Number.isSafeInteger(board.viewerRank.rank) ? board.viewerRank : null;
+      const viewerWindow=Array.isArray(board.viewerWindow) ? board.viewerWindow : [];
+      const hasMore=Boolean(board.hasMore);
+      const nextCursor=board.nextCursor ?? null;
+      return {
+        rows,
+        selfReportedRows,
+        stepAssistedRows,
+        offlineRows,
+        totalPlayers,
+        offset:Number.isSafeInteger(board.offset) ? board.offset : safeOffset,
+        rawCount,
+        hasMore,
+        nextCursor,
+        viewerRank,
+        viewerWindow,
+        viewer:board.viewer,
+        supported,
+        hidden:claimedVerified.length-rows.length,
+      };
     },
     witness(session,viewer,report) {
       if (!available() || typeof session?.watch!=="function") throw Error("Live witnessing unavailable.");

@@ -3,6 +3,8 @@ id = "comet-rally"
 name = "Comet Rally"
 version = "0.1.0"
 description = "Race two computer pilots through gates, debris and boost pads."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"
@@ -18,4 +20,4 @@ default_surface = "text"
 line_mode = true
 wasm_bundle = "web/comet-rally-web.wasm"
 purity = "impure"
-permissions = ["time.tick"]
+permissions = ["time.tick", "graph", "graph.read"]

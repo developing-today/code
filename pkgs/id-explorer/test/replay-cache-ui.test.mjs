@@ -386,7 +386,7 @@ test("Oracle: staged player.mjs bundles cleanly via esbuild with MIDWAY_EDITION 
   try {
     cpSync("player", join(stage, "player"), { recursive: true });
     cpSync("community", join(stage, "community"), { recursive: true });
-    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "midway.mjs", "styles.css"]) {
+    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(stage, "player", file));
     }
     const bundled = await build({
@@ -856,6 +856,102 @@ test("Oracle: Iteration 5 replay-viewer regressions (openBundle, loadBtn, export
   panel.exitReplay();
 });
 
+test("a standalone run page hides private server verification unless it can sync", () => {
+  for (const [sync, hidden] of [[false, true], [true, false]]) {
+    const doc = createStrictMockDocument();
+    const standaloneRoot = doc.createElement("main");
+    doc.body.append(standaloneRoot);
+    mountReplayPanel({
+      doc,
+      standaloneRoot,
+      appId: "synth-wasm",
+      hosted: true,
+      canSync: () => sync,
+      deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+      runStore: createLocalRunStore({ idb: null }),
+    });
+    assert.equal(doc.getElementById("replay-server-verify").hidden, hidden);
+  }
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  doc.body.append(controlsRoot);
+  mountReplayPanel({ doc, controlsRoot, surface: doc.createElement("div"), bannerParent: doc.body,
+    appId: "synth-wasm", hosted: true, canSync: () => false, getActiveBundle: () => null,
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi }, runStore: createLocalRunStore({ idb: null }) });
+  // Inside the player the button stays, so a signed-out player learns why it is unavailable.
+  assert.equal(doc.getElementById("replay-server-verify").hidden, false);
+});
+
+test("an open still checking its run cannot reopen replay after exit or a newer open", async () => {
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  const surface = doc.createElement("div");
+  doc.body.append(surface, controlsRoot);
+  const wasmBytes = buildSyntheticRocWasmBytes();
+  const sha = await runtimeApi.computeWasmSha256(wasmBytes);
+  const record = async (seed) => {
+    const guest = await runtimeApi.WebWasmApp.instantiate(wasmBytes, seed);
+    const session = new liveSessionApi.RunSession({ appId: "synth-wasm", buildSha256: sha, seed, guest, checkpointStride: 1 });
+    session.start();
+    session.input("go");
+    session.end();
+    return session.exportBundle();
+  };
+  const [first, second] = [await record(41n), await record(42n)];
+  // Hold the structural check for the first bundle until the test releases it.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const deps = {
+    ...runtimeApi,
+    ...rendererApi,
+    ...liveSessionApi,
+    verifyRunTranscript: async (bundle, options) => {
+      if (bundle === first) await held;
+      return liveSessionApi.verifyRunTranscript(bundle, options);
+    },
+  };
+  const panel = mountReplayPanel({
+    doc,
+    controlsRoot,
+    surface,
+    bannerParent: doc.body,
+    appId: "synth-wasm",
+    deps,
+    runStore: createLocalRunStore({ idb: null }),
+    getActiveBundle: () => null,
+    getCreateGuest: () => (seed) => runtimeApi.WebWasmApp.instantiate(wasmBytes, seed),
+    getExpectedBuildSha256: () => sha,
+  });
+  const statusEl = doc.getElementById("replay-verify-status");
+  const idle = statusEl.textContent;
+
+  // Exit while the open waits: releasing it afterwards changes nothing.
+  const pending = panel.openBundle(first);
+  panel.exitReplay();
+  release();
+  assert.deepEqual(await pending, { ok: false, status: "superseded" });
+  assert.equal(panel.isReplaying(), false);
+  assert.equal(statusEl.textContent, idle);
+
+  // A newer open wins over an older one that finishes later.
+  let releaseAgain;
+  const heldAgain = new Promise((resolve) => { releaseAgain = resolve; });
+  deps.verifyRunTranscript = async (bundle, options) => {
+    if (bundle === first) await heldAgain;
+    return liveSessionApi.verifyRunTranscript(bundle, options);
+  };
+  const older = panel.openBundle(first);
+  await panel.openBundle(second);
+  assert.equal(panel.isReplaying(), true);
+  const shown = statusEl.textContent;
+  releaseAgain();
+  assert.deepEqual(await older, { ok: false, status: "superseded" });
+  assert.equal(statusEl.textContent, shown);
+  assert.equal(panel.isReplaying(), true);
+  panel.exitReplay();
+  assert.equal(panel.isReplaying(), false);
+});
+
 test("Oracle: Iteration 6 replay-viewer regressions (R5-CHAL2-STANDALONE-VERIFYSTATE, R5-CHAL2-EXIT-STALE-ACTIVEBUNDLE, R5-CHAL2-UNHANDLED-RENDER, notebook player contracts)", async () => {
   const doc = createStrictMockDocument();
   const controlsRoot = doc.createElement("div");
@@ -1034,3 +1130,38 @@ test("Oracle: Iteration 6 replay-viewer regressions (R5-CHAL2-STANDALONE-VERIFYS
   assert.match(playerSrc, /archiveDetachedSession\(prevSession, "notebook_replace"\);[\s\S]{0,220}payload: \{ restoredFromSnapshot: true, notebookReplace: true \}/);
 });
 
+test("signed-out device owner oracle • listRuns omits mine=1 when canSync is false and device uploads require a matching authenticated session", async () => {
+  const seenUrls = [];
+  const syncClient = createRunSyncClient({
+    origin: "https://example.test",
+    enabled: () => true,
+    ownerId: () => null,
+    fetchFn: async (url) => {
+      seenUrls.push(String(url));
+      return { ok: true, status: 200, async json() { return { items: [], nextCursor: null }; } };
+    },
+  });
+  await syncClient.listRuns({ appId: "comet-rally", mine: false, limit: 20 });
+  assert.equal(seenUrls.length, 1);
+  const anonUrl = new URL(seenUrls[0]);
+  assert.equal(anonUrl.pathname, "/try/runs");
+  assert.equal(anonUrl.searchParams.get("appId"), "comet-rally");
+  assert.equal(anonUrl.searchParams.get("mine"), null, "signed-out listRuns must omit mine=1 to avoid HTTP 401");
+  assert.equal(anonUrl.searchParams.get("limit"), "20");
+
+  await syncClient.listRuns({ appId: "comet-rally", mine: true, limit: 20 });
+  assert.equal(new URL(seenUrls[1]).searchParams.get("mine"), "1");
+
+  const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.match(playerSrc, /function verifiedRunSyncOwner\(\) \{\s*return !locked && \(!device \|\| deviceSession\)/);
+  assert.match(playerSrc, /if \(device\) deviceSession=await signedInDevice\(recoveryOwner\);/);
+  assert.match(playerSrc, /function flushRunToServer[\s\S]{0,190}\|\| !verifiedRunSyncOwner\(\)\) return Promise\.resolve\(\);/);
+  assert.match(playerSrc, /if \(runSync && isRunHosted\(\) && verifiedRunSyncOwner\(\) && bundle\.frames\.length\)/);
+  assert.match(playerSrc, /ownerId: \(\) => verifiedRunSyncOwner\(\)/);
+  assert.match(playerSrc, /canSync: \(\) => isRunHosted\(\) && Boolean\(verifiedRunSyncOwner\(\)\)/);
+
+  const storeCss = readFileSync(new URL("../store/store.css", import.meta.url), "utf8");
+  assert.match(storeCss, /#player\[open\]\s*\{[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;[\s\S]*?height:\s*min\(94dvh,\s*920px\);/);
+  const playerCss = readFileSync(new URL("../player/player.css", import.meta.url), "utf8");
+  assert.match(playerCss, /@media \(max-height: 700px\) and \(min-width: 600px\)[\s\S]*?max-width:\s*min\(100%,\s*62dvh\);/);
+});

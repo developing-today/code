@@ -652,6 +652,7 @@ export class IngestionStore {
     const failedIds: string[] = [];
     const rejectedLinkIds: string[] = [];
     let dirty = false;
+    const touchedCheckpoints = new Set<SourceCheckpoint>();
     // A replay batch may contain thousands of deliveries; build each persisted
     // seen list's lookup index once instead of rescanning it for every delivery.
     // A singleton stays on the scan path without allocating an unused index.
@@ -682,7 +683,7 @@ export class IngestionStore {
       if (seenCounts ? seenCounts.has(d.sourceId) : seen.includes(d.sourceId)) {
         duplicates++;
         cp.duplicates++;
-        cp.updatedAt = new Date().toISOString();
+        touchedCheckpoints.add(cp);
         dirty = true;
         continue;
       }
@@ -738,11 +739,16 @@ export class IngestionStore {
       cp.deliveries++;
       cp.lastSourceId = d.sourceId;
       if (!cp.lastEventAt || Date.parse(d.at) >= Date.parse(cp.lastEventAt)) cp.lastEventAt = d.at;
-      cp.updatedAt = new Date().toISOString();
+      touchedCheckpoints.add(cp);
       ingested++;
       dirty = true;
     }
-    if (dirty) await this.persist();
+    if (dirty) {
+      // Checkpoints persist once per batch, so format their shared timestamp once too.
+      const updatedAt = new Date().toISOString();
+      for (const cp of touchedCheckpoints) cp.updatedAt = updatedAt;
+      await this.persist();
+    }
     return { ingested, duplicates, failed, failedIds, rejectedLinkIds };
   }
 

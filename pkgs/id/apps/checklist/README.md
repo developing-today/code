@@ -1,6 +1,6 @@
 # Checklist (checklist)
 
-Offline shared checklists for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the first app of the everyday utility gap suite (#21554).
+Offline shared checklists for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, and the first app of the everyday utility gap suite (#21554).
 
 ## Features
 
@@ -10,7 +10,7 @@ Offline shared checklists for `roc-world`, `roc-web-wasm` and `roc-stdio`, and t
 - New items go to the bottom. `move` gives the item a rank between its new neighbours, and equal ranks fall back to the item id, so every replica shows the same order.
 - A delete wins over concurrent edits of the same item. `clear` deletes the done items of the open list.
 - Several named lists share one log. `filter open` hides done items without changing the list.
-- Pure and deterministic (`purity = "pure"`, no permissions). Snapshot and restore carry every replica's log.
+- Pure and deterministic (`purity = "pure"`, `permissions = ["graph", "graph.read"]`). Snapshot and restore carry every replica's log.
 
 In the web view, add a task with an ID and title, select a task, and choose
 **Edit selected task** to change its title. The unfinished edit stays in that
@@ -33,9 +33,12 @@ All replicas live in one app instance, and `sync` stands in for the network. The
 - `delete <id>`, `clear`
 - `filter all|open`
 - `export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ>`
+- `graph`, `graph export`
 - `sync <from> <to>`, `syncall`
 - `conflicts`
 - `quit`
+
+`graph` returns summary counts (`GRAPH items=<n> lists=<m>`). `graph export` emits newline-delimited `id.checklist/v1` triples (`subject<TAB>predicate<TAB>json_object`) under subject `id.checklist/v1:<encoded_list>:item:<encoded_id>` (percent-encoding bytes outside `[A-Za-z0-9._-]`) with predicates `type`, `list`, `id`, `text`, `done`, and `author` for every live non-deleted item across lists in the current replica (returning `GRAPH_EXPORT empty` when empty). Both the terminal and web views display the exported triples directly until the next command. `records(model)` includes the same triple format under the non-breaking `"graph_records"` JSON field, scoped to the live items of the open list to match `tasks` and `items`.
 
 `export_vtodo` returns a CRLF iCalendar snapshot for the selected list in the
 current replica. An export displays the calendar text directly on the terminal and web; the next command returns to the checklist view. The caller supplies a globally unique UID namespace and an
@@ -62,8 +65,12 @@ not a signed community identity. Only display strings are translatable. Protocol
 help stays protected, and item text, event IDs and action commands are not
 translated.
 
-This packages the inputs for both presenters. Verify the package via Fleet
-with `cargo test --locked -p id-core --test checklist_catalogue` from `pkgs/id`.
+This packages the inputs for both presenters; the packaged Explorer browser
+player also loads these files for an explicit English or Arabic choice on the
+same Checklist release, falling back to English for missing messages while
+keeping guest records and commands language-neutral. Verify the package via
+Fleet with `cargo test --locked -p id-core --test checklist_catalogue` from
+`pkgs/id`.
 
 The browser presenter switches locale at runtime: choose **English** or
 **Arabic overlay (example)** in the web view (or send the `locale en` /
@@ -105,3 +112,10 @@ wrong-seat pin cannot open anything on its own. An available shortcut
 requests a fresh phone-side authorization check, never a checklist edit.
 This is not a Wear OS tile or watchOS complication. Both need native lifecycle,
 accessibility and on-device verification under #22596.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/checklist/app.toml` (`id = "checklist"`, `version = "0.1.0"`, `route = "/checklist"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/checklist-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`core/App.roc` `wants = |_model| "{}"`, while `records` emits `"graph_records"` triples for live items in the open list)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (26 `expect` checks via `roc test pkgs/id/apps/checklist/core/main.roc`)

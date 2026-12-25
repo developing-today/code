@@ -144,8 +144,66 @@ function buttons(id,figures,view,x,y) {
       if(name==="diver") return dy===1?"w":dy===2?"s":"";
       return dy===-1?"w":dy===1?"s":"";
     }
-    default:
-      return "";
+    case "twelve-bridges": {
+      const bridges=list("bridge");
+      const clicked=bridges.find(hit);
+      if(!clicked) return "";
+      if(clicked.selected) return "x";
+      const mover=/\b([AB]) to cross\b/.exec(view)?.[1];
+      if(!mover) return "";
+      const rival=mover==="A"?"B":"A";
+      const islands=list("island");
+      const fromIdx=islands.findIndex(f=>f.value===mover);
+      const rivalIdx=islands.findIndex(f=>f.value===rival);
+      if(fromIdx<0 || rivalIdx<0) return "";
+      const ends=e=>{
+        if(e<6) { const r=Math.floor(e/2), k=e%2; return [r*3+k, r*3+k+1]; }
+        const n=e-6, r=Math.floor(n/3), k=n%3; return [r*3+k, (r+1)*3+k];
+      };
+      const wild=view.includes("cross any bridge");
+      const colorName=/cross a (red|gold|teal) bridge/.exec(view)?.[1];
+      const want=wild?null:{red:"r",gold:"g",teal:"t"}[colorName]||null;
+      const parsed=bridges.map(b=>{
+        const [es,ch]=String(b.value).split(":");
+        return {b,e:Number(es),ch};
+      }).filter(({e})=>{
+        const [u,v]=ends(e);
+        return (u===fromIdx && v!==rivalIdx) || (v===fromIdx && u!==rivalIdx);
+      }).sort((x,y)=>x.e-y.e);
+      const matching=want?parsed.filter(p=>p.ch===want):parsed;
+      const legal=matching.length?matching:parsed;
+      const cur=legal.findIndex(p=>p.b.selected);
+      const dst=legal.findIndex(p=>p.b===clicked);
+      if(cur<0 || dst<0) return "";
+      const len=legal.length;
+      const fwd=(dst-cur+len)%len;
+      const back=(cur-dst+len)%len;
+      return (fwd<=back?"d".repeat(fwd):"a".repeat(back))+"x";
+    }
+    case "vault-dice":
+    case "poker-dice": {
+      const dice=list("die");
+      const to=dice.findIndex(hit);
+      if(to<0) return "";
+      if(dice[to].value==="-") return "x";
+      return cursor(dice,to,5,"z");
+    }
+    case "mirror-market": {
+      const stalls=list("stall");
+      return cursor(stalls,stalls.findIndex(hit),stalls.length,"x");
+    }
+    default: {
+      const cells=list("cell");
+      const from=cells.find(f=>f.selected);
+      const to=cells.find(hit);
+      if(!from || !to) return "";
+      const [fc,fr]=String(from.value).split(",").map(Number);
+      const [tc,tr]=String(to.value).split(",").map(Number);
+      if(![fc,fr,tc,tr].every(Number.isInteger)) return "";
+      const dx=tc-fc, dy=tr-fr;
+      if(Math.abs(dx)+Math.abs(dy)>40) return "";
+      return move(dx,"a","d")+move(dy,"w","s")+"x";
+    }
   }
 }
 

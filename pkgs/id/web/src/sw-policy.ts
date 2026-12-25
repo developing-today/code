@@ -194,8 +194,9 @@ export function offlineBlobResponse(): Response {
 
 /** Drop the oldest entries beyond `max` (Cache.keys() is insertion-ordered). */
 export async function trimCache(cache: Cache, max: number): Promise<void> {
+  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
   const keys = await cache.keys();
-  for (const stale of keys.slice(0, Math.max(0, keys.length - max))) {
+  for (const stale of keys.slice(0, Math.max(0, keys.length - limit))) {
     await cache.delete(stale);
   }
 }
@@ -296,8 +297,12 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     if (forbidsStorage(response)) {
       // The origin withdrew offline storage for this URL. A former visit
       // must not reappear when the connection is later unavailable.
-      const pages = await caches.open(pagesCacheName(manifest));
-      await pages.delete(key);
+      try {
+        const pages = await caches.open(pagesCacheName(manifest));
+        await pages.delete(key);
+      } catch {
+        // CacheStorage may be denied (e.g. private browsing); still return the live page.
+      }
     } else if (isCacheablePageResponse(response)) {
       try {
         const pages = await caches.open(pagesCacheName(manifest));

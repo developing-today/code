@@ -1747,9 +1747,9 @@ func (r *Registry) SaveCache() error {
 	}
 	r.mu.RUnlock()
 
-	if len(cf.Servers) == 0 {
-		return nil
-	}
+	// Persist an empty cache too. If every current catalogue is private
+	// (or otherwise ineligible), leaving an older file in place would let
+	// loadCache resurrect a superseded public catalogue after restart.
 	b, err := json.Marshal(cf)
 	if err != nil {
 		return err
@@ -2013,6 +2013,9 @@ func (r *Registry) Tools(namespaces []string) []ToolInfo {
 // uncallable. Anonymous callers get the unfiltered listing; a keyed
 // caller whose ceiling cannot be resolved gets the resolution error.
 func (r *Registry) NamespacesFor(ctx context.Context, prof config.Profile) ([]NamespaceInfo, error) {
+	if err := r.refreshExpiredCatalogues(ctx); err != nil {
+		return nil, err
+	}
 	infos := r.Namespaces(prof)
 	ceiling, keyed, err := r.ceilingFor(ctx)
 	if err != nil || !keyed || ceiling.allowsAll() {
@@ -2041,7 +2044,30 @@ func (r *Registry) NamespacesFor(ctx context.Context, prof config.Profile) ([]Na
 // unfiltered listing; a keyed caller whose ceiling cannot be resolved
 // gets the resolution error.
 func (r *Registry) ToolsFor(ctx context.Context, namespaces []string) ([]ToolInfo, error) {
+	if err := r.refreshExpiredCatalogues(ctx); err != nil {
+		return nil, err
+	}
 	return r.filterToolsForCeiling(ctx, r.Tools(namespaces))
+}
+
+// refreshExpiredCatalogues ensures normal listing paths do not keep serving a
+// modern catalogue after its upstream freshness deadline. The pool retains
+// its existing stale-on-refetch-error behavior and retries on the next read.
+func (r *Registry) refreshExpiredCatalogues(ctx context.Context) error {
+	r.mu.RLock()
+	pools := make([]*pool.Pool, 0, len(r.order))
+	for _, name := range r.order {
+		if p := r.pools[name]; p != nil && p.SchemaExpired() {
+			pools = append(pools, p)
+		}
+	}
+	r.mu.RUnlock()
+	for _, p := range pools {
+		if _, _, err := p.Schemas(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // filterToolsForCeiling drops every tool the context's ceiling does not

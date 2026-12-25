@@ -142,6 +142,23 @@ fn scope_atoms_and_indirect_locks_follow_the_world_locks() {
 }
 
 #[test]
+fn a_saved_lock_with_an_older_loose_name_still_replays() {
+    let mut core = core();
+    for name in ["   ", "line1\nline2"] {
+        let lock = LockExpr::Role(name.to_owned());
+        assert!(
+            core.validate_admission_lock("world", Verb::Speak, &lock)
+                .is_err(),
+            "a new lock refuses {name:?}"
+        );
+        let version = core.next_lock_version(Verb::Speak);
+        core.restore_lock_set("world", Verb::Speak, lock.clone(), version)
+            .unwrap();
+        assert_eq!(core.admission_lock(Verb::Speak).unwrap().lock, lock);
+    }
+}
+
+#[test]
 fn locks_are_checked_before_they_are_kept() {
     let mut core = core();
     assert!(

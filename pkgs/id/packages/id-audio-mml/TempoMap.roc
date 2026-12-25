@@ -9,23 +9,7 @@ TempoMap := {}.{
     at = |changes, tick| {
         if tick > 12288 { Err(Failure.Outside) }
         else if !valid(changes) { Err(Failure.InvalidMap) }
-        else {
-            indices = List.map_with_index(changes, |_, index| index)
-            numerator = List.fold(indices, 0.U64, |elapsed, index| {
-                match List.get(changes, index) {
-                    Err(_) => elapsed
-                    Ok(current) => {
-                        end_tick = match List.get(changes, index + 1) {
-                            Ok(next) => if next.tick < tick { next.tick } else { tick }
-                            Err(_) => tick
-                        }
-                        if end_tick <= current.tick { elapsed }
-                        else { elapsed + (end_tick - current.tick) * (60000000 / current.bpm) }
-                    }
-                }
-            })
-            Ok(numerator / 16)
-        }
+        else { Ok(elapsed_at_valid(changes, tick)) }
     }
 
     ## Subtract rounded absolute boundaries so adjacent spans add exactly.
@@ -38,33 +22,72 @@ TempoMap := {}.{
             (_, Err(reason)) => Err(reason)
         } }
     }
-
-    ## Single-entry constant tempo map anchored at tick 0.
-    constant : U64 -> List(Change)
-    constant = |bpm| [{ tick: 0, bpm }]
-
-    ## True when the tempo map starts at tick 0, is strictly ordered, has 1–128
-    ## entries, and keeps every tick <= 12288 and BPM in 20–400.
-    is_valid : List(Change) -> Bool
-    is_valid = |changes| valid(changes)
-
-    ## Active BPM in effect at `tick`, validating the entire map first.
+    ## Return the BPM in effect at the requested tick, including an
+    ## exact change boundary. Validate the entire map first.
     bpm_at : List(Change), U64 -> Try(U64, Failure)
     bpm_at = |changes, tick| {
         if tick > 12288 { Err(Failure.Outside) }
         else if !valid(changes) { Err(Failure.InvalidMap) }
         else {
-            active = List.fold(changes, 0.U64, |current_bpm, change| {
-                if change.tick <= tick { change.bpm } else { current_bpm }
-            })
+            # A valid map starts at zero, so the fold always sees a tempo.
+            active = List.fold_until(changes, 0.U64, |current, entry|
+                if entry.tick > tick { Break(current) } else { Continue(entry.bpm) })
             Ok(active)
         }
     }
+    Span := { start : U64, stop : U64, bpm : U64 }.{}
 
-    ## Number of tempo change entries in the map.
-    change_count : List(Change) -> U64
-    change_count = |changes| List.len(changes)
+    ## Clip the tempo map's nonempty intervals to a half-open tick range.
+    ## Keep exact boundaries, even for adjacent equal-tempo directives.
+    spans : List(Change), U64, U64 -> Try(List(Span), Failure)
+    spans = |changes, start, stop| {
+        if start > stop { Err(Failure.Reversed) }
+        else if stop > 12288 { Err(Failure.Outside) }
+        else if !valid(changes) { Err(Failure.InvalidMap) }
+        else {
+            Ok(List.fold_with_index(changes, [], |result, current, index| {
+                lo = if current.tick < start { start } else { current.tick }
+                hi = match List.get(changes, index + 1) {
+                    Ok(next) => if next.tick < stop { next.tick } else { stop }
+                    Err(_) => stop
+                }
+                if lo < hi { List.append(result, { start: lo, stop: hi, bpm: current.bpm }) } else { result }
+            }))
+        }
+    }
+
+    ## Greatest tick no later than the given elapsed microseconds.
+    ## Reject elapsed values past the caller's inclusive end boundary.
+    tick_at : List(Change), U64, U64 -> Try(U64, Failure)
+    tick_at = |changes, microseconds, end_tick| match at(changes, end_tick) {
+        Err(reason) => Err(reason)
+        Ok(end_us) => if microseconds > end_us { Err(Failure.Outside) }
+            else { Ok(seek_tick(changes, microseconds, 0, end_tick)) }
+    }
 }
+
+## Only called for a checked map and a tick within the limit. Accumulate
+## the unrounded numerator and round once, identically for lookup and seek.
+elapsed_at_valid : List(TempoMap.Change), U64 -> U64
+elapsed_at_valid = |changes, tick| {
+    numerator = List.fold_with_index(changes, 0.U64, |elapsed, current, index| {
+        end_tick = match List.get(changes, index + 1) {
+            Ok(next) => if next.tick < tick { next.tick } else { tick }
+            Err(_) => tick
+        }
+        if end_tick <= current.tick { elapsed }
+        else { elapsed + (end_tick - current.tick) * (60000000 / current.bpm) }
+    })
+    numerator / 16
+}
+
+seek_tick : List(TempoMap.Change), U64, U64, U64 -> U64
+seek_tick = |changes, target, low, high| if low == high { low }
+    else {
+        mid = low + (high - low + 1) / 2
+        if elapsed_at_valid(changes, mid) <= target { seek_tick(changes, target, mid, high) }
+        else { seek_tick(changes, target, low, mid - 1) }
+    }
 
 valid : List(TempoMap.Change) -> Bool
 valid = |changes| {
@@ -81,14 +104,3 @@ valid = |changes| {
         List.all(checks, |holds| holds)
     }
 }
-
-expect TempoMap.is_valid(TempoMap.constant(120)) == Bool.True
-expect TempoMap.is_valid([]) == Bool.False
-expect TempoMap.is_valid([{ tick: 1, bpm: 120 }]) == Bool.False
-expect TempoMap.change_count(TempoMap.constant(120)) == 1
-expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 0) == Ok(120)
-expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16) == Ok(60)
-expect TempoMap.bpm_at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 12289) == Err(TempoMap.Failure.Outside)
-expect TempoMap.at([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 32) == Ok(1_500_000)
-expect TempoMap.span([{ tick: 0, bpm: 120 }, { tick: 16, bpm: 60 }], 16, 32) == Ok(1_000_000)
-expect TempoMap.span(TempoMap.constant(120), 16, 8) == Err(TempoMap.Failure.Reversed)

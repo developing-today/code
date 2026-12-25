@@ -269,3 +269,37 @@ expect {
     expected = List.prepend(List.map(List.take_first(Bag.draw(55).pieces, 2), preview_id), 3)
     List.map(Game.next_three(edge), preview_id) == expected and List.len(Game.next_three(out)) == 0
 }
+
+clear_moves : List(Replay.Move)
+clear_moves = [drop_at(0), drop_at(2), drop_at(5), { facing: PieceCells.Facing.Reverse, column: 7 }]
+
+expect match Score.audit(0, clear_moves) {
+    Ok(result) => result.summary.points == 242 and result.summary.lines == 1 and result.summary.turns == 4 and
+        result.drop_points == 142 and result.clear_points == 100 and result.singles == 1 and
+        result.doubles == 0 and result.triples == 0 and result.quads == 0 and result.best_clear_streak == 1
+    Err(_) => Bool.False
+}
+
+expect match Score.audit(0, [drop_at(0), drop_at(4)]) {
+    Ok(result) => result.drop_points == 72 and result.clear_points == 0 and result.summary.points == 72 and
+        result.singles == 0 and result.doubles == 0 and result.triples == 0 and result.quads == 0 and
+        result.best_clear_streak == 0
+    Err(_) => Bool.False
+}
+
+expect match Score.audit(0, []) {
+    Ok(result) => result.drop_points == 0 and result.clear_points == 0 and result.summary.lines == 0 and result.summary.turns == 0
+    Err(_) => Bool.False
+}
+
+expect match (Score.audit(0, [drop_at(0), drop_at(9)]), Score.audit(0, List.repeat(drop_at(0), 257))) {
+    (Err(Replay.Failure.InvalidAt({ index, reason: Game.Failure.InvalidDrop })), Err(Replay.Failure.TooManyMoves)) => index == 1
+    _ => Bool.False
+}
+
+expect match (Score.audit(0, clear_moves), Score.evaluate(0, clear_moves)) {
+    (Ok(audit), Ok(ordinary)) => audit.summary.points == ordinary.points and
+        audit.summary.lines == ordinary.lines and audit.summary.turns == ordinary.turns and
+        audit.drop_points + audit.clear_points == audit.summary.points
+    _ => Bool.False
+}

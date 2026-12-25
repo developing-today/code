@@ -126,7 +126,7 @@ func (c *Client) beginRelay(r *Relay, params json.RawMessage) (json.RawMessage, 
 		token = fmt.Sprintf("mcpx-%d", c.relaySeq.Add(1))
 		meta["progressToken"], _ = json.Marshal(token)
 	}
-	if c.metaVersion != "" && r.LogLevel != "" {
+	if c.Metadata().MetaVersion != "" && r.LogLevel != "" {
 		// 2026-07-28 logs only for a request that names a level. The more
 		// verbose of the host's and the daemon's own wins, so neither loses
 		// what it asked for; OnMessage filters back down to the host's.

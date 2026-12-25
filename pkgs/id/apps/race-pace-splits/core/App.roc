@@ -1,5 +1,8 @@
 import kit.Commands
 import kit.Panel
+import util.Workspace
+import util.WorkspaceModes
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -28,6 +31,35 @@ App := {}.{
     }
 }
 
+ViewMode : [
+    Calc,
+    Presets,
+    History,
+    Compare,
+    Export([Csv, Md, Json, Graph]),
+]
+
+PaceParams : {
+    secs : U64,
+    km : U64,
+    label : Str,
+    message : Str,
+}
+
+Model : {
+    secs : U64,
+    km : U64,
+    workspace : Workspace.State,
+    mode : ViewMode,
+    message : Str,
+    ok : Bool,
+}
+
+title = "Race Pace & Split Calculator"
+app_id = "race-pace-splits"
+help = "Enter pace 50:00 10 for the per-kilometre splits of a 50:00 10 km race, or predict 50:00 10 20 for an even-pace 20 km prediction from a 10 km time."
+workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
+
 wants : Model -> Str
 wants = |_model| "{}"
 
@@ -38,7 +70,7 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example or help (presets, history, compare, undo/redo, export)")
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -46,60 +78,142 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 4000) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 4000 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Work out a race pace with pace followed by a finish time and distance in kilometres. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
-
-Model : { secs : U64, km : U64, message : Str, ok : Bool }
-
-title = "Race Pace & Split Calculator"
-app_id = "race-pace-splits"
-help = "Enter pace 50:00 10 for the per-kilometre splits of a 50:00 10 km race, or predict 50:00 10 20 for an even-pace 20 km prediction from a 10 km time."
+update = |model, _pid, raw| Commands.dispatch(model, raw, 4000, "Work out a race pace with pace followed by a finish time and distance in kilometres. ${help} ${workspace_help}", { reset: init, example, apply })
 
 init : U64 -> Model
-init = |_seed| { secs: 0, km: 0, message: help, ok: Bool.True }
+init = |_seed| {
+    secs: 0,
+    km: 0,
+    workspace: Workspace.initial(Workspace.default_history_cap),
+    mode: Calc,
+    message: help,
+    ok: Bool.True,
+}
 
 example : Model -> Model
 example = |model| apply(model, ["pace", "50:00", "10"])
 
 apply : Model, List(Str) -> Model
-apply = |model, words| {
-    if arg(words, 0) == "pace" and List.len(words) == 3 {
-        match parse_time(arg(words, 1)) {
+apply = |model, words| match try_workspace(model, words) {
+    Ok(next) => next
+    Err(NotWorkspace) => apply_calc(model, words)
+}
+
+parse_pace_cmd : List(Str) -> Try(PaceParams, Str)
+parse_pace_cmd = |words| {
+    if Commands.arg(words, 0) == "pace" and List.len(words) == 3 {
+        match parse_time(Commands.arg(words, 1)) {
             Ok(secs) =>
-                match parse_km(arg(words, 2)) {
-                    Ok(km) => { secs: secs, km: km, ok: Bool.True, message: "Splits below." }
-                    Err(_) => { ..model, ok: Bool.False, message: "Enter a whole distance in kilometres from 1 to 200 after the finish time." }
+                match parse_km(Commands.arg(words, 2)) {
+                    Ok(km) => Ok({ secs, km, label: "pace", message: "Splits below." })
+                    Err(_) => Err("Enter a whole distance in kilometres from 1 to 200 after the finish time.")
                 }
 
-            Err(_) => { ..model, ok: Bool.False, message: "Enter a finish time as minutes:seconds (50:00) or hours:minutes:seconds (1:30:00)." }
+            Err(_) => Err("Enter a finish time as minutes:seconds (50:00) or hours:minutes:seconds (1:30:00).")
         }
-    } else if arg(words, 0) == "predict" and List.len(words) == 4 {
-        match parse_time(arg(words, 1)) {
+    } else if Commands.arg(words, 0) == "predict" and List.len(words) == 4 {
+        match parse_time(Commands.arg(words, 1)) {
             Ok(secs) =>
-                match parse_km(arg(words, 2)) {
+                match parse_km(Commands.arg(words, 2)) {
                     Ok(from_km) =>
-                        match parse_km(arg(words, 3)) {
-                            Ok(to_km) => { secs: secs * to_km / from_km, km: to_km, ok: Bool.True, message: "Even-pace prediction below." }
-                            Err(_) => { ..model, ok: Bool.False, message: "Enter a whole target distance in kilometres from 1 to 200." }
+                        match parse_km(Commands.arg(words, 3)) {
+                            Ok(to_km) => Ok({ secs: secs * to_km / from_km, km: to_km, label: "predict", message: "Even-pace prediction below." })
+                            Err(_) => Err("Enter a whole target distance in kilometres from 1 to 200.")
                         }
 
-                    Err(_) => { ..model, ok: Bool.False, message: "Enter a whole source distance in kilometres from 1 to 200." }
+                    Err(_) => Err("Enter a whole source distance in kilometres from 1 to 200.")
                 }
 
-            Err(_) => { ..model, ok: Bool.False, message: "Enter a finish time as minutes:seconds (50:00) or hours:minutes:seconds (1:30:00)." }
+            Err(_) => Err("Enter a finish time as minutes:seconds (50:00) or hours:minutes:seconds (1:30:00).")
         }
     } else {
-        { ..model, ok: Bool.False, message: "Try pace followed by a finish time and kilometres, or predict followed by a time and two distances." }
+        Err("Try pace followed by a finish time and kilometres, or predict followed by a time and two distances.")
+    }
+}
+
+pace_label_for : U64, U64 -> Str
+pace_label_for = |secs, km| {
+    base = secs / km
+    rem = secs % km
+    if rem == 0 {
+        "${fmt(base)} per km"
+    } else {
+        "${fmt(base)}-${fmt(base + 1)} per km"
+    }
+}
+
+summary_for_pace : U64, U64 -> Str
+summary_for_pace = |secs, km|
+    "Finish: ${fmt(secs)} for ${km.to_str()} km | Target pace: ${pace_label_for(secs, km)}"
+
+apply_calc : Model, List(Str) -> Model
+apply_calc = |model, words| match parse_pace_cmd(words) {
+    Err(msg) => { ..model, mode: Calc, ok: Bool.False, message: msg }
+    Ok(p) => {
+        input = "pace ${fmt(p.secs)} ${p.km.to_str()}"
+        summary = summary_for_pace(p.secs, p.km)
+        ws1 = Workspace.commit(model.workspace, { input, summary })
+        ws2 = Workspace.record_entry(ws1, p.label, input, summary)
+        {
+            secs: p.secs,
+            km: p.km,
+            workspace: ws2,
+            mode: Calc,
+            ok: Bool.True,
+            message: p.message,
+        }
+    }
+}
+
+load_active_fields : Model, Workspace.State, Str -> Model
+load_active_fields = |model, ws, msg| {
+    if Str.is_empty(ws.active.input) {
+        { ..model, secs: 0, km: 0, workspace: ws, mode: Calc, ok: Bool.True, message: msg }
+    } else {
+        match parse_pace_cmd(Str.split_on(ws.active.input, " ")) {
+            Ok(p) => { secs: p.secs, km: p.km, workspace: ws, mode: Calc, ok: Bool.True, message: msg }
+            Err(_) => { ..model, workspace: ws, mode: Calc, ok: Bool.False, message: "Stored snapshot could not be parsed." }
+        }
+    }
+}
+
+try_workspace : Model, List(Str) -> Try(Model, [NotWorkspace])
+try_workspace = |model, words| WorkspaceModes.apply(model, words, { preset: handle_preset, pin: handle_pin, restore: load_active_fields, presets_message })
+
+handle_preset : Model, List(Str) -> Model
+handle_preset = |model, words| WorkspaceModes.preset(model, words, "Run a pace or predict calculation", load_active_fields)
+
+handle_pin : Model, List(Str) -> Model
+handle_pin = |model, words| WorkspaceModes.pin(model, words, "Run a pace or predict calculation")
+
+presets_message : Workspace.State -> Str
+presets_message = |ws| {
+    count = List.len(Workspace.list_presets(ws))
+    if count == 0 { "No presets saved." } else { "Showing ${count.to_str()} saved preset(s)." }
+}
+
+compare_lines : Workspace.State -> List(Str)
+compare_lines = |ws| {
+    slot_a_line = match ws.slot_a {
+        Empty => "Slot A: (empty)"
+        Pinned(e) => "Slot A (#${e.seq.to_str()}): ${e.input} -> ${e.summary}"
+    }
+    slot_b_line = match ws.slot_b {
+        Empty => "Slot B: (empty)"
+        Pinned(e) => "Slot B (#${e.seq.to_str()}): ${e.input} -> ${e.summary}"
+    }
+    match (ws.slot_a, ws.slot_b) {
+        (Pinned(a), Pinned(b)) =>
+            match (parse_pace_cmd(Str.split_on(a.input, " ")), parse_pace_cmd(Str.split_on(b.input, " "))) {
+                (Ok(pa), Ok(pb)) => [
+                    slot_a_line,
+                    slot_b_line,
+                    "Finish: A=${fmt(pa.secs)}, B=${fmt(pb.secs)} | Pace: A=${pace_label_for(pa.secs, pa.km)}, B=${pace_label_for(pb.secs, pb.km)}",
+                ]
+                _ => [slot_a_line, slot_b_line]
+            }
+        _ => [slot_a_line, slot_b_line]
     }
 }
 
@@ -163,29 +277,50 @@ fmt = |secs| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 ## Even splits: each kilometre takes secs/km seconds, with the first
 ## (secs % km) splits one second longer, so the cumulative split times
 ## sum exactly to the finish time.
 lines : Model -> List(Str)
-lines = |model| {
-    if model.km == 0 {
-        []
-    } else {
-        base = model.secs / model.km
-        rem = model.secs % model.km
-        pace_line = if rem == 0 {
-            "Target pace: ${fmt(base)} per km"
+lines = |model| match model.mode {
+    Calc => {
+        if model.km == 0 {
+            []
         } else {
-            "Target pace: ${fmt(base)}-${fmt(base + 1)} per km"
+            base = model.secs / model.km
+            rem = model.secs % model.km
+            header = [
+                "Finish: ${fmt(model.secs)} for ${model.km.to_str()} km",
+                "Target pace: ${pace_label_for(model.secs, model.km)}",
+            ]
+            splits = split_lines(model.km, base, rem, 1, 0, [])
+            List.concat(List.concat(header, splits), ["Total: ${fmt(model.secs)}"])
         }
-        header = [
-            "Finish: ${fmt(model.secs)} for ${model.km.to_str()} km",
-            pace_line,
-        ]
-        splits = split_lines(model.km, base, rem, 1, 0, [])
-        List.concat(List.concat(header, splits), ["Total: ${fmt(model.secs)}"])
+    }
+    Presets => {
+        presets = Workspace.list_presets(model.workspace)
+        if List.is_empty(presets) {
+            ["No saved presets. Use preset save <name>."]
+        } else {
+            List.map(presets, |p| "${p.name}: ${p.input} -> ${p.summary}")
+        }
+    }
+    History => {
+        entries = Workspace.recent_entries(model.workspace)
+        if List.is_empty(entries) {
+            ["No history entries yet."]
+        } else {
+            List.map(entries, |e| "#${e.seq.to_str()} [${e.label}] ${e.input} -> ${e.summary}")
+        }
+    }
+    Compare => compare_lines(model.workspace)
+    Export(Csv) => Str.split_on(Workspace.to_csv(model.workspace), "\n")
+    Export(Md) => Str.split_on(Workspace.to_markdown(model.workspace), "\n")
+    Export(Json) => [Workspace.to_json(model.workspace)]
+    Export(Graph) => {
+        out = Workspace.to_graph_records(model.workspace, app_id)
+        if Str.is_empty(out) { ["No graph records yet."] } else { Str.split_on(out, "\n") }
     }
 }
 
@@ -222,3 +357,87 @@ expect !update(init(0), 1, "stroll 50:00 10").ok
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect Str.contains(records(example(init(0))), "Km 10: 50:00")
 expect Str.contains(view(example(init(0))), "Race Pace & Split Calculator")
+
+## Workspace oracle: presets save/list/load/delete round-trip.
+expect {
+    m0 = example(init(0))
+    m1 = update(m0, 1, "preset save tenk")
+    m2 = update(m1, 1, "pace 20:00 5")
+    m3 = update(m2, 1, "presets")
+    m4 = update(m3, 1, "preset load tenk")
+    m5 = update(m4, 1, "preset del tenk")
+    m1.ok and
+        m4.ok and
+        m5.ok and
+        List.any(lines(m3), |l| Str.contains(l, "tenk: pace 50:00 10")) and
+        lines(m4) == lines(m0) and
+        List.is_empty(Workspace.list_presets(m5.workspace)) and
+        !update(m5, 1, "preset load tenk").ok
+}
+
+## Workspace oracle: history newest-first preserves predict label and clear keeps pins/presets.
+expect {
+    m1 = example(init(0))
+    m2 = update(m1, 1, "pin a")
+    m3 = update(m2, 1, "preset save goal")
+    m4 = update(m3, 1, "predict 50:00 10 20")
+    hist = update(m4, 1, "history")
+    cleared = update(hist, 1, "history clear")
+    entries = lines(hist)
+    List.len(entries) == 2 and
+        Str.starts_with(List.get(entries, 0) ?? "", "#2 [predict]") and
+        Str.starts_with(List.get(entries, 1) ?? "", "#1 [pace]") and
+        cleared.ok and
+        List.is_empty(Workspace.recent_entries(cleared.workspace)) and
+        List.len(Workspace.list_presets(cleared.workspace)) == 1 and
+        cleared.workspace.slot_a != Empty
+}
+
+## Workspace oracle: A/B compare shows finish times and paces for both slots.
+expect {
+    m1 = update(example(init(0)), 1, "pin a")
+    m2 = update(m1, 1, "pace 20:00 5")
+    m3 = update(m2, 1, "pin b")
+    cmp = update(m3, 1, "compare")
+    cmp_lines = lines(cmp)
+    cmp.ok and
+        Workspace.has_comparison(cmp.workspace) and
+        List.any(cmp_lines, |l| Str.contains(l, "Finish: A=50:00, B=20:00")) and
+        List.any(cmp_lines, |l| Str.contains(l, "Pace: A=5:00 per km, B=4:00 per km"))
+}
+
+## Workspace oracle: undo/redo restores domain state without pushing history.
+expect {
+    m1 = example(init(0))
+    m2 = update(m1, 1, "pace 20:00 5")
+    m3 = update(m2, 1, "undo")
+    m4 = update(m3, 1, "redo")
+    m3.ok and
+        m4.ok and
+        snapshot(m3) == "pace 50:00 10" and
+        snapshot(m4) == "pace 20:00 5" and
+        List.len(Workspace.recent_entries(m4.workspace)) == 2 and
+        !update(init(0), 1, "undo").ok and
+        !update(m1, 1, "redo").ok
+}
+
+## Workspace oracle: csv/md/json/graph exports emit expected format markers.
+expect {
+    m1 = update(example(init(0)), 1, "preset save easy")
+    csv = Str.join_with(lines(update(m1, 1, "export csv")), "\n")
+    md = Str.join_with(lines(update(m1, 1, "export md")), "\n")
+    js = Str.join_with(lines(update(m1, 1, "export json")), "\n")
+    gr = Str.join_with(lines(update(m1, 1, "export graph")), "\n")
+    Str.starts_with(csv, "kind,seq,name_or_label,input,summary") and
+        Str.contains(csv, "easy") and
+        Str.starts_with(md, "# Workspace") and
+        Str.contains(md, "## Presets") and
+        Str.starts_with(js, "{\"schema\":\"id.utility-workspace/v1\"") and
+        Str.contains(gr, "id.utility/v1:race-pace-splits:preset:easy")
+}
+
+## Workspace oracle: legacy snapshot round-trip.
+expect {
+    legacy = restore("pace 50:00 10")
+    legacy.ok and legacy == example(init(0))
+}

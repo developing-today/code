@@ -1,4 +1,9 @@
 import lib.RocJson
+import lib.Pointer
+import replay.Overlay
+import graph.Graph
+import lib.RocList
+import lib.RocText
 
 ## Sokoban Episodes: push every crate onto a goal. Walls block, crates can
 ## only be pushed (never pulled) and only one at a time.
@@ -34,6 +39,7 @@ Model : {
     history : List(Str),
     best : List(U64),
     won : Bool,
+    inspect : Str,
 }
 
 Game := {}.{
@@ -96,6 +102,7 @@ init = |seed| {
         history: [],
         best: List.repeat(0, episode_count),
         won: Bool.False,
+        inspect: "",
     }
     board(blank, seed % episode_count)
 }
@@ -108,8 +115,8 @@ board = |model, ep| {
     bytes = List.map(level.rows, Str.to_utf8)
     h = List.len(bytes)
     w = List.fold(bytes, 0, |acc, row| if List.len(row) > acc { List.len(row) } else { acc })
-    cells = List.map(range(0, w * h), |i| List.get(List.get(bytes, i / w) ?? [], i % w) ?? 32)
-    spots = |wanted| List.keep_if(range(0, w * h), |i| List.contains(wanted, List.get(cells, i) ?? 32))
+    cells = List.map(RocList.range(0, w * h), |i| List.get(List.get(bytes, i / w) ?? [], i % w) ?? 32)
+    spots = |wanted| List.keep_if(RocList.range(0, w * h), |i| List.contains(wanted, List.get(cells, i) ?? 32))
     {
         ..model,
         episode: ep,
@@ -123,6 +130,7 @@ board = |model, ep| {
         pushes: 0,
         undo: [],
         won: Bool.False,
+        inspect: "",
     }
 }
 
@@ -174,11 +182,15 @@ deadlocked = |model| !(List.all(model.boxes, |b| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "" {
         model
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
+    } else if List.len(args) == 1 and command == "trace" {
+        { ..model, inspect: if model.inspect == "trace" { "" } else { "trace" } }
+    } else if List.len(args) == 1 and command == "graph" {
+        { ..model, inspect: if model.inspect == "graph" { "" } else { "graph" } }
     } else if command == "new" and List.len(args) == 2 {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => init(seed)
@@ -189,7 +201,7 @@ update = |model, _player, raw| {
     } else if List.len(args) == 1 and is_run(command) {
         apply(model, command)
     } else {
-        apply(model, Str.join_with(List.map(args, lower), " "))
+        apply(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -212,7 +224,7 @@ apply = |model, command| {
             Err(e) => Err(e)
         })
         match done {
-            Ok(m) => m
+            Ok(m) => { ..m, inspect: "" }
             Err(_) => model
         }
     } else if command == "undo" {
@@ -229,6 +241,7 @@ apply = |model, command| {
                         pushes: prev.pushes,
                         undo: List.drop_last(model.undo, 1),
                         history: List.append(model.history, "undo"),
+                        inspect: "",
                     }
                 }
             }
@@ -239,7 +252,7 @@ apply = |model, command| {
             model
         } else {
             fresh = board(model, model.episode)
-            { ..fresh, history: List.append(model.history, "restart") }
+            { ..fresh, history: List.append(model.history, "restart"), inspect: "" }
         }
     } else {
         args = Str.split_on(command, " ")
@@ -252,7 +265,7 @@ apply = |model, command| {
                         model
                     } else {
                         fresh = board(model, k - 1)
-                        { ..fresh, history: List.append(model.history, "episode ${k.to_str()}") }
+                        { ..fresh, history: List.append(model.history, "episode ${k.to_str()}"), inspect: "" }
                     }
                 }
                 Err(_) => model
@@ -298,7 +311,7 @@ moved : Model, Str, U64, List(U64), U64 -> Model
 moved = |model, dir, player, boxes, pushes| {
     prev = { player: model.player, boxes: model.boxes, moves: model.moves, pushes: model.pushes }
     moves = model.moves + 1
-    next = { ..model, player, boxes, moves, pushes, undo: List.append(model.undo, prev), history: List.append(model.history, dir) }
+    next = { ..model, player, boxes, moves, pushes, undo: List.append(model.undo, prev), history: List.append(model.history, dir), inspect: "" }
     won = List.all(boxes, |b| is_goal(next, b))
     if won {
         old = List.get(model.best, model.episode) ?? 0
@@ -313,9 +326,10 @@ moved = |model, dir, player, boxes, pushes| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        valid = tap.release and tap.is_click and tap.button == "primary"
+        x = tap.x
+        y = tap.y
         if !valid or x >= model.width or y >= model.height {
             model
         } else {
@@ -327,6 +341,114 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
         }
     }
     Err(_) => model
+}
+
+## ---- replay overlay & graph export ---------------------------------------------
+
+frame_of : Model, U64, Str -> Overlay.Frame
+frame_of = |m, tick, state| {
+    tick: tick,
+    x: U64.to_i64_wrap(m.player % m.width),
+    y: U64.to_i64_wrap(m.player / m.width),
+    state: state,
+}
+
+close_attempt : Model, U64, List(Overlay.Frame), U64, Str -> Overlay.Attempt
+close_attempt = |m, num, frames, tick, fallback_cause| {
+    outcome : Overlay.Outcome
+    outcome = if m.won {
+        Cleared
+    } else {
+        cause = if deadlocked(m) { "deadlock" } else { fallback_cause }
+        Failed({
+            tick: tick,
+            x: U64.to_i64_wrap(m.player % m.width),
+            y: U64.to_i64_wrap(m.player / m.width),
+            cause: cause,
+        })
+    }
+    {
+        attempt_id: "sokoban-ep${(m.episode + 1).to_str()}-a${num.to_str()}",
+        player_id: "p1",
+        label: "Ep${(m.episode + 1).to_str()} #${num.to_str()}",
+        seed: m.seed,
+        frames: frames,
+        outcome: outcome,
+    }
+}
+
+build_timeline : Model -> Overlay.Timeline
+build_timeline = |model| {
+    start = init(model.seed)
+    acc0 = {
+        sim: start,
+        timeline: Overlay.empty,
+        attempt_num: 1,
+        tick: 0,
+        frames: [frame_of(start, 0, "spawn")],
+    }
+    done = List.fold(model.history, acc0, |acc, cmd| {
+        if cmd == "restart" {
+            finished = close_attempt(acc.sim, acc.attempt_num, acc.frames, acc.tick, "restart")
+            next_sim = board(acc.sim, acc.sim.episode)
+            {
+                sim: next_sim,
+                timeline: Overlay.add_attempt(acc.timeline, finished),
+                attempt_num: acc.attempt_num + 1,
+                tick: 0,
+                frames: [frame_of(next_sim, 0, "spawn")],
+            }
+        } else if Str.starts_with(cmd, "episode ") {
+            finished = close_attempt(acc.sim, acc.attempt_num, acc.frames, acc.tick, "episode_change")
+            next_sim = apply(acc.sim, cmd)
+            {
+                sim: next_sim,
+                timeline: Overlay.add_attempt(acc.timeline, finished),
+                attempt_num: acc.attempt_num + 1,
+                tick: 0,
+                frames: [frame_of(next_sim, 0, "spawn")],
+            }
+        } else {
+            next_sim = apply(acc.sim, cmd)
+            next_tick = acc.tick + 1
+            state =
+                if cmd == "undo" { "undo" }
+                else if next_sim.won { "cleared" }
+                else if deadlocked(next_sim) { "deadlock" }
+                else if next_sim.pushes > acc.sim.pushes { "push" }
+                else { "move" }
+            {
+                ..acc,
+                sim: next_sim,
+                tick: next_tick,
+                frames: List.append(acc.frames, frame_of(next_sim, next_tick, state)),
+            }
+        }
+    })
+    Overlay.add_attempt(done.timeline, close_attempt(done.sim, done.attempt_num, done.frames, done.tick, "in_progress"))
+}
+
+replay_trace_json : Model -> Str
+replay_trace_json = |model| Overlay.encode_json(build_timeline(model))
+
+graph_records_json : Model -> Str
+graph_records_json = |model| {
+    trace = replay_trace_json(model)
+    ops : List(Graph.Operation)
+    ops = [
+        Document("sokoban:replay:ep${(model.episode + 1).to_str()}:seed${model.seed.to_str()}", trace),
+        TextProperty("$0", "schema", "id.replay-overlay/v1"),
+        TextProperty("$0", "app_id", "sokoban"),
+        TextProperty("$0", "episode_name", episode_name(model.episode)),
+        IntProperty("$0", "episode", U64.to_i64_wrap(model.episode + 1)),
+        IntProperty("$0", "seed", U64.to_i64_wrap(model.seed)),
+        BoolProperty("$0", "won", model.won),
+        Link("$0", "produced_by", "sokoban", "attempt-trace", Bool.False),
+    ]
+    match Graph.plan(ops) {
+        Ok(json) => json
+        Err(_) => "{\"operations\":[]}"
+    }
 }
 
 ## ---- views -------------------------------------------------------------------
@@ -348,7 +470,7 @@ cell_char = |model, i| {
 }
 
 grid_rows : Model -> List(Str)
-grid_rows = |model| List.map(range(0, model.height), |y| Str.join_with(List.map(range(0, model.width), |x| cell_char(model, y * model.width + x)), ""))
+grid_rows = |model| List.map(RocList.range(0, model.height), |y| Str.join_with(List.map(RocList.range(0, model.width), |x| cell_char(model, y * model.width + x)), ""))
 
 episode_name : U64 -> Str
 episode_name = |ep| (List.get(episodes, ep) ?? { name: "", rows: [] }).name
@@ -358,23 +480,29 @@ best_text = |v| if v == 0 { "-" } else { v.to_str() }
 
 view : Model -> Str
 view = |model| {
-    title = "SOKOBAN episode ${(model.episode + 1).to_str()}/${episode_count.to_str()} ${episode_name(model.episode)} seed=${model.seed.to_str()}"
-    counts = "Moves ${model.moves.to_str()} - pushes ${model.pushes.to_str()} - crates on goals ${on_goals(model).to_str()}/${List.len(model.boxes).to_str()}"
-    bests = "Best moves: ${Str.join_with(List.map_with_index(model.best, |v, i| "${(i + 1).to_str()}:${best_text(v)}"), " ")}"
-    status =
-        if model.won {
-            if model.episode + 1 < episode_count {
-                "EPISODE CLEARED in ${model.moves.to_str()} moves. Type episode ${(model.episode + 2).to_str()} for the next one."
+    if model.inspect == "trace" {
+        replay_trace_json(model)
+    } else if model.inspect == "graph" {
+        graph_records_json(model)
+    } else {
+        title = "SOKOBAN episode ${(model.episode + 1).to_str()}/${episode_count.to_str()} ${episode_name(model.episode)} seed=${model.seed.to_str()}"
+        counts = "Moves ${model.moves.to_str()} - pushes ${model.pushes.to_str()} - crates on goals ${on_goals(model).to_str()}/${List.len(model.boxes).to_str()}"
+        bests = "Best moves: ${Str.join_with(List.map_with_index(model.best, |v, i| "${(i + 1).to_str()}:${best_text(v)}"), " ")}"
+        status =
+            if model.won {
+                if model.episode + 1 < episode_count {
+                    "EPISODE CLEARED in ${model.moves.to_str()} moves. Type episode ${(model.episode + 2).to_str()} for the next one."
+                } else {
+                    "EPISODE CLEARED in ${model.moves.to_str()} moves. That was the last episode."
+                }
+            } else if deadlocked(model) {
+                "Stuck: a crate is pressed into a corner off its goal. Undo or restart."
             } else {
-                "EPISODE CLEARED in ${model.moves.to_str()} moves. That was the last episode."
+                "Push every crate ($) onto a goal (.)"
             }
-        } else if deadlocked(model) {
-            "Stuck: a crate is pressed into a corner off its goal. Undo or restart."
-        } else {
-            "Push every crate ($) onto a goal (.)"
-        }
-    help = "u|d|l|r or a run like uurd, undo, restart, episode <1-${episode_count.to_str()}>, new <seed>"
-    Str.join_with(List.concat(List.concat([title], grid_rows(model)), [counts, bests, status, help]), "\n")
+        help = "u|d|l|r or a run like uurd, undo, restart, episode <1-${episode_count.to_str()}>, trace, graph, new <seed>"
+        Str.join_with(List.concat(List.concat([title], grid_rows(model)), [counts, bests, status, help]), "\n")
+    }
 }
 
 layout : Model, U64, U64 -> Str
@@ -386,35 +514,48 @@ wants = |_model| "{}"
 ## The public projection. Sokoban has no hidden information: the whole
 ## warehouse is shown.
 records : Model -> Str
-records = |model| encode(
-    RocJson.Object([
-        { key: "app_id", value: RocJson.String("sokoban") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "episode", value: RocJson.Number((model.episode + 1).to_str()) },
-        { key: "episodes", value: RocJson.Number(episode_count.to_str()) },
-        { key: "name", value: RocJson.String(episode_name(model.episode)) },
-        { key: "rows", value: json_strings(grid_rows(model)) },
-        { key: "width", value: RocJson.Number(model.width.to_str()) },
-        { key: "height", value: RocJson.Number(model.height.to_str()) },
-        { key: "moves", value: RocJson.Number(model.moves.to_str()) },
-        { key: "pushes", value: RocJson.Number(model.pushes.to_str()) },
-        { key: "on_goals", value: RocJson.Number(on_goals(model).to_str()) },
-        { key: "crates", value: RocJson.Number(List.len(model.boxes).to_str()) },
-        { key: "deadlock", value: RocJson.Bool(deadlocked(model)) },
-        { key: "best", value: RocJson.Array(List.map(model.best, |v| RocJson.Number(v.to_str()))) },
-        { key: "won", value: RocJson.Bool(model.won) },
-        {
-            key: "app_result",
-            value: RocJson.Object([
-                { key: "app_id", value: RocJson.String("sokoban") },
-                { key: "result_kind", value: RocJson.String("completion") },
-                { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("episode ${(model.episode + 1).to_str()} in ${model.moves.to_str()} moves, ${model.pushes.to_str()} pushes") },
-            ]),
-        },
-    ]),
-)
+records = |model| {
+    trace_val = match RocJson.decode(replay_trace_json(model)) {
+        Ok(v) => v
+        Err(_) => RocJson.Object([])
+    }
+    graph_val = match RocJson.decode(graph_records_json(model)) {
+        Ok(v) => v
+        Err(_) => RocJson.Object([{ key: "operations", value: RocJson.Array([]) }])
+    }
+    RocJson.encode_or(
+        RocJson.Object([
+            { key: "app_id", value: RocJson.String("sokoban") },
+            { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+            { key: "episode", value: RocJson.Number((model.episode + 1).to_str()) },
+            { key: "episodes", value: RocJson.Number(episode_count.to_str()) },
+            { key: "name", value: RocJson.String(episode_name(model.episode)) },
+            { key: "rows", value: RocJson.from_strings(grid_rows(model)) },
+            { key: "width", value: RocJson.Number(model.width.to_str()) },
+            { key: "height", value: RocJson.Number(model.height.to_str()) },
+            { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+            { key: "pushes", value: RocJson.Number(model.pushes.to_str()) },
+            { key: "on_goals", value: RocJson.Number(on_goals(model).to_str()) },
+            { key: "crates", value: RocJson.Number(List.len(model.boxes).to_str()) },
+            { key: "deadlock", value: RocJson.Bool(deadlocked(model)) },
+            { key: "best", value: RocJson.Array(List.map(model.best, |v| RocJson.Number(v.to_str()))) },
+            { key: "won", value: RocJson.Bool(model.won) },
+            { key: "replay_trace", value: trace_val },
+            { key: "graph_records", value: graph_val },
+            {
+                key: "app_result",
+                value: RocJson.Object([
+                    { key: "app_id", value: RocJson.String("sokoban") },
+                    { key: "result_kind", value: RocJson.String("completion") },
+                    { key: "players", value: RocJson.Array([RocJson.String("player")]) },
+                    { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                    { key: "summary", value: RocJson.String("episode ${(model.episode + 1).to_str()} in ${model.moves.to_str()} moves, ${model.pushes.to_str()} pushes") },
+                ]),
+            },
+        ]),
+        "{}",
+    )
+}
 
 ## ---- snapshot and restore ------------------------------------------------------
 
@@ -422,16 +563,17 @@ records = |model| encode(
 ## replays every step, undo, restart and episode change. The rest is kept as
 ## a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "episode", value: RocJson.Number((model.episode + 1).to_str()) },
-        { key: "rows", value: json_strings(grid_rows(model)) },
+        { key: "rows", value: RocJson.from_strings(grid_rows(model)) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
+    "{}",
 )
 
 ## Replay from the seed; any command that does not apply, or a field that
@@ -439,15 +581,15 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !(has_numeric_field(doc, "seed")) {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !(RocJson.has_number_u64(doc, "seed")) {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "history"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, command| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, command| {
                 next = apply(acc.model, command)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and number_field(doc, "episode") == m.episode + 1 and strings_field(doc, "rows") == grid_rows(m) and number_field(doc, "moves") == m.moves and bool_field(doc, "won") == m.won
+            consistent = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -456,35 +598,11 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
 set_u64 : List(U64), U64, U64 -> List(U64)
 set_u64 = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -519,7 +637,7 @@ click = |x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary
 
 ## Every episode parses with as many goals as crates, and its solution
 ## clears it with the recorded number of pushes.
-expect List.all(range(0, episode_count), |ep| {
+expect List.all(RocList.range(0, episode_count), |ep| {
     g = start_of(ep)
     goals = List.len(List.keep_if(g.goals, |v| v))
     done = update(g, 0, List.get(solutions, ep) ?? "")
@@ -528,7 +646,7 @@ expect List.all(range(0, episode_count), |ep| {
 
 ## No episode starts cleared or stuck, and every solution is minimal enough
 ## that dropping its last step does not clear the episode.
-expect List.all(range(0, episode_count), |ep| {
+expect List.all(RocList.range(0, episode_count), |ep| {
     g = start_of(ep)
     sol = letters(List.get(solutions, ep) ?? "")
     !(g.won) and !(deadlocked(g)) and !(play(g, List.drop_last(sol, 1)).won)
@@ -641,3 +759,36 @@ expect Str.contains(view(start_of(0)), "SOKOBAN episode 1/7 Loading Dock seed=0"
 expect Str.contains(view(update(start_of(0), 0, "lll")), "EPISODE CLEARED in 3 moves")
 expect Str.contains(records(update(start_of(0), 0, "lll")), "\"outcome\":\"won\"")
 expect Str.contains(records(start_of(0)), "\"rows\":[\"########\",\"#.  $@ #\",\"########\"]")
+
+## Replay overlay trace schema, failure/deadlock markers, and ID-graph export.
+expect {
+    g0 = play(start_of(1), ["luld", "restart", "episode 1", "lll"])
+    trace = replay_trace_json(g0)
+    gview = view(update(g0, 0, "graph"))
+    rec = records(g0)
+    Str.contains(trace, "\"schema\":\"id.replay-overlay/v1\"") and
+        Str.contains(trace, "\"attemptId\":\"sokoban-ep2-a1\"") and
+        Str.contains(trace, "\"cause\":\"deadlock\"") and
+        Str.contains(trace, "\"attemptId\":\"sokoban-ep1-a3\"") and
+        Str.contains(trace, "\"outcome\":{\"kind\":\"cleared\"}") and
+        Str.contains(gview, "\"op\":\"document\"") and
+        Str.contains(gview, "\"schema\"") and
+        Str.contains(rec, "\"replay_trace\":{\"schema\":\"id.replay-overlay/v1\"") and
+        Str.contains(rec, "\"graph_records\":{\"operations\":[")
+}
+expect {
+    g = start_of(0)
+    t_view = update(g, 0, "trace")
+    Str.contains(view(t_view), "\"attempts\":[") and
+        update(t_view, 0, "l").inspect == "" and
+        view(update(t_view, 0, "trace")) == view(g)
+}
+expect {
+    # Verify JSON escaping of special characters inside graph document ops.
+    doc = Graph.plan([TextProperty("$0", "note", "a\"b\\c\nd")])
+    match doc {
+        Ok(json) => Str.contains(json, "a\\\"b\\\\c\\nd")
+        Err(_) => Bool.False
+    }
+}
+

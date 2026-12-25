@@ -41,3 +41,8 @@ This supplement synthesizes buffered I/O mechanics, `BufRead` abstractions, buff
 - [`std::io::BufReader` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/io/struct.BufReader.html)
 - [`std::io::BufWriter` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/io/struct.BufWriter.html)
 - [`std::io::BufRead` -- Rust Standard Library Documentation](https://doc.rust-lang.org/std/io/trait.BufRead.html)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Silent truncated file or lost socket payload | Letting `BufWriter<W>` go out of scope without calling `flush()?` or `into_inner()?` | Always call `writer.flush()?` (or `writer.into_inner()?`) before returning from any fallible write path |
+| Missing bytes after unwrapping `BufReader<R>` | Calling `BufReader::into_inner()` when unread bytes are still buffered in memory | Keep a single `BufReader` for the stream's lifetime, or drain `reader.buffer()` before unwrapping |
+| Redundant double-buffering overhead | Wrapping an in-memory `Cursor`/`Vec<u8>` or an already-buffered stream in `BufReader`/`BufWriter` | Only wrap unbuffered syscall-backed `Read`/`Write` types (`File`, `TcpStream`, pipes) when making small I/O calls |

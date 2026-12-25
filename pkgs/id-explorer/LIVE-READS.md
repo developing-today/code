@@ -60,34 +60,46 @@ purchases, saves or other mutations.
 
 ## Host policy
 
-- The browser pool permits four active reads and 4,096 subscriptions per
-  realm. Registration beyond that limit throws a RangeError. Mount active
-  views only. Use explicit pagination for long lists.
+- The browser pool defaults to `concurrency = 4` active reads and
+  `capacity = 4096` subscriptions per realm. `createReadPool` throws
+  `RangeError("Invalid read pool limits")` if either limit is not a positive
+  safe integer, and `watch()` throws `RangeError("Read pool is full")` once
+  active registrations reach `capacity`. Mount active views only. Use
+  explicit pagination for long lists.
 - One indexed deadline queue holds at most one entry per watch. A shared
-  timer wakes due work in deadline order, with FIFO ties. Each active read
-  gets a timeout, 15 seconds by default. One watch never overlaps itself.
+  timer wakes due work in deadline order, with FIFO ties. `watch()` defaults
+  to `minSpacing = 1000` ms and `timeout = 15000` ms, enforces positive safe
+  integers up to `2147483647` ms (`maxWait`), and passes
+  `Error("Background read timed out")` to `onError` on timeout. One watch
+  never overlaps itself.
 - Intervals start after completion with up to 20% jitter. Hidden, offline
   and page-cache transitions abort automatic reads. Resume spreads them
   over up to five seconds. Failure doubles the interval up to five minutes
-  or the normal interval, whichever is longer. A longer server Retry-After
-  delay survives reconnects. Success resets the delay.
+  or the normal interval, whichever is longer, scheduling the next attempt
+  after `Math.max(hint, backoff) + jitter(Math.min(5000, backoff / 4))`. A
+  longer server Retry-After delay survives reconnects. Success resets the
+  delay.
 - For headless hosts import `createReadPool`, pass `concurrency` and
   `capacity`, and call `pool.watch(options)`. Use `pool.pause(true)` on
   disconnect and `pool.pause(false)` on return. The optional `now`,
   `random`, `schedule` and `clear` hooks support virtual clocks.
-  `pool.stats()` exposes activity, queue size, skips, errors, timeouts,
-  cancellations and peak in-flight reads without retaining payloads.
+  `pool.stats()` returns `{ started, peak, failed, timeouts, cancelled,
+skipped, running, paused, watching, queued }` without retaining payloads.
 
 ## Presence
 
-`presenceClient(send)` from `/try/community/presence.mjs` returns a launch
-function. Give it a catalog `id`, `shard` and signed-in `owner`. Call
-`ping()` on launch and every 30 seconds, then `leave()` on close. Use
-keepalive for leave on page exit. The handle coalesces simultaneous pings
-and closes once. New servers use session IDs, start times and increasing
-revisions to reject reordered commands. A v1 endpoint accepts these fields
-but cannot enforce ordering. Hosts without secure UUID generation continue
-to send legacy commands. Server time determines occupancy.
+`presenceClient(send, { now = Date.now, uuid = () => globalThis.crypto?.randomUUID?.() })`
+from `/try/community/presence.mjs` returns a launch function. Give it a
+catalog `id`, `shard` and signed-in `owner`. Call `ping()` on launch and
+every 30 seconds, then `leave()` on close. Use keepalive for leave on page
+exit. The handle coalesces simultaneous pings, closes once, and auto-closes
+(`closed = true`) if a `ping()` ack returns `{ applied: false }`. `leave()`
+does not await a pending `ping()` so its incremented `revision` supersedes
+the in-flight ping immediately. New servers use session IDs, start times
+and increasing revisions to reject reordered commands. A v1 endpoint
+accepts these fields but cannot enforce ordering. Hosts without secure UUID
+generation continue to send legacy commands. Server time determines
+occupancy.
 
 ## Verification on Fleet
 
@@ -101,8 +113,9 @@ isolated origin and controls graph replies. The separate discussion, store
 and Haven integration suites exercise persistence, staged assets and writes.
 
 Run `node test/store-worker.mjs --load` to drive 2,048 synthetic accounts
-through one local SQLite Durable Object. The test uses the same presence
-client as Launchpad. Up to 64 requests run concurrently. It checks distinct
+against catalog listing `id = "irc"` through one local SQLite Durable
+Object. The test uses the same presence client as Launchpad. Up to 64
+requests run concurrently. It checks distinct
 saved libraries, 2,048 simultaneously live leases, renewals, departures and
 the final peak. Reported percentiles include local routing and JSON parsing.
 The harness supplies authenticated publisher IDs directly to the store and

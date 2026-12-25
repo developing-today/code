@@ -4,6 +4,13 @@ Fixed := { raw : I32 }.{
     scale : I64
     scale = 65536
 
+    ## Canonical additive and multiplicative Q16.16 identities.
+    zero : Fixed
+    zero = { raw: 0 }
+
+    one : Fixed
+    one = { raw: 65536 }
+
     from_raw : I32 -> Fixed
     from_raw = |bits| { raw: bits }
 
@@ -57,6 +64,31 @@ Fixed := { raw : I32 }.{
 
     negate : Fixed -> Try(Fixed, [Overflow])
     negate = |value| checked(0 - wide(value))
+
+    ## Exact checked magnitude; rejects I32 min (-32768.0) instead of wrapping.
+    abs : Fixed -> Try(Fixed, [Overflow])
+    abs = |value| if value.raw < 0 { negate(value) } else { Ok(value) }
+
+    ## Return -1 for negative, 0 for zero, and 1 for positive values.
+    sign : Fixed -> I64
+    sign = |value|
+        if value.raw < 0 { -1 }
+        else if value.raw > 0 { 1 }
+        else { 0 }
+
+    min : Fixed, Fixed -> Fixed
+    min = |left, right| if left.raw <= right.raw { left } else { right }
+
+    max : Fixed, Fixed -> Fixed
+    max = |left, right| if left.raw >= right.raw { left } else { right }
+
+    ## Clamp a value to an inclusive [low, high] interval.
+    clamp : Fixed, Fixed, Fixed -> Try(Fixed, [InvalidRange])
+    clamp = |value, low, high|
+        if low.raw > high.raw { Err(InvalidRange) }
+        else if value.raw < low.raw { Ok(low) }
+        else if value.raw > high.raw { Ok(high) }
+        else { Ok(value) }
 
     ## Keep the full I64 product before rescaling toward zero.
     mul : Fixed, Fixed -> Try(Fixed, [Overflow])
@@ -146,6 +178,45 @@ Fixed := { raw : I32 }.{
         }
     }
 
+    ## Canonical Q16.16 one-half (`0.5`) and negative one (`-1.0`).
+    half : Fixed
+    half = { raw: 32768 }
+
+    neg_one : Fixed
+    neg_one = { raw: -65536 }
+
+    ## True when the value is exactly zero.
+    is_zero : Fixed -> Bool
+    is_zero = |value| value.raw == 0
+
+    ## True when the value is strictly greater than zero.
+    is_positive : Fixed -> Bool
+    is_positive = |value| value.raw > 0
+
+    ## True when the value is strictly less than zero.
+    is_negative : Fixed -> Bool
+    is_negative = |value| value.raw < 0
+
+    ## Signed fractional component toward zero (`value - to_int(value)`).
+    frac : Fixed -> Fixed
+    frac = |value| {
+        whole = to_int(value)
+        match checked(wide(value) - whole * scale) {
+            Ok(part) => part
+            Err(Overflow) => zero
+        }
+    }
+
+    ## Checked linear interpolation `a + (b - a) * t` in Q16.16 fixed point.
+    lerp : Fixed, Fixed, Fixed -> Try(Fixed, [Overflow])
+    lerp = |a, b, t| match sub(b, a) {
+        Err(Overflow) => Err(Overflow)
+        Ok(delta) => match mul(delta, t) {
+            Err(Overflow) => Err(Overflow)
+            Ok(step) => add(a, step)
+        }
+    }
+
     wide : Fixed -> I64
     wide = |value| I32.to_i64(value.raw)
 
@@ -185,4 +256,14 @@ Fixed := { raw : I32 }.{
     ## Signum of a Q16.16 value: -1, 0, or 1.
     sign : Fixed -> I64
     sign = |value| if value.raw < 0 { -1 } else if value.raw > 0 { 1 } else { 0 }
+}
+
+expect Fixed.is_zero(Fixed.zero) == Bool.True
+expect Fixed.is_positive(Fixed.one) == Bool.True
+expect Fixed.is_negative(Fixed.neg_one) == Bool.True
+expect Fixed.to_raw(Fixed.frac({ raw: 98304 })) == 32768
+expect Fixed.to_raw(Fixed.frac({ raw: -98304 })) == -32768
+expect match Fixed.lerp(Fixed.zero, { raw: 655360 }, Fixed.half) {
+    Ok(mid) => Fixed.to_int(mid) == 5
+    Err(_) => Bool.False
 }

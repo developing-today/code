@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tetratelabs/wazero/api"
 )
@@ -16,6 +17,104 @@ var echoWasm []byte
 
 //go:embed testdata/greedy.wasm
 var greedyWasm []byte
+
+func TestGuestExecutionStopsOnContextCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	src, err := Load(ctx, infiniteLoopGuest(), GrantLog)
+	if err != nil {
+		t.Fatalf("load infinite-loop guest: %v", err)
+	}
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := src.ListTools(ctx)
+		result <- err
+	}()
+
+	// The guest logs from inside mcpx_list_tools before it enters the loop,
+	// so cancellation always races a running guest rather than a pending call.
+	deadline := time.After(time.Second)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for len(src.Logs()) == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("guest did not enter mcpx_list_tools")
+		case <-ticker.C:
+		}
+	}
+	cancel()
+
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("ListTools error = %v, want context.Canceled", err)
+		}
+		if err := src.Close(context.Background()); err != nil {
+			t.Errorf("close source: %v", err)
+		}
+	case <-time.After(time.Second):
+		// Do not close the runtime here: before the fix, closing it cannot
+		// interrupt the guest and could keep the failing test process alive.
+		t.Fatal("ListTools did not stop promptly after cancellation")
+	}
+}
+
+// infiniteLoopGuest logs once from mcpx_list_tools, then loops forever. The
+// test uses the host log as an oracle that execution reached the loop before
+// cancelling its context.
+func infiniteLoopGuest() []byte {
+	module := []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}
+	appendSection := func(id byte, payload []byte) {
+		module = append(module, id)
+		module = appendWasmU32(module, uint32(len(payload)))
+		module = append(module, payload...)
+	}
+	appendName := func(dst []byte, name string) []byte {
+		dst = appendWasmU32(dst, uint32(len(name)))
+		return append(dst, name...)
+	}
+
+	// mcpx.log: (i32, i32) -> (); tool functions return i32.
+	appendSection(1, []byte{
+		3,
+		0x60, 2, 0x7f, 0x7f, 0,
+		0x60, 0, 1, 0x7f,
+		0x60, 2, 0x7f, 0x7f, 1, 0x7f,
+	})
+	imports := []byte{1}
+	imports = appendName(imports, "mcpx")
+	imports = appendName(imports, "log")
+	imports = append(imports, 0, 0) // function, type 0
+	appendSection(2, imports)
+	appendSection(3, []byte{4, 1, 1, 1, 2})
+	appendSection(5, []byte{1, 0, 1}) // one memory, minimum one page
+
+	exports := []byte{5}
+	exports = appendName(exports, "memory")
+	exports = append(exports, 2, 0)
+	for i, name := range []string{"mcpx_input_ptr", "mcpx_output_ptr", "mcpx_list_tools", "mcpx_call_tool"} {
+		exports = appendName(exports, name)
+		exports = append(exports, 0, byte(i+1)) // index 0 is the imported log function
+	}
+	appendSection(7, exports)
+
+	body := func(instructions ...byte) []byte {
+		out := []byte{0} // no locals
+		out = append(out, instructions...)
+		return out
+	}
+	loop := body(0x41, 0, 0x41, 0, 0x10, 0, 0x03, 0x40, 0x0c, 0, 0x0b, 0x41, 0, 0x0b)
+	returnZero := body(0x41, 0, 0x0b)
+	codes := [][]byte{returnZero, returnZero, loop, returnZero}
+	code := []byte{byte(len(codes))}
+	for _, function := range codes {
+		code = appendWasmU32(code, uint32(len(function)))
+		code = append(code, function...)
+	}
+	appendSection(10, code)
+	return module
+}
 
 func TestListAndCallWithGrantedLog(t *testing.T) {
 	ctx := context.Background()

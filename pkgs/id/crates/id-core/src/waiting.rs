@@ -486,11 +486,10 @@ where
         if let Some(seq) = self.by_key.get(&key).copied() {
             self.remove(seq);
         }
-        if self.ready_keys.remove(&key) {
-            if let Some(position) = self.ready.iter().position(|(ready, _)| *ready == key) {
+        if self.ready_keys.remove(&key)
+            && let Some(position) = self.ready.iter().position(|(ready, _)| *ready == key) {
                 self.ready.remove(position);
             }
-        }
         let waiters = self.by_dep.remove(&key).unwrap_or_default();
         let mut released = Vec::new();
         for seq in waiters {

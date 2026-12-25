@@ -6,6 +6,13 @@ app [program] {
 import mml.Arrangement
 import mml.Midi
 import mml.Source
+import mml.Track
+import mml.TempoMap
+
+# Host ABI contract: targets `../roc-stdio/platform.roc` (native `x64musl`
+# 3-callback stdio ABI: `roc_init`, `roc_update`, `roc_view`), driven by
+# `../roc-stdio/host/src/stdio_host.zig` with escape-free stdout framing.
+# Distinct from the 8-callback Wasm32 Plaza ABI v1 in `../roc-world/ABI.md`.
 
 Model : Str
 
@@ -19,33 +26,63 @@ view = |model| model
 
 update : Model, Str -> Model
 update = |_, line| match Str.split_on(line, ":") {
-    [tempo, source] => export(tempo, 1, 0, source)
-    [tempo, copies, silence, source] => match (read_number(copies, 3), read_number(silence, 5)) {
-        (Ok(count), Ok(gap)) => export(tempo, count, gap, source)
-        _ => "ERROR invalid repeat or gap"
-    }
-    _ => "ERROR use BPM:MML or BPM:REPEAT:GAP:MML"
+    [tempo, source] => export(tempo, 1, 0, "0", source)
+    [tempo, copies, silence, source] => export_settings(tempo, copies, silence, "0", source)
+    [tempo, copies, silence, shift, source] => export_settings(tempo, copies, silence, shift, source)
+    _ => "ERROR use BPM:MML or BPM:REPEAT:GAP[:SHIFT]:MML"
 }
 
-export : Str, U64, U64, Str -> Str
-export = |tempo, count, gap, source| match read_tempo(tempo) {
+export_settings : Str, Str, Str, Str, Str -> Str
+export_settings = |tempo, copies, silence, shift, source| match (read_number(copies, 3), read_number(silence, 5)) {
+    (Ok(count), Ok(gap)) => export(tempo, count, gap, shift, source)
+    _ => "ERROR invalid repeat or gap"
+}
+
+pitch_shift : Str -> Try((Arrangement.Direction, U64), [Invalid])
+pitch_shift = |raw| match Str.split_on(raw, "-") {
+    [digits] => match read_number(digits, 3) {
+        Ok(amount) => Ok((Arrangement.Direction.Up, amount))
+        Err(_) => Err(Invalid)
+    }
+    ["", digits] => match read_number(digits, 3) {
+        Ok(amount) => Ok((Arrangement.Direction.Down, amount))
+        Err(_) => Err(Invalid)
+    }
+    _ => Err(Invalid)
+}
+
+export : Str, U64, U64, Str, Str -> Str
+export = |tempo, count, gap, raw_shift, source| match read_tempo(tempo) {
     Err(_) => "ERROR invalid tempo; use 20-400"
     Ok(bpm) => match Source.parse_with_tempos(source, bpm) {
         Err(problem) => tempo_source_error(problem)
-        Ok(score) => {
-            if count == 1 and gap == 0 { encode(Midi.encode_with_tempos(score.timeline, score.tempos)) }
-            else if count < 2 or count > 128 or gap > 12288 { "ERROR invalid repeat or gap" }
-            else if List.len(score.tempos) == 1 { match Arrangement.repeat(score.timeline, count, gap) {
-                Err(_) => "ERROR repeated phrase exceeds the export limits"
-                Ok(line) => encode(Midi.encode_with_tempos(line, score.tempos))
-            } }
-            else { match Arrangement.repeat_with_tempos(score.timeline, score.tempos, count, gap) {
-                Err(Arrangement.TempoFailure.TooManyTempos) => "ERROR repeated phrase has too many tempo changes"
-                Err(_) => "ERROR repeated phrase exceeds the export limits"
-                Ok(repeated) => encode(Midi.encode_with_tempos(repeated.timeline, repeated.tempos))
-            } }
+        Ok(score) => match pitch_shift(raw_shift) {
+            Err(_) => "ERROR invalid pitch shift; use -127 to 127"
+            Ok((direction, amount)) => if amount == 0 { encode_phrase(score.timeline, score.tempos, count, gap) }
+                else { match Arrangement.transpose(score.timeline, direction, amount) {
+                    Err(Arrangement.TransposeFailure.AmountTooLarge) => "ERROR invalid pitch shift; use -127 to 127"
+                    Err(Arrangement.TransposeFailure.OutOfRange(index)) =>
+                        "ERROR pitch shift moves note ${U64.to_str(index + 1)} outside MIDI range"
+                    Err(_) => "ERROR invalid phrase for pitch shift"
+                    Ok(timeline) => encode_phrase(timeline, score.tempos, count, gap)
+                } }
         }
     }
+}
+
+encode_phrase : Track.Timeline, List(TempoMap.Change), U64, U64 -> Str
+encode_phrase = |timeline, tempos, count, gap| {
+    if count == 1 and gap == 0 { encode(Midi.encode_with_tempos(timeline, tempos)) }
+    else if count < 2 or count > 128 or gap > 12288 { "ERROR invalid repeat or gap" }
+    else if List.len(tempos) == 1 { match Arrangement.repeat(timeline, count, gap) {
+        Err(_) => "ERROR repeated phrase exceeds the export limits"
+        Ok(line) => encode(Midi.encode_with_tempos(line, tempos))
+    } }
+    else { match Arrangement.repeat_with_tempos(timeline, tempos, count, gap) {
+        Err(Arrangement.TempoFailure.TooManyTempos) => "ERROR repeated phrase has too many tempo changes"
+        Err(_) => "ERROR repeated phrase exceeds the export limits"
+        Ok(repeated) => encode(Midi.encode_with_tempos(repeated.timeline, repeated.tempos))
+    } }
 }
 
 encode : Try(List(U8), Midi.Failure) -> Str

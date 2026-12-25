@@ -16,8 +16,11 @@ async function mobile(signIn = true) {
   p.setDefaultTimeout(14000);
   if (signIn) {
     await p.goto(origin+"/try/store/?account=1");
-    await p.locator("#device-id:enabled").tap();
     await p.locator("#active-profile .id-person").waitFor();
+    const profile = p.locator("dialog.id-inspector[open]");
+    await profile.waitFor();
+    await profile.getByRole("button",{name:"Done",exact:true}).tap();
+    await profile.waitFor({state:"detached"});
   }
   return p;
 }
@@ -33,8 +36,10 @@ try {
     "--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"]});
   owner = await mobile();
   writer = await mobile();
-  const collaborator = await writer.locator("#active-profile .id-person").getAttribute("title");
-  await owner.locator('a[href="/try/pages/"]').first().tap();
+  await owner.setViewportSize({width:390,height:844});
+  const collaborator = await writer.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
+  await owner.locator(".id-shell-toggle").tap();
+  await owner.locator('.id-shell-nav a[href="/try/pages/"]').tap();
   await owner.locator("#new-page:enabled").tap();
   assert.equal(await owner.locator("#page-scope").inputValue(),"personal");
   await owner.locator("#page-title").fill("Flight journal");
@@ -44,6 +49,43 @@ try {
   await edit(owner).waitFor();
   const url = owner.url();
   assert.ok(url.startsWith(pages+"?id="));
+  await owner.evaluate(() => window.scrollTo(0, 0));
+  const geometry = await owner.evaluate(() => {
+    const editor = document.querySelector(".ProseMirror[contenteditable=true]")?.getBoundingClientRect();
+    const toolbar = document.querySelector(".page-tools")?.getBoundingClientRect();
+    return {
+      width: innerWidth,
+      height: innerHeight,
+      scrollY,
+      editorTop: editor?.top,
+      toolbarBottom: toolbar?.bottom,
+    };
+  });
+  assert.equal(geometry.width, 390, "the page-editor oracle uses the requested mobile viewport");
+  assert.equal(geometry.scrollY, 0, "visibility is measured before scrolling the page");
+  assert.ok(geometry.editorTop >= geometry.toolbarBottom && geometry.editorTop < geometry.height,
+    "the editable area begins below the collapsed toolbar within the 390px viewport");
+  for (const label of ["Bold", "Italic", "Insert image"]) {
+    assert.ok(await owner.getByRole("button", {name:label}).isVisible(), `${label} remains in the first toolbar row`);
+  }
+  const more = owner.getByRole("button", {name:"More formatting"});
+  // A new document has no selected link. Its contextual removal command
+  // should stay hidden even when the formatting group is expanded.
+  const extraButtons = owner.locator('.page-extra button:not([aria-label="Remove link"])');
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
+  assert.ok(await extraButtons.count() > 0, "the collapsed formatting group contains commands");
+  await more.tap();
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  assert.equal(await owner.locator('.page-extra button[aria-label="Remove link"]').isHidden(), true);
+  const extraGeometry = await extraButtons.evaluateAll(buttons => buttons.map(button => {
+    const rect = button.getBoundingClientRect();
+    return {label:button.getAttribute("aria-label"),width:rect.width,height:rect.height,top:rect.top,bottom:rect.bottom};
+  }));
+  assert.ok(extraGeometry.every(button => button.label && button.width > 0 && button.height > 0 &&
+    button.top >= 0 && button.bottom <= geometry.height),
+  "one More tap exposes every applicable formatting command within the 390px viewport");
+  await more.tap();
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
   await edit(owner).tap();
   await owner.keyboard.type("## ");
   await owner.keyboard.type("Spring migration");
@@ -77,7 +119,6 @@ try {
     g.fillStyle="#acead9";g.fillText("Field sketch",22,30);
     return c.toDataURL().split(",")[1];
   });
-  const more=owner.getByRole("button",{name:"More formatting"});
   await more.tap();
   await owner.getByRole("button",{name:"Bullet list",exact:true}).waitFor();
   await more.tap();

@@ -6,7 +6,7 @@ The [native CLI](#native-graph-in-the-main-id-binary) needs only the ID binary. 
 
 ## Native graph in the main ID binary
 
-`id graph` is part of the regular Rust binary. It has no Python runtime dependency. Use a trusted build of the project binary, since many systems have an unrelated command named `id`. Choose a private collection directory explicitly. The local host and this directory's Python tools use the same SQLite descriptors, content bucket and v1/v2 packs. Do not run concurrent maintenance on a collection.
+`id graph` is part of the regular Rust binary. It has no Python runtime dependency. Use a trusted build of the project binary, since many systems have an unrelated command named `id`. Choose a private collection directory explicitly. The local host and this directory's Python tools use the same SQLite descriptors, content bucket and v1/v2 packs. Do not run concurrent maintenance on a collection. Separate from `--store` portable SQLite collections, `id graph query-ir` executes `GraphQueryIR` or `GraphJoinIR` JSON specs directly against a persistent `redb` `GraphIndex` (`--index <PATH>`, optional `--query <PATH>` or stdin, `--allow-graph <HEX64>` / `--allow-all-graphs`, `--policy-epoch`, `--limit`, `--cursor`, `--sort-by`, `--sort-dir asc|desc`, `--max-intermediate-rows`, `--max-steps`, and `--low-disclosure`).
 
 ### One proposal, two hosts
 
@@ -15,10 +15,10 @@ Any app can send the following JSON on stdin. Save it as `proposal.json`. A refe
 ```json
 {
   "operations": [
-    {"op":"document","label":"Notebook","format":"text","text":"The orchard ledger"},
-    {"op":"document","label":"Observation","format":"text","text":"Spring grafts"},
-    {"op":"link","from":"$0","relation":"cites","to":"$1"},
-    {"op":"property","subject":"$2","key":"confidence","value":95}
+    { "op": "document", "label": "Notebook", "format": "text", "text": "The orchard ledger" },
+    { "op": "document", "label": "Observation", "format": "text", "text": "Spring grafts" },
+    { "op": "link", "from": "$0", "relation": "cites", "to": "$1" },
+    { "op": "property", "subject": "$2", "key": "confidence", "value": 95 }
   ]
 }
 ```
@@ -32,10 +32,10 @@ id graph --store laptop match "$pattern"
 id graph --store laptop share --match "$pattern" --key confidence
 ```
 
-* **Pure evaluation.** `eval` accepts an optional `objects` map from a snapshot, `operations` and an optional structured `query`. It returns the updated descriptor map, ordered result IDs and any requested rows. There are no file reads for payloads, database writes, network calls or content lookups. The output describes documents by hash. Keep the original proposal if you want to store the bytes.
-* **Explicit effects.** `apply` accepts only the operations envelope. The host checks all references and sizes and commits a batch atomically in SQLite. The result contains the same ordered IDs. Replaying an accepted batch coalesces identical objects. The host controls storage and may choose `--inline 0` to keep nonempty files in the bucket.
-* **Inputs.** Use `document` for up to 1 MiB of UTF-8 text or JSON per document. JSON is checked and its exact bytes are retained. Use `ref` with `hash`, `size`, `label`, `format` and optional `sources` to describe existing content. A link can carry `note` and `undirected`. A property accepts a JSON string, safe integer or boolean. Supply existing descriptor IDs or earlier results for endpoints and subjects. Plans allow 1,024 operations and CLI JSON input is capped at 8 MiB. Use `add` for a larger local file.
-* **Permissions.** Each store is one scope. Pass only an authorized snapshot to a pure app. A proposal has no field for a destination, a command to execute or an access grant. Trusted hosts must authorize proposals before applying them. A descriptor ID does not authenticate a claim. Signed records, live subscriptions, revocation and the `id nav` typed graph retain their existing access rules.
+- **Pure evaluation.** `eval` accepts an optional `objects` map from a snapshot, `operations` and an optional structured `query`. It returns the updated descriptor map, ordered result IDs and any requested rows. There are no file reads for payloads, database writes, network calls or content lookups. The output describes documents by hash. Keep the original proposal if you want to store the bytes.
+- **Explicit effects.** `apply` accepts only the operations envelope. The host checks all references and sizes and commits a batch atomically in SQLite. The result contains the same ordered IDs. Replaying an accepted batch coalesces identical objects. The host controls storage and may choose `--inline 0` to keep nonempty files in the bucket.
+- **Inputs.** Use `document` for up to 1 MiB of UTF-8 text or JSON per document. JSON is checked and its exact bytes are retained. Use `ref` with `hash`, `size`, `label`, `format` and optional `sources` to describe existing content. A link can carry `note` and `undirected`. A property accepts a JSON string, safe integer or boolean. Supply existing descriptor IDs or earlier results for endpoints and subjects. Plans allow 1,024 operations and CLI JSON input is capped at 8 MiB. Use `add` for a larger local file.
+- **Permissions.** Each store is one scope. Pass only an authorized snapshot to a pure app. A proposal has no field for a destination, a command to execute or an access grant. Trusted hosts must authorize proposals before applying them. A descriptor ID does not authenticate a claim. Signed records, live subscriptions, revocation and the `id nav` typed graph retain their existing access rules.
 
 ### Named nodes, links and cycles
 
@@ -46,15 +46,15 @@ This example creates a two-person cycle, properties on both a person and a link,
 ```json
 {
   "operations": [
-    {"op":"node","namespace":"team","name":"Ada"},
-    {"op":"node","namespace":"team","name":"Bo"},
-    {"op":"link","from":"$0","relation":"reviews","to":"$1"},
-    {"op":"link","from":"$1","relation":"reviews","to":"$0"},
-    {"op":"property","subject":"$0","key":"threshold","value":75},
-    {"op":"property","subject":"$2","key":"score","value":90},
-    {"op":"property","subject":"$3","key":"score","value":60},
-    {"op":"link","from":"$2","relation":"responds","to":"$3"},
-    {"op":"link","from":"$3","relation":"responds","to":"$2"}
+    { "op": "node", "namespace": "team", "name": "Ada" },
+    { "op": "node", "namespace": "team", "name": "Bo" },
+    { "op": "link", "from": "$0", "relation": "reviews", "to": "$1" },
+    { "op": "link", "from": "$1", "relation": "reviews", "to": "$0" },
+    { "op": "property", "subject": "$0", "key": "threshold", "value": 75 },
+    { "op": "property", "subject": "$2", "key": "score", "value": 90 },
+    { "op": "property", "subject": "$3", "key": "score", "value": 60 },
+    { "op": "link", "from": "$2", "relation": "responds", "to": "$3" },
+    { "op": "link", "from": "$3", "relation": "responds", "to": "$2" }
   ]
 }
 ```
@@ -103,8 +103,8 @@ The original ID-returning form remains available with all four directions. A bar
 
 ```json
 {
-  "match": [{"from":"a","edge":"e","to":"b","relation":"cites","direction":"out"}],
-  "where": [{"var":"e","key":"confidence","value":95}],
+  "match": [{ "from": "a", "edge": "e", "to": "b", "relation": "cites", "direction": "out" }],
+  "where": [{ "var": "e", "key": "confidence", "value": 95 }],
   "return": ["e"],
   "limit": 100
 }
@@ -112,13 +112,13 @@ The original ID-returning form remains available with all four directions. A bar
 
 Use `bind` to map variables to known IDs. The native store traverses a single frontier across authorized local collections. With a bound ID and all relation names specified, it seeks the ID and each (endpoint, relation) pair, including links whose endpoints are other links. A wildcard broadens this neighborhood to all incident relations. Assertions can live in a third collection. Unbound exact relations use the SQLite relation index and load only candidate links, dependencies and relevant assertions. A single unfiltered exact hop can stop at its limit in ID order. Unbound wildcard queries still load a validated snapshot. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
 
-| Caller | Entry point |
-| --- | --- |
-| Pure Rust | `id_core::portable_graph` provides descriptor constructors, `plan::evaluate`, `syntax::parse`, `query::query` and `query::select` |
-| Native Rust host | `id::graph::GraphStore` opens one scope and exposes apply, query, selection, file and pack operations |
-| Pure Roc | [Graph.plan](../../packages/id-graph/README.md) emits proposals, including [Core Graph](../../apps/core-graph/README.md) public parent links |
-| Local app or script | JSON on stdin to `id graph eval`, `apply` or `query` (or `id graph query-ir --index PATH` with `--query PATH`/stdin for `GraphQueryIR`/`GraphJoinIR` against a `redb` `GraphIndex`, no `--store` required; `--allow-graph`/`--allow-all-graphs`, `--policy-epoch`, `--limit` 1–1,000, `--cursor`, `--sort-by`/`--sort-dir`, `--max-intermediate-rows`, `--max-steps` default 1,000,000, `--low-disclosure`). [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
-| Other ID hosts | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant. |
+| Caller              | Entry point                                                                                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pure Rust           | `id_core::portable_graph` provides descriptor constructors, `plan::evaluate`, `syntax::parse`, `query::query` and `query::select`                                                                                                     |
+| Native Rust host    | `id::graph::GraphStore` opens one scope and exposes apply, query, selection, file and pack operations                                                                                                                                 |
+| Pure Roc            | [Graph.plan](../../packages/id-graph/README.md) emits proposals, including [Core Graph](../../apps/core-graph/README.md) public parent links                                                                                          |
+| Local app or script | JSON on stdin to `id graph eval`, `apply` or `query` (or `id graph query-ir --index <PATH>` against a persistent `redb` `GraphIndex`). [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
+| Other ID hosts      | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant.                                                                                      |
 
 ### Query across collections
 
@@ -142,8 +142,11 @@ Run the following example with separate ID data directories on each device. Repl
 
 ```json
 {
-  "callers":["NEIGHBOR"], "origins":["PHONE"],
-  "relations":["likes"], "max_return":"content", "allow_direct":true
+  "callers": ["NEIGHBOR"],
+  "origins": ["PHONE"],
+  "relations": ["likes"],
+  "max_return": "content",
+  "allow_direct": true
 }
 ```
 
@@ -155,9 +158,13 @@ id graph --store published query-host --policy archive.json --ticket archive.tic
 
 ```json
 {
-  "callers":["PHONE"], "origins":["PHONE"], "forward":true,
-  "peers":{"ARCHIVE":"archive.ticket"}, "relations":["likes"],
-  "max_return":"content", "allow_direct":true
+  "callers": ["PHONE"],
+  "origins": ["PHONE"],
+  "forward": true,
+  "peers": { "ARCHIVE": "archive.ticket" },
+  "relations": ["likes"],
+  "max_return": "content",
+  "allow_direct": true
 }
 ```
 
@@ -169,9 +176,10 @@ id graph --store transit query-host --policy neighbor.json --ticket neighbor.tic
 
 ```json
 {
-  "peers":{"NEIGHBOR":"neighbor.ticket"}, "min_trust":70, "allow_direct":true,
-  "routes":[{"path":["NEIGHBOR","ARCHIVE"], "trust":90,
-             "relations":["likes"], "objects":500000}]
+  "peers": { "NEIGHBOR": "neighbor.ticket" },
+  "min_trust": 70,
+  "allow_direct": true,
+  "routes": [{ "path": ["NEIGHBOR", "ARCHIVE"], "trust": 90, "relations": ["likes"], "objects": 500000 }]
 }
 ```
 
@@ -193,9 +201,9 @@ Omit `--match` to pass a structured query on stdin. Each hop requires an exact r
 - Hosts require both the transport caller and signed origin. The caller must be the preceding key in the signed path. For longer paths, each host must list all earlier relays preceding its immediate caller in `transit`. For example, in a phone, A, B, archive path, the archive lists B in `callers` and A in `transit`. Only enabled forwarders can dial a next hop listed in their local `peers`. Query grants are independent of group membership, signed names and one-shot file transfer grants.
 - Trust all participating systems with query constants, predicates and any intermediates they see. Chained replies expose results and packs to the relays. `--direct` requires `allow_direct` at every hop and a reachable phone. It exposes the callback address in the signed plan. The archive sends its answer to the origin's authenticated key and acknowledges delivery through the relays. A single-hop response already goes directly to the phone. Public Iroh discovery and N0 relays require explicit `--relay` on the devices that use them.
 - The default `max_return` is `ids`. `refs` also permits projected descriptors and their dependencies. `content` additionally permits source bytes. All hops must permit the requested level. Keep a separate store per disclosure scope. Relation checks restrict traversal and the archive rejects packs containing other link relations, but queries can still test properties, and packs include descriptor metadata. The recipient validates the signature, request, IDs, projection, exact dependency closure, projected link relations and known endpoints, and any content hashes. Each verified pack imports independently **before** global deduplication and the final limit. To constrain replication to one peer use a policy with one route. Split queries return intermediate IDs only.
-- The response includes `origin`, `rows`, `local_counts`, `local_errors`, `sources`, `skipped` and `partial`. A timeout, refused route, validation failure, skipped eligible path or reached per-source limit can make it partial. Empty rows with a failed route do not establish absence. Signatures identify the answering key and bind its answer to this request. They do not establish honest execution, completeness, or that all relays participated. Use synchronized clocks. Duplicate request tracking lasts for this host process.
+- The response includes `rows`, `local_counts`, `local_errors`, `sources`, `skipped` and `partial`. A timeout, refused route, validation failure, skipped eligible path or reached per-source limit can make it partial. Empty rows with a failed route do not establish absence. Signatures identify the answering key and bind its answer to this request. They do not establish honest execution, completeness, or that all relays participated. Use synchronized clocks. Duplicate request tracking lasts for this host process.
 
-**Resource limits** include 32 configured routes, eight hops per route, four selected routes by default (`--fanout` from 1 through 8), a 30-second network budget (`--timeout` up to 120), 128 KiB requests, 8 MiB responses and a 2 MiB pack per response. Chained requests run concurrently at the origin. Direct requests divide the remaining budget sequentially. Each host uses Iroh ALPN `/id-graph-query/1` and processes up to 8 concurrent connections in flight (125-second per-connection timeout), with 32 attempts (`--requests` 1–4,096) and a 300-second lifetime (`--timeout` 1–86,400) by default. Single-hop fragments return at most 1,000 rows each. The local join has a 100,000-step work budget. Narrow large searches with ID bindings or exact predicates. Use `graph offer` and `fetch` for larger transfers.
+**Resource limits** include 32 configured routes, eight hops per route, four selected routes by default (`--fanout` from 1 through 8), a 30-second network budget (`--timeout` up to 120), 128 KiB requests, 8 MiB responses and a 2 MiB pack per response. Chained requests run concurrently at the origin. Direct requests divide the remaining budget sequentially. Each host processes one connection at a time, with 32 attempts and a 300-second lifetime by default. Single-hop fragments return at most 1,000 rows each. The local join has a 100,000-step work budget. Narrow large searches with ID bindings or exact predicates. Use `graph offer` and `fetch` for larger transfers.
 
 Run `python3 scripts/graph/verify_federation.py "$CARGO_TARGET_DIR/debug/id"` from `pkgs/id` in Fleet to exercise local unions, separate Iroh identities, trust and routing decisions, both return paths through up to seven relays, split joins and both replication modes.
 
@@ -276,15 +284,15 @@ id_collection resolve apps/chat --owner "$reader" --owner "$sender"
 
 Omit `--content` on both ends to copy just the graph. Repeat with a fresh ticket and `--content` to hydrate it. If the sender allows source transfer, the reader can still choose references only. A reference-only sender rejects a request for source data. Both ends report the reference pin, descriptor count and source bytes sent. A warm sync resends the reference inventory and rechecks the reader's cache, with one payload per distinct missing or damaged hash. The sender learns which selected hashes the reader requests. A failed transfer may need a fresh offer. A lost final receipt can leave a successful receiver commit. Retrying is safe.
 
-| Choice | Effect |
-| --- | --- |
-| `--root ID` or `--match PATTERN` | Use the ordinary graph selection rules for an offer. Check the inventory with `share` first. |
-| `--owner KEY --name apps/chat` | Only that exact name's current heads and their dependencies. |
-| `--owner KEY --prefix apps` | Use ID's Willow area model. Whole components match, so `apps2` is excluded. Add `--since` and `--before` for inclusive start and exclusive end in signed Unix seconds. |
-| `--group HASH --events DIR` | Allow a direct reader or higher role in the sender's signed p2panda group. Use alongside `--peer` to require both checks, or in place of it to accept one qualifying member. |
-| `--relay` | Opt in on both ends to the N0 relay and public discovery. The default uses direct Iroh connections. |
-| `--timeout SECONDS` | Exchange timeout, default 120 seconds. |
-| `--max-bytes BYTES` | Receiver budget for requested bytes, default 64 MiB, subject to the 4 GiB pack and 1 GiB file limits. |
+| Choice                           | Effect                                                                                                                                                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--root ID` or `--match PATTERN` | Use the ordinary graph selection rules for an offer. Check the inventory with `share` first.                                                                                 |
+| `--owner KEY --name apps/chat`   | Only that exact name's current heads and their dependencies.                                                                                                                 |
+| `--owner KEY --prefix apps`      | Use ID's Willow area model. Whole components match, so `apps2` is excluded. Add `--since` and `--before` for inclusive start and exclusive end in signed Unix seconds.       |
+| `--group HASH --events DIR`      | Allow a direct reader or higher role in the sender's signed p2panda group. Use alongside `--peer` to require both checks, or in place of it to accept one qualifying member. |
+| `--relay`                        | Opt in on both ends to the N0 relay and public discovery. The default uses direct Iroh connections.                                                                          |
+| `--timeout SECONDS`              | Exchange timeout, default 120 seconds.                                                                                                                                       |
+| `--max-bytes BYTES`              | Receiver budget for requested bytes, default 64 MiB, subject to the 4 GiB pack limit.                                                                                        |
 
 Names select signed assertions and their dependency closure. The area describes the names. Dependencies can contain data outside that area. Review the preview and pin it. Namespace selection rejects extra alias and property expansion. Shares via file and peer use the same selection logic. The peer protocol uses Iroh with ALPN `/id-graph/1`. This is an ID snapshot exchange, with no background replication or Willow wire service.
 
@@ -314,7 +322,7 @@ With `--limit` the response is `{"bindings":[...],"next":"apps/chat"}`. Set `--a
 
 To reproduce the key lookup measurement on a remote runner, run `python3 scripts/graph/measure_namespace.py --keys 100000000` from `pkgs/id`. This checks real descriptor query plans on 1,004 rows, then populates one compact 100-million-key SQLite directory across 100 owners. On [the reference run](https://github.com/dezren39/fleet/actions/runs/49050319415) medians were 9.59 µs for an exact key, 16.37 µs for 32 resumed keys, and 230.05 µs for a 1,000-key prefix. Those are warm SQL timings with short synthetic keys. Signature checks, CLI startup, full graphs and transport costs are excluded.
 
-Pure Rust callers can use `id_core::portable_graph::names::{issue, verify, heads}`. Native hosts have `GraphStore::{bind_name, names, names_page, resolve}`. The [signed policy](#publish-signed-answers) format below remains a separate option for pinned, expiring policies with handlers. Neither format changes device routing automatically.
+Pure Rust callers can use `id_core::portable_graph::names::{issue, verify, heads}`. Native hosts have `GraphStore::{bind_name, names, resolve}`. The [signed policy](#publish-signed-answers) format below remains a separate option for pinned, expiring policies with handlers. Neither format changes device routing automatically.
 
 Run `python3 scripts/graph/verify_peer.py "${CARGO_TARGET_DIR:-target}/debug/id"` from `pkgs/id` on Fleet to exercise direct transfers with temporary identities.
 
@@ -406,11 +414,11 @@ Open [Connections](https://id-explorer.developing-today.workers.dev/try/graph/) 
 
 Every descriptor has an ID derived from its canonical bytes. **Any descriptor can play the role of a vertex** in a relationship. A link has a second role as an edge, addressed by that same ID. You can point from a link to a link, attach evidence to that connection, then annotate the evidence. Create endpoints first. Immutable hash references cannot directly encode cycles of still-uncreated descriptors, but directed cycles between existing vertices and self-links work.
 
-| Kind | Structural fields besides `id` and `kind` | Example |
-| --- | --- | --- |
-| File, including a note | `label`, `format`, `hash`, `size`, `sources` | Two labels can describe the same bytes. Placement stays local. |
-| Link | `from`, `relation`, `to`, `note`, optional `undirected` | A directed citation, or a single symmetric connection. |
-| Property assertion | `subject`, `key`, `value` | An integer confidence rating on a citation. |
+| Kind                   | Structural fields besides `id` and `kind`               | Example                                                        |
+| ---------------------- | ------------------------------------------------------- | -------------------------------------------------------------- |
+| File, including a note | `label`, `format`, `hash`, `size`, `sources`            | Two labels can describe the same bytes. Placement stays local. |
+| Link                   | `from`, `relation`, `to`, `note`, optional `undirected` | A directed citation, or a single symmetric connection.         |
+| Property assertion     | `subject`, `key`, `value`                               | An integer confidence rating on a citation.                    |
 
 **Choose the meaning before the direction.** A citation is one directed link. A mutual friendship confirmed independently by each person can use two directed links with separate IDs and provenance. One shared fact such as “same location” uses `--undirected`. It sorts the endpoint IDs, so reversing the inputs creates the same ID. The stored order carries no meaning. Querying a directed link backwards requires no additional storage.
 
@@ -445,13 +453,13 @@ python3 graph.py --store laptop share --match "$pattern" --key confidence \
 
 Review the preview before exporting. Send the pack and communicate its pin through a trusted channel. For a single transfer add `--full`. The same pin identifies the descriptors with or without payloads. It does not authenticate the sender or guarantee payload availability. Each included payload is verified separately. If the selection changes between preview and export, `--expect-pin` stops the export.
 
-| Selection | What travels |
-| --- | --- |
-| `--root ID` (repeatable) | Each selected descriptor, both endpoints of every selected link, and the subject of every selected assertion, recursively |
-| `--match 'MATCH … RETURN e,f'` | Returned IDs and their dependencies. Return every link in a path to keep it intact. Returning only an endpoint excludes neighboring links. |
-| `--aliases` | All file descriptors sharing any selected content hash, including their labels and sources |
-| `--key confidence` (repeatable) | Assertions with these exact keys on selected descriptors, also applied to newly included assertions and aliases |
-| `--properties` | All assertions on the selection, including nested annotations |
+| Selection                       | What travels                                                                                                                               |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--root ID` (repeatable)        | Each selected descriptor, both endpoints of every selected link, and the subject of every selected assertion, recursively                  |
+| `--match 'MATCH … RETURN e,f'`  | Returned IDs and their dependencies. Return every link in a path to keep it intact. Returning only an endpoint excludes neighboring links. |
+| `--aliases`                     | All file descriptors sharing any selected content hash, including their labels and sources                                                 |
+| `--key confidence` (repeatable) | Assertions with these exact keys on selected descriptors, also applied to newly included assertions and aliases                            |
+| `--properties`                  | All assertions on the selection, including nested annotations                                                                              |
 
 Choose either roots or a query. Extra aliases and properties are opt-in. Annotations embedded in a link's note and source labels embedded in a file descriptor always travel with that ID. Keys used in a filter do not automatically travel. Use `--key` to include those assertions. The MATCH row limit applies before ID deduplication. Only variables or their `.id` fields can appear in RETURN. A query with no matches stops before writing a pack or opening a bucket.
 
@@ -496,12 +504,12 @@ python3 graph.py --store laptop query 'SELECT ?edge ?claim ?score WHERE {
 }'
 ```
 
-| Pattern | Matches |
-| --- | --- |
-| `(a)-[e]->(b)` | Directed from a to b |
-| `(a)<-[e]-(b)` | Directed from b to a |
-| `(a)-[e]-(b)` | Either orientation of any link |
-| `(a)~[e]~(b)` | Either orientation of shared undirected links only |
+| Pattern        | Matches                                            |
+| -------------- | -------------------------------------------------- |
+| `(a)-[e]->(b)` | Directed from a to b                               |
+| `(a)<-[e]-(b)` | Directed from b to a                               |
+| `(a)-[e]-(b)`  | Either orientation of any link                     |
+| `(a)~[e]~(b)`  | Either orientation of shared undirected links only |
 
 For either-orientation queries both ordered bindings appear, except that self-loops appear once. Bind one endpoint by ID for a neighborhood. The optional `:relation` is case-sensitive. Each hop requires three distinct variable names. Backticks quote identifiers such as `copy-of`. Filters are typed equality comparisons joined with AND. A multi-valued field matches if any value matches. RETURN yields JSON rows with `variable.field` keys. A bare variable returns its ID. Absent fields produce null, a single property produces its scalar and multiple values produce a sorted array. Structural names always win. To request a custom property named id, write ``e.`prop:id` `` with the field enclosed in backticks. The prefix can also escape keys beginning with `prop:`.
 
@@ -580,8 +588,8 @@ Pass a trusted local file to `resolve names.json OWNER chat`. Replace the exampl
 ```json
 {
   "<owner>": [
-    {"layer":"personal","bindings":{"chat":"<id-a>","quote-of-the-day":{"app":"daily","ids":["<id-a>","<id-b>"]}}},
-    {"layer":"defaults","bindings":{"featured-app":"<id-b>","checkers":"<id-c>"}}
+    { "layer": "personal", "bindings": { "chat": "<id-a>", "quote-of-the-day": { "app": "daily", "ids": ["<id-a>", "<id-b>"] } } },
+    { "layer": "defaults", "bindings": { "featured-app": "<id-b>", "checkers": "<id-c>" } }
   ]
 }
 ```
@@ -696,6 +704,6 @@ The generated templates follow TigerGraph’s [schema](https://jp.docs.tigergrap
 
 Collections containing properties or undirected links require v2 readers and use `id.graph-pack/v2`. All other packs retain `id.graph-pack/v1` byte for byte. Older readers reject v2, so upgrade them before sharing or opening an extended collection. Both formats start with the ASCII version marker and LF, a four-byte big-endian header length, then compact UTF-8 JSON with sorted keys and no duplicate keys. The header contains `objects` keyed by BLAKE3 content ID of the encoded descriptor and a Boolean `full`. Full packs append exact payloads in sorted hash order once each. This detects corruption, including trailing bytes, but does not prevent deliberate replacement of an unsigned collection.
 
-Limits are 8 MiB of header, 1 GiB per payload and 4 GiB total payload per full transfer. JSON and native record projection allow 1 MiB per input, 100,000 base triples per view, 32 JSON levels and 10,000 values per document. Larger files still transfer within pack limits. Search allows 10,000 documents and 32 MiB of text.
+Limits are 8 MiB of header and 4 GiB total payload per full transfer. A reference can describe a file of up to 2^53 − 1 bytes, the largest size every implementation reads exactly. JSON and native record projection allow 1 MiB per input, 100,000 base triples per view, 32 JSON levels and 10,000 values per document. Larger files still transfer within pack limits. Search allows 10,000 documents and 32 MiB of text.
 
 Remote verification commands are `python3 -m unittest discover -v` in this directory after installing requirements and `cargo test --locked -p id-core --bin id-graph-export` from `pkgs/id`. The tests use temporary collections, a real Atlas Notes SQLite projection with a stand-in service, and separate Rust signature and Python projection oracles.

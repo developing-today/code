@@ -1640,25 +1640,26 @@ impl CapLedger {
         // controls requested names, so one map entry per distinct unknown
         // name would be unbounded host memory (and CapsReport size).
         if !is_known(cap) {
-            self.usage
+            let entry = self
+                .usage
                 .entry(UNKNOWN_CAP_USAGE_KEY.to_owned())
-                .or_default()
-                .denied += 1;
+                .or_default();
+            entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::unknown());
         }
         let entry = self.usage.entry(cap.to_owned()).or_default();
         // A ceiling is checked before anything else, so grant-on-use can
         // never add a name the server or the world excludes.
         if !self.allowed.contains(cap) {
-            entry.denied += 1;
+            entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::outside_ceiling());
         }
         if !actor_permits {
-            entry.denied += 1;
+            entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::actor_denied());
         }
         if self.granted.contains(cap) || (self.granted.contains("*") && !is_sensor_cap(cap)) {
-            entry.allowed += 1;
+            entry.allowed = entry.allowed.saturating_add(1);
             return Decision::Allow;
         }
         if is_sensor_cap(cap) {
@@ -1666,15 +1667,15 @@ impl CapLedger {
             // wildcard grant nor grant-on-use reaches them, so an
             // ungranted use is a consent refusal — never a silently
             // minted durable grant.
-            entry.denied += 1;
+            entry.denied = entry.denied.saturating_add(1);
             return Decision::Deny(CapError::consent_required());
         }
         if self.grant_on_use {
-            entry.allowed += 1;
+            entry.allowed = entry.allowed.saturating_add(1);
             self.granted.insert(cap.to_owned());
             return Decision::AllowAndGrant;
         }
-        entry.denied += 1;
+        entry.denied = entry.denied.saturating_add(1);
         Decision::Deny(CapError::denied())
     }
 
@@ -3433,5 +3434,71 @@ mod tests {
             err.reason().map(String::as_str),
             Some("isolation_boundary_violation")
         );
+    }
+
+    #[test]
+    fn usage_counters_saturate_at_u64_max() {
+        // Oracle: telemetry counters must saturate at u64::MAX instead of
+        // panicking in debug builds or wrapping around in release builds.
+        let mut ledger = CapLedger::new(names(&["time.now"]), false);
+        let max_usage = CapUsage {
+            allowed: u64::MAX,
+            denied: u64::MAX,
+        };
+        ledger
+            .usage
+            .insert(UNKNOWN_CAP_USAGE_KEY.to_owned(), max_usage);
+        ledger.usage.insert("time.now".to_owned(), max_usage);
+        ledger.usage.insert("chat.say".to_owned(), max_usage);
+        ledger
+            .usage
+            .insert("layout.inspect.background".to_owned(), max_usage);
+
+        // Unknown cap denied path.
+        assert_eq!(
+            ledger.decide("no.such.cap"),
+            Decision::Deny(CapError::unknown())
+        );
+        // Actor denied path on a known cap.
+        assert_eq!(
+            ledger.decide_for("time.now", false),
+            Decision::Deny(CapError::actor_denied())
+        );
+        // Already-granted allowed path.
+        assert_eq!(ledger.decide("time.now"), Decision::Allow);
+        // Ungranted denied path.
+        assert_eq!(
+            ledger.decide("chat.say"),
+            Decision::Deny(CapError::denied())
+        );
+
+        // Outside-ceiling denied path and sensor consent denied path.
+        let mut ceiling = default_ceiling_names();
+        ceiling.insert("layout.inspect.background".to_owned());
+        ceiling.remove("chat.say");
+        ledger.set_allowed(ceiling);
+        assert_eq!(
+            ledger.decide("chat.say"),
+            Decision::Deny(CapError::outside_ceiling())
+        );
+        assert_eq!(
+            ledger.decide("layout.inspect.background"),
+            Decision::Deny(CapError::consent_required())
+        );
+
+        for key in [
+            UNKNOWN_CAP_USAGE_KEY,
+            "time.now",
+            "chat.say",
+            "layout.inspect.background",
+        ] {
+            assert_eq!(ledger.usage()[key], max_usage, "counter wrapped for {key}");
+        }
+
+        // Grant-on-use allowed path.
+        let mut gou_ledger = CapLedger::new(BTreeSet::new(), true);
+        gou_ledger.usage.insert("time.now".to_owned(), max_usage);
+        assert_eq!(gou_ledger.decide("time.now"), Decision::AllowAndGrant);
+        assert_eq!(gou_ledger.usage()["time.now"], max_usage);
     }
 }

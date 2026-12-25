@@ -45,3 +45,8 @@ This supplement synthesizes Kubernetes `CronJob` scheduling, deadline, and misse
 
 - [CronJob -- Kubernetes Documentation (Current)](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/)
 - [CronJob -- Kubernetes v1.34 Documentation](https://v1-34.docs.kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| CronJob silently never fires | `startingDeadlineSeconds` configured below `10` (shorter than the 10-second controller tick) | Always set `startingDeadlineSeconds >= 15` (commonly `60`-`300`) when specifying a start deadline |
+| CronJob permanently stalled on older clusters after outage or long `Forbid` run | Unset `startingDeadlineSeconds` causes `> 100` missed schedules since last run | Set a bounded `startingDeadlineSeconds` (e.g., `200`) so the missed-count window cannot exceed 100 ticks |
+| Duplicate overlapping batch runs corrupting shared state | Default `concurrencyPolicy: Allow` starts new Jobs while slow prior Jobs remain active | Explicitly set `concurrencyPolicy: Forbid` (or `Replace`) and design Job handlers to be idempotent |

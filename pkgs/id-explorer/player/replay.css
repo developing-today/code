@@ -218,3 +218,47 @@ main[data-run-viewer] {
   overflow-wrap: anywhere;
   font-size: 0.85rem;
 }
+
+.overlay-player {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border, #314054);
+  border-radius: 10px;
+  background: #0d1420;
+  min-width: 0;
+}
+
+.overlay-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2 / 1;
+  border-radius: 8px;
+  border: 1px solid var(--border, #314054);
+  background: #0a101d;
+}
+
+.overlay-controls {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.overlay-controls :is(button, select) {
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #314054);
+  background: var(--surface-2, #1b293c);
+  color: var(--text, #edf4ff);
+  font-size: 0.82rem;
+}
+
+.overlay-controls :is(button, select):hover,
+.overlay-controls :is(button, select):focus-visible {
+  border-color: var(--accent, #80f1c6);
+}
+
+.overlay-status {
+  font-variant-numeric: tabular-nums;
+}

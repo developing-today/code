@@ -1,0 +1,42 @@
+# Horde Survival
+
+Stay alive for 480 beats while monsters pour into a 24 by 12 arena. Lowercase `w`, `a`, `s`, and `d` set the way you walk (`@`), one cell a beat, and `x` stops. Bats (`b`) come in from the edges from the start; zombies (`z`, 3 hit points) join at beat 120 and brutes (`B`, 6) at beat 300. Every monster walks straight at you, and one that reaches you bites for 1 hit point. You start with 10.
+
+You never attack by hand. The wand hits the nearest monster within six steps, faster and harder as it levels. The whip hits everything next to you every third beat, and garlic stings everything within its level in steps every second beat. Slain monsters leave gems (`*`) worth 1, 2 or 3; gems within the magnet's reach roll toward you. Each level takes five times your level in gems. A level up pauses the game and offers three upgrades: a weapon level (up to 5), a heart (3 more hit points, healed) or a stronger magnet. Keys `1`, `2`, and `3` pick one.
+
+Monsters come faster every 80 beats and in bigger groups every 160. Spawns, monster kinds and the upgrade offers all come from one stream seeded by `seed % 90`, so the same seed and keys always replay the same run.
+
+## Controls, Clock, and Input Caps
+
+Inputs are matched as exact lowercase strings:
+
+- `w`, `a`, `s`, `d` — set walk direction (starts the beat clock on first input).
+- `x` — stop moving (also starts the beat clock on first input).
+- `1`, `2`, `3` — pick an offered level-up upgrade while paused.
+- `tick` (or host `time.tick` beat) — advance one beat; ignored before the first input (`path == ""`) and while an upgrade offer is open.
+- `reset` — restart the current seed (`init(m.seed)`). Once `phase` becomes `"won"` or `"lost"`, all other inputs are ignored until `reset`.
+- `records` (`roc-stdio` wrapper only, `stdio/main.roc`) — display `Game.program.records` JSON instead of the arena view.
+
+Using all `max_path = 3000` recorded inputs (beats included) ends an in-progress run as `"lost"` (`"Out of moves."`).
+
+## Records, Wants, and Snapshots
+
+- **`wants`**: Conditional 250 ms beat subscription via `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and List.len(m.offer) == 0, 250)` (`time.tick:250` only while active and not paused on an upgrade offer).
+- **`records`**: Emits JSON with `seat` (`1`), `humans` (`1`), `cpu` (`false`), `score`/`p1` (`kills * 10 + beat`), `beat`, `hp`, `max_hp`, `level`, `xp`, `kills`, `wand`, `whip`, `garlic`, `magnet`, `offer`, `phase`, `board`, and `app_result` (`app_id: "horde-survival"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`).
+- **`snapshot` / `restore`**: Encodes `HS1<seed+10:2><path>` (`5..=3005` bytes, `seed` `0..=89` stored as `10..=99`, `.` per beat). `restore` replays the input tape and requires exact canonical equality with `snapshot`, falling back to `init(0)` on any invalid save.
+
+## Platforms, Build, and Tests
+
+Declared in `app.toml`:
+
+- **App ID / Route**: `horde-survival` (`version = "0.1.0"`, web adapter route `/horde-survival`, `wasm_bundle = "web/horde-survival-web.wasm"`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
+- **Purity & Permissions**: `purity = "impure"`, `permissions = ["time.tick"]`.
+
+Build and verification commands (from `pkgs/id/`):
+
+- `roc test apps/horde-survival/game/main.roc` — runs the 18 inline `expect` tests in `game/Game.roc`.
+- `apps/horde-survival/program/build.sh` — builds the `roc-world` target.
+- `apps/horde-survival/web/build.sh` — builds `web/horde-survival-web.wasm`.
+- `apps/horde-survival/stdio/build.sh` — builds the `roc-stdio` binary.
+- `node apps/horde-survival/test-web.mjs` — runs the browser WASM check.

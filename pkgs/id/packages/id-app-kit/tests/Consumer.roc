@@ -1,3 +1,4 @@
+import lib.RocJson
 import kit.Commands
 import kit.Panel
 import kit.Settings
@@ -85,6 +86,9 @@ expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":40}") ==
 expect Commands.parse_host_control("frame 2 32 5") == FrameStep({ one: 2, two: 32, steps: 5 })
 expect Commands.parse_host_control("settings mode=endurance") == SettingsDelta("mode=endurance")
 expect Commands.parse_host_control("restart bad") == Unknown
+expect Commands.parse_host_control("tick bad") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":-1}") == Unknown
+expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":\"bad\"}") == Unknown
 
 ## Oracle: Settings validation enforces field schemas, separates cosmetic settings from cohorts,
 ## and produces sorted deterministic JSON.
@@ -324,3 +328,113 @@ expect {
         RunEnvelope.score_plan({ ..m, adjusted: Bool.True }, final) == PrivateOnly and
         Str.contains(RunEnvelope.encode_run_records(m, { ..final, cohort: "fast" }, []), "\"ranked\":false")
 }
+
+expect {
+    empty_data : Panel.Data
+    empty_data = { app_id: "count", title: "Count", lines: [], ok: Bool.True, message: "Ready" }
+    filled_data : Panel.Data
+    filled_data = { app_id: "count", title: "Count", lines: ["42"], ok: Bool.True, message: "Done" }
+    extra_action : Panel.Action
+    extra_action = { id: "share", action: "share", label: "Share result" }
+    custom_ui = Panel.with_actions(filled_data, "Try sample", [extra_action])
+    !Panel.has_results(empty_data) and
+        Panel.has_results(filled_data) and
+        Panel.with_actions(filled_data, "Try sample", []) == Panel.standard(filled_data, "Try sample") and
+        Str.contains(custom_ui, "Try sample") and
+        Str.contains(custom_ui, "Start over") and
+        Str.contains(custom_ui, "Share result")
+}
+
+Calc : { ok : Bool, message : Str, total : U64 }
+
+calc_init : U64 -> Calc
+calc_init = |seed| { ok: Bool.True, message: "ready", total: seed }
+
+calc_example : Calc -> Calc
+calc_example = |m| { ..m, message: "example" }
+
+calc_apply : Calc, List(Str) -> Calc
+calc_apply = |m, words| { ..m, total: List.len(words), message: "ran" }
+
+calc_run : Calc, Str -> Calc
+calc_run = |m, raw| Commands.dispatch(m, raw, 12, "Add numbers.", { reset: calc_init, example: calc_example, apply: calc_apply })
+
+## dispatch answers the shared cases and hands the rest to the app.
+expect {
+    m = { ok: Bool.True, message: "", total: 5 }
+    long = calc_run(m, "add 1 2 3 4 5 6")
+    multi = calc_run(m, "add 1\nadd 2")
+    help = calc_run(m, "help")
+    ran = calc_run(m, "add 1 2")
+    !long.ok and long.message == "Use at most 12 UTF-8 bytes. Enter help for an example."
+        and multi.message == Commands.multiline_message and help.message == "Add numbers."
+        and ran.total == 3 and calc_run(m, "example").message == "example"
+        and calc_run(m, "reset").total == 0
+}
+
+Rows : { ok : Bool, message : Str, extra_lines : List(Str) }
+
+rows_init : U64 -> Rows
+rows_init = |_seed| { ok: Bool.True, message: "", extra_lines: [] }
+
+rows_apply : Rows, List(Str) -> Rows
+rows_apply = |m, words| { ..m, extra_lines: words }
+
+## dispatch_rows also clears the rows on the shared answers.
+expect {
+    m = { ok: Bool.True, message: "", extra_lines: ["old"] }
+    steps = { reset: rows_init, example: |x| x, apply: rows_apply }
+    help = Commands.dispatch_rows(m, "help", 40, "How to.", steps)
+    ran = Commands.dispatch_rows(m, "a b", 40, "How to.", steps)
+    help.extra_lines == [] and help.message == "How to." and ran.extra_lines == ["a", "b"]
+}
+
+Viewer : { events : U64, last_participant : U64, last_payload : Str, seen : Str }
+
+viewer_json : Viewer, RocJson -> Viewer
+viewer_json = |m, _doc| { ..m, seen: "json" }
+
+viewer_line : Viewer, Str -> Viewer
+viewer_line = |m, text| { ..m, seen: "line ${text}" }
+
+## route_event counts every event, ignores the host and splits JSON from text.
+expect {
+    m = { events: 0, last_participant: 0, last_payload: "", seen: "" }
+    steps = { json: viewer_json, line: viewer_line }
+    host = Commands.route_event(m, 0, "{}", steps)
+    j = Commands.route_event(host, 2, "{\"cmd\":\"x\"}", steps)
+    t = Commands.route_event(j, 3, "hello", steps)
+    host.events == 1 and host.seen == "" and j.seen == "json" and j.last_participant == 2
+        and t.seen == "line hello" and t.events == 3 and t.last_payload == "hello"
+}
+
+## Panel.seated_table keeps the last 12 journal lines and fills in an 80x24 viewport.
+expect {
+    journal = ["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12", "line 13", "line 14"]
+    out = Panel.seated_table({ title: "Hearts", app_id: "hearts", viewer: "north", message: "Your lead.", table: ["hand: 2C"], journal, status: "round 1", width: 0, height: 0 })
+    Str.contains(out, "Hearts as seen by north")
+        and Str.contains(out, "round 1 vp=80x24")
+        and Str.contains(out, "line 14")
+        and !Str.contains(out, "\"line 2\"")
+        and Str.contains(out, "\"line 3\"")
+}
+
+## Commands.fail and Commands.succeed set the message and the ok flag and keep
+## every other field.
+expect {
+    m = { ok: Bool.True, message: "", count: 3 }
+    bad = Commands.fail(m, "No.")
+    good = Commands.succeed(bad, "Yes.")
+    !bad.ok and bad.message == "No." and bad.count == 3 and good.ok and good.message == "Yes."
+}
+
+## Panel.journal_append keeps the newest entries; Panel.journal_read restores
+## them from a save and drops what is over the limit.
+expect Panel.journal_append(["a", "b"], "c", 2) == ["b", "c"]
+expect {
+    doc = RocJson.Object([{ key: "journal", value: RocJson.from_strings(["one", "two", "three"]) }])
+    Panel.journal_read(doc, 2) == ["two", "three"] and Panel.journal_read(RocJson.Null, 5) == []
+}
+
+## Panel.table_text puts the status first, indents each row, and ends with the message.
+expect Panel.table_text("TURN p1", ["hand: 2C", "trick: (empty)"], "Your lead.") == "TURN p1\n  hand: 2C\n  trick: (empty)\nYour lead."

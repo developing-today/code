@@ -70,4 +70,22 @@ public class NotebookDocumentTest {
         assertEquals("Notebook.roc",
                 NotebookDocument.parse(save("roc", "x").put("name", 123)).name);
     }
+
+    @Test public void actionPredicatesByteLengthAndMimeLookupMatchWireContract() throws Exception {
+        assertEquals("application/x-ipynb+json", NotebookDocument.mimeForFormat("ipynb"));
+        assertEquals("text/html", NotebookDocument.mimeForFormat("html"));
+        assertEquals("text/x-roc", NotebookDocument.mimeForFormat("roc"));
+        assertNull(NotebookDocument.mimeForFormat("js"));
+        assertNull(NotebookDocument.mimeForFormat(null));
+
+        NotebookDocument open = NotebookDocument.parse(new JSONObject().put("id", 7).put("action", "open"));
+        assertTrue(open.isOpen());
+        assertFalse(open.isSave());
+        assertEquals(0, open.byteLength());
+
+        NotebookDocument saved = NotebookDocument.parse(save("roc", "abc"));
+        assertFalse(saved.isOpen());
+        assertTrue(saved.isSave());
+        assertEquals(3, saved.byteLength());
+    }
 }

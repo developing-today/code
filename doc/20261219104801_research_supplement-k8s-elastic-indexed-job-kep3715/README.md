@@ -21,3 +21,4 @@ KEP-3715 (owned by SIG Apps / WG Batch, feature gate `ElasticIndexedJob`) entere
 ## 3. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the KEP-3715 URLs resolve.
+  - Kubernetes Enhancements Issue #3715, *Elastic Indexed Jobs*: <https://github.com/kubernetes/enhancements/issues/3715>

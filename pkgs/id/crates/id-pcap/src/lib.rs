@@ -7,9 +7,9 @@
 //! by PR #25984), together with the §5 BLAKE3 Merkle commitments:
 //!
 //! - archive framing (§2.2): magic, canonical-JSON manifest and phase
-//!   records, concatenated opaque B19 receipt frames per phase (§6.4 —
-//!   receipt issuance/verification is §11 slice 2 and is deliberately NOT
-//!   implemented here; frames are carried as bytes), and a blob section
+//!   records, concatenated receipt frames per phase (§6.4 — the frames
+//!   are carried as bytes by this library; their issuance/verification
+//!   binding to B19 is §11 slice 2, in [`receipts`]), and a blob section
 //!   sorted ascending by digest with exactly the referenced blob set;
 //! - manifest (§2.3) with `run_id` and genesis-anchor derivation;
 //! - PhaseRecord (§4) as canonical JSON: sorted keys, no insignificant
@@ -27,9 +27,10 @@
 //! Reader validation is structural (§9 steps 1, 2 and the blob half of
 //! step 5): canonical parse, limit enforcement before allocation, chain
 //! continuity, blob digest recomputation, and input-bundle commitment
-//! recomputation. Receipt verification (§9 step 3), purity admission
-//! (step 4), scoped decryption (step 5) and re-execution (steps 6–7)
-//! belong to the verifier slice (§11 slice 3) and are out of scope here.
+//! recomputation. Receipt verification (§9 step 3) is the [`receipts`]
+//! binding's job (§11 slice 2); scoped decryption (step 5) and
+//! re-execution (steps 6–7) belong to the verifier slice (§11 slice 3)
+//! and are out of scope here.
 //!
 //! The blob set an archive must carry is, for this library, exactly the
 //! CIDs a reader can identify as blob references from the manifest and
@@ -42,6 +43,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+/// B19 receipt issuance/verification binding (spec §6, §11 slice 2),
+/// behind the default-on `receipts` feature.
+#[cfg(feature = "receipts")]
+pub mod receipts;
 
 /// First bytes of every `*.idpcap` archive (spec §2.2).
 pub const PCAP_MAGIC: &[u8] = b"developing-today/id-phase-capture/v1\n";
@@ -139,6 +145,29 @@ pub enum PcapError {
     Duplicate(String),
 }
 
+impl PcapError {
+    /// Returns a stable snake_case reason code for metrics, logs, and alerts.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidCid(_) => "invalid_cid",
+            Self::MalformedJson(_) => "malformed_json",
+            Self::BadMagic => "bad_magic",
+            Self::Truncated(_) => "truncated",
+            Self::TrailingBytes => "trailing_bytes",
+            Self::LimitExceeded(_) => "limit_exceeded",
+            Self::UnsupportedSchema(_) => "unsupported_schema",
+            Self::BlobDigestMismatch(_) => "blob_digest_mismatch",
+            Self::MissingBlob(_) => "missing_blob",
+            Self::UnreferencedBlob(_) => "unreferenced_blob",
+            Self::BlobsNotSorted => "blobs_not_sorted",
+            Self::ChainBroken { .. } => "chain_broken",
+            Self::CommitmentMismatch { .. } => "commitment_mismatch",
+            Self::Duplicate(_) => "duplicate",
+        }
+    }
+}
+
 /// A BLAKE3 content identifier in text form: `blake3:<64 lowercase hex>`
 /// (spec §3).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -146,13 +175,15 @@ pub enum PcapError {
 pub struct Cid(String);
 
 impl Cid {
-    /// Wrap a raw 32-byte BLAKE3 digest.
+    /// Wrap a raw 32-byte BLAKE3 digest without per-byte heap allocations.
     #[must_use]
     pub fn from_digest(digest: &[u8; 32]) -> Self {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut s = String::with_capacity(71);
         s.push_str("blake3:");
-        for byte in digest {
-            s.push_str(&format!("{byte:02x}"));
+        for &byte in digest {
+            s.push(HEX[(byte >> 4) as usize] as char);
+            s.push(HEX[(byte & 0x0f) as usize] as char);
         }
         Self(s)
     }
@@ -215,6 +246,29 @@ pub enum RedactionMode {
     ScopedReplayable,
 }
 
+impl RedactionMode {
+    /// Returns the snake_case wire name of this redaction mode.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PublicReplayable => "public_replayable",
+            Self::ScopedReplayable => "scoped_replayable",
+        }
+    }
+
+    /// Returns `true` when slots may carry scoped envelopes.
+    #[must_use]
+    pub const fn is_scoped(self) -> bool {
+        matches!(self, Self::ScopedReplayable)
+    }
+}
+
+impl fmt::Display for RedactionMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Slot visibility (spec §7.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -227,6 +281,30 @@ pub enum Visibility {
     Scoped,
 }
 
+impl Visibility {
+    /// Returns the snake_case wire name of this slot visibility.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Public => "public",
+            Self::RedactedFields => "redacted_fields",
+            Self::Scoped => "scoped",
+        }
+    }
+
+    /// Returns `true` when the slot is publicly replayable plaintext.
+    #[must_use]
+    pub const fn is_public(self) -> bool {
+        matches!(self, Self::Public)
+    }
+}
+
+impl fmt::Display for Visibility {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Phase outcome (spec §4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -237,6 +315,30 @@ pub enum Outcome {
     Trapped,
     /// Phase was rejected.
     Rejected,
+}
+
+impl Outcome {
+    /// Returns the snake_case wire name of this phase outcome.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Trapped => "trapped",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    /// Returns `true` when the phase completed cleanly.
+    #[must_use]
+    pub const fn is_ok(self) -> bool {
+        matches!(self, Self::Ok)
+    }
+}
+
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// The archive manifest (spec §2.3).
@@ -1279,5 +1381,56 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, derive_run_id(&pipeline, 6, &[1u8; 32]));
         assert_eq!(genesis_anchor_cid(&a), genesis_anchor_cid(&b));
+    }
+
+    #[test]
+    fn cid_from_digest_encodes_lowercase_hex_and_roundtrips() {
+        let mut raw = [0u8; 32];
+        for (idx, slot) in raw.iter_mut().enumerate() {
+            *slot = (idx as u8).wrapping_mul(9).wrapping_add(0x0a);
+        }
+        let cid = Cid::from_digest(&raw);
+        assert_eq!(cid.as_str().len(), 71);
+        assert!(cid.as_str().starts_with("blake3:"));
+        assert_eq!(cid.digest().ok(), Some(raw));
+    }
+
+    #[test]
+    fn pcap_error_codes_and_enum_observability_helpers() {
+        assert_eq!(PcapError::BadMagic.code(), "bad_magic");
+        assert_eq!(PcapError::TrailingBytes.code(), "trailing_bytes");
+        assert_eq!(PcapError::BlobsNotSorted.code(), "blobs_not_sorted");
+        assert_eq!(PcapError::Truncated("manifest").code(), "truncated");
+
+        assert_eq!(
+            RedactionMode::PublicReplayable.as_str(),
+            "public_replayable"
+        );
+        assert_eq!(
+            RedactionMode::PublicReplayable.to_string(),
+            "public_replayable"
+        );
+        assert!(!RedactionMode::PublicReplayable.is_scoped());
+        assert_eq!(
+            RedactionMode::ScopedReplayable.as_str(),
+            "scoped_replayable"
+        );
+        assert!(RedactionMode::ScopedReplayable.is_scoped());
+
+        assert_eq!(Visibility::Public.as_str(), "public");
+        assert_eq!(Visibility::Public.to_string(), "public");
+        assert!(Visibility::Public.is_public());
+        assert_eq!(Visibility::RedactedFields.as_str(), "redacted_fields");
+        assert!(!Visibility::RedactedFields.is_public());
+        assert_eq!(Visibility::Scoped.as_str(), "scoped");
+        assert!(!Visibility::Scoped.is_public());
+
+        assert_eq!(Outcome::Ok.as_str(), "ok");
+        assert_eq!(Outcome::Ok.to_string(), "ok");
+        assert!(Outcome::Ok.is_ok());
+        assert_eq!(Outcome::Trapped.as_str(), "trapped");
+        assert!(!Outcome::Trapped.is_ok());
+        assert_eq!(Outcome::Rejected.as_str(), "rejected");
+        assert!(!Outcome::Rejected.is_ok());
     }
 }

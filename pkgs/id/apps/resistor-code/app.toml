@@ -3,6 +3,8 @@ id = "resistor-code"
 name = "Resistor Code"
 version = "0.1.0"
 description = "Decode resistor colour bands, SMD and EIA-96 codes into exact values, and encode a value back to bands."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -5,6 +5,11 @@ app [program] {
 
 import lex.Daily
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts at UTC day `0` (ignoring the host `U64` seed/mode code), bounds `DL1`
+## checkpoints to 60 UTF-8 bytes, and emits escape-free plain text from `view`.
+
 Model : { state : Daily.State, reply : Str }
 
 program = { init, update, view }
@@ -29,8 +34,9 @@ update = |model, raw| {
             Err(_) => { ..model, reply: "ERROR invalid DL1 checkpoint" }
             Ok(state) => { state, reply: "LOADED DL1" }
         }
+        ["letters"] => { ..model, reply: letters(model.state) }
         ["share"] => { ..model, reply: share(model.state) }
-        ["help"] => { ..model, reply: "Enter a five-letter guess or guess <word>; day <UTC index>; restart; save; load <DL1 token>; share; look; quit." }
+        ["help"] => { ..model, reply: "Enter a five-letter guess or guess <word>; day <UTC index>; restart; save; load <DL1 token>; letters; share; look; quit." }
         ["look"] => model
         ["quit"] => { ..model, reply: "BYE daily-lexicon" }
         ["guess", word] => play(model, word)
@@ -93,6 +99,42 @@ share = |state| {
     })
     header = Str.join_with(["Share: Daily Lexicon day=", U64.to_str(state.day), " ", result, "/6"], "")
     Str.join_with(List.prepend(rows, header), " ")
+}
+
+letters : Daily.State -> Str
+letters = |state| {
+    ranks = List.fold(state.attempts, Dict.empty(), |all, word| match Daily.grade(Daily.solution(state.day), word) {
+        Err(_) => all
+        Ok(marks) => {
+            bytes = Str.to_utf8(word)
+            List.fold_with_index(marks, all, |group, mark, index| match List.get(bytes, index) {
+                Err(_) => group
+                Ok(byte) => {
+                    rank = match mark {
+                        Daily.Mark.Exact => 3.U8
+                        Daily.Mark.Present => 2
+                        Daily.Mark.Absent => 1
+                    }
+                    old = Dict.get(group, byte) ?? 0
+                    if rank > old { Dict.insert(group, byte, rank) } else { group }
+                }
+            })
+        }
+    })
+    alphabet = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n",
+        "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
+    ranked = List.map_with_index(alphabet, |letter, index| {
+        rank = Dict.get(ranks, U64.to_u8_wrap(index + 97)) ?? 0
+        { letter, rank }
+    })
+    Str.join_with(["LETTERS exact=", letter_group(ranked, 3), " misplaced=", letter_group(ranked, 2),
+        " absent=", letter_group(ranked, 1), " untried=", letter_group(ranked, 0)], "")
+}
+
+letter_group : List({ letter : Str, rank : U8 }), U8 -> Str
+letter_group = |ranked, rank| {
+    selected = List.keep_if(ranked, |entry| entry.rank == rank)
+    if List.len(selected) == 0 { "-" } else { Str.join_with(List.map(selected, |entry| entry.letter), "") }
 }
 
 feedback : List(Daily.Mark) -> Str

@@ -7,6 +7,10 @@ import world.Line
 
 ## Pure Roc line-oriented stdio reference demo app for `roc-stdio`.
 ##
+## Implements the 3-callback native stdio platform (`../platform.roc`:
+## `init : U64 -> Model`, `update : Model, Str -> Model`, `view : Model -> Str`)
+## hosted by `../host/src/stdio_host.zig`, contrasting with the 8-callback
+## Wasm Plaza ABI v1 contract in `../../roc-world/ABI.md`.
 ## Reports the host-negotiated `ID_DISPLAY` mode on startup (`READY mode=...`),
 ## echoes sanitized UTF-8 lines as `ACK: <line>`, and emits `BYE` on `quit`.
 

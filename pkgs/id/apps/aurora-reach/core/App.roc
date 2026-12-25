@@ -303,7 +303,7 @@ records = |m| match RocJson.encode(RocJson.Object([
     { key: "app_id", value: RocJson.String("aurora-reach") },
     { key: "ok", value: RocJson.Bool(m.ok) },
     { key: "message", value: RocJson.String(notice(m)) },
-    { key: "lines", value: RocJson.Array(List.map(lines(m), |line| RocJson.String(line))) },
+    { key: "lines", value: RocJson.from_strings(lines(m)) },
     { key: "x", value: RocJson.Number(m.x.to_str()) },
     { key: "y", value: RocJson.Number(m.y.to_str()) },
     { key: "h", value: RocJson.Number(m.h.to_str()) },

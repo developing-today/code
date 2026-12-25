@@ -190,8 +190,8 @@ expect {
 expect {
     batch = [{ name: "a", id: 9.U64 }, { name: "b", id: 4 }, { name: "a", id: 2 }, { name: "b", id: 7 }]
     maxima = OrderedLog.high_water(batch, |item| item.name, |item| item.id)
-    Dict.get(maxima, "a") == Ok(9) and Dict.get(maxima, "b") == Ok(7)
-    and Dict.get(maxima, "absent") == Err(KeyNotFound)
+    (match Dict.get(maxima, "a") { Ok(got__) => got__ == 9, _ => Bool.False }) and (match Dict.get(maxima, "b") { Ok(got__) => got__ == 7, _ => Bool.False })
+    and (match Dict.get(maxima, "absent") { Err(KeyNotFound) => Bool.True, _ => Bool.False })
 }
 
 expect Cursor.contiguous_through(0, [4, 0, 2, 1, 2]) == 2
@@ -392,4 +392,28 @@ expect {
     List.all(reconcile_values, |chosen| List.all(reconcile_values, |latest|
         reconcile_matches_value_set(conflict.remote, chosen, latest, Reconcile.resolve(conflict, chosen, latest))
     ))
+}
+
+## Oracle: zero, is_before, is_after, and max agree with compare's total order.
+expect {
+    z = LogicalClock.zero(7)
+    a : LogicalClock.Stamp
+    a = { tick: 4, writer: 1 }
+    b : LogicalClock.Stamp
+    b = { tick: 4, writer: 2 }
+    c : LogicalClock.Stamp
+    c = { tick: 5, writer: 0 }
+    # Stamps are nominal, so compare their fields.
+    same = |x, y| x.tick == y.tick and x.writer == y.writer
+    z.tick == 0 and z.writer == 7 and
+        LogicalClock.is_before(z, a) and
+        LogicalClock.is_before(a, b) and
+        LogicalClock.is_before(b, c) and
+        LogicalClock.is_after(b, a) and
+        !LogicalClock.is_before(a, a) and
+        !LogicalClock.is_after(a, a) and
+        same(LogicalClock.max(a, b), b) and
+        same(LogicalClock.max(b, a), b) and
+        same(LogicalClock.max(b, c), c) and
+        same(LogicalClock.max(c, c), c)
 }

@@ -2,6 +2,7 @@
 import base64
 from contextlib import ExitStack, contextmanager
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,14 +26,21 @@ def live_page(root, web, wasm):
         "./river.mjs": web / "river.mjs",
     }.items():
         source = module.read_text(encoding="utf-8")
+        if specifier == "./session.mjs":
+            replay = (shared / "run-replay.mjs").read_text(encoding="utf-8")
+            source = source.replace('"./run-replay.mjs"', f'"{data_module(replay)}"')
         script = script.replace(f'"{specifier}"', f'"{data_module(source)}"')
     if 'const embedded = "";' not in script:
         raise ValueError("live.mjs is missing the embedded Wasm binding")
     script = script.replace('const embedded = "";',
                             'const embedded = "' + base64.b64encode(wasm.read_bytes()).decode() + '";')
     policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'wasm-unsafe-eval'; style-src 'unsafe-inline'">"""
+    # Accept both the original starter and Prettier's self-closing link.
+    # Normalize before counting so mixed duplicates are still rejected.
+    stylesheet = '<link rel="stylesheet" href="./live.css">'
+    page = re.sub(r'<link\s+rel="stylesheet"\s+href="\./live\.css"\s*/?>', stylesheet, page)
     for key, value in {
-        '<link rel="stylesheet" href="./live.css">': policy + "<style>" + css + "</style>",
+        stylesheet: policy + "<style>" + css + "</style>",
         '<script type="module" src="./live.mjs"></script>': f'<script type="module" src="{data_module(script)}"></script>',
     }.items():
         if page.count(key) != 1:

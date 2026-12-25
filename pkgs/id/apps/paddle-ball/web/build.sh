@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv paddle-ball-web.wasm.opt paddle-ball-web.wasm
 $WASM_TOOLS strip paddle-ball-web.wasm -o paddle-ball-web.wasm.stripped
 mv paddle-ball-web.wasm.stripped paddle-ball-web.wasm
 $WASM_TOOLS validate paddle-ball-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget paddle-ball paddle-ball-web.wasm

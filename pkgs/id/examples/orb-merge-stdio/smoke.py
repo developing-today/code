@@ -1,4 +1,6 @@
 """Play the standalone Orb Merge terminal game using its public commands."""
+# Native stdio smoke test for `main.roc`/`build.sh` on `../roc-stdio/platform.roc`;
+# invokes no Wasm guest ABI exports (see `../roc-world/ABI.md` for Wasm32 ABI v1).
 from pathlib import Path
 import re
 import subprocess
@@ -59,3 +61,21 @@ resumed = play(("load " + top, "undo", "drop 400", "save", "quit"))
 assert resumed[1][:-1] == stack[blocked][:-1] and resumed[1][-1] == "RESTORED", resumed
 assert resumed[2] == rewind[blocked + 2] and resumed[4][-1] == "SAVE " + top, resumed
 print("ID_ORB_NATIVE_CHECKPOINT_OK")
+
+scouted = play(("seed 2", "scout 801", "scout 200", "save", "next", "drop 200",
+                "scout 200", "next", "drop 200", "undo", "save", "quit"))
+assert scouted[2][-1].startswith("SCOUT: ERROR column") and scouted[2][:-1] == frames[1][:-1], scouted
+assert scouted[3][-1].startswith("SCOUT: DROPPED; points +") and scouted[3][:-1] == frames[1][:-1], scouted
+assert scouted[4][-1] == "SAVE OM1:2:-:-" and scouted[5] == frames[2], scouted
+assert scouted[6] == frames[5], scouted
+assert scouted[7][-1] == "SCOUT: MERGED tier=3; points +9" and scouted[7][:-1] == frames[5][:-1], scouted
+assert scouted[8][-1].startswith("NEXT 2 ") and scouted[9] == frames[7], scouted
+assert scouted[10][:-1] == frames[5][:-1] and scouted[11][-1] == "SAVE OM1:2:200:-", scouted
+
+near_top = play(("load " + top.rsplit(":", 1)[0] + ":-",
+                 "scout 400", "save", "drop 400", "scout 400", "save", "quit"))
+assert near_top[2][-1].startswith("SCOUT: TOP OUT:") and near_top[2][:-1] == near_top[1][:-1], near_top
+assert near_top[3][-1] == "SAVE " + top.rsplit(":", 1)[0] + ":-", near_top
+assert near_top[4][:-1] == stack[blocked][:-1] and near_top[5][:-1] == near_top[4][:-1], near_top
+assert near_top[5][-1] == "SCOUT: ERROR run ended; use restart" and near_top[6][-1] == "SAVE " + top, near_top
+print("ID_ORB_SCOUT_OK")

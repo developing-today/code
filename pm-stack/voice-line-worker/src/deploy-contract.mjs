@@ -85,6 +85,44 @@ export function currentFullRolloutVersionId(deployments) {
     : null;
 }
 
+export function stagedDeploymentId(receipt, previousVersionId, candidateVersionId) {
+  const versions = receipt?.result?.versions;
+  const valid = receipt?.success === true && uuid.test(receipt.result?.id)
+    && Array.isArray(versions) && versions.length === 2
+    && versions.some((item) => item?.version_id === previousVersionId && item.percentage === 100)
+    && versions.some((item) => item?.version_id === candidateVersionId && item.percentage === 0);
+  if (!valid) throw new Error("cf staging receipt is not the exact previous-at-100 candidate-at-0 deployment");
+  return receipt.result.id;
+}
+
+export function verifyLatestStagedDeployment(deployments, deploymentId, previousVersionId, candidateVersionId) {
+  const latest = deployments[0];
+  const versions = latest?.versions;
+  if (latest?.id !== deploymentId || deployments.filter((row) => row?.id === deploymentId).length !== 1
+    || !Array.isArray(versions) || versions.length !== 2
+    || !versions.some((item) => item?.version_id === previousVersionId && item.percentage === 100)
+    || !versions.some((item) => item?.version_id === candidateVersionId && item.percentage === 0)) {
+    throw new Error("latest deployment is not the exact previous-at-100 candidate-at-0 stage");
+  }
+}
+
+export async function verifyVersionHealth({ baseUrl, sourceSha, versionId = null, fetchImpl = fetch }) {
+  const headers = versionId ? { "Cloudflare-Workers-Version-Overrides": `${releaseWorker}=\"${versionId}\"` } : {};
+  try {
+    const [healthResponse, versionResponse] = await Promise.all([
+      fetchImpl(new URL("/health", baseUrl), { headers, redirect: "error", signal: AbortSignal.timeout(15_000) }),
+      fetchImpl(new URL("/version", baseUrl), { headers, redirect: "error", signal: AbortSignal.timeout(15_000) }),
+    ]);
+    if (!healthResponse.ok || !versionResponse.ok) throw new Error("non-success response");
+    const [health, version] = await Promise.all([healthResponse.json(), versionResponse.json()]);
+    if (health?.ok !== true || version?.ok !== true || version?.service !== releaseWorker || version?.version !== sourceSha) {
+      throw new Error("response did not match the requested release");
+    }
+  } catch {
+    throw new Error("Voice Line health/version gate did not confirm the exact source SHA");
+  }
+}
+
 export function versionMatchesProvenance(version, sha, runId, runAttempt) {
   const tag = versionTag(version);
   const message = version.annotations?.["workers/message"]
@@ -96,7 +134,7 @@ export function uploadRunMatchesProvenance(run, sha, runId, runAttempt) {
   return run?.path === uploadWorkflow
     && run.repository?.full_name === releaseRepository
     && run.head_repository?.full_name === releaseRepository
-    && run.event === "workflow_dispatch"
+    && ["push", "workflow_dispatch"].includes(run.event)
     && run.head_branch === "main"
     && run.head_sha?.toLowerCase() === sha.toLowerCase()
     && String(run.id) === runId
@@ -110,7 +148,25 @@ export function validatePromotionInputs({ versionId, sourceSha, uploadRunId, upl
   if (!/^[a-f0-9]{40}$/i.test(sourceSha)) throw new Error("source_sha must be a full 40-character commit SHA");
   if (!integerInput.test(uploadRunId)) throw new Error("upload_run_id must be a positive GitHub Actions run ID");
   if (!integerInput.test(uploadRunAttempt)) throw new Error("upload_run_attempt must be a positive run attempt");
-  if (!uuid.test(expectedCurrentVersionId)) throw new Error("expected_current_version_id must be a Cloudflare Version UUID");
+  if (expectedCurrentVersionId && !uuid.test(expectedCurrentVersionId)) throw new Error("expected_current_version_id must be a Cloudflare Version UUID");
+}
+
+// Name the failure class for the environment guard (#28813): a 404 is
+// the live failure -- the protected environment does not exist, which
+// only a repo admin can fix, and the guard must never create it
+// implicitly by attaching the job. 401/403 is an auth finding, not a
+// missing environment. Anything else stays a named HTTP failure.
+export function environmentLookupError(environment, status) {
+  if (status === 404) {
+    return `Voice Line environment "${environment}" does not exist (HTTP 404): `
+      + "a repo admin must create it under Settings > Environments with the required "
+      + "reviewer and main-only branch policy; this guard never creates it implicitly";
+  }
+  if (status === 401 || status === 403) {
+    return `Voice Line environment "${environment}" lookup was refused (HTTP ${status}): `
+      + "the read token lacks access to environment protection rules";
+  }
+  return `Voice Line environment "${environment}" protection is unavailable (HTTP ${status})`;
 }
 
 export function validateEnvironment(environment, structure, policies) {

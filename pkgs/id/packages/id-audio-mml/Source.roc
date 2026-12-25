@@ -24,6 +24,44 @@ Source := {}.{
         if bpm < 20 or bpm > 400 { Err(TempoFailure.InvalidInitialTempo) }
         else { parse_shared(text, [{ tick: 0, bpm }]) }
     }
+
+    ## Maximum UTF-8 byte length accepted by MML source parsers.
+    max_bytes : U64
+    max_bytes = 512
+
+    ## Maximum note/rest token count accepted by MML source parsers.
+    max_tokens : U64
+    max_tokens = 128
+
+    ## Minimum integer BPM accepted by tempo directives and initial tempo.
+    min_bpm : U64
+    min_bpm = 20
+
+    ## Maximum integer BPM accepted by tempo directives and initial tempo.
+    max_bpm : U64
+    max_bpm = 400
+
+    ## Remaining UTF-8 byte budget under max_bytes (saturates at 0).
+    remaining_bytes : Str -> U64
+    remaining_bytes = |text| {
+        used = List.len(Str.to_utf8(text))
+        if used >= max_bytes { 0 } else { max_bytes - used }
+    }
+
+    ## True when bpm is within the inclusive 20..=400 range.
+    is_valid_bpm : U64 -> Bool
+    is_valid_bpm = |bpm| bpm >= min_bpm and bpm <= max_bpm
+
+    ## True when text parses cleanly under constant-tempo MML grammar.
+    is_valid_source : Str -> Bool
+    is_valid_source = |text| match parse(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Number of tempo-map entries carried by a parsed score.
+    tempo_count : Score -> U64
+    tempo_count = |score| List.len(score.tempos)
 }
 
 Tie : { tick : U64, offset : U64 }
@@ -251,4 +289,16 @@ merge_tied = |state, note, offset| {
                 Ok({ notes: List.append(List.take_first(state.notes, length - 1), sustained), used: state.used + 1 })
             }
     } }
+}
+expect Source.max_bytes == 512 and Source.max_tokens == 128
+expect Source.min_bpm == 20 and Source.max_bpm == 400
+expect Source.remaining_bytes("c4d4") == 508
+expect Source.is_valid_bpm(20) == Bool.True and Source.is_valid_bpm(400) == Bool.True
+expect Source.is_valid_bpm(19) == Bool.False and Source.is_valid_bpm(401) == Bool.False
+expect Source.is_valid_source("o4 l4 c d e") == Bool.True
+expect Source.is_valid_source("o9 c4") == Bool.False
+
+expect match Source.parse_with_tempos("c4 t140 d4", 120) {
+    Ok(score) => Source.tempo_count(score) == 2 and score.timeline.length_ticks == 32
+    Err(_) => Bool.False
 }

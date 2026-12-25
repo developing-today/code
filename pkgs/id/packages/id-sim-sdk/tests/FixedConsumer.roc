@@ -68,16 +68,25 @@ expect Fixed.round_int_even(Fixed.from_raw(-32767)) == 0 and
     Fixed.round_int_even(Fixed.from_raw(-98304)) == -2 and
     Fixed.round_int_even(Fixed.from_raw(-163840)) == -2
 
-# Oracle: Fixed constants, checked abs (including I32 min overflow), min/max/clamp, and sign.
 expect Fixed.to_raw(Fixed.zero) == 0 and Fixed.to_raw(Fixed.one) == 65536
-expect equals_raw(Fixed.abs(Fixed.from_raw(-65536)), 65536) and
+
+expect equals_raw(Fixed.abs(Fixed.from_raw(-65537)), 65537) and
     equals_raw(Fixed.abs(Fixed.zero), 0) and
+    equals_raw(Fixed.abs(Fixed.from_raw(2147483647)), 2147483647) and
     has_overflow(Fixed.abs(Fixed.from_raw(-2147483648)))
-expect Fixed.to_raw(Fixed.min(Fixed.from_raw(-10), Fixed.from_raw(20))) == -10 and
-    Fixed.to_raw(Fixed.max(Fixed.from_raw(-10), Fixed.from_raw(20))) == 20 and
-    Fixed.to_raw(Fixed.clamp(Fixed.from_raw(-50), Fixed.from_raw(-10), Fixed.from_raw(20))) == -10 and
-    Fixed.to_raw(Fixed.clamp(Fixed.from_raw(50), Fixed.from_raw(-10), Fixed.from_raw(20))) == 20 and
-    Fixed.to_raw(Fixed.clamp(Fixed.from_raw(5), Fixed.from_raw(-10), Fixed.from_raw(20))) == 5
+
 expect Fixed.sign(Fixed.from_raw(-1)) == -1 and
     Fixed.sign(Fixed.zero) == 0 and
-    Fixed.sign(Fixed.one) == 1
+    Fixed.sign(Fixed.from_raw(1)) == 1
+
+expect Fixed.to_raw(Fixed.min(Fixed.from_raw(-5), Fixed.from_raw(3))) == -5 and
+    Fixed.to_raw(Fixed.max(Fixed.from_raw(-5), Fixed.from_raw(3))) == 3
+
+expect equals_raw(Fixed.clamp(Fixed.from_raw(10), Fixed.from_raw(0), Fixed.from_raw(100)), 10) and
+    equals_raw(Fixed.clamp(Fixed.from_raw(-10), Fixed.from_raw(0), Fixed.from_raw(100)), 0) and
+    equals_raw(Fixed.clamp(Fixed.from_raw(150), Fixed.from_raw(0), Fixed.from_raw(100)), 100)
+
+expect match Fixed.clamp(Fixed.from_raw(50), Fixed.from_raw(100), Fixed.from_raw(0)) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}

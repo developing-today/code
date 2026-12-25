@@ -175,6 +175,7 @@ fn classify_io(error: &std::io::Error) -> NativeTransportError {
 
 /// One connected native handoff link: a Unix stream carrying
 /// length-prefixed JSON [`HandoffFrame`]s.
+#[derive(Debug)]
 pub struct NativeLink {
     stream: UnixStream,
     partitioned: bool,
@@ -182,6 +183,11 @@ pub struct NativeLink {
 
 impl NativeLink {
     /// Connect to a peer listening at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NativeTransportError`] if connecting to `path` or setting the
+    /// stream read timeout fails.
     pub fn connect(path: &Path) -> Result<Self, NativeTransportError> {
         let stream = UnixStream::connect(path).map_err(|e| classify_io(&e))?;
         stream
@@ -194,6 +200,11 @@ impl NativeLink {
     }
 
     /// Wrap an accepted stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NativeTransportError::Io`] if configuring the stream read
+    /// timeout fails.
     pub fn from_stream(stream: UnixStream) -> Result<Self, NativeTransportError> {
         stream
             .set_read_timeout(Some(Duration::from_secs(30)))
@@ -205,6 +216,11 @@ impl NativeLink {
     }
 
     /// Send one frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NativeTransportError::Partitioned`] when the link is marked
+    /// partitioned, or a protocol/transport error if encoding or writing fails.
     pub fn send(&mut self, frame: &HandoffFrame) -> Result<(), NativeTransportError> {
         if self.partitioned {
             return Err(NativeTransportError::Partitioned);
@@ -276,6 +292,7 @@ impl NativeLink {
 }
 
 /// A bound native handoff listener at a filesystem socket path.
+#[derive(Debug)]
 pub struct NativeListener {
     listener: UnixListener,
     /// The socket path, removed on drop.
@@ -285,6 +302,10 @@ pub struct NativeListener {
 impl NativeListener {
     /// Bind at `path`, replacing a stale socket file left by a
     /// crashed predecessor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NativeTransportError`] if binding the Unix socket fails.
     pub fn bind(path: &Path) -> Result<Self, NativeTransportError> {
         if path.exists() {
             let _ = std::fs::remove_file(path);
@@ -297,6 +318,11 @@ impl NativeListener {
     }
 
     /// Accept one peer link.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NativeTransportError`] if accepting a connection or
+    /// configuring the accepted stream fails.
     pub fn accept(&self) -> Result<NativeLink, NativeTransportError> {
         let (stream, _) = self.listener.accept().map_err(|e| classify_io(&e))?;
         NativeLink::from_stream(stream)
@@ -317,6 +343,15 @@ pub struct NativeHandoffPeer {
     core: Option<WorldCore>,
     /// The holder identity this peer writes as.
     pub holder: String,
+}
+
+impl std::fmt::Debug for NativeHandoffPeer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeHandoffPeer")
+            .field("holder", &self.holder)
+            .field("has_core", &self.core.is_some())
+            .finish()
+    }
 }
 
 impl NativeHandoffPeer {
@@ -433,6 +468,11 @@ impl NativeHandoffPeer {
 /// [`NativeTransportError::Partitioned`]. The caller journals the
 /// local handoff only on `Ok` — a failed native handoff journals
 /// nothing, exactly like a refused local one.
+///
+/// # Errors
+///
+/// Returns [`NativeTransportError`] if sending or receiving fails, or if the
+/// peer replies with a refusal or unexpected frame.
 pub fn initiate_native_handoff(
     link: &mut NativeLink,
     to_holder: &str,
@@ -469,6 +509,10 @@ pub fn initiate_native_handoff(
 /// hand initiates to `peer` with the replay position the host has
 /// reached. Returns the transport error that ended the link —
 /// for a crashed initiator that is the serve loop's own EOF.
+///
+/// # Errors
+///
+/// Returns the [`NativeTransportError`] that terminated the link.
 pub fn serve_native_peer(
     link: &mut NativeLink,
     peer: &mut NativeHandoffPeer,
@@ -498,6 +542,10 @@ pub fn native_socket_path(tag: &str) -> PathBuf {
 /// Convenience for hosts wiring the production path: bind, and
 /// hand the listener to the peer host while the initiator connects
 /// with [`NativeLink::connect`].
+///
+/// # Errors
+///
+/// Returns [`NativeTransportError`] if binding the generated socket path fails.
 pub fn bind_native_endpoint(tag: &str) -> Result<NativeListener, NativeTransportError> {
     NativeListener::bind(&native_socket_path(tag))
 }
@@ -845,5 +893,135 @@ mod tests {
                 reason: HandoffRefusal::StaleEpoch { current_epoch: 1 },
             }
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_refusal() -> impl Strategy<Value = HandoffRefusal> {
+        prop_oneof![
+            any::<u64>().prop_map(|current_epoch| HandoffRefusal::StaleEpoch { current_epoch }),
+            (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
+                |(replayed_position, target_position, outgoing_epoch)| {
+                    HandoffRefusal::BarrierPending {
+                        replayed_position,
+                        target_position,
+                        outgoing_epoch,
+                    }
+                },
+            ),
+            "[a-zA-Z0-9 _:-]{0,64}".prop_map(|error| HandoffRefusal::BadPrefix { error }),
+        ]
+    }
+
+    fn arb_non_initiate_frame() -> impl Strategy<Value = HandoffFrame> {
+        prop_oneof![
+            Just(HandoffFrame::Ping),
+            Just(HandoffFrame::Pong),
+            (any::<u64>(), arb_refusal())
+                .prop_map(|(epoch, reason)| HandoffFrame::Refuse { epoch, reason }),
+            (any::<u64>(), any::<u64>()).prop_map(|(epoch, replayed_position)| {
+                HandoffFrame::Complete {
+                    epoch,
+                    replayed_position,
+                    mirror_receipt: None,
+                }
+            }),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn handoff_refusal_json_round_trip(refusal in arb_refusal()) {
+            let json = serde_json::to_string(&refusal).unwrap();
+            let decoded: HandoffRefusal = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, refusal);
+        }
+
+        #[test]
+        fn handoff_frame_json_round_trip(frame in arb_non_initiate_frame()) {
+            let json = serde_json::to_string(&frame).unwrap();
+            let decoded: HandoffFrame = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, frame);
+        }
+
+        #[test]
+        fn handoff_initiate_frame_json_round_trip(
+            to_holder in "[a-z0-9_-]{1,24}",
+            epoch in any::<u64>(),
+            expires_at_ms in prop::option::of(any::<u64>()),
+            mirror_confirmed_position in prop::option::of(any::<u64>()),
+        ) {
+            let frame = HandoffFrame::Initiate {
+                to_holder,
+                epoch,
+                expires_at_ms,
+                journal_prefix: Vec::new(),
+                mirror_confirmed_position,
+            };
+            let json = serde_json::to_string(&frame).unwrap();
+            let decoded: HandoffFrame = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, frame);
+        }
+
+        #[test]
+        fn classify_io_maps_peer_gone_and_generic_io(
+            peer_gone_idx in 0_usize..4,
+            other_idx in 0_usize..3,
+            msg in "[a-zA-Z0-9 _:-]{1,32}",
+        ) {
+            let gone_kinds = [
+                std::io::ErrorKind::BrokenPipe,
+                std::io::ErrorKind::ConnectionReset,
+                std::io::ErrorKind::UnexpectedEof,
+                std::io::ErrorKind::NotConnected,
+            ];
+            let gone_err = std::io::Error::new(gone_kinds[peer_gone_idx], msg.clone());
+            prop_assert_eq!(classify_io(&gone_err), NativeTransportError::PeerGone);
+
+            let other_kinds = [
+                std::io::ErrorKind::InvalidInput,
+                std::io::ErrorKind::PermissionDenied,
+                std::io::ErrorKind::Other,
+            ];
+            let other_err = std::io::Error::new(other_kinds[other_idx], msg);
+            prop_assert!(matches!(classify_io(&other_err), NativeTransportError::Io(_)));
+        }
+
+        #[test]
+        fn peer_rejects_non_initiate_frames_with_bad_prefix(
+            holder in "[a-z0-9_-]{1,24}",
+            replayed_position in any::<u64>(),
+            frame in arb_non_initiate_frame(),
+        ) {
+            let mut peer = NativeHandoffPeer::new(holder);
+            let reply = peer.handle_initiate(&frame, replayed_position, None);
+            prop_assert!(matches!(
+                reply,
+                HandoffFrame::Refuse {
+                    epoch: 0,
+                    reason: HandoffRefusal::BadPrefix { .. }
+                }
+            ), "expected BadPrefix refusal");
+        }
+
+        #[test]
+        fn native_transport_error_display_is_non_empty(
+            msg in "[a-zA-Z0-9 _:-]{1,32}",
+            variant in 0_u8..4,
+        ) {
+            let err = match variant {
+                0 => NativeTransportError::PeerGone,
+                1 => NativeTransportError::Partitioned,
+                2 => NativeTransportError::Protocol(msg),
+                _ => NativeTransportError::Io(msg),
+            };
+            prop_assert!(!err.to_string().is_empty());
+        }
     }
 }

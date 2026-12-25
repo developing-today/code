@@ -566,3 +566,32 @@ expect match StepClock.create(100, 40, 3) {
         stepclock_mbt_loop(c0, oracle0, 24681357, 120)
     }
 }
+
+# Oracle: Viewport.bounds, contains_pixel, and cell_rect agree with fit/pick/project and guard U64 overflow.
+expect match Viewport.fit({ width: 4, height: 3 }, { width: 19, height: 13 }) {
+    Err(_) => Bool.False
+    Ok(view) => {
+        bounds_ok = match Viewport.bounds(view) {
+            Ok(rect) => rect.left == 1 and rect.top == 0 and rect.width == 16 and rect.height == 12
+            Err(_) => Bool.False
+        }
+        cell_ok = match Viewport.cell_rect(view, { x: 3, y: 2 }) {
+            Ok(rect) => rect.left == 13 and rect.top == 8 and rect.width == 4 and rect.height == 4
+            Err(_) => Bool.False
+        }
+        bounds_ok and cell_ok and
+            Viewport.contains_pixel(view, { x: 1, y: 0 }) and
+            Viewport.contains_pixel(view, { x: 16, y: 11 }) and
+            !Viewport.contains_pixel(view, { x: 0, y: 0 }) and
+            !Viewport.contains_pixel(view, { x: 17, y: 0 })
+    }
+}
+
+expect {
+    overflow_fit = { canvas: { width: 2, height: 2 }, scale: 2, left: 18446744073709551614, top: 0 }
+    edge_fit = { canvas: { width: 2, height: 2 }, scale: 1, left: 18446744073709551614, top: 18446744073709551614 }
+    match (Viewport.bounds(overflow_fit), Viewport.cell_rect(edge_fit, { x: 1, y: 1 })) {
+        (Err(Overflow), Err(Outside)) => Bool.True
+        _ => Bool.False
+    }
+}

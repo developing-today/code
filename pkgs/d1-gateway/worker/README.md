@@ -15,9 +15,10 @@ broad and is not restricted to voice-line callers. A separate
 `VoiceLineGateway` entrypoint is available to service bindings intended for the
 voice-line ledger; it accepts only the exact canonical name
 `voice-line-ledger` and delegates to that D1 binding. This is a database-name
-capability boundary, not caller identity or authorization. Using the class in a
-binding requires a separate deployment configuration change; this PR does not
-change bindings, database configuration, or backend selection. Changes to this
+capability boundary, not caller identity or authorization. Callers opt into
+this narrowed entrypoint via a `[[services]]` binding targeting
+`entrypoint = "VoiceLineGateway"` (for example, `D1GW` in
+`pm-stack/voice-line-worker/wrangler.toml`). Changes to this
 Worker's source are included in its normal push-to-main auto-deployment flow.
 
 Semantics D1 imposes (see src/hrana.js): no batons, so nothing outlives one
@@ -36,3 +37,11 @@ Do not run `deploy.sh` directly; production deployments go through Actions.
 Copying a Turso database in: `infra/fleet-queue-backup/bin/export_to_d1.py
 --source-url https://<db>-dezren39.aws-us-east-1.turso.io --d1-name <db>`
 with that database's token in TURSO_QUEUE_TOKEN.
+
+## Schedule & CI registry alignment
+
+Cross-reference with `doc/fleet-schedule-registry.md` (§6, #15793):
+
+- **Worker cron triggers:** none (`wrangler.jsonc` declares no `triggers.crons`); this Worker is purely request-driven over its 6 D1 database bindings (`DB_FLEET_QUEUE`, `DB_FLEET_PLATFORM`, `DB_FLEET_DISPATCH_JOBS`, `DB_FLEET_MIRROR`, `DB_VOICE_LINE_LEDGER`, `DB_BEDSIDE_AND_AWAY`).
+- **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `D1_GATEWAY` service binding (`pm-stack/console/edge/wrangler.jsonc`).
+- **CI / deployment:** `.github/workflows/d1-gateway-deploy.yml` runs on pushes to `main` touching `pkgs/d1-gateway/**` and on `workflow_dispatch` (no `schedule` trigger and no `pull_request` trigger).

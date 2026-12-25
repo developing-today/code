@@ -87,7 +87,9 @@ fn multi_consumer_ack_floors_are_independent_monotonic_and_handle_retention_jump
         .map_err(|err| format!("slow read failed: {err}"))?;
     let offsets: Vec<u64> = slow_batch.iter().map(|r| r.offset.0).collect();
     if offsets != vec![3, 4, 5] {
-        return Err(format!("expected retained offsets [3, 4, 5], got {offsets:?}"));
+        return Err(format!(
+            "expected retained offsets [3, 4, 5], got {offsets:?}"
+        ));
     }
 
     stream
@@ -117,9 +119,13 @@ fn multi_consumer_ack_floors_are_independent_monotonic_and_handle_retention_jump
     let capped = stream
         .read("slow", 2)
         .map_err(|err| format!("capped read failed: {err}"))?;
-    if capped.len() != 2 || capped[0].offset != StreamOffset(3) || capped[1].offset != StreamOffset(4)
+    if capped.len() != 2
+        || capped[0].offset != StreamOffset(3)
+        || capped[1].offset != StreamOffset(4)
     {
-        return Err(format!("read(max=2) should cap without advancing floor: {capped:?}"));
+        return Err(format!(
+            "read(max=2) should cap without advancing floor: {capped:?}"
+        ));
     }
     Ok(())
 }
@@ -143,7 +149,9 @@ fn file_and_memory_storage_restarts_and_size_limit_match_contract() -> Result<()
             requested: 5,
         })
     ) {
-        return Err(format!("expected LimitExceeded for 5-byte payload, got {err:?}"));
+        return Err(format!(
+            "expected LimitExceeded for 5-byte payload, got {err:?}"
+        ));
     }
     if file_stream.last_seq() != 0 || file_stream.stored_bytes() != 0 {
         return Err("rejected oversized payload must not mutate stream state".to_owned());
@@ -188,7 +196,9 @@ fn file_and_memory_storage_restarts_and_size_limit_match_contract() -> Result<()
         || mem_stream.stored_bytes() != 0
         || mem_stream.ack_floor("worker-b").is_some()
     {
-        return Err("memory-backed restart must clear records, bytes, seq, and consumers".to_owned());
+        return Err(
+            "memory-backed restart must clear records, bytes, seq, and consumers".to_owned(),
+        );
     }
     Ok(())
 }

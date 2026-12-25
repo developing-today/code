@@ -11,11 +11,15 @@ and quit to leave. P is your character, G the ghost, X a collision,
 a dot a pellet, and o a power pellet. This standalone example is not a
 browser app and has no account or leaderboard.
 
-Use save to print a portable CM1 token and load <token> to restore the
-board by replaying its accepted moves. Undo replays one fewer turn and
-works after a win or loss. Blocked moves aren't recorded, and an invalid
-token leaves the game in place. Practice stops at 512 accepted turns;
-undo or restart to continue.
+Use `save` to print a portable `CM1:<stage>:<turns>` token (`stage` is
+`chase`, `tutorial`, or `power`; `-` encodes an empty history and `.`
+encodes `wait`) and `load <token>` to restore the board by replaying
+its accepted moves (`restore` enforces a `1036`-byte UTF-8 cap and a
+`512`-turn limit). `undo` replays one fewer turn and works after a win
+or loss. Blocked moves aren't recorded, and an invalid token leaves
+the game in place. Practice stops at 512 accepted turns; `undo` or
+`restart` to continue. Use `help` for the command summary or `look`
+(or a blank line) to refresh.
 
 The pinned native build and command transcript run through Fleet:
 cd ../id/examples/chomper-maze-stdio && bash build.sh &&
@@ -38,3 +42,31 @@ records. Save a cleared replay as CM1 if you want to carry it between
 processes, and use record <CM1 token> to check and import that score
 without changing your current round. These are local practice records,
 not published scores or proof of live play.
+
+Use `audit <CM1 token>` to replay and inspect a separate saved run without
+loading it or updating personal records. Append a turn index (0 = starting
+board) to inspect an intermediate score, remaining pellets, power and
+positions. The entire token must be a valid replay even when inspecting
+an early turn. This is local replay inspection, not a public score proof.
+
+The terminal can replay held input from key, pad, and touch. Use
+press or release with a source and n/e/s/w, then step to take one turn.
+Opposites cancel and diagonals wait for one direction without spending
+a turn. Use cancel SOURCE or blur to release holds. Restart, undo and
+load clear transient input. CM1 continues to record only actual moves.
+This is line-mode input for a standalone game, not device capture.
+
+Use `contact <id> <n|e|s|w>` and `lift <id>` for per-finger scripts,
+where `<id>` is a canonical unsigned 32-bit decimal (`0`–`4294967295`,
+1–10 ASCII digits with no leading zeros). `press`, `release`, and
+`contact` accept short `n|e|s|w` directions (unlike top-level moves,
+which accept both short and full words). Drag with the same ID to
+update that finger; lifting a finger leaves others held. Raw touch
+`press`/`release` switches out of per-finger mode and clears the
+previous touch holds. Keyboard and pad remain independent.
+
+Implemented in [`main.roc`](main.roc): frames start with
+`CHOMPER MAZE <stage> <playing|won|lost> score=<S> power=<P> pellets=<R>`,
+`moves` prints `MOVES n=... e=... s=... w=... wait=...`, `records` prints
+`BEST points/turns tutorial=... power=... chase=...`, and `audit` prints
+`AUDIT <stage> turn=<t>/<total> <status> score=... power=... pellets=... player=... ghost=...`.

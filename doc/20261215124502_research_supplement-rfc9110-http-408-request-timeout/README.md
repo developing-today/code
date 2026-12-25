@@ -31,3 +31,11 @@ RFC 9110 Section 15.5.9 defines `408 (Request Timeout)` as a `4xx` client error 
 
 - IETF RFC 9110, _HTTP Semantics_, Section 15.5.9 (`408 Request Timeout`) and Section 9.2.2 (Idempotent Methods): https://datatracker.ietf.org/doc/rfc9110/
 - Stat Proxies HTTP Reference, _`408 Request Timeout`_: https://www.statproxies.com/glossary/http-status-codes/408
+| Status / Failure | Failing Phase | Responsible Side |
+| --- | --- | --- |
+| TCP Connect Timeout | Before HTTP (SYN handshake) | Network path / unreachable host |
+| `408 Request Timeout` | While client is sending request headers/body | Client transmission or idle keep-alive |
+| `504 Gateway Timeout` | While proxy waits for upstream response | Upstream / backend server |
+| `499` (nginx non-standard log) | Client closed socket before server responded | Client cancellation |
+- IETF RFC 9110, *HTTP Semantics*, Section 15.5.9 (`408 Request Timeout`) and Section 9.2.2 (Idempotent Methods): https://datatracker.ietf.org/doc/rfc9110/
+- Stat Proxies HTTP Reference, *`408 Request Timeout`*: https://www.statproxies.com/glossary/http-status-codes/408

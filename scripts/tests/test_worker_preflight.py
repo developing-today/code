@@ -40,6 +40,13 @@ class TestWorkerPreflight(unittest.TestCase):
             )
 
             subprocess.run(["git", "init", "--quiet", str(repo)], check=True)
+            config = repo / ".opencode" / "opencode.jsonc"
+            config.parent.mkdir(parents=True)
+            config.write_text('{"provider": {"test": {}}}\n')
+            subprocess.run(
+                ["git", "-C", str(repo), "add", ".opencode/opencode.jsonc"],
+                check=True,
+            )
             subprocess.run(
                 [
                     "git",
@@ -51,7 +58,6 @@ class TestWorkerPreflight(unittest.TestCase):
                     "user.email=worker-preflight@example.invalid",
                     "commit",
                     "--quiet",
-                    "--allow-empty",
                     "-m",
                     "fixture",
                 ],
@@ -159,7 +165,9 @@ class TestWorkerPreflight(unittest.TestCase):
     def test_intact_config_passes(self):
         with tempfile.TemporaryDirectory(prefix="worker-preflight-") as tmp:
             repo = Path(tmp)
-            config = self._init_repo_with_config(repo, "{\n  // real config\n}\n")
+            config = self._init_repo_with_config(
+                repo, '{\n  // real config\n  "provider": {"test": {}}\n}\n'
+            )
             self.assertIn("real config", config.read_text())
             result = self._run(repo)
             self.assertEqual(result.returncode, 0, result.stderr)

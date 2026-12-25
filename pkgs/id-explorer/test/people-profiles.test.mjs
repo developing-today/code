@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cursorHues, avatarBits, colorCSS, defaultAlias, pickedColor, shortID, trueColor, validAvatar, validName } from "../player/club/identity.mjs";
 import {encodePortrait, portraitFor} from "../community/portraits.mjs";
-import { peopleResponse } from "../src/people.mjs";
+import { accountBadge, peopleResponse } from "../src/people.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { origin, signIn, worker } from "./launchpad-fixture.mjs";
 
@@ -105,6 +105,17 @@ test("oracle: viewer can read group snippets only while an active member",async 
     assert.match(response.headers.get("cache-control"),/no-store/);
     return body;
   }
+  const profile=async(cookie,accept="application/vnd.launchpad.badge+json")=>{
+    const response=await mf.dispatchFetch(origin+"/try/player/profile",{headers:{accept,cookie}});
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    return response.json();
+  };
+  await send(owner,"profiles",{op:"profile",owner:owner.actor,alias:"Alice",hue:null,
+    avatar:"🦉",about:"",nicknames:["Night Owl"],defaultNickname:"Night Owl"});
+  assert.deepEqual(await profile(owner.cookie),{id:owner.actor,name:"Night Owl",symbol:"🦉"});
+  assert.deepEqual(await profile(owner.cookie,"application/json"),{id:owner.actor});
+  assert.deepEqual(await profile(""),{id:null});
+  assert.match((await profile(member.cookie)).svg,/^<svg /);
   const manage=data=>send(owner,"circles",{viewer:owner.actor,...data});
   const read=account=>send(account,"profiles",{op:"activity",subject:owner.actor,owner:account?.actor??null});
   const {id:circle}=await manage({op:"create",name:"Orchard"});
@@ -171,12 +182,16 @@ test("oracle: multiple nicknames/up-names and per-app showTrueNameByApp validate
   assert.deepEqual(resolveDisplayIdentity({ ...profile, pet: "TrustedPal" }, { appId: "forums" }),
     { name: "TrustedPal", id: a, masked: false, source: "pet", showTrueName: false });
   assert.deepEqual(resolveDisplayIdentity({ ...profile, pet: "TrustedPal" }, { appId: "forums", streamerMode: true }),
-    { name: "Streamer · ••••aaaa", id: "••••aaaa", masked: true, source: "streamer", showTrueName: false });
+    { name: "TrustedPal", id: "", masked: true, source: "streamer", showTrueName: false });
 
   const db = catalogDb(); t.after(db.close);
   const save = fields => post(db, async () => ({ id: a }), { op: "profile", owner: a, alias: "RealAlice", hue: 12, ...fields });
   assert.equal((await save({ nicknames: ["StreamAlice", "BuildAlice"], defaultNickname: "Unknown" })).status, 400);
   assert.equal((await save({ nicknames: ["StreamAlice", "BuildAlice"], defaultNickname: "StreamAlice", showTrueNameByApp: { forums: true } })).status, 200);
+  const badge=accountBadge(db,a);
+  assert.equal(badge.name,"StreamAlice");
+  assert.match(badge.svg,/^<svg /);
+  assert.ok(!JSON.stringify(badge).includes("RealAlice"));
   const read = async () => (await (await post(db, async () => ({ id: a }), { op: "lookup", ids: [a] })).json()).people[0];
   assert.deepEqual(await read(), {
     id: a, alias: "RealAlice", hue: 12,
@@ -205,12 +220,21 @@ test("oracle: Streamer Mode localStorage helpers and Super obscured instance nam
     const { createRevealState, formatInstanceName, formatRoomIdentity, generateObscuredInstanceName, OBSCURED_INSTANCE_PLACEHOLDER } = await import("../super/places.mjs");
     assert.equal(STREAMER_MODE_KEY, "id.streamerMode");
     assert.equal(isStreamerMode(), false);
+    const {accountSuffix}=await import("../player/club/identity.mjs");
+    assert.equal(accountSuffix(a),"");
+    store.set("id.showAccountIds","1");
+    assert.equal(accountSuffix(a)," · #aaaaaaaa");
     assert.equal(setStreamerMode(true), true);
+    assert.equal(accountSuffix(a),"");
+    const {resolveDisplayIdentity}=await import("../community/people.mjs");
+    const hidden=resolveDisplayIdentity({id:a,alias:"RealAlice",defaultNickname:"StreamAlice",showTrueNameByApp:{forums:true}},{appId:"forums"});
+    assert.equal(hidden.name,"StreamAlice");
+    assert.equal(hidden.id,"");
     assert.equal(isStreamerMode(), true);
-    assert.equal(maskId("u-1234567890abcdef5bc5"), "••••5bc5");
-    assert.equal(maskName("Alice", "u-1234567890abcdef5bc5"), "Streamer · ••••5bc5");
+    assert.equal(maskId("u-1234567890abcdef5bc5"), "");
+    assert.equal(maskName("Alice", "u-1234567890abcdef5bc5"), "Player");
     assert.deepEqual(formatRoomIdentity("u-1234567890abcdef5bc5", "Alice", true),
-      { id: "••••5bc5", name: "Streamer · ••••5bc5", masked: true });
+      { id: "", name: "Alice", masked: true });
     assert.deepEqual(formatRoomIdentity("u-1234567890abcdef5bc5", "Alice", false),
       { id: "u-1234567890abcdef5bc5", name: "Alice", masked: false });
 

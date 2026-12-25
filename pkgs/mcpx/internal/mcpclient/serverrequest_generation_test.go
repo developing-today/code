@@ -15,13 +15,19 @@ import (
 // channel, and can forget its session on demand, as an HTTP transport
 // does when the upstream drops it.
 type generationTransport struct {
-	mu     sync.Mutex
-	sent   [][]byte
-	recvCh chan []byte
+	mu         sync.Mutex
+	sent       [][]byte
+	recvCh     chan []byte
+	sessionID  string
+	sessionGen uint64
 }
 
 func newGenerationTransport() *generationTransport {
-	return &generationTransport{recvCh: make(chan []byte, 16)}
+	return &generationTransport{
+		recvCh:     make(chan []byte, 16),
+		sessionID:  "sess-1",
+		sessionGen: 1,
+	}
 }
 
 func (t *generationTransport) Send(_ context.Context, msg []byte) error {
@@ -59,9 +65,21 @@ func (t *generationTransport) Recv() ([]byte, error) {
 func (t *generationTransport) Close() error { return nil }
 func (t *generationTransport) Info() string { return "generation-fake" }
 
+func (t *generationTransport) sessionIdentity() legacySessionIdentity {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return legacySessionIdentity{id: t.sessionID, generation: t.sessionGen}
+}
+
 // forgetSession reports the session forgotten, as the HTTP transport's
 // does once the upstream has dropped it.
-func (t *generationTransport) forgetSession() bool { return true }
+func (t *generationTransport) forgetSession() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sessionGen++
+	t.sessionID = "sess-2"
+	return true
+}
 
 // replies returns the recorded sends that are JSON-RPC replies (they
 // carry a result or an error for an id, and no method).
@@ -128,8 +146,9 @@ func TestOldSessionServerRequestReplyDoesNotCrossRecovery(t *testing.T) {
 
 	// Replace the session, as a legacy recovery does after the
 	// upstream forgets it.
-	if !c.reinitializeLegacy(context.Background(), c.reinitGen.Load(), false) {
-		t.Fatal("reinitializeLegacy reported no recovery")
+	recovered, _, err := c.reinitializeLegacy(context.Background(), ft.sessionIdentity(), false, true)
+	if err != nil || !recovered {
+		t.Fatalf("reinitializeLegacy = (%v, %v), want recovery", recovered, err)
 	}
 	if got := c.reinitGen.Load(); got != 1 {
 		t.Fatalf("reinitGen = %d, want 1 after one recovery", got)

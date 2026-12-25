@@ -25,9 +25,9 @@ try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN,args:["--no-proxy-server","--ignore-certificate-errors",
     "--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"]});
   const a=await device(true);
-  const id=await a.locator("#active-profile .id-person").getAttribute("title");
+  const id=await a.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
   const b=await device(true);
-  const owner=await b.locator("#active-profile .id-person").getAttribute("title");
+  const owner=await b.evaluate(async()=> (await (await fetch("/try/player/profile")).json()).id);
   const storeLink=link=>home+"#open="+encodeURIComponent(link);
   const modal=b.locator("#link-resolver");
   const results=modal.locator(".id-link-results > div");
@@ -64,6 +64,24 @@ try{
   await modal.getByText(/unsupported ID link/).waitFor();
   assert.equal(await results.count(),0);
   await modal.getByText("Close",{exact:true}).tap();
+  // Oracle: unknown application contexts never downgrade to a general user
+  // link. A known one resolves the private nickname only after consent and
+  // exports a full stable ID with the selected scope.
+  await b.goto(storeLink("id:user/"+id+"?app=missing-catalog-app&view=profile"));
+  await modal.getByText(/different resolver/).waitFor();
+  assert.equal(await results.count(),0);
+  await modal.getByText("Close",{exact:true}).tap();
+  await b.goto(storeLink("id:u/Checkers?app=checkers&view=profile"));
+  await modal.getByText("Include my private nicknames").tap();
+  await results.locator("a").waitFor();
+  assert.equal(await results.locator("a").getAttribute("href"),"/try/community/?id="+id+"&app=checkers");
+  assert.equal(await results.locator("code").textContent(),"id:user/"+id+"?app=checkers&view=profile");
+  await results.locator("a").tap();
+  await b.locator("#profile .id-preview").waitFor();
+  assert.equal(new URL(b.url()).searchParams.get("app"),"checkers");
+  await b.getByRole("button",{name:"Copy app profile link"}).waitFor();
+  assert.equal(await b.getByText("View checkers in Store").getAttribute("href"),"/try/store/?id=checkers");
+  assert.equal(await b.getByText("General profile",{exact:true}).getAttribute("href"),"/try/community/?id="+id);
   await b.goto(storeLink("id:user/"+id));
   await results.locator("a").waitFor();
   assert.equal(await results.locator("a").getAttribute("href"),"/try/community/?id="+id);

@@ -1,3 +1,4 @@
+import { competitionKey } from "../player/club/competition.mjs";
 // Public leaderboards (`id.leaderboard/v1`) and legacy Midway / Pacifism / Wake Rush boards.
 // Strict trust provenance: client score claims are ALWAYS `self_reported` (or `offline`).
 // Only receipts signed by this host for a registered build can rank.
@@ -6,7 +7,7 @@ import { canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/
 // Local saves, match inputs, private names, other seats and block lists stay private.
 import { initializeVerifiedWake, replayBodyLimit, submitVerifiedWake, verifiedWake } from "./wake-verified.mjs";
 import { initializeWake, wakeBoard, submitWake, wakeStandings } from "./wake-league.mjs";
-import { hasSoloBoard, validPoints } from "../player/club/app-services.mjs";
+import { hasSoloBoard, hasSuperBoard, validPoints } from "../player/club/app-services.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 import { defaultAlias, personID, trueColor } from "../player/club/identity.mjs";
 import { encodePortrait, portraitFor, validPortrait } from "../community/portraits.mjs";
@@ -14,7 +15,75 @@ import { POOL_EXCLUDED_IDS, isPoolExcluded, normalizePoolToken } from "./pool-id
 export { POOL_EXCLUDED_IDS, isPoolExcluded };
 
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
+const jsonHeaders = { ...headers, "content-type": "application/json" };
 const ready = new WeakSet();
+const BOARD_CACHE_TTL_MS = 5000;
+const BOARD_CACHE_MAX_ENTRIES = 128;
+const boardCacheByStorage = new WeakMap();
+
+export function invalidateLeagueCache(storage) {
+  if (storage && typeof storage === "object") boardCacheByStorage.delete(storage);
+}
+
+function getBoardCacheBucket(storage, db, create = false) {
+  let slot = boardCacheByStorage.get(storage);
+  if (!slot) {
+    if (!create) return null;
+    slot = { byDb: new WeakMap(), noDb: null };
+    boardCacheByStorage.set(storage, slot);
+  }
+  if (db && typeof db === "object") {
+    let bucket = slot.byDb.get(db);
+    if (!bucket && create) slot.byDb.set(db, bucket = new Map());
+    return bucket ?? null;
+  }
+  if (!slot.noDb && create) slot.noDb = new Map();
+  return slot.noDb;
+}
+
+function boardCacheKey(opts, env, release) {
+  return [
+    keyPart(opts.scope),
+    keyPart(opts.cohort),
+    keyPart(opts.trustFilter),
+    keyPart(opts.includeOffline),
+    keyPart(opts.mode),
+    keyPart(opts.windowed),
+    keyPart(opts.build),
+    keyPart(opts.revision),
+    keyPart(opts.since),
+    keyPart(opts.until),
+    keyPart(opts.limit),
+    keyPart(opts.offset),
+    keyPart(opts.aroundViewer),
+    keyPart(env?.RUN_ISSUER ?? null),
+    keyPart(release?.buildSha256 ?? null),
+    keyPart(release?.validatorSha256 ?? null),
+    keyPart(Boolean(env?.verifyRunReceipt)),
+  ].join("|");
+}
+
+function readBoardCache(storage, db, key, now) {
+  const bucket = getBoardCacheBucket(storage, db, false);
+  if (!bucket) return null;
+  const entry = bucket.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= now) {
+    bucket.delete(key);
+    return null;
+  }
+  return entry.body;
+}
+
+function writeBoardCache(storage, db, key, body, now) {
+  const bucket = getBoardCacheBucket(storage, db, true);
+  if (!bucket) return;
+  if (bucket.has(key)) bucket.delete(key);
+  while (bucket.size >= BOARD_CACHE_MAX_ENTRIES) {
+    bucket.delete(bucket.keys().next().value);
+  }
+  bucket.set(key, { expiresAt: now + BOARD_CACHE_TTL_MS, body });
+}
 const publisher = id => personID(id);
 const LEGACY_AVATARS = new Set(["fox", "owl", "cat", "frog"]);
 const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/u;
@@ -48,6 +117,8 @@ const READ_RUN_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const IN_CHUNK = 80;
 const GLOBAL_LIMIT = 100;
 const PRIVATE_LIMIT = 250;
+const MAX_PAGE_LIMIT = 250;
+const VIEWER_WINDOW_RADIUS = 5;
 const MAX_COHORTS_PER_SCOPE = 32;
 const MAX_SCORE = 1e9;
 const LEGACY_BODY_LIMIT = 1024;
@@ -126,6 +197,22 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
   return rows;
 }
 
+// Keep each winning row and its proof together.
+// A cached receipt object is reused across board reads, so remember its key.
+const replayKeys = new WeakMap();
+function replayKey(playerId, receipt, cohort, scope = "") {
+  const memo = receipt && typeof receipt === "object" ? replayKeys.get(receipt) : undefined;
+  if (memo && memo.playerId === playerId && memo.cohort === cohort && memo.scope === scope) return memo.key;
+  const key = JSON.stringify([scope, playerId, competitionKey(receipt, cohort)]);
+  if (receipt && typeof receipt === "object") replayKeys.set(receipt, { playerId, cohort, scope, key });
+  return key;
+}
+
+function betterReplay(candidate, previous) {
+  return !previous || candidate.score > previous.score ||
+    (candidate.score === previous.score && compareLeaderboardRows(candidate, previous) < 0);
+}
+
 // Pure deterministic shard merge (S13.11):
 // `topN(mergeShardStandings(perGameShards)) === topN(global)` with ties,
 // strict weak ordering, trust/mode intersection, and hard Pool exclusion.
@@ -143,8 +230,14 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
       const score = validFiniteScore(raw.score);
       if (score === null) continue;
       if (typeof raw.playerId !== "string" || !raw.playerId) continue;
-      const rawScope = [raw.scope, raw.appId, raw.game].find(v => typeof v === "string" && normalizeScopeToken(v) !== "") ?? "";
-      const normScope = normalizeScopeToken(rawScope);
+      const normIds = [raw.scope, raw.appId, raw.game]
+        .filter(v => typeof v === "string")
+        .map(v => normalizeScopeToken(v))
+        .filter(Boolean);
+      const normScope = normIds[0] ?? "";
+      // Reject conflicting non-empty board identifiers so scope precedence cannot bypass super-board validation.
+      if (normIds.some(id => id !== normScope)) continue;
+      if (hasSuperBoard(normScope) && (!validPoints(normScope, score) || (raw.metric !== undefined && raw.metric !== "points"))) continue;
       const cohort = typeof raw.cohort === "string" && raw.cohort ? raw.cohort : "default";
       // Non-boolean truthy/null/corrupt flag values fail closed so claims never launder into `verified`.
       const asFlag = v => v !== undefined && v !== false && v !== 0;
@@ -179,7 +272,13 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
           continue;
         }
       }
-      const key = JSON.stringify([raw.playerId, effTrust, nextTickAssisted, offline, adjusted, normScope, cohort]);
+      // Merge already classified rows. A receipt never upgrades a trust tier.
+      const replay = (effTrust === "verified" || effTrust === "audited") &&
+        typeof raw.receipt?.buildSha256 === "string" && /^[a-f0-9]{64}$/.test(raw.receipt.buildSha256) &&
+        (raw.receipt.gameMode == null || typeof raw.receipt.gameMode === "string");
+      const key = replay
+        ? replayKey(raw.playerId, raw.receipt, cohort, normScope)
+        : JSON.stringify([raw.playerId, effTrust, nextTickAssisted, offline, adjusted, normScope, cohort]);
       const cand = {
         ...raw,
         scope: normScope,
@@ -192,7 +291,7 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
         updatedAt: normUpdatedAt(raw.updatedAt),
       };
       const existing = bestByKey.get(key);
-      if (!existing || compareLeaderboardRows(cand, existing) < 0) {
+      if (replay ? betterReplay(cand, existing) : !existing || compareLeaderboardRows(cand, existing) < 0) {
         bestByKey.set(key, cand);
       }
     }
@@ -298,11 +397,20 @@ async function d1All(db, sql, ...args) {
   return Array.isArray(res) ? res : (res?.results ?? []);
 }
 
+const existingTables = new WeakMap();
 async function d1TableExists(db, name) {
   if (!db || typeof db.prepare !== "function") return false;
+  const known = existingTables.get(db);
+  if (known?.has(name)) return true;
   try {
     const rows = await d1All(db, "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?", name);
-    return rows.length > 0;
+    if (rows.length > 0) {
+      let set = known;
+      if (!set) existingTables.set(db, set = new Set());
+      set.add(name);
+      return true;
+    }
+    return false;
   } catch (err) {
     // Only explicit missing-table errors for the queried table map to false; re-throw transient D1 failures.
     const msg = String(err?.message ?? err);
@@ -371,17 +479,55 @@ function withdrawPlayer(query, viewer) {
   );
 }
 
+function resolveLeagueProfile(query, viewer, message, allowPortrait) {
+  const existing = query("SELECT name, avatar FROM league_players WHERE id=?", viewer)[0] || null;
+  let name;
+  if (message.name !== undefined) {
+    name = validText(message.name, 24);
+    check(name, "Use a display name of 1–24 characters.");
+  } else {
+    const existingName = validText(existing?.name, 24);
+    let profileName = "";
+    if (!existingName && tableExists(query, "profile_identities")) {
+      const nick = query("SELECT default_nickname FROM profile_identities WHERE id=?", viewer)[0]?.default_nickname;
+      profileName = validText(nick, 24);
+    }
+    if (!existingName && !profileName && tableExists(query, "display_profiles")) {
+      const alias = query("SELECT alias FROM display_profiles WHERE id=?", viewer)[0]?.alias;
+      profileName = validText(alias, 24);
+    }
+    name = existingName || profileName || validText(defaultIdentityFor(viewer).displayName, 24) || viewer.slice(0, 12);
+  }
+  let avatar;
+  if (message.avatar !== undefined) {
+    check(
+      LEGACY_AVATARS.has(message.avatar) || (allowPortrait && validPortrait(message.avatar)),
+      "Select a player avatar.",
+    );
+    avatar = message.avatar;
+  } else {
+    const existingAvatar = existing?.avatar && (LEGACY_AVATARS.has(existing.avatar) || validPortrait(existing.avatar))
+      ? existing.avatar
+      : "";
+    let cardAvatar = "";
+    if (!existingAvatar && tableExists(query, "profile_cards")) {
+      const raw = query("SELECT avatar FROM profile_cards WHERE id=?", viewer)[0]?.avatar;
+      if (LEGACY_AVATARS.has(raw) || validPortrait(raw)) cardAvatar = raw;
+    }
+    avatar = existingAvatar || cardAvatar || encodePortrait(portraitFor(viewer));
+  }
+  return { name, avatar };
+}
+
 function update(query, viewer, game, difficulty, message) {
   const only = (...fields) => check(Object.keys(message).every(k => k === "action" || fields.includes(k)),
     "Unexpected league fields.");
   switch (message.action) {
     case "profile": {
       only("name", "avatar");
-      const name = validText(message.name, 24);
-      check(name, "Use a display name of 1–24 characters.");
-      check(LEGACY_AVATARS.has(message.avatar), "Select a player avatar.");
+      const { name, avatar } = resolveLeagueProfile(query, viewer, message, true);
       query(`INSERT INTO league_players VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
-        name=excluded.name, avatar=excluded.avatar`, viewer, name, message.avatar);
+        name=excluded.name, avatar=excluded.avatar`, viewer, name, avatar);
       query("DELETE FROM league_optout WHERE id=?", viewer);
       break;
     }
@@ -427,12 +573,14 @@ function standings(query, viewer, game, difficulty, friends) {
   const rawFollowing = !viewer ? [] : query(`SELECT id,name,avatar FROM league_follows f
     JOIN league_players p ON f.player=p.id WHERE viewer=? ORDER BY name,id`, viewer);
   const following = isHidden ? rawFollowing.filter(r => !isHidden(r.id)) : rawFollowing;
-  const best = profile && (!isHidden || !isHidden(viewer))
+  const isSuper = hasSuperBoard(game);
+  const rawBest = profile && (!isHidden || !isHidden(viewer))
     ? query("SELECT score FROM league_scores WHERE id=? AND game=? AND difficulty=?",
       viewer, game, difficulty)[0]?.score ?? null
     : null;
-  // Filter moderated players *before* competition ranking and taking the top 100.
-  const limitSql = isHidden ? "" : " LIMIT 100";
+  const best = rawBest !== null && validPoints(game, rawBest) ? rawBest : null;
+  // Filter moderated players and invalid scores *before* competition ranking and taking the top 100.
+  const limitSql = isHidden || isSuper ? "" : " LIMIT 100";
   const rawRows = friends
     ? query(`SELECT id,name,avatar,score FROM
         (SELECT player AS id FROM league_follows WHERE viewer=? UNION ALL SELECT ?)
@@ -440,9 +588,8 @@ function standings(query, viewer, game, difficulty, friends) {
         WHERE game=? AND difficulty=? ORDER BY score DESC,id`, viewer, viewer, game, difficulty)
     : query(`SELECT id,name,avatar,score FROM league_scores JOIN league_players USING(id)
         WHERE game=? AND difficulty=? ORDER BY score DESC,id${limitSql}`, game, difficulty);
-  const rows = isHidden
-    ? (friends ? rawRows.filter(r => !isHidden(r.id)) : rawRows.filter(r => !isHidden(r.id)).slice(0, 100))
-    : rawRows;
+  const visibleRows = rawRows.filter(r => (!isHidden || !isHidden(r.id)) && validPoints(game, r.score));
+  const rows = friends ? visibleRows : visibleRows.slice(0, 100);
   for (const [i, row] of rows.entries()) {
     row.rank = i && rows[i-1].score === row.score ? rows[i-1].rank : i + 1;
   }
@@ -462,15 +609,37 @@ function checkPageAccess(query, scope, viewer, write = false) {
   throw new LeagueError("Page not found.", 404);
 }
 
-function parseBoolParam(raw, fallback = false) {
+function parseBoolParam(raw, fallback = false, errorMessage = "Invalid includeOffline parameter.") {
   if (raw == null) return fallback;
   if (raw === "true" || raw === "1") return true;
   if (raw === "false" || raw === "0") return false;
-  throw new LeagueError("Invalid includeOffline parameter.", 400);
+  throw new LeagueError(errorMessage, 400);
+}
+
+function parseNonNegIntParam(raw, name) {
+  check(/^(0|[1-9][0-9]*)$/.test(raw), `Invalid ${name} parameter.`);
+  const n = Number(raw);
+  check(Number.isSafeInteger(n) && n >= 0, `Invalid ${name} parameter.`);
+  return n;
 }
 
 function parseGeneralizedParams(params) {
-  const allowed = new Set(["scope", "cohort", "filter", "includeOffline", "trust", "mode", "build", "revision", "since", "until"]);
+  const allowed = new Set([
+    "scope",
+    "cohort",
+    "filter",
+    "includeOffline",
+    "trust",
+    "mode",
+    "build",
+    "revision",
+    "since",
+    "until",
+    "limit",
+    "offset",
+    "cursor",
+    "aroundViewer",
+  ]);
   for (const key of params.keys()) {
     check(allowed.has(key) && params.getAll(key).length === 1, "Unexpected league parameters.");
   }
@@ -481,7 +650,25 @@ function parseGeneralizedParams(params) {
   check(cohort === "all" || (cohort !== "." && cohort !== ".." && COHORT_RE.test(cohort)), "Invalid cohort.");
   const filter = params.get("filter") ?? "global";
   check(FILTERS.has(filter), "Invalid filter.");
-  const includeOffline = parseBoolParam(params.get("includeOffline"), false);
+  const includeOffline = parseBoolParam(params.get("includeOffline"), false, "Invalid includeOffline parameter.");
+  const aroundViewer = parseBoolParam(params.get("aroundViewer"), false, "Invalid aroundViewer parameter.");
+  const defaultLimit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
+  const limitRaw = params.get("limit");
+  let limit = defaultLimit;
+  if (limitRaw !== null) {
+    check(/^[1-9][0-9]*$/.test(limitRaw), "Invalid limit parameter.");
+    const parsedLimit = Number(limitRaw);
+    check(Number.isSafeInteger(parsedLimit) && parsedLimit >= 1, "Invalid limit parameter.");
+    limit = Math.min(parsedLimit, MAX_PAGE_LIMIT);
+  }
+  const offsetRaw = params.get("offset");
+  const cursorRaw = params.get("cursor");
+  const parsedOffset = offsetRaw !== null ? parseNonNegIntParam(offsetRaw, "offset") : null;
+  const parsedCursor = cursorRaw !== null ? parseNonNegIntParam(cursorRaw, "cursor") : null;
+  if (parsedOffset !== null && parsedCursor !== null) {
+    check(parsedOffset === parsedCursor, "Conflicting offset and cursor parameters.");
+  }
+  const offset = parsedCursor ?? parsedOffset ?? 0;
   const modeParam = params.get("mode");
   if (modeParam != null) check(MODES.has(modeParam), "Invalid mode.");
   const trustParam = params.get("trust");
@@ -509,7 +696,24 @@ function parseGeneralizedParams(params) {
   const windowed = [build, revision, since, until].some(v => v !== null);
   if (windowed) check(["verified_tier", "verified", "audited"].includes(trustFilter) && mode !== "next_tick",
     "Release filters require verified standings.");
-  return { build, revision, since, until, windowed, scope, cohort, cohortProvided: cohortRaw != null, filter, includeOffline, mode, modeParam, trustFilter };
+  return {
+    build,
+    revision,
+    since,
+    until,
+    windowed,
+    scope,
+    cohort,
+    cohortProvided: cohortRaw != null,
+    filter,
+    includeOffline,
+    mode,
+    modeParam,
+    trustFilter,
+    limit,
+    offset,
+    aroundViewer,
+  };
 }
 
 function loadModeration(query, scope) {
@@ -603,14 +807,35 @@ async function historicalBuild(env, claims) {
     app.buildSha256 === claims.buildSha256 && app.validatorSha256 === claims.validatorSha256);
 }
 
+const PROOF_CACHE_MAX = 4096;
+const verifiedProofs = new WeakMap();
+const keyPart = v => (v === null ? "N" : v === undefined ? "U" : typeof v === "number" ? (Object.is(v, -0) ? "D-0" : `D${v}`) : `S${String(v).length}:${v}`);
+// One entry per run, compared field by field. A cold board read checks every
+// row, so building and hashing a key with the whole receipt cost more than the
+// rest of the read (#27997).
+const PROOF_FIELDS = ["owner", "app_id", "trust", "settings_hash", "build_sha256", "final_state_hash", "proof_json"];
+function sameProof(entry, issuer, row, release) {
+  if (entry.issuer !== issuer || !Object.is(entry.score, row.score) ||
+      entry.releaseBuild !== release?.buildSha256 || entry.releaseValidator !== release?.validatorSha256 ||
+      entry.hasRelease !== Boolean(release)) return false;
+  for (const field of PROOF_FIELDS) if (entry[field] !== row[field]) return false;
+  return true;
+}
 async function officialProof(row, env) {
   if (!row.proof_json || !env?.verifyRunReceipt || !env.RUN_ISSUER ||
       !["verified", "audited"].includes(row.trust)) return null;
+  const release = env.RUN_VALIDATORS?.[row.app_id];
+  let cache = verifiedProofs.get(env);
+  const hit = cache?.get(row.run_id);
+  if (hit && sameProof(hit, env.RUN_ISSUER, row, release)) {
+    cache.delete(row.run_id);
+    cache.set(row.run_id, hit);
+    return hit.value;
+  }
   try {
     const { receipt, receiptObjectId } = JSON.parse(row.proof_json);
     const { signature, ...signed } = receipt;
     const { resultId, ...claims } = signed;
-    const release = env.RUN_VALIDATORS?.[row.app_id];
     if (claims.issuer !== env.RUN_ISSUER || claims.format !== "id.run.receipt/v1" ||
         claims.mode !== (row.trust === "audited" ? "live" : "replay") ||
         claims.playerId !== row.owner || claims.runId !== row.run_id || claims.appId !== row.app_id ||
@@ -621,7 +846,15 @@ async function officialProof(row, env) {
     const installed = release && claims.buildSha256 === release.buildSha256 &&
       claims.validatorSha256 === release.validatorSha256;
     if (!installed && !await historicalBuild(env, claims)) return null;
-    return { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
+    const value = { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
+    if (!cache) verifiedProofs.set(env, cache = new Map());
+    cache.delete(row.run_id);
+    if (cache.size >= PROOF_CACHE_MAX) cache.delete(cache.keys().next().value);
+    const entry = { issuer: env.RUN_ISSUER, score: row.score, hasRelease: Boolean(release),
+      releaseBuild: release?.buildSha256, releaseValidator: release?.validatorSha256, value };
+    for (const field of PROOF_FIELDS) entry[field] = row[field];
+    cache.set(row.run_id, entry);
+    return value;
   } catch {
     return null;
   }
@@ -689,7 +922,8 @@ async function readRunsPublicRows(db, scope, cohort, includeOffline, ownerList) 
         build_sha256, final_state_hash, json_extract(header_json, '$.scoreProof') AS proof_json,
         score, metric, trust, replayed, offline, next_tick_assisted, settings_changed, restarted, updated_at
       FROM runs_public
-      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}`;
+      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}
+      ORDER BY score DESC, updated_at ASC`;
     return d1All(db, sql, scope, ...cohortArgs, ...ownerArgs);
   }
   const results = [];
@@ -699,7 +933,8 @@ async function readRunsPublicRows(db, scope, cohort, includeOffline, ownerList) 
         build_sha256, final_state_hash, json_extract(header_json, '$.scoreProof') AS proof_json,
         score, metric, trust, replayed, offline, next_tick_assisted, settings_changed, restarted, updated_at
       FROM runs_public
-      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}`;
+      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}
+      ORDER BY score DESC, updated_at ASC`;
     const rows = await d1All(db, sql, scope, ...cohortArgs, ...owners);
     for (let i = 0; i < rows.length; i++) results.push(rows[i]);
   }
@@ -711,9 +946,19 @@ function pushBest(map, row) {
   if (!prev || compareLeaderboardRows(row, prev) < 0) map.set(row.playerId, row);
 }
 
-function finalizeBucket(map, cap, { groupByTrust = false } = {}) {
-  const rows = [...map.values()].sort(compareLeaderboardRows).slice(0, cap).map(r => ({ ...r }));
+function rankBucket(map, { groupByTrust = false } = {}) {
+  const rows = [...map.values()].sort(compareLeaderboardRows).map(r => ({ ...r }));
   return assignCompetitionRanks(rows, { groupByTrust });
+}
+
+function combineAndRankAll(lists) {
+  return assignCompetitionRanks(
+    lists
+      .flat()
+      .map(r => ({ ...r }))
+      .sort(compareLeaderboardRows),
+    { groupByTrust: true },
+  );
 }
 
 const DEFAULT_IDENTITY_CACHE = new Map();
@@ -816,10 +1061,9 @@ async function generalizedStandings(query, env, viewer, opts) {
       // exact proof. A smaller witnessed result cannot hide a larger replay.
       if (trustFilter === "audited" && row.trust !== "audited" ||
           trustFilter === "verified" && row.trust !== "verified") return;
-      const key = JSON.stringify([row.playerId, row.receipt.buildSha256, row.receipt.gameMode, row.cohort]);
+      const key = replayKey(row.playerId, row.receipt, row.cohort);
       const prev = verifiedMap.get(key);
-      if (!prev || row.score > prev.score ||
-          (row.score === prev.score && compareLeaderboardRows(row, prev) < 0)) verifiedMap.set(key, row);
+      if (betterReplay(row, prev)) verifiedMap.set(key, row);
     } else {
       pushBest(selfMap, row);
     }
@@ -839,6 +1083,7 @@ async function generalizedStandings(query, env, viewer, opts) {
         if (!allowRow(r.owner, r.run_id)) continue;
         const score = validFiniteScore(r.score);
         if (score === null) continue;
+        if (hasSuperBoard(scope) && (!validPoints(scope, score) || cleanMetric(r.metric) !== "points")) continue;
         const updatedAt = validUpdatedAt(r);
         if (updatedAt === null) continue;
         if (hasWatermarks) {
@@ -912,6 +1157,7 @@ async function generalizedStandings(query, env, viewer, opts) {
     if (!allowRow(r.id, r.run_id)) continue;
     const score = validFiniteScore(r.score);
     if (score === null) continue;
+    if (hasSuperBoard(scope) && (!validPoints(scope, score) || cleanMetric(r.metric) !== "points")) continue;
     const offline = r.offline !== 0;
     if (offline && !includeOffline) continue;
     const nextTickAssisted = r.next_tick_assisted === 1;
@@ -938,8 +1184,8 @@ async function generalizedStandings(query, env, viewer, opts) {
     insertClassified(row);
   }
 
-  // 3. Legacy DO `league_scores` (Midway / Pacifism / solo boards -> `self_reported`).
-  if (scope === "pacifism" || hasSoloBoard(scope) || midway.has(scope)) {
+  // 3. Legacy DO `league_scores` (Midway / Pacifism / solo / super boards -> `self_reported`).
+  if (scope === "pacifism" || hasSoloBoard(scope) || hasSuperBoard(scope) || midway.has(scope)) {
     const filterDiff = cohort === "default"
       ? (scope === "pacifism" ? null : 2)
       : cohort !== "all" && /^(0|[1-9]\d{0,4})$/.test(cohort)
@@ -955,7 +1201,7 @@ async function generalizedStandings(query, env, viewer, opts) {
       if (isPoolExcluded(r.game)) continue;
       if (!allowRow(r.id, null)) continue;
       const score = validFiniteScore(r.score);
-      if (score === null) continue;
+      if (score === null || (hasSuperBoard(r.game) && !validPoints(r.game, score))) continue;
       pushBest(selfMap, {
         playerId: r.id,
         avatarP2: "",
@@ -973,31 +1219,39 @@ async function generalizedStandings(query, env, viewer, opts) {
     }
   }
 
-  // 4. Legacy DO `wake_rankings` (`wake-rush` best/all -> `self_reported`).
+  // 4. Legacy DO `wake_rankings` (`wake-rush` best/all -> `self_reported`) and `wake_verified` (`verified`).
   if (scope === "wake-rush") {
-    let wakeRows = [];
-    if (cohort === "all") {
-      wakeRows = query("SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all'");
-    } else if (cohort === "default") {
-      wakeRows = query(
-        "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=0 AND stage=0 AND lap=0",
-      );
-    } else if (/^[0-2]$/.test(cohort)) {
-      wakeRows = query(
-        "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=? AND stage=0 AND lap=0",
-        Number(cohort),
-      );
-    } else {
+    const queryWakeCohort = (table, selectCols, joinSql = "") => {
+      if (cohort === "all") {
+        return query(`SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all'`);
+      }
+      if (cohort === "default") {
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=0 AND ${table}.stage=0 AND ${table}.lap=0`,
+        );
+      }
+      if (/^[0-2]$/.test(cohort)) {
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=? AND ${table}.stage=0 AND ${table}.lap=0`,
+          Number(cohort),
+        );
+      }
       const m = WAKE_COHORT_RE.exec(cohort);
       if (m) {
-        wakeRows = query(
-          "SELECT id, difficulty, stage, lap, score, posted FROM wake_rankings WHERE category='best' AND bucket='all' AND difficulty=? AND stage=? AND lap=?",
+        return query(
+          `SELECT ${selectCols} FROM ${table}${joinSql} WHERE ${table}.category='best' AND ${table}.bucket='all' AND ${table}.difficulty=? AND ${table}.stage=? AND ${table}.lap=?`,
           Number(m[1]),
           Number(m[2]),
           Number(m[3]),
         );
       }
-    }
+      return [];
+    };
+
+    const wakeRows = queryWakeCohort(
+      "wake_rankings",
+      "wake_rankings.id, wake_rankings.difficulty, wake_rankings.stage, wake_rankings.lap, wake_rankings.score, wake_rankings.frames, wake_rankings.posted",
+    );
     if (wakeRows.length) legacyUsed = true;
     for (const r of wakeRows) {
       if (!allowRow(r.id, null)) continue;
@@ -1015,67 +1269,179 @@ async function generalizedStandings(query, env, viewer, opts) {
         offline: false,
         cohort: `${r.difficulty}:${r.stage}:${r.lap}`,
         badge: "self-reported",
+        ...(Number.isSafeInteger(r.frames) && r.frames > 0 ? { frames: r.frames } : {}),
         updatedAt: normUpdatedAt(r.posted),
       });
     }
+
+    if (
+      tableExists(query, "wake_verified") &&
+      tableExists(query, "wake_proofs") &&
+      typeof env?.RUN_ISSUER === "string" &&
+      env.RUN_ISSUER.length > 0 &&
+      trustFilter !== "self_reported" &&
+      trustFilter !== "audited" &&
+      trustFilter !== "step_assisted" &&
+      trustFilter !== "offline"
+    ) {
+      const joinSql = " INNER JOIN wake_proofs wp ON wp.artifact=wake_verified.artifact AND wp.id=wake_verified.id";
+      const selectCols = "wake_verified.id, wake_verified.rules, wake_verified.build, wake_verified.difficulty, wake_verified.stage, wake_verified.lap, wake_verified.score, wake_verified.frames, wake_verified.posted, wake_verified.artifact, wp.evidence, wp.issuer, wp.receipt";
+      const wakeVerifiedRows = queryWakeCohort("wake_verified", selectCols, joinSql);
+      if (wakeVerifiedRows.length) legacyUsed = true;
+      for (const r of wakeVerifiedRows) {
+        if (r.issuer !== env.RUN_ISSUER) continue;
+        if (!allowRow(r.id, r.artifact) || (r.evidence && !allowRow(r.id, r.evidence))) continue;
+        const posted = typeof r.posted === "number" && Number.isFinite(r.posted) && r.posted >= 0 ? r.posted : -Infinity;
+        if (optoutWatermarks.size > 0) {
+          const cutoff = optoutWatermarks.get(r.id);
+          if (cutoff !== undefined && !(posted > cutoff)) continue;
+        }
+        const score = validFiniteScore(r.score);
+        if (score === null) continue;
+        let receipt;
+        if (typeof r.receipt !== "string" || !r.receipt) continue;
+        try {
+          receipt = JSON.parse(r.receipt);
+          if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)) continue;
+        } catch {
+          continue;
+        }
+        const rowCohort = `${r.difficulty}:${r.stage}:${r.lap}`;
+        if (opts.windowed) {
+          if ((opts.build && receipt.buildSha256 !== opts.build) ||
+              (opts.revision && receipt.revision !== opts.revision) || !Number.isSafeInteger(receipt.receivedAt) ||
+              (opts.since !== null && receipt.receivedAt < opts.since) ||
+              (opts.until !== null && receipt.receivedAt > opts.until)) continue;
+        }
+        const safeRunId = cleanReadRunId(r.evidence || r.artifact);
+        const row = {
+          playerId: r.id,
+          avatarP2: "",
+          displayName: "",
+          score,
+          metric: "points",
+          trust: "verified",
+          nextTickAssisted: false,
+          adjusted: false,
+          offline: false,
+          cohort: rowCohort,
+          badge: "replay",
+          ...(Number.isSafeInteger(r.frames) && r.frames > 0 ? { frames: r.frames } : {}),
+          receipt,
+          ...(safeRunId ? { runId: safeRunId } : {}),
+          updatedAt: normUpdatedAt(r.posted),
+        };
+        const key = replayKey(row.playerId, receipt, rowCohort);
+        const prev = verifiedMap.get(key);
+        if (betterReplay(row, prev)) verifiedMap.set(key, row);
+      }
+    }
   }
 
-  const verifiedRows = finalizeBucket(verifiedMap, limit);
-  const selfReportedRows = finalizeBucket(selfMap, limit, { groupByTrust: true });
-  const stepAssistedRows = finalizeBucket(stepMap, limit, { groupByTrust: true });
-  const offlinePlainRows = includeOffline ? finalizeBucket(offlineMap, limit, { groupByTrust: true }) : [];
-  const offlineStepRows = includeOffline ? finalizeBucket(offlineStepMap, limit, { groupByTrust: true }) : [];
+  const bucketLimit = limit;
+  const pageLimit = opts.limit ?? bucketLimit;
+  const offset = opts.offset ?? 0;
+  const aroundViewer = opts.aroundViewer === true;
 
-  enrichIdentity(query, [verifiedRows, selfReportedRows, stepAssistedRows, offlinePlainRows, offlineStepRows]);
+  const allVerifiedRows = rankBucket(verifiedMap);
+  const allSelfReportedRows = rankBucket(selfMap, { groupByTrust: true });
+  const allStepAssistedRows = rankBucket(stepMap, { groupByTrust: true });
+  const allOfflinePlainRows = includeOffline ? rankBucket(offlineMap, { groupByTrust: true }) : [];
+  const allOfflineStepRows = includeOffline ? rankBucket(offlineStepMap, { groupByTrust: true }) : [];
+  const allOfflineRows = includeOffline ? combineAndRankAll([allOfflinePlainRows, allOfflineStepRows]) : [];
 
-  const combineAndRank = (lists) =>
-    assignCompetitionRanks(
-      lists
-        .flat()
-        .map(r => ({ ...r }))
-        .sort(compareLeaderboardRows)
-        .slice(0, limit),
-      { groupByTrust: true },
-    );
-  const offlineRows = includeOffline ? combineAndRank([offlinePlainRows, offlineStepRows]) : [];
-
-  // Strict INTERSECTION (AND) of `mode` and `trustFilter`.
-  let rows;
+  // Strict INTERSECTION (AND) of `mode` and `trustFilter` across the FULL ranked list before slicing.
+  let fullRows;
   if (mode === "next_tick") {
     if (trustFilter === "verified_tier" || trustFilter === "verified" || trustFilter === "audited") {
-      rows = [];
+      fullRows = [];
     } else if (trustFilter === "self_reported" || trustFilter === "step_assisted") {
-      rows = stepAssistedRows;
+      fullRows = allStepAssistedRows;
     } else if (trustFilter === "offline") {
-      rows = includeOffline ? offlineStepRows : [];
+      fullRows = includeOffline ? allOfflineStepRows : [];
     } else {
       // `mode=next_tick&trust=all`: disjoint online step-assisted + optional offline step-assisted.
-      rows = combineAndRank([stepAssistedRows, includeOffline ? offlineStepRows : []]);
+      fullRows = combineAndRankAll([allStepAssistedRows, includeOffline ? allOfflineStepRows : []]);
     }
   } else if (trustFilter === "step_assisted") {
     // Explicit `mode=continuous` + `trust=step_assisted` is an empty intersection.
-    rows = [];
+    fullRows = [];
   } else if (trustFilter === "verified_tier") {
-    rows = verifiedRows;
+    fullRows = allVerifiedRows;
   } else if (trustFilter === "verified") {
-    rows = assignCompetitionRanks(verifiedRows.filter(r => r.trust === "verified").map(r => ({ ...r })));
+    fullRows = assignCompetitionRanks(allVerifiedRows.filter(r => r.trust === "verified").map(r => ({ ...r })));
   } else if (trustFilter === "audited") {
-    rows = assignCompetitionRanks(verifiedRows.filter(r => r.trust === "audited").map(r => ({ ...r })));
+    fullRows = assignCompetitionRanks(allVerifiedRows.filter(r => r.trust === "audited").map(r => ({ ...r })));
   } else if (trustFilter === "self_reported") {
-    rows = selfReportedRows;
+    fullRows = allSelfReportedRows;
   } else if (trustFilter === "offline") {
-    rows = includeOffline
-      ? (mode === "continuous" ? offlinePlainRows : offlineRows)
+    fullRows = includeOffline
+      ? (mode === "continuous" ? allOfflinePlainRows : allOfflineRows)
       : [];
   } else {
     // `trust === "all"`: merge strictly disjoint buckets ordered by `compareLeaderboardRows`.
-    rows = combineAndRank([
-      verifiedRows,
-      selfReportedRows,
-      mode === "continuous" ? [] : stepAssistedRows,
-      includeOffline ? (mode === "continuous" ? offlinePlainRows : offlineRows) : [],
+    fullRows = combineAndRankAll([
+      allVerifiedRows,
+      allSelfReportedRows,
+      mode === "continuous" ? [] : allStepAssistedRows,
+      includeOffline ? (mode === "continuous" ? allOfflinePlainRows : allOfflineRows) : [],
     ]);
   }
+
+  // For wake-rush, deduplicate per player across trust tiers and cohorts:
+  // higher trust wins first (so a self-reported run never demotes a verified player
+  // below lower-scoring verified players), breaking ties by compareLeaderboardRows.
+  if (scope === "wake-rush" && fullRows.length > 1) {
+    const bestByPlayer = new Map();
+    for (const row of fullRows) {
+      const prev = bestByPlayer.get(row.playerId);
+      if (!prev || compareLeaderboardRows(row, prev) < 0) {
+        bestByPlayer.set(row.playerId, row);
+      }
+    }
+    if (bestByPlayer.size < fullRows.length) {
+      const groupByTrust = trustFilter !== "verified_tier" && trustFilter !== "verified" && trustFilter !== "audited";
+      fullRows = assignCompetitionRanks(
+        [...bestByPlayer.values()].sort(compareLeaderboardRows),
+        { groupByTrust },
+      );
+    }
+  }
+
+  const totalPlayers = fullRows.length;
+  const rows = fullRows.slice(offset, offset + pageLimit);
+  const hasMore = offset + rows.length < totalPlayers;
+  const nextCursor = hasMore ? String(offset + rows.length) : null;
+
+  const selfReportedRows = allSelfReportedRows.slice(0, bucketLimit);
+  const stepAssistedRows = allStepAssistedRows.slice(0, bucketLimit);
+  const offlineRows = allOfflineRows.slice(0, bucketLimit);
+
+  const viewerIdx = viewer ? fullRows.findIndex(r => r.playerId === viewer) : -1;
+  const viewerRow = viewerIdx >= 0 ? { ...fullRows[viewerIdx] } : null;
+  const viewerWindow = aroundViewer
+    ? (viewerIdx >= 0
+        ? fullRows
+            .slice(Math.max(0, viewerIdx - VIEWER_WINDOW_RADIUS), Math.min(totalPlayers, viewerIdx + VIEWER_WINDOW_RADIUS + 1))
+            .map(r => ({ ...r }))
+        : [])
+    : undefined;
+
+  const enrichTargets = [rows, selfReportedRows, stepAssistedRows, offlineRows];
+  if (viewerRow) enrichTargets.push([viewerRow]);
+  if (viewerWindow && viewerWindow.length) enrichTargets.push(viewerWindow);
+  enrichIdentity(query, enrichTargets);
+
+  const viewerRank = viewerRow
+    ? {
+        rank: viewerRow.rank,
+        totalPlayers,
+        score: viewerRow.score,
+        runId: viewerRow.runId ?? null,
+        trust: viewerRow.trust,
+        row: viewerRow,
+      }
+    : null;
 
   return {
     format: "id.leaderboard/v1",
@@ -1088,6 +1454,12 @@ async function generalizedStandings(query, env, viewer, opts) {
     viewer,
     disabled: false,
     sources: { runsPublic: runsPublicUsed, entries: entriesUsed, legacy: legacyUsed },
+    totalPlayers,
+    offset,
+    hasMore,
+    nextCursor,
+    viewerRank,
+    ...(aroundViewer ? { viewerWindow } : {}),
     rows,
     selfReportedRows,
     stepAssistedRows,
@@ -1106,6 +1478,7 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
     only("score", "cohort", "metric", "offline", "nextTickAssisted", "adjusted", "runId");
     const cleanScore = validFiniteScore(message.score);
     check(cleanScore !== null, "Invalid score.");
+    if (hasSuperBoard(opts.scope)) check(validPoints(opts.scope, cleanScore), "Invalid score.");
     const bodyCohort = message.cohort;
     if (bodyCohort !== undefined) {
       check(
@@ -1127,6 +1500,7 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
       metric = validText(message.metric, 64);
       check(metric && !HTML_ANGLE_RE.test(metric), "Invalid metric.");
     }
+    if (hasSuperBoard(opts.scope)) check(metric === "points", "Invalid metric.");
     const offline = message.offline ?? false;
     const nextTickAssisted = message.nextTickAssisted ?? false;
     const adjusted = message.adjusted ?? false;
@@ -1203,11 +1577,9 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
     switch (message.action) {
       case "profile": {
         only("name", "avatar");
-        const name = validText(message.name, 24);
-        check(name, "Use a display name of 1–24 characters.");
-        check(LEGACY_AVATARS.has(message.avatar) || validPortrait(message.avatar), "Select a player avatar.");
+        const { name, avatar } = resolveLeagueProfile(query, viewer, message, true);
         query(`INSERT INTO league_players VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
-          name=excluded.name, avatar=excluded.avatar`, viewer, name, message.avatar);
+          name=excluded.name, avatar=excluded.avatar`, viewer, name, avatar);
         query("DELETE FROM league_optout WHERE id=?", viewer);
         break;
       }
@@ -1258,6 +1630,13 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
       if (opts.filter === "friends" || opts.filter === "mine") {
         check(viewer, "Sign in to see this leaderboard.", 401);
       }
+      const canUseBoardCache = !write && opts.filter === "global" && viewer === null && !opts.aroundViewer && !PAGE_SCOPE_RE.test(opts.scope);
+      const db = env?.GRAPH ?? null;
+      const cacheKey = canUseBoardCache ? boardCacheKey(opts, env, env?.RUN_VALIDATORS?.[opts.scope]) : null;
+      if (canUseBoardCache) {
+        const cached = readBoardCache(storage, db, cacheKey, Date.now());
+        if (cached !== null) return new Response(cached, { status: 200, headers: jsonHeaders });
+      }
       const query = database(storage);
       let committed = false;
       if (write) {
@@ -1267,6 +1646,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         checkPageAccess(query, opts.scope, viewer, true);
         const message = await command(request, GENERALIZED_BODY_LIMIT);
         await applyGeneralizedPost(storage, query, env, viewer, opts, message);
+        invalidateLeagueCache(storage);
         committed = true;
       } else {
         checkPageAccess(query, opts.scope, viewer, false);
@@ -1291,6 +1671,12 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
               viewer,
               disabled: false,
               sources: { runsPublic: false, entries: hasEntries, legacy: false },
+              totalPlayers: 0,
+              offset: opts.offset,
+              hasMore: false,
+              nextCursor: null,
+              viewerRank: null,
+              ...(opts.aroundViewer ? { viewerWindow: [] } : {}),
               rows: [],
               selfReportedRows: [],
               stepAssistedRows: [],
@@ -1300,7 +1686,13 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
           );
         }
       }
-      return Response.json(await generalizedStandings(query, env, viewer, opts), { headers });
+      const standingsBody = await generalizedStandings(query, env, viewer, opts);
+      if (canUseBoardCache && (!db || standingsBody.sources.runsPublic)) {
+        const serialized = JSON.stringify(standingsBody);
+        writeBoardCache(storage, db, cacheKey, serialized, Date.now());
+        return new Response(serialized, { status: 200, headers: jsonHeaders });
+      }
+      return Response.json(standingsBody, { headers });
     }
 
     // Strict legacy mode (`?game=...` without `?scope=`).
@@ -1309,9 +1701,9 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
     check(!write || !wake?.receipt, "Replay downloads are read-only.", 405);
     if (!wake) check([...params.keys()].every(k => ["game", "difficulty", "following"].includes(k) && params.getAll(k).length === 1),
       "Unexpected league parameters.");
-    check(wake || game === "pacifism" || hasSoloBoard(game) || midway.has(game), "Select a league game.");
+    check(wake || game === "pacifism" || hasSoloBoard(game) || hasSuperBoard(game) || midway.has(game), "Select a league game.");
     const validBoard = wake ? true : game === "pacifism" ? /^2[1-8]$/.test(level ?? "") :
-      level === "2" || (midway.get(game)?.playhouse && ["1", "3"].includes(level));
+      level === "2" || (midway.get(game)?.keys.some(([key]) => key === "v") && ["1", "3"].includes(level));
     check(validBoard, "Select a league board.");
     check(filter == null || filter === "1" || filter === "0", "Invalid following filter.");
     const difficulty = Number(level);
@@ -1331,6 +1723,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         storage.transactionSync(() => wake && message.action === "result"
           ? submitWake(query, viewer, wake, message, check) : update(query, viewer, game, difficulty, message));
       }
+      invalidateLeagueCache(storage);
     }
     if (wake) {
       const query = database(storage);

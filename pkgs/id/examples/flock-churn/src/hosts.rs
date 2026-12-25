@@ -1,12 +1,21 @@
 //! Table, sparse tag, sparse set and relationship adapters.
+//!
+//! Pure native Rust ECS storage adapters (`bevy_ecs` Table/Sparse, `shipyard`,
+//! `flecs`); invokes no Wasm guest ABI exports (see `../../roc-web-wasm/ABI.md`
+//! for `roc-web-wasm` ABI v1).
 use bevy_ecs::prelude::*;
 
-use super::{Action, Body, Row, Store};
+use super::{Action, Body, QueryPlan, Row, Store, finish_dense_export, write_dense_row};
 
-pub(super) fn open(name: &str, rows: &[Row], group_count: usize) -> Box<dyn Store> {
+pub(super) fn open(
+    name: &str,
+    rows: &[Row],
+    group_count: usize,
+    query_plan: QueryPlan,
+) -> Box<dyn Store> {
     match name {
         "shipyard" => Box::new(ship::Ship::new(rows)),
-        "flecs" => Box::new(pair::Pairs::new(rows, group_count)),
+        "flecs" => Box::new(pair::Pairs::new(rows, group_count, query_plan)),
         "sparse" => Box::new(Bevy::<Sparse>::new(rows)),
         _ => Box::new(Bevy::<Table>::new(rows)),
     }
@@ -95,12 +104,19 @@ impl<T: Component + Default> Store for Bevy<T> {
             .map(|(b, tag)| (*b, tag))
             .collect()
     }
+    fn export_dense(&mut self, slots: usize) -> Vec<Option<Row>> {
+        let mut out = vec![None; slots];
+        for (body, tagged) in self.export.iter(&self.world) {
+            write_dense_row(&mut out, (*body, tagged));
+        }
+        finish_dense_export(out)
+    }
 }
 
 mod ship {
     use shipyard::*;
 
-    use super::{Action, Body, Row, Store};
+    use super::{Action, Body, Row, Store, finish_dense_export, write_dense_row};
 
     #[derive(Component)]
     struct Tagged;
@@ -178,13 +194,24 @@ mod ship {
                     .collect()
             })
         }
+        fn export_dense(&mut self, slots: usize) -> Vec<Option<Row>> {
+            self.world.run(|bodies: View<Body>, tags: View<Tagged>| {
+                let mut out = vec![None; slots];
+                for (id, body) in (&bodies).iter().with_id() {
+                    write_dense_row(&mut out, (*body, tags.contains(id)));
+                }
+                finish_dense_export(out)
+            })
+        }
     }
 }
 
 mod pair {
+    use flecs_ecs::core::c_types::QueryCacheKind;
     use flecs_ecs::prelude::*;
 
-    use super::{Action, Body, Row, Store};
+    use super::{Action, Body, QueryPlan, Row, Store, finish_dense_export, write_dense_row};
+    use crate::{QueryCache, QueryLifetime};
 
     #[derive(Component, Clone, Copy)]
     struct Data(Body);
@@ -195,10 +222,14 @@ mod pair {
         relation: Entity,
         tagged: Entity,
         groups: Vec<Entity>,
+        query_plan: QueryPlan,
+        held_queries: Vec<Query<&'static Data>>,
+        query_create_ns: u128,
+        query_destroy_ns: u128,
     }
 
     impl Pairs {
-        pub(super) fn new(rows: &[Row], group_count: usize) -> Self {
+        pub(super) fn new(rows: &[Row], group_count: usize, query_plan: QueryPlan) -> Self {
             let world = World::new();
             let relation = world.entity().id();
             let tagged = world.entity().id();
@@ -221,7 +252,28 @@ mod pair {
                 relation,
                 tagged,
                 groups,
+                query_plan,
+                held_queries: Vec::new(),
+                query_create_ns: 0,
+                query_destroy_ns: 0,
             }
+        }
+
+        fn cache_kind(&self) -> QueryCacheKind {
+            match self.query_plan.cache {
+                QueryCache::None => QueryCacheKind::None,
+                QueryCache::Auto => QueryCacheKind::Auto,
+                QueryCache::All => QueryCacheKind::All,
+            }
+        }
+
+        fn build_query(&self, group: usize) -> Query<&'static Data> {
+            self.world
+                .query::<&Data>()
+                .with((self.relation, self.groups[group]))
+                .with(self.tagged)
+                .set_cache_kind(self.cache_kind())
+                .build()
         }
     }
 
@@ -268,12 +320,20 @@ mod pair {
 
         fn query(&mut self, group: usize) -> Vec<(usize, u32)> {
             let mut hits = Vec::new();
-            self.world
-                .query::<&Data>()
-                .with((self.relation, self.groups[group]))
-                .with(self.tagged)
-                .build()
-                .each(|d| hits.push((d.0.slot, d.0.generation)));
+            match self.query_plan.lifetime {
+                QueryLifetime::PerCall => {
+                    let start = std::time::Instant::now();
+                    let query = self.build_query(group);
+                    self.query_create_ns += start.elapsed().as_nanos();
+                    query.each(|d| hits.push((d.0.slot, d.0.generation)));
+                    let start = std::time::Instant::now();
+                    drop(query);
+                    self.query_destroy_ns += start.elapsed().as_nanos();
+                }
+                QueryLifetime::Held => {
+                    self.held_queries[group].each(|d| hits.push((d.0.slot, d.0.generation)));
+                }
+            }
             hits
         }
 
@@ -284,6 +344,41 @@ mod pair {
                 out.push((d.0, e.has(self.tagged)));
             });
             out
+        }
+        fn export_dense(&mut self, slots: usize) -> Vec<Option<Row>> {
+            let mut out = vec![None; slots];
+            self.world.query::<&Data>().build().each_entity(|e, data| {
+                assert!(e.has((self.relation, self.groups[data.0.group])));
+                write_dense_row(&mut out, (data.0, e.has(self.tagged)));
+            });
+            finish_dense_export(out)
+        }
+
+        fn prepare_queries(&mut self) -> u128 {
+            if self.query_plan.lifetime != QueryLifetime::Held {
+                return 0;
+            }
+            let start = std::time::Instant::now();
+            let queries = (0..self.groups.len())
+                .map(|group| self.build_query(group))
+                .collect();
+            self.held_queries = queries;
+            start.elapsed().as_nanos()
+        }
+
+        fn query_lifecycle_ns(&self) -> (u128, u128) {
+            (self.query_create_ns, self.query_destroy_ns)
+        }
+
+        fn reset_query_lifecycle(&mut self) {
+            self.query_create_ns = 0;
+            self.query_destroy_ns = 0;
+        }
+
+        fn finish_queries(&mut self) -> u128 {
+            let start = std::time::Instant::now();
+            self.held_queries.clear();
+            start.elapsed().as_nanos()
         }
     }
 }

@@ -307,7 +307,10 @@ fn lower_element(
 
     if el.name == "embed-slot" && children.is_empty() {
         children.push(WebNode::Text(
-            source.attr("fallback").unwrap_or("Interactive content unavailable").to_string(),
+            source
+                .attr("fallback")
+                .unwrap_or("Interactive content unavailable")
+                .to_string(),
         ));
     }
 

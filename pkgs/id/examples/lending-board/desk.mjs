@@ -1,3 +1,6 @@
+// Browser presenter driving `lending-web.wasm` via `WebWasmApp` on the
+// 14-export wasm32 `web_*` ABI (`../roc-web-wasm/ABI.md`, `web_abi_version() -> 1`;
+// distinct from the 16-export Plaza `plaza_*` ABI in `../roc-world/ABI.md`).
 import { WebWasmApp } from "../roc-web-wasm/web/runtime.mjs";
 
 const $ = id => document.getElementById(id);

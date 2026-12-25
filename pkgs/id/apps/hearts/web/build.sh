@@ -14,3 +14,5 @@ mv hearts-web.wasm.opt hearts-web.wasm
 $WASM_TOOLS strip hearts-web.wasm -o hearts-web.wasm.stripped
 mv hearts-web.wasm.stripped hearts-web.wasm
 $WASM_TOOLS validate hearts-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget hearts hearts-web.wasm

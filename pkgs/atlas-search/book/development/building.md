@@ -132,11 +132,11 @@ presentation somewhere, and the `on:` block is the truth in each case.
 
 ### `atlas-search-worker-tests.yml` — the Worker vitest suite (#7683)
 
-- **Triggers as written in the file: `workflow_dispatch` and the nightly
-  schedule (`17 7 * * *`).** The header prose says the suite runs "on
-  pushes to main that touch `pkgs/atlas-search/worker/` and on dispatch" —
-  header and trigger disagree within the one file; the trigger block is
-  what runs.
+- **Triggers: `workflow_dispatch` and the nightly schedule (`17 7 * * *`,
+  07:17 UTC).** There is no `push` or `pull_request` trigger — both the
+  workflow header and `on:` block follow the nightly main CI policy
+  (`.github/ci-policy.md`; tracked in `doc/fleet-schedule-registry.md`
+  Surface 4).
 - Why it exists: before it, the Worker's vitest suite was run by no
   workflow, flake check or recipe — only by hand via `npm test`.
 - One job, `ubuntu-latest`, 15 minutes: checkout, Node 24, then a guard

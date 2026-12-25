@@ -45,7 +45,7 @@ impl Read for PinnedSnapshotReader {
             file.seek(SeekFrom::Start(self.position))?;
             file.read(buf)?
         };
-        self.position += read as u64;
+        self.position = self.position.saturating_add(read as u64);
         Ok(read)
     }
 }
@@ -586,13 +586,13 @@ impl FileJournal {
             if line == b"\n" {
                 // Empty lines carry no entry. Preserve their bytes so a
                 // later torn-tail repair cannot truncate past them.
-                good_len += read as u64;
+                good_len = good_len.saturating_add(read as u64);
                 continue;
             }
             match serde_json::from_slice::<JournalEntry>(&line) {
                 Ok(entry) if complete => {
                     entries.push(entry);
-                    good_len += read as u64;
+                    good_len = good_len.saturating_add(read as u64);
                 }
                 parsed => {
                     // An unterminated last line is a torn append: the crash
@@ -636,7 +636,10 @@ impl FileJournal {
             let len = serde_json::to_vec(entry)
                 .context("encode journal entry")?
                 .len() as u64;
-            total += len + 1;
+            total = total
+                .checked_add(len)
+                .and_then(|sum| sum.checked_add(1))
+                .context("world journal encoded length overflow")?;
         }
         Ok(total)
     }
@@ -667,7 +670,7 @@ impl FileJournal {
             JournalAckMode::Sync => sync_journal_write(&mut self.file, payload),
             JournalAckMode::Batched | JournalAckMode::Async => {
                 write_journal_line(&mut self.file, payload)?;
-                self.unsynced_appends += appends;
+                self.unsynced_appends = self.unsynced_appends.saturating_add(appends);
                 if self.ack_mode == JournalAckMode::Batched
                     && self.unsynced_appends >= JOURNAL_ACK_BATCH_SIZE
                 {
@@ -689,6 +692,78 @@ impl FileJournal {
             return Ok(());
         }
         sync_journal_file(&mut self.file)?;
+        self.unsynced_appends = 0;
+        Ok(())
+    }
+
+    pub(super) fn compact_with_directory_sync(
+        &mut self,
+        entries: &[JournalEntry],
+        sync_directory: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<()> {
+        ensure!(
+            !self.broken,
+            "world journal is unusable after a failed compaction"
+        );
+        // One lifetime-held lock per journal path makes concurrent compaction
+        // of the same journal unreachable; the sibling temp can therefore be
+        // shared safely between sequential compactions.
+        let tmp = self.path.with_extension("jsonl.tmp");
+        // Build the replacement beside the journal; the live file is untouched
+        // until the rename, so any failure before it leaves the old journal.
+        let built = (|| -> Result<(File, u64)> {
+            let mut options = OpenOptions::new();
+            options.read(true).append(true).create(true).truncate(false);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options
+                .open(&tmp)
+                .with_context(|| format!("create {}", tmp.display()))?;
+            file.set_len(0)?;
+            // Stream the replacement into a fixed-size writer. Flush before
+            // file sync so the rename can never expose unflushed JSON lines.
+            {
+                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
+                for entry in entries {
+                    serde_json::to_writer(&mut writer, entry).context("encode journal entry")?;
+                    writer.write_all(b"\n").context("write journal newline")?;
+                }
+                writer.flush().context("flush compacted journal")?;
+            }
+            let compacted_bytes = file.metadata().context("stat compacted journal")?.len();
+            file.sync_all().context("sync compacted journal")?;
+            Ok((file, compacted_bytes))
+        })();
+        let (file, compacted_bytes) = match built {
+            Ok(pair) => pair,
+            Err(error) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(error);
+            }
+        };
+        if let Err(error) = std::fs::rename(&tmp, &self.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(anyhow::Error::from(error).context("replace world journal"));
+        }
+        // The new file is now the journal, and the open handle follows its
+        // inode. If the directory entry cannot be made durable, a crash could
+        // resurrect the old journal and lose later appends: refuse them.
+        self.file = file;
+        let synced = self.path.parent().map_or(Ok(()), sync_directory);
+        if let Err(error) = synced {
+            self.broken = true;
+            return Err(anyhow::Error::from(error).context("sync world directory"));
+        }
+        if let Some(JournalEntry::Created { version, .. }) = entries.first() {
+            self.version = *version;
+        }
+        // The rewrite IS the journal now: re-baseline the tracked size
+        // (this is how a checkpoint trim brings an over-cap journal back
+        // under its cap, and how transactions account for their bytes).
+        self.bytes = compacted_bytes;
+        // The replacement was built, synced and renamed before this
+        // point, so every entry it holds is durable: a compaction is a
+        // sync point in every ack mode.
         self.unsynced_appends = 0;
         Ok(())
     }
@@ -736,7 +811,10 @@ impl WorldJournal for FileJournal {
         // F12.18 journal-size bound (#560, option B): refuse the append
         // BEFORE writing when it would cross the byte cap, so the file
         // never exceeds the cap and no partial line lands.
-        let new_bytes = self.bytes + line.len() as u64;
+        let new_bytes = self
+            .bytes
+            .checked_add(line.len() as u64)
+            .context("world journal byte count overflow")?;
         ensure!(
             new_bytes <= self.max_bytes,
             "world journal {} would exceed its byte cap ({new_bytes} > {} bytes); append refused",
@@ -777,7 +855,10 @@ impl WorldJournal for FileJournal {
         }
         // The byte cap is checked on the batch total BEFORE writing, so a
         // refusal writes nothing - never a prefix of the batch.
-        let new_bytes = self.bytes + batch.len() as u64;
+        let new_bytes = self
+            .bytes
+            .checked_add(batch.len() as u64)
+            .context("world journal byte count overflow")?;
         ensure!(
             new_bytes <= self.max_bytes,
             "world journal {} would exceed its byte cap ({new_bytes} > {} bytes); append refused",
@@ -881,72 +962,132 @@ impl WorldJournal for FileJournal {
     }
 
     fn compact(&mut self, entries: &[JournalEntry]) -> Result<()> {
-        ensure!(
-            !self.broken,
-            "world journal is unusable after a failed compaction"
-        );
-        // One lifetime-held lock per journal path makes concurrent compaction
-        // of the same journal unreachable; the sibling temp can therefore be
-        // shared safely between sequential compactions.
-        let tmp = self.path.with_extension("jsonl.tmp");
-        // Build the replacement beside the journal; the live file is untouched
-        // until the rename, so any failure before it leaves the old journal.
-        let built = (|| -> Result<(File, u64)> {
-            let mut options = OpenOptions::new();
-            options.read(true).append(true).create(true).truncate(false);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut file = options
-                .open(&tmp)
-                .with_context(|| format!("create {}", tmp.display()))?;
-            file.set_len(0)?;
-            // Stream the replacement into a fixed-size writer. Flush before
-            // file sync so the rename can never expose unflushed JSON lines.
-            {
-                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
-                for entry in entries {
-                    serde_json::to_writer(&mut writer, entry).context("encode journal entry")?;
-                    writer.write_all(b"\n").context("write journal newline")?;
-                }
-                writer.flush().context("flush compacted journal")?;
-            }
-            let compacted_bytes = file.metadata().context("stat compacted journal")?.len();
-            file.sync_all().context("sync compacted journal")?;
-            Ok((file, compacted_bytes))
-        })();
-        let (file, compacted_bytes) = match built {
-            Ok(pair) => pair,
-            Err(error) => {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(error);
-            }
-        };
-        if let Err(error) = std::fs::rename(&tmp, &self.path) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(anyhow::Error::from(error).context("replace world journal"));
-        }
-        // The new file is now the journal, and the open handle follows its
-        // inode. If the directory entry cannot be made durable, a crash could
-        // resurrect the old journal and lose later appends: refuse them.
-        self.file = file;
-        let synced = self.path.parent().map_or(Ok(()), |parent| {
+        self.compact_with_directory_sync(entries, |parent| {
             File::open(parent).and_then(|dir| dir.sync_all())
-        });
-        if let Err(error) = synced {
-            self.broken = true;
-            return Err(anyhow::Error::from(error).context("sync world directory"));
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod journal_io_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_revoked_entry() -> impl Strategy<Value = JournalEntry> {
+        (any::<u64>(), proptest::option::of(any::<u64>())).prop_map(|(participant_id, by)| {
+            JournalEntry::Revoked {
+                participant_id,
+                by,
+                revoked_at: None,
+            }
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn encoded_journal_len_matches_exact_jsonl_bytes_and_is_additive(
+            left in proptest::collection::vec(arb_revoked_entry(), 0..16),
+            right in proptest::collection::vec(arb_revoked_entry(), 0..16),
+        ) {
+            let mut combined = left.clone();
+            combined.extend(right.iter().cloned());
+
+            let left_len = FileJournal::encoded_journal_len(&left).unwrap();
+            let right_len = FileJournal::encoded_journal_len(&right).unwrap();
+            let combined_len = FileJournal::encoded_journal_len(&combined).unwrap();
+            prop_assert_eq!(combined_len, left_len + right_len);
+
+            let mut rendered = Vec::new();
+            for entry in &combined {
+                rendered.extend_from_slice(&serde_json::to_vec(entry).unwrap());
+                rendered.push(b'\n');
+            }
+            prop_assert_eq!(combined_len, rendered.len() as u64);
         }
-        if let Some(JournalEntry::Created { version, .. }) = entries.first() {
-            self.version = *version;
+
+        #[test]
+        fn append_and_append_batch_refuse_over_cap_without_mutating_file(
+            entries in proptest::collection::vec(arb_revoked_entry(), 1..8),
+            slack in 0u64..128,
+        ) {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("world.journal");
+
+            // Open once to learn exact header length.
+            let (journal, initial) = FileJournal::open(&path, "prop-world").unwrap();
+            prop_assert_eq!(initial.len(), 1);
+            let header_len = std::fs::metadata(&path).unwrap().len();
+            drop(journal);
+
+            let cap = header_len.saturating_add(slack);
+            let (mut capped, _) =
+                FileJournal::open_with_max_bytes(&path, "prop-world", cap).unwrap();
+
+            let batch_len = FileJournal::encoded_journal_len(&entries).unwrap();
+            let before_bytes = std::fs::read(&path).unwrap();
+            let batch_res = capped.append_batch(&entries);
+            let after_bytes = std::fs::read(&path).unwrap();
+
+            if header_len.saturating_add(batch_len) > cap {
+                prop_assert!(batch_res.is_err());
+                prop_assert_eq!(after_bytes, before_bytes);
+            } else {
+                prop_assert!(batch_res.is_ok());
+                prop_assert_eq!(after_bytes.len() as u64, header_len + batch_len);
+            }
         }
-        // The rewrite IS the journal now: re-baseline the tracked size
-        // (this is how a checkpoint trim brings an over-cap journal back
-        // under its cap, and how transactions account for their bytes).
-        self.bytes = compacted_bytes;
-        // The replacement was built, synced and renamed before this
-        // point, so every entry it holds is durable: a compaction is a
-        // sync point in every ack mode.
-        self.unsynced_appends = 0;
-        Ok(())
+
+        #[test]
+        fn torn_tail_is_repaired_while_newline_terminated_corruption_is_rejected(
+            entries in proptest::collection::vec(arb_revoked_entry(), 0..6),
+            garbage in "[a-zA-Z0-9 _:\\{\\[,]{1,40}",
+            terminate_with_newline in any::<bool>(),
+        ) {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("world.journal");
+            {
+                let (mut journal, _) = FileJournal::open(&path, "torn-world").unwrap();
+                journal.append_batch(&entries).unwrap();
+            }
+            let valid_len = std::fs::metadata(&path).unwrap().len();
+
+            // Append invalid JSON payload (non-empty and never valid JournalEntry).
+            let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+            let mut tail = format!("{{\"corrupt\":{garbage}");
+            if terminate_with_newline {
+                tail.push('\n');
+            }
+            f.write_all(tail.as_bytes()).unwrap();
+            f.sync_data().unwrap();
+            drop(f);
+
+            let reopened = FileJournal::open(&path, "torn-world");
+            if terminate_with_newline {
+                prop_assert!(reopened.is_err());
+            } else {
+                let (_journal, recovered) = reopened.unwrap();
+                prop_assert_eq!(recovered.len(), entries.len() + 1);
+                prop_assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
+            }
+        }
+
+        #[test]
+        fn async_ack_mode_tracks_exact_unsynced_appends_and_resets_on_sync(
+            entries in proptest::collection::vec(arb_revoked_entry(), 1..10),
+        ) {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("world.journal");
+            let (mut journal, _) =
+                FileJournal::open_with_ack_mode(&path, "ack-world", JournalAckMode::Async).unwrap();
+            prop_assert_eq!(journal.ack_mode(), JournalAckMode::Async);
+            prop_assert_eq!(journal.unsynced_appends(), 1);
+
+            journal.append_batch(&entries).unwrap();
+            prop_assert_eq!(journal.unsynced_appends(), 1 + entries.len() as u64);
+
+            journal.sync().unwrap();
+            prop_assert_eq!(journal.unsynced_appends(), 0);
+        }
     }
 }

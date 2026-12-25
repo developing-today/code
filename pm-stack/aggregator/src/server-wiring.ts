@@ -50,6 +50,7 @@ import { SpendRollupStore } from "./spend-rollups.ts";
 import { costAnomalyCensusSeams, productionCostAnomalyEvidence } from "./cost-anomaly-activation.ts";
 import { CostAnomalyCensusStore } from "./cost-anomaly-census-store.ts";
 import { productionSpendIngestion } from "./spend-ingestion.ts";
+import { productionClosureRead } from "./cost-anomaly-closure-read.ts";
 import { buildSpendCards, type SpendCardsView } from "./spend-cards.ts";
 import { identitiesFromRecords, type AuthorIdentity } from "./registry.ts";
 import { type CommentFormOpts } from "./render.ts";
@@ -135,6 +136,10 @@ export const spendRollupIngestion = productionSpendIngestion(
   spendRollupStore,
   undefined,
   costAnomalyCensus,
+  // #4825: GitHub closure-census read (epic sub-issue trees), built
+  // only when a GitHub token is configured; absent token = no
+  // closure entries recorded, burn-without-progress suppressed.
+  productionClosureRead(process.env),
 );
 
 export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
@@ -477,7 +482,26 @@ export async function assembleConflicts(): Promise<ConflictInbox> {
   // #1282 slice 3: the Kaneo-vs-GitHub facet reads each Kaneo card's
   // linked GitHub items, the same read the Today view's status note uses.
   const items = await source.items(allRefs(board)).catch(() => new Map<RefKey, GhItem>());
-  return conflictInbox({ pool, orchestration, services: usage.services, rulings, board, items });
+  const additionalInProgressRefs = new Set<RefKey>();
+  for (const card of board) {
+    const openPr = card.links.some((link) => {
+      const item = items.get(link.ref);
+      return item?.kind === "pr" && item.state === "open";
+    });
+    const canonical = card.links.find((link) => items.get(link.ref)?.kind !== "pr") ?? card.links[0];
+    if (canonical && ((card.source === "orchestrator" && card.orchStatus === "in-progress") || openPr)) {
+      additionalInProgressRefs.add(canonical.ref);
+    }
+  }
+  return conflictInbox({
+    pool,
+    orchestration,
+    services: usage.services,
+    rulings,
+    board,
+    items,
+    additionalInProgressRefs,
+  });
 }
 
 /** The identities half of the comment form options, behind a

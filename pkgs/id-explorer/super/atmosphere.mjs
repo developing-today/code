@@ -25,7 +25,7 @@ export const AUTO_CLOSE_MS = 1000
 export const AUTO_CLOSE_GATES = Object.freeze(['gate1w','gate1s','gate1e','gate2w','gate2s','gate2e'])
 const ROOM_RECTS = Object.freeze({
   arcade: Object.freeze({ name:'Arcade', x:-1460, y:220, w:1388, h:1620 }),
-  den: Object.freeze({ name:'Den', x:1900, y:220, w:1172, h:1080 }),
+  den: Object.freeze({ name:'Den', x:840, y:220, w:2232, h:1080 }),
 })
 
 export const CHAT_CHANNELS = Object.freeze({
@@ -34,6 +34,7 @@ export const CHAT_CHANNELS = Object.freeze({
   say:     Object.freeze({ id:'say',     prefix:'/s', label:'Say',     radius:420,      coneHalfRad:Math.PI*0.65, closeRadius:96,       bubble:true }),
   yell:    Object.freeze({ id:'yell',    prefix:'/y', label:'Yell',    radius:960,      coneHalfRad:Math.PI*0.78, closeRadius:140,      bubble:true }),
   whisper: Object.freeze({ id:'whisper', prefix:'/w', label:'Whisper', radius:140,      coneHalfRad:Math.PI*0.55, closeRadius:48,       bubble:false }),
+  cabinet: Object.freeze({ id:'cabinet', prefix:'/c', label:'Cabinet', radius:Infinity, coneHalfRad:Math.PI,      closeRadius:Infinity, bubble:true }),
 })
 const CHANNEL_ALIASES = new Map([
   ['g','global'],['global','global'],
@@ -41,8 +42,9 @@ const CHANNEL_ALIASES = new Map([
   ['s','say'],['say','say'],
   ['y','yell'],['yell','yell'],
   ['w','whisper'],['whisper','whisper'],
+  ['c','cabinet'],['cabinet','cabinet'],
 ])
-const CHAT_PREFIX_RE = /^\/(global|room|say|yell|whisper|g|r|s|y|w)(?:\s+([\s\S]*))?$/i
+const CHAT_PREFIX_RE = /^\/(global|room|say|yell|whisper|cabinet|g|r|s|y|w|c)(?:\s+([\s\S]*))?$/i
 
 export function parseChatChannel(rawText, explicitChannel='') {
   const input = typeof rawText === 'string' ? rawText : ''
@@ -73,6 +75,7 @@ export function canHearMessage(speaker, listener, channel='say', opts={}) {
   const ch = CHANNEL_ALIASES.get(String(channel ?? 'say').toLowerCase()) ?? 'say'
   const spec = CHAT_CHANNELS[ch]
   if (ch === 'global') return true
+  if (ch === 'cabinet') return typeof speaker.game === 'string' && speaker.game !== '' && speaker.game === listener.game
   if (ch === 'room') {
     const roomFn = typeof opts?.room === 'function' ? opts.room : null
     if (roomFn && Number.isFinite(speaker.x) && Number.isFinite(speaker.y) && Number.isFinite(listener.x) && Number.isFinite(listener.y)) {
@@ -1018,6 +1021,7 @@ export function atmosphere(api) {
   )
   const openSince=new Map()
   const nextCloseAttemptAt=new Map()
+  const pendingGateSounds=new Map()
   const AUTO_CLOSE_RETRY_MS=2500
   const roomAlarms={
     arcade:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
@@ -1026,6 +1030,10 @@ export function atmosphere(api) {
   const actorList=()=>[api.player,...(typeof api.people==='function'?api.people():[])].filter(Boolean)
   const objGap=(p,o)=>Math.hypot(Math.max(0,Math.abs((p?.x??0)-(o?.x??0))-(o?.w??0)/2),Math.max(0,Math.abs((p?.y??0)-(o?.y??0))-(o?.h??0)/2))
   const canAutoWrite=o=>api.online?.()!==true||objGap(api.player,o)<=150
+  const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
+  const isObjClosed=(o,key,reader)=>key==='breakroom'
+    ?reader(key,false)===true
+    :(!reader(o.gateKey,true)||reader(key,true)===true)
   const roomKeyOf=name=>name==='Arcade'||name==='arcade'?'arcade':name==='Den'||name==='den'?'den':null
   function roomLightLevel(name){
     const key=roomKeyOf(name)
@@ -1062,7 +1070,6 @@ export function atmosphere(api) {
   }
   function stepAlarms(safeDt){
     const people=actorList()
-    const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
     for(const [rk,st] of Object.entries(roomAlarms)){
       const target=ROOM_RECTS[rk].name
       const isClosed=readConfirmed(rk,false)===true
@@ -1077,6 +1084,7 @@ export function atmosphere(api) {
             st.closingPending=false
             st.intensity=0
             st.dimming=true
+            pendingGateSounds.delete(rk)
             a.sound('gate')
           }else if(ms>=st.nextWriteAt&&api.objects.some(o=>o.kind==='button'&&o.key===rk&&canAutoWrite(o))){
             st.nextWriteAt=ms+AUTO_CLOSE_RETRY_MS
@@ -1086,6 +1094,7 @@ export function atmosphere(api) {
               st.closingPending=false
               st.intensity=0
               st.dimming=true
+              pendingGateSounds.delete(rk)
               a.sound('gate')
             }
           }
@@ -1114,20 +1123,52 @@ export function atmosphere(api) {
       }
     }
   }
+  function stepPendingGateSounds(){
+    for(const [key,pending] of pendingGateSounds){
+      const fallback=!['arcade','den','breakroom'].includes(key)
+      const confirmedVal=readConfirmed(key,fallback)
+      if(confirmedVal===pending.target){
+        pendingGateSounds.delete(key)
+        a.sound('gate')
+      }else if(pending.obj&&pending.target===true&&isObjClosed(pending.obj,key,readConfirmed)){
+        pendingGateSounds.delete(key)
+        a.sound('gate')
+      }else if(api.read(key,fallback)!==pending.target||ms>=pending.expiresAt){
+        pendingGateSounds.delete(key)
+      }
+    }
+  }
+  // A joystick push into the opening is as deliberate as the action key.
+  // Keep the regular fixture edit path (including alarm and server checks).
+  const serviceDoor=autoCloseObjects.find(o=>o.key==='breakroom')
+  let retryDoorAt=0
+  function approachDoor(input){
+    const o=serviceDoor,p=api.player
+    if(!o?.solid||!p||ms<retryDoorAt||Math.abs(p.y-o.y)>o.h/2-14)return
+    const dx=o.x-p.x
+    if(Math.abs(dx)>62||!(Math.sign(dx)*input?.x>=.2))return
+    retryDoorAt=ms+800
+    act(o)
+  }
   function stepAutoClose(){
     if(!autoCloseObjects.length)return
     const people=actorList()
     for(const o of autoCloseObjects){
       const key=o.key
-      const isClosed=key==='breakroom'
-        ?api.read(key,false)===true
-        :(!api.read(o.gateKey,true)||api.read(key,true)===true)
-      if(isClosed){
+      const isConfirmedClosed=isObjClosed(o,key,readConfirmed)
+      const isClosed=isObjClosed(o,key,api.read)
+      if(isConfirmedClosed){
         openSince.delete(key)
         nextCloseAttemptAt.delete(key)
+        if(pendingGateSounds.get(key)?.target===true){
+          pendingGateSounds.delete(key)
+          a.sound('gate')
+        }
         continue
       }
-      const someoneInThreshold=people.some(p=>inside(p,o,12))
+      if(isClosed)continue
+      const someoneInThreshold=people.some(p=>inside(p,o,12)||
+        (key==='breakroom'&&Math.abs(p.y-o.y)<o.h/2&&Math.abs(p.x-o.x)<62))
       if(someoneInThreshold){
         openSince.delete(key)
         nextCloseAttemptAt.delete(key)
@@ -1145,7 +1186,14 @@ export function atmosphere(api) {
       if(ms-openSince.get(key)>=AUTO_CLOSE_MS){
         openSince.delete(key)
         nextCloseAttemptAt.set(key,ms+AUTO_CLOSE_RETRY_MS)
-        if(api.write?.(key,true)!==false)a.sound('gate')
+        if(api.write?.(key,true)!==false){
+          if(isObjClosed(o,key,readConfirmed)){
+            pendingGateSounds.delete(key)
+            a.sound('gate')
+          }else{
+            pendingGateSounds.set(key,{target:true,obj:o,expiresAt:ms+AUTO_CLOSE_RETRY_MS})
+          }
+        }
       }
     }
   }
@@ -1158,6 +1206,7 @@ export function atmosphere(api) {
     a.play(ms,weather,stage)
     stepAlarms(safeDt)
     stepAutoClose()
+    stepPendingGateSounds()
     if(weather.storm && ms%38000<1400 && ms-lastThunder>30000 && api.player.y>=220) {
       lastThunder=ms
       a.thunder()
@@ -1167,18 +1216,38 @@ export function atmosphere(api) {
       if(!start || !Number.isFinite(start.t)) {
         // The authoritative room may have no prior kick after an offline visit.
         ball.b=ball.home
-        ball.path=ball.sig=null
+        ball.path=ball.sig=ball.prediction=null
+        ball.correction=null
         ball.goalTime=-1
         continue
       }
       const sig=[start.x,start.y,start.vx,start.vy,start.vz,start.z,start.t,start.mask].join(',')
       if(sig!==ball.sig) {
+        // The room replaces the kick timestamp with receipt time and may
+        // canonicalize the contact point (world.kick). Keep the local playhead
+        // only for the matching impulse. A tackle or rejection wins immediately.
+        const shot=ball.prediction
+        const echo=shot && start!==shot && ball.source===shot &&
+          shot.vx===start.vx && shot.vy===start.vy && shot.vz===start.vz &&
+          distance(shot,start)<=2 && Math.abs(shot.z-start.z)<=2
+        ball.correction=echo?{at:ms,delta:start.t-shot.t}:null
+        if(start!==shot) ball.prediction=null
+        ball.source=start
         ball.sig=sig
         ball.path=trajectory(start,api.objects)
-        ball.goalTime=-1
+        if(!echo) ball.goalTime=-1
       }
       const {frames,goal}=ball.path
-      const i=Math.floor((ms-start.t)/(tick*1000))
+      // Recover at 0.75–1.25x along the authoritative trajectory. Slewing
+      // time rather than coordinates preserves bounces and goal crossings.
+      let age=ms-start.t
+      if(ball.correction) {
+        const {at,delta}=ball.correction
+        const remaining=Math.max(0,Math.abs(delta)-Math.max(0,ms-at)*.25)
+        age+=Math.sign(delta)*remaining
+        if(!remaining)ball.correction=null
+      }
+      const i=Math.floor(age/(tick*1000))
       ball.b=frames[clamp(i,0,frames.length-1)]
       if(goal>=0) {
         const elapsed=(i-goal)*tick
@@ -1197,7 +1266,9 @@ export function atmosphere(api) {
     const angle=Math.atan2(y-api.player.y,x-api.player.x), speed=lob?480:620
     let mask=0
     dynamicKeys.forEach((k,i)=>{if(api.read(k,k!=='breakroom'&&i>=2)) mask|=1<<i})
-    api.write(ball.key,{x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask})
+    const shot={x,y,z,vx:speed*Math.cos(angle),vy:speed*Math.sin(angle),vz:lob?325:54,t:serverNow(),mask}
+    if(api.write(ball.key,shot)===false)return true // consume the interaction, no new prediction
+    ball.prediction=shot
     a.sound('kick')
     return true
   }
@@ -1250,6 +1321,7 @@ export function atmosphere(api) {
           api.say('Space occupied')
           break
         }
+        const fallback=!['arcade','den','breakroom'].includes(o.key)
         if(api.write(o.key,closing)!==false){
           if(!closing&&(o.key==='arcade'||o.key==='den')){
             const st=roomAlarms[o.key]
@@ -1261,7 +1333,14 @@ export function atmosphere(api) {
             openSince.set(o.key,ms)
             nextCloseAttemptAt.delete(o.key)
           }
-          a.sound('gate')
+          const autoObj=closing?autoCloseObjects.find(x=>x.key===o.key):null
+          const confirmedNow=autoObj?isObjClosed(autoObj,o.key,readConfirmed):readConfirmed(o.key,fallback)===closing
+          if(confirmedNow){
+            pendingGateSounds.delete(o.key)
+            a.sound('gate')
+          }else{
+            pendingGateSounds.set(o.key,{target:closing,obj:autoObj,expiresAt:ms+AUTO_CLOSE_RETRY_MS})
+          }
           api.say?.((o.label||'Gate')+(closing?' closed':' open'))
         }
         break
@@ -1483,7 +1562,7 @@ export function atmosphere(api) {
     }
   }
   return {
-    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,kick,canKick,drunk,
+    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,approachDoor,kick,canKick,drunk,
     mute:a.mute,muted:a.muted,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
     roomLightLevel,alarmState,triggerAlarm,

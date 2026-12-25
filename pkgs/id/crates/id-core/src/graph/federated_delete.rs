@@ -51,7 +51,7 @@ pub enum FederatedDeleteMode {
 }
 
 impl FederatedDeleteMode {
-    fn label(&self) -> &'static str {
+    const fn label(&self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::CoServers(_) => "co-servers",
@@ -309,7 +309,7 @@ mod tests {
 
     fn assert_untouched(state: &DeletionStateMachine) {
         assert_eq!(state.state(), &DeletionState::Available);
-        assert!(state.evidence().is_empty());
+        assert_eq!(state.evidence(), []);
     }
 
     #[test]

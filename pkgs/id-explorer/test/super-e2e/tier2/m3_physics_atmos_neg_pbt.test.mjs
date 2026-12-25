@@ -215,19 +215,19 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-PHYSICS-COLL"],
-    title: "Locked inner room rejects penetration from west side (x=2600 -> 2660)",
+    title: "Locked inner room rejects penetration from east door side (x=885 -> 790)",
   },
   async (ctx) => {
     const { lockedAuth } = await getSignedActors();
-    const client = await connectGuest({ cookie: lockedAuth.cookie, name: "m3-west" });
+    const client = await connectGuest({ cookie: lockedAuth.cookie, name: "m3-east-door" });
     try {
-      await stepTo(client, 2600, 400);
+      await stepTo(client, 885, 310);
       await sleep(250);
-      const res = await tryInvalidPose(client, [{ x: 2660, y: 400, ms: 250, n: client.n + 1 }]);
+      const res = await tryInvalidPose(client, [{ x: 790, y: 310, ms: 250, n: client.n + 1 }]);
       ctx.assert.equal(res.type, "recover");
-      ctx.assert.equal(res.x, 2600);
-      ctx.assert.equal(res.y, 400);
-      const entered = res.x >= 2630 && res.x <= 3072 && res.y >= 220 && res.y <= 570;
+      ctx.assert.equal(res.x, 885);
+      ctx.assert.equal(res.y, 310);
+      const entered = res.x >= 72 && res.x <= 840 && res.y >= 220 && res.y <= 780;
       ctx.assertOracle("ORA-PHYSICS-COLL", { lockedRoomEntered: entered });
     } finally {
       await closeClient(client);
@@ -242,26 +242,24 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-PHYSICS-COLL"],
-    title: "Locked inner room rejects penetration from south side (y=595 -> 535)",
+    title: "Locked inner room rejects penetration from east wall south of door (x=885,y=500 -> 790,500)",
   },
   async (ctx) => {
     const { lockedAuth } = await getSignedActors();
-    const client = await connectGuest({ cookie: lockedAuth.cookie, name: "m3-south" });
+    const client = await connectGuest({ cookie: lockedAuth.cookie, name: "m3-east-wall" });
     try {
       await walkWaypoints(client, [
-        [2600, 595],
-        [2800, 595],
+        [885, 500],
       ]);
       await sleep(250);
-      const res = await tryInvalidPose(client, [{ x: 2800, y: 535, ms: 250, n: client.n + 1 }]);
+      const res = await tryInvalidPose(client, [{ x: 790, y: 500, ms: 250, n: client.n + 1 }]);
       ctx.assert.equal(res.type, "recover");
-      ctx.assert.equal(res.x, 2800);
-      ctx.assert.equal(res.y, 595);
-      const entered = res.x >= 2630 && res.x <= 3072 && res.y >= 220 && res.y <= 570;
+      ctx.assert.equal(res.x, 885);
+      ctx.assert.equal(res.y, 500);
+      const entered = res.x >= 72 && res.x <= 840 && res.y >= 220 && res.y <= 780;
       ctx.assertOracle("ORA-PHYSICS-COLL", { lockedRoomEntered: entered });
       await walkWaypoints(client, [
-        [2600, 595],
-        [2600, 400],
+        [885, 310],
       ]);
     } finally {
       await closeClient(client);
@@ -276,21 +274,21 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-PHYSICS-COLL"],
-    title: "Locked inner room rejects penetration across diagonal corner (2600,595 -> 2660,540)",
+    title: "Locked inner room rejects penetration across diagonal corner (885,595 -> 790,540)",
   },
   async (ctx) => {
     const { lockedAuth } = await getSignedActors();
     const client = await connectGuest({ cookie: lockedAuth.cookie, name: "m3-diag" });
     try {
-      await stepTo(client, 2600, 595);
+      await stepTo(client, 885, 595);
       await sleep(300);
-      const res = await tryInvalidPose(client, [{ x: 2660, y: 540, ms: 300, n: client.n + 1 }]);
+      const res = await tryInvalidPose(client, [{ x: 790, y: 540, ms: 300, n: client.n + 1 }]);
       ctx.assert.equal(res.type, "recover");
-      ctx.assert.equal(res.x, 2600);
+      ctx.assert.equal(res.x, 885);
       ctx.assert.equal(res.y, 595);
-      const entered = res.x >= 2630 && res.x <= 3072 && res.y >= 220 && res.y <= 570;
+      const entered = res.x >= 72 && res.x <= 840 && res.y >= 220 && res.y <= 780;
       ctx.assertOracle("ORA-PHYSICS-COLL", { lockedRoomEntered: entered });
-      await stepTo(client, 2600, 400);
+      await stepTo(client, 885, 310);
     } finally {
       await closeClient(client);
     }
@@ -304,21 +302,21 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-PHYSICS-COLL"],
-    title: "Locked inner room rejects out-of-bounds east/interior jump (2600,400 -> 3060,400 & 3090,400)",
+    title: "Locked inner room rejects interior jump (885,310 -> 470,500) and out-of-bounds east jump (3090,400)",
   },
   async (ctx) => {
     const { lockedAuth } = await getSignedActors();
-    const client = await connectGuest({ cookie: lockedAuth.cookie, name: "m3-east" });
+    const client = await connectGuest({ cookie: lockedAuth.cookie, name: "m3-interior" });
     try {
       await sleep(250);
-      const interior = await tryInvalidPose(client, [{ x: 3060, y: 400, ms: 1000, n: client.n + 1 }]);
+      const interior = await tryInvalidPose(client, [{ x: 470, y: 500, ms: 1500, n: client.n + 1 }]);
       ctx.assert.equal(interior.type, "recover");
-      const beyondEast = await tryInvalidPose(client, [{ x: 3090, y: 400, ms: 1000, n: client.n + 1 }]);
+      const beyondEast = await tryInvalidPose(client, [{ x: 3090, y: 400, ms: 6000, n: client.n + 1 }]);
       ctx.assert.equal(beyondEast.type, "recover");
-      ctx.assert.equal(beyondEast.x, 2600);
+      ctx.assert.equal(beyondEast.x, 885);
       ctx.assertOracle("ORA-PHYSICS-COLL", {
         lockedRoomEntered:
-          interior.x >= 2630 && interior.x <= 3072 && interior.y >= 220 && interior.y <= 570,
+          interior.x >= 72 && interior.x <= 840 && interior.y >= 220 && interior.y <= 780,
       });
     } finally {
       await closeClient(client);
@@ -360,20 +358,20 @@ defineSuperCase(
       const rejectLeft = await tryInvalidPose(client, [{ x: -61, y: 240, ms: 250, n: client.n + 1 }]);
       ctx.assert.equal(rejectLeft.type, "recover");
       ctx.assert.equal(rejectLeft.y, 200);
-      // Test north locked-room approach (x=2800, y=200 -> 260) rejected cleanly.
+      // Test north locked-room approach (x=470, y=200 -> 260) rejected cleanly.
       const rejectNorthLocked = await tryInvalidPose(client, [
-        { x: 2800, y: 200, ms: 1000, n: client.n + 1 },
-        { x: 2800, y: 260, ms: 250, n: client.n + 2 },
+        { x: 470, y: 200, ms: 1500, n: client.n + 1 },
+        { x: 470, y: 260, ms: 250, n: client.n + 2 },
       ]);
       ctx.assert.equal(rejectNorthLocked.type, "recover");
       await stepTo(client, 0, 200);
       await stepTo(client, 0, 245);
       ctx.assertOracle("ORA-PHYSICS-COLL", {
         lockedRoomEntered:
-          rejectNorthLocked.x >= 2630 &&
-          rejectNorthLocked.x <= 3072 &&
+          rejectNorthLocked.x >= 72 &&
+          rejectNorthLocked.x <= 840 &&
           rejectNorthLocked.y >= 220 &&
-          rejectNorthLocked.y <= 570,
+          rejectNorthLocked.y <= 780,
       });
     } finally {
       await closeClient(client);
@@ -448,16 +446,16 @@ defineSuperCase(
     tier: 2,
     milestone: "m3",
     oracle: ["ORA-PHYSICS-COLL"],
-    title: "Solid Reception-Atrium wall (y=2640, x=0) blocks penetration via WS pose",
+    title: "Solid Reception-Atrium baffle (y=2640, x=-300) blocks penetration via WS pose",
   },
   async (ctx) => {
     const client = await connectGuest({ name: "m3-wall" });
     try {
-      await walkWaypoints(client, [[0, 2950], [0, 2670]]);
+      await walkWaypoints(client, [[-300, 2950], [-300, 2670]]);
       await sleep(250);
-      const res = await tryInvalidPose(client, [{ x: 0, y: 2610, ms: 250, n: client.n + 1 }]);
+      const res = await tryInvalidPose(client, [{ x: -300, y: 2610, ms: 250, n: client.n + 1 }]);
       ctx.assert.equal(res.type, "recover");
-      ctx.assert.equal(res.x, 0);
+      ctx.assert.equal(res.x, -300);
       ctx.assert.equal(res.y, 2670);
     } finally {
       await closeClient(client);
@@ -580,7 +578,9 @@ defineSuperCase(
         { x: 1450, y: 1830, z: 221, vx: 620, vy: 0, vz: 54, t: now, mask: 0 },
         { x: 1450, y: 1830, z: 0, vx: 801, vy: 0, vz: 54, t: now, mask: 0 },
         { x: 1450, y: 1830, z: 0, vx: 620, vy: 0, vz: 54, t: now - 130000, mask: 0 },
-        { x: 1450, y: 1830, z: 0, vx: 620, vy: 0, vz: 54, t: now, mask: 1024 },
+        // Mask carries eleven barrier bits (0..2047); 1024 is the
+        // valid breakroom bit, so the invalid case is 2048 (#30256).
+        { x: 1450, y: 1830, z: 0, vx: 620, vy: 0, vz: 54, t: now, mask: 2048 },
       ];
       for (const bad of badBalls) {
         const res = await sendEditAndWait(client, { key: "ball0", rev: baseRev, value: bad });

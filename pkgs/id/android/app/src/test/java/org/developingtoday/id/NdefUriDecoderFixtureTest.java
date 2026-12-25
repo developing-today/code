@@ -23,8 +23,10 @@ public final class NdefUriDecoderFixtureTest {
         rejectsOversizedAndMalformedUtf8Payloads();
         previewOmitsExtrasAndBoundsUntrustedText();
         handlesNullInputsBoundaryLengthsAndEmptyNamespaces();
+        rejectsUnicodeFormatAndSpaceCharsAndPreservesDefensiveCopies();
         verifiesSharedIdUriFixtures();
         verifiesValueSemanticsAndDecodeSingle();
+        verifiesResultAccessorsAndSafePreview();
         System.out.println("PASS: Android NDEF URI fixtures");
     }
 
@@ -176,6 +178,48 @@ public final class NdefUriDecoderFixtureTest {
         }
     }
 
+    private static void rejectsUnicodeFormatAndSpaceCharsAndPreservesDefensiveCopies() {
+        // Oracle: Unicode space separators (NBSP) and format/bidi controls must be
+        // rejected at the NDEF boundary rather than leaking past ASCII char checks.
+        for (String bad : List.of(
+                "id://example.test/ns/item\u00A0tail",
+                "id://example.test/ns/item\u202Etxt",
+                "id://example.test/ns/item\u200Bname",
+                "\uFEFFid://example.test/ns/item")) {
+            expectRejected(NdefUriDecoder.Rejection.NOT_ID_URI,
+                    NdefUriDecoder.decode(List.of(uriRecord((byte) 0, bytes(bad)))));
+        }
+
+        // Oracle: previewText strips multi-@ userinfo and truncates cleanly on code points.
+        String multiAt = NdefUriDecoder.previewText("id://alice@corp:secret@example.test/ns/item?k=v#frag");
+        if (!"id://example.test/ns/item".equals(multiAt)) {
+            throw new AssertionError("previewText must strip full userinfo up to last @: " + multiAt);
+        }
+        String astral = "id://example.test/ns/" + "\uD83D\uDE80".repeat(160);
+        String truncated = NdefUriDecoder.previewText(astral);
+        if (truncated.codePointCount(0, truncated.length()) != 161 || !truncated.endsWith("\u2026")) {
+            throw new AssertionError("previewText must truncate by Unicode code points without splitting surrogates");
+        }
+
+        // Oracle: Record and uriRecordType defensively copy byte arrays.
+        byte[] type = NdefUriDecoder.uriRecordType();
+        byte[] payload = new byte[] {0, 'i', 'd', ':', '/', '/', 'a', '/', 'b'};
+        NdefUriDecoder.Record record = new NdefUriDecoder.Record(NdefUriDecoder.TNF_WELL_KNOWN, type, payload);
+        type[0] = 0x54;
+        payload[0] = 0x03;
+        byte[] exportedType = record.type();
+        byte[] exportedPayload = record.payload();
+        exportedType[0] = 0x00;
+        exportedPayload[0] = 0x04;
+        if (!(NdefUriDecoder.decode(List.of(record)) instanceof NdefUriDecoder.Candidate candidate)
+                || !"id://a/b".equals(candidate.uriText())) {
+            throw new AssertionError("Record defensive copy was violated");
+        }
+        if (NdefUriDecoder.uriRecordType()[0] != 0x55) {
+            throw new AssertionError("uriRecordType must return a defensive copy");
+        }
+    }
+
     private static void verifiesSharedIdUriFixtures() throws IOException {
         Path fixturePath = Path.of("../uri/ndef-id-uri-fixtures.json");
         String json = Files.readString(fixturePath, StandardCharsets.UTF_8);
@@ -227,9 +271,9 @@ public final class NdefUriDecoderFixtureTest {
             throw new AssertionError("identical Record values must be equal with matching hashCode");
         }
         NdefUriDecoder.Result single = NdefUriDecoder.decodeSingle(r1);
-        NdefUriDecoder.Result listRes = NdefUriDecoder.decode(List.of(r2));
+        NdefUriDecoder.Result listRes = NdefUriDecoder.decode(Collections.singletonList(r2));
         if (!single.equals(listRes) || single.hashCode() != listRes.hashCode()) {
-            throw new AssertionError("decodeSingle must match decode(List.of(record)): " + single);
+            throw new AssertionError("decodeSingle must match decode(singletonList(record)): " + single);
         }
         String text = single.toString();
         if (text.contains("secret") || text.contains("hidden") || !text.contains("id://example.test/ns/item")) {
@@ -239,6 +283,35 @@ public final class NdefUriDecoderFixtureTest {
         NdefUriDecoder.Rejected expectedNoRecord = new NdefUriDecoder.Rejected(NdefUriDecoder.Rejection.NO_RECORD);
         if (!expectedNoRecord.equals(nullSingle) || !expectedNoRecord.toString().equals("Rejected[NO_RECORD]")) {
             throw new AssertionError("decodeSingle(null) must yield Rejected[NO_RECORD]: " + nullSingle);
+        }
+    }
+
+    private static void verifiesResultAccessorsAndSafePreview() {
+        String uri = "id://alice:secret@example.test/ns/item?token=hidden#frag";
+        NdefUriDecoder.Record record = NdefUriDecoder.createIdUriRecord(uri);
+        NdefUriDecoder.Result ok = NdefUriDecoder.decodeSingle(record);
+        if (!ok.isCandidate()
+                || ok.isRejected()
+                || !uri.equals(ok.candidateUriOrNull())
+                || ok.rejectionOrNull() != null
+                || !"id://example.test/ns/item".equals(ok.safePreview())
+                || !"id://example.test/ns/item".equals(NdefUriDecoder.safePreview(uri))) {
+            throw new AssertionError("Result candidate accessors and safePreview mismatch: " + ok);
+        }
+
+        NdefUriDecoder.Result bad = NdefUriDecoder.decodeSingle(null);
+        if (bad.isCandidate()
+                || !bad.isRejected()
+                || bad.candidateUriOrNull() != null
+                || bad.rejectionOrNull() != NdefUriDecoder.Rejection.NO_RECORD
+                || !bad.safePreview().isEmpty()) {
+            throw new AssertionError("Result rejected accessors mismatch: " + bad);
+        }
+
+        if (!NdefUriDecoder.isIdUriCandidate("id://example.test/ns/item")
+                || NdefUriDecoder.isIdUriCandidate(null)
+                || NdefUriDecoder.isIdUriCandidate("https://example.test/ns/item")) {
+            throw new AssertionError("isIdUriCandidate failed basic shape checks");
         }
     }
 

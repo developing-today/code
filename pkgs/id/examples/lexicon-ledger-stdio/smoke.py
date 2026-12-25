@@ -1,4 +1,8 @@
 """Exercise actual journal reading, a mistaken hypothesis, and a solve."""
+# Subprocess stdin/stdout smoke harness for the native `roc-stdio` binary;
+# invokes no `roc_init`/`roc_update`/`roc_view` callbacks or Wasm32 guest ABI
+# exports directly (see `../roc-stdio/platform.roc`, `../roc-stdio/README.md`,
+# and `../roc-world/ABI.md`).
 from pathlib import Path
 import re
 import subprocess
@@ -56,3 +60,18 @@ assert saved[15][:-1] == saved[5][:-1], saved
 assert saved[16][:-1] == saved[14][:-1] and saved[16][-1] == "LOADED LL1", saved
 assert saved[17][:-1] == saved[5][:-1] and saved[18][-1] == "BYE lexicon-ledger", saved
 print("ID_LEXICON_LEDGER_CHECKPOINT_OK")
+
+bundle = "LLA1|O|LL1:G:2444:0|LL1:O:1302:1"
+both = play(("load LL1:G:2444:0", "load LL1:O:1302:1", "save all", "restart",
+             "garden", "restart", "load all " + bundle, "save all",
+             "load all LLA1|G|LL1:G:4444:0|LL1:O:1444:1",
+             "load all LLA1|G|LL1:O:1302:1|LL1:G:2444:0",
+             "load all LLA1|X|LL1:G:2444:0|LL1:O:1302:1",
+             "save all", "garden", "save", "save all", "quit"))
+assert both[3][-1] == bundle and both[7][-1] == "LOADED LLA1", both
+assert both[7][:2] == editions[9][:2] and both[8][-1] == both[12][-1] == bundle, both
+assert all(f[:-1] == both[7][:-1] and f[-1] == "ERROR invalid LLA1 bundle."
+           for f in both[9:12]), both
+assert both[13][:2] == ["LEXICON LEDGER reading", "A=water B=- C=- D=-"], both
+assert both[14][-1] == "LL1:G:2444:0" and both[15][-1] == bundle.replace("|O|", "|G|"), both
+print("ID_LEXICON_LEDGER_BUNDLE_OK")

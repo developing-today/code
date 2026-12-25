@@ -44,3 +44,10 @@ JSContact represents partial updates and localized overrides using pointer-keyed
 1. **Require explicit type tags at roots and non-default union branches** while allowing elision on monomorphic fields to balance wire compactness with unambiguous decoding.
 2. **Use `Map<Key, true>` sets in JSON schemas** (as in `members` and `relation`) to achieve idempotent set merging under pointer-based patching without array-index conflicts.
 3. **Distinguish identity-bearing records from anonymous value cards**: making `uid` optional when cross-card references are absent avoids synthetic non-deterministic IDs during format translation.
+- **Primary Source**: R. Stepanek & M. Loffredo, *JSContact: A JSON Representation of Contact Data*, RFC 9553 (Proposed Standard, May 2024), https://www.rfc-editor.org/info/rfc9553/
+- **Related Update**: *JSContact Version 2.0: A JSON Representation of Contact Data*, RFC 9982 (May 2026), https://www.rfc-editor.org/info/rfc9982/
+| Context | `@type` Requirement |
+| --- | --- |
+| Union signature `A|B (defaultType: A)` | `@type` MAY be omitted for `A`, MUST be set for `B`. |
+| Union without `defaultType` | `@type` MUST be set for every variant. |
+| Top-level object (root or array member) | `@type` MUST be set (e.g., `"@type": "Card"`). |

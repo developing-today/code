@@ -57,9 +57,11 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
 ## Endpoints
 
 - `GET /health` — open liveness.
-- `POST /v1/search` `{query, k?}` — gated (`Authorization:
-Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
-query, result, meta}`.
+- `GET /version` — open; deployed commit (`VERSION` var, #15793) plus
+  Cloudflare version id/tag when `CF_VERSION_METADATA` is bound (#18610).
+- `POST /v1/search` `{query, k?, session?, no_cache?, realtime?}` — gated (`Authorization:
+  Bearer <GATE_TOKEN>`). Returns `{cache: "miss"|"hit", key,
+  query, result, meta}`.
 - `GET /v1/cache/inspect?query=..&k=..` — gated; DO metadata
   readback (embedding presence/dims/validity, result presence,
   hit count, timings). The proof/audit surface.
@@ -79,9 +81,11 @@ query, result, meta}`.
   share one cache entry only when the ceilings match). Cache purge and
   inspect are deliberately not MCP tools: purge is a write and
   inspect is an operator/audit surface. Callers authenticate by
-  `AGENT_TOKENS` identities (each search runs under that agent's
-  policy ceiling and is audit-logged with it); corpus scoping is
-  #8625's follow-on slice. The laptop's mcpx connects
+  `AGENT_TOKENS` identities — each search runs under that agent's
+  policy ceiling and is audit-logged with it, and optional per-agent
+  `corpora` allowlists (#16880, `src/mcp_policy.ts`) travel with the
+  request/cache key and are verified against `effective_corpora` before
+  answering or caching. The laptop's mcpx connects
   to this endpoint as its `atlas` server (remote transport,
   bearer auth expanded from the daemon's environment).
 
@@ -223,6 +227,9 @@ deterministic: the same archive always yields the same report.
 `GATE_TOKEN`, `SERVICE_TOKEN` (the service's `cf-worker` client
 token), `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET` (Access
 service token for `atlas-search.security.cab`).
+Optional MCP secrets: `AGENT_TOKENS` (JSON map of stable agent ids to
+MCP bearer tokens) and `AGENT_POLICY` (JSON map of agent ids to
+`{ceiling, corpora?}`).
 
 ## Run
 
@@ -295,3 +302,13 @@ ExecStart is `fleet serve search` (atlasSearchServeViaFleet, #5604),
 so the binary refreshed is the fleet binary the unit runs; the
 Worker degrades to 502 (nothing cached) while the service is
 unreachable.
+
+## Schedule & CI registry alignment
+
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4 and Surface 7, #17373, #17379):
+
+- **Worker cron trigger (`wrangler.toml` `[triggers]`):** `17 */6 * * *` (every 6 hours at minute 17 UTC) invokes `scheduled` -> `runScheduledCycle` in `src/index.ts`. Neither `wrangler.toml` nor `cloudflare.config.ts` binds `RETAINED` yet (so `scheduled` is a no-op until provisioned), and `cloudflare.config.ts` does not yet declare the cron trigger or the `WATERMARK` Durable Object binding (`WatermarkCoordinator`, `wrangler.toml` migration `v2`).
+- **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
+  - `.github/workflows/atlas-search-worker-tests.yml` — runs `npm ci` and `npm test` (vitest) in `pkgs/atlas-search/worker`.
+  - `.github/workflows/atlas-search-pr.yml` — runs the Rust test suites (`atlas-search`, `atlas-core`, `atlas-proto`, `atlas-embed`) plus the GitHub-comments checkpoint and gate-A Python checks.
+- **Push-triggered CI (not scheduled):** `.github/workflows/atlas-search-worker-deploy.yml` (main pushes touching `pkgs/atlas-search/worker/**` and release scripts) and `.github/workflows/atlas-search-python-tests.yml` (main pushes touching `pkgs/atlas-search/**`).

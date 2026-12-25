@@ -1,0 +1,81 @@
+# JSON, KDL & TOML Formatter
+
+Format, minify and validate JSON, KDL and TOML documents, report the first
+error with its line and column, and convert between the three syntaxes when
+nothing would be lost. Minified `{"a":1}` formats to a three-line document, and
+JSON `{"a":[1,2]}` converts to the TOML line `a = [1, 2]`.
+
+Commands work the same on every host:
+
+- `json {"a":1}`, `toml a = 1` or `kdl node 1` starts a document with that one
+  line. The word alone (`toml`) only switches the syntax.
+- `add <line>` appends a line, so longer documents can be entered line by line;
+  `undo` removes the last line and `clear` empties the document.
+- `format` writes the document in canonical form: JSON with two-space indents,
+  TOML with plain keys first and one header per table, KDL with four-space
+  indents.
+- `minify` writes JSON or KDL on one line. TOML has no one-line form.
+- `check` validates the document and counts its values (or KDL nodes) and depth.
+- `to json`, `to toml` or `to kdl` converts the document and makes the result
+  the new document.
+- `example`, `reset` and `help`.
+
+## Errors
+
+The first problem is reported as `Line L, column C: ...` and the document and
+the previous result stay as they were. Columns count characters, not bytes.
+
+## Supported syntax
+
+- JSON follows RFC 8259, including `\u` escapes and surrogate pairs. Numbers keep
+  their exact text, so nothing is rounded.
+- TOML covers comments, bare, quoted and dotted keys, `[tables]`, `[[arrays of
+tables]]`, basic and literal strings, plain decimal numbers, booleans,
+  arrays (which may span lines) and inline tables. Multi-line strings, dates and
+  times, and hexadecimal, octal, binary, `inf`, `nan` or `+` numbers are refused
+  with an error.
+- KDL covers node names, arguments, `key=value` properties, children blocks,
+  `;` separators, `//` and `/* */` comments, line continuations, quoted strings
+  with `\u{...}` escapes, plain decimal numbers and `true`, `false` and `null`
+  (also KDL 2's `#true`, `#false` and `#null`). Raw strings, type annotations
+  and slashdash comments are refused with an error.
+
+## Conversion
+
+The KDL mapping reads a node with one argument as that value, a node with two
+or more arguments as a list, a node with only properties as an object, and a
+node with children as an object, or as a list when every child is named `-`.
+Conversions refuse anything they could not turn back the same way: TOML needs a
+table at the top level and has no null, KDL has no form for an empty list, and
+repeated KDL node names or nodes mixing arguments with properties or children
+have no JSON or TOML form. Comments are not kept, and TOML output lists plain
+keys before tables, so object keys can change order.
+
+## State & Hosts
+
+`pin` and `unpin` toggle `persistence_hint` between `auto_saved` and `pinned_permanent` (starting at `ephemeral` on an untouched workspace). Snapshots use `id.workspace/v1` JSON (with legacy `{"v":1,"syntax",...}` restore migration when `"schema"` is absent) parsed with the app's own bounded `json_document` validator (`<= 65,536` bytes, `max_depth = 64`), rejecting control characters (`< 0x20` except tab) and failing closed to an empty document on corrupt, wrong-schema, wrong-`app_id`, or oversized payloads. `records` emits `workspace_schema`, `persistence_hint`, `workspace_export`, `graph_proposal` (`Graph.plan_with_limits` 64 ops / 65,536 bytes), and a byte-exact `id.backup/v2` BLAKE3 manifest (`developing-today/id/node-backup-manifest/v2\0`). Supports all 8 platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`. The app makes no network requests.
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/data-schema-format/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/data-schema-format/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/data-schema-format/stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/data-schema-format/program/build.sh
+node pkgs/id/apps/data-schema-format/test-web.mjs
+```
+
+`test-web.mjs` compares the browser build with JavaScript's own `JSON.parse`
+and `JSON.stringify` on seeded random documents.
+
+## Manifest metadata
+
+Declared in `app.toml`:
+
+- **App metadata:** `id = "data-schema-format"`, `name = "JSON, KDL & TOML Formatter"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`
+- **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/data-schema-format"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/data-schema-format-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 70 inline `expect` tests)

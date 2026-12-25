@@ -1,37 +1,54 @@
 // #22076 (IDEA-0021): the authorization-policy snapshot matrix.
 //
-// The shared equivalence fixture pins ONE policy snapshot (the
-// waiting limits + fixed clock of the bounded ingest cut) on the
-// native store and both hosted stores. This suite is the matrix the
-// fixture does not carry: the SAME signed inputs driven through the
-// Durable Object store (src/bridge-store.ts) and the per-tenant D1
-// store (src/d1-bridge-store.ts) under varying waiting-policy
-// snapshots — generous limits, a per-author cap, a total cap, a
-// zero cap, and a short waiting lifetime against an advancing
-// clock. At every cell the two hosted stores must produce identical
-// ingest outcomes and land on identical canonical records: the
-// policy snapshot is an input to the equivalence, not a constant.
+// The shared equivalence fixture pins the same signed inputs and
+// waiting-policy snapshots on the native store and both hosted stores.
+// This suite drives its five matrix cells through the Durable Object
+// store (src/bridge-store.ts) and per-tenant D1 store
+// (src/d1-bridge-store.ts): generous limits, a per-author cap, a total
+// cap, a zero cap, and a short waiting lifetime against an advancing
+// clock. At every cell the hosted stores must match each other and the
+// fixture's outcomes, canonical record, and application-visible graph.
 //
-// Oracle: the two hosted decision procedures held against each
-// other cell by cell, with the expected outcome label of every
-// delivery pinned in the cell itself (waiting / waiting_full /
-// accepted+released), derived from the native waiting semantics
-// (crates/id-events + id-store waiting: a hold past its cap is
-// refused waiting_full; a held event whose age reaches maxAgeMs is
-// dropped, never applied).
+// Oracle: fixture-pinned outcome labels for every delivery (waiting /
+// waiting_full / accepted+released), the author-neutral canonical
+// projection, and the application-visible events (author, sequence,
+// ID, kind and backlink, in (author, seq) order). The expected outcomes
+// are derived from native waiting semantics (crates/id-events +
+// id-store waiting: a hold past its cap is refused waiting_full; a held
+// event whose age reaches maxAgeMs is dropped, never applied).
 //
-// Scope note: simulated adapter parity only — this is not a
-// deployed Worker run. The native side of these cells is pinned
-// for the single shared snapshot by
-// pkgs/id/tests/bridge_fixtures.rs; extending the shared fixture
-// itself to a matrix is the remaining native limb.
+// Scope note: simulated adapter parity only — this is not a deployed
+// Worker run. The native side of these matrix cells is pinned by
+// pkgs/id/tests/bridge_fixtures.rs.
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore, type IngestOutcome, type WaitingLimits } from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
-import { importIdKey } from "../src/ed25519.ts";
-import { signEvent, type SignedEvent } from "../src/event.ts";
+import { hexToBytes } from "../src/ed25519.ts";
+import { decodeEvent, parseEvent, type SignedEvent } from "../src/event.ts";
+
+type ApplicationProjectionEntry = {
+  author: string;
+  seq: number;
+  id: string;
+  kind: string;
+  backlink: string | null;
+};
+
+type PolicyMatrixCell = {
+  name: string;
+  visible_projection: unknown;
+  application_projection: ApplicationProjectionEntry[];
+};
+
+const policyMatrix = (
+  JSON.parse(readFileSync(new URL("../../tests/fixtures/hosted-second-version-g1.json", import.meta.url), "utf8")) as {
+    bridge_policy_matrix: { events: { name: string; bytes_hex: string }[]; cells: PolicyMatrixCell[] };
+  }
+).bridge_policy_matrix;
+const policyMatrixEvents = new Map(policyMatrix.events.map(({ name, bytes_hex }) => [name, bytes_hex]));
 
 function fakeD1Binding(): D1Binding {
   const db = new DatabaseSync(":memory:");
@@ -103,6 +120,16 @@ function outcomeLabel(outcome: IngestOutcome): string {
 interface Pair {
   both: (entries: SignedEvent[], nowMs: number) => Promise<string[]>;
   canonical: () => Promise<unknown>;
+  applicationProjection: () => Promise<ApplicationProjectionEntry[]>;
+}
+
+function applicationProjection(
+  events: { author: string; seq: number; id: string; bytes: Uint8Array }[],
+): ApplicationProjectionEntry[] {
+  return events.map(({ author, seq, id, bytes }) => {
+    const event = parseEvent(bytes);
+    return { author, seq, id, kind: event.kind, backlink: event.backlinkHex };
+  });
 }
 
 async function makePair(limits: WaitingLimits): Promise<Pair> {
@@ -117,18 +144,72 @@ async function makePair(limits: WaitingLimits): Promise<Pair> {
       return expected.map(outcomeLabel);
     },
     canonical: async () => durable.canonical(),
+    applicationProjection: async () => {
+      const durableProjection = applicationProjection(durable.appliedEvents());
+      const d1Projection = applicationProjection(await d1.appliedEvents());
+      assert.deepEqual(d1Projection, durableProjection, "hosted stores agree on application-visible events");
+      return durableProjection;
+    },
   };
 }
 
+type CanonicalProjection = {
+  chains: Record<string, { next_seq: number; head: string; frozen: boolean }>;
+  applied: Record<string, string[]>;
+  waiting: unknown[];
+  proofs: unknown[];
+};
+
+function toVisibleProjection(canonical: CanonicalProjection) {
+  const byAuthor = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+  return {
+    chains: Object.entries(canonical.chains)
+      .sort(([left], [right]) => byAuthor(left, right))
+      .map(([author, chain]) => ({
+        author,
+        next_seq: chain.next_seq,
+        head: chain.head,
+        frozen: chain.frozen,
+      })),
+    applied: Object.entries(canonical.applied)
+      .sort(([left], [right]) => byAuthor(left, right))
+      .map(([author, ids]) => ({ author, ids })),
+    waiting: canonical.waiting,
+    proofs: canonical.proofs,
+  };
+}
+
+async function assertFixtureProjection(pair: Pair, cellName: string): Promise<void> {
+  const cell = policyMatrix.cells.find((candidate) => candidate.name === cellName);
+  assert.ok(cell, `shared policy fixture contains ${cellName}`);
+  assert.deepEqual(
+    toVisibleProjection((await pair.canonical()) as CanonicalProjection),
+    cell.visible_projection,
+    `${cellName}: visible projection matches fixture`,
+  );
+  assert.deepEqual(
+    await pair.applicationProjection(),
+    cell.application_projection,
+    `${cellName}: application-visible projection matches fixture`,
+  );
+}
+
 const T = 1_000_000;
-const text = (s: string) => new TextEncoder().encode(s);
+
+async function fixtureEvent(name: string): Promise<SignedEvent> {
+  const bytesHex = policyMatrixEvents.get(name);
+  assert.ok(bytesHex, `shared policy fixture contains event ${name}`);
+  return decodeEvent(hexToBytes(bytesHex));
+}
 
 async function chain(seed: number) {
-  const key = await importIdKey(new Uint8Array(32).fill(seed));
-  const e0 = await signEvent(key, { seq: 0, kind: "message", body: text("first") });
-  const e1 = await signEvent(key, { seq: 1, backlink: e0.idBytes, kind: "message", body: text("second") });
-  const e2 = await signEvent(key, { seq: 2, backlink: e1.idBytes, kind: "message", body: text("third") });
-  return { key, e0, e1, e2 };
+  const prefix = seed === 61 ? "a" : "b";
+  const [e0, e1, e2] = await Promise.all([
+    fixtureEvent(`${prefix}0`),
+    fixtureEvent(`${prefix}1`),
+    fixtureEvent(`${prefix}2`),
+  ]);
+  return { e0, e1, e2 };
 }
 
 test("policy matrix: generous snapshot holds then releases, as the shared fixture pins", async () => {
@@ -138,6 +219,7 @@ test("policy matrix: generous snapshot holds then releases, as the shared fixtur
   assert.deepEqual(await pair.both([e0], T), [`accepted+released:${e1.id}`]);
   const canonical = (await pair.canonical()) as { chains: Record<string, { next_seq: number }> };
   assert.equal(Object.values(canonical.chains)[0].next_seq, 2);
+  await assertFixtureProjection(pair, "generous");
 });
 
 test("policy matrix: per-author cap refuses the second hold, not the release", async () => {
@@ -153,6 +235,7 @@ test("policy matrix: per-author cap refuses the second hold, not the release", a
   assert.deepEqual(await pair.both([e2], T + 1), ["accepted+released:"]);
   const canonical = (await pair.canonical()) as { chains: Record<string, { next_seq: number }> };
   assert.equal(Object.values(canonical.chains)[0].next_seq, 3);
+  await assertFixtureProjection(pair, "per_author_cap");
 });
 
 test("policy matrix: total cap counts holds across authors", async () => {
@@ -165,6 +248,7 @@ test("policy matrix: total cap counts holds across authors", async () => {
   assert.deepEqual(await pair.both([b.e0], T), ["accepted+released:"]);
   assert.deepEqual(await pair.both([b.e1], T + 1), ["accepted+released:"]);
   assert.deepEqual(await pair.both([a.e0], T + 2), [`accepted+released:${a.e1.id}`]);
+  await assertFixtureProjection(pair, "total_cap");
 });
 
 test("policy matrix: zero cap refuses every hold and nothing is parked", async () => {
@@ -175,6 +259,7 @@ test("policy matrix: zero cap refuses every hold and nothing is parked", async (
   assert.deepEqual(canonical.waiting, []);
   assert.deepEqual(await pair.both([e0], T), ["accepted+released:"]);
   assert.deepEqual(await pair.both([e1], T + 1), ["accepted+released:"]);
+  await assertFixtureProjection(pair, "zero_cap");
 });
 
 test("policy matrix: a held event older than maxAgeMs is dropped, never applied", async () => {
@@ -189,4 +274,5 @@ test("policy matrix: a held event older than maxAgeMs is dropped, never applied"
   assert.equal(Object.values(canonical.chains)[0].next_seq, 1);
   // Redelivered inside a fresh lifetime, e1 is accepted normally.
   assert.deepEqual(await pair.both([e1], T + 100), ["accepted+released:"]);
+  await assertFixtureProjection(pair, "max_age");
 });

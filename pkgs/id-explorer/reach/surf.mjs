@@ -1,6 +1,6 @@
 import {conditions,surfLayout,createSurf,stepSurf,restoreSurf,storeSurf,upgradeSurf,retrySurf} from "./surf-world.mjs";
 import {captureReplay,continueReplay,verifyReplay} from "./surf-replay.mjs";
-import {viewReplay} from "./surf-viewer.mjs";
+import {viewReplay,viewBay} from "./surf-viewer.mjs";
 import {drawSurf} from "./surf-scene.mjs";
 import {drawSprite} from "./rescue-sprites.mjs";
 import {createAudio} from "./rescue-audio.mjs";
@@ -213,7 +213,13 @@ export function mountSurf(game,freshGuest) {
     if(mode==="playing")pause();
     const replayFor=row=>{
       const file=archive.find(e=>e.id===row.id.replace(/\/run$/,""))?.file;
-      if(!file)return null;
+      if(!file) {
+        if(row.stage!==0&&row.id===replayId()&&s.status!=="playing") {
+          const bay=storeSurf(s);
+          return {watch:()=>viewBay(freshGuest,bay)};
+        }
+        return null;
+      }
       return {
         watch:()=>viewReplay(freshGuest,file,row),
         review:async()=>{
@@ -268,6 +274,7 @@ export function mountSurf(game,freshGuest) {
     const box=dialog.querySelector(".wakePaint");
     colors.forEach((name,i)=>{
       const b=document.createElement("button"),c=document.createElement("canvas");
+      b.type="button";
       b.setAttribute("aria-label",name);b.setAttribute("aria-pressed",String(i===paint));
       c.width=c.height=64;
       drawSprite(c.getContext("2d"),"boat",32,32,64,0,{c:i});
@@ -297,9 +304,10 @@ export function mountSurf(game,freshGuest) {
       '<button id="surfInspect" aria-label="Hide results to view the bay">View bay</button>'+split+
       (lost?'<p>'+(s.hull?"Grab pearls to add time, then tow two passengers at once.":"Dash through a charge to stun its hunter or shelter at the lighthouse.")+'</p>':next)+
       (recording?'<button id="surfWatch">Replay &amp; export</button>':
-        '<p>'+(log.practice?'Practice run.':'Complete replay unavailable.')+'</p>')+
+        '<button id="surfBayReplay">Replay this bay</button>')+
       retry+'<div class="wakeResultActions">'+scoresButton()+'<button id="surfNew">New run</button></div>');
     $("surfInspect").onclick=inspect;
+    if(!recording)$("surfBayReplay").onclick=()=>viewBay(freshGuest,storeSurf(s));
     if(recording)$("surfWatch").onclick=()=>viewReplay(freshGuest,recording,
       {level,stage:s.stage,lap:s.lap,finished:!lost,practice:log.practice,score:s.score-s.startScore,frames:s.frame});
     for(const b of dialog.querySelectorAll("[data-gear]")) b.onclick=()=>{
@@ -441,7 +449,7 @@ export function mountSurf(game,freshGuest) {
       audio.play(s.status==="won"?"complete":s.status==="lost"?"loss":"win");
       recording=log.practice?null:captureReplay(s,prefix);
       keepReplay();
-      window.dispatchEvent(new CustomEvent("wake-result",{detail:result()}));
+      window.dispatchEvent(new CustomEvent("wake-result",{detail:{...result(),replay:recording}}));
       finish();
     } else if(s.frame%60===0||s.events.length) save();
   }

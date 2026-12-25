@@ -36,3 +36,12 @@ Track B §1.2C evaluates **NATS + JetStream (`#10215` / `IDEA-0154`)** and **Red
 - **S3:** Redpanda Documentation — _Redpanda Architecture_: <https://docs.redpanda.com/current/get-started/architecture/>
 - **S4:** Apache Kafka Documentation — _Design & Log Compaction_: <https://kafka.apache.org/documentation/>
 - **S5:** Raft Consensus Algorithm — _Official Reference_: <https://raft.github.io/>
+| Hosting Shape | Recommended `MessageStreamPort` Adapter | Why It Fits | Source |
+| :--- | :--- | :--- | :--- |
+| **Shape 1 / 2 (Local / Friend P2P)** | In-process channel + local journal (`no broker`) | Zero external daemon; preserves local-first invariant | — |
+| **Shape 3 (Community Hub, 10–500 users)** | Embedded or single-binary **NATS + JetStream** | Apache-2.0, tiny footprint, subject wildcards + pull consumers | S1, S2, S5 |
+- **S1:** NATS Documentation — *JetStream Concepts*: <https://docs.nats.io/nats-concepts/jetstream>
+- **S2:** NATS Documentation — *JetStream Consumers*: <https://docs.nats.io/nats-concepts/jetstream/consumers>
+- **S3:** Redpanda Documentation — *Redpanda Architecture*: <https://docs.redpanda.com/current/get-started/architecture/>
+- **S4:** Apache Kafka Documentation — *Design & Log Compaction*: <https://kafka.apache.org/documentation/>
+- **S5:** Raft Consensus Algorithm — *Official Reference*: <https://raft.github.io/>

@@ -31,3 +31,28 @@ From the repository root:
 ```sh
 cargo test --manifest-path pkgs/id/examples/flock-rapier-replay/Cargo.toml --locked
 ```
+
+## Public API, constants, and dependency pins
+
+Verified against `Cargo.toml` (`id-flock-rapier-replay`, Rust edition 2024)
+and `src/lib.rs`:
+
+- **Pinned dependencies**: `rapier2d = "=0.36.1"` and
+  `bincode = "=2.0.1"` (with `serde`).
+- **Bincode decode boundary**: `Replay::resume` checks the input against
+  `MAX_CHECKPOINT_BYTES` (1 MiB) before decoding with bincode 2's
+  `config::standard()`, then rejects trailing bytes.
+- **Constants**: `POLICY_TRACE`, `FIXED_DT = 1.0 / 60.0`,
+  `CHECKPOINT_TICK = 160`, `REPLAY_TICKS = 100`, `TOTAL_TICKS = 260`,
+  `MAX_POLICY_WIND = 8`, and `MAX_IMPULSE_COMPONENT = 160`
+  (`MAX_POLICY_WIND * 20`), plus internal `RESTING_BODY_WAKE_TICK = 220` and
+  `MAX_CHECKPOINT_BYTES = 1024 * 1024` (1 MiB).
+- **Replay controller (`Replay`)**: `from_shared_policy(seed: u64)`, `step`,
+  `run_to(end_tick: u32)`, `checkpoint() -> Result<Vec<u8>, String>`,
+  `resume(bytes: &[u8])`, `body_states() -> Vec<BodyState>`,
+  `application_events() -> &[ApplicationEvent]`, and `tick() -> u32`.
+- **Comparison & event types**:
+  `comparison_metrics() -> Result<ComparisonMetrics, String>`,
+  `EventKind::{ContactStarted, ContactStopped, BodySlept, BodyWoke}`,
+  `ApplicationEvent { tick, kind, first, second }`, and
+  `BodyState { id, x, y, rotation, velocity_x, velocity_y, angular_velocity, sleeping }`.

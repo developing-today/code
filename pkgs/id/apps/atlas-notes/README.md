@@ -2,6 +2,14 @@
 
 Find a remembered note, inspect its match and permitted one-hop links, and open its exact revision. The browser and terminal read one unpacked app manifest and call the same local service. With the `id-atlas-notes-access` helper beside the launcher, the service uses live `DirectoryAuth` sessions and a `GrantSet`; without it, the existing synthetic-reader fixture remains available. The manifest declares its CLI and direct HTTP interfaces. The app uses the local-service launcher; the roster’s Roc platform column consequently has no declared Roc hosts.
 
+## Manifest (`app.toml`)
+
+- **App**: `id = "atlas-notes"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
+- **Program**: `kind = "local-service"`, `source = "serve.py"`
+- **CLI Interface**: 27 commands (`reader`, `publish`, `grant`, `revoke`, `search`, `inspect`, `open`, `date`, `save-date`, `cancel-date`, `export`, `graph`, `cite`, `resolve`, `card`, `review`, `confirm`, `cancel`, `cards`, `reveal`, `deck`, `copy-answer`, `forget`, `remember`, `miss`, `day`, `progress`)
+- **Web Interface**: `mode = "direct"`, `route = "/atlas-notes"`, `assets = ["web/index.html", "web/ui.js"]`
+- **Resources & Platforms**: `files = ["notebook.json", "basic_html.py", "citation.py", "study_transfer.py", "provider.py", "stdio/main.py"]`, `supported = []`
+
 ## Run the app
 
 Use Python 3.11+, the `id-atlas-notes` executable from `id-core`, and its sibling `id-atlas-notes-access` executable from `id-directory`. The real-session mode does not require Atlas Search. Run from the repository root or `pkgs/id`, or set `ID_APPS_DIR` to the directory containing the unpacked app.

@@ -113,6 +113,24 @@ impl RecoverySlot {
     }
 }
 
+/// Versioned HKDF domain and recovery slot, encoded as the §3.2 tuple
+/// `("id-recovery-key-v1", uint8(slot))`.
+#[derive(Debug, Clone, Copy)]
+struct RecoveryKeyInfo(RecoverySlot);
+
+impl RecoveryKeyInfo {
+    const fn for_slot(slot: RecoverySlot) -> Self {
+        Self(slot)
+    }
+
+    fn encode(self) -> [u8; RECOVERY_KEY_INFO.len() + 1] {
+        let mut info = [0; RECOVERY_KEY_INFO.len() + 1];
+        info[..RECOVERY_KEY_INFO.len()].copy_from_slice(RECOVERY_KEY_INFO);
+        info[RECOVERY_KEY_INFO.len()] = self.0.index();
+        info
+    }
+}
+
 /// The 100 random bits behind one code, as the 13 big-endian bytes HKDF
 /// consumes; the top four bits are always zero.
 pub struct RecoverySeed(Zeroizing<[u8; RECOVERY_SEED_LEN]>);
@@ -175,11 +193,9 @@ impl RecoverySeed {
     /// 32-byte identifier is `identity_id_raw` (#5888 §3.2). The 32-byte
     /// HKDF output is the RFC 8032 private seed, passed unchanged.
     pub fn signing_key(&self, identity_id_raw: &[u8; 32], slot: RecoverySlot) -> SigningKey {
-        // hkdf-audit: legacy=constructor paired with the slot-specific structured info below
+        // hkdf-audit: info=versioned recovery-key domain plus the slot index, expanded below
         let hkdf = Hkdf::<Sha256>::new(Some(&identity_id_raw[..]), &self.0[..]);
-        let mut info = Vec::with_capacity(RECOVERY_KEY_INFO.len() + 1);
-        info.extend_from_slice(RECOVERY_KEY_INFO);
-        info.push(slot.index());
+        let info = RecoveryKeyInfo::for_slot(slot).encode();
         let mut sk_seed = Zeroizing::new([0u8; 32]);
         // 32 bytes is one SHA-256 block; HKDF refuses only above 255 blocks.
         // hkdf-audit: info=RECOVERY_KEY_INFO plus the recovery slot index
@@ -373,6 +389,27 @@ mod tests {
 
     fn vector_seed() -> RecoverySeed {
         RecoverySeed::from_entropy(std::array::from_fn(|i| i as u8))
+    }
+
+    proptest! {
+        /// Oracle: #5888 §3.2 encodes the versioned domain followed by uint8(slot).
+        #[test]
+        fn recovery_key_info_encodes_domain_and_slot(index in 0u8..RECOVERY_SLOT_COUNT as u8) {
+            let slot = RecoverySlot::new(index).unwrap();
+            let info = RecoveryKeyInfo::for_slot(slot).encode();
+
+            prop_assert_eq!(&info[..RECOVERY_KEY_INFO.len()], RECOVERY_KEY_INFO);
+            prop_assert_eq!(info[RECOVERY_KEY_INFO.len()], index);
+        }
+    }
+
+    #[test]
+    fn recovery_key_info_is_unique_for_each_slot() {
+        let info: std::collections::HashSet<_> = RecoverySlot::all()
+            .map(|slot| RecoveryKeyInfo::for_slot(slot).encode())
+            .collect();
+
+        assert_eq!(info.len(), RECOVERY_SLOT_COUNT);
     }
 
     /// Oracle: #5888 §3.2's published vector, every row.

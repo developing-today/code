@@ -1,6 +1,9 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import util.Workspace
+import util.WorkspaceCommands
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -47,36 +50,58 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use a 24-hour clock. An earlier end time means the shift crosses midnight. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "Use a 24-hour clock. An earlier end time means the shift crosses midnight. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
-Model : { start : U64, finish : U64, pause : U64, count : U64, message : Str, ok : Bool }
+Model : {
+    start : U64,
+    finish : U64,
+    pause : U64,
+    count : U64,
+    message : Str,
+    ok : Bool,
+    extra_lines : List(Str),
+    workspace : Workspace.State,
+}
 
 title = "Shift Hours"
 app_id = "shift-hours"
 help = "Enter start, end, unpaid minutes and shifts. Try shift 22:30 06:15 30 4"
+workspace_help = "Workspace: preset save|load|del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 init : U64 -> Model
-init = |_seed| { start: 0, finish: 0, pause: 0, count: 0, message: help, ok: Bool.True }
+init = |_seed| {
+    start: 0,
+    finish: 0,
+    pause: 0,
+    count: 0,
+    message: help,
+    ok: Bool.True,
+    extra_lines: [],
+    workspace: Workspace.initial(Workspace.default_history_cap),
+}
 
 example : Model -> Model
 example = |model| apply(model, ["shift", "22:30", "06:15", "30", "4"])
 
+dispatch_submit : Model, List(Str) -> Model
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
+    "preset" => handle_preset(model, words)
+    "presets" => handle_presets(model, words)
+    "history" => handle_history(model, words)
+    "pin" => handle_pin(model, words)
+    "compare" => handle_compare(model, words)
+    "undo" => handle_undo(model, words)
+    "redo" => handle_redo(model, words)
+    "export" => handle_export(model, words)
+    _ => apply(model, words)
+}
+
 clock : Str -> U64
 clock = |text| {
     parts = Str.split_on(text, ":")
-    hh = arg(parts, 0)
-    mm = arg(parts, 1)
+    hh = Commands.arg(parts, 0)
+    mm = Commands.arg(parts, 1)
     hour = Portions.amount(hh, 0)
     minute = Portions.amount(mm, 0)
     if List.len(parts) != 2 or Str.count_utf8_bytes(hh) != 2 or Str.count_utf8_bytes(mm) != 2 or hour > 23 or minute > 59 {
@@ -93,30 +118,79 @@ elapsed = |start, finish| (finish + 1440 - start) % 1440
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    start = clock(arg(words, 1))
-    finish = clock(arg(words, 2))
-    pause = Portions.amount(arg(words, 3), 0)
-    count = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "shift" or List.len(words) != 5 {
-        { ..model, ok: Bool.False, message: help }
+    start = clock(Commands.arg(words, 1))
+    finish = clock(Commands.arg(words, 2))
+    pause = Portions.amount(Commands.arg(words, 3), 0)
+    count = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "shift" or List.len(words) != 5 {
+        { ..model, ok: Bool.False, extra_lines: [], message: help }
     } else if start == Portions.invalid or finish == Portions.invalid {
-        { ..model, ok: Bool.False, message: "Use two 24-hour times from 00:00 to 23:59." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use two 24-hour times from 00:00 to 23:59." }
     } else if start == finish {
-        { ..model, ok: Bool.False, message: "Choose different start and end times." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Choose different start and end times." }
     } else if pause >= elapsed(start, finish) {
-        { ..model, ok: Bool.False, message: "Use whole unpaid minutes shorter than the shift." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use whole unpaid minutes shorter than the shift." }
     } else if count < 1 or count > 31 {
-        { ..model, ok: Bool.False, message: "Choose 1 to 31 identical shifts." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Choose 1 to 31 identical shifts." }
     } else {
-        { start, finish, pause, count, ok: Bool.True, message: "Uses clock times without daylight saving adjustments." }
+        next = { ..model, start, finish, pause, count, ok: Bool.True, extra_lines: [], message: "Uses clock times without daylight saving adjustments." }
+        commit_calc(model, next)
     }
 }
 
-pair : U64 -> Str
-pair = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+commit_calc : Model, Model -> Model
+commit_calc = |prev, next| {
+    input = snapshot(next)
+    summary = summary_text(next)
+    ws1 = Workspace.commit(prev.workspace, { input, summary })
+    ws2 = Workspace.record_entry(ws1, input, input, summary)
+    { ..next, workspace: ws2, extra_lines: [] }
+}
+
+apply_workspace_snapshot : Model, Workspace.State, Str -> Model
+apply_workspace_snapshot = |model, workspace, msg| {
+    if workspace.active.input == "" {
+        { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+    } else {
+        words = Str.split_on(workspace.active.input, " ")
+        start = clock(Commands.arg(words, 1))
+        finish = clock(Commands.arg(words, 2))
+        pause = Portions.amount(Commands.arg(words, 3), 0)
+        count = Portions.amount(Commands.arg(words, 4), 0)
+        if Commands.arg(words, 0) == "shift" and List.len(words) == 5 and start != Portions.invalid and finish != Portions.invalid and start != finish and pause < elapsed(start, finish) and count >= 1 and count <= 31 {
+            { ..model, start, finish, pause, count, workspace, ok: Bool.True, extra_lines: [], message: msg }
+        } else {
+            { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+        }
+    }
+}
+
+handle_preset : Model, List(Str) -> Model
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+
+handle_presets : Model, List(Str) -> Model
+handle_presets = |model, words| WorkspaceCommands.presets(model, words)
+
+handle_history : Model, List(Str) -> Model
+handle_history = |model, words| WorkspaceCommands.history(model, words)
+
+handle_pin : Model, List(Str) -> Model
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
+
+handle_compare : Model, List(Str) -> Model
+handle_compare = |model, words| WorkspaceCommands.compare(model, words)
+
+handle_undo : Model, List(Str) -> Model
+handle_undo = |model, words| WorkspaceCommands.undo(model, words, apply_workspace_snapshot)
+
+handle_redo : Model, List(Str) -> Model
+handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspace_snapshot)
+
+handle_export : Model, List(Str) -> Model
+handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
 time_text : U64 -> Str
-time_text = |n| "${pair(n / 60)}:${pair(n % 60)}"
+time_text = |n| "${RocText.zero_pad(n / 60, 2)}:${RocText.zero_pad(n % 60, 2)}"
 
 duration : U64 -> Str
 duration = |n| {
@@ -124,14 +198,12 @@ duration = |n| {
     minutes = n % 60
     hundredths = (n * 100 + 30) / 60
     whole = hundredths / 100
-    "${hours.to_str()} h ${minutes.to_str()} min (${whole.to_str()}.${pair(hundredths % 100)} hours)"
+    "${hours.to_str()} h ${minutes.to_str()} min (${whole.to_str()}.${RocText.zero_pad(hundredths % 100, 2)} hours)"
 }
 
-## Multiply minutes first. Three 20-minute shifts are 1.00 hours,
-## even when each shift displays as 0.33 hours.
-lines : Model -> List(Str)
-lines = |m| {
-    if m.count == 0 or !m.ok {
+calc_lines : Model -> List(Str)
+calc_lines = |m| {
+    if m.count == 0 {
         []
     } else {
         worked = elapsed(m.start, m.finish) - m.pause
@@ -141,6 +213,22 @@ lines = |m| {
             "Total: ${duration(worked * m.count)}",
             kind,
         ]
+    }
+}
+
+summary_text : Model -> Str
+summary_text = |m| Str.join_with(calc_lines(m), " | ")
+
+## Multiply minutes first. Three 20-minute shifts are 1.00 hours,
+## even when each shift displays as 0.33 hours.
+lines : Model -> List(Str)
+lines = |m| {
+    if !m.ok {
+        []
+    } else if !List.is_empty(m.extra_lines) {
+        m.extra_lines
+    } else {
+        calc_lines(m)
     }
 }
 
@@ -168,3 +256,66 @@ expect snapshot(restore("shift 00:01 23:59 1 31")) == "shift 00:01 23:59 1 31"
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect snapshot(update(example(init(0)), 1, "reset")) == ""
 expect Str.contains(view(example(init(0))), "Shift Hours")
+
+## Workspace oracle: presets save/load/list/del and legacy snapshot round-trip.
+expect {
+    m1 = update(init(0), 1, "shift 09:00 17:00 30 5")
+    m2 = update(m1, 1, "preset save day")
+    m3 = update(m2, 1, "example")
+    m4 = update(m3, 1, "presets")
+    m5 = update(m4, 1, "preset load day")
+    m6 = update(m5, 1, "preset del day")
+    m7 = update(m6, 1, "presets")
+    m2.ok and m5.ok and snapshot(m5) == "shift 09:00 17:00 30 5"
+        and List.any(lines(m4), |l| Str.contains(l, "day:"))
+        and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
+        and lines(m7) == ["No saved presets."]
+        and !update(m6, 1, "preset load day").ok
+        and restore("shift 22:30 06:15 30 4") == example(init(0))
+}
+
+## Workspace oracle: history newest-first, clear, A/B pin and compare.
+expect {
+    m1 = update(init(0), 1, "shift 09:00 17:00 30 5")
+    m2 = update(m1, 1, "pin a")
+    m3 = update(m2, 1, "example")
+    m4 = update(m3, 1, "pin b")
+    h = update(m4, 1, "history")
+    cmp = update(m4, 1, "compare")
+    cleared = update(m4, 1, "history clear")
+    List.len(lines(h)) == 2
+        and Str.contains(Commands.arg(lines(h), 0), "#2 shift 22:30 06:15 30 4")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 shift 09:00 17:00 30 5")
+        and Workspace.has_comparison(m4.workspace)
+        and List.any(lines(cmp), |l| Str.contains(l, "Different inputs"))
+        and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]
+}
+
+## Workspace oracle: undo/redo restores active calculation fields and handles empty stacks.
+expect {
+    m1 = update(init(0), 1, "shift 09:00 17:00 30 5")
+    m2 = update(m1, 1, "example")
+    u1 = update(m2, 1, "undo")
+    u2 = update(u1, 1, "undo")
+    r1 = update(u2, 1, "redo")
+    r2 = update(r1, 1, "redo")
+    u1.ok and snapshot(u1) == "shift 09:00 17:00 30 5"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+        and !update(u2, 1, "undo").ok
+        and r1.ok and snapshot(r1) == "shift 09:00 17:00 30 5"
+        and r2.ok and snapshot(r2) == "shift 22:30 06:15 30 4"
+        and !update(r2, 1, "redo").ok
+}
+
+## Workspace oracle: CSV, Markdown, JSON, and ID-graph exports.
+expect {
+    m1 = update(example(init(0)), 1, "preset save night")
+    csv = update(m1, 1, "export csv")
+    md = update(m1, 1, "export md")
+    js = update(m1, 1, "export json")
+    gr = update(m1, 1, "export graph")
+    csv.ok and Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
+        and md.ok and Str.contains(Str.join_with(lines(md), "\n"), "# Workspace")
+        and js.ok and Str.contains(Str.join_with(lines(js), "\n"), "id.utility-workspace/v1")
+        and gr.ok and Str.contains(Str.join_with(lines(gr), "\n"), "id.utility/v1:shift-hours:preset:night")
+}

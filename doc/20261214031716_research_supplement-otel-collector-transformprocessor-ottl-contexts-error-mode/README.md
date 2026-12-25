@@ -42,3 +42,7 @@ This supplement synthesizes the OpenTelemetry Collector Transform Processor conf
 ## 5. Sources
 
 - [OpenTelemetry Collector Transform Processor (`transformprocessor/README.md`) -- GitHub](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/transformprocessor/README.md)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Collector startup failure from mismatched OTTL paths | Referencing `span.*` or `datapoint.*` paths inside `log_statements` | Validate Collector YAML in CI against the strict per-signal path-prefix table before rollout |
+| Order-dependent attribute overwrites | Placing a fallback `set(...)` statement after a more specific enrichment rule without a `where` guard | Order statements from coarse defaults to specific overrides and guard destructive writes with `where` predicates |

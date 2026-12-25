@@ -1,5 +1,5 @@
 // ID graph packs. The canonical bytes are shared with pkgs/id/scripts/graph/collection.py.
-import { blake3 } from "@noble/hashes/blake3.js";
+import { blake3Hex } from "./blake3.mjs";
 
 export const MAX_PACK = 16 << 20;
 const MAX_HEADER = 8 << 20;
@@ -16,7 +16,7 @@ function requireValid(condition, message) {
 
 export function digest(bytes) {
   requireValid(bytes instanceof Uint8Array, "Expected binary content");
-  return "content/raw-blake3-256." + Array.from(blake3(bytes), n => n.toString(16).padStart(2, "0")).join("");
+  return "content/raw-blake3-256." + blake3Hex(bytes);
 }
 
 // Python compares Unicode scalars. JS's default sort compares UTF-16 code units.
@@ -54,7 +54,8 @@ function canonical(obj) {
     fields(obj, ["format", "hash", "kind", "label", "size", "sources"]);
     const { format, hash, kind, label: name, size, sources } = obj;
     checkId(hash);
-    requireValid(Number.isInteger(size) && size >= 0 && size <= (1 << 30), "Invalid content size");
+    // Up to Number.MAX_SAFE_INTEGER, as in collection.py and portable_graph.rs.
+    requireValid(Number.isSafeInteger(size) && size >= 0, "Invalid content size");
     requireValid(["bytes", "text", "json", "record"].includes(format), "Unknown format");
     label(name);
     requireValid(Array.isArray(sources) && sources.length <= 64, "Invalid sources");

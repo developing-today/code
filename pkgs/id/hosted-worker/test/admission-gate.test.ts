@@ -289,9 +289,24 @@ async function withImportKeySpy<T>(fn: (getCount: () => number) => Promise<T>): 
 
 test("AdmissionGate caches imported Ed25519 CryptoKeys across repeated admissions", async () => {
   const g = gate();
-  const env1 = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("one") });
-  const env2 = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("two") });
-  const envBob = await buildEnvelope({ actor: bob, tenant: "tenant-a", domain: DOMAIN, payload: encoder.encode("bob") });
+  const env1 = await buildEnvelope({
+    actor: alice,
+    tenant: "tenant-a",
+    domain: DOMAIN,
+    payload: encoder.encode("one"),
+  });
+  const env2 = await buildEnvelope({
+    actor: alice,
+    tenant: "tenant-a",
+    domain: DOMAIN,
+    payload: encoder.encode("two"),
+  });
+  const envBob = await buildEnvelope({
+    actor: bob,
+    tenant: "tenant-a",
+    domain: DOMAIN,
+    payload: encoder.encode("bob"),
+  });
 
   await withImportKeySpy(async (calls) => {
     await g.admitCanonical(env1, context("alice", "tenant-a"));
@@ -341,11 +356,17 @@ test("AdmissionGate evicts the least-recently-used CryptoKey when capacity is ex
 
 test("AdmissionGate does not cache failed importKey calls and validates cache size", async () => {
   assert.throws(
-    () => new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), { maxKeyCacheSize: -1 }),
+    () =>
+      new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), {
+        maxKeyCacheSize: -1,
+      }),
     RangeError,
   );
   assert.throws(
-    () => new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), { maxKeyCacheSize: 1.5 }),
+    () =>
+      new AdmissionGate({ admittedDomains: new Set([DOMAIN]) }, directory(), new ScopeBindingAuthorizer(), {
+        maxKeyCacheSize: 1.5,
+      }),
     RangeError,
   );
 
@@ -380,4 +401,77 @@ test("AdmissionGate does not cache failed importKey calls and validates cache si
     crypto.subtle.importKey = origImport;
   }
   assert.equal(failedCalls, 2, "failed importKey calls must not be cached");
+});
+
+test("concurrent cold-cache admissions for the same signer coalesce key imports", async () => {
+  const payload = encoder.encode("burst-admission");
+  const envelope = await buildEnvelope({ actor: alice, tenant: "tenant-a", domain: DOMAIN, payload });
+  const g = gate();
+  const ctx = context("alice", "tenant-a");
+
+  let importCalls = 0;
+  const originalImportKey = crypto.subtle.importKey.bind(crypto.subtle);
+  crypto.subtle.importKey = ((...args: Parameters<SubtleCrypto["importKey"]>) => {
+    importCalls += 1;
+    return originalImportKey(...args);
+  }) as SubtleCrypto["importKey"];
+
+  try {
+    const receipts = await Promise.all([
+      g.admitCanonical(envelope, ctx),
+      g.admitCanonical(envelope, ctx),
+      g.admitCanonical(envelope, ctx),
+      g.admitCanonical(envelope, ctx),
+    ]);
+    assert.equal(receipts.length, 4);
+    assert.equal(importCalls, 1, "concurrent cold-cache requests must share a single importKey call");
+  } finally {
+    crypto.subtle.importKey = originalImportKey;
+  }
+});
+
+test("parseEnvelope rejects non-text CBOR map keys and unknown payload_id fields", async () => {
+  const payload = encoder.encode("strict-keys");
+  const digest = await sha256(payload);
+  const badPayloadIdBody = map([
+    [text("v"), uint(1n)],
+    [text("domain"), text(DOMAIN)],
+    [text("context"), text("tenant-a")],
+    [text("signer_id"), text("alice")],
+    [text("key"), bytes(alice.publicRaw)],
+    [text("suite"), text("ed25519")],
+    [
+      text("payload_id"),
+      map([
+        [text("digest"), bytes(digest)],
+        [text("extra"), text("nope")],
+        [text("profile"), text(PROFILE)],
+      ]),
+    ],
+    [text("payload_length"), uint(BigInt(payload.length))],
+  ]);
+  const badEnv = encodeCanonical(
+    map([
+      [text("body"), badPayloadIdBody],
+      [text("payload"), bytes(payload)],
+      [text("signature"), bytes(new Uint8Array(64))],
+    ]),
+  );
+  await assert.rejects(
+    gate().admitCanonical(badEnv, context("alice", "tenant-a")),
+    (err: unknown) => err instanceof AdmissionRejection && err.rejectionClass === "malformed",
+  );
+
+  const nonTextKeyEnv = encodeCanonical(
+    map([
+      [uint(0n), text("smuggled")],
+      [text("body"), badPayloadIdBody],
+      [text("payload"), bytes(payload)],
+      [text("signature"), bytes(new Uint8Array(64))],
+    ]),
+  );
+  await assert.rejects(
+    gate().admitCanonical(nonTextKeyEnv, context("alice", "tenant-a")),
+    (err: unknown) => err instanceof AdmissionRejection && err.rejectionClass === "malformed",
+  );
 });

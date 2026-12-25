@@ -434,3 +434,39 @@ test("requestErasure scans each authoritative store at most once", async () => {
   assert.equal(lookupsA, 1);
   assert.equal(lookupsB, 1);
 });
+
+test("sweep respects optional delete batch limit and leaves remaining candidates for next tick", async () => {
+  const store = makeStore("tenant-batch");
+  const { index, plane, gc } = setup();
+  orphan(store, index, plane, C1);
+  orphan(store, index, plane, C2);
+  gc.mark({ now: T0 });
+
+  const afterGrace = at(DEFAULT_GRACE_MS["tenant-private"] + 1);
+  const first = await gc.sweep([store], { now: afterGrace, limit: 1 });
+  assert.equal(first.deleted.length, 1);
+  assert.equal(first.waiting.length, 0);
+
+  const second = await gc.sweep([store], { now: afterGrace, limit: 1 });
+  assert.equal(second.deleted.length, 1);
+  assert.notEqual(first.deleted[0], second.deleted[0]);
+});
+
+test("gc sweeper fails closed on invalid sweep limit, empty locator, and bad timestamps", async () => {
+  const store = makeStore("tenant-valid");
+  const { index, plane, gc } = setup();
+  await rejectsCode(gc.sweep([store], { now: T0, limit: 0 }), "gc_invalid_limit");
+  await rejectsCode(gc.sweep([store], { now: T0, limit: Number.NaN }), "gc_invalid_limit");
+  throwsCode(() => gc.noteReferenced(C1, { now: "not-a-timestamp" }), "gc_invalid_time");
+  throwsCode(() => gc.admitReference(C1, { now: "not-a-timestamp" }), "gc_invalid_time");
+  throwsCode(
+    () =>
+      new GcSweeper(fakeSql(), {
+        partition: US_PRIVATE,
+        index,
+        adapter: plane,
+        locator: "   ",
+      }),
+    "gc_invalid_locator",
+  );
+});

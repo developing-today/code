@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # One input byte per tick. The low trit chooses the lane change, the
 # next triplet selects high gear and the upper six codes request a jump.
@@ -109,7 +110,7 @@ drive = |m, code|
 
 update : Model, U64, Str -> Model
 update = |m, _pid, ev| {
-    key = if List.len(Str.to_utf8(ev)) <= 512 { trim_ascii(ev) } else { "" }
+    key = if List.len(Str.to_utf8(ev)) <= 512 { RocText.trim(ev) } else { "" }
     code = m.choice
     if key == "reset" {
         init(if m.mirror { 1 } else { 0 })
@@ -130,7 +131,7 @@ update = |m, _pid, ev| {
         { ..m, choice: code + 6 }
     } else {
         match RocJson.decode(key) {
-            Ok(doc) => if string_field(doc, "cap") == "time.tick" { drive(m, code) } else { m }
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { drive(m, code) } else { m }
             Err(_) => m
         }
     }
@@ -193,7 +194,7 @@ records = |m| {
 # Recompute the state from at most 64 choices. In particular, a save
 # cannot override collision results, spent jump charges or the score.
 snapshot : Model -> Str
-snapshot = |m| bytes_to_str(List.concat([83, 49, if m.mirror { 49 } else { 48 }, m.choice], m.tape), "")
+snapshot = |m| RocText.text_of(List.concat([83, 49, if m.mirror { 49 } else { 48 }, m.choice], m.tape))
 
 restore : Str -> Model
 restore = |text| {
@@ -216,44 +217,6 @@ restore = |text| {
         Err(_) => init(0)
     }
 }
-
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
 
 run : List(Str) -> Model
 run = |events| List.fold(events, init(0), |m, ev| update(m, 1, ev))

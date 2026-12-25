@@ -5,6 +5,11 @@ app [program] {
 
 import lex.Ledger
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts in `Garden` edition (ignoring the host `U64` seed/mode code), enforces
+## 32-byte `LLA1` bundles alongside `LL1` saves, and emits plain text from `view`.
+
 Model : { state : Ledger.State, parked : Ledger.State, edition : Ledger.Edition, reply : Str }
 
 program = { init, update, view }
@@ -61,7 +66,9 @@ update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word
     ["garden"] => select(model, Ledger.Edition.Garden)
     ["observatory"] => select(model, Ledger.Edition.Observatory)
     ["words"] => { ..model, reply: Str.join_with(Ledger.meanings, ", ") }
-    ["help"] => { ..model, reply: "garden; observatory; journal; words; set <A-D> <word>; clear <A-D>; submit; look; save; load <LL1 token>; restart; quit." }
+    ["help"] => { ..model, reply: "garden; observatory; journal; words; set <A-D> <word>; clear <A-D>; submit; look; save; load <LL1 token>; save all; load all <LLA1 bundle>; restart; quit." }
+    ["save", "all"] => { ..model, reply: bundle(model) }
+    ["load", "all", token] => load_bundle(model, token)
     ["save"] => match Ledger.snapshot(model.edition, model.state) {
         Err(_) => { ..model, reply: "ERROR invalid ledger state." }
         Ok(token) => { ..model, reply: token }
@@ -87,6 +94,37 @@ update = |model, raw| match List.keep_if(Str.split_on(Str.trim(raw), " "), |word
     }
     [] => model
     _ => { ..model, reply: "Unknown command. Type help." }
+}
+
+bundle : Model -> Str
+bundle = |model| {
+    (selected, garden, observatory) = match model.edition {
+        Ledger.Edition.Garden => ("G", model.state, model.parked)
+        Ledger.Edition.Observatory => ("O", model.parked, model.state)
+    }
+    match (Ledger.snapshot(Ledger.Edition.Garden, garden), Ledger.snapshot(Ledger.Edition.Observatory, observatory)) {
+        (Ok(g), Ok(o)) => Str.join_with(["LLA1", selected, g, o], "|")
+        _ => "ERROR invalid ledger state."
+    }
+}
+
+load_bundle : Model, Str -> Model
+load_bundle = |model, token| {
+    invalid = { ..model, reply: "ERROR invalid LLA1 bundle." }
+    if List.len(Str.to_utf8(token)) != 32 { invalid }
+    else { match Str.split_on(token, "|") {
+        ["LLA1", choice, g, o] => match (Ledger.restore(g), Ledger.restore(o)) {
+            (Ok(garden), Ok(observatory)) => match (garden.edition, observatory.edition, choice) {
+                (Ledger.Edition.Garden, Ledger.Edition.Observatory, "G") =>
+                    { state: garden.state, parked: observatory.state, edition: Ledger.Edition.Garden, reply: "LOADED LLA1" }
+                (Ledger.Edition.Garden, Ledger.Edition.Observatory, "O") =>
+                    { state: observatory.state, parked: garden.state, edition: Ledger.Edition.Observatory, reply: "LOADED LLA1" }
+                _ => invalid
+            }
+            _ => invalid
+        }
+        _ => invalid
+    } }
 }
 
 apply : Model, Try(Ledger.State, Ledger.Failure), Str -> Model

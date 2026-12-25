@@ -12,6 +12,7 @@ use id_sync::canonical_envelope::{
     JournalBufferError, JournalLinkV1, PayloadV1, ReplyRouteV1, TransportIngress,
     check_carrier_floor, check_reply_route_floor, open_frame,
 };
+use id_sync::envelope_net::{Reply, reply_for_id_env_ingress};
 use id_sync::wire_frame::carrier::{self, CarrierClass};
 use id_sync::wire_frame::{
     ErrorCode, FLAG_ENCRYPTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES,
@@ -744,6 +745,75 @@ impl IngressConsumer for RecordingConsumer {
     fn consume(&mut self, envelope: &CanonicalEnvelopeV1, admitted: Admitted) {
         self.0.push((envelope.fields.envelope_id, admitted));
     }
+}
+
+#[test]
+fn quic_ingress_reply_distinguishes_fresh_and_duplicate_deliveries() {
+    // Oracle: the shared ingress verdict determines the transport reply;
+    // only a freshly admitted envelope is applied, while exact redelivery is
+    // acknowledged as a duplicate without changing its meaning.
+    let frame_bytes = envelope()
+        .to_frame(carrier_frame(), Some(&route()))
+        .unwrap();
+    let unit = carrier::wrap(CarrierClass::Stream, &frame_bytes).unwrap();
+    let tier = carrier::security_tier_of("quic").unwrap();
+    let mut transport = TransportIngress::new("quic", tier, 4, RecordingConsumer::default());
+
+    assert!(matches!(
+        reply_for_id_env_ingress(&mut transport, &unit, 1_200_000, |_| false),
+        Reply::Applied
+    ));
+    assert_eq!(transport.consumer().0, vec![([0xE1; 16], Admitted::Fresh)]);
+    assert!(matches!(
+        reply_for_id_env_ingress(&mut transport, &unit, 1_200_000, |_| false),
+        Reply::Duplicate
+    ));
+    assert_eq!(
+        transport.consumer().0,
+        vec![
+            ([0xE1; 16], Admitted::Fresh),
+            ([0xE1; 16], Admitted::Duplicate)
+        ]
+    );
+}
+
+#[test]
+fn quic_ingress_reply_retries_buffer_pressure_and_refuses_invalid_frames() {
+    // Oracle: unresolved or capacity-blocked journal entries are retryable;
+    // malformed carrier units and other invalid ingress are refusals and do
+    // not reach the consumer.
+    let mut gap_fields = fields(0, 0xE2, b"gap");
+    gap_fields.body_kind = BodyKindV1::JournalAppend;
+    gap_fields.journal_link = Some(JournalLinkV1 {
+        start_id: [0xE7; 32],
+        prev_hash: [0x99; 32],
+        seq: 1,
+    });
+    let gap = gap_fields.sign(&key(3)).unwrap();
+    let gap_frame = gap.to_frame(carrier_frame(), Some(&route())).unwrap();
+    let gap_unit = carrier::wrap(CarrierClass::Stream, &gap_frame).unwrap();
+    let tier = carrier::security_tier_of("quic").unwrap();
+
+    let mut buffered = TransportIngress::new("quic", tier, 1, RecordingConsumer::default());
+    assert!(matches!(
+        reply_for_id_env_ingress(&mut buffered, &gap_unit, 1_200_000, |_| false),
+        Reply::Retry { .. }
+    ));
+    assert!(buffered.consumer().0.is_empty());
+
+    let mut full = TransportIngress::new("quic", tier, 0, RecordingConsumer::default());
+    assert!(matches!(
+        reply_for_id_env_ingress(&mut full, &gap_unit, 1_200_000, |_| false),
+        Reply::Retry { .. }
+    ));
+    assert!(full.consumer().0.is_empty());
+
+    let mut invalid = TransportIngress::new("quic", tier, 1, RecordingConsumer::default());
+    assert!(matches!(
+        reply_for_id_env_ingress(&mut invalid, &[], 1_200_000, |_| false),
+        Reply::Refused { .. }
+    ));
+    assert!(invalid.consumer().0.is_empty());
 }
 
 #[test]

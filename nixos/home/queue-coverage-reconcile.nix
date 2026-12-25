@@ -17,7 +17,9 @@ let
     runtimeInputs = [
       pkgs.coreutils
       pkgs.python3
-      pkgs.gh
+      # Match the user's Fleet-routed gh. Bare gh shadows the wrapper
+      # and can stall every repository on unattended auth (#14866).
+      config.programs.gh.package
     ];
     text = ''
       # Command line: no arguments.
@@ -27,6 +29,7 @@ let
         exit 2
       fi
 
+      export GH_PROMPT_DISABLED=1
       mode_file="${home}/.config/queue-reconcile/mode"
       mode=observe
       if [[ -f "$mode_file" ]]; then

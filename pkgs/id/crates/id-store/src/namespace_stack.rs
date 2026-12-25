@@ -116,11 +116,7 @@ pub struct PinnedBuildEntry {
 impl PinnedBuildEntry {
     /// Construct a validated pin entry for an exact `(target, pinned_version)`.
     #[must_use]
-    pub const fn new(
-        path: NamePath,
-        target: LogicalObjectId,
-        pinned_version: EnvelopeId,
-    ) -> Self {
+    pub const fn new(path: NamePath, target: LogicalObjectId, pinned_version: EnvelopeId) -> Self {
         Self {
             path,
             target,
@@ -413,12 +409,8 @@ impl<'a> NamespaceStack<'a> {
             _ => None,
         };
 
-        let official_match = resolve_priority_bindings(
-            namespace_id,
-            query,
-            now,
-            &[self.official_channel],
-        )?;
+        let official_match =
+            resolve_priority_bindings(namespace_id, query, now, &[self.official_channel])?;
 
         if pin_policy == PinPolicy::StrictPin
             && let Some(entry) = pin
@@ -454,7 +446,8 @@ impl<'a> NamespaceStack<'a> {
 
         Ok(official_match.map(|matched| {
             let first = matched.candidates.first();
-            let target = first.map_or_else(|| LogicalObjectId::new([0; 32]), |b| b.binding().target);
+            let target =
+                first.map_or_else(|| LogicalObjectId::new([0; 32]), |b| b.binding().target);
             let pinned_version = first.and_then(|b| b.binding().pinned_version);
             StackResolution {
                 source: StackSource::Tier(StackTier::OfficialChannel),
@@ -640,9 +633,10 @@ mod tests {
             None,
             NOW + 100,
         );
+        let v1_bindings = [v1];
         let stack_v1 = NamespaceStack::official_only(BindingUpstream {
             authority: "official-channel",
-            bindings: &[v1],
+            bindings: &v1_bindings,
             authorized_publishers: &official_allow,
         });
         let r1 = stack_v1
@@ -665,9 +659,10 @@ mod tests {
             None,
             NOW + 200,
         );
+        let v2_bindings = [v2];
         let stack_v2 = NamespaceStack::official_only(BindingUpstream {
             authority: "official-channel",
-            bindings: &[v2],
+            bindings: &v2_bindings,
             authorized_publishers: &official_allow,
         });
         let r2 = stack_v2
@@ -683,6 +678,7 @@ mod tests {
     /// `"quote-of-the-day"` and exposes the official channel binding as
     /// `UpdateAvailable`.
     #[test]
+    #[expect(clippy::panic)]
     fn oracle_quote_of_the_day_server_override_beats_official() {
         let official_allow = allow(&[OFFICIAL_SEED]);
         let server_allow = allow(&[SERVER_SEED]);
@@ -709,11 +705,12 @@ mod tests {
             NOW + 100,
         );
 
+        let server_bindings = [server_impl];
         let stack = NamespaceStack::new(
             None,
             Some(BindingUpstream {
                 authority: "hosted-server",
-                bindings: &[server_impl],
+                bindings: &server_bindings,
                 authorized_publishers: &server_allow,
             }),
             BindingUpstream {
@@ -727,7 +724,10 @@ mod tests {
             .resolve(&NS, &query, NOW, None, PinPolicy::StrictPin)
             .unwrap()
             .unwrap();
-        assert_eq!(resolved.source, StackSource::Tier(StackTier::ServerOverride));
+        assert_eq!(
+            resolved.source,
+            StackSource::Tier(StackTier::ServerOverride)
+        );
         assert_eq!(resolved.authority, "hosted-server");
         assert_eq!(resolved.target, SERVER_TARGET);
         match resolved.channel_update {
@@ -779,20 +779,23 @@ mod tests {
             NOW + 100,
         );
 
+        let local_bindings = [local_impl];
+        let server_bindings = [server_impl];
+        let official_bindings = [official_v2];
         let stack = NamespaceStack::new(
             Some(BindingUpstream {
                 authority: "viewer-local",
-                bindings: std::slice::from_ref(&local_impl),
+                bindings: &local_bindings,
                 authorized_publishers: &local_allow,
             }),
             Some(BindingUpstream {
                 authority: "hosted-server",
-                bindings: &[server_impl],
+                bindings: &server_bindings,
                 authorized_publishers: &server_allow,
             }),
             BindingUpstream {
                 authority: "official-channel",
-                bindings: &[official_v2],
+                bindings: &official_bindings,
                 authorized_publishers: &official_allow,
             },
         );
@@ -804,7 +807,7 @@ mod tests {
         assert_eq!(resolved.source, StackSource::Tier(StackTier::LocalOverride));
         assert_eq!(resolved.authority, "viewer-local");
         assert_eq!(resolved.target, LOCAL_TARGET);
-        assert_eq!(resolved.primary_candidate(), Some(&local_impl));
+        assert_eq!(resolved.primary_candidate(), Some(&local_bindings[0]));
     }
 
     /// Oracle: Unison-style pinned-hash build stays immutable at `v1` even when
@@ -862,15 +865,17 @@ mod tests {
             NOW + 500,
         );
 
+        let local_bindings = [local_impl];
+        let server_bindings = [server_impl];
         let stack = NamespaceStack::new(
             Some(BindingUpstream {
                 authority: "viewer-local",
-                bindings: &[local_impl],
+                bindings: &local_bindings,
                 authorized_publishers: &local_allow,
             }),
             Some(BindingUpstream {
                 authority: "hosted-server",
-                bindings: &[server_impl],
+                bindings: &server_bindings,
                 authorized_publishers: &server_allow,
             }),
             BindingUpstream {
@@ -882,7 +887,13 @@ mod tests {
 
         // Even past v1's original lease expiry, the pinned build resolves immutably.
         let strict = stack
-            .resolve(&NS, &query, NOW + 100, Some(&manifest), PinPolicy::StrictPin)
+            .resolve(
+                &NS,
+                &query,
+                NOW + 100,
+                Some(&manifest),
+                PinPolicy::StrictPin,
+            )
             .unwrap()
             .unwrap();
         assert_eq!(strict.source, StackSource::PinnedBuild);
@@ -922,11 +933,8 @@ mod tests {
         assert_eq!(override_wins.target, LOCAL_TARGET);
 
         // Server override still CANNOT displace a pin under LocalOverrideWins.
-        let no_local_stack = NamespaceStack::new(
-            None,
-            stack.server_override,
-            stack.official_channel,
-        );
+        let no_local_stack =
+            NamespaceStack::new(None, stack.server_override, stack.official_channel);
         let pin_beats_server = no_local_stack
             .resolve(
                 &NS,
@@ -951,7 +959,10 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-        assert_eq!(unpinned.source, StackSource::Tier(StackTier::ServerOverride));
+        assert_eq!(
+            unpinned.source,
+            StackSource::Tier(StackTier::ServerOverride)
+        );
         assert_eq!(unpinned.target, SERVER_TARGET);
     }
 
@@ -995,20 +1006,23 @@ mod tests {
             NOW + 500,
         );
 
+        let expired_local_bindings = [expired_local];
+        let rogue_server_bindings = [rogue_server];
+        let official_bindings = [official_v1];
         let stack = NamespaceStack::new(
             Some(BindingUpstream {
                 authority: "viewer-local",
-                bindings: &[expired_local],
+                bindings: &expired_local_bindings,
                 authorized_publishers: &local_allow,
             }),
             Some(BindingUpstream {
                 authority: "hosted-server",
-                bindings: &[rogue_server],
+                bindings: &rogue_server_bindings,
                 authorized_publishers: &server_allow,
             }),
             BindingUpstream {
                 authority: "official-channel",
-                bindings: &[official_v1],
+                bindings: &official_bindings,
                 authorized_publishers: &official_allow,
             },
         );
@@ -1017,7 +1031,10 @@ mod tests {
             .resolve(&NS, &query, NOW, None, PinPolicy::StrictPin)
             .unwrap()
             .unwrap();
-        assert_eq!(resolved.source, StackSource::Tier(StackTier::OfficialChannel));
+        assert_eq!(
+            resolved.source,
+            StackSource::Tier(StackTier::OfficialChannel)
+        );
         assert_eq!(resolved.target, V1_TARGET);
     }
 
@@ -1141,9 +1158,10 @@ mod tests {
             None,
             NOW + 100,
         );
+        let collision_bindings = [c1.clone(), c2.clone()];
         let stack = NamespaceStack::official_only(BindingUpstream {
             authority: "official-channel",
-            bindings: &[c1.clone(), c2.clone()],
+            bindings: &collision_bindings,
             authorized_publishers: &official_allow,
         });
         let resolved = stack

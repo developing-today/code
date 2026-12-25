@@ -10,7 +10,8 @@ import {
   D1PendingLoginStore,
   type BrowserOAuthD1Database,
 } from "./browser-oauth-storage.ts";
-import { createD1LivePrincipalResolver, type IdentityDoor } from "./tenancy-principal.ts";
+import { createD1LivePrincipalResolver } from "./tenancy-principal.ts";
+import { createD1TenantJurisdictionResolver, type BrowserTenantPin } from "./tenant-routing.ts";
 import type { D1DatabaseLike } from "./tenant-store/d1.ts";
 import type { JsonWebKeySet } from "./front-door.ts";
 
@@ -18,6 +19,9 @@ const JWKS_CACHE_MS = 5 * 60 * 1000;
 const jwksCache = new Map<string, { until: number; keys: JsonWebKeySet }>();
 
 export interface BrowserOAuthEnvironment {
+  PM_BROWSER_BINDING_ID?: string;
+  PM_BROWSER_DATABASE_ID?: string;
+  PM_BROWSER_JURISDICTION?: string;
   PM_AUTH_DB?: BrowserOAuthD1Database;
   TENANCY_DB?: D1DatabaseLike;
   PM_OAUTH_ISSUER?: string;
@@ -100,6 +104,7 @@ function makeProvider(config: {
         },
         body: new URLSearchParams({
           grant_type: "authorization_code",
+          client_id: config.clientId,
           code,
           code_verifier: verifier,
           redirect_uri: redirectUri,
@@ -137,7 +142,13 @@ export async function createBrowserOAuthComposition(
   const clientSecret = env.PM_OAUTH_CLIENT_SECRET;
   const database = env.TENANCY_DB;
   const authDatabase = env.PM_AUTH_DB;
+  const bindingId = env.PM_BROWSER_BINDING_ID;
+  const databaseId = env.PM_BROWSER_DATABASE_ID;
+  const jurisdiction = env.PM_BROWSER_JURISDICTION;
   if (
+    !bindingId ||
+    !databaseId ||
+    !jurisdiction ||
     !authorizationEndpoint ||
     !tokenEndpoint ||
     !jwksUrl ||
@@ -154,8 +165,17 @@ export async function createBrowserOAuthComposition(
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
   const jwks = await loadJwks(jwksUrl, fetchImpl, now());
-  const resolver = createD1LivePrincipalResolver(database, "devtoday" satisfies IdentityDoor);
+  const google = issuer === "https://accounts.google.com";
+  const resolver = createD1LivePrincipalResolver(database, google ? "google" : "devtoday");
+  const pin: BrowserTenantPin = { bindingId, databaseId, jurisdiction };
+  const resolveTenant = createD1TenantJurisdictionResolver(database, pin);
+  const loadRoles = async (account: string, binding: string) => {
+    if (binding !== bindingId || !(await resolveTenant(binding))) return [];
+    return resolver.loadRoles(account, binding);
+  };
   return {
+    googleBinding: google ? bindingId : undefined,
+    tenantPin: pin,
     provider: makeProvider({
       authorizationEndpoint,
       tokenEndpoint,
@@ -167,17 +187,19 @@ export async function createBrowserOAuthComposition(
     pending: new D1PendingLoginStore(authDatabase),
     sessions: new D1BrowserSessionStore(authDatabase),
     resolveLivePrincipal: async (session) => {
+      if (session.principal.issuer !== issuer) return null;
       const accountId = await resolver.resolveAccountId(session.principal.providerSub);
       if (accountId === null || accountId !== session.principal.accountId) return null;
-      const roles = await resolver.loadRoles(accountId, session.principal.bindingId);
+      const roles = await loadRoles(accountId, session.principal.bindingId);
+      if (!roles.length) return null;
       return { ...session.principal, roles };
     },
     frontDoor: {
       issuer,
-      audience: "pm-service",
+      audience: clientId,
       jwks,
       resolveAccountId: resolver.resolveAccountId,
-      loadRoles: resolver.loadRoles,
+      loadRoles,
     },
     audit: createD1SessionAudit(authDatabase),
     now,

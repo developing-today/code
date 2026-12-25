@@ -25,11 +25,12 @@ const replay = await verifyRunTranscript(bundle, {
   expectedBuildSha256,
   requireEffects: true,
   maxSteps: 4096,
-  maxCpuMs: 100,
   yieldAsync: false,
 });
 const result = points(bundle.header, replay);
 ```
+
+Bound a host verifier by `maxSteps` only. Do not pass `maxCpuMs`: workerd freezes `performance.now()` during synchronous work, so the budget never trips there, and under Node it trips only when the machine is busy, which would make the same run verify on one try and not the next.
 
 Zero is a valid score. Null means no eligible score. A host must also check legal inputs and settings, allowed version, canonical terminal state and disclosure policy. Import the same rule in both the comparison worker and the publisher.
 

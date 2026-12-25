@@ -9,6 +9,10 @@ import tetromino.Well
 import tetromino.Replay
 import tetromino.Score
 
+# ABI reference: targets `../roc-stdio/platform.roc` (3-callback native `x64musl`
+# host ABI in `../roc-stdio/host/src/stdio_host.zig`: `init`, `update`, `view`),
+# distinct from the 16-export `plaza_*` Wasm ABI in `../roc-world/ABI.md`.
+
 Model : { game : Game.State, seed : U64, moves : List(Replay.Move), ghost : List(U64), reply : Str }
 
 program = { init, update, view }
@@ -17,7 +21,7 @@ init : U64 -> Model
 init = |seed| { game: Game.new(seed), seed, moves: [], ghost: [], reply: "Type help for drop commands." }
 
 help : Str
-help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; next; undo; score; save; load <checkpoint>; restart; quit."
+help = "COMMANDS: drop <column 0-9> <spawn|right|reverse|left>; preview <column> <facing>; hide; next; undo; score; breakdown; audit <checkpoint>; seed; challenge <seed>; save; load <checkpoint>; restart; quit."
 
 update : Model, Str -> Model
 update = |model, raw| {
@@ -42,9 +46,21 @@ update = |model, raw| {
                 { ..model, reply: "NEXT ${label}" }
             }
         }
+        ["breakdown"] => {
+            ..model, reply: breakdown("BREAKDOWN", model.seed, model.moves),
+        }
+        ["audit", token] => match parse_checkpoint(token) {
+            Err(_) => { ..model, reply: "ERROR invalid checkpoint" }
+            Ok((seed, moves)) => { ..model, reply: breakdown("AUDIT", seed, moves) }
+        }
         ["score"] => match Score.evaluate(model.seed, model.moves) {
             Err(_) => { ..model, reply: "ERROR current replay cannot be scored" }
             Ok(total) => { ..model, reply: "SCORE points=${U64.to_str(total.points)} lines=${U64.to_str(total.lines)} turns=${U64.to_str(total.turns)}" }
+        }
+        ["seed"] => { ..model, reply: "CHALLENGE ${U64.to_str(model.seed)}" }
+        ["challenge", raw_seed] => match read_seed(raw_seed) {
+            Err(_) => { ..model, reply: "ERROR expected a canonical unsigned 64-bit seed" }
+            Ok(seed) => { ..init(seed), reply: "STARTED challenge ${U64.to_str(seed)}" }
         }
         ["save"] => { ..model, reply: "SAVE ${checkpoint(model)}" }
         ["load", saved] => restore(model, saved)
@@ -151,16 +167,36 @@ checkpoint = |model| {
     "TET1:${U64.to_str(model.seed)}:${moves}"
 }
 
-restore : Model, Str -> Model
-restore = |model, saved| match Str.split_on(saved, ":") {
-    ["TET1", raw_seed, raw_moves] => match (read_seed(raw_seed), read_moves(raw_moves)) {
-        (Ok(seed), Ok(moves)) => match Replay.play(seed, moves) {
-            Err(_) => { ..model, reply: "ERROR checkpoint replay refused" }
-            Ok(proof) => { game: proof.final, seed, moves, ghost: [], reply: "RESTORED" }
+breakdown : Str, U64, List(Replay.Move) -> Str
+breakdown = |title, seed, moves| match Score.audit(seed, moves) {
+    Err(_) => "ERROR checkpoint replay refused"
+    Ok(detail) => Str.join_with([title, " points=", U64.to_str(detail.summary.points),
+        " drop=", U64.to_str(detail.drop_points), " clear=", U64.to_str(detail.clear_points),
+        " lines=", U64.to_str(detail.summary.lines), " turns=", U64.to_str(detail.summary.turns),
+        " singles=", U64.to_str(detail.singles), " doubles=", U64.to_str(detail.doubles),
+        " triples=", U64.to_str(detail.triples), " quads=", U64.to_str(detail.quads),
+        " streak=", U64.to_str(detail.best_clear_streak)], "")
+}
+
+parse_checkpoint : Str -> Try((U64, List(Replay.Move)), [Invalid])
+parse_checkpoint = |saved| {
+    if List.len(Str.to_utf8(saved)) > 794 { Err(Invalid) }
+    else { match Str.split_on(saved, ":") {
+        ["TET1", raw_seed, raw_moves] => match (read_seed(raw_seed), read_moves(raw_moves)) {
+            (Ok(seed), Ok(moves)) => Ok((seed, moves))
+            _ => Err(Invalid)
         }
-        _ => { ..model, reply: "ERROR invalid checkpoint" }
+        _ => Err(Invalid)
+    } }
+}
+
+restore : Model, Str -> Model
+restore = |model, saved| match parse_checkpoint(saved) {
+    Err(_) => { ..model, reply: "ERROR invalid checkpoint" }
+    Ok((seed, moves)) => match Replay.play(seed, moves) {
+        Err(_) => { ..model, reply: "ERROR checkpoint replay refused" }
+        Ok(proof) => { game: proof.final, seed, moves, ghost: [], reply: "RESTORED" }
     }
-    _ => { ..model, reply: "ERROR invalid checkpoint" }
 }
 
 read_seed : Str -> Try(U64, [Invalid])

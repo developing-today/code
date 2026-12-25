@@ -1,4 +1,8 @@
 """Verify the native MML exporter and MIDI file-writing CLI together."""
+# Subprocess CLI smoke harness invoking `export.py` against the native
+# `roc-stdio` binary; invokes no `roc_init`/`roc_update`/`roc_view` callbacks
+# or Wasm32 guest ABI exports directly (see `../roc-stdio/platform.roc`,
+# `../roc-stdio/README.md`, and `../roc-world/ABI.md`).
 
 from pathlib import Path
 import subprocess
@@ -106,3 +110,27 @@ with TemporaryDirectory() as directory:
                              " 08803c00 00ff51030a2c2a 00903e50 08803e00 00ff2f00")
     assert output.read_bytes() == expected, output.read_bytes().hex()
 print("ID_MML_VARIABLE_REPEAT_NATIVE_OK")
+
+with TemporaryDirectory() as directory:
+    path = Path(directory)
+    source = path / "shift.mml"
+    output = path / "shift.mid"
+    source.write_text("c8 t90 d8", encoding="utf-8")
+    command = [sys.executable, str(exporter), str(source), str(output), "--binary", str(binary),
+               "--repeat", "2", "--gap-ticks", "4", "--transpose", "-12"]
+    subprocess.run(command, check=True, capture_output=True, timeout=20)
+    expected = bytes.fromhex("4d546864 00000006 0000 0001 0010 4d54726b 00000040"
+                             " 00ff510307a120 00903050 08803000 00ff51030a2c2a"
+                             " 00903250 08803200 04ff510307a120 00903050"
+                             " 08803000 00ff51030a2c2a 00903250 08803200 00ff2f00")
+    assert output.read_bytes() == expected, output.read_bytes().hex()
+    command[3] = str(path / "outside.mid")
+    command[-1] = "127"
+    invalid = subprocess.run(command, capture_output=True, timeout=20)
+    assert invalid.returncode and b"moves note 1 outside MIDI range" in invalid.stderr, invalid
+    assert not Path(command[3]).exists()
+    command[-1] = "-128"
+    invalid = subprocess.run(command, capture_output=True, timeout=20)
+    assert invalid.returncode and b"pitch shift must be between -127 and 127" in invalid.stderr, invalid
+    assert not Path(command[3]).exists()
+print("ID_MML_NATIVE_TRANSPOSE_OK")

@@ -12,6 +12,11 @@
 # marked corner, or removes the rectangle under the cursor. A rectangle that
 # breaks the rule is drawn with #; a good one with its own letter. The puzzle
 # is solved when the rectangles cover the grid and none shows #.
+import kit.Record
+import kit.Tape
+import lib.RocText
+import lib.RocList
+
 Rect : { r0 : U64, c0 : U64, r1 : U64, c1 : U64 }
 
 Model : {
@@ -44,15 +49,6 @@ seed_count = 90
 
 letters : List(U8)
 letters = Str.to_utf8("abcdefghijklmnopqrstuvwxyz")
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 easy_bank : List(Str)
 easy_bank = [
@@ -112,7 +108,7 @@ deal = |seed, difficulty| {
     bank = if difficulty == 1 { easy_bank } else if difficulty == 2 { normal_bank } else { hard_bank }
     text = Str.to_utf8(List.get(bank, seed % 12) ?? "")
     variant = (seed / 12 + seed) % 8
-    List.map(indices(n * n), |i| {
+    List.map(RocList.indices(n * n), |i| {
         r0 = i / n
         c0 = i % n
         r1 = if variant % 2 == 1 { c0 } else { r0 }
@@ -139,7 +135,7 @@ init = |seed| start(seed, 2)
 ## ---- rules -----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 holds : Rect, U64, U64 -> Bool
 holds = |q, r, c| r >= q.r0 and r <= q.r1 and c >= q.c0 and c <= q.c1
@@ -154,7 +150,7 @@ overlaps = |a, b| !(a.r1 < b.r0 or b.r1 < a.r0 or a.c1 < b.c0 or b.c1 < a.c0)
 rect_ok : Model, Rect -> Bool
 rect_ok = |m, q| {
     n = side(m.difficulty)
-    found = List.keep_if(List.map(indices(n * n), |i| if holds(q, i / n, i % n) { List.get(m.clues, i) ?? 0 } else { 0 }), |v| v != 0)
+    found = List.keep_if(List.map(RocList.indices(n * n), |i| if holds(q, i / n, i % n) { List.get(m.clues, i) ?? 0 } else { 0 }), |v| v != 0)
     List.len(found) == 1 and (List.first(found) ?? 0) == area(q)
 }
 
@@ -234,7 +230,7 @@ erase = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -270,7 +266,7 @@ glyph = |m, r, c| {
             "."
         } else {
             q = List.get(m.rects, k) ?? { r0: 0, c0: 0, r1: 0, c1: 0 }
-            if rect_ok(m, q) { as_text([List.get(letters, k % 26) ?? 97]) } else { "#" }
+            if rect_ok(m, q) { RocText.text_of([List.get(letters, k % 26) ?? 97]) } else { "#" }
         }
     }
 }
@@ -278,7 +274,7 @@ glyph = |m, r, c| {
 board : Model -> Str
 board = |m| {
     n = side(m.difficulty)
-    Str.join_with(List.map(indices(n), |r| Str.join_with(List.map(indices(n), |c| if c == m.cx and r == m.cy { "[${glyph(m, r, c)}]" } else { " ${glyph(m, r, c)} " }), "")), "\n")
+    Str.join_with(List.map(RocList.indices(n), |r| Str.join_with(List.map(RocList.indices(n), |c| if c == m.cx and r == m.cy { "[${glyph(m, r, c)}]" } else { " ${glyph(m, r, c)} " }), "")), "\n")
 }
 
 ## The message line is worked out from the state, so a replay shows the same.
@@ -302,38 +298,23 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"shikaku\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Shikaku ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"presses\":${m.presses.to_str()},\"clues\":${clue_count(m).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "shikaku", title: "Shikaku", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "presses", value: m.presses }, { name: "clues", value: clue_count(m) }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the puzzle, the cursor and every rectangle.
 snapshot : Model -> Str
-snapshot = |m| "SK1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("SK1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("SK1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "SK1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

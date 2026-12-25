@@ -2,15 +2,13 @@
   box-sizing: border-box;
 }
 :root {
-  --ink: #122940;
-  --teal: #106258;
+  --ink: var(--id-text, #122940);
+  --teal: var(--id-accent, #106258);
   --frost: #aaf2d3;
-  --rule: #cbdedc;
+  --rule: var(--id-border, #cbdedc);
   color: var(--ink);
-  background: #e7f1ed;
-  font:
-    100% / 1.5 system-ui,
-    sans-serif;
+  background: var(--id-bg, #e7f1ed);
+  font: 100% / 1.5 var(--id-font, system-ui, sans-serif);
 }
 body {
   margin: 0;
@@ -18,6 +16,9 @@ body {
     radial-gradient(ellipse at 72% -9rem, #366079 0, transparent 38rem) top / 100% 24rem no-repeat,
     linear-gradient(#102942 0 24rem, transparent 24rem);
   min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
 }
 header,
 main {
@@ -210,10 +211,12 @@ button {
   color: var(--frost);
   border-color: #8daaa9;
 }
-button:hover:enabled {
-  color: var(--ink);
-  background: #ffce92;
-  border-color: #e7a55e;
+@media (hover: hover) {
+  button:hover:enabled {
+    color: var(--ink);
+    background: #ffce92;
+    border-color: #e7a55e;
+  }
 }
 button:disabled {
   opacity: 0.44;
@@ -391,4 +394,44 @@ legend {
     font-size: 0.88rem;
     padding: 0.4rem;
   }
+}
+
+/* Keep Crew Calls' light card surface, dark navy hero band, and links readable when
+   community/appearance.css is injected after style.css with any Launchpad theme. */
+html[data-id-theme][data-id-theme] {
+  color-scheme: light;
+  --ink: #122940;
+  --teal: #106258;
+  --frost: #aaf2d3;
+  --rule: #cbdedc;
+  background-color: #e7f1ed;
+  color: #122940;
+}
+html[data-id-theme][data-id-theme] body {
+  background-color: #e7f1ed;
+  color: #122940;
+}
+html[data-id-theme][data-id-theme] body h2 {
+  color: #122940;
+  text-shadow: none;
+}
+html[data-id-theme][data-id-theme] body .hero h2 {
+  color: #fffdf2;
+}
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: #106258;
+}
+html[data-id-theme][data-id-theme] body header a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+  color: #f9fff9;
+}
+html[data-id-theme][data-id-theme] body button.primary,
+html[data-id-theme][data-id-theme] body button.primary:hover {
+  background: #106258;
+  border-color: #106258;
+  color: #ffffff;
+}
+html[data-id-theme][data-id-theme] body :focus-visible,
+html[data-id-theme][data-id-theme] body .choices input:focus-visible + span {
+  outline: 0.2rem solid #dc6528;
+  outline-offset: 0.13rem;
 }

@@ -1,13 +1,16 @@
 # The Workers, as one platform
 
-This repository holds twenty-four Cloudflare Workers (registry
-re-derived 2026-12-02 at `09ddc2b`, following #17422 + #17455 + #17664).
-The registry records twenty in service and four not deployed. Nineteen
-in-service entries use Actions release workflows; atlas-search
-is the only one that still has a by-hand release path. That path does not
+This repository holds thirty-two Cloudflare Workers (registry counts
+verified 2026-12-22 at `b1c2bdd`). The registry records thirty in
+service and two not deployed (`id-worker-poc` and `id-d1-journal-poc`).
+Twenty-six in-service entries use Actions release workflows (including
+`atlas-search` via `atlas-search-worker-deploy.yml` and `pkarr` via
+`pkarr-worker-auto-release.yml`); four in-service entries still use
+by-hand release paths (`agent-inbox`, `webhook-gateway`,
+`webhook-gateway-sink`, and `ledger-svc`). By-hand release paths do not
 automatically refresh `lastDeployedCommit` in the registry.
 
-[`workers.json`](workers.json) lists all twenty-four: where each lives,
+[`workers.json`](workers.json) lists all thirty-two: where each lives,
 what it does, whether it is in service, how it gets there, and what
 joining the platform means for it. The PM app's Platform screen (More,
 Platform) is drawn from that file, read from the repository by the
@@ -40,11 +43,15 @@ developing-today/code#13504.
 ## Keeping the list true
 
 `workers.test.ts` holds the list to the repository: every tracked
-wrangler file is in it under its own name and directory, nothing is in
-it that is not in the repository, and a workflow it names exists, can
-be started by hand and works in that Worker's directory. It runs with
-the nightly pm-stack tests. A Worker added, moved or renamed without
-the list being told fails there.
+wrangler file (plus tracked non-wrangler prebuilt manifest generators,
+currently `pkgs/bedside-and-away/external/cf-build.mjs` for
+`bedside-and-away-backend`) is in it under its own name and directory,
+nothing is in it that is not in the repository, a workflow it names
+exists, can be started by hand and works in that Worker's directory,
+and `not deployed` or internal-only RPC Workers (`workers_dev = false`,
+`WorkerEntrypoint`, no default `fetch` export — currently `ledger-svc`)
+carry `address: null`. It runs with the nightly pm-stack tests. A
+Worker added, moved or renamed without the list being told fails there.
 
 `state` is not something the repository can know. It was checked from
 outside on the day in `checked` by asking each Worker's address: one
@@ -55,23 +62,32 @@ schedule (#15793, steps 1–2 of #13494): it asks each by the binding
 for the commit it was deployed from — a Worker cannot ask another on
 the same account by its public address without a setting the console
 does not have — and keeps the answers, shown in its health answer.
-The edge now holds a binding to every Worker this list says is in
-service, so its checks cover the whole in-service list; the
+The edge holds a service binding (`WORKER_BINDINGS` in
+`pm-stack/console/edge/src/worker-checks.ts` and `services` in
+`pm-stack/console/edge/wrangler.jsonc`) to every public HTTP in-service
+Worker other than itself (28 bindings plus its own self record, covering
+29 of the 30 in-service Workers); internal-only RPC Workers
+(`RPC_ONLY_WORKERS`, currently `ledger-svc`) have no default `fetch`
+handler and intentionally carry no HTTP probe binding, while the
 hand-written `state` still covers the Workers that are not deployed,
 which have nothing to ask. The Platform screen drawing the edge's
 checks in its place is step 3 of #13494.
 
 The Platform screen says "last deploy" only for a Worker whose list
-entry has `"runDeploys": true`: its workflow, when it succeeds, has put
-the commit it ran on into service (the PM console's does: it uploads,
-puts in service, checks, and fails otherwise). Where a deploy goes in
-steps (the pkarr door uploads a version in one run and promotes it in
-another) a run that succeeded is shown as a run, and nothing is claimed
-about what is serving.
+entry has `"runDeploys": true` (currently only `pm-console-edge`): its
+workflow, when it succeeds, has put the commit it ran on into service
+(the PM console's does: it uploads, puts in service, checks, and fails
+otherwise). Where a deploy goes in steps or requires manual promotion
+(for example, `bedside-and-away-release.yml` or operator-recovery
+workflows), a run that succeeded is shown as a run, and nothing is
+claimed about what is serving.
 
 ## Adding a Worker
 
 Add it to `workers.json` in the same change that adds its wrangler
 file: `name` as in that file, `path` its directory, `group` what it
 belongs to, `state` and `deploy` as they are, `workflow` when Actions
-deploys it (and `runDeploys` when a run that succeeds is a deploy), `address` when it is in service, and `next` in a sentence.
+deploys it (and `runDeploys` when a run that succeeds is a deploy),
+`address` when it is in service and exposes a public HTTP surface
+(`null` when not deployed or internal RPC-only), and `next` in a
+sentence.

@@ -5,6 +5,11 @@ app [program] {
 
 import sudoku.Grid
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts a 4x4 puzzle (ignoring the host `U64` seed/mode code), bounds `CS1`
+## checkpoints to 87 UTF-8 bytes / 64 undo entries, and emits plain text from `view`.
+
 Model : { side : U64, board : List(U8), history : List(List(U8)), won : Bool, reply : Str }
 
 program = { init, update, view }
@@ -72,7 +77,7 @@ update = |model, raw| {
         ["puzzle", "9"] => start(9)
         ["puzzle", _] => { ..model, reply: "ERROR choose puzzle 4 or puzzle 9" }
         ["quit"] => { ..model, reply: "BYE cage-sudoku" }
-        ["help"] => { ..model, reply: "puzzle 4|9; set <cell> <digit>; clear <cell>; cages; cage <number>; save; load <checkpoint>; undo; check; restart; quit. * marks a clue." }
+        ["help"] => { ..model, reply: "puzzle 4|9; set <cell> <digit>; clear <cell>; candidates <cell>; cages; cage <number>; save; load <checkpoint>; undo; check; restart; quit. * marks a clue." }
         ["check"] => {
             remaining = List.len(List.keep_if(model.board, |digit| digit == 0))
             { ..model, reply: if model.won { "SOLVED" } else { Str.join_with(["EMPTY ", U64.to_str(remaining)], "") } }
@@ -91,11 +96,35 @@ update = |model, raw| {
         ["save"] => { ..model, reply: Str.join_with(["SAVE ", encode(model)], "") }
         ["load", token] => load(model, token)
         ["undo"] => undo(model)
+        ["candidates", cell] => { ..model, reply: candidates(model, cell) }
         ["clear", cell] => edit(model, cell, "0")
         ["set", cell, digit] => edit(model, cell, digit)
         [] => model
         _ => { ..model, reply: "Unknown command. Type help." }
     }
+}
+
+candidates : Model, Str -> Str
+candidates = |model, raw| match number(raw) {
+    Err(_) => "ERROR expected a cell index"
+    Ok(index) => if index >= model.side * model.side { "ERROR cell out of range" }
+        else if (List.get(board_clues(model.side), index) ?? 0) != 0 { "ERROR fixed clue" }
+        else if (List.get(model.board, index) ?? 0) != 0 { "Clear the cell before previewing candidates." }
+        else {
+            digits = List.map_with_index(List.repeat(0.U8, model.side), |_, i| U64.to_u8_wrap(i + 1))
+            groups = board_cages(model.side)
+            allowed = List.keep_if(digits, |digit| {
+                trial = List.map_with_index(model.board, |old, i| if i == index { digit } else { old })
+                match Grid.check(model.side, groups, trial) {
+                    Ok(_) => Bool.True
+                    Err(_) => Bool.False
+                }
+            })
+            options = if List.len(allowed) == 0 { "none" } else {
+                Str.join_with(List.map(allowed, |digit| U64.to_str(U8.to_u64(digit))), " ")
+            }
+            Str.join_with(["CANDIDATES ", U64.to_str(index), ": ", options], "")
+        }
 }
 
 edit : Model, Str, Str -> Model

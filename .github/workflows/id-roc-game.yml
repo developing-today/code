@@ -143,6 +143,9 @@ jobs:
       - name: Roc module tests
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-test.sh
 
+      - name: Every app entrypoint compiles and every app and shared package passes its tests
+        run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-check-apps.sh --jobs 4 --tests
+
       - name: Game tests (incl. the playthrough smoke expects)
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/space-invaders/program/main.roc
 
@@ -274,6 +277,12 @@ jobs:
       - name: Harbor Hex tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/program/main.roc
 
+      - name: Quiet March tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/quiet-march/program/main.roc
+
+      - name: Hnefatafl rules-core oracles
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc
+
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
 
@@ -292,6 +301,9 @@ jobs:
       - name: Mancala tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/mancala/program/main.roc
 
+      - name: Mirror Lasers deterministic model tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/mirror-lasers/program/main.roc
+
       - name: Go tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/go/program/main.roc
 
@@ -301,11 +313,26 @@ jobs:
       - name: Farkle tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/farkle/program/main.roc
 
+      - name: Fillomino tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/fillomino/game/main.roc
+
+      - name: Fish Tank tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/fish-tank-sim/game/main.roc
+
+      - name: Faultline tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/faultline/game/main.roc
+
       - name: Craps tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/craps/program/main.roc
 
       - name: Paddle Ball tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/paddle-ball/program/main.roc
+
+      - name: Snake Arena tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/snake-arena/game/main.roc
+
+      - name: Tetromino Well tests (lane-QU)
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/tetromino-well/game/main.roc
 
       - name: Bricks tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bricks/program/main.roc
@@ -327,6 +354,9 @@ jobs:
 
       - name: Basalt Borough game tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
+
+      - name: Cart Runner replay and restore tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
 
       - name: Codenames tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/program/main.roc
@@ -363,6 +393,15 @@ jobs:
 
       - name: Build Mancala to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/mancala/program/build.sh
+
+      - name: Build Mirror Lasers world to wasm (pinned Roc toolchain)
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/program/build.sh
+
+      - name: Build Mirror Lasers web adapter to wasm
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/web/build.sh
+
+      - name: Build Mirror Lasers stdio adapter
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/stdio/build.sh
 
       - name: Build Go to wasm (pinned Roc toolchain)
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/go/program/build.sh
@@ -498,6 +537,9 @@ jobs:
       - name: Drive all 4 built *-web.wasm modules through web/runtime.mjs
         run: node pkgs/id/examples/roc-web-wasm/test/smoke.mjs
 
+      - name: Check every built web app against the shared contract
+        run: node pkgs/id/examples/roc-web-wasm/test/web-contract.mjs
+
       - name: Run roc-web-wasm renderer tests
         run: node --test pkgs/id/examples/roc-web-wasm/test/renderer.test.mjs
 
@@ -506,6 +548,9 @@ jobs:
 
       - name: Verify compiled Study Cards Web and stdio hosts
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh
+
+      - name: Verify Stitch & Row Counter adapters and browser acceptance
+        run: nix develop ./pkgs/id --command bash -c 'bash pkgs/id/apps/stitch-row-counter/verify.sh && bash pkgs/id/apps/stitch-row-counter/verify-browser.sh'
 
       - name: Record the standalone web modules in the job summary
         run: |

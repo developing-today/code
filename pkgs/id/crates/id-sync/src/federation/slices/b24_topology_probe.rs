@@ -163,6 +163,18 @@ pub enum RespondError {
     Expired,
 }
 
+impl RespondError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotForMe => "not_for_me",
+            Self::BadSignature => "bad_signature",
+            Self::Expired => "expired",
+        }
+    }
+}
+
 /// Answer `request` as `responder`, checking it under `prober_key`.
 pub fn respond(
     key: &SigningKey,
@@ -234,6 +246,26 @@ pub enum ProbeError {
     BadSignature,
 }
 
+impl ProbeError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::UnknownPeer => "unknown_peer",
+            Self::InFlight => "in_flight",
+            Self::Unsolicited => "unsolicited",
+            Self::WrongProber => "wrong_prober",
+            Self::WrongScope => "wrong_scope",
+            Self::WrongNonce => "wrong_nonce",
+            Self::WrongRequest => "wrong_request",
+            Self::BadTime => "bad_time",
+            Self::Late => "late",
+            Self::BadSignature => "bad_signature",
+        }
+    }
+}
+
 /// Why a probe could not be configured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigError {
@@ -241,6 +273,17 @@ pub enum ConfigError {
     SelfProbe,
     /// Timeout and TTL must be positive.
     ZeroDuration,
+}
+
+impl ConfigError {
+    /// Stable lowercase label for logs and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SelfProbe => "self_probe",
+            Self::ZeroDuration => "zero_duration",
+        }
+    }
 }
 
 /// One piece of probe evidence about a peer.
@@ -252,6 +295,20 @@ pub struct Evidence {
     pub observed_at: u64,
     /// When the evidence stops counting.
     pub expires_at: u64,
+}
+
+impl Evidence {
+    /// Whether this evidence is still valid at `now`.
+    #[must_use]
+    pub const fn is_fresh(self, now: u64) -> bool {
+        now < self.expires_at
+    }
+
+    /// Remaining validity window in seconds at `now`, saturating at zero.
+    #[must_use]
+    pub const fn remaining_ttl(self, now: u64) -> u64 {
+        self.expires_at.saturating_sub(now)
+    }
 }
 
 /// A node's prober for one scope.
@@ -459,5 +516,125 @@ impl Prober {
     /// Whether a probe to `peer` is in flight.
     pub fn in_flight(&self, peer: &str) -> bool {
         self.in_flight.contains_key(peer)
+    }
+
+    /// Whether probing is currently enabled.
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Number of configured target peers.
+    #[must_use]
+    pub fn peer_count(&self) -> usize {
+        self.peers.len()
+    }
+
+    /// Number of probes currently in flight.
+    #[must_use]
+    pub fn in_flight_count(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    /// Number of peers with non-expired probe evidence at `now`.
+    #[must_use]
+    pub fn fresh_evidence_count(&self, now: u64) -> usize {
+        self.evidence.values().filter(|e| e.is_fresh(now)).count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_labels_are_stable() {
+        assert_eq!(RespondError::NotForMe.as_str(), "not_for_me");
+        assert_eq!(RespondError::BadSignature.as_str(), "bad_signature");
+        assert_eq!(RespondError::Expired.as_str(), "expired");
+
+        assert_eq!(ProbeError::Disabled.as_str(), "disabled");
+        assert_eq!(ProbeError::UnknownPeer.as_str(), "unknown_peer");
+        assert_eq!(ProbeError::InFlight.as_str(), "in_flight");
+        assert_eq!(ProbeError::Unsolicited.as_str(), "unsolicited");
+        assert_eq!(ProbeError::WrongProber.as_str(), "wrong_prober");
+        assert_eq!(ProbeError::WrongScope.as_str(), "wrong_scope");
+        assert_eq!(ProbeError::WrongNonce.as_str(), "wrong_nonce");
+        assert_eq!(ProbeError::WrongRequest.as_str(), "wrong_request");
+        assert_eq!(ProbeError::BadTime.as_str(), "bad_time");
+        assert_eq!(ProbeError::Late.as_str(), "late");
+        assert_eq!(ProbeError::BadSignature.as_str(), "bad_signature");
+
+        assert_eq!(ConfigError::SelfProbe.as_str(), "self_probe");
+        assert_eq!(ConfigError::ZeroDuration.as_str(), "zero_duration");
+    }
+
+    #[test]
+    fn evidence_freshness_and_remaining_ttl() {
+        let ev = Evidence {
+            status: LinkStatus::Reachable,
+            observed_at: 100,
+            expires_at: 160,
+        };
+        assert!(ev.is_fresh(100));
+        assert!(ev.is_fresh(159));
+        assert!(!ev.is_fresh(160));
+        assert_eq!(ev.remaining_ttl(125), 35);
+        assert_eq!(ev.remaining_ttl(160), 0);
+        assert_eq!(ev.remaining_ttl(200), 0);
+    }
+
+    #[test]
+    fn prober_state_counters_track_lifecycle() {
+        let prober_key = SigningKey::from_bytes(&[1u8; 32]);
+        let peer_key = SigningKey::from_bytes(&[2u8; 32]);
+        let mut peers = BTreeMap::new();
+        peers.insert("peer-b".to_owned(), peer_key.verifying_key());
+
+        let config = ProbeConfig {
+            interval: 30,
+            jitter: 5,
+            timeout: 10,
+            ttl: 60,
+        };
+        let Ok(mut prober) = Prober::new(
+            "peer-a".to_owned(),
+            prober_key.clone(),
+            "scope-1".to_owned(),
+            config,
+            peers,
+            100,
+        ) else {
+            assert!(false, "expected valid prober config");
+            return;
+        };
+
+        assert!(prober.is_enabled());
+        assert_eq!(prober.peer_count(), 1);
+        assert_eq!(prober.in_flight_count(), 0);
+        assert_eq!(prober.fresh_evidence_count(100), 0);
+
+        let Ok(req) = prober.start("peer-b", [7u8; 32], 100) else {
+            assert!(false, "expected probe start to succeed");
+            return;
+        };
+        assert_eq!(prober.in_flight_count(), 1);
+
+        let Ok(resp) = respond(&peer_key, "peer-b", &req, &prober_key.verifying_key(), 102) else {
+            assert!(false, "expected probe respond to succeed");
+            return;
+        };
+        assert_eq!(prober.receive(&resp, 103), Ok(()));
+        assert_eq!(prober.in_flight_count(), 0);
+        assert_eq!(prober.fresh_evidence_count(103), 1);
+        assert_eq!(prober.fresh_evidence_count(163), 0);
+
+        prober.disable();
+        assert!(!prober.is_enabled());
+        assert_eq!(prober.fresh_evidence_count(103), 0);
+        assert_eq!(prober.peer_count(), 1);
+
+        prober.enable(200);
+        assert!(prober.is_enabled());
     }
 }

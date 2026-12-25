@@ -224,6 +224,53 @@ BitBoard := { mask : U64 }.{
         }
     }
 
+    PathFailure := [Outside, Unreachable, OverBudget].{}
+
+    ## One shortest cardinal route, including both endpoints and choosing
+    ## the lowest row-major slot at each tie. No partial path on refusal.
+    shortest_path : U64, BitBoard, BitBoard, U64 -> Try(List(U64), PathFailure)
+    shortest_path = |at, destinations, passable, max_cells| match insert(empty, at) {
+        Err(_) => Err(PathFailure.Outside)
+        Ok(start) => {
+            goals = intersect(destinations, passable)
+            if (intersect(start, passable)).mask == 0 or goals.mask == 0 { Err(PathFailure.Unreachable) }
+            else { match path_layers(start, passable, goals, goals, []) {
+                Err(reason) => Err(reason)
+                Ok(layers) => if List.len(layers) + 1 > max_cells { Err(PathFailure.OverBudget) }
+                    else { walk_path(start, layers, [at]) }
+            } }
+        }
+    }
+
+    path_layers : BitBoard, BitBoard, BitBoard, BitBoard, List(BitBoard) -> Try(List(BitBoard), PathFailure)
+    path_layers = |start, passable, frontier, seen, nearer| {
+        if frontier.mask == 0 { Err(PathFailure.Unreachable) }
+        else if (intersect(frontier, start)).mask != 0 { Ok(nearer) }
+        else {
+            next = unseen_neighbors(frontier, passable, seen)
+            path_layers(start, passable, next, union(seen, next), List.concat([frontier], nearer))
+        }
+    }
+
+    walk_path : BitBoard, List(BitBoard), List(U64) -> Try(List(U64), PathFailure)
+    walk_path = |current, layers, path| match List.get(layers, 0) {
+        Err(_) => Ok(path)
+        Ok(layer) => match first_path_slot((intersect(neighbors(current), layer)).mask, 0) {
+            Err(reason) => Err(reason)
+            Ok(next) => match insert(empty, next) {
+                Err(_) => Err(PathFailure.Unreachable)
+                Ok(point) => walk_path(point, List.drop_first(layers, 1), List.append(path, next))
+            }
+        }
+    }
+
+    first_path_slot : U64, U64 -> Try(U64, PathFailure)
+    first_path_slot = |mask, offset| {
+        if mask == 0 { Err(PathFailure.Unreachable) }
+        else if U64.bitwise_and(mask, 1) != 0 { Ok(offset) }
+        else { first_path_slot(U64.shr_zf_wrap(mask, 1), offset + 1) }
+    }
+
     first_hit : BitBoard, BitBoard, BitBoard, BitBoard, U64 -> Try({ steps : U64, cells : BitBoard }, [Unreachable])
     first_hit = |seen, frontier, goal, passable, steps| {
         hits = intersect(frontier, goal)

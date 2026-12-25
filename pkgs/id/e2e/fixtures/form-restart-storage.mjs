@@ -1,15 +1,20 @@
 // Browser-only boundary: no receiving host and no acknowledgement are simulated.
-// Run with an actual compiled world-form.ts module and Playwright Chromium.
+// Run with an actual compiled world-form.ts module and Playwright.
+// Pass chromium (default) or webkit as the optional second CLI argument.
+// Both use a fresh temporary profile and reopen it in a second process.
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "@playwright/test";
+import { chromium, webkit } from "@playwright/test";
 
 const bundlePath = process.argv[2];
 assert.ok(bundlePath, "pass the compiled world-form module");
+const engine = process.argv[3] ?? "chromium";
+assert.ok(engine === "chromium" || engine === "webkit", "browser must be chromium or webkit");
+const browser = engine === "webkit" ? webkit : chromium;
 const bundle = await readFile(bundlePath);
 const pageHtml = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Local form fixture</title>
 <main></main>
@@ -59,7 +64,7 @@ try {
     await page.waitForFunction(() => window.fixture !== undefined);
     return page;
   };
-  const firstProcess = await chromium.launchPersistentContext(profile, { headless: true });
+  const firstProcess = await browser.launchPersistentContext(profile, { headless: true });
   let original;
   try {
     const first = await show(firstProcess, 4, tokens[0]);
@@ -75,7 +80,7 @@ try {
     await firstProcess.close();
   }
 
-  const restartedProcess = await chromium.launchPersistentContext(profile, { headless: true });
+  const restartedProcess = await browser.launchPersistentContext(profile, { headless: true });
   try {
     const reopened = await show(restartedProcess, 4, tokens[1]);
     const field = reopened.locator('[data-world-form-field="summary"]');
@@ -93,6 +98,7 @@ try {
     await restartedProcess.close();
   }
   console.log("FORM_WHOLE_BROWSER_RESTART_ORACLE_PASSED");
+  console.log("FORM_WHOLE_BROWSER_RESTART_ENGINE=" + engine);
 } finally {
   if (server.listening) {
     const closed = once(server, "close");

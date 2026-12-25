@@ -57,3 +57,7 @@ model (`AsyncRead`/`AsyncWrite`) is unsound on future cancellation:
 3. **Probe Kernel Opcodes at Startup**: When using `io-uring` directly, inspect kernel
    support via `Probe` before enabling advanced opcodes and fall back cleanly if `ENOSYS`
    or `EPERM` is returned.
+| Crate | Abstraction Level | Key Primitives & Requirements | Ownership / Threading Model |
+| --- | --- | --- | --- |
+| **`tokio-uring`** | High-level async runtime wrapper over Tokio + `io_uring` | `tokio_uring::start`, `File::read_at` / `write_at`, `close().await`; requires **Linux kernel 5.10+** | Runs a `current-thread` runtime; most resource types are `!Sync`; scale via thread-per-core |
+| **`io-uring`** | Low-level safe/unsafe Linux ring bindings | `SubmissionQueue`, `CompletionQueue`, `Submitter`, `Probe`, `opcode`; prebuilt bindings for `x86_64`, `aarch64`, `riscv64`, `loongarch64`, `powerpc64` | Caller manages ring lifecycles, SQE submission, and buffer pinning invariants directly |

@@ -247,3 +247,59 @@ expect match (Checkpoint.decode("PM1:00:0:0:0:1234563456125612341234563456125612
         Err(Checkpoint.Failure.BadFormat), Err(Checkpoint.Failure.BadBoard)) => Bool.True
     _ => Bool.False
 }
+
+swap_pairs : List(Hint.Move) -> List((U64, U64))
+swap_pairs = |moves| List.map(moves, |move| (move.from_cell, move.to_cell))
+
+expect match Hint.all({ columns: 3, rows: 2 }, [1, 2, 1, 3, 1, 4]) {
+    Ok(moves) => swap_pairs(moves) == [(1, 4)]
+    _ => Bool.False
+}
+
+expect match (Hint.all({ columns: 2, rows: 2 }, [1, 2, 3, 4]),
+    Hint.all({ columns: 3, rows: 1 }, [1, 1, 1]), Hint.all({ columns: 8, rows: 8 }, [])) {
+    (Ok([]), Err(Hint.Failure.PendingMatches), Err(Hint.Failure.BadBoard(Runs.Failure.InvalidTiles))) => Bool.True
+    _ => Bool.False
+}
+
+listing_board : List(U8)
+listing_board = [1, 2, 1, 4, 5, 6, 3, 1, 5, 6, 1, 2, 5, 6, 1, 2, 3, 4,
+    1, 2, 3, 4, 5, 6, 3, 4, 5, 6, 1, 2, 5, 6, 1, 2, 3, 4]
+
+expect {
+    board : Runs.Bounds
+    board = { columns: 6, rows: 6 }
+    match (Hint.first(board, listing_board), Hint.all(board, listing_board)) {
+        (Ok(Hint.Choice.Found(first)), Ok(moves)) => List.len(moves) > 0 and
+            List.take_first(swap_pairs(moves), 1) == [(first.from_cell, first.to_cell)]
+        _ => Bool.False
+    }
+}
+
+expect {
+    board : Runs.Bounds
+    board = { columns: 6, rows: 6 }
+    cells = List.map_with_index(listing_board, |_, i| i)
+    oracle = List.fold(cells, [], |found, a| List.fold(cells, found, |acc, b| {
+        adjacent = (b / 6 == a / 6 and b % 6 == a % 6 + 1) or (b % 6 == a % 6 and b / 6 == a / 6 + 1)
+        if adjacent { match Turn.swap(board, listing_board, a, b) {
+            Ok(_) => List.append(acc, (a, b))
+            Err(_) => acc
+        } } else { acc }
+    }))
+    match Hint.all(board, listing_board) {
+        Ok(moves) => swap_pairs(moves) == oracle
+        _ => Bool.False
+    }
+}
+
+expect {
+    board : Runs.Bounds
+    board = { columns: 8, rows: 8 }
+    alternating = List.map_with_index(List.repeat(0.U8, 64), |_, i| if (i / 8 + i % 8) % 2 == 0 { 1 } else { 2 })
+    match Hint.all(board, alternating) {
+        Ok(moves) => List.len(moves) > 0 and List.len(moves) <= 112 and
+            List.all(moves, |move| move.from_cell < move.to_cell and move.to_cell < 64)
+        _ => Bool.False
+    }
+}

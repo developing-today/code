@@ -1,4 +1,6 @@
 """Exercise the native terminal application through its public commands."""
+# Native stdio smoke test for `main.roc`/`build.sh` on `../roc-stdio/platform.roc`;
+# invokes no Wasm guest ABI exports (see `../roc-world/ABI.md` for Wasm32 ABI v1).
 
 from pathlib import Path
 import re
@@ -131,3 +133,25 @@ assert "ERROR invalid checkpoint" in limit and "RESTORED" in limit, limit
 assert "Checkpoint turn limit; undo or restart." in limit and "SAVE " + large in limit, limit
 assert "SAVE AX1:1:" + ",".join(moves[:-1]) in limit, limit
 print("ID_AXIOM_CHECKPOINT_OK")
+
+commands = ("preview word 4 5", "preview word 12 7", "save", "undo", "word 12 7",
+            "preview e", "e", "preview e", "save", "e", "preview w", "undo", "quit")
+result = subprocess.run(
+    [str(native)], input="\n".join(commands) + "\n", check=True,
+    capture_output=True, text=True, timeout=20,
+)
+preview = [part.splitlines() for part in
+           re.split(r"(?m)(?=^AXIOM BLOCKS )", result.stdout)
+           if part.startswith("AXIOM BLOCKS ")]
+assert len(preview) == len(commands) + 1, preview
+assert preview[1][-1] == "PREVIEW: ERROR word shift refused" and preview[1][:-1] == fresh[:-1], preview
+assert preview[2][-1].startswith("PREVIEW: WORD shifted rules=3;") and preview[2][:-1] == fresh[:-1], preview
+assert preview[3][-1] == "SAVE AX1:1:-" and preview[4][-1] == "Nothing to undo.", preview
+assert preview[5] == rule and preview[6][:-1] == rule[:-1], preview
+assert preview[6][-1] == "PREVIEW: MOVE accepted rules=3; AVATAR@11 CRATE@12 GATE@12", preview
+assert preview[7] == first and preview[8][:-1] == first[:-1], preview
+assert preview[8][-1].startswith("PREVIEW: WON:") and preview[8][-1].endswith("AVATAR@12 CRATE@13 GATE@12"), preview
+assert preview[9][-1] == "SAVE AX1:1:12.7,e" and preview[10] == won, preview
+assert preview[11][-1] == "PREVIEW: Already won. Type restart.", preview
+assert preview[12][:-1] == first[:-1] and preview[12][-1] == "UNDONE", preview
+print("ID_AXIOM_PREVIEW_OK")

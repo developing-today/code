@@ -13,8 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/developing-today/code/pkgs/mcpx/internal/api"
 	"github.com/developing-today/code/pkgs/mcpx/internal/defaults"
 	"github.com/developing-today/code/pkgs/mcpx/internal/diagnose"
+	operationintent "github.com/developing-today/code/pkgs/mcpx/internal/intent"
 	"github.com/developing-today/code/pkgs/mcpx/internal/logging"
 	"github.com/developing-today/code/pkgs/mcpx/internal/recipes"
 	"github.com/developing-today/code/pkgs/mcpx/internal/scripting"
@@ -372,9 +374,11 @@ type resolution struct {
 	Result       *ExecResult           `json:"result,omitempty"`
 	// Elicit is the question mcpx raised to fill in what was missing, so a
 	// caller can answer it or look up why nobody did.
-	Elicit     string              `json:"elicit,omitempty"`
-	Candidates []recipes.Candidate `json:"candidates,omitempty"`
-	Generated  bool                `json:"generated,omitempty"`
+	Elicit              string                         `json:"elicit,omitempty"`
+	Candidates          []recipes.Candidate            `json:"candidates,omitempty"`
+	OperationPlan       *operationintent.OperationPlan `json:"operationPlan,omitempty"`
+	OperationCandidates []operationintent.Candidate    `json:"operationCandidates,omitempty"`
+	Generated           bool                           `json:"generated,omitempty"`
 	// Model says where the script came from: a recipe, sampling, or nothing.
 	Model   string `json:"model,omitempty"`
 	Message string `json:"message,omitempty"`
@@ -483,6 +487,7 @@ func (s *Server) resolveRecipe(r *http.Request, rec recipes.Recipe,
 func (s *Server) handleIntent(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Prompt       string         `json:"prompt"`
+		Scope        string         `json:"scope"`
 		Autonomy     string         `json:"autonomy"`
 		Placeholders map[string]any `json:"placeholders"`
 		Session      string         `json:"session"`
@@ -497,6 +502,10 @@ func (s *Server) handleIntent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("prompt is required"))
 		return
 	}
+	if req.Scope != "" && req.Scope != "recipes" && req.Scope != "ops" {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("scope must be recipes or ops, got %q", req.Scope))
+		return
+	}
 	// The caller's own policy, per request: its prompt.autonomy from the
 	// environment, a flag or PUT /v1/settings arrives on this request, not
 	// in the files the daemon read when it started. Reading the startup
@@ -507,6 +516,26 @@ func (s *Server) handleIntent(w http.ResponseWriter, r *http.Request) {
 	level, err := promptAutonomy(cs, req.Autonomy, "")
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if req.Scope == "ops" {
+		ops := api.Ops()
+		candidates := operationintent.Match(ops, req.Prompt, pol.RecipeLimit)
+		out := resolution{OperationCandidates: candidates}
+		out.setLevel(level)
+		if !settings.AutonomyAtLeast(level.Value, "propose") {
+			out.Message = "autonomy is " + level.Value + ", which does not permit returning an operation plan (autonomy.max)"
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+		if plan, ok := operationintent.Decide(ops, candidates,
+			pol.RecipeMinScore, pol.RecipeMatchMargin); ok {
+			out.OperationPlan = plan
+			out.Message = "plan only: no operation was executed"
+		} else {
+			out.Message = "no unambiguous declared operation matched; no operation was executed"
+		}
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 

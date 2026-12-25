@@ -1,6 +1,6 @@
 # Spider Solitaire (spider-solitaire)
 
-Two-deck Spider solitaire for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26273).
+Two-deck Spider solitaire for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (#26273).
 
 The app is pure: it reads no clock and no random source. Each game's 104 cards are shuffled from its seed, so the same seed and commands give the same game on every platform.
 
@@ -46,3 +46,10 @@ bash apps/spider-solitaire/program/build.sh
 bash apps/spider-solitaire/web/build.sh
 bash apps/spider-solitaire/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/spider-solitaire/app.toml` (`id = "spider-solitaire"`, `version = "0.1.0"`, `route = "/spider-solitaire"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spider-solitaire-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (9 `expect` checks via `roc test pkgs/id/apps/spider-solitaire/core/main.roc`)

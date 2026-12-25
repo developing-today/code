@@ -1,6 +1,8 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import util.Workspace
+import util.WorkspaceCommands
 
 App := {}.{
     State : Model
@@ -47,47 +49,121 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Measure only the printable area. Fit keeps the entire image and fill crops it to the page. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 160, "Measure only the printable area. Fit keeps the entire image and fill crops it to the page. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
-Model : { px : U64, py : U64, width : U64, height : U64, message : Str, ok : Bool }
+Model : {
+    px : U64,
+    py : U64,
+    width : U64,
+    height : U64,
+    message : Str,
+    ok : Bool,
+    extra_lines : List(Str),
+    workspace : Workspace.State,
+}
 
 title = "Print Fit"
 app_id = "print-fit"
 help = "Enter width and height in pixels, then paper width and height in inches. Try print 3600 2400 10 8"
+workspace_help = "Workspace: preset save|load|del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 init : U64 -> Model
-init = |_seed| { px: 0, py: 0, width: 0, height: 0, message: help, ok: Bool.True }
+init = |_seed| {
+    px: 0,
+    py: 0,
+    width: 0,
+    height: 0,
+    message: help,
+    ok: Bool.True,
+    extra_lines: [],
+    workspace: Workspace.initial(Workspace.default_history_cap),
+}
 
 example : Model -> Model
 example = |model| apply(model, ["print", "3600", "2400", "10", "8"])
 
+dispatch_submit : Model, List(Str) -> Model
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
+    "preset" => handle_preset(model, words)
+    "presets" => handle_presets(model, words)
+    "history" => handle_history(model, words)
+    "pin" => handle_pin(model, words)
+    "compare" => handle_compare(model, words)
+    "undo" => handle_undo(model, words)
+    "redo" => handle_redo(model, words)
+    "export" => handle_export(model, words)
+    _ => apply(model, words)
+}
+
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    px = Portions.amount(arg(words, 1), 0)
-    py = Portions.amount(arg(words, 2), 0)
-    width = Portions.amount(arg(words, 3), 2)
-    height = Portions.amount(arg(words, 4), 2)
-    if arg(words, 0) != "print" or List.len(words) != 5 {
-        { ..model, ok: Bool.False, message: help }
+    px = Portions.amount(Commands.arg(words, 1), 0)
+    py = Portions.amount(Commands.arg(words, 2), 0)
+    width = Portions.amount(Commands.arg(words, 3), 2)
+    height = Portions.amount(Commands.arg(words, 4), 2)
+    if Commands.arg(words, 0) != "print" or List.len(words) != 5 {
+        { ..model, ok: Bool.False, extra_lines: [], message: help }
     } else if px < 1 or px > 999999 or py < 1 or py > 999999 {
-        { ..model, ok: Bool.False, message: "Image dimensions must be 1 to 999999 whole pixels." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Image dimensions must be 1 to 999999 whole pixels." }
     } else if width < 1 or width > 999999 or height < 1 or height > 999999 {
-        { ..model, ok: Bool.False, message: "Use inches from 0.01 to 9999.99 with up to two decimal places." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use inches from 0.01 to 9999.99 with up to two decimal places." }
     } else {
-        { px, py, width, height, ok: Bool.True, message: "Use the printable area after margins. Both layouts preserve the image shape." }
+        next = { ..model, px, py, width, height, ok: Bool.True, extra_lines: [], message: "Use the printable area after margins. Both layouts preserve the image shape." }
+        commit_calc(model, next)
     }
 }
+
+commit_calc : Model, Model -> Model
+commit_calc = |prev, next| {
+    input = snapshot(next)
+    summary = summary_text(next)
+    ws1 = Workspace.commit(prev.workspace, { input, summary })
+    ws2 = Workspace.record_entry(ws1, input, input, summary)
+    { ..next, workspace: ws2, extra_lines: [] }
+}
+
+apply_workspace_snapshot : Model, Workspace.State, Str -> Model
+apply_workspace_snapshot = |model, workspace, msg| {
+    if workspace.active.input == "" {
+        { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+    } else {
+        words = Str.split_on(workspace.active.input, " ")
+        px = Portions.amount(Commands.arg(words, 1), 0)
+        py = Portions.amount(Commands.arg(words, 2), 0)
+        width = Portions.amount(Commands.arg(words, 3), 2)
+        height = Portions.amount(Commands.arg(words, 4), 2)
+        if Commands.arg(words, 0) == "print" and List.len(words) == 5 and px >= 1 and px <= 999999 and py >= 1 and py <= 999999 and width >= 1 and width <= 999999 and height >= 1 and height <= 999999 {
+            { ..model, px, py, width, height, workspace, ok: Bool.True, extra_lines: [], message: msg }
+        } else {
+            { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+        }
+    }
+}
+
+handle_preset : Model, List(Str) -> Model
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot(model), summary_text(model), apply_workspace_snapshot)
+
+handle_presets : Model, List(Str) -> Model
+handle_presets = |model, words| WorkspaceCommands.presets(model, words)
+
+handle_history : Model, List(Str) -> Model
+handle_history = |model, words| WorkspaceCommands.history(model, words)
+
+handle_pin : Model, List(Str) -> Model
+handle_pin = |model, words| WorkspaceCommands.pin(model, words, snapshot(model), summary_text(model))
+
+handle_compare : Model, List(Str) -> Model
+handle_compare = |model, words| WorkspaceCommands.compare(model, words)
+
+handle_undo : Model, List(Str) -> Model
+handle_undo = |model, words| WorkspaceCommands.undo(model, words, apply_workspace_snapshot)
+
+handle_redo : Model, List(Str) -> Model
+handle_redo = |model, words| WorkspaceCommands.redo(model, words, apply_workspace_snapshot)
+
+handle_export : Model, List(Str) -> Model
+handle_export = |model, words| WorkspaceCommands.export(model, words, app_id)
 
 fixed : U64 -> Str
 fixed = |value| {
@@ -105,11 +181,9 @@ ppi = |pixels, inches| {
     if rate == 0 { "under 1 ppi" } else { "${rate.to_str()} ppi" }
 }
 
-## Compare aspect ratios before rounding. The limiting dimension for fit
-## becomes the cropped dimension for fill. All products stay below 10^16.
-lines : Model -> List(Str)
-lines = |m| {
-    if m.px == 0 or !m.ok { [] }
+calc_lines : Model -> List(Str)
+calc_lines = |m| {
+    if m.px == 0 { [] }
     else {
         x = m.px * m.height
         y = m.py * m.width
@@ -135,6 +209,18 @@ lines = |m| {
     }
 }
 
+summary_text : Model -> Str
+summary_text = |m| Str.join_with(calc_lines(m), " | ")
+
+## Compare aspect ratios before rounding. The limiting dimension for fit
+## becomes the cropped dimension for fill. All products stay below 10^16.
+lines : Model -> List(Str)
+lines = |m| {
+    if !m.ok { [] }
+    else if !List.is_empty(m.extra_lines) { m.extra_lines }
+    else { calc_lines(m) }
+}
+
 snapshot : Model -> Str
 snapshot = |m| if m.px == 0 { "" } else {
     "print ${m.px.to_str()} ${m.py.to_str()} ${fixed(m.width)} ${fixed(m.height)}"
@@ -155,9 +241,9 @@ expect lines(restore("print 2400 3600 8 10")) == [
     "Fill the paper at 8.00 by 10.00 in", "Fill resolution is 300 ppi",
     "Filling trims 16.67% of the image height",
 ]
-expect arg(lines(restore("print 1200 1800 4 6")), 4) == "No cropping needed"
-expect arg(lines(restore("print 999999 1 0.01 9999.99")), 4) == "Filling trims over 99.99% of the image width"
-expect arg(lines(restore("print 999999 999998 1 1")), 4) == "Filling trims under 0.01% of the image width"
+expect Commands.arg(lines(restore("print 1200 1800 4 6")), 4) == "No cropping needed"
+expect Commands.arg(lines(restore("print 999999 1 0.01 9999.99")), 4) == "Filling trims over 99.99% of the image width"
+expect Commands.arg(lines(restore("print 999999 999998 1 1")), 4) == "Filling trims under 0.01% of the image width"
 expect ppi(1, 200) == "under 1 ppi" and ppi(100, 300) == "33 ppi" and size_text(0) == "under 0.01"
 expect snapshot(restore("print 1680 1050 8.5 11")) == "print 1680 1050 8.50 11.00"
 expect List.all(["print 0 1200 8 10", "print 1200 0 8 10", "print 20.5 20 8 10", "print 1000000 1 1 1", "print 60 50 0.001 2", "print 60 50 0 2", "print 60 50 2 10000", "print 1 1 1"], |text| !restore(text).ok)
@@ -166,7 +252,7 @@ expect List.all(["print 0 1200 8 10", "print 1200 0 8 10", "print 20.5 20 8 10",
 expect List.all(["1", "13", "157", "999999"], |side| {
     m = restore("print ${side} ${side} 3.5 3.50")
     m.ok and snapshot(m) == "print ${side} ${side} 3.50 3.50" and
-        arg(lines(m), 4) == "No cropping needed" and restore(snapshot(m)) == m
+        Commands.arg(lines(m), 4) == "No cropping needed" and restore(snapshot(m)) == m
 })
 
 ## Host contract: rejected inputs do not overwrite the last good save.
@@ -177,4 +263,67 @@ expect {
     and restore(snapshot(m)) == m and snapshot(update(m, 1, "reset")) == ""
     and Str.contains(records(m), app_id) and Str.contains(stdio_view(m), title)
     and Str.contains(view(m), title) and wants(m) == "{}"
+}
+
+## Workspace oracle: presets save/load/list/del and legacy snapshot round-trip.
+expect {
+    m1 = update(init(0), 1, "print 2400 3600 8 10")
+    m2 = update(m1, 1, "preset save portrait")
+    m3 = update(m2, 1, "example")
+    m4 = update(m3, 1, "presets")
+    m5 = update(m4, 1, "preset load portrait")
+    m6 = update(m5, 1, "preset del portrait")
+    m7 = update(m6, 1, "presets")
+    m2.ok and m5.ok and snapshot(m5) == "print 2400 3600 8.00 10.00"
+        and List.any(lines(m4), |l| Str.contains(l, "portrait:"))
+        and m6.ok and List.is_empty(Workspace.list_presets(m6.workspace))
+        and lines(m7) == ["No saved presets."]
+        and !update(m6, 1, "preset load portrait").ok
+        and restore("print 3600 2400 10 8") == example(init(0))
+}
+
+## Workspace oracle: history newest-first, clear, A/B pin and compare.
+expect {
+    m1 = update(init(0), 1, "print 2400 3600 8 10")
+    m2 = update(m1, 1, "pin a")
+    m3 = update(m2, 1, "example")
+    m4 = update(m3, 1, "pin b")
+    h = update(m4, 1, "history")
+    cmp = update(m4, 1, "compare")
+    cleared = update(m4, 1, "history clear")
+    List.len(lines(h)) == 2
+        and Str.contains(Commands.arg(lines(h), 0), "#2 print 3600 2400 10.00 8.00")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 print 2400 3600 8.00 10.00")
+        and Workspace.has_comparison(m4.workspace)
+        and List.any(lines(cmp), |l| Str.contains(l, "Different inputs"))
+        and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]
+}
+
+## Workspace oracle: undo/redo restores active calculation fields and handles empty stacks.
+expect {
+    m1 = update(init(0), 1, "print 2400 3600 8 10")
+    m2 = update(m1, 1, "example")
+    u1 = update(m2, 1, "undo")
+    u2 = update(u1, 1, "undo")
+    r1 = update(u2, 1, "redo")
+    r2 = update(r1, 1, "redo")
+    u1.ok and snapshot(u1) == "print 2400 3600 8.00 10.00"
+        and u2.ok and snapshot(u2) == "" and lines(u2) == []
+        and !update(u2, 1, "undo").ok
+        and r1.ok and snapshot(r1) == "print 2400 3600 8.00 10.00"
+        and r2.ok and snapshot(r2) == "print 3600 2400 10.00 8.00"
+        and !update(r2, 1, "redo").ok
+}
+
+## Workspace oracle: CSV, Markdown, JSON, and ID-graph exports.
+expect {
+    m1 = update(example(init(0)), 1, "preset save frame")
+    csv = update(m1, 1, "export csv")
+    md = update(m1, 1, "export md")
+    js = update(m1, 1, "export json")
+    gr = update(m1, 1, "export graph")
+    csv.ok and Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
+        and md.ok and Str.contains(Str.join_with(lines(md), "\n"), "# Workspace")
+        and js.ok and Str.contains(Str.join_with(lines(js), "\n"), "id.utility-workspace/v1")
+        and gr.ok and Str.contains(Str.join_with(lines(gr), "\n"), "id.utility/v1:print-fit:preset:frame")
 }

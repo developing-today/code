@@ -19,3 +19,5 @@ mv hanabi-web.wasm.opt hanabi-web.wasm
 mv hanabi-web.wasm.s hanabi-web.wasm
 "$WASM_TOOLS" validate hanabi-web.wasm
 echo "Built hanabi-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget hanabi hanabi-web.wasm

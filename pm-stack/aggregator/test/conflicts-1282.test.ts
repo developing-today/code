@@ -75,6 +75,17 @@ describe("detectConflicts (#1282 slice 1)", () => {
     expect(detectConflicts({ pool, now: NOW })).toEqual([]);
   });
 
+  test("impossible and non-ISO timestamps do not acquire rolled-over ages", () => {
+    for (const updatedAt of ["2026-02-30T12:00:00Z", "11/02/2026", "2026-11-02"]) {
+      const [entry] = detectConflicts({
+        pool: [item({ number: 81282, status: "In Progress", updatedAt })],
+        now: NOW,
+      });
+      expect(entry.ageDays).toBeNull();
+      expect(entry.observedAt).toBe(updatedAt);
+    }
+  });
+
   test("an item with no Project Status cannot disagree", () => {
     const pool = [item({ number: 7, status: null })];
     expect(detectConflicts({ pool, now: NOW })).toEqual([]);

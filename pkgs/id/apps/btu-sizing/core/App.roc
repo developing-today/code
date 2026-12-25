@@ -78,18 +78,8 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "The load is a rule-of-thumb heating estimate. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "The load is a rule-of-thumb heating estimate. ${help}", { reset: init, example, apply })
 
 init : U64 -> Model
 init = |_seed| { length: 0, width: 0, height: 0, insulation: "standard", delta: 20, windows: 0, message: start_message, ok: Bool.True }
@@ -118,12 +108,12 @@ settle = |model| {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "room" and count == 4 {
-        l = Portions.amount(arg(words, 1), 2)
-        w = Portions.amount(arg(words, 2), 2)
-        h = Portions.amount(arg(words, 3), 2)
+        l = Portions.amount(Commands.arg(words, 1), 2)
+        w = Portions.amount(Commands.arg(words, 2), 2)
+        h = Portions.amount(Commands.arg(words, 3), 2)
         if l < 50 or l > 5000 or w < 50 or w > 5000 {
             refuse(model, "Length and width run from 0.5 to 50 m, with at most two decimals.")
         } else if h < 150 or h > 1000 {
@@ -132,21 +122,21 @@ apply = |model, words| {
             settle({ ..model, length: l, width: w, height: h })
         }
     } else if command == "insulation" and count == 2 {
-        level = arg(words, 1)
+        level = Commands.arg(words, 1)
         if level == "good" or level == "standard" or level == "poor" {
             settle({ ..model, insulation: level })
         } else {
             refuse(model, "Insulation is good, standard or poor.")
         }
     } else if command == "delta" and count == 2 {
-        d = whole(arg(words, 1), 2) ?? 0
+        d = whole(Commands.arg(words, 1), 2) ?? 0
         if d >= 1 and d <= 60 {
             settle({ ..model, delta: d })
         } else {
             refuse(model, "Enter the design temperature difference as 1 to 60 whole degrees C.")
         }
     } else if command == "windows" and count == 2 {
-        area = Portions.amount(arg(words, 1), 2)
+        area = Portions.amount(Commands.arg(words, 1), 2)
         if area > 10000 {
             refuse(model, "Window area runs from 0 to 100 square metres, with at most two decimals.")
         } else {
