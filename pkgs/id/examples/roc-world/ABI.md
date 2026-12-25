@@ -198,7 +198,7 @@ Core runtime providers in the v1 capability protocol include (see [`../../crates
 The `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`,
 and `Line` names are the nine platform modules exposed to Roc source by
 `platform.roc`, not runtime request providers. The full `id-caps` production
-catalog (`PRODUCTION_CATALOG_ENTRIES`, 63 entries) registers 50 runtime
+catalog (`PRODUCTION_CATALOG_ENTRIES`, 75 entries) registers 62 runtime
 providers and 13 `PlatformModule`s (also including `AudioOut`, `LayoutPure`,
 `Qr`, and `Pdf`), plus 2 client-side entries in `CLIENT_CATALOG_ENTRIES`
 (`client.file.read` and `client.notify`). The
