@@ -11,11 +11,14 @@ import { assertAdapterContract } from "../adapter-contract.mjs";
 import {
   CHIP8_MAX_ROM_BYTES,
   CHIP8_SYSTEM_DESCRIPTOR,
+  XOCHIP_MAX_ROM_BYTES,
+  XOCHIP_MEM_BYTES,
   createChip8Adapter,
 } from "../adapters/chip8.mjs";
 import {
   CHIP8_PROFILES,
   buildChip8DeepLink,
+  createChip8Catalog,
   createChip8Console,
 } from "../chip8-console.mjs";
 import { buildSaveKey, createSaveEnvelope } from "../save-envelope.mjs";
@@ -45,6 +48,9 @@ const romB = readRom(cartB);
  */
 function createLifecycleHostSpy() {
   const commands = [];
+  const validProfiles = new Set(["chip8", "superchip", "xochip"]);
+  const profileMem = (p) => (p === "xochip" ? 65536 : 4096);
+  const profileMaxRom = (p) => profileMem(p) - 512;
   let state = {
     cart_id: "",
     cart_digest: "",
@@ -59,6 +65,11 @@ function createLifecycleHostSpy() {
     st: 0,
     sp: 0,
     tickrate: 10,
+    hires: false,
+    planes: 1,
+    pitch: 64,
+    audio_pattern: "00".repeat(16),
+    rpl: Array(16).fill(0),
     keys: Array(16).fill(0),
   };
 
@@ -81,7 +92,16 @@ function createLifecycleHostSpy() {
     running: state.running,
     tickrate: state.tickrate,
     has_cart: state.cart_rom.length > 0,
-    supported_profiles: ["chip8"],
+    supported_profiles: ["chip8", "superchip", "xochip"],
+    hires: state.hires,
+    fb_w: state.hires ? 128 : 64,
+    fb_h: state.hires ? 64 : 32,
+    mem_size: profileMem(state.cart_profile),
+    max_rom_bytes: profileMaxRom(state.cart_profile),
+    planes: state.planes,
+    pitch: state.pitch,
+    audio_pattern: state.audio_pattern,
+    rpl: state.rpl,
   });
 
   return {
@@ -96,8 +116,14 @@ function createLifecycleHostSpy() {
         return;
       }
       if (msg.kind === "LoadHex") {
-        if (msg.profile && msg.profile !== "chip8") {
+        const resolved = msg.profile ? msg.profile : "chip8";
+        if (!validProfiles.has(resolved)) {
           state = { ...state, error: "unsupported_profile" };
+          return;
+        }
+        const byteLen = (msg.hex ?? "").length / 2;
+        if (byteLen > profileMaxRom(resolved)) {
+          state = { ...state, error: "rom_too_large" };
           return;
         }
         const rawRate = typeof msg.tickrate === "number" ? Math.trunc(msg.tickrate) : 10;
@@ -105,7 +131,7 @@ function createLifecycleHostSpy() {
         state = {
           cart_id: msg.id ?? "",
           cart_digest: msg.digest ?? "",
-          cart_profile: "chip8",
+          cart_profile: resolved,
           cart_rom: msg.hex ?? "",
           running: false,
           halted: false,
@@ -116,6 +142,11 @@ function createLifecycleHostSpy() {
           st: 3,
           sp: 0,
           tickrate,
+          hires: false,
+          planes: 1,
+          pitch: 64,
+          audio_pattern: "00".repeat(16),
+          rpl: Array(16).fill(0),
           keys: Array(16).fill(0),
         };
       } else if (msg.kind === "Pause") {
@@ -165,6 +196,11 @@ function createLifecycleHostSpy() {
           dt: 5,
           st: 3,
           sp: 0,
+          hires: false,
+          planes: 1,
+          pitch: 64,
+          audio_pattern: "00".repeat(16),
+          rpl: Array(16).fill(0),
           keys: Array(16).fill(0),
         };
       } else if (msg.kind === "Eject") {
@@ -182,20 +218,35 @@ function createLifecycleHostSpy() {
           st: 0,
           sp: 0,
           tickrate: 10,
+          hires: false,
+          planes: 1,
+          pitch: 64,
+          audio_pattern: "00".repeat(16),
+          rpl: Array(16).fill(0),
           keys: Array(16).fill(0),
         };
       }
     },
     records: () => JSON.stringify(toRecords()),
-    snapshot: () => JSON.stringify({ v_ver: 2, ...state }),
+    snapshot: () =>
+      JSON.stringify({
+        v_ver: state.cart_profile === "chip8" ? 2 : 3,
+        ...state,
+        rpl: "00".repeat(16),
+      }),
     restore(raw) {
       const doc = JSON.parse(raw);
-      if (doc.v_ver !== 1 && doc.v_ver !== 2) {
+      if (doc.v_ver !== 1 && doc.v_ver !== 2 && doc.v_ver !== 3) {
         state = { ...state, error: "unsupported_snapshot_version" };
         return;
       }
-      if (doc.v_ver === 2 && doc.cart_profile && doc.cart_profile !== "chip8") {
+      const resolved = doc.v_ver >= 2 ? (doc.cart_profile || "chip8") : "chip8";
+      if (!validProfiles.has(resolved)) {
         state = { ...state, error: "unsupported_profile" };
+        return;
+      }
+      if (state.cart_rom.length > 0 && resolved !== state.cart_profile) {
+        state = { ...state, error: "profile_mismatch" };
         return;
       }
       if (doc.v_ver === 1) {
@@ -208,12 +259,15 @@ function createLifecycleHostSpy() {
           cart_rom: "",
           running: false,
           tickrate: 10,
+          hires: false,
+          planes: 1,
+          pitch: 64,
         };
         return;
       }
-      state = { ...state, ...doc };
+      state = { ...state, ...doc, cart_profile: resolved };
     },
-    view: () => JSON.stringify({ v: 1, w: 64, h: 32, rows: [] }),
+    view: () => JSON.stringify({ kind: "screen", version: 1, width: state.hires ? 128 : 64, height: state.hires ? 64 : 32, rows: [] }),
   };
 }
 
@@ -453,39 +507,49 @@ test("oracle (M3-B1 #31684): per-cart + per-profile save isolation never leaks o
   assert.equal(consoleUi.getConsoleState().cycles, 5);
 });
 
-test("oracle (M3-B1 #31684): profile selector keeps superchip/xochip explicitly pending #31680 and non-playable", () => {
+test("oracle (M3-B2 #31680): profile selector activates superchip/xochip with honest limits and strict profile_mismatch isolation", () => {
   const byId = new Map(CHIP8_PROFILES.map((p) => [p.id, p]));
   assert.equal(byId.get("chip8").supported, true);
-  assert.equal(byId.get("superchip").supported, false);
-  assert.match(byId.get("superchip").reason, /#31680/);
-  assert.equal(byId.get("xochip").supported, false);
-  assert.match(byId.get("xochip").reason, /#31680/);
+  assert.equal(byId.get("superchip").supported, true);
+  assert.equal(byId.get("superchip").reason, null);
+  assert.equal(byId.get("superchip").maxRomBytes, 3584);
+  assert.equal(byId.get("superchip").planes, 1);
+  assert.equal(byId.get("xochip").supported, true);
+  assert.equal(byId.get("xochip").reason, null);
+  assert.equal(byId.get("xochip").maxRomBytes, 65024);
+  assert.equal(byId.get("xochip").memoryBytes, 65536);
+  assert.equal(byId.get("xochip").planes, 2);
+  assert.equal(byId.get("xochip").audioPatternBytes, 16);
 
   const consoleUi = createChip8Console({ manifest, host: createLifecycleHostSpy() });
   assert.equal(consoleUi.playCartridge({ cartridgeId: cartA.cartridgeId, romBytes: romA }).ok, true);
   consoleUi.step(2);
+  const chip8SaveBefore = consoleUi.saveCurrent();
+  assert.equal(chip8SaveBefore.ok, true);
 
-  // Selecting superchip saves & pauses cleanly and refuses play/insert.
+  // Selecting superchip saves & pauses cleanly and refuses mismatched chip8 insert/resume/runFrame/restore.
   const sel = consoleUi.selectProfile("superchip");
-  assert.equal(sel.ok, false);
-  assert.equal(sel.code, "unsupported_profile");
-  assert.equal(sel.playable, false);
+  assert.equal(sel.ok, true);
+  assert.equal(sel.playable, true);
   assert.equal(consoleUi.getConsoleState().paused, true);
-  assert.equal(consoleUi.getConsoleState().profileSupported, false);
-  assert.equal(consoleUi.resume().code, "unsupported_profile");
+  assert.equal(consoleUi.getConsoleState().profileSupported, true);
+  assert.equal(consoleUi.resume().code, "profile_mismatch");
+  assert.equal(consoleUi.runFrame().code, "profile_mismatch");
   assert.equal(
     consoleUi.insertCartridge({ cartridgeId: cartB.cartridgeId, romBytes: romB }).code,
-    "unsupported_profile",
+    "profile_mismatch",
   );
+  assert.equal(consoleUi.restoreSave(chip8SaveBefore.envelope).code, "profile_mismatch");
   assert.equal(consoleUi.saveStore.has("chip8", "chip8", cartA.sha256), true);
 
   // Unknown profile fails non-destructively.
   assert.equal(consoleUi.selectProfile("megachip").code, "unknown_profile");
 
-  // Returning to chip8 re-enables playback cleanly.
+  // Returning to chip8 re-enables playback cleanly with prior save intact.
   const back = consoleUi.selectProfile("chip8");
   assert.equal(back.ok, true);
   assert.equal(back.playable, true);
+  assert.equal(consoleUi.restoreSave(chip8SaveBefore.envelope).ok, true);
   assert.equal(consoleUi.resume().ok, true);
 });
 
@@ -577,7 +641,7 @@ test("oracle (M3-B1 #31684): real Game.roc chip8-stdio binary smoke (skipped onl
     timeout: 60000,
   });
   assert.equal(proc.status, 0, proc.stdout + proc.stderr);
-  assert.match(proc.stdout, /SMOKE 40\/40 passed/);
+  assert.match(proc.stdout, /SMOKE 40\/40 passed.*fixtures 3\/3 passed/);
 });
 
 test("oracle (M3-B1 fix-up): adapter restore pre-validates v_ver and cart_rom, syncs pinnedRom, clears on v1, and maps tickrate 0 to 10", () => {
@@ -726,8 +790,302 @@ test("oracle (M3-B1 fix-up): switching carts or profiles pauses BEFORE checkpoin
   assert.equal(consoleUi.resume().ok, true);
   assert.equal(consoleUi.getConsoleState().running, true);
   const profRes = consoleUi.selectProfile("superchip");
-  assert.equal(profRes.ok, false);
+  assert.equal(profRes.ok, true);
   const savedAAfterProf = consoleUi.saveStore.get("chip8", "chip8", cartA.sha256);
   assert.equal(JSON.parse(savedAAfterProf.payload.vmSnapshot).running, false);
+});
+
+test("oracle (M3-B2 #31680): adapter supports superchip/xochip dynamic describe(), v_ver 3 round-trip, and cross-profile refusal", () => {
+  // Base, SCHIP, and XO-CHIP all satisfy Contract #3 with accurate limits.
+  for (const prof of ["chip8", "superchip", "xochip"]) {
+    const a = createChip8Adapter({ host: createLifecycleHostSpy(), profileId: prof });
+    const d = assertAdapterContract(a);
+    assert.equal(d.profileId, prof);
+    if (prof === "xochip") {
+      assert.equal(d.limits.maxRomBytes, XOCHIP_MAX_ROM_BYTES);
+      assert.equal(d.limits.maxMemoryBytes, XOCHIP_MEM_BYTES);
+      assert.equal(d.limits.planes, 2);
+      assert.equal(d.limits.audioPatternBytes, 16);
+    } else {
+      assert.equal(d.limits.maxRomBytes, CHIP8_MAX_ROM_BYTES);
+      assert.equal(d.limits.planes, 1);
+    }
+  }
+
+  // XO-CHIP ROM >3584B (4000B) loads cleanly, snapshots as v_ver 3, and round-trips.
+  const xoRom = new Uint8Array(4000);
+  xoRom[0] = 0x00;
+  xoRom[1] = 0xff;
+  const xoAdapter = createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "xochip" });
+  const xoLoaded = xoAdapter.load(xoRom, { cartId: "xochip/big", profileId: "xochip" });
+  assert.equal(xoLoaded.ok, true);
+  assert.equal(xoAdapter.getDiagnostics().memBytes, XOCHIP_MEM_BYTES);
+  xoAdapter.step(4);
+  const xoSnap = xoAdapter.snapshot();
+  assert.equal(xoSnap.ok, true);
+  assert.equal(xoSnap.envelope.stateVersion, 3);
+  assert.equal(xoSnap.envelope.profileId, "xochip");
+
+  // Cross-profile restore into a locked or loaded base/schip adapter refuses with profile_mismatch.
+  const lockedSchip = createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "superchip" });
+  assert.equal(lockedSchip.restore(xoSnap.envelope).code, "profile_mismatch");
+
+  const loadedBase = createChip8Adapter({ host: createLifecycleHostSpy() });
+  assert.equal(loadedBase.load(romA, { cartId: cartA.cartridgeId }).ok, true);
+  loadedBase.step(2);
+  assert.equal(loadedBase.restore(xoSnap.envelope).code, "profile_mismatch");
+  assert.equal(loadedBase.getDiagnostics().cycles, 2);
+
+  // Restoring into an empty matching xochip adapter succeeds cleanly.
+  const freshXo = createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "xochip" });
+  assert.equal(freshXo.restore(xoSnap.envelope).ok, true);
+  assert.equal(freshXo.getDiagnostics().cycles, 4);
+  assert.equal(freshXo.resetSameRom().ok, true);
+  assert.equal(freshXo.getDiagnostics().cycles, 0);
+});
+
+test("oracle (M3-B2 fix-up): multi-profile catalog, constructor fail-closed, descriptor parity, load check, superchip v3 round-trip, and v3 tamper rejection", () => {
+  // Static descriptor matches buildChip8Descriptor('chip8') limits.
+  assert.equal(CHIP8_SYSTEM_DESCRIPTOR.limits.planes, 1);
+  assert.equal(CHIP8_SYSTEM_DESCRIPTOR.limits.audioPatternBytes, 0);
+
+  // Constructor fails closed on unknown profileId (no silent fallback to chip8).
+  assert.throws(
+    () => createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "chip16" }),
+    RangeError,
+  );
+  assert.throws(
+    () => createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "" }),
+    RangeError,
+  );
+
+  // Multi-profile catalog accepts chip8, superchip, and 4000B xochip entries.
+  const schipRom = new Uint8Array([0x00, 0xff, 0x00, 0xfd]);
+  const xoRom = new Uint8Array(4000);
+  xoRom[0] = 0x00;
+  xoRom[1] = 0xff;
+  const makeEntry = (slug, profileId, bytes) => {
+    const digest = sha256Hex(bytes);
+    return {
+      ...cartA,
+      cartridgeId: `chip8/${slug}`,
+      profileId,
+      title: slug,
+      sha256: digest,
+      sizeBytes: bytes.byteLength,
+      deepLink: `/try/system/chip8/cart/${slug}/?sha256=${digest.slice(0, 12)}`,
+    };
+  };
+  const schipEntry = makeEntry("schip-test", "superchip", schipRom);
+  const xoEntry = makeEntry("xo-big-test", "xochip", xoRom);
+  const mixedCatalog = createChip8Catalog([cartA, schipEntry, xoEntry]);
+  assert.equal(mixedCatalog.list().length, 3);
+  assert.equal(mixedCatalog.get(schipEntry.cartridgeId).profileId, "superchip");
+  assert.equal(mixedCatalog.get(xoEntry.cartridgeId).sizeBytes, 4000);
+
+  // Unknown profileId fails closed.
+  assert.throws(
+    () => createChip8Catalog([{ ...schipEntry, cartridgeId: "chip8/bad-prof", profileId: "chip16" }]),
+    /unsupported CHIP-8 profileId/i,
+  );
+
+  // insertCartridge refuses superchip while chip8 profile is active.
+  const consoleUi = createChip8Console({
+    manifest: [cartA, schipEntry, xoEntry],
+    host: createLifecycleHostSpy(),
+  });
+  assert.equal(
+    consoleUi.insertCartridge({ cartridgeId: schipEntry.cartridgeId, romBytes: schipRom }).code,
+    "profile_mismatch",
+  );
+  assert.equal(consoleUi.selectProfile("superchip").ok, true);
+  assert.equal(
+    consoleUi.insertCartridge({ cartridgeId: schipEntry.cartridgeId, romBytes: schipRom }).ok,
+    true,
+  );
+
+  // load() fails closed if host silently drops LoadHex.
+  const droppingHost = {
+    ...createLifecycleHostSpy(),
+    dispatch() {},
+    records: () => JSON.stringify({ has_cart: false, cart_id: "", cart_profile: "chip8", error: null }),
+  };
+  const droppingAdapter = createChip8Adapter({ host: droppingHost });
+  assert.equal(droppingAdapter.load(romA, { cartId: cartA.cartridgeId }).code, "load_failed");
+  assert.equal(droppingAdapter.getDiagnostics().loaded, false);
+
+  // superchip v_ver 3 snapshot round-trip.
+  const scSpy = createLifecycleHostSpy();
+  const scAdapter = createChip8Adapter({ host: scSpy, profileId: "superchip" });
+  assert.equal(scAdapter.load(schipRom, { cartId: schipEntry.cartridgeId, profileId: "superchip" }).ok, true);
+  scAdapter.step(2);
+  const scSnap = scAdapter.snapshot();
+  assert.equal(scSnap.ok, true);
+  assert.equal(scSnap.envelope.stateVersion, 3);
+  assert.equal(scSnap.envelope.profileId, "superchip");
+  const scFresh = createChip8Adapter({ host: createLifecycleHostSpy(), profileId: "superchip" });
+  assert.equal(scFresh.restore(scSnap.envelope).ok, true);
+  assert.equal(scFresh.getDiagnostics().cycles, 2);
+
+  // Tampered v_ver 3 fields are rejected pre-call with invalid_snapshot without touching host.
+  let restoreCalls = 0;
+  const xoSpy = createLifecycleHostSpy();
+  const origXoRestore = xoSpy.restore;
+  xoSpy.restore = (raw) => {
+    restoreCalls += 1;
+    return origXoRestore(raw);
+  };
+  const xoAdapter = createChip8Adapter({ host: xoSpy, profileId: "xochip" });
+  assert.equal(xoAdapter.load(xoRom, { cartId: xoEntry.cartridgeId, profileId: "xochip" }).ok, true);
+  xoAdapter.step(3);
+  const baseXoDoc = {
+    v_ver: 3,
+    cart_profile: "xochip",
+    cart_id: xoEntry.cartridgeId,
+    cart_digest: xoEntry.sha256,
+    cart_rom: "00FF",
+    hires: false,
+    planes: 1,
+    pitch: 64,
+    fb2: "00".repeat(256),
+    rpl: "00".repeat(16),
+    audio_pattern: "00".repeat(16),
+  };
+  const tamperedCases = [
+    { fb2: "ZZZZ".padEnd(512, "0") },
+    { fb2: "00".repeat(1024) }, // lores expects 256B
+    { hires: true, fb2: "00".repeat(256) }, // hires expects 1024B
+    { audio_pattern: "00".repeat(8) },
+    { audio_pattern: "GG".repeat(16) },
+    { planes: 4 },
+    { planes: -1 },
+    { planes: 1.5 },
+    { rpl: "00" },
+    { rpl: "ZZ".repeat(16) },
+    { hires: "true" },
+    { pitch: 256 },
+    { pitch: -1 },
+  ];
+  for (const patch of tamperedCases) {
+    const env = createSaveEnvelope({
+      systemId: "chip8",
+      profileId: "xochip",
+      cartId: xoEntry.cartridgeId,
+      sha256: xoEntry.sha256,
+      stateVersion: 3,
+      payload: { vmSnapshot: JSON.stringify({ ...baseXoDoc, ...patch }) },
+    });
+    const res = xoAdapter.restore(env);
+    assert.equal(res.ok, false, JSON.stringify(patch));
+    assert.equal(res.code, "invalid_snapshot", JSON.stringify(patch));
+  }
+  assert.equal(restoreCalls, 0);
+  assert.equal(xoAdapter.getDiagnostics().cycles, 3);
+});
+
+test("oracle (M3-B2 fix-up): live chip8-stdio handles 65024B XO-CHIP, rejects 65025B, round-trips 16KB & mem[0xFFFF], bounds F000 PC, and rejects tampered v3 restore", (t) => {
+  if (!fs.existsSync(stdioBinary)) {
+    t.skip("chip8-stdio not built locally");
+    return;
+  }
+  const runStdio = (lines) => {
+    const proc = spawnSync(stdioBinary, [], {
+      input: lines.join("\n") + "\nquit\n",
+      encoding: "utf8",
+      timeout: 30000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    assert.equal(proc.status, 0, proc.stderr);
+    return proc.stdout.trim().split("\n");
+  };
+
+  // 1. 65,024 B valid XO-CHIP accepted; 65,025 B refused with rom_too_large.
+  const ok65024 = "00".repeat(65024);
+  const bad65025 = "00".repeat(65025);
+  const outSize = runStdio([
+    JSON.stringify({ kind: "LoadHex", hex: ok65024, id: "xo/max", profile: "xochip" }),
+    "records",
+    JSON.stringify({ kind: "LoadHex", hex: bad65025, id: "xo/over", profile: "xochip" }),
+    "records",
+  ]);
+  const maxLoadLine = outSize.find((l) => l.startsWith("OK "));
+  assert.match(maxLoadLine, /error=none/);
+  const recLines = outSize.filter((l) => l.startsWith("{"));
+  const maxRec = JSON.parse(recLines[0]);
+  assert.equal(maxRec.mem_size, 65536);
+  assert.equal(maxRec.max_rom_bytes, 65024);
+  assert.equal(maxRec.has_cart, true);
+  assert.equal(JSON.parse(recLines[1]).error, "rom_too_large");
+
+  // 2. 16,000 B XO-CHIP ROM snapshot -> Eject -> restore succeeds cleanly.
+  const rom16k = "00".repeat(16000);
+  const out16kSnap = runStdio([
+    JSON.stringify({ kind: "LoadHex", hex: rom16k, id: "xo/16k", profile: "xochip" }),
+    "snapshot",
+  ]);
+  const snap16k = out16kSnap.find((l) => l.startsWith("{"));
+  assert.ok(snap16k && snap16k.includes('"v_ver":3'));
+  const out16kRestore = runStdio([
+    JSON.stringify({ kind: "Eject" }),
+    `restore ${snap16k}`,
+    "records",
+  ]);
+  assert.match(out16kRestore.find((l) => l.startsWith("OK pc=")), /error=none/);
+  const restored16kRec = JSON.parse(out16kRestore.find((l) => l.startsWith("{")));
+  assert.equal(restored16kRec.cart_id, "xo/16k");
+  assert.equal(restored16kRec.mem_size, 65536);
+
+  // 3. mem[0xFFFF] write (F000FFFF60AA5002) snapshot -> Eject -> restore succeeds cleanly.
+  const outFfff = runStdio([
+    JSON.stringify({ kind: "LoadHex", hex: "F000FFFF60AA5002", id: "xo/ffff", profile: "xochip" }),
+    JSON.stringify({ kind: "Step", count: 3 }),
+    "snapshot",
+  ]);
+  const snapFfff = outFfff.find((l) => l.startsWith("{"));
+  assert.ok(snapFfff);
+  const snapFfffDoc = JSON.parse(snapFfff);
+  assert.equal(snapFfffDoc.mem.slice(0xffff * 2, 0xffff * 2 + 2).toUpperCase(), "AA");
+  const outFfffRestore = runStdio([
+    JSON.stringify({ kind: "Eject" }),
+    `restore ${snapFfff}`,
+    "records",
+  ]);
+  assert.match(outFfffRestore.find((l) => l.startsWith("OK pc=")), /error=none/);
+  assert.equal(JSON.parse(outFfffRestore.find((l) => l.startsWith("{"))).cart_id, "xo/ffff");
+
+  // 4. F000 at pc = 65532, 65533, 65534 halts cleanly with pc_out_of_bounds (no crash).
+  for (const [pc, steps] of [[65532, 2], [65533, 1], [65534, 1]]) {
+    const mem = new Uint8Array(65536);
+    mem[pc] = 0xf0;
+    mem[pc + 1] = 0x00;
+    const memHex = Array.from(mem, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+    const boundarySnap = JSON.stringify({
+      ...snapFfffDoc,
+      mem: memHex,
+      pc,
+      cycles: 0,
+      halted: false,
+      running: false,
+      error: "",
+    });
+    const out = runStdio([
+      `restore ${boundarySnap}`,
+      JSON.stringify({ kind: "Step", count: steps }),
+      "records",
+    ]);
+    const rec = JSON.parse(out.find((l) => l.startsWith("{")));
+    assert.equal(rec.halted, true, `pc=${pc}`);
+    assert.equal(rec.error, "pc_out_of_bounds", `pc=${pc}`);
+  }
+
+  // 5. Tampered v_ver 3 restore returns ERR invalid_snapshot non-destructively.
+  const tamperedSnap = JSON.stringify({ ...snapFfffDoc, planes: 9 });
+  const outTampered = runStdio([
+    JSON.stringify({ kind: "LoadHex", hex: "6042", id: "xo/keep", profile: "xochip" }),
+    `restore ${tamperedSnap}`,
+    "records",
+  ]);
+  assert.ok(outTampered.includes("ERR invalid_snapshot"));
+  assert.equal(JSON.parse(outTampered.find((l) => l.startsWith("{"))).cart_id, "xo/keep");
 });
 
