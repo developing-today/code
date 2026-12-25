@@ -19,7 +19,7 @@ App := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
 
     stdio_program : { init : U64 -> Model, update : Model, Str -> Model, view : Model -> Str }
     stdio_program = { init, update: |model, line| update(model, 1, line), view: stdio_view }

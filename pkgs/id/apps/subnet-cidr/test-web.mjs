@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const app = await WebWasmApp.instantiate(
@@ -199,7 +201,7 @@ for (const bad of [
   assert.deepEqual(after.lines, before.lines);
 }
 const saved = app.snapshot();
-const parsed = JSON.parse(saved);
+const parsed = JSON.parse(snapshotBody(saved));
 assert.equal(parsed.schema, "id.workspace/v1");
 assert.equal(parsed.app_id, "subnet-cidr");
 assert.equal(parsed.command, "split 192.168.1.0/24 26");
