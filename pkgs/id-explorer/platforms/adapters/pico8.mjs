@@ -2100,14 +2100,21 @@ function createP8VM({ globals, maxFuel = DEFAULT_MAX_FUEL, ast = null }) {
       }
       nextEnvs[i].parent = rec.parent === -1 ? null : nextEnvs[rec.parent];
     }
+    // 0 = unvisited, 1 = visiting, 2 = verified acyclic (O(N) 3-color check).
+    const envState = new Uint8Array(rawEnvs.length);
     for (let i = 0; i < rawEnvs.length; i++) {
-      const seen = new Set();
-      let cur = nextEnvs[i];
-      while (cur) {
-        if (seen.has(cur)) return { ok: false, code: "invalid_payload", reason: "env parent cycle detected" };
-        seen.add(cur);
-        cur = cur.parent;
+      if (envState[i] === 2) continue;
+      const path = [];
+      let curIdx = i;
+      while (curIdx !== -1 && envState[curIdx] === 0) {
+        envState[curIdx] = 1;
+        path.push(curIdx);
+        curIdx = rawEnvs[curIdx].parent;
       }
+      if (curIdx !== -1 && envState[curIdx] === 1) {
+        return { ok: false, code: "invalid_payload", reason: "env parent cycle detected" };
+      }
+      for (let j = 0; j < path.length; j++) envState[path[j]] = 2;
     }
 
     for (let i = 0; i < rawEnvs.length; i++) {

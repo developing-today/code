@@ -557,4 +557,31 @@ test("TIC-80 Round 3: clip() round-trips, spr/map fuel & clipping, script direct
   }
   bigEnvWire.payload.vmState.envs[0].vars = Array.from({ length: 4097 }, (_, i) => [`v${i}`, 0]);
   assert.equal(aTbl.restore(bigEnvWire).code, "invalid_payload");
+
+  // Repeated huge map() loop must hit fuel_exhausted fast (< 100ms).
+  const mapLoopBomb = makeTic([[
+    TIC_CHUNK.CODE,
+    "function TIC()\n for i=1,50 do map(0, 0, 1e9, 1e9, 0, 0) end\nend",
+  ]]);
+  const aMapLoop = createTic80Adapter();
+  assert.equal(aMapLoop.load(mapLoopBomb).ok, true);
+  const tMapLoop0 = performance.now();
+  const mapLoopRes = aMapLoop.runFrame();
+  const mapLoopMs = performance.now() - tMapLoop0;
+  assert.equal(mapLoopRes.code, "fuel_exhausted");
+  assert.ok(mapLoopMs < 100, `map loop bomb took ${mapLoopMs}ms`);
+
+  // 3,000-env parent chain must validate in O(N) (< 100ms) and still reject cycles.
+  const chainWire = JSON.parse(JSON.stringify(snapTbl.envelope));
+  chainWire.payload.vmState.envs = Array.from({ length: 3000 }, (_, i) => ({
+    parent: i === 2999 ? -1 : i + 1,
+    vars: [],
+    varargs: [],
+  }));
+  const tChain0 = performance.now();
+  assert.equal(aTbl.restore(chainWire).ok, true);
+  const chainMs = performance.now() - tChain0;
+  assert.ok(chainMs < 100, `3000-env chain restore took ${chainMs}ms`);
+  chainWire.payload.vmState.envs[2999].parent = 0;
+  assert.equal(aTbl.restore(chainWire).code, "invalid_payload");
 });

@@ -524,4 +524,18 @@ function _draw() cls(0) end`);
   }
   bigEnvWire.payload.vmState.envs[0].varargs = Array.from({ length: 4097 }, () => 0);
   assert.equal(aTbl.restore(bigEnvWire).code, "invalid_payload");
+
+  // 3,000-env parent chain must validate in O(N) (< 100ms) and still reject cycles.
+  const chainWire = JSON.parse(JSON.stringify(snapTbl.envelope));
+  chainWire.payload.vmState.envs = Array.from({ length: 3000 }, (_, i) => ({
+    parent: i === 2999 ? -1 : i + 1,
+    vars: [],
+    varargs: [],
+  }));
+  const tChain0 = performance.now();
+  assert.equal(aTbl.restore(chainWire).ok, true);
+  const chainMs = performance.now() - tChain0;
+  assert.ok(chainMs < 100, `3000-env chain restore took ${chainMs}ms`);
+  chainWire.payload.vmState.envs[2999].parent = 0;
+  assert.equal(aTbl.restore(chainWire).code, "invalid_payload");
 });
