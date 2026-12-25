@@ -345,3 +345,255 @@ test('oracle: rapid concurrent patchFlags and read-modify-write clicks read fres
   pending[7].gate.resolve({ ok: true })
   await new Promise(r => setImmediate(r))
 })
+
+test('oracle: bulk Open/Close all gates serialize on reqChain without stale reads, interleaving, or post-close DOM mutations', async t => {
+  const prevDoc = globalThis.document
+  const ALL_GATE_KEYS = [
+    'arcade', 'arcadeAlarm', 'den', 'denAlarm', 'breakroom',
+    'rails1', 'gate1w', 'gate1s', 'gate1e',
+    'rails2', 'gate2w', 'gate2s', 'gate2e',
+  ]
+  const NON_ALARM_KEYS = ALL_GATE_KEYS.filter(k => !k.endsWith('Alarm'))
+
+  const makeGateStore = (overrides = {}) => {
+    const store = Object.fromEntries(ALL_GATE_KEYS.map(k => [k, false]))
+    return Object.assign(store, overrides)
+  }
+
+  const flush = () => new Promise(r => setImmediate(r))
+
+  // Case A: single gate close in-flight + immediate Open all gates
+  {
+    globalThis.document = { createElement: tag => makeNode(tag) }
+    t.after(() => { globalThis.document = prevDoc })
+
+    const store = makeGateStore()
+    const pending = []
+    const dispatched = []
+    const panel = makeNode('div')
+    openAdminMenu({
+      panel: () => panel,
+      player: { id: 'u-' + 'a'.repeat(32), x: 0, y: 0 },
+      people: () => [],
+      read: (k, f) => (k in store ? store[k] : f),
+      onClose: () => {},
+      admin: {
+        isAdmin: () => true,
+        isOwner: () => true,
+        request: cmd => {
+          if (cmd.op === 'group-list') return Promise.resolve({ ok: true, members: [] })
+          dispatched.push([cmd.key, cmd.value])
+          const gate = deferred()
+          pending.push({ cmd, gate })
+          return gate.promise
+        },
+      },
+    })
+    await flush()
+
+    const status = findAll(panel, n => n.className === 'admin-status')[0]
+    const arcadeBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent.startsWith('Arcade shutter:'))[0]
+    const openAllBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Open all gates')[0]
+
+    const pSingle = arcadeBtn.onclick()
+    const pBulk = openAllBtn.onclick()
+    await flush()
+
+    assert.equal(pending.length, 1, 'Open all gates must wait behind pending Arcade shutter toggle')
+    assert.deepEqual(dispatched, [['arcade', true]])
+    assert.notEqual(status.textContent, 'All gates opened.', 'must not prematurely report All gates opened')
+
+    // Resolve request 1 (closes arcade) -> Open all gates must now see arcade === true and open it
+    store[pending[0].cmd.key] = pending[0].cmd.value
+    pending[0].gate.resolve({ ok: true })
+    await flush()
+
+    assert.equal(pending.length, 2, 'Open all gates must dispatch open request after reading fresh arcade === true')
+    assert.deepEqual(dispatched, [['arcade', true], ['arcade', false]])
+
+    store[pending[1].cmd.key] = pending[1].cmd.value
+    pending[1].gate.resolve({ ok: true })
+    await Promise.all([pSingle, pBulk])
+
+    assert.equal(store.arcade, false, 'arcade gate must end OPEN (false)')
+    assert.equal(arcadeBtn.textContent, 'Arcade shutter: open')
+    assert.equal(status.textContent, 'All gates opened.')
+  }
+
+  // Case B: Open all gates in-flight + immediate Close all gates (zero interleaving)
+  {
+    globalThis.document = { createElement: tag => makeNode(tag) }
+    const store = makeGateStore({ arcade: true, den: true })
+    const pending = []
+    const dispatched = []
+    let inFlight = 0
+    let maxInFlight = 0
+    const panel = makeNode('div')
+    openAdminMenu({
+      panel: () => panel,
+      player: { id: 'u-' + 'a'.repeat(32), x: 0, y: 0 },
+      people: () => [],
+      read: (k, f) => (k in store ? store[k] : f),
+      onClose: () => {},
+      admin: {
+        isAdmin: () => true,
+        isOwner: () => true,
+        request: cmd => {
+          if (cmd.op === 'group-list') return Promise.resolve({ ok: true, members: [] })
+          inFlight++
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          dispatched.push([cmd.key, cmd.value])
+          const gate = deferred()
+          pending.push({ cmd, gate })
+          return gate.promise.finally(() => { inFlight-- })
+        },
+      },
+    })
+    await flush()
+
+    const status = findAll(panel, n => n.className === 'admin-status')[0]
+    const arcadeBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent.startsWith('Arcade shutter:'))[0]
+    const openAllBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Open all gates')[0]
+    const closeAllBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Close all gates')[0]
+
+    const pOpen = openAllBtn.onclick()
+    const pClose = closeAllBtn.onclick()
+
+    // Drain FIFO until both bulk operations settle
+    let idx = 0
+    for (let step = 0; step < 30; step++) {
+      await flush()
+      if (idx < pending.length) {
+        const cur = pending[idx++]
+        store[cur.cmd.key] = cur.cmd.value
+        cur.gate.resolve({ ok: true })
+      } else {
+        break
+      }
+    }
+    await Promise.all([pOpen, pClose])
+
+    assert.equal(maxInFlight, 1, 'never more than one admin request in flight at a time')
+    // First 2 ops must be the opens (arcade, den), followed strictly by all 11 non-alarm closes
+    const expected = [
+      ['arcade', false],
+      ['den', false],
+      ...NON_ALARM_KEYS.map(k => [k, true]),
+    ]
+    assert.deepEqual(dispatched, expected, 'Open all gates must finish completely before Close all gates starts')
+    for (const k of NON_ALARM_KEYS) {
+      assert.equal(store[k], true, `gate ${k} must end CLOSED (true)`)
+    }
+    assert.equal(store.arcadeAlarm, false, 'arcadeAlarm must remain untouched by Close all gates')
+    assert.equal(store.denAlarm, false, 'denAlarm must remain untouched by Close all gates')
+    assert.equal(arcadeBtn.textContent, 'Arcade shutter: CLOSED')
+    assert.equal(status.textContent, 'All gates closed.')
+  }
+
+  // Case C: Closing panel mid-bulk-loop halts remaining requests and performs zero post-close DOM mutations
+  {
+    let trackMutations = false
+    const postCloseMutations = []
+    const makeTrackedNode = tag => {
+      const raw = makeNode(tag)
+      return new Proxy(raw, {
+        set(target, prop, value) {
+          if (trackMutations) postCloseMutations.push(`set:${String(prop)}=${String(value)}`)
+          target[prop] = value
+          return true
+        },
+        get(target, prop) {
+          if (prop === 'append' || prop === 'replaceChildren' || prop === 'setAttribute') {
+            return (...args) => {
+              if (trackMutations) postCloseMutations.push(`call:${String(prop)}`)
+              return target[prop](...args)
+            }
+          }
+          return target[prop]
+        },
+      })
+    }
+    globalThis.document = { createElement: tag => makeTrackedNode(tag) }
+
+    const store = makeGateStore()
+    const pending = []
+    let closeCb = null
+    const panel = makeTrackedNode('div')
+    openAdminMenu({
+      panel: () => panel,
+      player: { id: 'u-' + 'a'.repeat(32), x: 0, y: 0 },
+      people: () => [],
+      read: (k, f) => (k in store ? store[k] : f),
+      onClose: cb => { closeCb = cb },
+      admin: {
+        isAdmin: () => true,
+        isOwner: () => true,
+        request: cmd => {
+          if (cmd.op === 'group-list') return Promise.resolve({ ok: true, members: [] })
+          const gate = deferred()
+          pending.push({ cmd, gate })
+          return gate.promise
+        },
+      },
+    })
+    await flush()
+
+    const closeAllBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Close all gates')[0]
+    const pClose = closeAllBtn.onclick()
+    await flush()
+    assert.equal(pending.length, 1, 'first gate close should be in-flight')
+
+    closeCb()
+    trackMutations = true
+    store[pending[0].cmd.key] = pending[0].cmd.value
+    pending[0].gate.resolve({ ok: true })
+    await pClose
+    await flush()
+
+    assert.equal(pending.length, 1, 'closing panel mid-bulk must halt remaining gate requests')
+    assert.deepEqual(postCloseMutations, [], 'must perform zero DOM mutations after panel close')
+  }
+
+  // Bonus check: mid-bulk error aborts cleanly without claiming All gates closed.
+  {
+    globalThis.document = { createElement: tag => makeNode(tag) }
+    const store = makeGateStore()
+    const pending = []
+    const panel = makeNode('div')
+    openAdminMenu({
+      panel: () => panel,
+      player: { id: 'u-' + 'a'.repeat(32), x: 0, y: 0 },
+      people: () => [],
+      read: (k, f) => (k in store ? store[k] : f),
+      onClose: () => {},
+      admin: {
+        isAdmin: () => true,
+        isOwner: () => true,
+        request: cmd => {
+          if (cmd.op === 'group-list') return Promise.resolve({ ok: true, members: [] })
+          const gate = deferred()
+          pending.push({ cmd, gate })
+          return gate.promise
+        },
+      },
+    })
+    await flush()
+
+    const status = findAll(panel, n => n.className === 'admin-status')[0]
+    const arcadeBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent.startsWith('Arcade shutter:'))[0]
+    const closeAllBtn = findAll(panel, n => n.tagName === 'BUTTON' && n.textContent === 'Close all gates')[0]
+    const pClose = closeAllBtn.onclick()
+    await flush()
+    assert.equal(pending.length, 1)
+    store[pending[0].cmd.key] = pending[0].cmd.value
+    pending[0].gate.resolve({ ok: true })
+    await flush()
+    assert.equal(pending.length, 2)
+    pending[1].gate.resolve({ error: 'Gate jammed' })
+    await pClose
+
+    assert.equal(pending.length, 2, 'must stop bulk loop on error')
+    assert.equal(arcadeBtn.textContent, 'Arcade shutter: CLOSED', 'should refresh buttons for gates completed before error')
+    assert.equal(status.textContent, 'Gate jammed', 'must preserve error status instead of claiming All gates closed.')
+  }
+})

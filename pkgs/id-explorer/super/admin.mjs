@@ -76,29 +76,34 @@ export function openAdminMenu(api, helpers = {}) {
   api.onClose?.(() => { closed = true })
 
   let reqChain = Promise.resolve()
-  function enqueue(cmdOrFactory) {
-    const exec = () => {
-      const command = typeof cmdOrFactory === 'function' ? cmdOrFactory() : cmdOrFactory
-      return api.admin.request(command)
-    }
-    const next = reqChain.then(exec, exec)
+  function serializeTask(fn) {
+    const next = reqChain.then(fn, fn)
     reqChain = next.catch(() => {})
     return next
   }
 
-  async function run(cmdOrFactory, okMessage) {
+  async function sendStep(cmdOrFactory, okMessage) {
+    if (closed) return null
     setStatus('Working…')
     try {
-      const res = await enqueue(cmdOrFactory)
+      const command = typeof cmdOrFactory === 'function' ? cmdOrFactory() : cmdOrFactory
+      const res = await api.admin.request(command)
       if (closed) return res
-      const msg = typeof okMessage === 'function' ? okMessage(res) : okMessage
       if (res?.error) setStatus(res.error)
-      else setStatus(msg || 'Done.')
+      else {
+        const msg = typeof okMessage === 'function' ? okMessage(res) : okMessage
+        setStatus(msg || 'Done.')
+      }
       return res
     } catch {
       if (!closed) setStatus('Admin request failed.')
       return { error: 'Admin request failed.' }
     }
+  }
+
+  function run(cmdOrFactory, okMessage) {
+    if (!closed) setStatus('Working…')
+    return serializeTask(() => sendStep(cmdOrFactory, okMessage))
   }
 
   function currentFlags() {
@@ -168,7 +173,7 @@ export function openAdminMenu(api, helpers = {}) {
       const row = el(peerList, 'div', '', 'admin-row')
       el(row, 'span', `${person.name || 'Visitor'} · ${api.room?.(person.x, person.y) ?? ''}`)
       btn(row, 'Go to', () => run({ op: 'teleport', target: 'self', x: Math.round(person.x), y: Math.round(person.y) }, `Moved to ${person.name || 'player'}.`))
-      btn(row, 'Bring here', () => run({ op: 'teleport', target: person.id, x: Math.round(api.player.x), y: Math.round(api.player.y) }, `Brought ${person.name || 'player'} here.`))
+      btn(row, 'Bring here', () => run({ op: 'teleport', target: person.id, x: Math.round(api.player?.x ?? -550), y: Math.round(api.player?.y ?? 2950) }, `Brought ${person.name || 'player'} here.`))
     }
   }
 
@@ -196,33 +201,31 @@ export function openAdminMenu(api, helpers = {}) {
     })
     gateButtons.set(key, [b, title, defClosed])
   }
+  const runBulkGates = (targetClosed, skipAlarms, progressMsg, doneMsg) => serializeTask(async () => {
+    if (closed) return
+    try {
+      for (const [key, , defClosed] of GATE_CONTROLS) {
+        if (closed) return
+        if (skipAlarms && key.endsWith('Alarm')) continue
+        if (api.read(key, defClosed) !== targetClosed) {
+          const res = await sendStep({ op: 'fixture', key, value: targetClosed }, progressMsg)
+          if (closed) return
+          if (res?.error) { refreshGateButtons(); return }
+        }
+      }
+      if (closed) return
+      refreshGateButtons()
+      setStatus(doneMsg)
+    } catch {
+      if (!closed) {
+        refreshGateButtons()
+        setStatus('Admin request failed.')
+      }
+    }
+  })
   const bulkRow = el(gateSec, 'div', '', 'admin-row')
-  btn(bulkRow, 'Open all gates', async () => {
-    let failed = ''
-    for (const [key, , defClosed] of GATE_CONTROLS) {
-      if (closed) return
-      const openVal = false
-      if (api.read(key, defClosed) !== openVal) {
-        const res = await run({ op: 'fixture', key, value: openVal }, 'Opening all gates…')
-        if (res?.error) { failed = res.error; break }
-      }
-    }
-    refreshGateButtons()
-    if (!closed) setStatus(failed || 'All gates opened.')
-  })
-  btn(bulkRow, 'Close all gates', async () => {
-    let failed = ''
-    for (const [key, , defClosed] of GATE_CONTROLS) {
-      if (closed) return
-      if (key.endsWith('Alarm')) continue
-      if (api.read(key, defClosed) !== true) {
-        const res = await run({ op: 'fixture', key, value: true }, 'Closing all gates…')
-        if (res?.error) { failed = res.error; break }
-      }
-    }
-    refreshGateButtons()
-    if (!closed) setStatus(failed || 'All gates closed.')
-  })
+  btn(bulkRow, 'Open all gates', () => runBulkGates(false, false, 'Opening all gates…', 'All gates opened.'))
+  btn(bulkRow, 'Close all gates', () => runBulkGates(true, true, 'Closing all gates…', 'All gates closed.'))
 
   // --- Music & Audio ---
   const musicSec = el(root, 'section', '', 'admin-section')
@@ -348,7 +351,7 @@ export function openAdminMenu(api, helpers = {}) {
       if (!closed && Array.isArray(res?.members)) { idInput.value = ''; renderMembers(res.members) }
     })
   }
-  Promise.resolve(enqueue({ op: 'group-list' })).then(res => {
+  serializeTask(() => (closed ? null : api.admin.request({ op: 'group-list' }))).then(res => {
     if (!closed && Array.isArray(res?.members)) renderMembers(res.members)
   }).catch(() => {})
 
