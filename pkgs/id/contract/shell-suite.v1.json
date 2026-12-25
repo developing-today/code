@@ -67,6 +67,7 @@
       "session": "sessions/android.jsonl",
       "statement": {
         "presents": [
+          "blob_stored",
           "document",
           "documents",
           "event",
@@ -79,6 +80,7 @@
         ],
         "providers": ["client.notify"],
         "sends": [
+          "blob_put",
           "chat",
           "document",
           "documents",

@@ -251,6 +251,14 @@ patch to the screen it holds, with the same id-core code the host diffs with, an
 the app draws the whole screen as before. A patch that does not fit the held
 screen is never guessed at: the bridge rejoins and gets a full screen.
 
+"Put a small file into this world" opens the system file picker and stores the
+chosen file, 4 KiB at most, in the joined world's private blob store (#32029,
+`blobs.rs`). The bridge sends the file's Iroh content hash with its bytes; the
+host checks the hash, applies the world's `blob.put` capability and limits, and
+answers with the hash and size it stored, shown under the button. A larger file
+is refused on the phone, and a world that does not grant `blob.put` refuses
+with a notice while the session goes on.
+
 The native session
 continues while the activity is open and stops when the user disconnects or
 leaves the activity.
