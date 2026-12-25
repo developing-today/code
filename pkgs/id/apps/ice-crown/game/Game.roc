@@ -6,6 +6,9 @@ Model : {
     board : List(U64), choices : List(U64), turns : List(U64),
     cursor : U64, seat : U64, humans : U64, difficulty : U64,
     seed : U64, outcome : Str,
+    # Transient feedback line (hint, rejection, last slide). Not in
+    # the snapshot: restoring a match drops it, by design.
+    notice : Str,
 }
 
 Game := {}.{
@@ -45,8 +48,11 @@ init : U64 -> Model
 init = |seed| {
     board: opening, choices: legal(opening, 1), turns: [],
     cursor: 0, seat: 1, humans: 1, difficulty: 2,
-    seed: seed % 100, outcome: "in_progress",
+    seed: seed % 100, outcome: "in_progress", notice: "",
 }
+
+say : Model, Str -> Model
+say = |m, text| { ..m, notice: text }
 
 # Directions run NW, N, NE, W, E, SW, S, SE. Adding 1 before the
 # offset keeps the boundary arithmetic unsigned. 49 is off-board.
@@ -172,7 +178,7 @@ commit = |m, i|
         move = at(m.choices, i)
         board = apply_move(m.board, m.seat, move)
         turns = List.append(m.turns, i)
-        landed = { ..m, board: board, cursor: 0, turns: turns, choices: [] }
+        landed = { ..m, board: board, cursor: 0, turns: turns, choices: [], notice: "" }
         finish_turn(landed, move)
     }
 
@@ -200,14 +206,33 @@ cpu_round : Model, U64 -> Model
 cpu_round = |m, left|
     if left == 0 or !cpu(m) { m } else { cpu_round(auto_play(m), left - 1) }
 
-## Undo one committed turn by replaying the rest; snapshot format unchanged.
+## Replay only the first `keep` committed turns; snapshot format unchanged.
+replay : Model, U64 -> Model
+replay = |m, keep| {
+    start = { ..init(m.seed), humans: m.humans, difficulty: m.difficulty }
+    List.fold(List.sublist(m.turns, { start: 0, len: keep }), start, commit)
+}
+
+## Undo rewinds to the last human decision, not one turn: dropping a
+## single CPU turn in solo play just replays it identically (the CPU
+## tie-break is seeded), so a one-turn undo could never change anything.
 undo : Model -> Model
 undo = |m|
-    if List.len(m.turns) == 0 { m }
-    else {
-        start = { ..init(m.seed), humans: m.humans, difficulty: m.difficulty }
-        List.fold(List.drop_last(m.turns, 1), start, commit)
+    if List.len(m.turns) == 0 {
+        say(m, "Nothing to undo yet.")
+    } else {
+        rewind(m, List.len(m.turns) - 1)
     }
+
+rewind : Model, U64 -> Model
+rewind = |m, keep| {
+    candidate = replay(m, keep)
+    if keep == 0 or (playing(candidate) and !cpu(candidate)) {
+        say(candidate, "Undone — ${mark(candidate.seat)} to play again.")
+    } else {
+        rewind(m, keep - 1)
+    }
+}
 
 dir_name : U64 -> Str
 dir_name = |move|
@@ -222,20 +247,159 @@ dir_name = |move|
         _ => "SE"
     }
 
+# Commands arrive from buttons, a text box and a terminal alike, so
+# fold case, brackets and spaces away: "[PLAY]", "Play" and "play"
+# are the same command. Unknown input is answered, never silent.
+normalize : Str -> Str
+normalize = |key| {
+    bytes = List.keep_if(Str.to_utf8(key), |b| b != 32 and b != 9 and b != 91 and b != 93)
+    lowered = List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    match Str.from_utf8(lowered) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+# Fresh match keeping the table setup. Reset replays the same seed;
+# Next (after a finish) advances the seed and steps the CPU level up
+# toward Hard, so a rematch is a harder crown to take.
+fresh_match : Model, U64, U64 -> Model
+fresh_match = |m, seed, level| { ..init(seed), humans: m.humans, difficulty: level }
+
+next_match : Model -> Model
+next_match = |m|
+    fresh_match(m, m.seed + 1, if m.difficulty < 3 { m.difficulty + 1 } else { 3 })
+
+# Exits the mover keeps and replies rivals keep after a slide; the
+# preview, the DANGER line and the hint all read the same numbers.
+exits_after : Model, U64 -> U64
+exits_after = |m, move| List.len(legal(apply_move(m.board, m.seat, move), m.seat))
+
+replies_after : Model, U64 -> U64
+replies_after = |m, move| {
+    next_board = apply_move(m.board, m.seat, move)
+    List.fold(seats, 0, |n, other|
+        if other == m.seat { n } else { n + List.len(legal(next_board, other)) })
+}
+
+gain_of : Model, U64 -> U64
+gain_of = |m, move| distance(apply_move(m.board, m.seat, move), m.seat) - distance(m.board, m.seat)
+
+# Play choice `i` for the human and narrate it. CPU slides stay
+# silent here; the view's status line carries whose turn it is.
+play_index : Model, U64 -> Model
+play_index = |m, i| {
+    move = at(m.choices, i)
+    gain = gain_of(m, move)
+    after = commit(m, i)
+    slid = "${mark(m.seat)} slid ${dir_name(move)} (+${gain.to_str()} tiles)."
+    if !playing(after) {
+        say(after, "${slid} ${mark(m.seat)} takes the crown!")
+    } else if cpu(after) {
+        say(after, "${slid} CPU ${mark(after.seat)} to play — press CPU.")
+    } else {
+        say(after, "${slid} ${mark(after.seat)} to play.")
+    }
+}
+
+# Strongest slide by the Hard rating, whatever the table level is.
+best_index : Model -> U64
+best_index = |m| {
+    best = List.fold(
+        List.map_with_index(m.choices, |_move, i| i),
+        { index: 0, rating: 0 },
+        |acc, i| {
+            value = rate(m.board, m.seat, at(m.choices, i), 3)
+            if value > acc.rating { { index: i, rating: value } } else { acc }
+        },
+    )
+    best.index
+}
+
+hint : Model -> Model
+hint = |m| {
+    i = best_index(m)
+    move = at(m.choices, i)
+    picked = { ..m, cursor: i }
+    if replies_after(m, move) == 0 {
+        say(picked, "Hint: ${dir_name(move)} traps every rival — the crown slide. Play it!")
+    } else if exits_after(m, move) == 0 {
+        say(picked, "Hint: ${dir_name(move)} (+${gain_of(m, move).to_str()} tiles) is the best of a bad lot — it leaves you trapped.")
+    } else {
+        say(picked, "Hint: ${dir_name(move)} (+${gain_of(m, move).to_str()} tiles, ${exits_after(m, move).to_str()} exits after). Press Play.")
+    }
+}
+
+# A compass word slides that way at once; a blocked direction is
+# answered with the directions that are actually open.
+slide_toward : Model, Str -> Model
+slide_toward = |m, dir| {
+    found = List.fold(
+        List.map_with_index(m.choices, |_move, i| i),
+        99,
+        |acc, i| if dir_name(at(m.choices, i)) == dir { i } else { acc },
+    )
+    if found < List.len(m.choices) {
+        play_index(m, found)
+    } else {
+        open = List.fold(m.choices, "", |s, move| "${s} ${dir_name(move)}")
+        say(m, "No ${dir} slide — the ice that way is gone or blocked. Open:${open}.")
+    }
+}
+
+compass : Str -> Str
+compass = |k|
+    if k == "nw" or k == "northwest" or k == "north-west" { "NW" }
+    else if k == "n" or k == "north" { "N" }
+    else if k == "ne" or k == "northeast" or k == "north-east" { "NE" }
+    else if k == "w" or k == "west" { "W" }
+    else if k == "e" or k == "east" { "E" }
+    else if k == "sw" or k == "southwest" or k == "south-west" { "SW" }
+    else if k == "s" or k == "south" { "S" }
+    else if k == "se" or k == "southeast" or k == "south-east" { "SE" }
+    else { "" }
+
 update : Model, U64, Str -> Model
-update = |m, pid, key|
+update = |m, pid, key| {
+    k = normalize(key)
     if pid == 0 { m }
-    else if key == "reset" { init(m.seed) }
-    else if key == "z" or key == "undo" { undo(m) }
-    else if !playing(m) { m }
-    else if key == "u" and List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1 } }
-    else if key == "v" and List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1 } }
-    else if cpu(m) { if key == "c" or key == "f" or key == "enter" or key == "space" { cpu_round(m, 45) } else { m } }
-    else if key == "b" { auto_play(m) }
-    else if key == "x" or key == "enter" or key == "space" { commit(m, m.cursor) }
-    else if key == "a" or key == "left" { { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices) } }
-    else if key == "d" or key == "right" { { ..m, cursor: (m.cursor + 1) % List.len(m.choices) } }
-    else { m }
+    else if k == "reset" or k == "restart" { fresh_match(m, m.seed, m.difficulty) }
+    else if k == "z" or k == "undo" or k == "back" { undo(m) }
+    else if !playing(m) {
+        if k == "next" or k == "rematch" { next_match(m) }
+        else { say(m, "Match over — Next for a harder rematch, Reset to replay it, Undo to take back the finish.") }
+    }
+    else if k == "next" { say(m, "Next opens after the finish. Reset restarts this match now.") }
+    else if k == "u" or k == "humans" or k == "players" {
+        if List.len(m.turns) == 0 { { ..m, humans: m.humans % 4 + 1, notice: "" } }
+        else { say(m, "Humans are locked once the first slide is played — Reset to change the table.") }
+    }
+    else if k == "v" or k == "level" or k == "difficulty" {
+        if List.len(m.turns) == 0 { { ..m, difficulty: m.difficulty % 3 + 1, notice: "" } }
+        else { say(m, "Level is locked once the first slide is played — Reset, or finish and take Next.") }
+    }
+    else if cpu(m) {
+        if k == "c" or k == "f" or k == "cpu" or k == "continue" or k == "enter" or k == "space" or k == "play" {
+            cpu_round(m, 45)
+        } else {
+            say(m, "CPU ${mark(m.seat)} is to play — press CPU to run the CPU seats.")
+        }
+    }
+    else if k == "c" or k == "f" or k == "cpu" { say(m, "No CPU turn pending — ${mark(m.seat)} (human) is to play.") }
+    else if k == "h" or k == "hint" or k == "help" or k == "?" { hint(m) }
+    else if k == "b" or k == "auto" { play_index(m, best_index(m)) }
+    else if k == "x" or k == "play" or k == "slide" or k == "go" or k == "enter" or k == "space" {
+        play_index(m, m.cursor)
+    }
+    else if k == "a" or k == "left" or k == "prev" {
+        { ..m, cursor: (m.cursor + List.len(m.choices) - 1) % List.len(m.choices), notice: "" }
+    }
+    else if k == "d" or k == "right" {
+        { ..m, cursor: (m.cursor + 1) % List.len(m.choices), notice: "" }
+    }
+    else if compass(k) != "" { slide_toward(m, compass(k)) }
+    else { say(m, "Unknown command. Left/Right choose, Play slides, Hint advises, a compass word (east, NW) slides that way, Undo, Reset.") }
+}
 
 status : Model -> Str
 status = |m|
@@ -263,11 +427,30 @@ view = |m| {
         "${acc}\n${cells}"
     })
     scores = List.fold(seats, "", |s, side| "${s}${mark(side)} ${score(m, side).to_str()}  ")
-    help = if !playing(m) { "reset for another match" }
-        else if cpu(m) { "[CPU] C/F play all CPU seats   [Undo] Z" }
-        else { "[<][>] A/D choose (${dir_name(move)})   [PLAY] X/Enter   B auto   [Undo] Z${if List.len(m.choices) == 1 { "   FORCED — only one slide left!" } else { "" }}" }
-    hint = if List.len(m.turns) == 0 { "U humans   V level\n" } else { "" }
-    "ICE CROWN   ${status(m)}\n${setup}${grid}\n${scores}\nLast skater moving wins.\n${hint}${help}"
+    # Preview the selected slide honestly: what it scores, whether it
+    # strands the mover, and whether it ends the match on the spot.
+    preview = if !playing(m) or cpu(m) { "" }
+        else if replies_after(m, move) == 0 {
+            "\nCROWN SLIDE: ${dir_name(move)} traps every rival — play it and win (+50)."
+        } else if exits_after(m, move) == 0 {
+            "\nDANGER: ${dir_name(move)} (+${gain_of(m, move).to_str()} tiles) leaves ${mark(m.seat)} trapped — rivals skate on without you."
+        } else {
+            "\nSelected ${dir_name(move)}: +${gain_of(m, move).to_str()} tiles, ${exits_after(m, move).to_str()} exits after${if List.len(m.choices) == 1 { " — FORCED, the only slide left" } else { "" }}."
+        }
+    trapped = List.fold(seats, "", |s, side|
+        if playing(m) and side != m.seat and List.len(legal(m.board, side)) == 0 {
+            "${s} ${mark(side)}"
+        } else { s })
+    trapped_line = if trapped == "" { "" } else { "\nTrapped for good (skipped):${trapped}" }
+    buttons = if !playing(m) { "Buttons: [Next] [Reset] [Undo]" }
+        else if cpu(m) { "Buttons: [CPU] [Undo] [Reset]" }
+        else if List.len(m.turns) == 0 { "Buttons: [Left] [Right] [Play] [Hint] [Humans] [Level] [Reset]" }
+        else { "Buttons: [Left] [Right] [Play] [Hint] [Auto] [Undo] [Reset]" }
+    help = if !playing(m) { "Next: new seed, level steps up. Reset: same match again." }
+        else if cpu(m) { "CPU runs every CPU seat. Undo rewinds to your last decision." }
+        else { "Left/Right (A/D) choose, Play (X) slides, Hint (H), Auto (B), compass word slides, Undo (Z)." }
+    notice_line = if m.notice == "" { "" } else { "\n${m.notice}" }
+    "ICE CROWN   ${status(m)}\n${setup}  seed ${m.seed.to_str()}${grid}\n${scores}\nGoal: be the last skater who can slide (+50 crown); every tile crossed scores.${trapped_line}${preview}${notice_line}\n${buttons}\n${help}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -313,9 +496,9 @@ restore = |text| {
         fresh = init(number(bytes, 2))
         start = { ..fresh, humans: humans, difficulty: difficulty }
         actions = List.map_with_index(List.repeat("", (size - 10) / 2), |_slot, i| number(bytes, 10 + i * 2))
-        replay = List.fold(actions, start, commit)
-        candidate = { ..replay, cursor: cursor }
-        invalid = if cpu(replay) or !playing(replay) { cursor != 0 } else { cursor >= List.len(replay.choices) }
+        played = List.fold(actions, start, commit)
+        candidate = { ..played, cursor: cursor }
+        invalid = if cpu(played) or !playing(played) { cursor != 0 } else { cursor >= List.len(played.choices) }
         if humans < 1 or humans > 4 or difficulty < 1 or difficulty > 3 or invalid or snapshot(candidate) != text {
             init(0)
         } else {
@@ -374,9 +557,13 @@ expect {
     a = update(start, 1, "x")
     b = update(a, 1, "c")
     prev.cursor + 1 == List.len(start.choices) and update(prev, 1, "d") == start
-    and restore(snapshot(prev)) == prev and update(start, 1, "c") == start
-    and update(start, 0, "x") == start and update(start, 1, "?") == start
-    and update(a, 1, "x") == a and update(a, 1, "u") == a and update(a, 1, "v") == a
+    and restore(snapshot(prev)) == prev
+    and update(start, 1, "c").turns == start.turns and update(start, 1, "c").notice != ""
+    and update(start, 0, "x") == start
+    and update(start, 1, "?").turns == start.turns and Str.contains(update(start, 1, "?").notice, "Hint:")
+    and update(a, 1, "x").turns == a.turns and update(a, 1, "x").notice != ""
+    and update(a, 1, "u").humans == a.humans and update(a, 1, "u").notice != ""
+    and update(a, 1, "v").difficulty == a.difficulty and update(a, 1, "v").notice != ""
     and cpu(a) and Str.contains(records(a), "\"cpu\":true") and List.len(b.turns) == 4 and !cpu(b)
     and restore(snapshot(b)) == b and commit(start, 99) == start
     and layout(start, 320, 240) == view(start) and Str.contains(wants(start), "subscribe")
@@ -406,10 +593,13 @@ expect {
 expect {
     start = init(6)
     last = List.fold(List.repeat("", 45), start, |m, _| update(m, 1, if cpu(m) { "c" } else { "b" }))
-    !playing(last) and !cpu(last) and restore(snapshot(last)) == last
+    !playing(last) and !cpu(last)
+    and restore(snapshot(last)).turns == last.turns and restore(snapshot(last)).outcome == last.outcome
     and restore("${snapshot(last)}00") == init(0)
-    and update(last, 1, "x") == last and update(last, 1, "reset") == start
-    and Str.contains(view(last), "another match") and Str.contains(records(last), last.outcome)
+    and update(last, 1, "x").turns == last.turns and update(last, 1, "x").notice != ""
+    and update(last, 1, "reset") == start
+    and Str.contains(view(last), "Buttons: [Next] [Reset] [Undo]")
+    and Str.contains(records(last), last.outcome)
 }
 
 # CPU fast-forward + undo + arrow/enter controls (lane RG oracle).
@@ -420,8 +610,70 @@ expect {
     List.len(mine.turns) == 1 and cpu(mine)
         and (List.len(round_done.turns) == 4 or !playing(round_done))
         and !cpu(round_done)
-        and update(round_done, 1, "z").turns == List.drop_last(round_done.turns, 1)
+        # Undo rewinds the whole CPU round to the human decision;
+        # dropping one CPU turn would replay it identically.
+        and update(round_done, 1, "z").turns == []
+        and update(round_done, 1, "z").seat == 1
         and restore(snapshot(round_done)) == round_done
         and update(start, 1, "right").cursor == 1
-        and Str.contains(view(start), "[PLAY]")
+        and Str.contains(view(start), "Buttons: [Left] [Right] [Play] [Hint]")
+}
+
+# Declared button labels, capitals, brackets and compass words all
+# drive the same commands; unknown input is answered, not silent.
+expect {
+    start = init(0)
+    played = update(start, 1, "[PLAY]")
+    hinted = update(start, 1, "Hint")
+    east = update(start, 1, "East")
+    blocked = update(start, 1, "west")
+    List.len(played.turns) == 1 and played.seat == 2
+    and update(start, 1, "Right").cursor == 1
+    and Str.contains(hinted.notice, "Hint:") and hinted.cursor < List.len(start.choices)
+    and List.len(east.turns) == 1 and at(east.board, 5) == 1
+    and blocked.turns == [] and Str.contains(blocked.notice, "No W slide")
+    and update(start, 1, "Humans").humans == 2
+    and update(start, 1, "LEVEL").difficulty == 3
+    and update(start, 1, "bogus").turns == []
+    and Str.contains(update(start, 1, "bogus").notice, "Unknown command")
+    and update(east, 1, "UNDO").turns == []
+    and Str.contains(view(start), "Goal: be the last skater")
+    and Str.contains(view(start), "Selected E:")
+}
+
+# Win and lose to completion through the declared buttons, then
+# Next escalates (seed +1, level up) and Reset keeps the table setup.
+expect {
+    m = init(0)
+    trap = List.map_with_index(opening, |v, i| if v == 0 and i != 1 { 5 } else { v })
+    trapped = { ..m, board: trap, choices: legal(trap, 1) }
+    won = update(trapped, 1, "Play")
+    other = List.map_with_index(trap, |v, i| if i == 47 { 0 } else { v })
+    passed = commit({ ..trapped, board: other }, 0)
+    lost = update(passed, 1, "CPU")
+    rematch = update(lost, 1, "Next")
+    won.outcome == "p1" and Str.contains(view(won), "A wins")
+    and Str.contains(view(trapped), "CROWN SLIDE")
+    and Str.contains(view({ ..trapped, board: other }), "DANGER:")
+    and lost.outcome == "p3" and Str.contains(view(lost), "C wins")
+    and rematch.turns == [] and rematch.seed == 1 and rematch.difficulty == 3
+    and rematch.humans == 1 and playing(rematch)
+    and restore(snapshot(rematch)) == rematch
+    and update(lost, 1, "Reset").difficulty == 2
+    and update(lost, 1, "Undo").turns == []
+}
+
+# A whole match driven only by button labels reaches a finish, and
+# Reset preserves a changed table instead of reverting to defaults.
+expect {
+    start = init(6)
+    last = List.fold(List.repeat("", 45), start, |m, _|
+        if !playing(m) { m } else if cpu(m) { update(m, 1, "CPU") } else { update(m, 1, "Play") })
+    table = update(update(update(init(0), 1, "Humans"), 1, "Humans"), 1, "Humans")
+    hard_table = update(table, 1, "Level")
+    restarted = update(update(hard_table, 1, "Play"), 1, "Reset")
+    !playing(last) and last.outcome != "in_progress"
+    and Str.contains(view(last), "Buttons: [Next] [Reset] [Undo]")
+    and hard_table.humans == 4 and hard_table.difficulty == 3
+    and restarted.turns == [] and restarted.humans == 4 and restarted.difficulty == 3
 }
