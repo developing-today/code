@@ -64,4 +64,18 @@ for (const bad of ["ws1\nbad", "change 0 40 20", "bad", ""]) {
   assert.equal(resumed.snapshot(), "", `expected reset for ${JSON.stringify(bad)}`);
 }
 
-console.log("aquarium-stocking web WASM verified: scripted calculations, replay, checkpoint, tamper guard, records/view");
+// Tank Rescue: state-aware verbatim Buttons, costed hint debt, oracle lock.
+app.reset(0);
+assert.ok(app.view().includes("Buttons: [play]"));
+app.update(1, "[play]");
+assert.ok(app.view().includes("Buttons: [pour 10] [pour 25] [pour 50] [hint]"));
+assert.ok(app.view().includes("GOAL:"));
+app.update(1, "hint");
+assert.ok(app.snapshot().includes("game2 1 1 1 400 3 7620 0 0 - 0 25 1 0 0"));
+const locked = app.snapshot();
+app.update(1, "mix 60 40 20 0");
+assert.equal(app.snapshot(), locked);
+app.update(1, "[POUR 50]");
+assert.ok(app.view().includes("Buttons: [next] [retry] [play] [reset]"));
+
+console.log("aquarium-stocking web WASM verified: scripted calculations, replay, checkpoint, tamper guard, records/view, Tank Rescue buttons/debt/oracle-lock");
