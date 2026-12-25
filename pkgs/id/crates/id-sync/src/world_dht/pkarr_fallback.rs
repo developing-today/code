@@ -115,7 +115,7 @@ mod tests {
     mod proptests {
         use super::*;
         use proptest::prelude::*;
-        use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+        use std::net::{Ipv4Addr, SocketAddrV4};
 
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(32))]
@@ -134,7 +134,7 @@ mod tests {
             ) {
                 let signing = n0_mainline::SigningKey::from_bytes(&key_seed);
                 let key = signing.verifying_key().to_bytes();
-                let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from(octets), port));
+                let addr = SocketAddrV4::new(Ipv4Addr::from(octets), port);
                 let Ok(list) = ServerList::new(vec![addr]) else {
                     prop_assert!(false, "single-address ServerList must construct");
                     return Ok(());
@@ -147,7 +147,7 @@ mod tests {
                     prop_assert!(false, "ServerList::sign must succeed");
                     return Ok(());
                 };
-                let Ok(bytes) = encode_signed_packet(&item) else {
+                let Some(bytes) = encode_signed_packet(&item) else {
                     prop_assert!(false, "encode_signed_packet must succeed");
                     return Ok(());
                 };
