@@ -31,6 +31,7 @@ const ERR_BAD_STATE: u32 = 9;
 const ERR_STATE_MODE_MISMATCH: u32 = 10;
 const ERR_STATE_VERSION_MISMATCH: u32 = 11;
 const ERR_INVALID_MODE: u32 = 12;
+const ERR_FUEL_EXHAUSTED: u32 = 13;
 
 // Hardware mode
 const MODE_DMG: u32 = 0;
@@ -44,7 +45,7 @@ const STATE_MAGIC_3: u8 = 'T';
 const STATE_VERSION: u8 = 1;
 // Fixed deterministic snapshot layout size:
 // 16 header + 64 scalar/regs/mapper/ppu/timer + 16384 vram + 32768 wram + 32768 sram
-// + 160 oam + 128 io + 127 hram + 64 bg_cram + 64 obj_cram + 4 crc32 = 82551 -> pad to 82560
+// + 160 oam + 128 io + 127 hram + 64 bg_cram + 64 obj_cram + 4 fnv1a = 82547
 const STATE_HEADER_LEN: usize = 16;
 const STATE_SCALARS_LEN: usize = 64;
 const STATE_OFF_SCALARS: usize = STATE_HEADER_LEN;
@@ -458,14 +459,14 @@ fn readIO(offset: u8) u8 {
         0x0F => if_reg | 0xE0,
         0x41 => (io[0x41] & 0x78) | (if (ppu_ly == io[0x45]) @as(u8, 0x04) else 0) | (ppu_mode & 0x03) | 0x80,
         0x44 => ppu_ly,
-        0x4D => if (profile_mode == MODE_CGB) ((if (double_speed) @as(u8, 0x80) else 0) | (if (key1_prep) @as(u8, 0x01) else 0) | 0x7E) else 0xFF,
-        0x4F => if (profile_mode == MODE_CGB) (vram_bank | 0xFE) else 0xFF,
-        0x55 => if (profile_mode == MODE_CGB) (if (hdma_active) @truncate((hdma_remaining >> 4) -% 1) else 0xFF) else 0xFF,
-        0x68 => if (profile_mode == MODE_CGB) (bcps_reg | 0x40) else 0xFF,
-        0x69 => if (profile_mode == MODE_CGB) bg_cram[bcps_reg & 0x3F] else 0xFF,
-        0x6A => if (profile_mode == MODE_CGB) (ocps_reg | 0x40) else 0xFF,
-        0x6B => if (profile_mode == MODE_CGB) obj_cram[ocps_reg & 0x3F] else 0xFF,
-        0x70 => if (profile_mode == MODE_CGB) (wram_bank | 0xF8) else 0xFF,
+        0x4D => if (cgb_mode_active) ((if (double_speed) @as(u8, 0x80) else 0) | (if (key1_prep) @as(u8, 0x01) else 0) | 0x7E) else 0xFF,
+        0x4F => if (cgb_mode_active) (vram_bank | 0xFE) else 0xFF,
+        0x55 => if (cgb_mode_active) (if (hdma_active) @truncate((hdma_remaining >> 4) -% 1) else 0xFF) else 0xFF,
+        0x68 => if (cgb_mode_active) (bcps_reg | 0x40) else 0xFF,
+        0x69 => if (cgb_mode_active) bg_cram[bcps_reg & 0x3F] else 0xFF,
+        0x6A => if (cgb_mode_active) (ocps_reg | 0x40) else 0xFF,
+        0x6B => if (cgb_mode_active) obj_cram[ocps_reg & 0x3F] else 0xFF,
+        0x70 => if (cgb_mode_active) (wram_bank | 0xF8) else 0xFF,
         else => io[offset],
     };
 }
@@ -483,7 +484,7 @@ fn readMem(addr: u16) u8 {
             return if (off < rom_len) rom[off] else 0xFF;
         },
         0x8000...0x9FFF => {
-            const bank_off: usize = if (profile_mode == MODE_CGB) @as(usize, vram_bank & 1) * 0x2000 else 0;
+            const bank_off: usize = if (cgb_mode_active) @as(usize, vram_bank & 1) * 0x2000 else 0;
             return vram[bank_off + @as(usize, addr - 0x8000)];
         },
         0xA000...0xBFFF => {
@@ -502,12 +503,12 @@ fn readMem(addr: u16) u8 {
         },
         0xC000...0xCFFF => wram[@as(usize, addr - 0xC000)],
         0xD000...0xDFFF => {
-            const bank: usize = if (profile_mode == MODE_CGB) @as(usize, wram_bank) else 1;
+            const bank: usize = if (cgb_mode_active) @as(usize, wram_bank) else 1;
             return wram[bank * 0x1000 + @as(usize, addr - 0xD000)];
         },
         0xE000...0xEFFF => wram[@as(usize, addr - 0xE000)],
         0xF000...0xFDFF => {
-            const bank: usize = if (profile_mode == MODE_CGB) @as(usize, wram_bank) else 1;
+            const bank: usize = if (cgb_mode_active) @as(usize, wram_bank) else 1;
             return wram[bank * 0x1000 + @as(usize, addr - 0xF000)];
         },
         0xFE00...0xFE9F => oam[@as(usize, addr - 0xFE00)],
@@ -582,29 +583,29 @@ fn writeIO(offset: u8, val: u8) void {
             doOamDma(val);
         },
         0x4D => {
-            if (profile_mode == MODE_CGB) {
+            if (cgb_mode_active) {
                 key1_prep = (val & 0x01) != 0;
             }
         },
         0x4F => {
-            if (profile_mode == MODE_CGB) {
+            if (cgb_mode_active) {
                 vram_bank = val & 0x01;
             }
         },
         0x51 => {
-            if (profile_mode == MODE_CGB) hdma_src = (hdma_src & 0x00FF) | (@as(u16, val) << 8);
+            if (cgb_mode_active) hdma_src = (hdma_src & 0x00FF) | (@as(u16, val) << 8);
         },
         0x52 => {
-            if (profile_mode == MODE_CGB) hdma_src = (hdma_src & 0xFF00) | (@as(u16, val) & 0xF0);
+            if (cgb_mode_active) hdma_src = (hdma_src & 0xFF00) | (@as(u16, val) & 0xF0);
         },
         0x53 => {
-            if (profile_mode == MODE_CGB) hdma_dst = (hdma_dst & 0x00FF) | ((@as(u16, val) & 0x1F) << 8);
+            if (cgb_mode_active) hdma_dst = (hdma_dst & 0x00FF) | ((@as(u16, val) & 0x1F) << 8);
         },
         0x54 => {
-            if (profile_mode == MODE_CGB) hdma_dst = (hdma_dst & 0xFF00) | (@as(u16, val) & 0xF0);
+            if (cgb_mode_active) hdma_dst = (hdma_dst & 0xFF00) | (@as(u16, val) & 0xF0);
         },
         0x55 => {
-            if (profile_mode == MODE_CGB) {
+            if (cgb_mode_active) {
                 const blocks: u16 = (@as(u16, val & 0x7F) + 1) * 16;
                 if ((val & 0x80) == 0) {
                     if (hdma_active) {
@@ -622,10 +623,10 @@ fn writeIO(offset: u8, val: u8) void {
             }
         },
         0x68 => {
-            if (profile_mode == MODE_CGB) bcps_reg = val & 0xBF;
+            if (cgb_mode_active) bcps_reg = val & 0xBF;
         },
         0x69 => {
-            if (profile_mode == MODE_CGB) {
+            if (cgb_mode_active) {
                 bg_cram[bcps_reg & 0x3F] = val;
                 if ((bcps_reg & 0x80) != 0) {
                     bcps_reg = 0x80 | ((bcps_reg +% 1) & 0x3F);
@@ -633,10 +634,10 @@ fn writeIO(offset: u8, val: u8) void {
             }
         },
         0x6A => {
-            if (profile_mode == MODE_CGB) ocps_reg = val & 0xBF;
+            if (cgb_mode_active) ocps_reg = val & 0xBF;
         },
         0x6B => {
-            if (profile_mode == MODE_CGB) {
+            if (cgb_mode_active) {
                 obj_cram[ocps_reg & 0x3F] = val;
                 if ((ocps_reg & 0x80) != 0) {
                     ocps_reg = 0x80 | ((ocps_reg +% 1) & 0x3F);
@@ -644,7 +645,7 @@ fn writeIO(offset: u8, val: u8) void {
             }
         },
         0x70 => {
-            if (profile_mode == MODE_CGB) {
+            if (cgb_mode_active) {
                 const b = val & 0x07;
                 wram_bank = if (b == 0) 1 else b;
             }
@@ -710,7 +711,7 @@ fn writeMem(addr: u16, val: u8) void {
             }
         },
         0x8000...0x9FFF => {
-            const bank_off: usize = if (profile_mode == MODE_CGB) @as(usize, vram_bank & 1) * 0x2000 else 0;
+            const bank_off: usize = if (cgb_mode_active) @as(usize, vram_bank & 1) * 0x2000 else 0;
             vram[bank_off + @as(usize, addr - 0x8000)] = val;
         },
         0xA000...0xBFFF => {
@@ -729,12 +730,12 @@ fn writeMem(addr: u16, val: u8) void {
         },
         0xC000...0xCFFF => wram[@as(usize, addr - 0xC000)] = val,
         0xD000...0xDFFF => {
-            const bank: usize = if (profile_mode == MODE_CGB) @as(usize, wram_bank) else 1;
+            const bank: usize = if (cgb_mode_active) @as(usize, wram_bank) else 1;
             wram[bank * 0x1000 + @as(usize, addr - 0xD000)] = val;
         },
         0xE000...0xEFFF => wram[@as(usize, addr - 0xE000)] = val,
         0xF000...0xFDFF => {
-            const bank: usize = if (profile_mode == MODE_CGB) @as(usize, wram_bank) else 1;
+            const bank: usize = if (cgb_mode_active) @as(usize, wram_bank) else 1;
             wram[bank * 0x1000 + @as(usize, addr - 0xF000)] = val;
         },
         0xFE00...0xFE9F => oam[@as(usize, addr - 0xFE00)] = val,
@@ -1047,7 +1048,7 @@ fn tickPpu(t_cycles: u32) void {
             } else if (ppu_dot < T_CYCLES_PER_LINE) {
                 if (prev_dot < 252) {
                     renderScanline();
-                    if (profile_mode == MODE_CGB and hdma_active) {
+                    if (cgb_mode_active and hdma_active) {
                         doHdmaBlock();
                     }
                 }
@@ -1294,6 +1295,7 @@ fn checkInterrupts() u32 {
 
     ime = false;
     ime_pending = false;
+    halt_bug = false;
     var bit: u3 = 0;
     while (bit < 5) : (bit += 1) {
         const mask: u8 = @as(u8, 1) << bit;
@@ -1383,7 +1385,7 @@ fn execInstruction() u32 {
         },
         0x10 => blk: { // STOP
             _ = fetch8();
-            if (profile_mode == MODE_CGB and key1_prep) {
+            if (cgb_mode_active and key1_prep) {
                 double_speed = !double_speed;
                 key1_prep = false;
             } else {
@@ -1529,7 +1531,7 @@ fn execInstruction() u32 {
             break :blk 4;
         },
         0x76 => blk: { // HALT
-            if (!ime and (ie_reg & if_reg & 0x1F) != 0) {
+            if (!ime and !enable_ime_after and (ie_reg & if_reg & 0x1F) != 0) {
                 halt_bug = true;
             } else {
                 halted = true;
@@ -1693,7 +1695,7 @@ fn execInstruction() u32 {
         },
     };
 
-    if (enable_ime_after) {
+    if (enable_ime_after and op != 0xF3) {
         ime = true;
     }
     return cycles;
@@ -1783,10 +1785,10 @@ export fn gb_load_rom(len: u32, mode: u32) u32 {
     rom_len = len;
     rom_banks = len / 0x4000;
     const ram_bytes = ramSizeFromCode(rom[0x0149]);
-    sram_len = @intCast(ram_bytes);
-    ram_banks = sram_len / 0x2000;
     mapper_type = @intCast(mapperFromCartType(rom[0x0147]));
     cart_has_ram = cartTypeHasRam(rom[0x0147]);
+    sram_len = if (cart_has_ram) @intCast(ram_bytes) else 0;
+    ram_banks = sram_len / 0x2000;
     cart_cgb_flag = rom[0x0143];
     profile_mode = @intCast(mode);
     rom_loaded = true;
@@ -1803,11 +1805,10 @@ export fn gb_reset(mode: u32) u32 {
         last_error = ERR_INVALID_MODE;
         return ERR_INVALID_MODE;
     }
-    if (mode == MODE_DMG and cart_cgb_flag == 0xC0) {
-        last_error = ERR_PROFILE_MISMATCH;
-        return ERR_PROFILE_MISMATCH;
+    if (mode != @as(u32, profile_mode)) {
+        last_error = ERR_STATE_MODE_MISMATCH;
+        return ERR_STATE_MODE_MISMATCH;
     }
-    profile_mode = @intCast(mode);
     // Preserve battery-backed SRAM across soft reset
     initHardwareState(false);
     return ERR_OK;
@@ -1823,12 +1824,19 @@ export fn gb_step_instruction() u32 {
     return c;
 }
 
+const MAX_RUN_FRAME_FUEL: u32 = 2_000_000;
+
 export fn gb_run_frame(fuel_budget: u32) u32 {
     if (!rom_loaded) {
         last_error = ERR_NOT_LOADED;
         return 0;
     }
-    const budget: u32 = if (fuel_budget == 0) T_CYCLES_PER_FRAME else fuel_budget;
+    if (fuel_budget == 0) {
+        fuel_used = 0;
+        last_error = ERR_FUEL_EXHAUSTED;
+        return 0;
+    }
+    const budget: u32 = if (fuel_budget > MAX_RUN_FRAME_FUEL) MAX_RUN_FRAME_FUEL else fuel_budget;
     frame_complete = false;
     var used: u32 = 0;
     while (!frame_complete and used < budget) {
@@ -1836,7 +1844,12 @@ export fn gb_run_frame(fuel_budget: u32) u32 {
         used += c;
     }
     fuel_used = used;
-    return if (frame_complete) 1 else 0;
+    if (!frame_complete) {
+        last_error = ERR_FUEL_EXHAUSTED;
+        return 0;
+    }
+    last_error = ERR_OK;
+    return 1;
 }
 
 export fn gb_set_input(buttons: u32) void {
@@ -1955,7 +1968,11 @@ export fn gb_load_state(len: u32, expected_mode: u32) u32 {
         last_error = ERR_STATE_VERSION_MISMATCH;
         return ERR_STATE_VERSION_MISMATCH;
     }
-    if (state_buf[5] != @as(u8, @truncate(expected_mode)) or state_buf[5] != profile_mode) {
+    if (expected_mode != MODE_DMG and expected_mode != MODE_CGB) {
+        last_error = ERR_INVALID_MODE;
+        return ERR_INVALID_MODE;
+    }
+    if (@as(u32, state_buf[5]) != expected_mode or state_buf[5] != profile_mode) {
         last_error = ERR_STATE_MODE_MISMATCH;
         return ERR_STATE_MODE_MISMATCH;
     }
@@ -1965,13 +1982,26 @@ export fn gb_load_state(len: u32, expected_mode: u32) u32 {
         last_error = ERR_BAD_STATE;
         return ERR_BAD_STATE;
     }
+    if (state_buf[6] > 1) {
+        last_error = ERR_BAD_STATE;
+        return ERR_BAD_STATE;
+    }
+    const expected_cgb_active: u8 = if (profile_mode == MODE_CGB and (cart_cgb_flag == 0x80 or cart_cgb_flag == 0xC0)) 1 else 0;
+    if ((profile_mode == MODE_DMG and state_buf[6] != 0) or state_buf[6] != expected_cgb_active) {
+        last_error = ERR_STATE_MODE_MISMATCH;
+        return ERR_STATE_MODE_MISMATCH;
+    }
+    if (state_buf[7] != mapper_type) {
+        last_error = ERR_BAD_STATE;
+        return ERR_BAD_STATE;
+    }
     if (readU32LE(&state_buf, 8) != rom_len or readU32LE(&state_buf, 12) != sram_len) {
         last_error = ERR_BAD_STATE;
         return ERR_BAD_STATE;
     }
 
     // All checks passed — now commit state
-    cgb_mode_active = state_buf[6] != 0;
+    cgb_mode_active = expected_cgb_active != 0;
     const s = state_buf[STATE_OFF_SCALARS..];
     reg_a = s[0];
     reg_f = s[1] & 0xF0;

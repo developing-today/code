@@ -63,12 +63,12 @@ test("oracle: Contract #1/#3 — descriptors, adapters, and diagnostics conform"
   assert.equal(validateSystemDescriptor(GB_SYSTEM_DESCRIPTOR).ok, true);
   assert.equal(validateSystemDescriptor(GBC_SYSTEM_DESCRIPTOR).ok, true);
 
-  const gb = createGbAdapter();
-  const gbc = createGbcAdapter();
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  const gbc = createGbcAdapter({ coreWasm: coreWasmBytes });
   assertAdapterContract(gb);
   assertAdapterContract(gbc);
-  assertAdapterContract(createAdapter({ systemId: "gb" }));
-  assertAdapterContract(createAdapter({ systemId: "gbc" }));
+  assertAdapterContract(createAdapter({ systemId: "gb", coreWasm: coreWasmBytes }));
+  assertAdapterContract(createAdapter({ systemId: "gbc", coreWasm: coreWasmBytes }));
 
   const gbDiag = gb.getDiagnostics();
   assert.equal(validateDiagnostics(gbDiag).ok, true);
@@ -322,7 +322,7 @@ test("oracle: Timer DIV/TIMA/TMA overflow + OAM DMA + MBC1/MBC5 banking", () => 
 // =========================================================================
 
 test("oracle: DMG homebrew.gb steps instructions, renders, moves sprite, persists SRAM", () => {
-  const gb = createGbAdapter();
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
   const loadRes = gb.load(homebrewGb, { cartId: "gb/homebrew-beacon" });
   assert.equal(loadRes.ok, true, JSON.stringify(loadRes));
   assert.equal(loadRes.mapper, "mbc1");
@@ -377,7 +377,7 @@ test("oracle: DMG homebrew.gb steps instructions, renders, moves sprite, persist
   assert.equal(sramAfter[0], 1, "battery SRAM must survive resetSameRom()");
 
   // DMG-only ROM explicitly runs on gbc adapter in dmg-compat mode
-  const gbc = createGbcAdapter();
+  const gbc = createGbcAdapter({ coreWasm: coreWasmBytes });
   const compatRes = gbc.load(homebrewGb);
   assert.equal(compatRes.ok, true);
   assert.equal(compatRes.cgbMode, "dmg-compat");
@@ -386,7 +386,7 @@ test("oracle: DMG homebrew.gb steps instructions, renders, moves sprite, persist
 });
 
 test("oracle: CGB homebrew.gbc renders genuine RGB555 multi-palette colors & responds to input", () => {
-  const gbc = createGbcAdapter();
+  const gbc = createGbcAdapter({ coreWasm: coreWasmBytes });
   const loadRes = gbc.load(homebrewGbc, { cartId: "gbc/homebrew-prism" });
   assert.equal(loadRes.ok, true, JSON.stringify(loadRes));
   assert.equal(loadRes.mapper, "mbc5");
@@ -431,8 +431,8 @@ test("oracle: CGB homebrew.gbc renders genuine RGB555 multi-palette colors & res
 // =========================================================================
 
 test("oracle: strict cross-profile save isolation & non-destructive rejection", () => {
-  const gb = createGbAdapter();
-  const gbc = createGbcAdapter();
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  const gbc = createGbcAdapter({ coreWasm: coreWasmBytes });
   assert.equal(gb.load(homebrewGb).ok, true);
   assert.equal(gbc.load(homebrewGbc).ok, true);
 
@@ -477,7 +477,7 @@ test("oracle: strict cross-profile save isolation & non-destructive rejection", 
 });
 
 test("oracle: negative ROM fixtures rejected fail-closed without destroying live state", () => {
-  const gb = createGbAdapter();
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
   assert.equal(gb.load(homebrewGb).ok, true);
   gb.runFrame();
   const liveHash = sha256Hex(gb.getFrame().rgba);
@@ -499,5 +499,331 @@ test("oracle: negative ROM fixtures rejected fail-closed without destroying live
   assert.equal(gb.load(homebrewGb, { coreWasm: readFixture("start-section.wasm") }).code, "forbidden_wasm_start");
 
   assert.equal(gb.getDiagnostics().loaded, true);
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
+});
+
+// =========================================================================
+// 5. Round 2 Security, Sandbox, SM83 Edge-Case & State Validation Oracles
+// =========================================================================
+
+function fnv1a32(data) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < data.length; i++) {
+    h = Math.imul((h ^ data[i]) >>> 0, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function resignState(stateBuf) {
+  const crcOff = stateBuf.length - 4;
+  const crc = fnv1a32(stateBuf.subarray(0, crcOff));
+  stateBuf[crcOff] = crc & 0xff;
+  stateBuf[crcOff + 1] = (crc >>> 8) & 0xff;
+  stateBuf[crcOff + 2] = (crc >>> 16) & 0xff;
+  stateBuf[crcOff + 3] = (crc >>> 24) & 0xff;
+}
+
+// Minimal WASM binary builder for negative export/ABI tests.
+function encodeUleb(n) {
+  const out = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+function encStr(s) {
+  const bytes = Buffer.from(s, "utf8");
+  return [...encodeUleb(bytes.length), ...bytes];
+}
+function encSec(id, payload) {
+  return [id, ...encodeUleb(payload.length), ...payload];
+}
+
+test("oracle: adapters/gb.mjs is sandbox-clean (zero ambient Node/host globals)", () => {
+  const src = fs.readFileSync(path.resolve(here, "../adapters/gb.mjs"), "utf8");
+  const forbidden = [
+    /node:/,
+    /require\(/,
+    /eval\(/,
+    /new Function\(/,
+    /child_process/,
+    /fetch\(/,
+    /Math\.random\(/,
+    /Date\.now\(/,
+    /\bprocess\./,
+  ];
+  for (const re of forbidden) {
+    assert.equal(re.test(src), false, `adapters/gb.mjs must not match ${re}`);
+  }
+});
+
+test("oracle: explicit coreWasm required and pinnedCoreWasm clone survives mutation/reset", () => {
+  const gbNoCore = createGbAdapter();
+  const res = gbNoCore.load(homebrewGb);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "missing_core_wasm");
+
+  const mutableCore = coreWasmBytes.slice();
+  const gb = createGbAdapter({ coreWasm: mutableCore });
+  mutableCore.fill(0); // Mutate caller buffer after construction
+  assert.equal(gb.load(homebrewGb).ok, true);
+  gb.runFrame();
+  assert.equal(gb.resetSameRom().ok, true);
+  gb.eject();
+  assert.equal(gb.load(homebrewGb).ok, true);
+});
+
+test("oracle: SM83 EI; DI keeps interrupts disabled", () => {
+  const rom = makeTestRom([
+    0x3e, 0x01, // LD A, 1
+    0xe0, 0xff, // LDH (IE), A
+    0xe0, 0x0f, // LDH (IF), A
+    0xfb,       // EI
+    0xf3,       // DI (must cancel pending IME enable!)
+    0x06, 0x42, // LD B, 0x42
+    0x76,       // HALT
+  ]);
+  rom.set([0x0e, 0x99, 0x76], 0x0040); // ISR sets C=0x99
+  const ex = instantiateRawCore(rom, 0);
+  for (let i = 0; i < 6; i++) ex.gb_step_instruction(); // up through LD B, 0x42
+  assert.equal((ex.gb_get_bc() >> 8) & 0xff, 0x42);
+  assert.equal(ex.gb_get_bc() & 0xff, 0x13, "ISR must NOT fire after EI; DI (C stays DMG post-boot 0x13)");
+  assert.equal(ex.gb_get_pc(), 0x010a);
+});
+
+test("oracle: SM83 EI; HALT dispatches pending IRQ cleanly without halt_bug", () => {
+  const rom = makeTestRom([
+    0x3e, 0x01, // LD A, 1
+    0xe0, 0xff, // LDH (IE), A
+    0xe0, 0x0f, // LDH (IF), A
+    0xfb,       // EI
+    0x76,       // HALT (must NOT trigger halt_bug!)
+    0x06, 0x77, // LD B, 0x77 (return target after RETI)
+    0x76,       // HALT
+  ]);
+  rom.set([0x0e, 0x55, 0xd9], 0x0040); // ISR: LD C, 0x55; RETI
+  const ex = instantiateRawCore(rom, 0);
+  ex.gb_step_instruction(); // LD A, 1
+  ex.gb_step_instruction(); // LDH (IE), A
+  ex.gb_step_instruction(); // LDH (IF), A
+  ex.gb_step_instruction(); // EI
+  ex.gb_step_instruction(); // HALT
+  ex.gb_step_instruction(); // IRQ dispatch -> PC=0x0040
+  assert.equal(ex.gb_get_pc(), 0x0040, "EI; HALT must dispatch pending IRQ");
+  ex.gb_step_instruction(); // LD C, 0x55
+  ex.gb_step_instruction(); // RETI -> PC=0x0108
+  assert.equal(ex.gb_get_pc(), 0x0108, "RETI must return cleanly to instruction after HALT");
+  ex.gb_step_instruction(); // LD B, 0x77 (no doubled opcode from halt_bug!)
+  assert.equal((ex.gb_get_bc() >> 8) & 0xff, 0x77);
+  assert.equal(ex.gb_get_bc() & 0xff, 0x55);
+  assert.equal(ex.gb_get_pc(), 0x010a);
+});
+
+test("oracle: immutable profile_mode on gb_reset and strict gb_load_state validation", () => {
+  const rom = makeTestRom([0x00], { cgbFlag: 0x00 });
+  const dmg = instantiateRawCore(rom, 0);
+  assert.equal(dmg.gb_reset(1), 10, "DMG session must reject gb_reset(CGB) with ERR_STATE_MODE_MISMATCH");
+  assert.equal(dmg.gb_get_mode(), 0);
+
+  const cgbRom = makeTestRom([0x00], { cgbFlag: 0xc0, cartType: 0x1b, ramSizeCode: 0x02 });
+  const cgb = instantiateRawCore(cgbRom, 1);
+  assert.equal(cgb.gb_reset(0), 10, "CGB session must reject gb_reset(DMG) with ERR_STATE_MODE_MISMATCH");
+  assert.equal(cgb.gb_get_mode(), 1);
+
+  const stateLen = dmg.gb_save_state();
+  const statePtr = dmg.gb_get_state_ptr();
+  const saved = new Uint8Array(dmg.memory.buffer).slice(statePtr, statePtr + stateLen);
+  assert.equal(stateLen, 82547);
+
+  // expected_mode = 0x100 must NOT truncate to 0
+  assert.equal(dmg.gb_load_state(stateLen, 0x100), 12, "expected_mode=0x100 must return ERR_INVALID_MODE");
+
+  // Tamper state_buf[6] = 2 (out of range) with valid CRC -> ERR_BAD_STATE (9)
+  const badFlag = saved.slice();
+  badFlag[6] = 2;
+  resignState(badFlag);
+  new Uint8Array(dmg.memory.buffer).set(badFlag, statePtr);
+  assert.equal(dmg.gb_load_state(stateLen, 0), 9);
+
+  // Tamper state_buf[6] = 1 on DMG with valid CRC -> ERR_STATE_MODE_MISMATCH (10)
+  const dmgWithCgbFlag = saved.slice();
+  dmgWithCgbFlag[6] = 1;
+  resignState(dmgWithCgbFlag);
+  new Uint8Array(dmg.memory.buffer).set(dmgWithCgbFlag, statePtr);
+  assert.equal(dmg.gb_load_state(stateLen, 0), 10);
+
+  // Tamper state_buf[7] (mapper_type) with valid CRC -> ERR_BAD_STATE (9)
+  const badMapper = saved.slice();
+  badMapper[7] = 5;
+  resignState(badMapper);
+  new Uint8Array(dmg.memory.buffer).set(badMapper, statePtr);
+  assert.equal(dmg.gb_load_state(stateLen, 0), 9);
+
+  // Valid CGB-only snapshot tampered to cgb_mode_active = 0 -> ERR_STATE_MODE_MISMATCH (10)
+  const cgbStateLen = cgb.gb_save_state();
+  const cgbStatePtr = cgb.gb_get_state_ptr();
+  const cgbSaved = new Uint8Array(cgb.memory.buffer).slice(cgbStatePtr, cgbStatePtr + cgbStateLen);
+  const cgbClearedFlag = cgbSaved.slice();
+  cgbClearedFlag[6] = 0;
+  resignState(cgbClearedFlag);
+  new Uint8Array(cgb.memory.buffer).set(cgbClearedFlag, cgbStatePtr);
+  assert.equal(cgb.gb_load_state(cgbStateLen, 1), 10);
+});
+
+test("oracle: DMG-compat mode on CGB locks out CGB-only registers and banking", () => {
+  // Write 0x01 to VBK (0xFF4F), 0x02 to SVBK (0xFF70), 0x01 to KEY1 (0xFF4D),
+  // 0x80 to BCPS (0xFF68), 0x80 to OCPS (0xFF6A), then write distinct bytes to VRAM/WRAM.
+  const code = [
+    0x3e, 0x01, 0xe0, 0x4f, // VBK = 1
+    0x3e, 0x02, 0xe0, 0x70, // SVBK = 2
+    0x3e, 0x01, 0xe0, 0x4d, // KEY1 = 1
+    0x3e, 0x80, 0xe0, 0x68, // BCPS = 0x80
+    0x3e, 0x80, 0xe0, 0x6a, // OCPS = 0x80
+    0x3e, 0xaa, 0xea, 0x00, 0x80, // VRAM[0] = 0xAA (must still hit bank 0)
+    0x3e, 0xbb, 0xea, 0x00, 0xd0, // WRAM[0xD000] = 0xBB (must still hit bank 1)
+    0x76,
+  ];
+  const dmgCompat = instantiateRawCore(makeTestRom(code, { cgbFlag: 0x00 }), 1);
+  for (let i = 0; i < 15; i++) dmgCompat.gb_step_instruction();
+  assert.equal(dmgCompat.gb_read_byte(0xff4f), 0xff, "VBK must read 0xFF in DMG-compat");
+  assert.equal(dmgCompat.gb_read_byte(0xff70), 0xff, "SVBK must read 0xFF in DMG-compat");
+  assert.equal(dmgCompat.gb_read_byte(0xff4d), 0xff, "KEY1 must read 0xFF in DMG-compat");
+  assert.equal(dmgCompat.gb_read_byte(0xff68), 0xff, "BCPS must read 0xFF in DMG-compat");
+  assert.equal(dmgCompat.gb_read_byte(0xff6a), 0xff, "OCPS must read 0xFF in DMG-compat");
+  assert.equal(dmgCompat.gb_read_byte(0xff55), 0xff, "HDMA5 must read 0xFF in DMG-compat");
+  assert.equal(dmgCompat.gb_read_byte(0x8000), 0xaa);
+  assert.equal(dmgCompat.gb_read_byte(0xd000), 0xbb);
+});
+
+test("oracle: sramSizeBytes parity on no-RAM cart type with nonzero ramSizeCode", () => {
+  const rom = makeTestRom([0x00], { cartType: 0x00, ramSizeCode: 0x02 });
+  const jsVal = validateGbRom(rom, { profileId: "dmg-homebrew" });
+  assert.equal(jsVal.ok, true);
+  assert.equal(jsVal.sramSizeBytes, 0);
+
+  const ex = instantiateRawCore(rom, 0);
+  assert.equal(ex.gb_get_sram_len(), 0);
+});
+
+test("oracle: gb_run_frame(0) fails honestly and huge budget is capped", () => {
+  // LCD off so frame_complete never triggers (tests cap on -1 / 0xFFFFFFFF without hanging)
+  const code = [
+    0x3e, 0x00, 0xe0, 0x40, // LCDC = 0 (LCD off)
+    0x18, 0xfe,             // JR -2
+  ];
+  const ex = instantiateRawCore(makeTestRom(code), 0);
+  assert.equal(ex.gb_run_frame(0), 0);
+  assert.equal(ex.gb_get_fuel_used(), 0);
+  assert.equal(ex.gb_get_last_error(), 13, "gb_run_frame(0) must set ERR_FUEL_EXHAUSTED");
+
+  assert.equal(ex.gb_run_frame(0xffffffff), 0);
+  assert.ok(ex.gb_get_fuel_used() <= 2_000_024, `expected capped fuel, got ${ex.gb_get_fuel_used()}`);
+  assert.equal(ex.gb_get_last_error(), 13);
+});
+
+test("oracle: detached ArrayBuffer, overflowing LEB128, bad section/memory flags rejected", () => {
+  const detached = new ArrayBuffer(32768);
+  structuredClone(detached, { transfer: [detached] });
+  assert.equal(validateGbRom(detached).code, "invalid_input");
+  assert.equal(validateGbCoreWasm(detached).code, "invalid_input");
+
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(detached).code, "invalid_input");
+  assert.equal(gb.load(homebrewGb, { coreWasm: detached }).code, "invalid_input");
+
+  // 5-byte LEB128 overflow: bit 32 set (0x80,0x80,0x80,0x80,0x10)
+  const lebOverflow = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x80, 0x80, 0x80, 0x80, 0x10,
+  ]);
+  assert.equal(validateGbCoreWasm(lebOverflow).code, "malformed_wasm");
+
+  // Invalid section id > 12 (13)
+  const badSecId = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    13, 0x00,
+  ]);
+  assert.equal(validateGbCoreWasm(badSecId).code, "malformed_wasm");
+
+  // Invalid memory flags > 0x01 (0x04)
+  const badMemFlags = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x05, 0x04, 0x01, 0x04, 0x01, 0x01,
+  ]);
+  assert.equal(validateGbCoreWasm(badMemFlags).code, "forbidden_wasm_memory");
+});
+
+test("oracle: incomplete WASM exports and wrong plaza_abi_version rejected", () => {
+  const header = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  // Valid minimal module exporting only memory + plaza_abi_version() -> 1
+  const missingExports = new Uint8Array([
+    ...header,
+    ...encSec(1, [1, 0x60, 0, 1, 0x7f]), // type () -> i32
+    ...encSec(3, [1, 0]),                // func 0
+    ...encSec(5, [1, 0x01, 1, 1]),       // memory min=1 max=1
+    ...encSec(7, [2, ...encStr("memory"), 0x02, 0, ...encStr("plaza_abi_version"), 0x00, 0]),
+    ...encSec(10, [1, 4, 0, 0x41, 1, 0x0b]), // i32.const 1; end
+  ]);
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(homebrewGb, { coreWasm: missingExports }).code, "invalid_core_exports");
+
+  // Module exporting all 24 functions + memory, but plaza_abi_version() returns 2
+  const names = [
+    "plaza_abi_version", "gb_load_rom", "gb_get_rom_ptr", "gb_get_rom_cap",
+    "gb_get_fb_ptr", "gb_get_fb_len", "gb_get_sram_ptr", "gb_get_sram_len",
+    "gb_get_state_ptr", "gb_get_state_len", "gb_save_state", "gb_load_state",
+    "gb_reset", "gb_step_instruction", "gb_run_frame", "gb_set_input",
+    "gb_get_pc", "gb_get_cycles", "gb_get_frame_count", "gb_get_halted",
+    "gb_get_fuel_used", "gb_get_frame_dirty", "gb_get_mode", "gb_get_last_error",
+  ];
+  const wrongAbiExports = [names.length + 1, ...encStr("memory"), 0x02, 0];
+  names.forEach((n) => wrongAbiExports.push(...encStr(n), 0x00, 0));
+  const wrongAbiWasm = new Uint8Array([
+    ...header,
+    ...encSec(1, [1, 0x60, 0, 1, 0x7f]),
+    ...encSec(3, [1, 0]),
+    ...encSec(5, [1, 0x01, 1, 1]),
+    ...encSec(7, wrongAbiExports),
+    ...encSec(10, [1, 4, 0, 0x41, 2, 0x0b]), // i32.const 2; end
+  ]);
+  assert.equal(gb.load(homebrewGb, { coreWasm: wrongAbiWasm }).code, "invalid_abi_version");
+});
+
+test("oracle: restore() rejects tampered or invalid sramBase64 without mutating state", () => {
+  const gb = createGbAdapter({ coreWasm: coreWasmBytes });
+  assert.equal(gb.load(homebrewGb).ok, true);
+  gb.runFrame();
+  const snap = gb.snapshot();
+  assert.equal(snap.ok, true);
+  const liveHash = sha256Hex(gb.getFrame().rgba);
+
+  // Flip one byte in sramBase64
+  const sramBytes = Buffer.from(snap.envelope.payload.sramBase64, "base64");
+  sramBytes[0] ^= 0xff;
+  const tamperedEnv = {
+    ...snap.envelope,
+    payload: { ...snap.envelope.payload, sramBase64: sramBytes.toString("base64") },
+  };
+  assert.equal(gb.restore(tamperedEnv).code, "bad_state");
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
+
+  // Invalid base64 characters
+  const badB64Env = {
+    ...snap.envelope,
+    payload: { ...snap.envelope.payload, sramBase64: "!!!invalid!!!" },
+  };
+  assert.equal(gb.restore(badB64Env).code, "bad_state");
+  assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
+
+  // Wrong sramLen
+  const badLenEnv = {
+    ...snap.envelope,
+    payload: { ...snap.envelope.payload, sramLen: 2048 },
+  };
+  assert.equal(gb.restore(badLenEnv).code, "bad_state");
   assert.equal(sha256Hex(gb.getFrame().rgba), liveHash);
 });

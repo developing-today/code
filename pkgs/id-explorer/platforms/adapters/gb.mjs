@@ -48,7 +48,39 @@ const ERROR_CODE_NAMES = Object.freeze({
   10: "state_mode_mismatch",
   11: "state_version_mismatch",
   12: "invalid_mode",
+  13: "fuel_exhausted",
 });
+
+const STATE_OFF_SRAM = 16 + 64 + 16384 + 32768; // 49232 (matches gb_core.zig)
+
+const REQUIRED_CORE_EXPORTS = Object.freeze([
+  "plaza_abi_version",
+  "gb_load_rom",
+  "gb_get_rom_ptr",
+  "gb_get_rom_cap",
+  "gb_get_fb_ptr",
+  "gb_get_fb_len",
+  "gb_get_sram_ptr",
+  "gb_get_sram_len",
+  "gb_get_state_ptr",
+  "gb_get_state_len",
+  "gb_save_state",
+  "gb_load_state",
+  "gb_reset",
+  "gb_step_instruction",
+  "gb_run_frame",
+  "gb_set_input",
+  "gb_get_pc",
+  "gb_get_cycles",
+  "gb_get_frame_count",
+  "gb_get_halted",
+  "gb_get_fuel_used",
+  "gb_get_frame_dirty",
+  "gb_get_mode",
+  "gb_get_last_error",
+]);
+
+const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 const SHARED_LICENSE = Object.freeze({
   spdx: "MIT",
@@ -192,25 +224,35 @@ const RAM_SIZE_BYTES = Object.freeze({
   0x03: 32768,
 });
 
-// Preload default WASM core synchronously in Node.js (browser/Worker callers pass coreWasm).
-let defaultCoreWasmBytes = null;
-if (typeof process !== "undefined" && process.versions && process.versions.node) {
-  try {
-    const fs = await import("node:fs");
-    const coreUrl = new URL("../fixtures/gb/core/gb_core.wasm", import.meta.url);
-    defaultCoreWasmBytes = new Uint8Array(fs.readFileSync(coreUrl));
-  } catch {
-    defaultCoreWasmBytes = null;
-  }
-}
-
 function toBytes(input) {
-  if (input instanceof Uint8Array) return input;
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
-  if (ArrayBuffer.isView(input)) {
-    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  try {
+    if (input instanceof Uint8Array) {
+      if (input.buffer.detached === true) return null;
+      return input.buffer.byteLength >= input.byteOffset + input.byteLength ? input : null;
+    }
+    if (input instanceof ArrayBuffer) {
+      if (input.detached === true) return null;
+      return new Uint8Array(input);
+    }
+    if (ArrayBuffer.isView(input)) {
+      if (input.buffer.detached === true) return null;
+      if (input.buffer.byteLength < input.byteOffset + input.byteLength) return null;
+      return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    }
+  } catch {
+    return null;
   }
   return null;
+}
+
+function checkMemBounds(memObj, ptr, len) {
+  try {
+    if (!memObj || !memObj.buffer || memObj.buffer.detached === true) return false;
+    const byteLen = memObj.buffer.byteLength;
+    return ptr >= 0 && len >= 0 && ptr <= byteLen && len <= byteLen - ptr;
+  } catch {
+    return false;
+  }
 }
 
 function readUleb128(bytes, offset, end) {
@@ -219,6 +261,9 @@ function readUleb128(bytes, offset, end) {
   let pos = offset;
   while (pos < end) {
     const b = bytes[pos++];
+    if (shift === 28 && (b & 0xf0) !== 0) {
+      return { ok: false, code: "malformed_wasm", reason: "LEB128 32-bit integer overflow" };
+    }
     result |= (b & 0x7f) << shift;
     if ((b & 0x80) === 0) {
       return { ok: true, value: result >>> 0, next: pos };
@@ -244,7 +289,7 @@ function bytesToBase64(bytes) {
 }
 
 function base64ToBytes(b64) {
-  if (typeof b64 !== "string") return null;
+  if (typeof b64 !== "string" || !BASE64_RE.test(b64)) return null;
   try {
     if (typeof Buffer !== "undefined") {
       return new Uint8Array(Buffer.from(b64, "base64"));
@@ -265,7 +310,10 @@ function base64ToBytes(b64) {
  */
 export function validateGbCoreWasm(input, { maxMemoryBytes = GB_MAX_MEMORY_BYTES } = {}) {
   const bytes = toBytes(input);
-  if (!bytes || bytes.length < 8) {
+  if (!bytes) {
+    return { ok: false, code: "invalid_input", reason: "WASM input must be Uint8Array or ArrayBuffer" };
+  }
+  if (bytes.length < 8) {
     return { ok: false, code: "truncated_wasm", reason: "WASM binary shorter than 8-byte header" };
   }
   if (
@@ -283,6 +331,9 @@ export function validateGbCoreWasm(input, { maxMemoryBytes = GB_MAX_MEMORY_BYTES
 
   while (pos < bytes.length) {
     const secId = bytes[pos++];
+    if (secId > 12) {
+      return { ok: false, code: "malformed_wasm", reason: `invalid WASM section id ${secId}` };
+    }
     const sizeRes = readUleb128(bytes, pos, bytes.length);
     if (!sizeRes.ok) return sizeRes;
     const secSize = sizeRes.value;
@@ -337,11 +388,14 @@ export function validateGbCoreWasm(input, { maxMemoryBytes = GB_MAX_MEMORY_BYTES
         return { ok: false, code: "truncated_wasm", reason: "truncated memory limits flags" };
       }
       const flags = bytes[p++];
-      const hasMax = (flags & 0x01) !== 0;
-      const isShared = (flags & 0x02) !== 0;
-      if (isShared) {
-        return { ok: false, code: "forbidden_wasm_memory", reason: "shared memory is forbidden" };
+      if (flags > 0x01) {
+        return {
+          ok: false,
+          code: "forbidden_wasm_memory",
+          reason: `invalid or forbidden memory limits flags 0x${flags.toString(16)}`,
+        };
       }
+      const hasMax = (flags & 0x01) !== 0;
       const minRes = readUleb128(bytes, p, secEnd);
       if (!minRes.ok) return minRes;
       minPages = minRes.value;
@@ -498,7 +552,7 @@ export function validateGbRom(
 function nowMs() {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
-    : Date.now();
+    : 0;
 }
 
 function compileCoreModule(coreWasmBytes, maxMemoryBytes) {
@@ -546,7 +600,12 @@ function normalizeInputMask(input) {
 }
 
 function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
-  const coreWasmOption = options.coreWasm || null;
+  const hasPinnedCore = options.coreWasm !== undefined && options.coreWasm !== null;
+  const pinnedCoreWasm = (() => {
+    if (!hasPinnedCore) return null;
+    const b = toBytes(options.coreWasm);
+    return b ? b.slice() : null;
+  })();
   let cachedModule = null;
 
   let instance = null;
@@ -573,16 +632,27 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
   let lastErrorCode = null;
 
   function ensureCoreModule(overrideBytes) {
-    const src = overrideBytes ? toBytes(overrideBytes) : coreWasmOption ? toBytes(coreWasmOption) : defaultCoreWasmBytes;
-    if (!src) {
+    const hasOverride = overrideBytes !== undefined && overrideBytes !== null;
+    let src;
+    if (hasOverride) {
+      src = toBytes(overrideBytes);
+      if (!src) {
+        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
+      }
+    } else if (hasPinnedCore) {
+      if (!pinnedCoreWasm) {
+        return { ok: false, code: "invalid_input", reason: "coreWasm must be Uint8Array or ArrayBuffer" };
+      }
+      src = pinnedCoreWasm;
+    } else {
       return { ok: false, code: "missing_core_wasm", reason: "gb_core.wasm bytes were not provided" };
     }
-    if (!overrideBytes && cachedModule) {
+    if (!hasOverride && cachedModule) {
       return { ok: true, module: cachedModule };
     }
     const res = compileCoreModule(src, descriptor.limits.maxMemoryBytes);
     if (!res.ok) return res;
-    if (!overrideBytes) cachedModule = res.module;
+    if (!hasOverride) cachedModule = res.module;
     return res;
   }
 
@@ -628,9 +698,26 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
       }
 
       const ex = nextInstance.exports;
-      if (typeof ex.gb_load_rom !== "function" || typeof ex.plaza_abi_version !== "function") {
+      if (!(ex.memory instanceof WebAssembly.Memory)) {
         lastErrorCode = "invalid_core_exports";
-        return { ok: false, code: "invalid_core_exports", reason: "gb_core.wasm missing required exports" };
+        return { ok: false, code: "invalid_core_exports", reason: "gb_core.wasm missing exported linear memory" };
+      }
+      for (const name of REQUIRED_CORE_EXPORTS) {
+        if (typeof ex[name] !== "function") {
+          lastErrorCode = "invalid_core_exports";
+          return { ok: false, code: "invalid_core_exports", reason: `gb_core.wasm missing required export '${name}'` };
+        }
+      }
+      let abiVersion;
+      try {
+        abiVersion = ex.plaza_abi_version() >>> 0;
+      } catch (err) {
+        lastErrorCode = "invalid_abi_version";
+        return { ok: false, code: "invalid_abi_version", reason: `plaza_abi_version trapped: ${String(err?.message || err)}` };
+      }
+      if (abiVersion !== 1) {
+        lastErrorCode = "invalid_abi_version";
+        return { ok: false, code: "invalid_abi_version", reason: `expected Plaza ABI v1, got ${abiVersion}` };
       }
 
       const romBytes = toBytes(bytes);
@@ -640,12 +727,32 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
         lastErrorCode = "rom_too_large";
         return { ok: false, code: "rom_too_large", reason: `ROM exceeds core capacity ${romCap}` };
       }
+      if (!checkMemBounds(ex.memory, romPtr, romBytes.length)) {
+        lastErrorCode = "memory_out_of_bounds";
+        return { ok: false, code: "memory_out_of_bounds", reason: "ROM buffer out of WASM linear memory bounds" };
+      }
       new Uint8Array(ex.memory.buffer).set(romBytes, romPtr);
       const rc = ex.gb_load_rom(romBytes.length, hardwareMode) >>> 0;
       if (rc !== 0) {
         const code = ERROR_CODE_NAMES[rc] || "load_failed";
         lastErrorCode = code;
         return { ok: false, code, reason: `gb_load_rom failed with code ${rc} (${code})` };
+      }
+
+      const fbPtr = ex.gb_get_fb_ptr() >>> 0;
+      const fbLen = ex.gb_get_fb_len() >>> 0;
+      const sramPtr = ex.gb_get_sram_ptr() >>> 0;
+      const sramLen = ex.gb_get_sram_len() >>> 0;
+      const statePtr = ex.gb_get_state_ptr() >>> 0;
+      const stateLen = ex.gb_get_state_len() >>> 0;
+      if (
+        fbLen !== GB_FB_BYTES ||
+        !checkMemBounds(ex.memory, fbPtr, fbLen) ||
+        !checkMemBounds(ex.memory, sramPtr, sramLen) ||
+        !checkMemBounds(ex.memory, statePtr, stateLen)
+      ) {
+        lastErrorCode = "memory_out_of_bounds";
+        return { ok: false, code: "memory_out_of_bounds", reason: "core exported buffers exceed WASM linear memory bounds" };
       }
 
       // All validation passed — commit live state atomically.
@@ -791,6 +898,15 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
       const t0 = nowMs();
       const ptr = exports.gb_get_fb_ptr() >>> 0;
       const len = exports.gb_get_fb_len() >>> 0;
+      if (len !== GB_FB_BYTES || !checkMemBounds(exports.memory, ptr, len)) {
+        lastErrorCode = "memory_out_of_bounds";
+        return {
+          width: GB_WIDTH,
+          height: GB_HEIGHT,
+          rgba: new Uint8Array(GB_FB_BYTES),
+          dirty: false,
+        };
+      }
       const rgba = new Uint8Array(len);
       rgba.set(memView().subarray(ptr, ptr + len));
       renderMs = Math.max(0, nowMs() - t0);
@@ -861,11 +977,18 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
         lastErrorCode = "snapshot_failed";
         return { ok: false, code: "snapshot_failed", reason: "gb_save_state returned 0" };
       }
-      const mem = memView();
       const statePtr = exports.gb_get_state_ptr() >>> 0;
-      const stateBytes = mem.slice(statePtr, statePtr + stateLen);
       const sramPtr = exports.gb_get_sram_ptr() >>> 0;
       const sramLen = exports.gb_get_sram_len() >>> 0;
+      if (
+        !checkMemBounds(exports.memory, statePtr, stateLen) ||
+        (sramLen > 0 && !checkMemBounds(exports.memory, sramPtr, sramLen))
+      ) {
+        lastErrorCode = "memory_out_of_bounds";
+        return { ok: false, code: "memory_out_of_bounds", reason: "state or SRAM buffer out of WASM linear memory bounds" };
+      }
+      const mem = memView();
+      const stateBytes = mem.slice(statePtr, statePtr + stateLen);
       const sramBytes = sramLen > 0 ? mem.slice(sramPtr, sramPtr + sramLen) : new Uint8Array(0);
 
       const envelope = createSaveEnvelope({
@@ -935,8 +1058,35 @@ function makeProfiledAdapter(descriptor, hardwareMode, options = {}) {
         return { ok: false, code: "bad_state", reason: "snapshot state buffer length mismatch" };
       }
 
+      const coreSramLen = exports.gb_get_sram_len() >>> 0;
+      if (p.sramLen !== undefined && p.sramLen !== coreSramLen) {
+        lastErrorCode = "bad_state";
+        return { ok: false, code: "bad_state", reason: "snapshot sramLen does not match cartridge SRAM size" };
+      }
+      if (p.sramBase64 !== undefined) {
+        const sramDecoded = base64ToBytes(p.sramBase64);
+        if (!sramDecoded || sramDecoded.length !== coreSramLen) {
+          lastErrorCode = "bad_state";
+          return { ok: false, code: "bad_state", reason: "snapshot sramBase64 invalid or length mismatch" };
+        }
+        if (STATE_OFF_SRAM + coreSramLen > decoded.length) {
+          lastErrorCode = "bad_state";
+          return { ok: false, code: "bad_state", reason: "snapshot state buffer too short for SRAM" };
+        }
+        for (let i = 0; i < coreSramLen; i++) {
+          if (sramDecoded[i] !== decoded[STATE_OFF_SRAM + i]) {
+            lastErrorCode = "bad_state";
+            return { ok: false, code: "bad_state", reason: "snapshot sramBase64 does not match embedded state SRAM" };
+          }
+        }
+      }
+
       // Preserve existing state_buf bytes in case gb_load_state rejects CRC/header.
       const statePtr = exports.gb_get_state_ptr() >>> 0;
+      if (!checkMemBounds(exports.memory, statePtr, expectedLen)) {
+        lastErrorCode = "memory_out_of_bounds";
+        return { ok: false, code: "memory_out_of_bounds", reason: "state buffer out of WASM linear memory bounds" };
+      }
       const mem = memView();
       const backup = mem.slice(statePtr, statePtr + expectedLen);
       mem.set(decoded, statePtr);
