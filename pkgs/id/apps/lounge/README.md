@@ -6,6 +6,7 @@ Subscribes to `players` and `time.tick:5000`, greets arrivals via `chat.say` (pr
 ## Manifest & Platform Summary (`app.toml`)
 
 - **App ID / Name / Version:** `lounge` / Lounge / `0.1.0`
+- **Genres:** `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/lounge"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
