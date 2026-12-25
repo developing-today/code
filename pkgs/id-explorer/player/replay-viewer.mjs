@@ -561,10 +561,10 @@ export function readRunConsent({
   }
 }
 
-export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true } = {}) {
+export function writeRunConsent(next, { storage = safeStorage(), prefix = "", publicEligible = true, keepPrivate = false } = {}) {
   const clean = normalizeRunConsent(next, { publicEligible });
   try {
-    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(clean));
+    storage?.setItem(prefix + CONSENT_KEY, JSON.stringify(keepPrivate ? { ...clean, keepPrivate: true } : clean));
   } catch { /* ignore quota */ }
   return clean;
 }
@@ -575,9 +575,12 @@ export function createRunSyncClient({
   enabled = () => true,
   ownerId = () => null,
   requireOwner = false,
+  // Read at each POST, including automatic retries and explicit verification.
+  // Turning sync off must not prevent reading or deleting an existing archive.
+  canUpload = () => true,
 } = {}) {
   async function postJson(path, bodyObj, { keepalive = false, expectedOwner = ownerId() } = {}) {
-    if (!enabled() || !fetchFn) return { skipped: true };
+    if (!enabled() || !fetchFn || !canUpload()) return { skipped: true };
     const body = JSON.stringify(bodyObj);
     const headers = { "content-type": "application/json" };
     const viewer = ownerId();
@@ -595,7 +598,7 @@ export function createRunSyncClient({
     });
     const data = await res.json().catch(() => ({}));
     // A final frame or verification can complete after an account switch.
-    if (ownerId() !== expectedOwner) return { skipped: true };
+    if (ownerId() !== expectedOwner || !canUpload()) return { skipped: true };
     if (!res.ok) return { ok: false, status: res.status, data };
     return { ok: true, status: res.status, data };
   }
@@ -1369,14 +1372,23 @@ export function mountReplayPanel({
   privCheck.type = "checkbox";
   privCheck.id = "replay-consent-private";
   privCheck.checked = consent.privateArchive;
-  privLabel.append(privCheck, "Sync runs automatically to Cloudflare");
+  // A pre-existing private-only preference stays private across off/on.
+  let keepPrivate = publicEligible && consent.privateArchive && !consent.publicGraph;
+  try {
+    if (JSON.parse(storage?.getItem(consentPrefix + CONSENT_KEY) || "null")?.keepPrivate === true)
+      keepPrivate = true;
+  } catch { /* readRunConsent already disables corrupt preferences */ }
+  const allowPublic = publicEligible && !keepPrivate;
+  privLabel.append(privCheck, allowPublic
+    ? "Sync runs to Cloudflare. Eligible verified scores and replays may be public. Turn off to stop future uploads."
+    : "Sync runs privately to Cloudflare. Turn off to stop future uploads.");
   consentRow.hidden = !hosted;
   consentRow.append(privLabel);
 
   privCheck.onchange = () => {
     consent = writeRunConsent(
-      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && publicEligible },
-      { storage, prefix: consentPrefix, publicEligible },
+      { privateArchive: privCheck.checked, publicGraph: privCheck.checked && allowPublic },
+      { storage, prefix: consentPrefix, publicEligible, keepPrivate },
     );
   };
 

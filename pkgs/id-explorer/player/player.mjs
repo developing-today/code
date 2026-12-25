@@ -613,11 +613,15 @@ function canRetryVerify(runId, storedAttempts = 0, record = null) {
 
 function flushRunToServer({ keepalive = false } = {}) {
   if (!runSync || !runSession || pair?.live || !isRunHosted() || !verifiedRunSyncOwner()) return Promise.resolve();
-  const consent = activeRunConsent();
-  if (!consent.privateArchive) return Promise.resolve();
+  const owner = verifiedRunSyncOwner();
+  const session = runSession;
+  if (!activeRunConsent().privateArchive) return Promise.resolve();
   runSyncPromise = runSyncPromise.then(async () => {
-    if (!runSession) return;
+    if (runSession !== session || verifiedRunSyncOwner() !== owner) return;
+    const consent = activeRunConsent();
     const bundle = runSession.exportBundle();
+    if (!consent.privateArchive || bundle.header.consent?.privateArchive !== true) return;
+    consent.publicGraph = consent.publicGraph && bundle.header.consent.publicGraph === true;
     if (!bundle.frames.length) return;
     const runId = bundle.header.runId;
     const pending = bundle.frames.filter((f) => f.seq > runAckedSeq);
@@ -762,7 +766,8 @@ function flushRunToServer({ keepalive = false } = {}) {
 
 let queueFlushing = false;
 function flushQueuedRuns() {
-  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false) return Promise.resolve();
+  if (queueFlushing || !runStore || !runSync || !isRunHosted() || navigator.onLine === false ||
+      !activeRunConsent().privateArchive) return Promise.resolve();
   const owner = verifiedRunSyncOwner();
   if (!owner) return Promise.resolve();
   queueFlushing = true;
@@ -799,11 +804,12 @@ function flushQueuedRuns() {
         if (runId === runSession?.exportBundle?.()?.header?.runId && runSession?.lifecycle !== "ended") continue;
         const savedConsent = full.header.consent ?? full.consent;
         if (savedConsent?.privateArchive !== true) continue;
-        const pool = isPoolApp(full.appId);
+        const current = activeRunConsent();
+        if (!current.privateArchive) return;
+        const pool = isPoolApp(full.header.appId);
         const runConsent = {
           privateArchive: true,
-          publicGraph: !pool && savedConsent.publicGraph === true &&
-            replayPanel?.getConsent?.()?.publicGraph === true,
+          publicGraph: !pool && savedConsent.publicGraph === true && current.publicGraph === true,
         };
         activeSyncRunId = runId;
         try {
@@ -985,11 +991,14 @@ function archiveDetachedSession(prevSession, reason) {
     const savedConsent = bundle.header.consent;
     if (savedConsent?.privateArchive === true) {
       const pool = isPoolApp(bundle.header.appId);
-      const consent = {
-        privateArchive: true,
-        publicGraph: !pool && savedConsent?.publicGraph !== false,
-      };
+      const owner = verifiedRunSyncOwner();
       runSyncPromise = runSyncPromise.then(async () => {
+        const current = activeRunConsent();
+        if (!current.privateArchive || verifiedRunSyncOwner() !== owner) return;
+        const consent = {
+          privateArchive: true,
+          publicGraph: !pool && savedConsent.publicGraph === true && current.publicGraph === true,
+        };
         if (navigator.onLine === false) {
           const stats = await runStore?.stats?.().catch(() => null);
           emitSyncState("queued", { pending: stats?.unsyncedCount ?? 1, bytes: stats?.unsyncedBytes, label: "Queued offline — syncing when online" });
@@ -3602,6 +3611,7 @@ async function start() {
   runStore = createLocalRunStore();
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
+    canUpload: () => activeRunConsent().privateArchive,
     ownerId: () => verifiedRunSyncOwner(),
     requireOwner: true,
   });

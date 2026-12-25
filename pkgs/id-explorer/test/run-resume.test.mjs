@@ -106,7 +106,7 @@ test("Oracle: saved replay uploads keep the archive private unless public sharin
 test("Oracle: queued replay recovery preserves saved consent and checks the owner beyond the first 50 rows", async () => {
   const source = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
   const flush = source.slice(source.indexOf("let queueFlushing = false;"), source.indexOf("function startFreshRunSession("));
-  for (const flag of savedFlags) for (const changed of [false, true]) for (const current of [false, true]) {
+  for (const flag of savedFlags) for (const changed of [false, true]) for (const current of [false, true, "off"]) {
     const pending = { runId: header.runId, appId: header.appId, header: savedHeader(flag), frames, synced: false };
     const history = [...Array.from({ length: 99 }, () => ({ header, synced: true })), pending];
     const sent = [];
@@ -125,11 +125,12 @@ test("Oracle: queued replay recovery preserves saved consent and checks the owne
       isRunHosted: () => true, verifiedRunSyncOwner: () => owner, navigator: { onLine: true },
       runSyncPromise: Promise.resolve(), hydrateVerifyState() {}, emitSyncState() {}, awaitLocalWrite() {},
       isPoolApp: () => false, activeSyncRunId: null, runSession: null, syncedRunIds: new Set(),
-      replayPanel: { getConsent: () => ({ privateArchive: true, publicGraph: current }) },
+      activeRunConsent: () => ({ privateArchive: current !== "off", publicGraph: current === true }),
+      replayPanel: null,
     };
     await runInNewContext(flush + "\nflushQueuedRuns()", context);
-    assert.deepEqual(sent, changed ? [] : [[header.runId, true, current && flag === true]]);
-    assert.equal(pending.synced, !changed);
+    assert.deepEqual(sent, changed || current === "off" ? [] : [[header.runId, true, current && flag === true]]);
+    assert.equal(pending.synced, !changed && current !== "off");
   }
 });
 
@@ -169,10 +170,30 @@ test("Oracle: a stale queued upload cannot update the next player's rank or cach
     isRunHosted: () => true, verifiedRunSyncOwner: () => viewer, navigator: { onLine: true },
     runSyncPromise: Promise.resolve(), hydrateVerifyState() {}, emitSyncState: state => calls.push(state),
     awaitLocalWrite() {}, isPoolApp: () => false, activeSyncRunId: null, runSession: null,
+    activeRunConsent: () => ({ privateArchive: true, publicGraph: true }),
     syncedRunIds: new Set(), replayPanel: null,
   };
   await runInNewContext(flush + "\nflushQueuedRuns()", context);
   assert.deepEqual(calls, ["uploading", "upload"]);
   assert.equal(row.synced, false);
   assert.equal(context.activeSyncRunId, null);
+});
+
+test("Oracle: disabling sync stops future starts, batches and verification without blocking archive removal", async () => {
+  const sent = [];
+  let allowed = true;
+  const client = createRunSyncClient({
+    ownerId: () => owner, requireOwner: true, canUpload: () => allowed,
+    fetchFn: async (url, init) => {
+      sent.push([init.method, url.split("/").at(-1)]);
+      allowed = false;
+      return Response.json({ ok: true });
+    },
+  });
+  assert.deepEqual(await client.flushFrames(header.runId, frames), { skipped: true });
+  assert.deepEqual(await client.uploadBundle({ header, frames }), { skipped: true });
+  assert.deepEqual(await client.startRun(header), { skipped: true });
+  assert.deepEqual(await client.verifyRun(header.runId), { skipped: true });
+  assert.equal((await client.deleteRun(header.runId)).ok, true);
+  assert.deepEqual(sent, [["POST", "frames"], ["DELETE", header.runId]]);
 });
