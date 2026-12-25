@@ -61,6 +61,7 @@ Model : {
     prev_streak : U64,
     prev_status : U64,
     has_prev : Bool,
+    game_variant : U64,
 }
 
 Template : {
@@ -79,12 +80,17 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: display_lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_actions(panel(model), "Try an example", [
-    { id: "play", action: "play", label: "Play" },
-    { id: "answer", action: "answer", label: "Answer" },
-    { id: "hint", action: "hint", label: "Hint" },
-    { id: "next", action: "next", label: "Next" },
-    { id: "help", action: "help", label: "How to use" },
+layout = |model, _w, _h| Panel.with_actions(panel(model), "Buttons", [
+    { id: "play", action: "play", label: "play" },
+    { id: "answer", action: "answer", label: "answer" },
+    { id: "plus", action: "+", label: "+" },
+    { id: "minus", action: "-", label: "-" },
+    { id: "hint", action: "hint", label: "hint" },
+    { id: "undo", action: "undo", label: "undo" },
+    { id: "next", action: "next", label: "next" },
+    { id: "quit", action: "quit", label: "quit" },
+    { id: "reset", action: "reset", label: "reset" },
+    { id: "help", action: "help", label: "help" },
 ])
 
 stdio_view : Model -> Str
@@ -95,21 +101,21 @@ records = |model| Panel.records(panel(model))
 
 title = "Fence Post & Railing Spacing Calculator"
 app_id = "fence-post-calc"
-help = "Play the 8-job challenge with play (answer <n>, hint, undo, next, quit), or use the calculator. Enter posts 12 1.8 for fence posts on a run, or balusters 2000 90 for railing balusters in millimetres."
+help = "Goal: clear 8 fence jobs with exact counts. Play with play (answer <n>, + / -, hint, undo pick, next, quit), or use the calculator: posts 14 2.4 for a fence run, balusters 1800 90 for a railing in millimetres. Buttons: [play] [answer] [+] [-] [hint] [undo] [next] [quit] [reset] [help]"
 workspace_help = "Workspace: templates, template <name>, preset save|load|del <name>, presets, history [clear], pin a|b [<seq>], pin clear, compare, undo, redo, diagram, export csv|md|json|graph."
 
 templates : List(Template)
 templates = [
-    { name: "privacy", command: "posts 18 2.4", label: "18 m privacy fence, 2.4 m max bay" },
-    { name: "garden", command: "posts 12 1.8 1.2", label: "12 m garden fence with 1.2 m gate" },
+    { name: "privacy", command: "posts 17 2.4", label: "17 m privacy fence, 2.4 m max bay" },
+    { name: "garden", command: "posts 11 1.8 1.0", label: "11 m garden fence with 1.0 m gate" },
     { name: "picket", command: "posts 9.6 1.6 0.9", label: "9.6 m picket run with 0.9 m gate" },
-    { name: "deck-rail", command: "balusters 2000 90", label: "2000 mm deck rail, 90 mm balusters" },
-    { name: "porch-rail", command: "balusters 1500 38", label: "1500 mm porch rail, 38 mm balusters" },
-    { name: "stair-rail", command: "balusters 2400 45", label: "2400 mm stair rail, 45 mm balusters" },
+    { name: "deck-rail", command: "balusters 1900 90", label: "1900 mm deck rail, 90 mm balusters" },
+    { name: "porch-rail", command: "balusters 1450 38", label: "1450 mm porch rail, 38 mm balusters" },
+    { name: "stair-rail", command: "balusters 2300 45", label: "2300 mm stair rail, 45 mm balusters" },
 ]
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     calc: Empty,
     message: help,
     ok: Bool.True,
@@ -132,78 +138,124 @@ init = |_seed| {
     prev_streak: 0,
     prev_status: 0,
     has_prev: Bool.False,
+    game_variant: seed % 3,
 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 400, "Use posts for a fence run or balusters for a railing. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 example : Model -> Model
-example = |model| apply(Campaign.cleared(model), ["posts", "12", "1.8"])
+example = |model| if model.game_status == 1 {
+    paused(model)
+} else {
+    apply(Campaign.cleared(model), ["posts", "14", "2.4"])
+}
+
+paused : Model -> Model
+paused = |model| { ..model, ok: Bool.False, extra_lines: [], message: "Paused during job ${model.game_level.to_str()}/8: answer <n>, + / -, hint, undo (pick only), score, or quit first. Calculator and workspace reopen after quit, win, or loss." }
 
 dispatch_submit : Model, List(Str) -> Model
 dispatch_submit = |model, words| match Commands.arg(words, 0) {
-    "templates" => handle_templates(model, words)
-    "template" => handle_template(model, words)
-    "preset" => handle_preset(model, words)
-    "presets" => handle_presets(model, words)
-    "history" => handle_history(model, words)
-    "pin" => handle_pin(model, words)
-    "compare" => handle_compare(model, words)
-    "undo" => if model.has_prev and model.game_status != 0 and List.len(words) == 1 { game_undo(model) } else { handle_undo(model, words) }
-    "redo" => handle_redo(model, words)
-    "diagram" => handle_diagram(model, words)
-    "ascii" => handle_diagram(model, words)
-    "export" => handle_export(model, words)
+    "templates" => if model.game_status == 1 { paused(model) } else { handle_templates(model, words) }
+    "template" => if model.game_status == 1 { paused(model) } else { handle_template(model, words) }
+    "preset" => if model.game_status == 1 { paused(model) } else { handle_preset(model, words) }
+    "presets" => if model.game_status == 1 { paused(model) } else { handle_presets(model, words) }
+    "history" => if model.game_status == 1 { paused(model) } else { handle_history(model, words) }
+    "pin" => if model.game_status == 1 { paused(model) } else { handle_pin(model, words) }
+    "compare" => if model.game_status == 1 { paused(model) } else { handle_compare(model, words) }
+    "undo" => handle_game_or_workspace_undo(model, words)
+    "Undo" => handle_game_or_workspace_undo(model, words)
+    "redo" => if model.game_status == 1 { paused(model) } else { handle_redo(model, words) }
+    "diagram" => if model.game_status == 1 { paused(model) } else { handle_diagram(model, words) }
+    "ascii" => if model.game_status == 1 { paused(model) } else { handle_diagram(model, words) }
+    "export" => if model.game_status == 1 { paused(model) } else { handle_export(model, words) }
     "play" => handle_next(model, words)
+    "Play" => handle_next(model, words)
+    "PLAY" => handle_next(model, words)
     "start" => handle_next(model, words)
     "begin" => handle_next(model, words)
     "next" => handle_next(model, words)
+    "Next" => handle_next(model, words)
     "again" => handle_next(model, words)
     "answer" => handle_answer(model, words)
+    "Answer" => handle_answer(model, words)
     "guess" => handle_answer(model, words)
     "submit" => handle_answer(model, words)
-    "enter" => handle_answer(model, ["answer"])
-    "go" => handle_answer(model, ["answer"])
+    "enter" => handle_answer(model, enter_words(words))
+    "go" => handle_answer(model, enter_words(words))
     "hint" => handle_hint(model, words)
+    "Hint" => handle_hint(model, words)
     "clue" => handle_hint(model, words)
-    "+" => adjust_pick(model, Bool.True)
-    "up" => adjust_pick(model, Bool.True)
-    "right" => adjust_pick(model, Bool.True)
-    "more" => adjust_pick(model, Bool.True)
-    "w" => adjust_pick(model, Bool.True)
-    "d" => adjust_pick(model, Bool.True)
-    "-" => adjust_pick(model, Bool.False)
-    "down" => adjust_pick(model, Bool.False)
-    "left" => adjust_pick(model, Bool.False)
-    "less" => adjust_pick(model, Bool.False)
-    "s" => adjust_pick(model, Bool.False)
-    "a" => adjust_pick(model, Bool.False)
-    "score" => { ..model, ok: Bool.True, extra_lines: [], message: Campaign.score_text(model) }
-    "quit" => quit_game(model)
-    "stop" => quit_game(model)
-    _ => if model.game_status == 1 and List.len(words) == 1 and Portions.amount(Commands.arg(words, 0), 0) >= 1 and Portions.amount(Commands.arg(words, 0), 0) <= 99 {
+    "+" => adjust_pick(model, Bool.True, words)
+    "up" => adjust_pick(model, Bool.True, words)
+    "right" => adjust_pick(model, Bool.True, words)
+    "more" => adjust_pick(model, Bool.True, words)
+    "w" => adjust_pick(model, Bool.True, words)
+    "d" => adjust_pick(model, Bool.True, words)
+    "-" => adjust_pick(model, Bool.False, words)
+    "down" => adjust_pick(model, Bool.False, words)
+    "left" => adjust_pick(model, Bool.False, words)
+    "less" => adjust_pick(model, Bool.False, words)
+    "s" => adjust_pick(model, Bool.False, words)
+    "a" => adjust_pick(model, Bool.False, words)
+    "score" => handle_score(model, words)
+    "quit" => quit_game(model, words)
+    "Quit" => quit_game(model, words)
+    "stop" => quit_game(model, words)
+    "Help" => { ..model, ok: Bool.True, extra_lines: [], message: "${help} ${workspace_help}" }
+    "Reset" => init(model.game_variant)
+    "Example" => example(model)
+    _ => if model.game_status == 1 and List.len(words) == 1 and Portions.amount(Commands.arg(words, 0), 0) != Portions.invalid {
         handle_answer(model, ["answer", Commands.arg(words, 0)])
     } else {
         apply(model, words)
     }
 }
 
+enter_words : List(Str) -> List(Str)
+enter_words = |words| if List.len(words) == 2 {
+    ["answer", Commands.arg(words, 1)]
+} else if List.len(words) == 1 {
+    ["answer"]
+} else {
+    words
+}
+
+handle_score : Model, List(Str) -> Model
+handle_score = |model, words| if List.len(words) != 1 {
+    { ..model, ok: Bool.False, extra_lines: [], message: "Use score with no arguments." }
+} else {
+    { ..model, ok: Bool.True, extra_lines: [], message: Campaign.score_text(model) }
+}
+
+handle_game_or_workspace_undo : Model, List(Str) -> Model
+handle_game_or_workspace_undo = |model, words| {
+    if List.len(words) != 1 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use undo with no arguments." }
+    } else if model.game_status != 0 {
+        game_undo(model)
+    } else {
+        handle_undo(model, words)
+    }
+}
+
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     if model.game_status == 1 {
-        { ..model, ok: Bool.False, extra_lines: [], message: "The calculator is paused during job ${model.game_level.to_str()}/8 - answer, hint, undo, or quit first." }
-    } else if Commands.arg(words, 0) == "posts" {
+        paused(model)
+    } else if Commands.arg(words, 0) == "posts" or Commands.arg(words, 0) == "Posts" {
         apply_posts(model, words)
-    } else if Commands.arg(words, 0) == "balusters" {
+    } else if Commands.arg(words, 0) == "balusters" or Commands.arg(words, 0) == "Balusters" {
         apply_balusters(model, words)
     } else {
-        { ..model, ok: Bool.False, extra_lines: [], message: "Try posts 12 1.8 or balusters 2000 90." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "Unknown command. Try play, posts 14 2.4, or balusters 1800 90. ${help}" }
     }
 }
 
 parse_calc_words : List(Str) -> Try(Calc, Str)
 parse_calc_words = |words| {
-    verb = Commands.arg(words, 0)
+    raw_verb = Commands.arg(words, 0)
+    verb = if raw_verb == "Posts" { "posts" } else if raw_verb == "Balusters" { "balusters" } else { raw_verb }
     if verb == "posts" {
         run = Portions.amount(Commands.arg(words, 1), 2)
         max_spacing = Portions.amount(Commands.arg(words, 2), 2)
@@ -214,6 +266,8 @@ parse_calc_words = |words| {
             Err("Enter a run above 0 metres with up to two decimal places.")
         } else if max_spacing == Portions.invalid or max_spacing < 1 {
             Err("Enter a maximum spacing above 0 metres with up to two decimal places.")
+        } else if run > 100000 or max_spacing > 100000 {
+            Err("Keep the run and maximum spacing at or under 1000 metres.")
         } else if gate == Portions.invalid or gate >= run {
             Err("Enter a gate width below the run, in metres with up to two decimal places.")
         } else {
@@ -226,13 +280,15 @@ parse_calc_words = |words| {
             Err("Enter balusters, then the railing width and baluster width in millimetres.")
         } else if width == Portions.invalid or width < 1 {
             Err("Enter a railing width above 0 millimetres, whole numbers only.")
+        } else if width > 1000000 {
+            Err("Keep the railing width at or under 1000000 millimetres.")
         } else if baluster == Portions.invalid or baluster < 1 or baluster >= width {
             Err("Enter a baluster width above 0 and below the railing width, whole millimetres only.")
         } else {
             Ok(Balusters({ width, baluster }))
         }
     } else {
-        Err("Try posts 12 1.8 or balusters 2000 90.")
+        Err("Try posts 14 2.4 or balusters 1800 90.")
     }
 }
 
@@ -268,14 +324,17 @@ commit_calc = |prev, next| {
 apply_workspace_snapshot : Model, Workspace.State, Str -> Model
 apply_workspace_snapshot = |model, workspace, msg| {
     parts = Campaign.split(workspace.active.input)
-    base = if parts.base == "" {
-        { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+    split = split_variant(parts.base)
+    variant = if split.variant != 0 { split.variant } else { model.game_variant % 3 }
+    raw_base = if split.base == "" {
+        { ..init(variant), workspace, ok: Bool.True, extra_lines: [], message: msg }
     } else {
-        match parse_calc_words(Str.split_on(parts.base, " ")) {
+        match parse_calc_words(Str.split_on(split.base, " ")) {
             Ok(calc) => { ..Campaign.cleared(model), calc, workspace, ok: Bool.True, extra_lines: [], message: msg }
-            Err(_) => { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+            Err(_) => { ..init(variant), workspace, ok: Bool.True, extra_lines: [], message: msg }
         }
     }
+    base = { ..raw_base, game_variant: variant }
     if !List.is_empty(parts.game_words) and game_valid(parts.game_words) {
         restored = with_game(base, parts.game_words)
         { ..restored, workspace, message: msg }
@@ -344,7 +403,9 @@ signed_delta = |a, b| {
 }
 
 compare_delta_lines : Str, Str -> List(Str)
-compare_delta_lines = |input_a, input_b| {
+compare_delta_lines = |raw_a, raw_b| {
+    input_a = split_variant(raw_a).base
+    input_b = split_variant(raw_b).base
     if input_a == input_b {
         ["Comparison: Same input"]
     } else {
@@ -568,8 +629,8 @@ diagram_lines = |calc| match calc {
     }
 }
 
-snapshot_base : Model -> Str
-snapshot_base = |model| match model.calc {
+calc_base : Model -> Str
+calc_base = |model| match model.calc {
     Empty => ""
     Posts(p) => {
         if p.gate > 0 {
@@ -581,13 +642,61 @@ snapshot_base = |model| match model.calc {
     Balusters(b) => "balusters ${b.width.to_str()} ${b.baluster.to_str()}"
 }
 
+## Layout variant (seed % 3) rides as a base suffix when nonzero, so the
+## seed choice survives restore; variant-0 and legacy snapshots (no
+## suffix) stay byte-identical and restore on the original layout.
+snapshot_base : Model -> Str
+snapshot_base = |model| {
+    base = calc_base(model)
+    variant = model.game_variant % 3
+    if variant == 0 {
+        base
+    } else if base == "" {
+        "variant${variant.to_str()}"
+    } else {
+        "${base} variant${variant.to_str()}"
+    }
+}
+
+split_variant : Str -> { base : Str, variant : U64 }
+split_variant = |text| {
+    words = Str.split_on(text, " ")
+    variant = if List.any(words, |w| w == "variant1") {
+        1
+    } else if List.any(words, |w| w == "variant2") {
+        2
+    } else {
+        0
+    }
+    kept = List.keep_if(words, |w| w != "variant1" and w != "variant2")
+    { base: Str.join_with(kept, " "), variant }
+}
+
 restore_base : Str -> Model
 restore_base = |text| {
-    if Str.starts_with(text, "posts ") or Str.starts_with(text, "balusters ") {
-        restored = update(init(0), 1, text)
-        if restored.ok and restored.calc != Empty { restored } else { init(0) }
+    split = split_variant(text)
+    if Str.starts_with(split.base, "posts ") or Str.starts_with(split.base, "balusters ") {
+        restored = update(init(split.variant), 1, split.base)
+        if restored.ok and restored.calc != Empty {
+            { ..restored, game_variant: split.variant }
+        } else {
+            init(0)
+        }
+    } else if split.base == "" {
+        init(split.variant)
     } else {
         init(0)
+    }
+}
+
+metres_str : U64 -> Str
+metres_str = |cm| {
+    if cm % 100 == 0 {
+        (cm / 100).to_str()
+    } else if cm % 10 == 0 {
+        "${(cm / 100).to_str()}.${((cm % 100) / 10).to_str()}"
+    } else {
+        decimal2(cm)
     }
 }
 
@@ -603,44 +712,128 @@ ascii_clean_line = |line| {
 ## 11 gaps is exactly 100 mm per gap.
 
 ## --- Challenge campaign ---------------------------------------------------
-## Eight escalating jobs, exact answers only: too low falls short, too
-## high overshoots. Three tries per job, three lives per campaign, hints
-## shave the award, undo takes back one move. Status: 0 idle, 1 playing,
-## 2 won, 3 lost. The calculator is paused mid-job (quit first) so a
-## stale result can never answer a job; using it after a win/loss clears
-## the campaign. Button row + Panel actions drive the same commands as
-## the text box and terminal.
+## Eight escalating jobs in three seed layouts, exact answers only: too
+## low falls short, too high overshoots. Three tries per job, three lives
+## per campaign, hints shave the award and stay bought, undo only takes
+## back a pick (revealed information is never refunded), and losing a
+## life does not reveal the exact count. Status: 0 idle, 1 playing,
+## 2 won, 3 lost. Calculator and workspace are paused mid-job (quit
+## first) so a stale result, diagram, history, or preset can never answer
+## or save-scum a job; using the calculator after a win/loss clears the
+## campaign. Declared Buttons are verbatim commands, identical in the
+## button row, Panel actions, text box, and terminal.
 
-job_prompt : U64 -> Str
-job_prompt = |level| if level == 1 { "Job 1: posts on a 12 m run, max spacing 1.8 m. How many posts?" } else if level == 2 { "Job 2: posts on a 10 m run, max spacing 2 m. How many posts?" } else if level == 3 { "Job 3: balusters in a 2000 mm rail, 90 mm wide. How many balusters?" } else if level == 4 { "Job 4: posts on an 18 m run, max spacing 2.4 m. How many posts?" } else if level == 5 { "Job 5: posts on a 12 m run, max 1.8 m, with a 1.2 m gate. Posts?" } else if level == 6 { "Job 6: balusters in a 1500 mm rail, 38 mm wide. How many balusters?" } else if level == 7 { "Job 7: posts on a 25 m run, max spacing 2.5 m. How many posts?" } else if level == 8 { "Job 8: balusters in a 2400 mm rail, 45 mm wide. How many balusters?" } else { "" }
+JobSpec : { prompt : Str, answer : U64, unit : Str, hint_a : Str, hint_b : Str, hint_c : Str }
 
-job_answer : U64 -> U64
-job_answer = |level| if level == 1 { 8 } else if level == 2 { 6 } else if level == 3 { 10 } else if level == 4 { 9 } else if level == 5 { 7 } else if level == 6 { 11 } else if level == 7 { 11 } else if level == 8 { 16 } else { 0 }
-
-job_unit : U64 -> Str
-job_unit = |level| if level == 1 { "posts" } else if level == 2 { "posts" } else if level == 3 { "balusters" } else if level == 4 { "posts" } else if level == 5 { "posts" } else if level == 6 { "balusters" } else if level == 7 { "posts" } else if level == 8 { "balusters" } else { "" }
-
-job_hint : U64, U64 -> Str
-job_hint = |level, which| if which == 1 {
-    if level == 1 { "Bays = ceiling(run / max spacing); posts = bays + 1." } else if level == 2 { "10 / 2 is exactly 5 bays." } else if level == 3 { "Gaps at both ends count, each at most 100 mm." } else if level == 4 { "18 / 2.4 = 7.5, so bays round up." } else if level == 5 { "Deduct the gate first: 12 - 1.2 = 10.8 m of fence." } else if level == 6 { "Each gap must stay at or under 100 mm." } else if level == 7 { "25 / 2.5 is exactly 10 bays." } else if level == 8 { "Each gap must stay at or under 100 mm." } else { "" }
-} else if which == 2 {
-    if level == 1 { "12 / 1.8 rounds up to 7 bays." } else if level == 2 { "Even spacing is exactly the maximum." } else if level == 3 { "n balusters leave 2000 - 90n mm over n + 1 gaps." } else if level == 4 { "That is 8 bays." } else if level == 5 { "10.8 / 1.8 is exactly 6 bays." } else if level == 6 { "n >= (1500 - 100) / (38 + 100)." } else if level == 7 { "Even spacing equals the maximum." } else if level == 8 { "n >= (2400 - 100) / (45 + 100)." } else { "" }
-} else {
-    if level == 1 { "Add the end post: 7 + 1." } else if level == 2 { "Posts = bays + 1." } else if level == 3 { "Try n so (2000 - 90n) / (n + 1) is at most 100, smallest n." } else if level == 4 { "Posts = bays + 1." } else if level == 5 { "Posts = bays + 1 (gate side posts are extra in real life)." } else if level == 6 { "1400 / 138 rounds up." } else if level == 7 { "Posts = bays + 1." } else if level == 8 { "2300 / 145 rounds up." } else { "" }
+posts_spec : U64, U64, U64, U64 -> JobSpec
+posts_spec = |level, run, spacing, gate| {
+    m = posts_metrics(run, spacing, gate)
+    gate_text = if gate > 0 { ", with a ${metres_str(gate)} m gate" } else { "" }
+    {
+        prompt: "Job ${level.to_str()}: posts on a ${metres_str(run)} m run, max spacing ${metres_str(spacing)} m${gate_text}. How many posts?",
+        answer: m.posts,
+        unit: "posts",
+        hint_a: if gate > 0 {
+            "Deduct the gate first, then bays = ceiling(effective run / max spacing)."
+        } else {
+            "Bays = ceiling(run / max spacing); posts = bays + 1."
+        },
+        hint_b: "That rounds up to ${m.bays.to_str()} bays.",
+        hint_c: "Add the end post: bays + 1.",
+    }
 }
 
+balusters_spec : U64, U64, U64 -> JobSpec
+balusters_spec = |level, width, baluster| {
+    m = baluster_metrics(width, baluster)
+    {
+        prompt: "Job ${level.to_str()}: balusters in a ${width.to_str()} mm rail, ${baluster.to_str()} mm wide. How many balusters?",
+        answer: m.count,
+        unit: "balusters",
+        hint_a: "Gaps at both ends count, each at most 100 mm.",
+        hint_b: "Smallest n with n >= (${width.to_str()} - 100) / (${baluster.to_str()} + 100).",
+        hint_c: "Round that quotient up; do not add an end baluster.",
+    }
+}
+
+## Three seed layouts (variant = seed % 3); layout 0 is the original job
+## set, so legacy snapshots and seed-0 hosts replay identically. Restart
+## after a win or loss advances the layout, so replay is never identical.
+job_spec : U64, U64 -> JobSpec
+job_spec = |level, variant| {
+    v = variant % 3
+    if level == 1 {
+        if v == 1 { posts_spec(1, 1500, 180, 0) } else if v == 2 { posts_spec(1, 900, 160, 0) } else { posts_spec(1, 1200, 180, 0) }
+    } else if level == 2 {
+        if v == 1 { posts_spec(2, 900, 150, 0) } else if v == 2 { posts_spec(2, 1400, 200, 0) } else { posts_spec(2, 1000, 200, 0) }
+    } else if level == 3 {
+        if v == 1 { balusters_spec(3, 1800, 60) } else if v == 2 { balusters_spec(3, 2200, 38) } else { balusters_spec(3, 2000, 90) }
+    } else if level == 4 {
+        if v == 1 { posts_spec(4, 2000, 240, 0) } else if v == 2 { posts_spec(4, 1600, 180, 0) } else { posts_spec(4, 1800, 240, 0) }
+    } else if level == 5 {
+        if v == 1 { posts_spec(5, 1500, 200, 100) } else if v == 2 { posts_spec(5, 1000, 130, 90) } else { posts_spec(5, 1200, 180, 120) }
+    } else if level == 6 {
+        if v == 1 { balusters_spec(6, 1600, 45) } else if v == 2 { balusters_spec(6, 1400, 90) } else { balusters_spec(6, 1500, 38) }
+    } else if level == 7 {
+        if v == 1 { posts_spec(7, 2400, 240, 0) } else if v == 2 { posts_spec(7, 3000, 250, 0) } else { posts_spec(7, 2500, 250, 0) }
+    } else if level == 8 {
+        if v == 1 { balusters_spec(8, 2600, 60) } else if v == 2 { balusters_spec(8, 3000, 38) } else { balusters_spec(8, 2400, 45) }
+    } else {
+        { prompt: "", answer: 0, unit: "", hint_a: "", hint_b: "", hint_c: "" }
+    }
+}
+
+spec_of : Model -> JobSpec
+spec_of = |m| job_spec(m.game_level, m.game_variant)
+
+grade : U64 -> Str
+grade = |score| if score >= 1600 {
+    "S"
+} else if score >= 1200 {
+    "A"
+} else if score >= 800 {
+    "B"
+} else if score >= 400 {
+    "C"
+} else {
+    "D"
+}
+
+## Undo only takes back a pick adjustment. A hint, miss, or correct answer
+## reveals information, so refunding it would make hints and probing free.
 game_undo : Model -> Model
 game_undo = |m| {
-    back = Campaign.undone(m)
-    { ..back, ok: Bool.True, extra_lines: [], message: "Undid the last move. ${Campaign.score_text(back)}" }
+    pick_only = m.has_prev
+        and m.game_status == 1
+        and m.prev_status == 1
+        and m.prev_level == m.game_level
+        and m.prev_score == m.game_score
+        and m.prev_lives == m.game_lives
+        and m.prev_tries == m.game_tries
+        and m.prev_hints == m.game_hints
+        and m.prev_streak == m.game_streak
+    if pick_only {
+        back = Campaign.undone(m)
+        { ..back, ok: Bool.True, extra_lines: [], message: "Pick back to ${back.game_pick.to_str()}. ${Campaign.score_text(back)}" }
+    } else if m.game_status == 1 {
+        { ..m, ok: Bool.False, extra_lines: [], message: "Nothing to undo: undo only reverses a + / - pick. Hints and answers reveal information, so they cannot be refunded." }
+    } else {
+        { ..m, ok: Bool.False, extra_lines: [], message: "The campaign is over; undo cannot resurrect it. Type next for a new layout, quit to leave, or reset to clear." }
+    }
 }
 
 start_campaign : Model -> Model
 start_campaign = |m| {
+    variant = if m.game_status == 2 or m.game_status == 3 {
+        (m.game_variant % 3 + 1) % 3
+    } else {
+        m.game_variant % 3
+    }
     started = Campaign.started(m)
     { ..started,
+        game_variant: variant,
         ok: Bool.True, extra_lines: [],
-        message: "Job 1/8: answer exactly - no shortage, no overshoot. + / - sets your pick, answer commits it (or answer <n>).",
+        message: "Layout ${(variant + 1).to_str()}/3, job 1/8: exact count scores, a miss costs 10 points and a try, hints cut the award. + / - sets your pick, answer commits it (or answer <n>).",
     }
 }
 
@@ -655,31 +848,41 @@ handle_next = |model, words| {
     }
 }
 
-quit_game : Model -> Model
-quit_game = |m| if m.game_status == 0 {
+quit_game : Model, List(Str) -> Model
+quit_game = |m, words| if List.len(words) != 1 {
+    { ..m, ok: Bool.False, extra_lines: [], message: "Use quit with no arguments." }
+} else if m.game_status == 0 {
     { ..m, ok: Bool.False, extra_lines: [], message: "No game running. Type play to start the 8-job challenge." }
 } else {
     cleared = Campaign.cleared(m)
     { ..cleared,
         ok: Bool.True, extra_lines: [],
-        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the calculator.",
+        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()} (grade ${grade(m.game_score)}). Type play to start again on the same layout, or use the calculator.",
     }
 }
 
-adjust_pick : Model, Bool -> Model
-adjust_pick = |model, up| {
-    if model.game_status != 1 {
+adjust_pick : Model, Bool, List(Str) -> Model
+adjust_pick = |model, up, words| {
+    if List.len(words) != 1 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Use + or - on its own to set your pick." }
+    } else if model.game_status != 1 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Type play first, then + / - sets your pick." }
     } else {
-        pick = if up { model.game_pick + 1 } else if model.game_pick > 1 { model.game_pick - 1 } else { 1 }
-        if pick == model.game_pick or pick > 99 {
+        pick = if up {
+            if model.game_pick >= 99 { 99 } else { model.game_pick + 1 }
+        } else if model.game_pick > 1 {
+            model.game_pick - 1
+        } else {
+            1
+        }
+        if pick == model.game_pick {
             { ..model, ok: Bool.False, extra_lines: [], message: "Pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 99." }
         } else {
             base = Campaign.save_prev(model)
             { ..base,
                 game_pick: pick,
                 ok: Bool.True, extra_lines: [],
-                message: "Pick: ${pick.to_str()} ${job_unit(model.game_level)}. Answer to commit it.",
+                message: "Pick: ${pick.to_str()} ${spec_of(model).unit}. Answer to commit it, undo to take it back.",
             }
         }
     }
@@ -692,14 +895,16 @@ handle_hint = |model, words| {
     } else if model.game_status != 1 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Type play first; hints belong to a running job." }
     } else if model.game_hints >= 3 {
-        { ..model, ok: Bool.True, extra_lines: [], message: "Hint 3/3: ${job_hint(model.game_level, 3)} No hints left on this job." }
+        { ..model, ok: Bool.False, extra_lines: [], message: "No hints left on this job (3/3 already bought). Answer, adjust the pick, or quit." }
     } else {
         hints = model.game_hints + 1
+        spec = spec_of(model)
+        text = if hints == 1 { spec.hint_a } else if hints == 2 { spec.hint_b } else { spec.hint_c }
         base = Campaign.save_prev(model)
         { ..base,
             game_hints: hints,
             ok: Bool.True, extra_lines: [],
-            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, hints)} Each hint takes 15 points off this job's award.",
+            message: "Hint ${hints.to_str()}/3: ${text} Each hint takes 15 points off this job's award and stays bought even if a life is lost.",
         }
     }
 }
@@ -710,6 +915,8 @@ handle_answer = |model, words| {
         { ..model, ok: Bool.False, extra_lines: [], message: "Type play to start a job, then answer the exact count." }
     } else if List.len(words) > 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Answer 1 to 99: answer <n>, or + / - then answer." }
+    } else if model.game_level < 1 or model.game_level > 8 or model.game_tries == 0 or model.game_lives == 0 {
+        { ..model, ok: Bool.False, extra_lines: [], message: "That campaign state is inconsistent, so no try was used. Quit or reset to start clean." }
     } else {
         pick = if List.len(words) == 1 { model.game_pick } else { Portions.amount(Commands.arg(words, 1), 0) }
         if pick < 1 or pick > 99 {
@@ -723,18 +930,23 @@ handle_answer = |model, words| {
 settle_answer : Model, U64 -> Model
 settle_answer = |model, pick| {
     level = model.game_level
-    exact = job_answer(level)
+    spec = spec_of(model)
+    exact = spec.answer
     if pick == exact {
-        award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak - 15 * model.game_hints
-        score = model.game_score + award
+        gross = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak
+        hint_cost = 15 * model.game_hints
+        award = if gross > hint_cost { gross - hint_cost } else { 0 }
+        uncapped = model.game_score + award
+        score = if uncapped > 1980 { 1980 } else { uncapped }
+        streak = if model.game_streak >= 8 { 8 } else { model.game_streak + 1 }
         if level >= 8 {
             { ..model,
                 game_pick: pick,
                 game_score: score,
-                game_streak: model.game_streak + 1,
+                game_streak: streak,
                 game_status: 2,
                 ok: Bool.True, extra_lines: [],
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points! Type next to play again or reset to clear.",
+                message: "Exact - ${exact.to_str()} ${spec.unit}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points, grade ${grade(score)}! Type next for a new layout, quit to leave, or reset to clear.",
             }
         } else {
             { ..model,
@@ -743,27 +955,28 @@ settle_answer = |model, pick| {
                 game_score: score,
                 game_tries: 3,
                 game_hints: 0,
-                game_streak: model.game_streak + 1,
+                game_streak: streak,
                 ok: Bool.True, extra_lines: [],
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. Job ${(level + 1).to_str()}/8 is harder.",
+                message: "Exact - ${exact.to_str()} ${spec.unit}! +${award.to_str()} points. Job ${(level + 1).to_str()}/8 is harder; streak ${streak.to_str()}.",
             }
         }
     } else {
         tries = model.game_tries - 1
         score = if model.game_score >= 10 { model.game_score - 10 } else { 0 }
         miss = if pick < exact {
-            "Too low: ${pick.to_str()} ${job_unit(level)} falls short."
+            "Too low: ${pick.to_str()} ${spec.unit} falls short."
         } else {
-            "Too high: ${pick.to_str()} ${job_unit(level)} overshoots."
+            "Too high: ${pick.to_str()} ${spec.unit} overshoots."
         }
         tries_word = if tries == 1 { "try" } else { "tries" }
         if tries > 0 {
+            danger = if tries == 1 { " DANGER: last try - a miss costs a life." } else { "" }
             { ..model,
                 game_pick: pick,
                 game_score: score,
                 game_tries: tries,
                 ok: Bool.True, extra_lines: [],
-                message: "${miss} -10 points, ${tries.to_str()} ${tries_word} left on job ${level.to_str()}/8. Adjust with + / - or answer a new count.",
+                message: "${miss} -10 points, ${tries.to_str()} ${tries_word} left on job ${level.to_str()}/8.${danger} Adjust with + / - or answer a new count.",
             }
         } else if model.game_lives > 1 {
             lives = model.game_lives - 1
@@ -771,11 +984,10 @@ settle_answer = |model, pick| {
                 game_pick: 1,
                 game_score: score,
                 game_tries: 3,
-                game_hints: 0,
                 game_streak: 0,
                 game_lives: lives,
                 ok: Bool.True, extra_lines: [],
-                message: "${miss} Out of tries - the exact answer was ${exact.to_str()} ${job_unit(level)}. That costs a life; ${lives.to_str()} left. Retry job ${level.to_str()}/8.",
+                message: "${miss} Out of tries - that costs a life; ${lives.to_str()} left. Retry job ${level.to_str()}/8; hints already bought stay bought and the exact count stays hidden.",
             }
         } else {
             { ..model,
@@ -786,58 +998,102 @@ settle_answer = |model, pick| {
                 game_lives: 0,
                 game_status: 3,
                 ok: Bool.True, extra_lines: [],
-                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER with ${score.to_str()} points. Type next to retry or reset to clear.",
+                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${spec.unit}. GAME OVER on job ${level.to_str()}/8 with ${score.to_str()} points, grade ${grade(score)}. Type next for a new layout or reset to clear.",
             }
         }
     }
 }
 
-button_row = "[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]"
+button_row = "Buttons: [play] [answer] [+] [-] [hint] [undo] [next] [quit] [reset] [help]"
 
 game_lines : Model -> List(Str)
 game_lines = |m| {
     if m.game_status == 1 {
+        spec = spec_of(m)
         head = [
-            "Job ${m.game_level.to_str()}/8  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
-            job_prompt(m.game_level),
-            "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)}. Answer the exact count!",
+            "Job ${m.game_level.to_str()}/8  Layout: ${(m.game_variant % 3 + 1).to_str()}/3  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
+            spec.prompt,
+            "Pick: ${m.game_pick.to_str()} ${spec.unit}. Answer the exact count!",
         ]
-        if m.game_tries == 1 {
+        with_try = if m.game_tries == 1 {
             List.append(head, "DANGER: last try on this job - a miss costs a life.")
-        } else if m.game_lives == 1 {
-            List.append(head, "DANGER: last life - three misses end the campaign.")
         } else {
             head
         }
+        if m.game_lives == 1 {
+            List.append(with_try, "DANGER: last life - three misses end the campaign.")
+        } else {
+            with_try
+        }
     } else if m.game_status == 2 {
         [
-            "YOU WIN! Cleared 8/8 jobs. Final score: ${m.game_score.to_str()}.",
-            "Type next to play again, reset to clear, or use the calculator.",
+            "YOU WIN! Cleared 8/8 jobs. Final score: ${m.game_score.to_str()}. Grade: ${grade(m.game_score)}.",
+            "Type next for a new layout, quit to leave, reset to clear, or use the calculator.",
         ]
     } else if m.game_status == 3 {
         [
-            "GAME OVER on job ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}.",
-            "Type next to retry the campaign, or reset to clear.",
+            "GAME OVER on job ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}. Grade: ${grade(m.game_score)}.",
+            "Type next to retry on a new layout, quit to leave, or reset to clear.",
         ]
     } else {
         [
-            "Goal: clear 8 fence jobs - exact posts and balusters, no gaps over the limit.",
-            "Type play to start the 8-job challenge.",
+            "Goal: clear 8 fence jobs - exact posts and balusters, no gaps over the limit. Three tries per job, three lives, hints cut the award.",
+            "Type play to start the 8-job challenge, or use the calculator.",
         ]
     }
 }
 
-## What hosts show: calculator rows untouched while idle (records stay
-## exact), game rows plus the button row during/after a campaign.
+## Calculator rows stay exact while a result or workspace list is showing;
+## an empty idle screen shows the goal and buttons instead of nothing.
 display_lines : Model -> List(Str)
-display_lines = |m| if m.game_status == 0 {
+display_lines = |m| if m.game_status == 0 and (m.calc != Empty or !List.is_empty(m.extra_lines)) {
     lines(m)
 } else {
     List.append(game_lines(m), button_row)
 }
 
+## Highest score reachable before each job (perfect awards, no misses):
+## a restored score above this was minted, not earned.
+max_score_before : U64 -> U64
+max_score_before = |level| if level <= 1 {
+    0
+} else if level == 2 {
+    125
+} else if level == 3 {
+    285
+} else if level == 4 {
+    480
+} else if level == 5 {
+    710
+} else if level == 6 {
+    975
+} else if level == 7 {
+    1275
+} else {
+    1610
+}
+
+## Tampered snapshots cannot mint score or invent states: fields must be
+## mutually consistent and the score reachable at that job. Field checks
+## run on the kit-parsed record, so word order stays the kit's business.
 game_valid : List(Str) -> Bool
-game_valid = |words| Campaign.valid_words(words, 99)
+game_valid = |words| if Campaign.valid_words(words, 99) {
+    r = Campaign.from_words(init(0), words)
+    r.game_status <= 3
+        and r.game_level <= 8
+        and r.game_lives <= 3
+        and r.game_tries <= 3
+        and r.game_hints <= 3
+        and r.game_streak <= 8
+        and r.game_pick >= 1
+        and r.game_pick <= 99
+        and r.game_score <= 1980
+        and (r.game_status != 1 or (r.game_level >= 1 and r.game_lives >= 1 and r.game_tries >= 1 and r.game_streak < r.game_level and r.game_score <= max_score_before(r.game_level)))
+        and (r.game_status != 2 or (r.game_level == 8 and r.game_lives >= 1 and r.game_tries >= 1))
+        and (r.game_status != 3 or (r.game_level >= 1 and r.game_lives == 0 and r.game_tries == 0 and r.game_score <= max_score_before(r.game_level)))
+} else {
+    Bool.False
+}
 
 with_game : Model, List(Str) -> Model
 with_game = |m, words| {
@@ -852,7 +1108,7 @@ restore : Str -> Model
 restore = |text| Campaign.restore(text, restore_base, game_valid, with_game, init(0))
 
 
-expect lines(example(init(0))) == ["Posts: 8", "Bays: 7", "Even spacing: 1.714 m"]
+expect lines(example(init(0))) == ["Posts: 7", "Bays: 6", "Even spacing: 2.333 m"]
 expect lines(update(init(0), 1, "posts 10 2")) == ["Posts: 6", "Bays: 5", "Even spacing: 2.000 m"]
 expect lines(update(init(0), 1, "posts 12 1.8 3")) == ["Posts: 6", "Bays: 5", "Even spacing: 1.800 m", "Gate opening deducted: 3.00 m; add one post at each side of the gate."]
 expect lines(update(init(0), 1, "balusters 2000 90")) == ["Balusters: 10", "Even gap: 100 mm", "Meets the 100 mm maximum-gap rule."]
@@ -880,7 +1136,7 @@ expect {
     tlist = update(init(0), 1, "templates")
     loaded = update(tlist, 1, "template garden")
     tlist.ok and List.len(lines(tlist)) == 6
-        and loaded.ok and snapshot(loaded) == "posts 12.00 1.80 1.20"
+        and loaded.ok and snapshot(loaded) == "posts 11.00 1.80 1.00"
         and !update(loaded, 1, "template nonexistent").ok
 }
 
@@ -976,8 +1232,8 @@ expect {
     m3 = update(m2, 1, "hint")
     m4 = update(m3, 1, "undo")
     m1.game_status == 1 and m2.game_tries == 2 and m3.game_hints == 1
-        and m4.game_hints == 0 and m4.game_tries == 2
-        and Str.contains(view(m1), "[Answer]")
+        and !m4.ok and m4.game_hints == 1 and m4.game_tries == 2
+        and Str.contains(view(m1), "Buttons: [play] [answer] [+] [-] [hint] [undo] [next] [quit] [reset] [help]")
         and snapshot(restore(snapshot(m2))) == snapshot(m2)
         and update(m1, 1, "quit").game_status == 0
 }
@@ -987,4 +1243,103 @@ expect {
     m3 = update(m2, 1, "answer 1")
     m4 = update(m3, 1, "answer 1")
     m4.game_lives == 2 and m4.game_tries == 3 and m4.game_status == 1
+}
+
+## Lose path to completion: nine misses burn three lives; grade and next
+## (new layout) follow, and undo cannot resurrect the campaign.
+expect {
+    lost = update(update(update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    again = update(lost, 1, "next")
+    lost.game_status == 3 and lost.game_lives == 0 and lost.game_tries == 0
+        and Str.contains(view(lost), "GAME OVER")
+        and Str.contains(view(lost), "Grade:")
+        and !update(lost, 1, "undo").ok
+        and again.game_status == 1 and again.game_variant == 1 and again.game_level == 1
+        and snapshot(restore(snapshot(lost))) == snapshot(lost)
+}
+
+## Win path carries a grade and next advances the layout, so the replay
+## job set differs from the one just cleared.
+expect {
+    won = update(update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "answer 8"), 1, "answer 6"), 1, "answer 10"), 1, "answer 9"), 1, "answer 7"), 1, "answer 11"), 1, "answer 11"), 1, "answer 16")
+    again = update(won, 1, "next")
+    won.game_score == 1980 and Str.contains(view(won), "Grade: S")
+        and again.game_variant == 1
+        and update(again, 1, "answer 10").game_level == 2
+}
+
+## Seed layouts: seed 1 starts on layout 2, its snapshot marker restores
+## the same layout mid-campaign, and idle snapshots stay legacy-shaped.
+expect {
+    m1 = update(init(1), 1, "play")
+    m2 = update(m1, 1, "answer 10")
+    restored = restore(snapshot(m2))
+    m1.game_variant == 1 and m2.game_level == 2
+        and restored.game_variant == 1 and restored.game_level == 2
+        and snapshot(update(init(1), 1, "posts 10 2")) == "posts 10.00 2.00 variant1"
+        and restore(snapshot(update(init(1), 1, "posts 10 2"))).game_variant == 1
+        and snapshot(restore("posts 12 1.8")) == "posts 12.00 1.80"
+}
+
+## Undo refunds nothing revealed: pick undo works, miss/hint undo refuse.
+## Hints stay bought across a lost life and the exact count stays hidden.
+expect {
+    m1 = update(init(0), 1, "play")
+    picked = update(update(m1, 1, "+"), 1, "+")
+    unpicked = update(picked, 1, "undo")
+    missed = update(m1, 1, "answer 1")
+    hinted = update(m1, 1, "hint")
+    drained = update(update(update(hinted, 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    picked.game_pick == 3 and unpicked.ok and unpicked.game_pick == 2
+        and !update(missed, 1, "undo").ok
+        and update(missed, 1, "undo").game_tries == 2
+        and !update(hinted, 1, "undo").ok
+        and drained.game_lives == 2 and drained.game_hints == 1
+        and !Str.contains(drained.message, "exact answer was")
+}
+
+## Mid-job pause: calculator, diagram, history, presets, templates, and
+## example cannot leak or save-scum; quit reopens the preserved setup.
+expect {
+    setup = update(init(0), 1, "posts 14 2.4")
+    m1 = update(setup, 1, "play")
+    m1.game_status == 1
+        and !update(m1, 1, "posts 10 2").ok
+        and !update(m1, 1, "diagram").ok
+        and !update(m1, 1, "history").ok
+        and !update(m1, 1, "preset save x").ok
+        and !update(m1, 1, "templates").ok
+        and !update(m1, 1, "example").ok
+        and update(m1, 1, "example").game_status == 1
+        and lines(update(m1, 1, "quit")) == ["Posts: 7", "Bays: 6", "Even spacing: 2.333 m"]
+}
+
+## Buttons and aliases are verbatim and live: capitals, enter <n>, bare
+## numbers, pick-then-answer; stray arguments fail loudly, tries intact.
+expect {
+    m1 = update(init(0), 1, "Play")
+    m2 = update(m1, 1, "enter 8")
+    bare = update(update(init(0), 1, "play"), 1, "8")
+    picked = update(update(update(update(update(update(update(update(update(init(0), 1, "play"), 1, "+"), 1, "+"), 1, "+"), 1, "+"), 1, "+"), 1, "+"), 1, "+"), 1, "Answer")
+    m1.game_status == 1 and m2.game_level == 2 and bare.game_level == 2
+        and picked.game_level == 2
+        and !update(m1, 1, "score now").ok
+        and !update(m1, 1, "quit now").ok
+        and !update(m1, 1, "+ 3").ok
+        and !update(m1, 1, "answer 0").ok
+        and update(m1, 1, "answer 0").game_tries == 3
+        and Str.contains(view(init(0)), "Goal:")
+        and Str.contains(view(init(0)), "Buttons: [play]")
+}
+
+## Hint cap refuses instead of repeating free, DANGER shows on last try,
+## and oversized calculator inputs are rejected before arithmetic.
+expect {
+    m1 = update(update(update(update(init(0), 1, "play"), 1, "hint"), 1, "hint"), 1, "hint")
+    danger = update(update(update(init(0), 1, "play"), 1, "answer 1"), 1, "answer 1")
+    m1.game_hints == 3 and !update(m1, 1, "hint").ok
+        and Str.contains(view(danger), "DANGER: last try")
+        and !update(init(0), 1, "posts 1001 1.8").ok
+        and !update(init(0), 1, "balusters 1000001 90").ok
+        and update(init(0), 1, "Posts 10 2").ok
 }
