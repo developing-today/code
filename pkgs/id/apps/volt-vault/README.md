@@ -7,7 +7,7 @@ Cross three vault towers in 100 turns — then press **N** or **C** to challenge
 - **Vertical Sentry (`!`, stunned `o`)** — patrols column 9 across difficulty-scaled heights (Easy 1–4, Normal 1–3, Hard 1–2) and telegraphs its next row (`Sentry 2->3`).
 - **Spark-Drone AI (`d`, stunned `q`)** — hovers at `y=2` in patrol/alert (duck underneath or vault over!) and escalates from **patrol** to **alert** (on prism/proximity) to **chase** (actively tracking your column and swooping to `y=1` in Overload mode, Tower 4, or late Hard stages).
 - **Arc-Turret AI (`T`, disabled `t`)** — guards Towers 3 and 4 at column 16, cycling through idle, telegraph, and vertical arc beam firing unless stunned by EMP or disabled via Breaker Switch.
-- **Volt Core Boss (`C`)** — guards Tower 4 (`3 HP`); damage it by flipping the Breaker Switch (`B` on `=`) or firing EMP (`X`) near the Core (`x >= 11`).
+- **Volt Core Boss (`C`)** — guards Tower 4 (`3 HP`); damage it by flipping the Breaker Switch (`B` on `=`) or firing EMP (`X`) near the Core (`x >= 11`, EMP recharges on Tower 4 after the stun window clears so the boss is clearable with 0 deaths).
 - **Phase Shield (`Q`)** — arms a 1-hit barrier that parries any sentry/drone/turret zap for `+35` pts (recharges on grabbing `+` or clearing a tower with pulse saved).
 - **Overload Mode (`E`)** — risk-reward toggle: doubles pickup bonuses (`2×`) while speeding up the clock and switching the Spark-Drone into chase mode.
 - **Breaker Switch (`=`, press `B`)** — on Towers 2–4, shuts down the Spark-Drone and Arc-Turret (`+40` pts, and deals 1 damage to the Volt Core on Tower 4).
@@ -31,7 +31,7 @@ Supports both compact canonical `VV1...` replay snapshots (classic Tower 1–3 r
 Per `app.toml` (`id = "volt-vault"`, `name = "Volt Vault"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platform", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/volt-vault"`), this app declares `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/volt-vault-web.wasm"`, and targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the shared `game/Game.roc` package:
 
 ```sh
-roc test pkgs/id/apps/volt-vault/game/main.roc   # 297 tests passed
+roc test pkgs/id/apps/volt-vault/game/main.roc   # 303 tests passed
 bash pkgs/id/apps/volt-vault/program/build.sh
 bash pkgs/id/apps/volt-vault/web/build.sh
 bash pkgs/id/apps/volt-vault/stdio/build.sh

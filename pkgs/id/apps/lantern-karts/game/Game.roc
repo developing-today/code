@@ -448,13 +448,14 @@ cpu_code_ai = |circuit, rival, car, other| {
         } else {
             0
         }
+    can_boost = !car.skid and clear
     should_boost =
         if rival == 2 {
-            clear and car.fuel >= 1 and (turn == 0 or trailing)
+            can_boost and car.fuel >= 1 and (turn == 0 or trailing)
         } else if rival == 1 {
-            clear and ((car.fuel >= 2 and turn == 0) or (trailing and car.fuel >= 1 and turn == 0))
+            can_boost and ((car.fuel >= 2 and turn == 0) or (trailing and car.fuel >= 1 and turn == 0))
         } else {
-            clear and car.fuel >= 2 and turn == 0
+            can_boost and car.fuel >= 2 and turn == 0
         }
     boost = if should_boost { 6 } else { 0 }
     65 + turn + gear + boost
@@ -541,7 +542,7 @@ race = |m, a_code, b_code|
 
 steer : Kart, Str -> Kart
 steer = |car, key| {
-    code = car.input
+    code = if car.input >= 65 and car.input <= 76 { car.input } else { 65 }
     base = code - ((code - 65) % 3)
     next =
         if key == "a" or key == "j" {
@@ -1089,14 +1090,17 @@ decode_kart = |doc, key|
     match RocJson.get(doc, key) {
         Err(_) => start
         Ok(obj) => {
+            fuel = clamp_u64(safe_num_field(obj, "f", 0), 0, 3)
+            skid = RocJson.get_bool_or(obj, "sk", Bool.False)
             raw_in = safe_num_field(obj, "in", 64)
-            clamped_in = if raw_in == 64 or (raw_in >= 65 and raw_in <= 76) { raw_in } else { 64 }
+            bounded_in = if raw_in == 64 or (raw_in >= 65 and raw_in <= 76) { raw_in } else { 64 }
+            clamped_in = if bounded_in >= 71 and (fuel == 0 or skid) { bounded_in - 6 } else { bounded_in }
             {
                 row: clamp_u64(safe_num_field(obj, "r", 0), 0, race_len),
                 lane: clamp_u64(safe_num_field(obj, "l", 1), 0, 2),
-                fuel: clamp_u64(safe_num_field(obj, "f", 0), 0, 3),
+                fuel: fuel,
                 shield: clamp_u64(safe_num_field(obj, "sh", 0), 0, 1),
-                skid: RocJson.get_bool_or(obj, "sk", Bool.False),
+                skid: skid,
                 input: clamped_in.to_u8_wrap(),
                 drift: clamp_u64(safe_num_field(obj, "dr", 0), 0, 1),
                 boosted: RocJson.get_bool_or(obj, "bo", Bool.False),
@@ -1130,8 +1134,18 @@ restore_json = |text|
             if safe_num_field(doc, "v", 0) != 1 {
                 init(0)
             } else {
-                a = decode_kart(doc, "a")
-                b = decode_kart(doc, "b")
+                raw_a = decode_kart(doc, "a")
+                raw_b = decode_kart(doc, "b")
+                # Keep parked/active state coupled across both karts.
+                a = raw_a
+                b =
+                    if raw_a.input == 64 {
+                        { ..raw_b, input: 64 }
+                    } else if raw_b.input == 64 {
+                        { ..raw_b, input: 65 }
+                    } else {
+                        raw_b
+                    }
                 cpu = clamp_u64(safe_num_field(doc, "cpu", 1), 0, 2)
                 circuit = clamp_u64(safe_num_field(doc, "circuit", 1), 1, 3)
                 rival = clamp_u64(safe_num_field(doc, "rival", 0), 0, 2)
@@ -1193,8 +1207,9 @@ restore = |text|
                 }
             # Strip transient notice/cues for canonical K1/K2 tape match check.
             canon = { ..candidate, notice: "", cues: [] }
-            legacy = RocText.text_of(List.concat([75, 49, a, b], canon.tape))
-            if (version == 49 and legacy == text) or snapshot(canon) == text {
+            legacy_k1 = RocText.text_of(List.concat([75, 49, a, b], canon.tape))
+            legacy_k2 = RocText.text_of(List.concat([75, 50, (48 + canon.cpu).to_u8_wrap(), canon.a.input, canon.b.input], canon.tape))
+            if (version == 49 and legacy_k1 == text) or (version == 50 and legacy_k2 == text) {
                 canon
             } else {
                 init(0)
@@ -1403,7 +1418,17 @@ expect {
                 Err(_) => Bool.False
             }
             and match RocJson.get(doc, "scene") {
-                Ok(sc) => RocJson.get_string_or(sc, "theme", "") == "tide"
+                Ok(sc) =>
+                    RocJson.get_string_or(sc, "theme", "") == "tide"
+                    and safe_num_field(sc, "w", 0) == 11
+                    and match RocJson.get_array(sc, "layers") {
+                        Ok(layers) =>
+                            match List.first(layers) {
+                                Ok(layer0) => safe_num_field(layer0, "w", 0) == 11
+                                Err(_) => Bool.False
+                            }
+                        Err(_) => Bool.False
+                    }
                 Err(_) => Bool.False
             }
             and match RocJson.get_array(doc, "cues") {
@@ -1419,4 +1444,74 @@ expect {
     early = music_mml(run(["w", "tick"]))
     late = music_mml({ ..run(["w", "tick"]), a: { ..start, row: 50, lane: 1, input: 68 } })
     Str.contains(early, "t134") and Str.contains(late, "t176")
+}
+
+# Oracle 15: cpu_code_ai always emits a valid() code (never boosts while skidding) across all circuits, rivals & fuels.
+expect {
+    circuits = [1, 2, 3]
+    rivals = [0, 1, 2]
+    fuels = [0, 1, 2, 3]
+    all_valid = List.all(circuits, |c|
+        List.all(rivals, |r|
+            List.all(fuels, |f| {
+                skidding = { ..start, row: 17, lane: 1, fuel: f, skid: Bool.True, input: 68 }
+                other = { ..start, row: 20, lane: 1, fuel: 0, input: 68 }
+                valid(skidding, cpu_code_ai(c, r, skidding, other))
+            })))
+    # Natural 36-race sweep: 3 circuits x 3 rivals x 4 strategies must all reach over(m) without soft-locking.
+    strats = [0, 1, 2, 3]
+    step_strat = |m, strat, t| {
+        m1 =
+            if strat == 0 {
+                m
+            } else if strat == 1 {
+                update(m, 1, "s")
+            } else if strat == 2 {
+                update(m, 1, if t % 2 == 0 { "a" } else { "d" })
+            } else {
+                update(m, 1, if t % 2 == 0 { "d" } else { "a" })
+            }
+        update(m1, 1, "tick")
+    }
+    no_softlock = List.all(circuits, |c|
+        List.all(rivals, |r|
+            List.all(strats, |strat| {
+                m0 = update({ ..init(0), circuit: c, rival: r }, 1, "w")
+                m_end = List.fold(List.map_with_index(List.repeat("", 120), |_z, i| i), m0, |acc, t|
+                    if over(acc) { acc } else { step_strat(acc, strat, t) })
+                over(m_end)
+            })))
+    all_valid and no_softlock
+}
+
+# Oracle 16: steer() and restore_json() never underflow U8 when b.in == 64 alongside active a.in.
+expect {
+    s_low = steer({ ..start, input: 64 }, "j")
+    s_zero = steer({ ..start, input: 0 }, "s")
+    crafted = "{\"v\":1,\"circuit\":1,\"rival\":0,\"cpu\":1,\"a\":{\"r\":4,\"l\":1,\"f\":0,\"sh\":0,\"sk\":false,\"in\":68},\"b\":{\"r\":4,\"l\":1,\"f\":0,\"sh\":0,\"sk\":false,\"in\":64}}"
+    r = restore(crafted)
+    after_j = update(r, 1, "j")
+    after_tick = update(after_j, 1, "tick")
+    s_low.input >= 65 and s_zero.input >= 65 and r.b.input == 65 and after_tick.a.row > 4 and after_tick.b.row > 4
+}
+
+# Oracle 17: decode_kart() clears boost bit (71..76 -> 65..70) when fuel == 0 or skid == true so race never freezes.
+expect {
+    no_fuel = "{\"v\":1,\"circuit\":2,\"rival\":0,\"cpu\":1,\"a\":{\"r\":10,\"l\":1,\"f\":0,\"sh\":0,\"sk\":false,\"in\":74},\"b\":{\"r\":10,\"l\":1,\"f\":0,\"sh\":0,\"sk\":false,\"in\":68}}"
+    skidding = "{\"v\":1,\"circuit\":2,\"rival\":0,\"cpu\":1,\"a\":{\"r\":10,\"l\":1,\"f\":2,\"sh\":0,\"sk\":true,\"in\":75},\"b\":{\"r\":10,\"l\":1,\"f\":0,\"sh\":0,\"sk\":false,\"in\":68}}"
+    r_nf = restore(no_fuel)
+    r_sk = restore(skidding)
+    after_nf = update(r_nf, 1, "tick")
+    r_nf.a.input == 68 and r_sk.a.input == 69 and after_nf.a.row > 10
+}
+
+# Oracle 18: Literal legacy K1 and K2 replays restore exact state even when best_score > 0.
+expect {
+    k2 = restore("K21DDDD")
+    k1 = restore("K1DDDDDD")
+    forged_k2 = restore("K21AA")
+    k2.a.row == 2 and k2.b.row == 2 and k2.cpu == 1 and k2.a.input == 68 and k2.b.input == 68
+    and k1.a.row == 4 and k1.b.row == 4 and k1.cpu == 0
+    and forged_k2.a.row == 0 and forged_k2.b.row == 0 and forged_k2.a.input == 65 and forged_k2.b.input == 65
+    and restore("K21AA${RocText.text_of(List.repeat(68, 90))}") == init(0)
 }

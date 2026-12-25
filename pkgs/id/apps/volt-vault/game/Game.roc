@@ -704,7 +704,7 @@ restore_json = |text|
                     paused: paused,
                     show_help: RocJson.get_bool_or(doc, "show_help", Bool.False),
                     drone_x: clamp_u64(safe_num_field(doc, "drone_x", 15), 10, 16),
-                    drone_y: clamp_u64(safe_num_field(doc, "drone_y", 3), 1, 4),
+                    drone_y: clamp_u64(safe_num_field(doc, "drone_y", 2), 1, 4),
                     drone_dir: RocJson.get_bool_or(doc, "drone_dir", Bool.True),
                     drone_mode: clamp_u64(safe_num_field(doc, "drone_mode", 0), 0, 2),
                     turret_cd: clamp_u64(safe_num_field(doc, "turret_cd", 0), 0, 2),
@@ -739,7 +739,8 @@ restore = |text|
                 difficulty = digit(bytes, 4)
                 replay = play({ ..start, difficulty: difficulty }, RocText.text_of(List.drop_first(bytes, 5)))
                 canon = { ..replay, cues: [] }
-                if snapshot(canon) == text { canon } else { init(0) }
+                legacy_vv1 = "VV1${canon.seed.to_str()}${canon.difficulty.to_str()}${canon.path}"
+                if legacy_vv1 == text { canon } else { init(0) }
             }
         }
     }
@@ -821,9 +822,9 @@ sentry = |m, t| {
 }
 
 # Spark-Drone AI:
-#   mode 0 = patrol (sweeps cols 11..16 at y=3)
+#   mode 0 = patrol (sweeps cols 11..16 at y=2)
 #   mode 1 = alert  (triggered by prism, Overload, or x >= 9)
-#   mode 2 = chase  (tracks player x horizontally and swoops down to y=2)
+#   mode 2 = chase  (tracks player x horizontally and swoops down to y=1)
 step_drone_ai : Model, U64, Bool, U64, U64 -> { x : U64, y : U64, dir : Bool, mode : U64 }
 step_drone_ai = |m, player_x, has_prism, next_stun, next_turns|
     if next_stun > 0 or m.circuit_open {
@@ -929,6 +930,9 @@ advance = |m, key| {
     # Tower 4: firing EMP pulse while near Core (x >= 11) damages Volt Core!
     core_hit_pulse = key == "x" and m.stage >= 4 and m.boss_hp > 0 and x >= 11
     next_boss_hp = if core_hit_pulse { m.boss_hp - 1 } else { m.boss_hp }
+    # Tower 4: ambient Core power recharges EMP capacitor once the stun window clears.
+    emp_recharged = m.stage >= 4 and next_boss_hp > 0 and stun_pre == 1 and !m.pulse and key != "x"
+    pulse_after = (m.pulse and key != "x") or emp_recharged
     got_prism = !m.prism and x == first_gap(m.stage) + 1 and y == 4
     got_spark = !m.spark and x == last_gap(m.stage) + 1 and y == 4
     prism = m.prism or got_prism
@@ -959,6 +963,7 @@ advance = |m, key| {
     c4 = if got_spark { add_cue(c3, "coin") } else { c3 }
     c5 = if parried { add_cue(c4, "parry") } else { c4 }
     c6 = if core_hit_pulse { add_cue(c5, "hit") } else { c5 }
+    c7 = if emp_recharged { add_cue(c6, "powerup") } else { c6 }
     notice =
         if parried {
             "PHASE PARRY! +35 pts, shield blocked zap!"
@@ -970,6 +975,8 @@ advance = |m, key| {
             "Prism! Combo x${combo.to_str()} +${bonus.to_str()}"
         } else if got_spark {
             "Spark! Combo x${combo.to_str()} +${bonus.to_str()}"
+        } else if emp_recharged {
+            "EMP RECHARGED! Fire X near Core!"
         } else if key == "x" and m.frame != 0 {
             "Pulse jump! Sentry stunned!"
         } else if key == "x" {
@@ -992,7 +999,7 @@ advance = |m, key| {
         spark: spark,
         turns: turns,
         path: if List.len(Str.to_utf8(m.path)) < max_path_bytes { "${m.path}${key}" } else { m.path },
-        pulse: m.pulse and key != "x",
+        pulse: pulse_after,
         stun: next_stun,
         bank: m.bank + bonus,
         combo: combo,
@@ -1006,7 +1013,7 @@ advance = |m, key| {
         shield_on: shield_after,
         shield_ready: shield_recharge,
         parries: m.parries + (if parried { 1 } else { 0 }),
-        cues: c6,
+        cues: c7,
     }
     if fell or (hit_enemy and !parried) {
         lives = m.lives - 1
@@ -1025,7 +1032,7 @@ advance = |m, key| {
             lives: lives,
             combo: 0,
             notice: "${why} Combo lost.",
-            cues: add_cue(c6, if lives == 0 { "loss" } else { "hurt" }),
+            cues: add_cue(c7, if lives == 0 { "loss" } else { "hurt" }),
         }
         if lives == 0 {
             { ..retry, phase: "lost", best_score: max_u64(m.best_score, score(retry)) }
@@ -1042,7 +1049,7 @@ advance = |m, key| {
             bank: moved.bank + award,
             shield_ready: if moved.pulse { Bool.True } else { moved.shield_ready },
             notice: "Tower ${m.stage.to_str()} charged! +${award.to_str()}${saved}",
-            cues: add_cue(c6, if m.stage == 3 or m.stage >= 4 { "win" } else { "levelup" }),
+            cues: add_cue(c7, if m.stage == 3 or m.stage >= 4 { "win" } else { "levelup" }),
         }
         if m.stage == 3 or m.stage >= 4 {
             { ..charged, phase: "won", best_score: max_u64(m.best_score, score(charged)) }
@@ -1166,6 +1173,8 @@ view = |m|
                 "Out of time on tower ${m.stage.to_str()}. Bank ${m.bank.to_str()} pts."
             } else if m.phase == "lost" {
                 "Blackout on tower ${m.stage.to_str()}. Bank ${m.bank.to_str()} pts."
+            } else if m.turns == 0 and m.stage >= 4 {
+                "Goal: grab * & crack Volt Core (3 HP) in 140 turns; EMP recharges."
             } else if m.turns == 0 {
                 "Goal: grab * to open H, charge all 3 towers in 100 turns."
             } else if m.prism {
@@ -1190,7 +1199,8 @@ view = |m|
                 "Buttons: [A Left] [D Right] [W Jump] [S Wait] [X Pulse] [P Pause] [H Help] [R Restart]"
             }
         stage_lbl = if m.stage >= 4 { "4/4 CORE" } else { "${m.stage.to_str()}/3" }
-        "VOLT VAULT  Tower ${stage_lbl}  ${level(m)}${ov}  ${score(m).to_str()} pts\n${board}\nLives ${m.lives.to_str()}  Time ${time_left.to_str()}  Aim ${aim}  Combo x${m.combo.to_str()}  Shield ${sh}\nPrism ${prism}  Spark ${spark}  Pulse ${pulse}  Sentry ${sentry(m, m.turns).to_str()}->${sentry(m, m.turns + 1).to_str()}  Drone ${drone_lbl}\n${hint}\n${buttons}\nText: left right jump wait pulse shield overload breaker hint skill pause help restart"
+        core_lbl = if m.stage >= 4 and m.boss_hp > 0 { "  Core ${m.boss_hp.to_str()}/3" } else { "" }
+        "VOLT VAULT  Tower ${stage_lbl}  ${level(m)}${ov}  ${score(m).to_str()} pts\n${board}\nLives ${m.lives.to_str()}  Time ${time_left.to_str()}  Aim ${aim}  Combo x${m.combo.to_str()}  Shield ${sh}${core_lbl}\nPrism ${prism}  Spark ${spark}  Pulse ${pulse}  Sentry ${sentry(m, m.turns).to_str()}->${sentry(m, m.turns + 1).to_str()}  Drone ${drone_lbl}\n${hint}\n${buttons}\nText: left right jump wait pulse shield overload breaker hint skill pause help restart"
     }
 
 # --- small pure helpers ------------------------------------------------------
@@ -1411,7 +1421,14 @@ expect {
                 Err(_) => Bool.False
             }
             and match RocJson.get(doc, "scene") {
-                Ok(sc) => RocJson.get_string_or(sc, "theme", "") == "ember"
+                Ok(sc) =>
+                    RocJson.get_string_or(sc, "theme", "") == "ember"
+                    and match RocJson.get(sc, "hud") {
+                        Ok(hud) =>
+                            RocJson.get_string_or(hud, "bossLabel", "") == "VOLT CORE"
+                            and safe_num_field(hud, "bossHp", 0) == 3
+                        Err(_) => Bool.False
+                    }
                 Err(_) => Bool.False
             }
         Err(_) => Bool.False
@@ -1423,4 +1440,28 @@ expect {
     c4 = update(update(init(0), 1, "c"), 1, "q")
     r = restore(snapshot(c4))
     r.stage == 4 and r.boss_hp == 3 and r.shield_on and r.difficulty == c4.difficulty
+}
+
+# Oracle M8b-9: Literal legacy VV1 won & scored-loss replays restore accurately (never wiped to init(0)).
+expect {
+    vv_won = restore("VV102ddwdddddxdddwddddddddwddddxddwdddddddwddddddxdddwddddd")
+    vv_won.phase == "won" and score(vv_won) == 1451 and vv_won.lives == 3
+}
+expect {
+    vv_lost_bank = restore("VV102ddwdaddddddd")
+    vv_lost_bank.phase == "lost" and score(vv_lost_bank) == 25 and vv_lost_bank.lives == 0
+}
+expect {
+    vv_timeout = restore("VV102ddwd${RocText.text_of(List.repeat(115, 96))}")
+    vv_timeout.phase == "lost" and vv_timeout.turns == 100 and score(vv_timeout) == 25
+}
+expect restore("{\"v\":1,\"stage\":1,\"lives\":3}").drone_y == 2
+expect restore("VV102ddwdaddddddddd") == init(0)
+
+# Oracle M8b-10: Tower 4 Volt Core boss is winnable with 0 deaths (lives == 3) via Breaker + EMP recharge.
+expect {
+    c4 = update(init(0), 1, "c")
+    won_c4 = play(c4, "ddwdddbddxdddxwdddxdd")
+    won_c4.stage == 4 and won_c4.phase == "won" and won_c4.lives == 3 and won_c4.boss_hp == 0
+    and won_c4.prism and won_c4.spark
 }

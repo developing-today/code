@@ -56,4 +56,4 @@ bash pkgs/id/apps/lantern-karts/web/build.sh
 bash pkgs/id/apps/lantern-karts/stdio/build.sh
 ```
 
-All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` passes 162 tests via `roc test`.
+All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` passes 166 tests via `roc test`.
