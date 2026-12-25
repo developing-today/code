@@ -62,7 +62,7 @@ pub enum LiveQuotaError {
     },
     /// The refresh ran and was delivered, and crossed the quota: the feed
     /// is paused from now on.
-    Exhausted(BudgetExhaustion),
+    Exhausted(Box<BudgetExhaustion>),
     /// The feed refused the refresh.
     Feed(FeedError),
 }
@@ -70,7 +70,9 @@ pub enum LiveQuotaError {
 impl fmt::Display for LiveQuotaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidQuota => write!(f, "a live quota must allow at least one refresh and change"),
+            Self::InvalidQuota => {
+                write!(f, "a live quota must allow at least one refresh and change")
+            }
             Self::Paused { until_ms } => write!(f, "live query paused until {until_ms} ms"),
             Self::Exhausted(record) => write!(
                 f,
@@ -169,13 +171,22 @@ impl LiveCharge {
         journal: &mut ExhaustionJournal,
     ) -> Result<LiveUsage, LiveQuotaError> {
         self.roll(now_ms);
-        let changes = u64::try_from(outcome.asserted.saturating_add(outcome.withdrawn)).unwrap_or(u64::MAX);
+        let changes =
+            u64::try_from(outcome.asserted.saturating_add(outcome.withdrawn)).unwrap_or(u64::MAX);
         self.usage.refreshes = self.usage.refreshes.saturating_add(1);
         self.usage.changes = self.usage.changes.saturating_add(changes);
         let crossed = if self.usage.refreshes > self.quota.max_refreshes {
-            Some((BudgetDimension::Pages, u64::from(self.quota.max_refreshes), u64::from(self.usage.refreshes)))
+            Some((
+                BudgetDimension::Pages,
+                u64::from(self.quota.max_refreshes),
+                u64::from(self.usage.refreshes),
+            ))
         } else if self.usage.changes > self.quota.max_changes {
-            Some((BudgetDimension::Rows, self.quota.max_changes, self.usage.changes))
+            Some((
+                BudgetDimension::Rows,
+                self.quota.max_changes,
+                self.usage.changes,
+            ))
         } else {
             None
         };
@@ -183,14 +194,14 @@ impl LiveCharge {
             return Ok(self.usage);
         };
         self.paused_until_ms = Some(self.window_start_ms.saturating_add(self.quota.window_ms));
-        Err(LiveQuotaError::Exhausted(journal.append(
+        Err(LiveQuotaError::Exhausted(Box::new(journal.append(
             self.capability,
             self.query,
             dimension,
             limit,
             used,
             now_ms,
-        )))
+        ))))
     }
 }
 
@@ -227,7 +238,9 @@ pub fn refresh_charged(
 mod tests {
     use super::*;
     use crate::graph::live_sub::HostConfig;
-    use crate::graph::query::{DisclosureProfile, StoredAssertion, TermPattern, TriplePattern, Variable};
+    use crate::graph::query::{
+        DisclosureProfile, StoredAssertion, TermPattern, TriplePattern, Variable,
+    };
     use crate::graph::term::{Term, Triple};
     use crate::id_shape::{ContentId, HashProfile};
     use crate::signed_envelope::{EnvelopeId, LogicalGraphId};
@@ -247,7 +260,10 @@ mod tests {
 
     fn assertion(rec: u8, subject: &str) -> StoredAssertion {
         StoredAssertion {
-            record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [rec; 32])),
+            record: EnvelopeId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                [rec; 32],
+            )),
             index: 0,
             graph: LogicalGraphId::new([1; 32]),
             triple: Triple::new(
@@ -295,15 +311,29 @@ mod tests {
     fn crossing_a_limit_pauses_until_the_window_ends_and_journals_it() {
         let mut journal = ExhaustionJournal::new();
         let mut charge = LiveCharge::new([4; 32], &query(), quota(10, 3), 0).unwrap();
-        assert_eq!(charge.charge(&outcome(2, 0), 10, &mut journal).unwrap().changes, 2);
-        let Err(LiveQuotaError::Exhausted(record)) = charge.charge(&outcome(1, 1), 20, &mut journal) else {
+        assert_eq!(
+            charge
+                .charge(&outcome(2, 0), 10, &mut journal)
+                .unwrap()
+                .changes,
+            2
+        );
+        let Err(LiveQuotaError::Exhausted(record)) =
+            charge.charge(&outcome(1, 1), 20, &mut journal)
+        else {
             panic!("four changes cross a quota of three");
         };
-        assert_eq!((record.dimension, record.limit, record.used), (BudgetDimension::Rows, 3, 4));
+        assert_eq!(
+            (record.dimension, record.limit, record.used),
+            (BudgetDimension::Rows, 3, 4)
+        );
         assert_eq!(record.capability, [4; 32]);
         assert_eq!(record.query, query().digest());
         assert_eq!(journal.appended(), 1);
-        assert_eq!(charge.admit(999), Err(LiveQuotaError::Paused { until_ms: 1_000 }));
+        assert_eq!(
+            charge.admit(999),
+            Err(LiveQuotaError::Paused { until_ms: 1_000 })
+        );
         charge.admit(1_000).unwrap();
         assert_eq!(charge.usage(), LiveUsage::default());
     }
@@ -316,7 +346,7 @@ mod tests {
         charge.charge(&outcome(0, 0), 2, &mut journal).unwrap();
         assert!(matches!(
             charge.charge(&outcome(0, 0), 3, &mut journal),
-            Err(LiveQuotaError::Exhausted(BudgetExhaustion { dimension: BudgetDimension::Pages, .. }))
+            Err(LiveQuotaError::Exhausted(record)) if record.dimension == BudgetDimension::Pages
         ));
         // A later window, several windows on, starts clean and aligned.
         charge.admit(5_500).unwrap();
@@ -339,17 +369,48 @@ mod tests {
         let mut charge = LiveCharge::new([4; 32], &query(), quota(10, 1), 0).unwrap();
         let one = Snapshot::new(vec![assertion(1, "ana")]);
         let two = Snapshot::new(vec![assertion(1, "ana"), assertion(2, "bo")]);
-        let first = refresh_charged(&mut feed, &mut charge, &one, &Pol, &Profile::INITIAL, &mut host, 0, &mut journal)
-            .unwrap();
+        let first = refresh_charged(
+            &mut feed,
+            &mut charge,
+            &one,
+            &Pol,
+            &Profile::INITIAL,
+            &mut host,
+            0,
+            &mut journal,
+        )
+        .unwrap();
         assert_eq!(first.asserted, 1);
         assert!(matches!(
-            refresh_charged(&mut feed, &mut charge, &two, &Pol, &Profile::INITIAL, &mut host, 10, &mut journal),
+            refresh_charged(
+                &mut feed,
+                &mut charge,
+                &two,
+                &Pol,
+                &Profile::INITIAL,
+                &mut host,
+                10,
+                &mut journal
+            ),
             Err(LiveQuotaError::Exhausted(_))
         ));
         assert_eq!(feed.rows().len(), 2, "the crossing refresh was delivered");
-        let three = Snapshot::new(vec![assertion(1, "ana"), assertion(2, "bo"), assertion(3, "cy")]);
+        let three = Snapshot::new(vec![
+            assertion(1, "ana"),
+            assertion(2, "bo"),
+            assertion(3, "cy"),
+        ]);
         assert!(matches!(
-            refresh_charged(&mut feed, &mut charge, &three, &Pol, &Profile::INITIAL, &mut host, 20, &mut journal),
+            refresh_charged(
+                &mut feed,
+                &mut charge,
+                &three,
+                &Pol,
+                &Profile::INITIAL,
+                &mut host,
+                20,
+                &mut journal
+            ),
             Err(LiveQuotaError::Paused { until_ms: 1_000 })
         ));
         assert_eq!(feed.rows().len(), 2, "a paused feed is not evaluated");
