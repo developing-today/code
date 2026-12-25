@@ -1,3 +1,5 @@
+import foundation.Sat
+import foundation.JsonString
 ## Persistent roguelike run attempt ledger, aggregate stats, ghost markers,
 ## and canonical JSON / ID-graph record line export.
 RunHistory := {}.{
@@ -81,7 +83,7 @@ RunHistory := {}.{
             loadout: input.loadout,
             outcome: input.outcome,
         }
-        next_num = sat_add_u64(ledger.next_attempt, 1)
+        next_num = Sat.add(ledger.next_attempt, 1)
         {
             ledger: { next_attempt: next_num, attempts: List.append(ledger.attempts, entry) },
             attempt: entry,
@@ -97,7 +99,7 @@ RunHistory := {}.{
             Err(DuplicateAttemptNumber)
         } else {
             next_num = if entry.attempt >= ledger.next_attempt {
-                sat_add_u64(entry.attempt, 1)
+                Sat.add(entry.attempt, 1)
             } else {
                 ledger.next_attempt
             }
@@ -149,17 +151,17 @@ RunHistory := {}.{
     ## Encode a single Attempt as canonical JSON without external dependencies.
     encode_attempt_json : Attempt -> Str
     encode_attempt_json = |entry| {
-        tags_json = Str.join_with(List.map(entry.loadout, json_quote), ",")
+        tags_json = Str.join_with(List.map(entry.loadout, JsonString.quote), ",")
         pos_json = "{\"floor\":${U64.to_str(entry.death_position.floor)},\"x\":${I64.to_str(entry.death_position.x)},\"y\":${I64.to_str(entry.death_position.y)}}"
         Str.join_with([
             "{\"schema\":\"id.roguelike.attempt/v1\"",
             "\"attempt\":${U64.to_str(entry.attempt)}",
-            "\"player_id\":${json_quote(entry.player_id)}",
+            "\"player_id\":${JsonString.quote(entry.player_id)}",
             "\"seed\":${U64.to_str(entry.seed)}",
             "\"depth_reached\":${U64.to_str(entry.depth_reached)}",
             "\"score\":${U64.to_str(entry.score)}",
             "\"duration_ticks\":${U64.to_str(entry.duration_ticks)}",
-            "\"death_cause\":${json_quote(entry.death_cause)}",
+            "\"death_cause\":${JsonString.quote(entry.death_cause)}",
             "\"death_position\":${pos_json}",
             "\"loadout\":[${tags_json}]",
             "\"outcome\":\"${outcome_label(entry.outcome)}\"}",
@@ -181,7 +183,7 @@ RunHistory := {}.{
             "\"deepest_floor\":${U64.to_str(stats.deepest_floor)}",
             "\"best_score\":${U64.to_str(stats.best_score)}",
             "\"total_ticks\":${U64.to_str(stats.total_ticks)}",
-            "\"top_nemesis\":${json_quote(stats.top_nemesis)}",
+            "\"top_nemesis\":${JsonString.quote(stats.top_nemesis)}",
             "\"top_nemesis_count\":${U64.to_str(stats.top_nemesis_count)}}",
         ], ",")
 
@@ -191,12 +193,12 @@ RunHistory := {}.{
         Str.join_with([
             "{\"schema\":\"id.roguelike.ghost/v1\"",
             "\"attempt\":${U64.to_str(marker.attempt)}",
-            "\"player_id\":${json_quote(marker.player_id)}",
+            "\"player_id\":${JsonString.quote(marker.player_id)}",
             "\"seed\":${U64.to_str(marker.seed)}",
             "\"floor\":${U64.to_str(marker.floor)}",
             "\"x\":${I64.to_str(marker.x)}",
             "\"y\":${I64.to_str(marker.y)}",
-            "\"death_cause\":${json_quote(marker.death_cause)}",
+            "\"death_cause\":${JsonString.quote(marker.death_cause)}",
             "\"outcome\":\"${outcome_label(marker.outcome)}\"}",
         ], ",")
 
@@ -213,7 +215,7 @@ RunHistory := {}.{
     encode_attempt_graph_line = |app_id, entry| {
         label = "id.roguelike.attempt/v1:${app_id}:${U64.to_str(entry.attempt)}"
         body = encode_attempt_json(entry)
-        "{\"op\":\"document\",\"format\":\"text\",\"label\":${json_quote(label)},\"text\":${json_quote(body)}}"
+        "{\"op\":\"document\",\"format\":\"text\",\"label\":${JsonString.quote(label)},\"text\":${JsonString.quote(body)}}"
     }
 
     ## Export a single GhostMarker as one ID-graph document operation JSON line.
@@ -221,7 +223,7 @@ RunHistory := {}.{
     encode_ghost_graph_line = |app_id, marker| {
         label = "id.roguelike.ghost/v1:${app_id}:${U64.to_str(marker.floor)}:${U64.to_str(marker.attempt)}"
         body = encode_ghost_json(marker)
-        "{\"op\":\"document\",\"format\":\"text\",\"label\":${json_quote(label)},\"text\":${json_quote(body)}}"
+        "{\"op\":\"document\",\"format\":\"text\",\"label\":${JsonString.quote(label)},\"text\":${JsonString.quote(body)}}"
     }
 
     ## Export all attempts in the ledger as newline-separated ID-graph JSON lines.
@@ -260,21 +262,21 @@ stats_from_attempts = |attempts| {
     }
     res = List.fold(attempts, acc0, |acc, entry| {
         next_streak = match entry.outcome {
-            Cleared => sat_add_u64(acc.current_streak, 1)
+            Cleared => Sat.add(acc.current_streak, 1)
             Failed => 0
             Abandoned => 0
         }
         next_best_streak = if next_streak > acc.best_streak { next_streak } else { acc.best_streak }
         next_wins = match entry.outcome {
-            Cleared => sat_add_u64(acc.wins, 1)
+            Cleared => Sat.add(acc.wins, 1)
             _ => acc.wins
         }
         next_losses = match entry.outcome {
-            Failed => sat_add_u64(acc.losses, 1)
+            Failed => Sat.add(acc.losses, 1)
             _ => acc.losses
         }
         next_abandoned = match entry.outcome {
-            Abandoned => sat_add_u64(acc.abandoned, 1)
+            Abandoned => Sat.add(acc.abandoned, 1)
             _ => acc.abandoned
         }
         next_causes = match entry.outcome {
@@ -287,7 +289,7 @@ stats_from_attempts = |attempts| {
             _ => acc.causes
         }
         {
-            total_runs: sat_add_u64(acc.total_runs, 1),
+            total_runs: Sat.add(acc.total_runs, 1),
             wins: next_wins,
             losses: next_losses,
             abandoned: next_abandoned,
@@ -295,7 +297,7 @@ stats_from_attempts = |attempts| {
             best_streak: next_best_streak,
             deepest_floor: if entry.depth_reached > acc.deepest_floor { entry.depth_reached } else { acc.deepest_floor },
             best_score: if entry.score > acc.best_score { entry.score } else { acc.best_score },
-            total_ticks: sat_add_u64(acc.total_ticks, entry.duration_ticks),
+            total_ticks: Sat.add(acc.total_ticks, entry.duration_ticks),
             causes: next_causes,
         }
     })
@@ -322,7 +324,7 @@ bump_cause = |causes, target| {
     if found {
         List.map(causes, |item|
             if item.cause == target {
-                { ..item, count: sat_add_u64(item.count, 1) }
+                { ..item, count: Sat.add(item.count, 1) }
             } else {
                 item
             }
@@ -360,12 +362,6 @@ calc_bps = |num, den| {
     }
 }
 
-sat_add_u64 : U64, U64 -> U64
-sat_add_u64 = |a, b| {
-    max_u64 = 18446744073709551615.U64
-    if a > max_u64 - b { max_u64 } else { a + b }
-}
-
 str_lt : Str, Str -> Bool
 str_lt = |a, b| bytes_lt(Str.to_utf8(a), Str.to_utf8(b), 0)
 
@@ -391,28 +387,3 @@ bytes_lt = |a, b, idx| {
         }
     }
 }
-
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, hex_nibble(hi), hex_nibble(lo)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
-hex_nibble : U8 -> U8
-hex_nibble = |n| if n < 10 { 48 + n } else { 87 + n }

@@ -20,7 +20,7 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 
 `app.toml` declares app ID `daily-lexicon` (`name = "Daily Lexicon"`, `version = "0.1.0"`, `primary_genre = "word"`, `genres = ["word", "daily", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/daily-lexicon` (`mode = "adapter"`, `wasm_bundle = "web/daily-lexicon-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
+`game/Game.roc` returns `"{}"` from `wants` (pure; no host clock or capability requests), and `layout` delegates directly to `view`.
 
 ## Features
 
@@ -94,11 +94,12 @@ Single compact JSON object containing:
 
 ## Verification
 
+From the repository root (remote CI is the supported verification path; `roc test` runs the 50 inline `expect` tests in `game/Game.roc`):
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/daily-lexicon/game/main.roc
-roc check pkgs/id/apps/daily-lexicon/program/main.roc
-roc check pkgs/id/apps/daily-lexicon/web/main.roc
-roc check pkgs/id/apps/daily-lexicon/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/daily-lexicon/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app daily-lexicon
 ```

@@ -90,6 +90,24 @@ The repository currently ships **78** pure Roc packages under `pkgs/id/packages/
 | [id-ui-widgets](id-ui-widgets/README.md)                         | `Meter`, `QuestLog`, `Dialogue`, `TurnOrder`, `Composer`, `TradeReview`, `Equipment`, `CharacterCard`, `AuctionTicker` | Meter.project gives game and app renderers a shared resource reading                                                                                        |
 | [id-unit-converter](id-unit-converter/README.md)                 | `Conversion`, `ConversionText`                                                                                         | Convert values without routing exact rational results through floating-point display rounding.                                                              |
 
+## One module per concept
+
+Some concepts landed twice. Reach for the module in the Use column. The
+others stay only until nothing imports them (#32030); new code should not
+start using them.
+
+| Concept                                     | Use                           | Instead of                                    |
+| ------------------------------------------- | ----------------------------- | --------------------------------------------- |
+| Pages over a total count, and a pager bar   | `id-interaction` `Pagination` | `id-foundation` `Pagination`                  |
+| Integer token bucket with an explicit clock | `id-runtime` `RateLimit`      | `id-runtime` `TokenBucket`                    |
+| Saturating U64 arithmetic                   | `id-foundation` `Sat`         | `add_sat`/`sub_sat` in `Clamp`, `ByteSize`, … |
+| Byte reads, whitespace trimming             | `id-foundation` `Ascii`       | private `byte_at`, `is_ws`, `trim_*` copies   |
+| JSON string literals                        | `id-foundation` `JsonString`  | private `quote_json`/`json_quote` copies      |
+
+Two range types stay on purpose: `Clamp.Range` holds closed bounds `[low,
+high]` for clamping a value, and `Interval` holds half-open `[start, end)`
+spans for slicing and splitting.
+
 ## Find a function
 
 From `pkgs/id`, use the Python standard-library tool. Search matches package

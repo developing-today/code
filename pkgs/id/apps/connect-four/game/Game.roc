@@ -16,25 +16,33 @@ import lib.RocText
 # - Full move history (moves), winning 4-cell line (win_line), and "undo" (marks adjusted).
 # - id.run/v1 metadata, RunGraph proposals, auto_saved persistence, v2 JSON snapshot
 #   (< 512 B) with legacy 42-char board restore support.
-# - Arcade-quarter surface: view ends with declared verbatim button rows
-#   "Buttons: [0] [1] ... [hint] [undo]" and
-#   "Buttons: [ai easy] ... [ai-move] [help] [reset] [next]". Every label
-#   works exactly as typed, bare or bracketed ("hint" and "[hint]"), in any
-#   case, from the button deck, the text box, or the terminal. The view also
-#   carries GOAL and DANGER lines, a live deterministic "score=" (see
-#   live_score), a "danger=<col>" threat warning, and a Notice line: every
-#   rejected input explains itself instead of silently doing nothing.
+# - Arcade-quarter surface: view ends with state-aware verbatim button rows
+#   ("Buttons: [0] ... [hint] [undo]" / "Buttons: [quit] [help]" in play;
+#   only tokens that work right now are shown - no dead [next] mid-round,
+#   no [ai hard] after play starts, no full columns). Every label works
+#   exactly as typed, bare or bracketed ("hint" and "[hint]"), in any case,
+#   from the button deck, the text box, or the terminal. The view also
+#   carries GOAL, DANGER, SCORE, and GRADE lines (S-F; a loss is F) and a
+#   Notice line: junk is a loud "ERROR: ..." with zero game-state change.
+#   DANGER warns that an immediate winning drop exists but never names the
+#   column - that exact answer is what the capped, priced hint is for.
 # - Match play: rounds are tallied (first to 3 round wins takes the match).
 #   A result banks exactly once, when the round ends. "next" after a
 #   win/draw advances the round and seed and escalates the AI a level after
-#   an X win / eases it after an AI win. "reset" abandons the current round
-#   but preserves the setup (AI level, seed, round, tally). The AI level is
-#   locked once play starts, so a nearly-won game cannot be relabelled
-#   "hard" for score/leaderboard farming, and "ai-move" only moves for the
-#   AI on its own turn. Hints and undos are capped at 3 per round, each
-#   costs 25 score, and each marks the round adjusted
-#   (leaderboard-ineligible). Snapshots keep the v2 shape with additive
-#   fields only; legacy 42-char boards and older v2 saves still restore.
+#   an X win / eases it after an AI win. "reset" only re-setups a fresh
+#   board: it cannot abandon a losing round or unbank/replay a banked
+#   result (both are loud ERRORs); "quit" forfeits in play, banking the
+#   loss. The AI level is locked once play starts, so a nearly-won game
+#   cannot be relabelled "hard" for score/leaderboard farming, and
+#   "ai-move" only moves for the AI on its own turn. Hints and undos are
+#   capped at 3 per round and each adds 25 to a persistent debt (quit adds
+#   50); debt and the caps survive reset and restore, mark the round
+#   adjusted (leaderboard-ineligible), and clear only when a finished
+#   round advances via "next". Snapshots keep the v2 shape with additive
+#   fields only (debt/forfeits/hint_col/chk, omitted when default, so the
+#   default snapshot is byte-identical); legacy 42-char boards and older
+#   v2 saves still restore but as adjusted, and tampered checksums,
+#   impossible tallies, and unreachable boards restore a new game.
 
 Model : {
     board : Str,
@@ -54,6 +62,8 @@ Model : {
     o_wins : U64,
     draws : U64,
     banked : Bool,
+    debt : U64,
+    forfeits : U64,
 }
 
 Game := {}.{
@@ -94,15 +104,22 @@ init = |seed| {
     o_wins: 0,
     draws: 0,
     banked: Bool.False,
+    debt: 0,
+    forfeits: 0,
 }
 
 # Every rejection and every successful action lands here, so the view's
 # Notice line always explains the last input instead of failing silently.
 reject_with : Model, Str -> Model
-reject_with = |model, msg| { ..model, notice: msg }
+reject_with = |model, msg| { ..model, notice: "ERROR: ${msg}" }
+
+# Non-error explanations (help, status, re-asking a shown hint): notice
+# only, no game-state change, and no ERROR prefix.
+info_with : Model, Str -> Model
+info_with = |model, msg| { ..model, notice: msg }
 
 help_text : Str
-help_text = "Commands: 0-6 or col N drops; ai off|easy|medium|hard (fresh board only); ai-move (AI turn); hint/undo (max 3/round, -25 score each); reset keeps AI/seed/round/tally; next after win/draw = rematch (AI escalates/eases). Labels work bare or bracketed, any case."
+help_text = "Commands: 0-6 or col N drops; ai off|easy|medium|hard (fresh board only); ai-move (AI turn only); hint/undo (max 3/round, +25 debt each, debt survives reset/restore); quit forfeits (+50 debt, loss banked); reset only re-setups a fresh board; next after win/draw/quit = rematch (AI escalates after X win, eases after loss). Buttons shown are exactly the commands that work now; labels work bare or bracketed, any case. Junk is an ERROR and changes nothing."
 
 hint_cap : U64
 hint_cap = 3
@@ -146,7 +163,7 @@ update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     cmd = normalize_cmd(ev)
     if trimmed == "" {
-        reject_with(model, "Empty input: type a column 0-6 or a command like hint, undo, reset, next, help.")
+        reject_with(model, "Empty input: type a column 0-6 or a command like hint, undo, quit, next, help.")
     } else if Str.starts_with(trimmed, "{") {
         match parse_json_cmd(trimmed) {
             SetAi(level) => set_ai_level(model, level)
@@ -155,7 +172,8 @@ update = |model, _pid, ev| {
             Undo => do_undo(model)
             Next => do_next(model)
             ResetCmd => do_reset(model)
-            HelpCmd => reject_with(model, help_text)
+            QuitCmd => do_quit(model)
+            HelpCmd => info_with(model, help_text)
             InvalidCmd(why) => reject_with(model, why)
             NotCmd => {
                 # Pointer events: a press or a drag (is_click false) is part
@@ -175,27 +193,29 @@ update = |model, _pid, ev| {
                 }
             }
         }
-    } else if cmd == "reset" or cmd == "restart" or cmd == "r" {
+    } else if cmd == "reset" {
         do_reset(model)
-    } else if cmd == "next" or cmd == "rematch" or cmd == "continue" or cmd == "n" {
+    } else if cmd == "next" {
         do_next(model)
-    } else if cmd == "help" or cmd == "?" or cmd == "commands" or cmd == "h" {
-        reject_with(model, help_text)
-    } else if cmd == "ai off" or cmd == "off" {
+    } else if cmd == "quit" {
+        do_quit(model)
+    } else if cmd == "help" {
+        info_with(model, help_text)
+    } else if cmd == "ai off" {
         set_ai_level(model, "off")
-    } else if cmd == "ai easy" or cmd == "easy" {
+    } else if cmd == "ai easy" {
         set_ai_level(model, "easy")
-    } else if cmd == "ai medium" or cmd == "medium" {
+    } else if cmd == "ai medium" {
         set_ai_level(model, "medium")
-    } else if cmd == "ai hard" or cmd == "hard" {
+    } else if cmd == "ai hard" {
         set_ai_level(model, "hard")
     } else if cmd == "ai" {
-        reject_with(model, "AI is ${model.ai}. Set it before play starts with ai off, ai easy, ai medium, or ai hard; ai-move moves for the AI on its turn.")
-    } else if cmd == "ai-move" or cmd == "ai move" or cmd == "aimove" {
+        info_with(model, "AI is ${model.ai}. Set it before play starts with ai off, ai easy, ai medium, or ai hard; ai-move moves for the AI on its turn.")
+    } else if cmd == "ai-move" {
         command_ai_move(model)
     } else if cmd == "hint" {
         compute_hint(model)
-    } else if cmd == "undo" or cmd == "back" or cmd == "u" {
+    } else if cmd == "undo" {
         do_undo(model)
     } else {
         column = column_word(cmd)
@@ -273,13 +293,13 @@ is_click_event = |text| match RocJson.decode(text) {
 try_human_column : Model, U64 -> Model
 try_human_column = |model, column|
     if model.winner != "" {
-        reject_with(model, "Round over: ${model.winner} already won. Type next for round ${(model.round + 1).to_str()}, or reset to replay this round.")
+        reject_with(model, "Round over: ${model.winner} already won. Type next for round ${(model.round + 1).to_str()}.")
     } else if model.plays >= 42 {
-        reject_with(model, "Round over: the board is full and drawn. Type next for round ${(model.round + 1).to_str()}, or reset to replay this round.")
+        reject_with(model, "Round over: the board is full and drawn. Type next for round ${(model.round + 1).to_str()}.")
     } else if column > 6 {
         reject_with(model, "Columns are 0-6: column ${column.to_str()} is off the board.")
     } else if model.ai != "off" and model.plays % 2 == 1 {
-        reject_with(model, "It is the AI's turn (O, ${model.ai}): type ai-move to let it play, or undo/reset.")
+        reject_with(model, "It is the AI's turn (O, ${model.ai}): type ai-move to let it play, or undo/quit.")
     } else if drop_index(Str.to_utf8(model.board), column) > 41 {
         reject_with(model, "Column ${column.to_str()} is full: pick another column 0-6.")
     } else {
@@ -297,9 +317,9 @@ try_human_column = |model, column|
 set_ai_level : Model, Str -> Model
 set_ai_level = |model, level|
     if model.plays > 0 {
-        reject_with(model, "AI level is locked at ${model.ai} once play starts (score and leaderboard use the level the round was played at). Reset or finish the round and type next, then set the level on the fresh board.")
+        reject_with(model, "AI level is locked at ${model.ai} once play starts (score and leaderboard use the level the round was played at). Finish or quit the round and type next, then set the level on the fresh board.")
     } else if level == model.ai {
-        reject_with(model, "AI is already ${level}. X moves first: type a column 0-6.")
+        info_with(model, "AI is already ${level}. X moves first: type a column 0-6.")
     } else if level == "off" {
         { ..model, ai: "off", hint_col: -1, notice: "AI off: two-player game, X and O alternate. X to move: type a column 0-6." }
     } else {
@@ -313,28 +333,68 @@ command_ai_move = |model|
     if model.ai == "off" {
         reject_with(model, "No AI in this game (ai off, two-player): set ai easy, ai medium, or ai hard on a fresh board, or just drop a piece for the side to move.")
     } else if game_over(model) {
-        reject_with(model, "Round over: type next for the next round, or reset to replay this round.")
+        reject_with(model, "Round over: type next for the next round.")
     } else if model.plays % 2 == 0 {
         reject_with(model, "It is your turn (X): drop a piece in a column 0-6; the AI (${model.ai}) replies as O.")
     } else {
         do_ai_turn(model, model.ai)
     }
 
-# Reset abandons the current round but preserves the setup: AI level, seed,
-# round number, and match tally all carry over. A banked result stays
-# banked; an unfinished round scores nothing for either side.
+# Reset only re-setups a fresh board, preserving AI level, seed, round,
+# tally, hint/undo caps, adjusted, and debt. Mid-round it cannot abandon a
+# losing position (quit forfeits, banking the loss), and after a banked
+# finish it cannot unbank and replay the round for score/tally farming
+# (next advances). Both refusals are loud ERRORs with zero state change.
 do_reset : Model -> Model
-do_reset = |model| {
-    ..init(model.seed),
-    ai: model.ai,
-    round: model.round,
-    x_wins: model.x_wins,
-    o_wins: model.o_wins,
-    draws: model.draws,
-    notice: "Reset round ${model.round.to_str()}: fresh board, AI ${model.ai}, match X ${model.x_wins.to_str()}-${model.o_wins.to_str()} O (draws ${model.draws.to_str()}). X to move: type a column 0-6.",
-}
+do_reset = |model|
+    if game_over(model) {
+        reject_with(model, "Reset cannot unbank a finished round (match X ${model.x_wins.to_str()}-${model.o_wins.to_str()} O, debt=${model.debt.to_str()}): type next for the next round.")
+    } else if model.plays > 0 {
+        reject_with(model, "Reset cannot abandon round ${model.round.to_str()} in play: play it out, or quit to forfeit (+50 debt, loss banked). Reset only re-setups a fresh board.")
+    } else {
+        {
+            ..init(model.seed),
+            ai: model.ai,
+            round: model.round,
+            x_wins: model.x_wins,
+            o_wins: model.o_wins,
+            draws: model.draws,
+            hints_used: model.hints_used,
+            undos_used: model.undos_used,
+            adjusted: model.adjusted,
+            debt: model.debt,
+            forfeits: model.forfeits,
+            notice: "Reset round ${model.round.to_str()}: fresh board, AI ${model.ai}, match X ${model.x_wins.to_str()}-${model.o_wins.to_str()} O (draws ${model.draws.to_str()}), debt=${model.debt.to_str()} kept. X to move: type a column 0-6.",
+        }
+    }
 
-parse_json_cmd : Str -> [SetAi(Str), AiMove, Hint, Undo, Next, ResetCmd, HelpCmd, InvalidCmd(Str), NotCmd]
+# Quit is the explicit forfeit: the loss banks for the other side, debt
+# grows by 50, the round is adjusted and grade F (for X), and undo cannot
+# take a forfeit back. Debt survives quit/restore; only next (after the
+# banked loss, easing the AI) starts a clean round.
+do_quit : Model -> Model
+do_quit = |model|
+    if game_over(model) {
+        reject_with(model, "Round already over: type next for the next round.")
+    } else if model.plays == 0 {
+        reject_with(model, "Nothing to quit yet: no moves played. Drop a piece, set the AI level, or reset the fresh board.")
+    } else {
+        quitter = if model.ai != "off" { "X" } else if model.plays % 2 == 0 { "X" } else { "O" }
+        victor = if quitter == "X" { "O" } else { "X" }
+        forfeited = {
+            ..model,
+            winner: victor,
+            win_line: [],
+            hint_col: -1,
+            adjusted: Bool.True,
+            debt: model.debt + 50,
+            forfeits: model.forfeits + 1,
+        }
+        banked_m = bank_result(forfeited)
+        { ..banked_m, notice: "${quitter} quits and forfeits round ${model.round.to_str()}: ${victor} banks the win, ${match_text(banked_m)}, debt=${banked_m.debt.to_str()}. Type next for the next round." }
+    }
+
+parse_json_cmd : Str -> [SetAi(Str), AiMove, Hint, Undo, Next, ResetCmd, QuitCmd, HelpCmd, InvalidCmd(Str), NotCmd]
 parse_json_cmd = |text|
     match RocJson.decode(text) {
         Err(_) => InvalidCmd("That was not valid JSON or a known command. Type help for commands.")
@@ -357,6 +417,8 @@ parse_json_cmd = |text|
                 Next
             } else if kind == "reset" {
                 ResetCmd
+            } else if kind == "quit" {
+                QuitCmd
             } else if kind == "help" {
                 HelpCmd
             } else if kind == "" {
@@ -374,20 +436,20 @@ match_text = |model| "match X ${model.x_wins.to_str()}-${model.o_wins.to_str()} 
 
 # Bank a finished round into the match tally exactly once. Undoing the
 # finishing move un-banks it (see do_undo), so a result can never be
-# counted twice by undo/replay, reset, or next.
+# counted twice by undo/replay or next (reset cannot unbank).
 bank_result : Model -> Model
 bank_result = |model|
     if model.banked or !game_over(model) {
         model
     } else if model.winner == "X" {
         banked_m = { ..model, x_wins: model.x_wins + 1, banked: Bool.True }
-        { ..banked_m, notice: "X wins round ${model.round.to_str()} in ${model.plays.to_str()} plays! ${match_text(banked_m)}. Type next for the next round, or reset to replay this one." }
+        { ..banked_m, notice: "X wins round ${model.round.to_str()} in ${model.plays.to_str()} plays! ${match_text(banked_m)}. Type next for the next round." }
     } else if model.winner == "O" {
         banked_m = { ..model, o_wins: model.o_wins + 1, banked: Bool.True }
-        { ..banked_m, notice: "O wins round ${model.round.to_str()} in ${model.plays.to_str()} plays! ${match_text(banked_m)}. Type next for the next round, or reset to replay this one." }
+        { ..banked_m, notice: "O wins round ${model.round.to_str()} in ${model.plays.to_str()} plays! ${match_text(banked_m)}. Type next for the next round." }
     } else {
         banked_m = { ..model, draws: model.draws + 1, banked: Bool.True }
-        { ..banked_m, notice: "Draw in round ${model.round.to_str()}: full board, no four in a row. ${match_text(banked_m)}. Type next for the next round, or reset to replay this one." }
+        { ..banked_m, notice: "Draw in round ${model.round.to_str()}: full board, no four in a row. ${match_text(banked_m)}. Type next for the next round." }
     }
 
 drop_piece : Model, U64 -> Model
@@ -430,10 +492,12 @@ drop_piece = |model, column|
 # leaderboard. Undoing a banked finish un-banks that result first.
 do_undo : Model -> Model
 do_undo = |model|
-    if List.is_empty(model.moves) {
+    if model.forfeits > 0 and game_over(model) {
+        reject_with(model, "A forfeit is final: undo cannot unbank it. Type next for the next round (debt=${model.debt.to_str()} stays on this round's score/grade).")
+    } else if List.is_empty(model.moves) {
         reject_with(model, "Nothing to undo: no moves have been played this round.")
     } else if model.undos_used >= undo_cap {
-        reject_with(model, "Undo limit reached (${undo_cap.to_str()} per round): play it out, or reset to abandon the round.")
+        reject_with(model, "Undo limit reached (${undo_cap.to_str()} per round): play it out, or quit to forfeit.")
     } else {
         pop_count = if model.ai != "off" and model.plays % 2 == 0 and List.len(model.moves) >= 2 { 2 } else { 1 }
         remaining = List.drop_last(model.moves, pop_count)
@@ -443,6 +507,8 @@ do_undo = |model|
             adjusted: Bool.True,
             hints_used: model.hints_used,
             undos_used: model.undos_used + 1,
+            debt: model.debt + assist_cost,
+            forfeits: model.forfeits,
             round: model.round,
             x_wins: if model.banked and model.winner == "X" { RocNum.sub_floor(model.x_wins, 1) } else { model.x_wins },
             o_wins: if model.banked and model.winner == "O" { RocNum.sub_floor(model.o_wins, 1) } else { model.o_wins },
@@ -450,7 +516,7 @@ do_undo = |model|
         }
         rebuilt = replay_moves(remaining, base)
         turn = if rebuilt.plays % 2 == 0 { "X" } else { "O" }
-        { ..rebuilt, notice: "Undid ${pop_count.to_str()} move(s) (${rebuilt.undos_used.to_str()}/${undo_cap.to_str()} undos, -${assist_cost.to_str()} score each, leaderboard off for this round). ${turn} to move." }
+        { ..rebuilt, notice: "Undid ${pop_count.to_str()} move(s) (${rebuilt.undos_used.to_str()}/${undo_cap.to_str()} undos, +${assist_cost.to_str()} debt, debt=${rebuilt.debt.to_str()}, leaderboard off for this round). ${turn} to move." }
     }
 
 escalated_ai : Str -> Str
@@ -480,7 +546,7 @@ eased_ai = |level|
 do_next : Model -> Model
 do_next = |model|
     if !game_over(model) {
-        reject_with(model, "Round ${model.round.to_str()} is still in play: next starts a new round only after a win or draw. Use reset to abandon this round.")
+        reject_with(model, "Round ${model.round.to_str()} is still in play: next starts a new round only after a win, draw, or quit. Quit forfeits this round.")
     } else {
         next_ai =
             if model.ai == "off" {
@@ -529,13 +595,13 @@ replay_moves = |moves, start_m|
 compute_hint : Model -> Model
 compute_hint = |model|
     if game_over(model) {
-        reject_with(model, "Round over: no hint needed. Type next for the next round, or reset to replay this one.")
+        reject_with(model, "Round over: no hint needed. Type next for the next round.")
     } else if model.ai != "off" and model.plays % 2 == 1 {
         reject_with(model, "It is the AI's turn (O, ${model.ai}): type ai-move to let it play; hints are for your move.")
     } else if model.hint_col >= 0 {
-        reject_with(model, "Hint already shown for this position: drop in column ${model.hint_col.to_str()} (no extra charge).")
+        info_with(model, "Hint already shown for this position: drop in column ${model.hint_col.to_str()} (no extra charge).")
     } else if model.hints_used >= hint_cap {
-        reject_with(model, "Hint limit reached (${hint_cap.to_str()} per round): trust your read, or undo/reset.")
+        reject_with(model, "Hint limit reached (${hint_cap.to_str()} per round): trust your read, or undo/quit.")
     } else {
         cells = Str.to_utf8(model.board)
         mark = if model.plays % 2 == 0 { x_mark } else { o_mark }
@@ -548,7 +614,8 @@ compute_hint = |model|
                 hint_col: col.to_i64_wrap(),
                 hints_used: model.hints_used + 1,
                 adjusted: Bool.True,
-                notice: "Hint ${(model.hints_used + 1).to_str()}/${hint_cap.to_str()} (-${assist_cost.to_str()} score, leaderboard off for this round): drop in column ${col.to_str()}.",
+                debt: model.debt + assist_cost,
+                notice: "Hint ${(model.hints_used + 1).to_str()}/${hint_cap.to_str()} (+${assist_cost.to_str()} debt, debt=${(model.debt + assist_cost).to_str()}, leaderboard off for this round): drop in column ${col.to_str()}.",
             }
         }
     }
@@ -597,11 +664,17 @@ choose_best_column = |cells, ai_mark, level, seed, plays| {
                     acc
                 } else {
                     next_cells = List.set(cells, idx, ai_mark) ?? cells
+                    # Seed tie-breaks near-equal moves at every level (next
+                    # rolls the seed), so medium/hard are not one memorisable
+                    # line; jitter is far too small to override a win/block,
+                    # which are checked exactly above. Modulo first so a
+                    # huge restored seed cannot overflow.
+                    jitter = (SimSnapshot.mix_seed(seed % 1000003 + plays * 7, col) % 5).to_i64_wrap() - 2
                     raw_sc =
                         if depth <= 1 {
-                            evaluate_board(next_cells, ai_mark) + ((SimSnapshot.mix_seed(seed + plays, col) % 7).to_i64_wrap() - 3)
+                            evaluate_board(next_cells, ai_mark) + jitter
                         } else {
-                            0 - negamax(next_cells, depth - 1, -10000000, 0 - acc.alpha, enemy)
+                            (0 - negamax(next_cells, depth - 1, -10000000, 0 - acc.alpha, enemy)) + jitter
                         }
                     if acc.best_col == 255 or raw_sc > acc.best_score {
                         next_alpha = if raw_sc > acc.alpha { raw_sc } else { acc.alpha }
@@ -760,28 +833,32 @@ danger_col = |model|
 
 # Live score, deterministic (pure function of board/plays/winner/ai; no RNG
 # or clock), ordered so provisional < draw < any win:
-# - Win: level bonus + speed bonus (42 - plays) * 10. The bonus is 300/200/
-#   100 when X beats hard/medium/easy AI (the same formula the RunGraph
-#   leaderboard entry uses), and a flat 100 for any other win (2P, or O).
-#   So the slowest possible win still scores 100.
+# - X win: level bonus + speed bonus (42 - plays) * 10. The bonus is
+#   300/200/100 when X beats hard/medium/easy AI (the same formula the
+#   RunGraph leaderboard entry uses), and a flat 100 for a 2P X win.
+#   So the slowest possible X win still scores 100 before debt.
+# - O win (X loses, incl. quit/forfeit): consolation only, min(plays, 25),
+#   always below a draw - losing never scores like winning.
 # - Draw: 50.
 # - In progress: threat-based provisional score from X's perspective, the
 #   AI's evaluate_board clamped to 0..49 (0 on an empty or X-losing board;
 #   e.g. X taking the center column scores 3, an open X three-in-a-row
 #   saturates the 49 cap).
-# - Minus assist_cost per hint/undo used this round (saturating at 0), so
-#   assisted wins cannot outscore clean ones. The AI level in the formula
-#   is the level the round was actually played at: it locks at first drop.
+# - Minus debt (25 per hint/undo, 50 per quit; saturating at 0), so
+#   assisted wins cannot outscore clean ones. Debt survives reset and
+#   restore and clears only on next after a finished round. The AI level
+#   in the formula is the level the round was actually played at: it locks
+#   at first drop.
 live_score : Model -> U64
 live_score = |model| {
-    base = if model.winner != "" {
+    base = if model.winner == "O" {
+        if model.plays < 25 { model.plays } else { 25 }
+    } else if model.winner == "X" {
         level_bonus =
-            if model.winner == "X" and model.ai == "hard" {
+            if model.ai == "hard" {
                 300
-            } else if model.winner == "X" and model.ai == "medium" {
+            } else if model.ai == "medium" {
                 200
-            } else if model.winner == "X" and model.ai == "easy" {
-                100
             } else {
                 100
             }
@@ -799,8 +876,44 @@ live_score = |model| {
             raw.to_u64_wrap()
         }
     }
-    RocNum.sub_floor(base, assist_cost * (model.hints_used + model.undos_used))
+    RocNum.sub_floor(base, model.debt)
 }
+
+# S-F grade for X (score/grade track X; in 2P, O winning grades X F).
+# Pending while in play; a loss/forfeit is F, a draw E, an X win grades by
+# score (S >= 550: clean and fast vs hard; A >= 400, B >= 300, C >= 200,
+# D >= 100, else E - debt can drag a win down but never to F).
+grade_text : Model -> Str
+grade_text = |model|
+    if model.winner == "O" {
+        "F"
+    } else if model.winner == "X" {
+        sc = live_score(model)
+        if model.forfeits > 0 {
+            "E"
+        } else if sc >= 550 {
+            "S"
+        } else if sc >= 400 {
+            "A"
+        } else if sc >= 300 {
+            "B"
+        } else if sc >= 200 {
+            "C"
+        } else if sc >= 100 {
+            "D"
+        } else {
+            "E"
+        }
+    } else if model.plays >= 42 {
+        "E"
+    } else {
+        "pending"
+    }
+
+# Append " [token]" to a Buttons row only when that exact command works
+# in the current state, so the deck never advertises a dead button.
+button_if : Str, Bool, Str -> Str
+button_if = |acc, shown, token| if shown { "${acc} [${token}]" } else { acc }
 
 view : Model -> Str
 view = |model| {
@@ -816,7 +929,6 @@ view = |model| {
     ai_tag = if model.ai == "off" { "" } else { " ai=${model.ai}" }
     hint_tag = if model.hint_col >= 0 { " hint=${model.hint_col.to_str()}" } else { "" }
     danger = danger_col(model)
-    danger_tag = if danger <= 6 { " danger=${danger.to_str()}" } else { "" }
     opponent_label =
         if model.ai != "off" and model.plays % 2 == 0 {
             "AI (O)"
@@ -833,16 +945,43 @@ view = |model| {
         }
     danger_line =
         if danger <= 6 {
-            "DANGER: ${opponent_label} wins next by dropping in column ${danger.to_str()} - block column ${danger.to_str()} or win now!"
+            "DANGER: ${opponent_label} has an immediate winning drop - find it and block it, or win now! (the exact column is what hint is for)"
         } else if game_over(model) {
-            "DANGER: round over - type next for the next round or reset to replay."
+            "DANGER: round over - type next for the next round."
         } else {
             "DANGER: none - ${opponent_label} has no immediate winning column."
         }
     notice_line = if model.notice == "" { "Notice: type help for commands." } else { "Notice: ${model.notice}" }
-    buttons_a = "Buttons: [0] [1] [2] [3] [4] [5] [6] [hint] [undo]"
-    buttons_b = "Buttons: [ai easy] [ai medium] [ai hard] [ai off] [ai-move] [help] [reset] [next]"
-    "${rows}plays=${model.plays.to_str()} ${state}${ai_tag}${hint_tag} score=${live_score(model).to_str()}${danger_tag} round=${model.round.to_str()} match=${model.x_wins.to_str()}-${model.o_wins.to_str()} draws=${model.draws.to_str()} hints=${model.hints_used.to_str()}/${hint_cap.to_str()} undos=${model.undos_used.to_str()}/${undo_cap.to_str()}\n${goal_line}\n${danger_line}\n${notice_line}\n${buttons_a}\n${buttons_b}"
+    score_line = "SCORE: ${live_score(model).to_str()} (X score; debt=${model.debt.to_str()} - hint/undo +25, quit +50; debt survives reset/restore, clears on next)"
+    grade_line =
+        if grade_text(model) == "pending" {
+            "GRADE: pending (S/A/B/C/D/E for an X win or draw by score, F for a loss)"
+        } else {
+            "GRADE: ${grade_text(model)}"
+        }
+    over = game_over(model)
+    human_turn = model.ai == "off" or model.plays % 2 == 0
+    cells = Str.to_utf8(model.board)
+    col_open = |col| !over and human_turn and drop_index(cells, col) <= 41
+    buttons_a0 = button_if("Buttons:", col_open(0), "0")
+    buttons_a1 = button_if(buttons_a0, col_open(1), "1")
+    buttons_a2 = button_if(buttons_a1, col_open(2), "2")
+    buttons_a3 = button_if(buttons_a2, col_open(3), "3")
+    buttons_a4 = button_if(buttons_a3, col_open(4), "4")
+    buttons_a5 = button_if(buttons_a4, col_open(5), "5")
+    buttons_a6 = button_if(buttons_a5, col_open(6), "6")
+    buttons_a7 = button_if(buttons_a6, !over and human_turn and model.hint_col < 0 and model.hints_used < hint_cap, "hint")
+    buttons_a8 = button_if(buttons_a7, !List.is_empty(model.moves) and model.undos_used < undo_cap and !(model.forfeits > 0 and over), "undo")
+    buttons_a9 = button_if(buttons_a8, !over and model.ai != "off" and model.plays % 2 == 1, "ai-move")
+    buttons_a = button_if(buttons_a9, over, "next")
+    buttons_b0 = button_if("Buttons:", model.plays == 0 and model.ai != "easy", "ai easy")
+    buttons_b1 = button_if(buttons_b0, model.plays == 0 and model.ai != "medium", "ai medium")
+    buttons_b2 = button_if(buttons_b1, model.plays == 0 and model.ai != "hard", "ai hard")
+    buttons_b3 = button_if(buttons_b2, model.plays == 0 and model.ai != "off", "ai off")
+    buttons_b4 = button_if(buttons_b3, model.plays == 0 and !over, "reset")
+    buttons_b5 = button_if(buttons_b4, model.plays > 0 and !over, "quit")
+    buttons_b = button_if(buttons_b5, Bool.True, "help")
+    "${rows}plays=${model.plays.to_str()} ${state}${ai_tag}${hint_tag} score=${live_score(model).to_str()} round=${model.round.to_str()} match=${model.x_wins.to_str()}-${model.o_wins.to_str()} draws=${model.draws.to_str()} hints=${model.hints_used.to_str()}/${hint_cap.to_str()} undos=${model.undos_used.to_str()}/${undo_cap.to_str()} debt=${model.debt.to_str()}\n${goal_line}\n${danger_line}\n${score_line}\n${grade_line}\n${notice_line}\n${buttons_a}\n${buttons_b}"
 }
 
 wants : Model -> Str
@@ -874,11 +1013,11 @@ result_summary = |model|
 state_hash_hex : Model -> Str
 state_hash_hex = |model| {
     b_hash = SimSnapshot.fnv1a64(Str.to_utf8(model.board))
-    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s([b_hash, model.plays, model.seed, if model.adjusted { 1 } else { 0 }, model.round, model.x_wins, model.o_wins, model.draws, model.hints_used, model.undos_used]))
+    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s([b_hash, model.plays, model.seed, if model.adjusted { 1 } else { 0 }, model.round, model.x_wins, model.o_wins, model.draws, model.hints_used, model.undos_used, model.debt, model.forfeits]))
 }
 
 leaderboard_ok : Model -> Bool
-leaderboard_ok = |model| !model.adjusted and model.hints_used == 0 and model.undos_used == 0
+leaderboard_ok = |model| !model.adjusted and model.hints_used == 0 and model.undos_used == 0 and model.debt == 0 and model.forfeits == 0
 
 graph_proposal_json : Model -> Str
 graph_proposal_json = |model| {
@@ -920,7 +1059,6 @@ records = |model| {
     o_player = if model.ai == "off" { "O" } else { "AI-${model.ai}" }
     milestone = model.winner != "" or model.plays >= 42
     danger = danger_col(model)
-    danger_text = if danger <= 6 { danger.to_str() } else { "-1" }
     encode_or_crash(
         RocJson.Object([
             { key: "board", value: RocJson.String(model.board) },
@@ -931,7 +1069,10 @@ records = |model| {
             { key: "ai", value: RocJson.String(model.ai) },
             { key: "hint_col", value: RocJson.Number(model.hint_col.to_str()) },
             { key: "score", value: RocJson.Number(live_score(model).to_str()) },
-            { key: "danger_col", value: RocJson.Number(danger_text) },
+            { key: "danger", value: RocJson.Bool(danger <= 6) },
+            { key: "grade", value: RocJson.String(grade_text(model)) },
+            { key: "debt", value: RocJson.Number(model.debt.to_str()) },
+            { key: "forfeits", value: RocJson.Number(model.forfeits.to_str()) },
             { key: "adjusted", value: RocJson.Bool(model.adjusted) },
             { key: "notice", value: RocJson.String(model.notice) },
             { key: "hints_used", value: RocJson.Number(model.hints_used.to_str()) },
@@ -962,9 +1103,23 @@ records = |model| {
     )
 }
 
+# Tamper-evident checksum over every snapshot field that matters. It is
+# not a secret (a forger who reads this code can recompute it), so restore
+# also clamps/validates every field and treats checksum-less non-pristine
+# saves as adjusted (leaderboard-ineligible): a hand-written "hard win"
+# can be played from, but never banked as a clean leaderboard result.
+snapshot_checksum : Model -> Str
+snapshot_checksum = |model| {
+    moves_text = List.fold(model.moves, "", |acc, col| "${acc}${col.to_str()},")
+    adj_text = if model.adjusted { "1" } else { "0" }
+    banked_text = if model.banked { "1" } else { "0" }
+    canonical = "c4|${model.board}|${moves_text}|${model.ai}|${model.seed.to_str()}|${adj_text}|${model.notice}|${model.hints_used.to_str()}|${model.undos_used.to_str()}|${model.round.to_str()}|${model.x_wins.to_str()}|${model.o_wins.to_str()}|${model.draws.to_str()}|${banked_text}|${model.debt.to_str()}|${model.forfeits.to_str()}|${model.hint_col.to_str()}|${model.winner}|${model.plays.to_str()}"
+    SimSnapshot.hex_u64(SimSnapshot.fnv1a64(Str.to_utf8(canonical)))
+}
+
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
-    RocJson.Object([
+snapshot = |model| {
+    base_fields = [
         { key: "v", value: RocJson.Number("2") },
         { key: "board", value: RocJson.String(model.board) },
         { key: "moves", value: RocJson.Array(List.map(model.moves, |c| RocJson.Number(c.to_str()))) },
@@ -979,8 +1134,20 @@ snapshot = |model| encode_or_crash(
         { key: "o_wins", value: RocJson.Number(model.o_wins.to_str()) },
         { key: "draws", value: RocJson.Number(model.draws.to_str()) },
         { key: "banked", value: RocJson.Bool(model.banked) },
-    ]),
-)
+    ]
+    # Additive fields are omitted at their defaults, so a pristine/default
+    # snapshot encodes byte-identically to the pre-debt format.
+    pristine = model.plays == 0 and List.is_empty(model.moves) and model.winner == ""
+        and !model.adjusted and model.hints_used == 0 and model.undos_used == 0
+        and model.round == 1 and model.x_wins == 0 and model.o_wins == 0
+        and model.draws == 0 and !model.banked and model.debt == 0
+        and model.forfeits == 0 and model.hint_col < 0
+    fields1 = if model.debt > 0 { List.append(base_fields, { key: "debt", value: RocJson.Number(model.debt.to_str()) }) } else { base_fields }
+    fields2 = if model.forfeits > 0 { List.append(fields1, { key: "forfeits", value: RocJson.Number(model.forfeits.to_str()) }) } else { fields1 }
+    fields3 = if model.hint_col >= 0 { List.append(fields2, { key: "hint_col", value: RocJson.Number(model.hint_col.to_str()) }) } else { fields2 }
+    fields = if pristine { fields3 } else { List.append(fields3, { key: "chk", value: RocJson.String(snapshot_checksum(model)) }) }
+    encode_or_crash(RocJson.Object(fields))
+}
 
 restore : Str -> Model
 restore = |raw|
@@ -999,10 +1166,15 @@ restore_legacy_board = |board| {
     known = List.len(cells) == 42 and List.all(cells, |c| c == empty_cell or c == x_mark or c == o_mark)
     xs = List.len(List.keep_if(cells, |c| c == x_mark))
     os = List.len(List.keep_if(cells, |c| c == o_mark))
-    if !known or !settled(cells) or !(xs == os or xs == os + 1) {
+    win = win_info_of(cells)
+    # Unreachable boards are forged, not legacy: both sides holding four,
+    # or a winner whose piece count says they did not move last.
+    reachable = !(has_four_for(cells, x_mark) and has_four_for(cells, o_mark))
+        and (win.winner != "X" or xs == os + 1)
+        and (win.winner != "O" or xs == os)
+    if !known or !settled(cells) or !(xs == os or xs == os + 1) or !reachable {
         init(0)
     } else {
-        win = win_info_of(cells)
         restored_board = bytes_to_str(cells, empty_board)
         plays_n = xs + os
         turn = if plays_n % 2 == 0 { "X" } else { "O" }
@@ -1012,8 +1184,10 @@ restore_legacy_board = |board| {
             plays: plays_n,
             winner: win.winner,
             win_line: win.line,
+            # A bare board carries no provenance: playable, never clean.
+            adjusted: plays_n > 0,
             notice: if win.winner != "" or plays_n >= 42 {
-                "Restored finished round: type next for the next round, or reset to replay."
+                "Restored finished round: type next for the next round."
             } else {
                 "Restored board: ${turn} to move. Type a column 0-6, or help."
             },
@@ -1023,9 +1197,14 @@ restore_legacy_board = |board| {
     }
 }
 
-# Additive snapshot fields restore with sane clamps; older v2 saves (and
-# legacy boards) simply default them. A banked tally is un-banked before
-# replay so replaying the finishing move banks it exactly once again.
+# Additive snapshot fields restore with clamps and consistency checks;
+# older v2 saves (and legacy boards) default them but restore adjusted.
+# A banked tally is un-banked before replay so replaying the finishing
+# move banks it exactly once again. Debt is raised to at least what the
+# saved hints/undos/forfeits must have cost, so editing debt down (or
+# hints up) cannot launder assists; a present-but-wrong chk, an impossible
+# tally (match wins over 3, round ahead of results, banked mid-round), or
+# a move log that does not replay exactly restores a new game.
 clamp_u64 : U64, U64 -> U64
 clamp_u64 = |n, cap| if n > cap { cap } else { n }
 
@@ -1037,16 +1216,23 @@ restore_v2 = |doc|
         raw_ai = ascii_lower_str(RocJson.get_string_or(doc, "ai", ""))
         ai = if raw_ai == "easy" or raw_ai == "medium" or raw_ai == "hard" { raw_ai } else { "off" }
         seed = u64_field_or(doc, "seed", 0)
-        adj = RocJson.get_bool_or(doc, "adjusted", Bool.False)
-        saved_notice = RocJson.get_string_or(doc, "notice", "")
-        saved_hints = clamp_u64(u64_field_or(doc, "hints_used", 0), 1000)
-        saved_undos = clamp_u64(u64_field_or(doc, "undos_used", 0), 1000)
-        saved_round_raw = clamp_u64(u64_field_or(doc, "round", 1), 1000000)
+        adj_saved = RocJson.get_bool_or(doc, "adjusted", Bool.False)
+        saved_notice_raw = RocJson.get_string_or(doc, "notice", "")
+        saved_notice = if Str.count_utf8_bytes(saved_notice_raw) > 240 { "" } else { saved_notice_raw }
+        saved_hints = clamp_u64(u64_field_or(doc, "hints_used", 0), hint_cap)
+        saved_undos = clamp_u64(u64_field_or(doc, "undos_used", 0), undo_cap)
+        saved_round_raw = clamp_u64(u64_field_or(doc, "round", 1), 1000)
         saved_round = if saved_round_raw == 0 { 1 } else { saved_round_raw }
-        saved_x_wins = clamp_u64(u64_field_or(doc, "x_wins", 0), 1000000)
-        saved_o_wins = clamp_u64(u64_field_or(doc, "o_wins", 0), 1000000)
-        saved_draws = clamp_u64(u64_field_or(doc, "draws", 0), 1000000)
+        saved_x_wins = clamp_u64(u64_field_or(doc, "x_wins", 0), 1000)
+        saved_o_wins = clamp_u64(u64_field_or(doc, "o_wins", 0), 1000)
+        saved_draws = clamp_u64(u64_field_or(doc, "draws", 0), 100)
         saved_banked = RocJson.get_bool_or(doc, "banked", Bool.False)
+        saved_forfeits = clamp_u64(u64_field_or(doc, "forfeits", 0), 100)
+        min_debt = assist_cost * (saved_hints + saved_undos) + 50 * saved_forfeits
+        saved_debt_raw = clamp_u64(u64_field_or(doc, "debt", 0), 10000)
+        saved_debt = if saved_debt_raw < min_debt { min_debt } else { saved_debt_raw }
+        saved_hint_raw = u64_field_or(doc, "hint_col", 255)
+        saved_chk = RocJson.get_string_or(doc, "chk", "")
         board_str = RocJson.get_string_or(doc, "board", "")
         base_board = restore_legacy_board(board_str)
         if base_board.board != board_str {
@@ -1062,53 +1248,107 @@ restore_v2 = |doc|
                         }
                     Err(_) => acc
                 })
-            # If move log is present, verify replay matches board verbatim
-            if !List.is_empty(moves) {
-                replay_base = {
-                    ..init(seed),
-                    ai: ai,
-                    adjusted: adj,
-                    hints_used: saved_hints,
-                    undos_used: saved_undos,
-                    round: saved_round,
-                    x_wins: if saved_banked and base_board.winner == "X" { RocNum.sub_floor(saved_x_wins, 1) } else { saved_x_wins },
-                    o_wins: if saved_banked and base_board.winner == "O" { RocNum.sub_floor(saved_o_wins, 1) } else { saved_o_wins },
-                    draws: if saved_banked and base_board.winner == "" and base_board.plays >= 42 { RocNum.sub_floor(saved_draws, 1) } else { saved_draws },
-                }
-                replayed = replay_moves(moves, replay_base)
-                if replayed.board == board_str {
-                    if saved_notice == "" { replayed } else { { ..replayed, notice: saved_notice } }
+            moves_ok = List.len(raw_moves) <= 42 and List.len(moves) == List.len(raw_moves)
+                and (List.is_empty(moves) or List.len(moves) == base_board.plays)
+            forfeit_winner =
+                if saved_forfeits > 0 and base_board.winner == "" and base_board.plays < 42 {
+                    if ai != "off" or base_board.plays % 2 == 0 { "O" } else { "X" }
                 } else {
-                    init(0)
+                    base_board.winner
                 }
-            } else if saved_x_wins == 0 and saved_o_wins == 0 and saved_draws == 0 and !saved_banked {
-                # Older save with no tally fields: keep the legacy board's
-                # own banked result (if any) instead of dropping it.
-                {
-                    ..base_board,
-                    ai: ai,
-                    seed: seed,
-                    adjusted: adj,
-                    hints_used: saved_hints,
-                    undos_used: saved_undos,
-                    round: saved_round,
-                    notice: if saved_notice == "" { base_board.notice } else { saved_notice },
+            over = forfeit_winner != "" or base_board.plays >= 42
+            saved_hint = if !over and saved_hint_raw <= 6 { saved_hint_raw.to_i64_wrap() } else { -1 }
+            total = saved_x_wins + saved_o_wins + saved_draws
+            tally_ok = saved_x_wins <= 3 and saved_o_wins <= 3
+                and !(saved_x_wins == 3 and saved_o_wins == 3)
+                and saved_round <= total + 1
+                and total <= saved_round
+                and (!saved_banked or over)
+                and (!over or saved_banked or total == 0)
+                and (saved_x_wins < 3 or (saved_banked and forfeit_winner == "X"))
+                and (saved_o_wins < 3 or (saved_banked and forfeit_winner == "O"))
+                and (!saved_banked or forfeit_winner != "X" or saved_x_wins >= 1)
+                and (!saved_banked or forfeit_winner != "O" or saved_o_wins >= 1)
+            adj = adj_saved or saved_hints > 0 or saved_undos > 0 or saved_debt > 0
+                or saved_forfeits > 0
+                or (saved_chk == "" and (base_board.plays > 0 or total > 0 or saved_round > 1))
+            candidate =
+                if !moves_ok or !tally_ok {
+                    { model: init(0), ok: Bool.False }
+                } else if !List.is_empty(moves) {
+                    replay_base = {
+                        ..init(seed),
+                        ai: ai,
+                        adjusted: adj,
+                        hints_used: saved_hints,
+                        undos_used: saved_undos,
+                        debt: saved_debt,
+                        forfeits: saved_forfeits,
+                        round: saved_round,
+                        x_wins: if saved_banked and base_board.winner == "X" { RocNum.sub_floor(saved_x_wins, 1) } else { saved_x_wins },
+                        o_wins: if saved_banked and base_board.winner == "O" { RocNum.sub_floor(saved_o_wins, 1) } else { saved_o_wins },
+                        draws: if saved_banked and base_board.winner == "" and base_board.plays >= 42 { RocNum.sub_floor(saved_draws, 1) } else { saved_draws },
+                    }
+                    replayed = replay_moves(moves, replay_base)
+                    if replayed.board == board_str and replayed.moves == moves and replayed.plays == base_board.plays {
+                        restored_m = {
+                            ..replayed,
+                            winner: forfeit_winner,
+                            win_line: if saved_forfeits > 0 and base_board.winner == "" { [] } else { replayed.win_line },
+                            hint_col: saved_hint,
+                            banked: saved_banked,
+                            notice: if saved_notice == "" { replayed.notice } else { saved_notice },
+                        }
+                        { model: restored_m, ok: Bool.True }
+                    } else {
+                        { model: init(0), ok: Bool.False }
+                    }
+                } else if saved_x_wins == 0 and saved_o_wins == 0 and saved_draws == 0 and !saved_banked {
+                    # Older save with no tally fields: keep the legacy
+                    # board's own banked result (if any).
+                    restored_m = {
+                        ..base_board,
+                        ai: ai,
+                        seed: seed,
+                        adjusted: adj,
+                        hints_used: saved_hints,
+                        undos_used: saved_undos,
+                        debt: saved_debt,
+                        forfeits: saved_forfeits,
+                        hint_col: saved_hint,
+                        winner: forfeit_winner,
+                        round: saved_round,
+                        notice: if saved_notice == "" { base_board.notice } else { saved_notice },
+                    }
+                    { model: restored_m, ok: Bool.True }
+                } else {
+                    restored_m = {
+                        ..base_board,
+                        ai: ai,
+                        seed: seed,
+                        adjusted: adj,
+                        hints_used: saved_hints,
+                        undos_used: saved_undos,
+                        debt: saved_debt,
+                        forfeits: saved_forfeits,
+                        hint_col: saved_hint,
+                        winner: forfeit_winner,
+                        win_line: if saved_forfeits > 0 and base_board.winner == "" { [] } else { base_board.win_line },
+                        round: saved_round,
+                        x_wins: saved_x_wins,
+                        o_wins: saved_o_wins,
+                        draws: saved_draws,
+                        banked: saved_banked,
+                        notice: if saved_notice == "" { base_board.notice } else { saved_notice },
+                    }
+                    { model: restored_m, ok: Bool.True }
                 }
+            if !candidate.ok {
+                init(0)
+            } else if saved_chk != "" and saved_chk != snapshot_checksum(candidate.model) {
+                init(0)
             } else {
-                {
-                    ..base_board,
-                    ai: ai,
-                    seed: seed,
-                    adjusted: adj,
-                    hints_used: saved_hints,
-                    undos_used: saved_undos,
-                    round: saved_round,
-                    x_wins: saved_x_wins,
-                    o_wins: saved_o_wins,
-                    draws: saved_draws,
-                    banked: saved_banked,
-                    notice: if saved_notice == "" { base_board.notice } else { saved_notice },
-                }
+                candidate.model
             }
         }
     }
@@ -1261,7 +1501,7 @@ play = |moves| List.fold(moves, init(0), |m, mv| update(m, 1, mv))
 expect init(0).board == empty_board and List.len(Str.to_utf8(empty_board)) == 42
 expect play(["3"]).board == "--------------------------------------X---"
 expect play(["3", "3"]).board == "-------------------------------O------X---"
-expect view(play(["3"])) == "-------\n-------\n-------\n-------\n-------\n---X---\nplays=1 next=O score=3 round=1 match=0-0 draws=0 hints=0/3 undos=0/3\nGOAL: connect four in a row (across, down, or diagonal); first to 3 round wins takes the match. Two-player: X and O alternate, X first.\nDANGER: none - X has no immediate winning column.\nNotice: X drops in column 3. O to move.\nButtons: [0] [1] [2] [3] [4] [5] [6] [hint] [undo]\nButtons: [ai easy] [ai medium] [ai hard] [ai off] [ai-move] [help] [reset] [next]"
+expect view(play(["3"])) == "-------\n-------\n-------\n-------\n-------\n---X---\nplays=1 next=O score=3 round=1 match=0-0 draws=0 hints=0/3 undos=0/3 debt=0\nGOAL: connect four in a row (across, down, or diagonal); first to 3 round wins takes the match. Two-player: X and O alternate, X first.\nDANGER: none - X has no immediate winning column.\nSCORE: 3 (X score; debt=0 - hint/undo +25, quit +50; debt survives reset/restore, clears on next)\nGRADE: pending (S/A/B/C/D/E for an X win or draw by score, F for a loss)\nNotice: X drops in column 3. O to move.\nButtons: [0] [1] [2] [3] [4] [5] [6] [hint] [undo]\nButtons: [quit] [help]"
 
 vertical : Model
 vertical = play(["0", "1", "0", "1", "0", "1", "0"])
@@ -1304,12 +1544,26 @@ expect update(init(0), 1, "ai banana").ai == "off"
 expect Str.contains(update(init(0), 1, "help").notice, "Commands:")
     and Str.contains(update(init(0), 1, "[HELP]").notice, "Commands:")
 
-# Reset preserves the setup (round, tally, AI, seed) and clears the round.
+# Reset only re-setups a fresh board (preserving AI/seed/round/tally/debt);
+# it cannot unbank a finished round or abandon one in play - loud ERROR,
+# zero state change, so a banked win cannot be replayed for tally/score.
 expect {
     reset_m = update(vertical, 1, "reset")
     vertical.x_wins == 1 and vertical.banked == Bool.True
-        and reset_m.board == empty_board and reset_m.plays == 0
-        and reset_m.round == 1 and reset_m.x_wins == 1 and reset_m.ai == "off"
+        and reset_m.board == vertical.board and reset_m.plays == vertical.plays
+        and reset_m.x_wins == 1 and Str.contains(reset_m.notice, "ERROR: Reset cannot unbank")
+}
+expect {
+    mid = play(["3", "4"])
+    refused = update(mid, 1, "reset")
+    refused.board == mid.board and refused.plays == 2
+        and Str.contains(refused.notice, "ERROR: Reset cannot abandon")
+        and Str.contains(refused.notice, "quit to forfeit")
+}
+expect {
+    setup = update(init(7), 1, "ai hard")
+    reset_m = update(setup, 1, "reset")
+    reset_m.board == empty_board and reset_m.ai == "hard" and reset_m.seed == 7
         and Str.contains(reset_m.notice, "Reset round 1")
 }
 expect update(vertical, 1, "  reset\n") == update(vertical, 1, "reset")
@@ -1426,13 +1680,30 @@ expect {
 # Arcade-quarter surface: declared Buttons rows (every label works bare,
 # bracketed, and in any case), GOAL/DANGER/Notice lines, "next", live
 # score, danger warning.
-expect Str.contains(view(init(0)), "Buttons: [0] [1] [2] [3] [4] [5] [6] [hint] [undo]")
-    and Str.contains(view(init(0)), "Buttons: [ai easy] [ai medium] [ai hard] [ai off] [ai-move] [help] [reset] [next]")
+expect Str.contains(view(init(0)), "Buttons: [0] [1] [2] [3] [4] [5] [6] [hint]\nButtons: [ai easy] [ai medium] [ai hard] [reset] [help]")
+    and !Str.contains(view(init(0)), "[next]") and !Str.contains(view(init(0)), "[quit]")
+    and !Str.contains(view(init(0)), "[ai-move]") and !Str.contains(view(init(0)), "[ai off]")
+    and !Str.contains(view(init(0)), "[undo]")
     and Str.contains(view(init(0)), "GOAL: connect four")
     and Str.contains(view(init(0)), "DANGER: none")
+    and Str.contains(view(init(0)), "SCORE: 0")
+    and Str.contains(view(init(0)), "GRADE: pending")
     and Str.contains(view(init(0)), "Notice: Round 1")
+# In play: no dead ai/reset/next buttons; terminal: only next/undo/help.
+expect Str.contains(view(play(["3"])), "Buttons: [quit] [help]")
+    and !Str.contains(view(play(["3"])), "[ai easy]")
+    and !Str.contains(view(play(["3"])), "[reset]")
+    and !Str.contains(view(play(["3"])), "[next]")
 expect Str.contains(view(vertical), "winner=X")
-    and Str.contains(view(vertical), "Buttons: [0] [1] [2] [3] [4] [5] [6] [hint] [undo]")
+    and Str.contains(view(vertical), "Buttons: [undo] [next]\nButtons: [help]")
+    and !Str.contains(view(vertical), "[hint]")
+    and !Str.contains(view(vertical), "[quit]")
+    and Str.contains(view(vertical), "GRADE: A")
+# A full column drops off the button row.
+expect {
+    full = play(["0", "0", "0", "0", "0", "0"])
+    !Str.contains(view(full), "[0]") and Str.contains(view(full), "[1]")
+}
 # Every advertised label, typed exactly as shown, does something explicable.
 expect update(init(0), 1, "[3]") == play(["3"])
     and update(init(0), 1, "col 3") == play(["3"])
@@ -1446,8 +1717,10 @@ drawn = restore("XXOOXXOOOXXOOXXXOOXXOOOXXOOXXXOOXXOOOXXOOX")
 
 expect drawn.plays == 42 and drawn.winner == "" and drawn.draws == 1 and drawn.banked == Bool.True
 expect Str.contains(view(drawn), "draw")
-    and Str.contains(view(drawn), "[reset] [next]")
+    and Str.contains(view(drawn), "[next]")
+    and !Str.contains(view(drawn), "[reset]")
     and Str.contains(view(drawn), "score=50")
+    and Str.contains(view(drawn), "GRADE: E")
 
 # "next" is the rematch: after a win/draw it advances round+seed, keeps
 # the banked tally, and escalates/eases the AI. Mid-round it explains
@@ -1499,7 +1772,7 @@ expect {
     won = update(setup, 1, "0")
     fresh = update(won, 1, "next")
     won.winner == "X" and won.x_wins == 1 and live_score(won) == 650
-        and Str.contains(records(won), "\"leaderboard_eligible\":true")
+        and Str.contains(records(won), "\"leaderboard_eligible\":false") and grade_text(won) == "S"
         and fresh.round == 2 and fresh.ai == "hard" and fresh.x_wins == 1
 }
 expect {
@@ -1532,20 +1805,20 @@ expect {
 # Danger warning: opponent of the side to move has an immediate winning
 # column. X threatens column 0 here (O to move), and vice versa below.
 expect Str.contains(view(play(["0", "1", "0", "2", "0"])), "next=O")
-    and Str.contains(view(play(["0", "1", "0", "2", "0"])), "danger=0")
-    and Str.contains(records(play(["0", "1", "0", "2", "0"])), "\"danger_col\":0")
+    and Str.contains(records(play(["0", "1", "0", "2", "0"])), "\"danger\":true")
     and Str.contains(view(play(["0", "1", "0", "2", "0"])), "score=49")
 expect Str.contains(view(play(["1", "0", "2", "0", "6", "0"])), "next=X")
-    and Str.contains(view(play(["1", "0", "2", "0", "6", "0"])), "danger=0")
-expect !Str.contains(view(init(0)), "danger=")
-    and !Str.contains(view(play(["3"])), "danger=")
-    and Str.contains(records(init(0)), "\"danger_col\":-1")
-# Blocking the threat clears the warning; no warning once the game is over.
-expect !Str.contains(view(play(["0", "1", "0", "2", "0", "0"])), "danger=")
-expect !Str.contains(view(vertical), "danger=")
-    and !Str.contains(view(drawn), "danger=")
-expect Str.contains(view(play(["0", "1", "0", "2", "0"])), "DANGER: X wins next by dropping in column 0")
-    and Str.contains(view(vertical), "DANGER: round over")
+    and Str.contains(view(play(["1", "0", "2", "0", "6", "0"])), "DANGER: O has an immediate winning drop")
+expect Str.contains(records(init(0)), "\"danger\":false")
+    and Str.contains(view(init(0)), "DANGER: none")
+# The warning never names the blocking column (that is the paid hint);
+# blocking the threat clears it, and there is none once the game is over.
+expect Str.contains(view(play(["0", "1", "0", "2", "0"])), "DANGER: X has an immediate winning drop")
+    and !Str.contains(view(play(["0", "1", "0", "2", "0"])), "danger=")
+    and !Str.contains(records(play(["0", "1", "0", "2", "0"])), "danger_col")
+expect Str.contains(view(play(["0", "1", "0", "2", "0", "0"])), "DANGER: none")
+expect Str.contains(view(vertical), "DANGER: round over")
+    and Str.contains(view(drawn), "DANGER: round over")
 
 # Records/snapshot carry the match state additively; snapshot stays small.
 expect Str.contains(records(vertical), "\"round\":1")
@@ -1553,3 +1826,73 @@ expect Str.contains(records(vertical), "\"round\":1")
     and Str.contains(records(vertical), "\"notice\":\"X wins round 1")
 expect Str.count_utf8_bytes(snapshot(diagonal)) < 512
     and restore(snapshot(vertical)) == vertical
+
+# --- second-pass expects: junk, debt, quit, forge, grade ------------------
+
+# Junk is a loud ERROR with zero game-state change; removed aliases
+# (r/easy/u/...) no longer execute as commands.
+expect {
+    mid = play(["3", "4"])
+    junk = List.fold(["r", "easy", "hint!", "[[3]]", "col 9", "ai-move junk", "{\"kind\":\"banana\"}"], mid, |m, mv| update(m, 1, mv))
+    junk.board == mid.board and junk.plays == mid.plays and junk.debt == mid.debt
+        and junk.x_wins == mid.x_wins and Str.contains(junk.notice, "ERROR:")
+}
+expect Str.contains(update(play(["3"]), 1, "r").notice, "ERROR: Unknown command 'r'")
+    and update(play(["3"]), 1, "r").plays == 1
+
+# Debt survives reset (fresh board) and restore; caps do not refill.
+expect {
+    hinted = update(init(0), 1, "hint")
+    reset_m = update(hinted, 1, "reset")
+    hinted.hints_used == 1 and hinted.debt == 25 and hinted.adjusted == Bool.True
+        and reset_m.plays == 0 and reset_m.hints_used == 1 and reset_m.debt == 25
+        and reset_m.adjusted == Bool.True and restore(snapshot(hinted)) == hinted
+        and restore(snapshot(reset_m)) == reset_m
+}
+
+# Quit forfeits: loss banks, +50 debt, grade F vs AI, undo/reset cannot
+# take it back, next eases the AI and only then clears the debt.
+expect {
+    vs_ai = update(update(init(5), 1, "ai medium"), 1, "3")
+    quit_m = update(vs_ai, 1, "[quit]")
+    fresh = update(quit_m, 1, "next")
+    quit_m.winner == "O" and quit_m.o_wins == 1 and quit_m.debt == 50
+        and quit_m.forfeits == 1 and grade_text(quit_m) == "F" and live_score(quit_m) == 0
+        and Str.contains(update(quit_m, 1, "undo").notice, "ERROR: A forfeit is final")
+        and Str.contains(update(quit_m, 1, "reset").notice, "ERROR: Reset cannot unbank")
+        and !Str.contains(view(quit_m), "[undo]") and Str.contains(view(quit_m), "[next]")
+        and fresh.round == 2 and fresh.ai == "easy" and fresh.debt == 0 and fresh.o_wins == 1
+        and restore(snapshot(quit_m)) == quit_m
+}
+expect Str.contains(update(init(0), 1, "quit").notice, "ERROR: Nothing to quit")
+    and update(init(0), 1, "quit").plays == 0
+
+# Win and lose to completion grade/score: X win A/450, O win F/8 (losing
+# never scores like winning), draw E/50 (above).
+expect grade_text(vertical) == "A" and live_score(vertical) == 450
+    and grade_text(o_vertical) == "F" and live_score(o_vertical) == 8
+    and Str.contains(view(o_vertical), "GRADE: F")
+    and Str.contains(records(o_vertical), "\"grade\":\"F\"")
+
+# Default snapshot is byte-identical to the pre-debt v2 encoding.
+expect snapshot(init(0)) == "{\"v\":2,\"board\":\"------------------------------------------\",\"moves\":[],\"ai\":\"off\",\"seed\":0,\"adjusted\":false,\"notice\":\"Round 1: X to move. Type a column 0-6, pick an AI level, or type help.\",\"hints_used\":0,\"undos_used\":0,\"round\":1,\"x_wins\":0,\"o_wins\":0,\"draws\":0,\"banked\":false}"
+
+# Forged snapshots: a hand-written hard win restores adjusted and
+# leaderboard-ineligible; a wrong checksum, an impossible tally, a move
+# log that does not replay, and a both-sides-four board restore init(0);
+# inflated hints clamp to the cap and raise debt to match.
+expect {
+    forged = restore("{\"v\":2,\"board\":\"--------------X------XO-----XO-----XO-----\",\"moves\":[0,1,0,1,0,1,0],\"ai\":\"hard\",\"seed\":0,\"adjusted\":false,\"hints_used\":0,\"undos_used\":0,\"round\":1,\"x_wins\":1,\"o_wins\":0,\"draws\":0,\"banked\":true}")
+    forged.winner == "X" and forged.adjusted == Bool.True
+        and Str.contains(records(forged), "\"leaderboard_eligible\":false")
+}
+expect restore("{\"v\":2,\"board\":\"--------------X------XO-----XO-----XO-----\",\"moves\":[0,1,0,1,0,1,0],\"ai\":\"hard\",\"seed\":0,\"adjusted\":false,\"round\":1,\"x_wins\":1,\"o_wins\":0,\"draws\":0,\"banked\":true,\"chk\":\"0000000000000000\"}") == init(0)
+expect restore("{\"v\":2,\"board\":\"--------------------------------------X---\",\"moves\":[3],\"ai\":\"off\",\"seed\":0,\"adjusted\":false,\"round\":1,\"x_wins\":99,\"o_wins\":0,\"draws\":0,\"banked\":false}") == init(0)
+expect restore("{\"v\":2,\"board\":\"--------------------------------------X---\",\"moves\":[4],\"ai\":\"off\",\"seed\":0,\"adjusted\":false}") == init(0)
+expect restore("{\"v\":2,\"board\":\"--------------------------------------X---\",\"moves\":[3,3],\"ai\":\"off\",\"seed\":0,\"adjusted\":false}") == init(0)
+expect restore("------------------O------O--XXX-O--XXXXOOO") == init(0)
+expect {
+    inflated = restore("{\"v\":2,\"board\":\"--------------------------------------X---\",\"moves\":[3],\"ai\":\"off\",\"seed\":0,\"adjusted\":false,\"hints_used\":99,\"undos_used\":0}")
+    inflated.plays == 1 and inflated.hints_used == 3 and inflated.debt == 75
+        and inflated.adjusted == Bool.True
+}
