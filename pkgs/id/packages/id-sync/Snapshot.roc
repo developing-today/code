@@ -117,7 +117,7 @@ Snapshot := {}.{
     total_bytes : List(Meta) -> U64
     total_bytes = |history| {
         u64_max = 18446744073709551615
-        List.walk(history, 0, |acc, m| {
+        List.fold(history, 0, |acc, m| {
             if acc > u64_max - m.byte_size { u64_max } else { acc + m.byte_size }
         })
     }
