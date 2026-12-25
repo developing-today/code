@@ -309,7 +309,7 @@ mod tests {
 
     fn assert_untouched(state: &DeletionStateMachine) {
         assert_eq!(state.state(), &DeletionState::Available);
-        assert!(state.evidence().is_empty());
+        assert_eq!(state.evidence(), []);
     }
 
     #[test]
