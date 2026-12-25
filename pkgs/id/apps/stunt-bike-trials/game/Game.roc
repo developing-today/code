@@ -22,6 +22,8 @@ Command : [
     Restart,
     Retry,
     Course(U64),
+    ToggleRun,
+    NextCourse,
     Invalid,
 ]
 
@@ -125,7 +127,7 @@ timeout_state : U64
 timeout_state = 3
 
 help_line : Str
-help_line = "gas, coast, brake, lean back|forward|center, step [n], run, pause, restart, retry, course 1-3, reset"
+help_line = "D gas  A brake  S coast  Q/E lean  W center  P run/pause  R restart  T retry  N next course (words work too: gas, lean back, step [n], course 1-3, reset)"
 
 ## Course profiles: one height (in half cells) per control point, 8 cells apart.
 profile : U64 -> List(I64)
@@ -225,6 +227,8 @@ update = |model, _player, raw| {
             Reset => next
             Step(n) => { ..next, history: record_steps(model.history, n) }
             Tick => { ..next, history: record_steps(model.history, 1) }
+            ToggleRun => { ..next, history: List.append(model.history, if next.running { "run" } else { "pause" }) }
+            NextCourse => { ..next, history: List.append(model.history, "course ${next.course.to_str()}") }
             _ => { ..next, history: List.append(model.history, canonical(command)) }
         }
     }
@@ -253,6 +257,11 @@ apply = |model, command| match command {
             fresh = course_model(model.seed, n)
             { ..fresh, running: model.running, history: model.history }
         }
+    ToggleRun => if model.state == riding { { ..model, running: !model.running } } else { model }
+    NextCourse => {
+        fresh = course_model(model.seed, model.course % 3 + 1)
+        { ..fresh, running: model.running, history: model.history }
+    }
     Invalid => model
 }
 
@@ -290,6 +299,8 @@ canonical = |command| match command {
     Restart => "restart"
     Retry => "retry"
     Course(n) => "course ${n.to_str()}"
+    ToggleRun => "run"
+    NextCourse => "course 1"
     Invalid => ""
 }
 
@@ -341,6 +352,28 @@ parse_command = |raw| {
             Retry
         } else if head == "course" and count == 2 {
             if first >= 1 and first <= 3 { Course(first) } else { Invalid }
+        } else if text == "next" {
+            NextCourse
+        } else if text == "d" or text == "right" {
+            Throttle(1)
+        } else if text == "a" or text == "left" {
+            Throttle(2)
+        } else if text == "s" or text == "down" {
+            Throttle(0)
+        } else if text == "q" {
+            Lean(-1)
+        } else if text == "e" {
+            Lean(1)
+        } else if text == "w" or text == "up" {
+            Lean(0)
+        } else if text == "p" or text == "space" or text == "enter" {
+            ToggleRun
+        } else if text == "r" {
+            Restart
+        } else if text == "t" {
+            Retry
+        } else if text == "1" or text == "2" or text == "3" {
+            Course(parse_u64(text))
         } else {
             Invalid
         }
@@ -636,13 +669,14 @@ view = |model| {
         if model.state == crashed_state {
             "Crashed: restart from the last checkpoint, or retry the run."
         } else if model.state == finished_state {
-            "Finished in ${seconds(model.time)} with ${model.faults.to_str()} faults. Retry to beat the ghost."
+            grade = if model.faults == 0 { "S" } else if model.faults <= 2 { "A" } else if model.faults <= 5 { "B" } else { "C" }
+            "Finished in ${seconds(model.time)} with ${model.faults.to_str()} faults - grade ${grade}. [Next] course, or retry to beat the ghost."
         } else if model.state == timeout_state {
             "Out of time. Retry the run."
         } else {
             help_line
         }
-    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n${note}"
+    "${header}\n${Str.join_with(board_rows(model), "\n")}\n${status}\n${controls}\n[< brake] [gas >] [lean back] [lean fwd] [Run/Pause] [Restart] [Next]\n${note}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -934,3 +968,18 @@ expect Str.contains(view(play(0, ["gas", "step 30"])), "Crashed: restart from th
 
 play_on : Model, List(Str) -> Model
 play_on = |start, commands| List.fold(commands, start, |m, command| update(m, 0, command))
+
+## Lane RS: single keys/buttons canonicalise into history; toggle run and
+## next course round-trip through snapshot.
+expect {
+    m = play(0, ["d", "q", "p"])
+    m.throttle == 1 and m.lean == -1 and m.running
+        and m.history == ["gas", "lean back", "run"]
+        and restore(snapshot(m)) == m
+        and Str.contains(view(m), "[gas >]")
+}
+expect {
+    m = play(0, ["next"])
+    m.course == 2 and m.history == ["course 2"] and restore(snapshot(m)) == m
+        and play(0, ["2"]).course == 2
+}

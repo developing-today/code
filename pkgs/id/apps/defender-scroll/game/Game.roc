@@ -934,7 +934,13 @@ view = |m| {
         "|${Str.join_with(List.map(RocList.indices(view_w), |c| viewport_cell(m, wrap_x(left.to_i64_wrap() + c.to_i64_wrap()), y)), "")}|",
     )
     hint = "[^ up] [v down] [< left] [> right] [FIRE fire] [BOMB bomb] [HYPER hyper] [Pause pause] [Reset reset]"
-    Str.join_with(List.concat([hdr, radar], List.concat(rows, [m.notice, hint])), "\n")
+    danger =
+        if m.phase != "in_progress" { "" }
+        else if List.any(m.humanoids, |h| h.state == 1) { "DANGER: humanoid being abducted - shoot the Lander, catch the fall!" }
+        else if m.lives == 1 { "DANGER: last ship!" }
+        else if alive_h == 1 { "DANGER: one humanoid left!" }
+        else { "" }
+    Str.join_with(List.concat([hdr, radar], List.concat(rows, [m.notice, danger, hint])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -1696,3 +1702,6 @@ expect {
 
 expect Str.contains(view(init(0)), "[FIRE fire]")
 expect update(update(init(0), 1, "v"), 1, "reset").difficulty == update(init(0), 1, "v").difficulty
+
+## Lane RS union: danger line for last ship, absent at start.
+expect !Str.contains(view(init(0)), "DANGER") and Str.contains(view({ ..init(0), lives: 1 }), "last ship")
