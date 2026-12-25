@@ -1,7 +1,8 @@
 // Usage: node pkgs/id/apps/grade-gpa-calc/test-web.mjs after building the web target.
 // Verifies the real grade-gpa-calc WASM module: needed/gpa oracles, plus/minus
 // grades, cumulative GPA combiner, target solver, workspace commands, ws1
-// snapshot/restore, and id.backup/v2 records.
+// snapshot/restore, id.backup/v2 records, and the challenge campaign
+// (capitalised button labels, paid hints, undo that cannot refund).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
@@ -70,4 +71,17 @@ assert.equal(app.records().ok, false);
 app.update(1, "undo");
 assert.equal(app.records().ok, true);
 
-console.log("grade-gpa-calc web WASM verified: needed, gpa, plus/minus, cumul, target, workspace, and id.backup/v2");
+// Challenge campaign: button labels verbatim, hint/undo cannot refund.
+app.reset(0);
+assert.ok(app.view().includes("Buttons: [Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]"));
+app.update(1, "Play");
+assert.ok(app.view().includes("Job 1/8"));
+app.update(1, "Answer 1");
+app.update(1, "Hint");
+app.update(1, "Undo");
+assert.ok(app.view().includes("Hints: 1/3"), "undo must not refund a paid hint");
+assert.ok(app.view().includes("Tries: 2"), "undo must not refund a spent try");
+app.update(1, "Quit");
+assert.ok(!app.view().includes("Job 1/8"));
+
+console.log("grade-gpa-calc web WASM verified: needed, gpa, plus/minus, cumul, target, workspace, campaign, and id.backup/v2");
