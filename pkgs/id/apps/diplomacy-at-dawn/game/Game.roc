@@ -1192,6 +1192,12 @@ update = |m, _player_idx, raw_line| {
             }
             Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
         }
+    } else if (lower == "next" or lower == "rematch") and m.phase != "playing" {
+        # Rematch is a canonical restart like reset/seed: it is NOT taped,
+        # so the snapshot is exactly the fresh campaign's (seed+1, empty
+        # tape) and replay can never resurrect the finished game.
+        fresh = init(m.seed + 1)
+        { ..fresh, notice: "Rematch: new campaign, seed ${fresh.seed.to_str()}. Type 'hint' or 'help'." }
     } else if List.len(m.command_log) >= max_command_log {
         { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new campaign." }
     } else {
@@ -1210,9 +1216,63 @@ stdio_update = |m, line| {
     }
 }
 
+# Concrete, state-derived suggestion. Pure: reads the model only, so the
+# taped "hint" command replays to the identical notice (like help/orders).
+hint_text : Model -> Str
+hint_text = |m| {
+    if m.phase != "playing" {
+        "Hint: game over - type 'next' for a rematch on seed ${(m.seed + 1).to_str()}."
+    } else {
+        # Best un-ordered winning attack: full armies vs target armies
+        # (adjudication str), never into a treaty partner, neutrals and
+        # rich provinces preferred.
+        best = List.fold(realm_defs, { from: 0.U64, to: 0.U64, score: 0.U64 }, |acc, d| {
+            src = prov_state(m.provinces, d.id)
+            if src.owner != Aurelia or src.armies < 2 or List.any(m.pending_orders, |o| o.from == d.id) {
+                acc
+            } else {
+                List.fold(d.neighbors, acc, |a2, nid| {
+                    tgt = prov_state(m.provinces, nid)
+                    income = match prov_def(nid) {
+                        Ok(td) => td.income
+                        Err(_) => 0
+                    }
+                    score = income + (if tgt.owner == Neutral { 40 } else { 0 })
+                    if tgt.owner != Aurelia and !has_treaty(m.treaties, Aurelia, tgt.owner) and src.armies > tgt.armies and score > a2.score {
+                        { from: d.id, to: nid, score }
+                    } else {
+                        a2
+                    }
+                })
+            }
+        })
+        weakest = List.fold(m.provinces, { id: 0.U64, armies: 999.U64 }, |acc, p| {
+            if p.owner == Aurelia and p.armies < acc.armies { { id: p.id, armies: p.armies } } else { acc }
+        })
+        if best.score > 0 {
+            att = prov_state(m.provinces, best.from).armies
+            dfn = prov_state(m.provinces, best.to).armies
+            "Hint: try 'move ${prov_slug(best.from)} ${prov_slug(best.to)}' (${att.to_str()} vs ${dfn.to_str()}) - then 'resolve'."
+        } else if List.len(m.pending_orders) > 0 {
+            "Hint: ${List.len(m.pending_orders).to_str()} order(s) queued - 'orders' to review, 'resolve' at dawn."
+        } else if house_crowns(m.bank, Aurelia) >= recruit_cost and province_count(m.provinces, Aurelia) > 0 {
+            "Hint: no winning attack - try 'recruit ${prov_slug(weakest.id)}' (${recruit_cost.to_str()} CRW), then 'resolve'."
+        } else {
+            "Hint: no winning attack - 'treaty <house>' for safety, then 'resolve'."
+        }
+    }
+}
+
 dispatch : Model, Str, Str -> Model
 dispatch = |m, raw, lower| {
-    if lower == "help" or lower == "?" {
+    if lower == "hint" {
+        { ..m, inspect: "", notice: hint_text(m) }
+    } else if lower == "next" or lower == "rematch" {
+        # Finished games are intercepted in update (canonical restart);
+        # reaching dispatch means the campaign is still playing. This
+        # notice-only reply is taped and replays identically.
+        { ..m, inspect: "", notice: "'next' starts a rematch only after game over (now T${m.turn.to_str()}/${m.max_turns.to_str()})." }
+    } else if lower == "help" or lower == "?" {
         { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
     } else if lower == "legend" or lower == "map" {
         { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
@@ -1227,7 +1287,7 @@ dispatch = |m, raw, lower| {
     } else if lower == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else if m.phase != "playing" {
-        { ..m, notice: "Game over (${m.phase}). Type 'reset', 'seed <n>', or 'records'." }
+        { ..m, notice: "Game over (${m.phase}). Type 'next' for a rematch, 'reset', or 'records'." }
     } else {
         base = { ..m, inspect: "" }
         parts_raw = List.keep_if(Str.split_on(raw, " "), |p| p != "")
@@ -1551,6 +1611,24 @@ status_header = |m| {
     "${l1}\n${l2}"
 }
 
+goal_line : Model -> Str
+goal_line = |m| {
+    aur_p = province_count(m.provinces, Aurelia)
+    rival = List.fold(ai_houses, { house: Bramble, count: 0.U64 }, |acc, h| {
+        c = province_count(m.provinces, h)
+        if c > acc.count { { house: h, count: c } } else { acc }
+    })
+    if m.phase != "playing" {
+        "Game over: ${m.phase} - type 'next' for a rematch on the next seed."
+    } else if rival.count >= 5 {
+        "DANGER: ${house_name(rival.house)} holds ${rival.count.to_str()}/7 - stop them this dawn! You ${aur_p.to_str()}/7, turn ${m.turn.to_str()}/${m.max_turns.to_str()}."
+    } else if m.turn >= m.max_turns {
+        "FINAL TURN: reach 7 (you ${aur_p.to_str()}/7) or lead House Power after this dawn!"
+    } else {
+        "Goal: 7 prov (you ${aur_p.to_str()}/7) or lead power after T${m.max_turns.to_str()} | Best rival ${house_name(rival.house)} ${rival.count.to_str()}/7"
+    }
+}
+
 view_main : Model -> Str
 view_main = |m| {
     header = status_header(m)
@@ -1574,10 +1652,11 @@ view_main = |m| {
         "+--------------------------------------------------------------------+",
         "Houses: ${house_row} | Treaties: ${tr_str}",
         "Pending: ${List.len(m.pending_orders).to_str()} ord | Intel: ${List.len(m.intel).to_str()} | Dispatches: ${List.len(m.chat.messages).to_str()}",
+        goal_line(m),
         "> ${truncate_str(m.notice, 74)}",
         "Log: ${truncate_str(List.get(m.events, if List.len(m.events) >= 2 { List.len(m.events) - 2 } else { 0 }) ?? "", 72)}",
         "     ${truncate_str(List.last(m.events) ?? "", 72)}",
-        "Cmd: move|support|fortify|recruit|treaty|break|spy|msg|resolve|help",
+        "[resolve] [orders] [map] [hint] [next] [help]",
     ]
     Str.join_with(List.prepend(map_lines, header), "\n")
 }
@@ -1706,6 +1785,8 @@ view_help = |m| {
         "  msg <house> <text>    Send private DM via id-social Chat",
         "  resolve | dawn | end  Simultaneously adjudicate all 5 Houses",
         "  orders | audit | social | graph | map | records",
+        "  hint                  Suggest a concrete order (no state change)",
+        "  next | rematch        After game over: new campaign, seed+1",
         "  seed <n> | reset | help",
     ], "\n")
 }
@@ -1822,7 +1903,7 @@ same_model = |a, b| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (35 tests)
+# Unit & Property Expect Tests (43 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants: 12 provinces, 5 houses with 2 each, 2 neutrals, conserved bank, 5 envoys.
@@ -2254,4 +2335,65 @@ expect {
 expect {
     s = play(init(0), ["spy bramble", "spy bramble"])
     Str.contains(s.notice, "already reported")
+}
+
+# 38. `hint` suggests a concrete winning order, mutates nothing but the
+# notice, and its taped command replays exactly via snapshot/restore.
+# Main view declares the button row and the live goal line (<= 78 cols).
+expect {
+    s0 = init(0)
+    s = update(s0, 1, "hint")
+    Str.contains(s.notice, "Hint: try 'move goldfen crown' (2 vs 1)") and
+        s.turn == s0.turn and s.phase == s0.phase and s.rng == s0.rng and
+        List.len(s.pending_orders) == 0 and
+        province_count(s.provinces, Aurelia) == province_count(s0.provinces, Aurelia) and
+        house_crowns(s.bank, Aurelia) == house_crowns(s0.bank, Aurelia) and
+        Currency.conserved(s.bank) and
+        same_model(restore(snapshot(s)), s) and
+        Str.contains(view(s0), "[resolve] [orders] [map] [hint] [next] [help]") and
+        Str.contains(view(s0), "Goal: 7 prov (you 2/7)") and
+        all_lines_ok(view(s))
+}
+
+# 39. `next` before game over only explains itself; state and tape replay
+# are otherwise untouched.
+expect {
+    s = update(init(0), 1, "next")
+    s.seed == 0 and s.turn == 1 and s.phase == "playing" and
+        Str.contains(s.notice, "only after game over") and
+        same_model(restore(snapshot(s)), s)
+}
+
+# 40. `next` after a finished game starts a rematch on seed+1 with a clean
+# canonical snapshot (not taped, like reset/seed).
+expect {
+    near_win = {
+        ..init(0),
+        provinces: List.map(init_provinces, |p| {
+            if p.id <= 5 { { ..p, owner: Aurelia, armies: 3 } }
+            else if p.id == 10 { { ..p, owner: Neutral, armies: 1 } }
+            else { p }
+        }),
+        ai_orders: [],
+    }
+    won = play(near_win, ["move goldfen crown", "resolve"])
+    nxt = update(won, 1, "next")
+    won.phase == "won" and
+        nxt.seed == 1 and nxt.turn == 1 and nxt.phase == "playing" and
+        List.len(nxt.pending_orders) == 0 and
+        Str.contains(nxt.notice, "Rematch: new campaign, seed 1") and
+        snapshot(nxt) == snapshot(init(1)) and
+        records(nxt) == records(init(1))
+}
+
+# 41. Danger line warns when a rival nears the 7-province victory.
+expect {
+    threatened = {
+        ..init(0),
+        provinces: List.map(init_provinces, |p| {
+            if p.id <= 5 { { ..p, owner: Bramble } } else { p }
+        }),
+    }
+    Str.contains(view(threatened), "DANGER: Bramble holds 6/7") and
+        all_lines_ok(view(threatened))
 }

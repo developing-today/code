@@ -34,7 +34,23 @@ assert.deepEqual(app.records().lines, [
   "Bar 1 beat 2 at 500 ms",
   "Bar 1 beat 3 at 1000 ms",
   "Bar 1 beat 4 at 1500 ms",
+  "[Tap tap] [Challenge challenge] [Next next] [Hint hint] [Help help]",
 ]);
+
+// Challenge: perfect taps grade S and unlock next; next raises the target.
+app.update(1, "reset");
+app.update(1, "challenge 120");
+app.update(1, "taps 0 500 1000 1500 2000");
+assert.ok(
+  app.records().lines.includes(
+    "Score: accuracy 100%, streak 4, grade S, next unlocked",
+  ),
+);
+app.update(1, "next");
+assert.equal(app.records().lines[0], "Tempo: 132 BPM");
+assert.ok(
+  app.records().lines.some((line) => line.startsWith("Challenge: target 132 BPM")),
+);
 
 let checked = 0;
 let seed = 12345;
