@@ -4,6 +4,8 @@ export function offlinePlayer(html) {
   const shell = html
     .replace(/<p>\s*<a\s+href="\/try\/player\/replays\/"\s*>\s*Public replay library\s*<\/a\s*>\s*<\/p\s*>/,"")
     .replace(/<link rel="stylesheet"[^>]+>/g,"")
+    .replace(/<link\s+rel="icon"[\s\S]*?\/>/g,"")
+    .replace(/<a class="skip-link"[^>]*>[^<]*<\/a\s*>/,"")
     .replace(/<script type="module"[^>]+><\/script\s*>/,"")
     .replace(/<aside data-public-room><\/aside\s*>/,"")
     .replace(/<a\s+id="offline"[^>]*>[^<]*<\/a\s*>/,'<span id="offline" hidden></span>');

@@ -2584,15 +2584,9 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   color: #edf4ff;
   font-size: 14px;
 }
-.vault-ac button[aria-selected="true"] {
+.vault-ac button[aria-selected="true"], .vault-ac button:hover {
   background: #332f56;
   border-color: #968ace;
-}
-@media (hover: hover) {
-  .vault-ac button:hover {
-    background: #332f56;
-    border-color: #968ace;
-  }
 }
 .vault-ac small {
   color: #b4c1d6;
