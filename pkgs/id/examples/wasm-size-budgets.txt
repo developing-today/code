@@ -42,7 +42,7 @@ pacifism 1245184 # measured 1124860 bytes, 2026-12-23
 riichi-mahjong 786432 # measured 677090 bytes, 2026-12-23
 shoe-size-convert 524288 # measured 428628 bytes, 2026-12-23
 sprite-studio 1179648 # measured 1018008 bytes, 2026-12-23
-star-sector-bbs 3342336 # measured 3022031 bytes, 2026-12-24
+star-sector-bbs 3801088 # measured 3407562 bytes, 2026-12-25
 street-brawler 1048576 # measured 925067 bytes, 2026-12-23
 timers 524288 # measured 449367 bytes, 2026-12-23
 vaultbreak 851968 # measured 735511 bytes, 2026-12-25

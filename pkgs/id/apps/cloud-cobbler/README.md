@@ -15,9 +15,9 @@ All three hosts use one pure Roc game. Version 2 snapshots keep a bounded move h
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` and `game/Game.roc`:
+Declared in `app.toml` (`id = "cloud-cobbler"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc` (24 inline `expect` checks):
 
-- **Route:** `/cloud-cobbler`
+- **Route:** `/cloud-cobbler` (`[interfaces.web]`, `mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "screen"`, `line_mode = true`
 - **Web WASM bundle:** `web/cloud-cobbler-web.wasm`

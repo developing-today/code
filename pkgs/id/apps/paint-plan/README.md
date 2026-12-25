@@ -13,7 +13,16 @@ The app multiplies before rounding up to whole cans. Even a fractional excess be
 - `reset` — clear the calculation and workspace state back to the initial prompt.
 - `help` — display usage and workspace command help.
 
-`snapshot` saves the most recent valid calculation in normalized form (`paint <area> <coats> <coverage> <extra>`, with area and coverage formatted to two decimal places). `restore` replays snapshot strings starting with `paint ` and falls back to the initial empty state otherwise (workspace presets, history, and pins are not encoded in `snapshot`). Rejected inputs hide calculation output lines while keeping the last valid saved fields intact.
+`snapshot` saves the most recent valid calculation in normalized form (`paint <area> <coats> <coverage> <extra>`, with area and coverage formatted to two decimal places). `restore` replays snapshot strings starting with `paint ` and falls back to the initial empty state otherwise (workspace presets, history, and pins are not encoded in `snapshot`). Rejected inputs hide calculation output lines while keeping the last valid saved fields intact. While a challenge campaign is running or finished, `snapshot` appends a `game ...` suffix carrying the campaign and one-step undo state; legacy snapshots without it restore exactly as before, and workspace presets, pins, and history keep storing the plain `paint ...` command only.
+
+## Challenge game
+
+`play` starts an 8-job arcade campaign: each job gives an area, coats, coverage per can, and extra percent, and you must buy the exact number of cans (`area × coats × (1 + extra%) / coverage`, rounded up) — too low leaves bare patches, too high wastes cans. Jobs escalate from 120 sq units in 1 coat to 3600 sq units in 3 coats (answers 3, 4, 6, 9, 14, 15, 25, 38 cans). The button row `[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]` and the Panel actions drive the same commands as the text box.
+
+- `answer <n>`, a bare number, or `+` / `-` to set a pick then `answer` — commit an exact can count (1–999).
+- Each job allows 3 tries and the campaign 3 lives; a miss costs 10 points and says too low or too high, running out of tries costs a life and retries the job, and `DANGER` warnings flag the last try or last life.
+- Clearing a job awards `50 + 25×level + 25×unused tries + 10×streak − 15×hints` points. `hint` gives up to 3 staged hints per job (setup, total with extra, division), `undo` takes back one move, `score` reports progress, `next` restarts after a win or loss, and `quit` leaves the campaign.
+- The calculator and workspace commands are paused mid-job (answer, hint, undo, or quit first); after a win or loss, using the calculator or workspace — or `example` / `reset` — clears the campaign. While idle, the view and records are exactly the calculator's.
 
 ## Workspace commands
 
@@ -29,7 +38,7 @@ Declared in `app.toml` (`id = "paint-plan"`, `version = "0.1.0"`, `primary_genre
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/paint-plan-web.wasm"`
-- **Purity, permissions & tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` with no network requests and defines 21 inline `expect` checks)
+- **Purity, permissions & tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` with no network requests and defines 25 inline `expect` checks)
 
 ## Checks
 
