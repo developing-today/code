@@ -16,6 +16,7 @@
 import { cardFace } from "./parts.mjs";
 import { screens } from "./screens.mjs";
 import { resolveCliGameType, resolveCliSprite, drawPixelSprite } from "../club/cli-sprites.mjs";
+import { createVirtualStick, getPadStyle, setPadStyle } from "../virtual-stick.mjs";
 
 export const usesTouchScreen = id => Object.hasOwn(screens, id);
 
@@ -255,10 +256,95 @@ export function createTouch(id, { send, active = () => true }) {
   root.dataset.puzzle = id;
   const state = {};
   let screen = null, last = null, held = null, painted = "", looping = null, checking = null, refused = false;
+  let padStyle = getPadStyle();
+  const sticks = new Map();
+
+  function isUnderRoot(node) {
+    for (let cur = node; cur; cur = cur.parentNode) {
+      if (cur === root) return true;
+    }
+    return false;
+  }
+
+  function buildStickMap(grp) {
+    const map = {};
+    const atToSector = { up: "n", left: "w", down: "s", right: "e", nw: "nw", ne: "ne", sw: "sw", se: "se", mid: "mid" };
+    for (const item of grp.items ?? []) {
+      const sector = atToSector[item?.at];
+      if (sector) map[sector] = item;
+    }
+    return map;
+  }
+
+  function sendStickItem(item) {
+    if (!item || item.off || item.do === undefined) return;
+    if (typeof item.do === "object" && !Array.isArray(item.do)) {
+      Object.assign(state, item.do);
+      redraw();
+      return;
+    }
+    if (item.then) Object.assign(state, item.then);
+    send(itemCommands(item));
+  }
+
+  function mountStick(slot, grp) {
+    const map = buildStickMap(grp);
+    const repeat = typeof grp.repeat === "number" ? grp.repeat : 0;
+    const stickRelease = Boolean(grp.stickRelease);
+    const existing = sticks.get(slot);
+    if (existing && existing.mode === grp.stick && existing.stickRelease === stickRelease) {
+      existing.cfg.map = map;
+      existing.cfg.repeat = repeat;
+      existing.cfg.stickRelease = stickRelease;
+      return;
+    }
+    if (existing) {
+      existing.ctrl.destroy();
+      sticks.delete(slot);
+    }
+    const cfg = { map, repeat, stickRelease, lastSector: null };
+    const labels = grp.stick === "2way-x"
+      ? { w: "◀", e: "▶" }
+      : grp.stick === "2way-y"
+        ? { n: "▲", s: "▼" }
+        : { n: "▲", w: "◀", s: "▼", e: "▶" };
+    const ctrl = createVirtualStick({
+      container: slot,
+      mode: grp.stick,
+      labels,
+      active: () => active() && !document.hidden,
+      initialDelayMs: 260,
+      repeatMs: () => (cfg.stickRelease ? 0 : cfg.repeat),
+      onChange: cfg.stickRelease
+        ? next => {
+            if (next.sector === cfg.lastSector) return;
+            const prev = cfg.lastSector;
+            cfg.lastSector = next.sector;
+            if (next.sector) {
+              sendStickItem(cfg.map[next.sector]);
+            } else if (prev !== null && cfg.map.mid) {
+              sendStickItem(cfg.map.mid);
+            }
+          }
+        : undefined,
+      onStep: cfg.stickRelease
+        ? undefined
+        : sector => {
+            sendStickItem(cfg.map[sector]);
+          },
+    });
+    sticks.set(slot, { mode: grp.stick, stickRelease, ctrl, cfg });
+  }
 
   function redraw() { if (last) draw(last); }
   function act(item) {
     if (!item || item.off || item.do === undefined) return;
+    if (item.do && typeof item.do === "object" && !Array.isArray(item.do) && item.do.__togglePadStyle) {
+      for (const entry of sticks.values()) entry.ctrl.reset();
+      padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
+      redraw();
+      return;
+    }
     if (item.loop) { toggleLoop(item); return; }
     if (typeof item.do === "object" && !Array.isArray(item.do)) { Object.assign(state, item.do); redraw(); return; }
     if (item.then) Object.assign(state, item.then);
@@ -362,6 +448,9 @@ export function createTouch(id, { send, active = () => true }) {
     const { status, cells, hex, phrase, groups = [], notes = [], field, guide, shown: words } = screen;
     root.classList.toggle("touch-arcade", !!screen.arcade);
     root.classList.toggle("touch-compact", !!screen.compact);
+    const hasStick = groups.some(grp => grp.kind === "pad" && grp.stick && grp.items.length);
+    if (hasStick) root.dataset.padStyle = padStyle;
+    else delete root.dataset.padStyle;
     patch(root, [
       status && el("strong", "puzzle-status", { text: status, part: "status", attributes: { role: "status" } }),
       ...touchBoards(screen).map((board, i) => el("canvas", ["touch-board", board.drag && "touch-drag", board.small && "touch-small", board.rows && board.rows.length > 1.4 * board.rows[0].length * (board.aspect ?? 1) && "touch-tall"].filter(Boolean).join(" "), {
@@ -378,10 +467,19 @@ export function createTouch(id, { send, active = () => true }) {
       words && flow(words),
       ...notes.filter(Boolean).map(note => el("p", "deck-note", { text: note })),
       groups.length > 0 && el("div", "touch-groups", { part: "groups", kids: groups.filter(group => group.items.length).map(group =>
-        el("div", "touch-group", { attributes: { "data-kind": group.kind, role: "group", "aria-label": group.label }, kids: [
+        el("div", "touch-group", { attributes: { "data-kind": group.kind, "data-stick": group.stick, role: "group", "aria-label": group.label }, kids: [
           group.label && el("span", "touch-title", { text: group.label }),
+          group.kind === "pad" && group.stick && el("div", "touch-stick-slot", { part: "stick", ready: slot => mountStick(slot, group) }),
           el("div", "touch-items", { style: { "--across": String(group.items.length > 6 ? 5 : group.items.length) }, kids: group.items.map(item => button(item.loop ? { ...item, on: looping?.command === item.do } : item, "", item.at)) }),
         ] })) }),
+      hasStick && el("div", "touch-pad-bar", { part: "padbar", kids: [
+        el("button", "touch-pad-toggle", {
+          part: "padtoggle",
+          text: padStyle === "stick" ? "Pad: Stick" : "Pad: D-pad",
+          attributes: { type: "button", "aria-pressed": String(padStyle === "stick") },
+          item: { do: { __togglePadStyle: true } },
+        }),
+      ] }),
       refused && el("p", "touch-refused", { part: "refused", text: "Nothing changed.", attributes: { role: "status" } }),
       field && el("form", "touch-field", { part: "field", kids: [
         el("input", "", { attributes: { "aria-label": field.label, placeholder: field.hint ?? field.label, autocomplete: "off",
@@ -390,6 +488,12 @@ export function createTouch(id, { send, active = () => true }) {
       ] }),
       guide && el("p", "puzzle-guide", { text: guide }),
     ]);
+    for (const [slot, entry] of [...sticks.entries()]) {
+      if (!isUnderRoot(slot)) {
+        entry.ctrl.destroy();
+        sticks.delete(slot);
+      }
+    }
     return true;
   }
 
@@ -411,7 +515,14 @@ export function createTouch(id, { send, active = () => true }) {
       act(touchItems(name.length > 1 ? screen : { groups: [{ items: typed }] }).find(item => labels.includes(item.t)));
       return true;
     },
-    stop() { release(); stopLoop(); clearTimeout(checking); refused = false; },
+    stop() {
+      release();
+      stopLoop();
+      clearTimeout(checking);
+      refused = false;
+      for (const entry of sticks.values()) entry.ctrl.destroy();
+      sticks.clear();
+    },
     state,
   };
 }

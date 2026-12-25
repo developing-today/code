@@ -127,3 +127,16 @@ plugs into the same bridge seam.
 
 Exit codes: 0 ok · 2 usage · 3 non-local serve without
 credentials · 4 bind/serve failure.
+
+## fleet id endpoint and fleet id raw
+
+```text
+fleet id endpoint [--endpoint <target>] [--subprogram <name> [--subprogram-field <field>]]
+                  [--no-auth] [--json]
+fleet id raw (--raw-path <path> | --subprogram <name> [--subprogram-field <field>])
+             [--raw-body <text> | --raw-body-file <file|->]
+             [--endpoint <target>] [--method <METHOD>] [--allow-remote]
+             [--no-auth] [--admin] [--dry-run]
+```
+
+In addition to the four transport verbs above, `fleet-registry` registers `endpoint` and `raw` under `fleet id` (`crates/fleet/src/tools.rs`, design #10390 pass 1, gated on the `tools` capability). `endpoint` reports the resolved target (`--endpoint`, `[id] endpoint`, `FLEET_ID_ENDPOINT`, or `delegate`), and `raw` sends an exact HTTP path and optional body to it. By default `fleet id raw` sends no ambient credential (guest capabilities travel in the request body); `--admin` attaches `x-world-admin-token` from `ID_WORLD_ADMIN_TOKEN` (failing closed when unset). Full flag, safety, and credential rules are documented in [fleet opencode, openchamber, mcpx — tool adapters](tools.md).

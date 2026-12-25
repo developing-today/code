@@ -33,9 +33,26 @@ import kit.Panel
 ##   targeting neighbours of its unsunk hits, never repeating a shot. The
 ##   human stays p1 and cannot take the p2 view in cpu mode, so the CPU
 ##   fleet stays hidden exactly as a human opponent's would. `cpu off`
-##   during setup returns p2 to a human; `reset` in cpu mode starts a fresh
-##   cpu game with the next seed. Without `cpu`, the two-player flow is
-##   unchanged.
+##   during setup returns p2 to a human. Without `cpu`, the two-player
+##   flow is unchanged.
+##
+## Arcade layer: every view carries GOAL, DANGER and SCORE lines plus a
+## state-aware `Buttons:` row whose labels are exactly the commands to
+## type (the suggested `fire` cell is worked out only from the shooter's
+## own shot outcomes, never from hidden cells). Winning a cpu game and
+## typing `next` banks the match score and raises the level: from level
+## 2 the CPU hunts by neighbour density, and from level 3 it also opens
+## with a salvo of level-2 shots (capped at 4) before p1 fires. Losing
+## and typing `next` retries the same level with a fresh CPU seed; in
+## two-player games `next` raises the level and swaps who fires first.
+## `reset` keeps both placed fleets (uncommitted) and advances the CPU
+## seed, so a revealed fleet can never be farmed again; resetting a
+## cpu game in play is a forfeit and records a loss. Match score and an
+## S-F grade are derived from hits, sunk ships, misses and survival.
+## Junk input (wrong arity, non-numeric seeds) is a loud ERROR and
+## changes nothing but the message. Restored snapshots are validated
+## against the board rules, so a forged winner, reveal, layout or shot
+## list is rejected instead of trusted.
 ##
 ## The SHA-256 here is a plain implementation over 32-bit words held in
 ## U64, checked against the FIPS 180-2 test vectors below.
@@ -62,6 +79,12 @@ Model : {
     last_msg : Str,
     cpu : Bool,
     cpu_seed : U64,
+    level : U64,
+    wins : U64,
+    losses : U64,
+    banked : U64,
+    seed : U64,
+    starter : U64,
 }
 
 Spec : { code : Str, name : Str, size : U64 }
@@ -115,7 +138,7 @@ blank_seat : Str -> Seat
 blank_seat = |name| { name: name, ships: [], shots: [], salt: "", commit: "" }
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     seats: List.map(seat_names, blank_seat),
     viewer: "p1",
     phase: "setup",
@@ -124,9 +147,15 @@ init = |_seed| {
     revealed: Bool.False,
     journal: [],
     steps: 0,
-    last_msg: "READY battleship viewer=p1 phase=setup",
+    last_msg: if seed == 0 { "READY battleship viewer=p1 phase=setup" } else { "READY battleship viewer=p1 phase=setup seed=${U64.to_str(seed % 1000000007)}" },
     cpu: Bool.False,
     cpu_seed: 0,
+    level: 1,
+    wins: 0,
+    losses: 0,
+    banked: 0,
+    seed: seed % 1000000007,
+    starter: 0,
 }
 
 wants : Model -> Str
@@ -146,21 +175,17 @@ update = |model, _pid, raw_ev| {
         "fire" => handle_fire(model, cmd.args)
         "cpu" => handle_cpu(model, cmd.args)
         "solo" => handle_cpu(model, cmd.args)
-        "reveal" => handle_reveal(model)
-        "reset" => {
-            fresh = init(0)
-            if model.cpu {
-                restarted = handle_cpu({ ..fresh, viewer: "p1" }, [U64.to_str(model.cpu_seed + 1)])
-                { ..restarted, last_msg: "RESET battleship ${restarted.last_msg}" }
-            } else {
-                { ..fresh, viewer: model.viewer, last_msg: "RESET battleship" }
-            }
-        }
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE battleship" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
+        "reveal" => handle_reveal(model, cmd.args)
+        "reset" => handle_reset(model, cmd.args)
+        "next" => handle_next(model, cmd.args)
+        "clear" => handle_clear(model, cmd.args)
+        "help" => if List.is_empty(cmd.args) { { ..model, last_msg: help_text } } else { { ..model, last_msg: "ERROR: usage help" } }
+        "quit" => if List.is_empty(cmd.args) { { ..model, last_msg: "BYE battleship" } } else { { ..model, last_msg: "ERROR: usage quit" } }
+        _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command} (try help)" }
     }
-    if cmd.command == "" {
+    # Junk input is loud and free: an ERROR changes only the message,
+    # never the board, the score or even the step counter.
+    if cmd.command == "" or Str.starts_with(next.last_msg, "ERROR") {
         next
     } else {
         { ..next, steps: next.steps + 1 }
@@ -168,17 +193,19 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: cpu [seed]|solo [seed]|cpu off | as p1|p2|spectator | place <ship> <A1..J10> h|v | auto <seed> | ready <salt> | fire <A1..J10> | reveal | reset | quit. Ships: carrier 5, battleship 4, cruiser 3, submarine 3, destroyer 2"
+help_text = "GOAL: sink all 17 enemy cells before yours sink. COMMANDS: cpu [seed]|solo [seed]|cpu off | as p1|p2|spectator | place <ship> <A1..J10> h|v | auto [seed] | clear | ready <salt> | fire <A1..J10> | reveal | next | reset | quit. Ships: carrier 5, battleship 4, cruiser 3, submarine 3, destroyer 2. Win a cpu game then next to bank score and level up"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
     who = arg(args, 0)
-    if who == "p2" and model.cpu {
+    if List.len(args) != 1 {
+        { ..model, last_msg: "ERROR: usage as p1|p2|spectator" }
+    } else if who == "p2" and model.cpu {
         { ..model, last_msg: "ERROR: cpu_seat p2 is the CPU" }
     } else if who == "p1" or who == "p2" or who == "spectator" {
         { ..model, viewer: who, last_msg: "VIEWER ${who}" }
     } else {
-        { ..model, last_msg: "ERROR: invalid_viewer" }
+        { ..model, last_msg: "ERROR: invalid_viewer use as p1|p2|spectator" }
     }
 }
 
@@ -198,45 +225,84 @@ setup_seat = |model| {
 }
 
 handle_place : Model, List(Str) -> Model
-handle_place = |model, args| match setup_seat(model) {
-    Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
-    Ok(seat) =>
-        match find_spec(arg(args, 0)) {
-            Err(_) => { ..model, last_msg: "ERROR: unknown_ship" }
-            Ok(spec) =>
-                match parse_coord(arg(args, 1)) {
-                    Err(_) => { ..model, last_msg: "ERROR: invalid_coord" }
-                    Ok(start) => {
-                        dir = arg(args, 2)
-                        if dir != "h" and dir != "v" {
-                            { ..model, last_msg: "ERROR: invalid_direction" }
-                        } else {
-                            match ship_cells(start, spec.size, dir == "h") {
-                                Err(_) => { ..model, last_msg: "ERROR: off_board" }
-                                Ok(cells) =>
-                                    if overlaps(seat, spec.code, cells) {
-                                        { ..model, last_msg: "ERROR: overlap" }
-                                    } else {
-                                        placed = put_ship(seat, { code: spec.code, cells: cells })
-                                        {
-                                            ..put_seat(model, placed),
-                                            last_msg: "PLACED ${seat.name} ${spec.name} at ${fmt_coord(start)} ${dir} ships=${U64.to_str(List.len(placed.ships))}/5",
+handle_place = |model, args| if List.len(args) != 3 {
+    { ..model, last_msg: "ERROR: usage place <ship> <A1..J10> h|v" }
+} else {
+    match setup_seat(model) {
+        Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
+        Ok(seat) =>
+            match find_spec(arg(args, 0)) {
+                Err(_) => { ..model, last_msg: "ERROR: unknown_ship" }
+                Ok(spec) =>
+                    match parse_coord(arg(args, 1)) {
+                        Err(_) => { ..model, last_msg: "ERROR: invalid_coord" }
+                        Ok(start) => {
+                            dir = lower(arg(args, 2))
+                            if dir != "h" and dir != "v" {
+                                { ..model, last_msg: "ERROR: invalid_direction" }
+                            } else {
+                                match ship_cells(start, spec.size, dir == "h") {
+                                    Err(_) => { ..model, last_msg: "ERROR: off_board" }
+                                    Ok(cells) =>
+                                        if overlaps(seat, spec.code, cells) {
+                                            { ..model, last_msg: "ERROR: overlap" }
+                                        } else {
+                                            placed = put_ship(seat, { code: spec.code, cells: cells })
+                                            {
+                                                ..put_seat(model, placed),
+                                                last_msg: "PLACED ${seat.name} ${spec.name} at ${fmt_coord(start)} ${dir} ships=${U64.to_str(List.len(placed.ships))}/5",
+                                            }
                                         }
-                                    }
+                                }
                             }
                         }
                     }
-                }
-        }
+            }
+    }
 }
 
 handle_auto : Model, List(Str) -> Model
-handle_auto = |model, args| match setup_seat(model) {
-    Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
-    Ok(seat) => {
-        seed = RocText.digits_u64_or(arg(args, 0), 19, 1) % 1000000007
-        placed = auto_fleet(seat, seed)
-        { ..put_seat(model, placed), last_msg: "AUTO ${seat.name} ships=${U64.to_str(List.len(placed.ships))}/5" }
+handle_auto = |model, args| if List.len(args) > 1 {
+    { ..model, last_msg: "ERROR: usage auto [seed]" }
+} else {
+    match setup_seat(model) {
+        Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
+        Ok(seat) =>
+            match auto_seed_arg(model, args) {
+                Err(_) => { ..model, last_msg: "ERROR: invalid_seed use auto [0-999999999]" }
+                Ok(seed) => {
+                    placed = auto_fleet(seat, seed)
+                    { ..put_seat(model, placed), last_msg: "AUTO ${seat.name} seed=${U64.to_str(seed)} ships=${U64.to_str(List.len(placed.ships))}/5" }
+                }
+            }
+    }
+}
+
+## An explicit seed must be plain digits; no seed re-rolls from the
+## game seed, level and step count, so pressing auto again differs.
+auto_seed_arg : Model, List(Str) -> Try(U64, [Invalid])
+auto_seed_arg = |model, args| if List.is_empty(args) { Ok(auto_seed_for(model)) } else { parse_seed(arg(args, 0)) }
+
+auto_seed_for : Model -> U64
+auto_seed_for = |model| ((if model.seed == 0 { 3 } else { model.seed }) + model.steps + (model.level - 1) * 100) % 1000000000
+
+cpu_seed_for : Model -> U64
+cpu_seed_for = |model| if model.seed == 0 { 1 } else { model.seed % 1000000000 }
+
+parse_seed : Str -> Try(U64, [Invalid])
+parse_seed = |text| {
+    bytes = Str.to_utf8(text)
+    parsed = digits(bytes, 0, List.len(bytes))
+    if List.len(bytes) >= 1 and List.len(bytes) <= 9 and parsed.ok { Ok(parsed.value) } else { Err(Invalid) }
+}
+
+handle_clear : Model, List(Str) -> Model
+handle_clear = |model, args| if !(List.is_empty(args)) {
+    { ..model, last_msg: "ERROR: usage clear" }
+} else {
+    match setup_seat(model) {
+        Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
+        Ok(seat) => { ..put_seat(model, { ..seat, ships: [] }), last_msg: "CLEARED ${seat.name} ships=0/5" }
     }
 }
 
@@ -273,20 +339,25 @@ auto_place = |seat, spec, rng, tries| {
 }
 
 handle_ready : Model, List(Str) -> Model
-handle_ready = |model, args| match setup_seat(model) {
-    Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
-    Ok(seat) => {
-        salt = arg(args, 0)
-        if List.len(seat.ships) != List.len(fleet) {
-            { ..model, last_msg: "ERROR: fleet_incomplete" }
-        } else if !valid_salt(salt) {
-            { ..model, last_msg: "ERROR: invalid_salt" }
-        } else {
-            result = apply_commit(model, seat, salt)
-            if result.model.phase == "play" {
-                { ..result.model, last_msg: "READY ${seat.name} commit=${short_commit(result.commit)} PLAY p1 fires first" }
+handle_ready = |model, args| if List.len(args) != 1 {
+    { ..model, last_msg: "ERROR: usage ready <salt>" }
+} else {
+    match setup_seat(model) {
+        Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
+        Ok(seat) => {
+            salt = arg(args, 0)
+            if List.len(seat.ships) != List.len(fleet) {
+                { ..model, last_msg: "ERROR: fleet_incomplete" }
+            } else if !valid_salt(salt) {
+                { ..model, last_msg: "ERROR: invalid_salt" }
             } else {
-                { ..result.model, last_msg: "READY ${seat.name} commit=${short_commit(result.commit)}" }
+                result = apply_commit(model, seat, salt)
+                if result.model.phase == "play" {
+                    first = List.get(seat_names, result.model.starter) ?? "p1"
+                    { ..result.model, last_msg: "READY ${seat.name} commit=${short_commit(result.commit)} PLAY ${first} fires first${opening_note(result.model)}" }
+                } else {
+                    { ..result.model, last_msg: "READY ${seat.name} commit=${short_commit(result.commit)} waiting for the other seat" }
+                }
             }
         }
     }
@@ -300,7 +371,8 @@ apply_commit = |model, seat, salt| {
     committed = put_seat(model, { ..seat, salt: salt, commit: commit })
     logged = { ..committed, journal: List.append(committed.journal, "${seat.name} committed ${commit}") }
     if List.all(logged.seats, |s| s.commit != "") {
-        { model: { ..logged, phase: "play", turn: 0 }, commit: commit }
+        started = { ..logged, phase: "play", turn: logged.starter }
+        { model: cpu_opening(started, opening_salvo(started)), commit: commit }
     } else {
         { model: logged, commit: commit }
     }
@@ -312,7 +384,9 @@ apply_commit = |model, seat, salt| {
 ## human p2 has committed, so it can never overwrite a two-player game.
 handle_cpu : Model, List(Str) -> Model
 handle_cpu = |model, args| {
-    if arg(args, 0) == "off" {
+    if List.len(args) > 1 {
+        { ..model, last_msg: "ERROR: usage cpu [seed]|cpu off" }
+    } else if arg(args, 0) == "off" {
         handle_cpu_off(model)
     } else if model.cpu {
         { ..model, last_msg: "ERROR: cpu_already_on" }
@@ -321,15 +395,45 @@ handle_cpu = |model, args| {
     } else if seat_at(model, 1).commit != "" {
         { ..model, last_msg: "ERROR: already_ready" }
     } else {
-        seed = RocText.digits_u64_or(arg(args, 0), 19, 1) % 1000000007
-        placed = auto_fleet({ ..seat_at(model, 1), ships: [], shots: [], salt: "", commit: "" }, seed)
-        result = apply_commit({ ..model, cpu: Bool.True, cpu_seed: seed, viewer: "p1" }, placed, "cpu-salt-${U64.to_str(seed)}")
-        if result.model.phase == "play" {
-            { ..result.model, last_msg: "CPU READY commit=${short_commit(result.commit)} PLAY p1 fires first" }
-        } else {
-            { ..result.model, last_msg: "CPU READY commit=${short_commit(result.commit)} place your fleet, then ready <salt>" }
+        match cpu_seed_arg(model, args) {
+            Err(_) => { ..model, last_msg: "ERROR: invalid_seed use cpu [0-999999999]|cpu off" }
+            Ok(seed) => {
+                placed = auto_fleet({ ..seat_at(model, 1), ships: [], shots: [], salt: "", commit: "" }, seed)
+                result = apply_commit({ ..model, cpu: Bool.True, cpu_seed: seed, viewer: "p1", starter: 0 }, placed, "cpu-salt-${U64.to_str(seed)}")
+                if result.model.phase == "play" {
+                    { ..result.model, last_msg: "CPU READY commit=${short_commit(result.commit)} level=${U64.to_str(model.level)} PLAY p1 fires first${opening_note(result.model)}" }
+                } else {
+                    { ..result.model, last_msg: "CPU READY commit=${short_commit(result.commit)} level=${U64.to_str(model.level)} place your fleet, then ready <salt>" }
+                }
+            }
         }
     }
+}
+
+cpu_seed_arg : Model, List(Str) -> Try(U64, [Invalid])
+cpu_seed_arg = |model, args| if List.is_empty(args) { Ok(cpu_seed_for(model)) } else { parse_seed(arg(args, 0)) }
+
+## From level 3 the CPU opens with a salvo before p1's first shot.
+opening_salvo : Model -> U64
+opening_salvo = |model| if model.cpu and model.level >= 3 {
+    if model.level - 2 > 4 { 4 } else { model.level - 2 }
+} else {
+    0
+}
+
+cpu_opening : Model, U64 -> Model
+cpu_opening = |model, shots_left| if shots_left == 0 {
+    model
+} else {
+    result = apply_shot(model, 1, cpu_choose(model))
+    cpu_opening({ ..result.model, turn: 0 }, shots_left - 1)
+}
+
+opening_note : Model -> Str
+opening_note = |model| if model.cpu and model.phase == "play" and List.is_empty(seat_at(model, 0).shots) and !(List.is_empty(seat_at(model, 1).shots)) {
+    " CPU OPENING shots=${U64.to_str(List.len(seat_at(model, 1).shots))} hits=${U64.to_str(hits_count(seat_at(model, 1), seat_at(model, 0)))}"
+} else {
+    ""
 }
 
 handle_cpu_off : Model -> Model
@@ -347,7 +451,9 @@ handle_cpu_off = |model| {
 handle_fire : Model, List(Str) -> Model
 handle_fire = |model, args| {
     shooter_name = List.get(seat_names, model.turn) ?? "p1"
-    if model.phase != "play" {
+    if List.len(args) != 1 {
+        { ..model, last_msg: "ERROR: usage fire <A1..J10>" }
+    } else if model.phase != "play" {
         { ..model, last_msg: "ERROR: not_playing" }
     } else if model.viewer != shooter_name {
         { ..model, last_msg: "ERROR: not_your_turn ${shooter_name} to fire" }
@@ -361,7 +467,7 @@ handle_fire = |model, args| {
                 } else {
                     result = apply_shot(model, model.turn, cell)
                     if result.won {
-                        { ..result.model, last_msg: "${upper(result.outcome)} ${fmt_coord(cell)} WIN ${shooter.name}" }
+                        { ..result.model, last_msg: "${upper(result.outcome)} ${fmt_coord(cell)} WIN ${shooter.name} score=${U64.to_str(points_for(result.model, model.turn))} grade=${grade_for(result.model, model.turn)}" }
                     } else if model.cpu and model.turn == 0 {
                         cpu_fire(result.model, "${upper(result.outcome)} ${fmt_coord(cell)}")
                     } else {
@@ -386,7 +492,14 @@ apply_shot = |model, idx, cell| {
     entry = "${shooter.name} fire ${fmt_coord(cell)} ${outcome}"
     logged = { ..after, journal: List.append(after.journal, entry) }
     if fleet_sunk(target, fired.shots) {
-        { model: { ..logged, phase: "over", winner: shooter.name }, outcome: outcome, won: Bool.True }
+        counted = if logged.cpu and shooter.name == "p1" {
+            { ..logged, wins: logged.wins + 1 }
+        } else if logged.cpu {
+            { ..logged, losses: logged.losses + 1 }
+        } else {
+            logged
+        }
+        { model: { ..counted, phase: "over", winner: shooter.name }, outcome: outcome, won: Bool.True }
     } else {
         { model: { ..logged, turn: 1 - idx }, outcome: outcome, won: Bool.False }
     }
@@ -400,7 +513,7 @@ cpu_fire = |model, prefix| {
     result = apply_shot(model, 1, cell)
     base = "${prefix} CPU ${upper(result.outcome)} ${fmt_coord(cell)}"
     if result.won {
-        { ..result.model, last_msg: "${base} WIN p2" }
+        { ..result.model, last_msg: "${base} WIN p2 score=${U64.to_str(points_for(result.model, 0))} grade=${grade_for(result.model, 0)}" }
     } else {
         { ..result.model, last_msg: base }
     }
@@ -424,7 +537,19 @@ cpu_choose = |model| {
     } else {
         parity = List.keep_if(RocList.indices(cell_count), |cell| !List.contains(cpu.shots, cell) and (cell / side + cell % side) % 2 == 0)
         unknown = List.keep_if(RocList.indices(cell_count), |cell| !List.contains(cpu.shots, cell))
-        pool = if List.is_empty(parity) { unknown } else { parity }
+        pool = if model.level >= 2 and !(List.is_empty(parity)) {
+            # Level 2+ hunts the parity cells with the most unknown
+            # neighbours, where a ship is likeliest to be hiding.
+            best = List.fold(parity, 0, |acc, cell| {
+                score = List.count_if(neighbour_cells(cell), |n| !List.contains(cpu.shots, n))
+                if score > acc { score } else { acc }
+            })
+            List.keep_if(parity, |cell| List.count_if(neighbour_cells(cell), |n| !List.contains(cpu.shots, n)) == best)
+        } else if List.is_empty(parity) {
+            unknown
+        } else {
+            parity
+        }
         if List.is_empty(pool) {
             0
         } else {
@@ -483,10 +608,14 @@ fresh_cells = |candidates, shots| List.fold(candidates, [], |acc, cell| {
     }
 })
 
-handle_reveal : Model -> Model
-handle_reveal = |model| {
-    if model.phase != "over" {
+handle_reveal : Model, List(Str) -> Model
+handle_reveal = |model, args| {
+    if !(List.is_empty(args)) {
+        { ..model, last_msg: "ERROR: usage reveal" }
+    } else if model.phase != "over" {
         { ..model, last_msg: "ERROR: not_over" }
+    } else if model.revealed {
+        { ..model, last_msg: "NOTICE: already revealed" }
     } else {
         checks = List.map(model.seats, |s| {
             ok = commitment(s.salt, layout_string(s)) == s.commit
@@ -503,10 +632,100 @@ handle_reveal = |model| {
     }
 }
 
+## Reset keeps both placed fleets (shots, salts and commitments cleared)
+## so setup work is never wiped, and advances the CPU seed so a fleet
+## that has been seen can never be farmed again. Resetting a cpu game
+## in play is a forfeit: the loss is recorded, so it cannot dodge one.
+## An unbanked win score is lost on reset; `next` is how it is banked.
+handle_reset : Model, List(Str) -> Model
+handle_reset = |model, args| {
+    if !(List.is_empty(args)) {
+        { ..model, last_msg: "ERROR: usage reset" }
+    } else {
+        forfeit = model.phase == "play"
+        kept = List.map(model.seats, |seat| { ..seat, shots: [], salt: "", commit: "" })
+        fresh = {
+            ..model,
+            seats: kept,
+            phase: "setup",
+            turn: model.starter,
+            winner: "",
+            revealed: Bool.False,
+            journal: [],
+            losses: if model.cpu and forfeit { model.losses + 1 } else { model.losses },
+            viewer: if model.cpu { "p1" } else { model.viewer },
+        }
+        if model.cpu {
+            seed = (model.cpu_seed + 1) % 1000000007
+            placed = auto_fleet(blank_seat("p2"), seed)
+            result = apply_commit({ ..fresh, cpu_seed: seed, starter: 0, turn: 0 }, placed, "cpu-salt-${U64.to_str(seed)}")
+            note = if forfeit { "FORFEIT loss recorded " } else { "" }
+            { ..result.model, last_msg: "RESET battleship ${note}CPU READY commit=${short_commit(result.commit)} level=${U64.to_str(model.level)} your fleet kept" }
+        } else {
+            note = if forfeit { " FORFEIT game abandoned" } else { "" }
+            { ..fresh, last_msg: "RESET battleship${note} fleets kept" }
+        }
+    }
+}
+
+## Next is the escalating step after a finished game. A cpu win banks
+## the match score and raises the level (denser CPU hunting from level
+## 2, an opening salvo from level 3); a cpu loss retries the level with
+## a fresh CPU seed. Two-player next raises the level and swaps who
+## fires first. Fleets are kept either way; both seats ready again.
+handle_next : Model, List(Str) -> Model
+handle_next = |model, args| {
+    if !(List.is_empty(args)) {
+        { ..model, last_msg: "ERROR: usage next" }
+    } else if model.phase != "over" {
+        { ..model, last_msg: "ERROR: not_over next needs a finished game" }
+    } else if model.cpu {
+        won = model.winner == "p1"
+        level = if won and model.level < 9 { model.level + 1 } else { model.level }
+        banked = if won { model.banked + points_for(model, 0) } else { model.banked }
+        seed = (model.cpu_seed + 1) % 1000000007
+        kept_p1 = { ..seat_at(model, 0), shots: [], salt: "", commit: "" }
+        fresh = {
+            ..model,
+            seats: [kept_p1, blank_seat("p2")],
+            viewer: "p1",
+            phase: "setup",
+            turn: 0,
+            winner: "",
+            revealed: Bool.False,
+            journal: [],
+            level: level,
+            banked: banked,
+            cpu_seed: seed,
+            starter: 0,
+        }
+        placed = auto_fleet(blank_seat("p2"), seed)
+        result = apply_commit(fresh, placed, "cpu-salt-${U64.to_str(seed)}")
+        { ..result.model, last_msg: "NEXT level=${U64.to_str(level)} banked=${U64.to_str(banked)} CPU READY commit=${short_commit(result.commit)} your fleet kept, ready to start" }
+    } else {
+        level = if model.level < 9 { model.level + 1 } else { model.level }
+        starter = 1 - model.starter
+        kept = List.map(model.seats, |seat| { ..seat, shots: [], salt: "", commit: "" })
+        {
+            ..model,
+            seats: kept,
+            viewer: List.get(seat_names, starter) ?? "p1",
+            phase: "setup",
+            turn: starter,
+            winner: "",
+            revealed: Bool.False,
+            journal: [],
+            level: level,
+            starter: starter,
+            last_msg: "NEXT level=${U64.to_str(level)} starter=${starter_name(starter)} fleets kept, both ready again",
+        }
+    }
+}
+
 # --- Board rules -----------------------------------------------------------
 
 find_spec : Str -> Try(Spec, [NotFound])
-find_spec = |word| List.find_first(fleet, |s| s.name == word or s.code == word)
+find_spec = |word| List.find_first(fleet, |s| s.name == lower(word) or lower(s.code) == lower(word))
 
 ship_cells : U64, U64, Bool -> Try(List(U64), [OffBoard])
 ship_cells = |start, size, horizontal| {
@@ -691,7 +910,7 @@ status_line = |model| {
     } else {
         ""
     }
-    "BATTLESHIP viewer=${model.viewer} phase=${model.phase} ${state} shots=${U64.to_str(List.len(p1.shots))}/${U64.to_str(List.len(p2.shots))}${cpu_part}"
+    "BATTLESHIP viewer=${model.viewer} phase=${model.phase} ${state} shots=${U64.to_str(List.len(p1.shots))}/${U64.to_str(List.len(p2.shots))}${cpu_part} level=${U64.to_str(model.level)} points=p1:${U64.to_str(points_for(model, 0))} p2:${U64.to_str(points_for(model, 1))}"
 }
 
 ## Shots that hit, from outcomes both sides already know; no hidden cells.
@@ -705,6 +924,196 @@ hits_count = |shooter, target| List.count_if(shooter.shots, |cell| {
 
 ready_mark : Seat -> Str
 ready_mark = |seat| if seat.commit != "" { "R" } else { "-" }
+
+# --- Scoring ---------------------------------------------------------------
+
+sunk_count : Seat, Seat -> U64
+sunk_count = |shooter, target| List.count_if(target.ships, |ship| ship_sunk(ship, shooter.shots))
+
+afloat_count : Seat, List(U64) -> U64
+afloat_count = |seat, incoming| List.count_if(seat.ships, |ship| !ship_sunk(ship, incoming))
+
+## Match points from outcomes both sides already know: hits, sunk ships
+## and (for the winner) ships still afloat plus the level bonus, minus
+## a small miss penalty. Nothing hidden is consulted.
+points_for : Model, U64 -> U64
+points_for = |model, idx| {
+    seat = seat_at(model, idx)
+    other = seat_at(model, 1 - idx)
+    hits = hits_count(seat, other)
+    misses = List.len(seat.shots) - hits
+    win_bonus = if model.phase == "over" and model.winner == seat.name {
+        afloat_count(seat, other.shots) * 150 + (model.level - 1) * 200
+    } else {
+        0
+    }
+    gains = hits * 100 + sunk_count(seat, other) * 250 + win_bonus
+    if gains > misses * 15 { gains - misses * 15 } else { 0 }
+}
+
+## S-F grade. A winner is graded on shot efficiency and surviving
+## cells; a loser can reach at most D, by how close the fleet came to
+## sinking. Mid-game the grade is a projection from accuracy so far.
+grade_for : Model, U64 -> Str
+grade_for = |model, idx| {
+    seat = seat_at(model, idx)
+    other = seat_at(model, 1 - idx)
+    hits = hits_count(seat, other)
+    shots = List.len(seat.shots)
+    if model.phase == "over" and model.winner == seat.name {
+        efficiency = if shots == 0 { 0 } else { 1020 / shots }
+        survival = (17 - hits_count(other, seat)) * 40 / 17
+        grade_band(efficiency + survival)
+    } else if model.phase == "over" {
+        if hits >= 14 { "D" } else if hits >= 10 { "E" } else { "F" }
+    } else if shots == 0 {
+        "-"
+    } else {
+        accuracy = hits * 100 / shots
+        if accuracy >= 60 { "S" } else if accuracy >= 50 { "A" } else if accuracy >= 40 { "B" } else if accuracy >= 30 { "C" } else if accuracy >= 20 { "D" } else if accuracy >= 10 { "E" } else { "F" }
+    }
+}
+
+grade_band : U64 -> Str
+grade_band = |score| if score >= 85 { "S" } else if score >= 70 { "A" } else if score >= 55 { "B" } else if score >= 40 { "C" } else if score >= 25 { "D" } else if score >= 10 { "E" } else { "F" }
+
+# --- Goal, danger, buttons -------------------------------------------------
+
+## The shot a button suggests, worked out only from the shooter's own
+## outcomes: finish unsunk hits first, then hunt the checkerboard.
+suggested_cell : Model, U64 -> U64
+suggested_cell = |model, idx| {
+    shooter = seat_at(model, idx)
+    target = seat_at(model, 1 - idx)
+    open_cells = open_hits(target, shooter.shots)
+    neighbours = List.fold(open_cells, [], |acc, cell| List.concat(acc, neighbour_cells(cell)))
+    targeted = fresh_cells(List.concat(line_extensions(open_cells), neighbours), shooter.shots)
+    parity = first_cell(shooter.shots, |cell| !List.contains(shooter.shots, cell) and (cell / side + cell % side) % 2 == 0)
+    sweep = first_cell(shooter.shots, |cell| !List.contains(shooter.shots, cell))
+    if !(List.is_empty(targeted)) {
+        List.get(targeted, 0) ?? sweep
+    } else if parity < cell_count {
+        parity
+    } else {
+        sweep
+    }
+}
+
+first_cell : List(U64), (U64 -> Bool) -> U64
+first_cell = |_shots, pred| List.fold(RocList.indices(cell_count), cell_count, |acc, cell| {
+    if acc != cell_count { acc } else if pred(cell) { cell } else { acc }
+})
+
+## State-aware buttons: every label is exactly a command to type, and
+## every button is valid in the state it is offered in.
+buttons : Model -> List(Str)
+buttons = |model| match model.phase {
+    "setup" => setup_buttons(model)
+    "play" => play_buttons(model)
+    _ => List.concat(["next"], List.concat(if model.revealed { [] } else { ["reveal"] }, List.concat(if model.cpu { [] } else { ["as p1", "as p2"] }, ["reset"])))
+}
+
+setup_buttons : Model -> List(Str)
+setup_buttons = |model| match find_seat(model, model.viewer) {
+    Err(_) => List.concat(["as p1"], List.concat(if model.cpu { [] } else { ["as p2"] }, ["reset"]))
+    Ok(seat) => {
+        main = if seat.commit != "" {
+            []
+        } else if List.len(seat.ships) < List.len(fleet) {
+            ["auto ${U64.to_str(auto_seed_for(model))}"]
+        } else {
+            ["ready salt-one-11", "auto ${U64.to_str(auto_seed_for(model))}"]
+        }
+        cpu_btn = if !model.cpu and model.viewer == "p1" and seat_at(model, 1).commit == "" { ["cpu ${U64.to_str(cpu_seed_for(model))}"] } else { [] }
+        clear_btn = if seat.commit == "" and !(List.is_empty(seat.ships)) { ["clear"] } else { [] }
+        switch = if model.cpu { ["as spectator"] } else { ["as ${opponent_of(model, model.viewer).name}", "as spectator"] }
+        List.concat(List.concat(cpu_btn, main), List.concat(clear_btn, List.concat(switch, ["reset"])))
+    }
+}
+
+play_buttons : Model -> List(Str)
+play_buttons = |model| {
+    shooter_name = List.get(seat_names, model.turn) ?? "p1"
+    if model.viewer != shooter_name {
+        ["as ${shooter_name}", "reset"]
+    } else {
+        suggested = suggested_cell(model, model.turn)
+        sweep = first_cell(seat_at(model, model.turn).shots, |cell| !List.contains(seat_at(model, model.turn).shots, cell))
+        fire_btns = if sweep != suggested and sweep < cell_count {
+            ["fire ${fmt_coord(suggested)}", "fire ${fmt_coord(sweep)}"]
+        } else {
+            ["fire ${fmt_coord(suggested)}"]
+        }
+        switch = if model.cpu { [] } else { ["as ${opponent_of(model, model.viewer).name}"] }
+        List.concat(fire_btns, List.concat(switch, ["reset"]))
+    }
+}
+
+starter_name : U64 -> Str
+starter_name = |idx| List.get(seat_names, idx) ?? "p1"
+
+goal_line : Model -> Str
+goal_line = |model| {
+    p1 = seat_at(model, 0)
+    p2 = seat_at(model, 1)
+    next_level = if model.level < 9 { model.level + 1 } else { model.level }
+    match model.phase {
+        "setup" =>
+            if model.cpu {
+                "GOAL: place 5 ships and ready, then sink the cpu fleet (17 cells) at level ${U64.to_str(model.level)} before it sinks yours; win, then next to bank score and level up"
+            } else {
+                "GOAL: both seats place 5 ships and ready; first to sink all 17 enemy cells wins"
+            }
+        "play" =>
+            if model.cpu {
+                "GOAL: sink the cpu fleet, ${U64.to_str(17 - hits_count(p1, p2))} cells left at level ${U64.to_str(model.level)}; win, then next to bank score and level up"
+            } else {
+                "GOAL: ${starter_name(model.turn)} to fire; first to sink all 17 enemy cells wins (p1 needs ${U64.to_str(17 - hits_count(p1, p2))}, p2 needs ${U64.to_str(17 - hits_count(p2, p1))})"
+            }
+        _ =>
+            if model.cpu and model.winner == "p1" and model.level < 9 {
+                "GOAL: you win; reveal to verify the commitments, next to bank ${U64.to_str(points_for(model, 0))} points and start level ${U64.to_str(model.level + 1)}, or reset to replay level ${U64.to_str(model.level)} unbanked"
+            } else if model.cpu {
+                "GOAL: cpu wins; reveal to verify the commitments, next to retry level ${U64.to_str(model.level)} with a fresh cpu fleet, or reset"
+            } else {
+                "GOAL: ${model.winner} wins; reveal to verify the commitments, next for level ${U64.to_str(next_level)} with the other seat firing first, or reset"
+            }
+    }
+}
+
+danger_line : Model -> Str
+danger_line = |model| {
+    p1 = seat_at(model, 0)
+    p2 = seat_at(model, 1)
+    match find_seat(model, model.viewer) {
+        Ok(seat) => {
+            other = opponent_of(model, model.viewer)
+            other_label = if model.cpu and other.name == "p2" { "cpu" } else { other.name }
+            if model.phase == "setup" {
+                "DANGER: none yet, no shots fired; your fleet is ${U64.to_str(List.len(seat.ships))}/5 ships placed"
+            } else {
+                "DANGER: ${other_label} has hit ${U64.to_str(hits_count(other, seat))}/17 of your cells, ${U64.to_str(afloat_count(seat, other.shots))}/5 of your ships afloat"
+            }
+        }
+        Err(_) => {
+            p2_label = if model.cpu { "cpu" } else { "p2" }
+            "DANGER: p1 has hit ${U64.to_str(hits_count(p1, p2))}/17 cells, ${p2_label} has hit ${U64.to_str(hits_count(p2, p1))}/17 cells"
+        }
+    }
+}
+
+score_line : Model -> Str
+score_line = |model| {
+    kind = if model.phase == "over" { "final" } else { "projected" }
+    if model.cpu {
+        "SCORE: points=${U64.to_str(points_for(model, 0))} grade=${grade_for(model, 0)} (${kind}) level=${U64.to_str(model.level)} wins=${U64.to_str(model.wins)} losses=${U64.to_str(model.losses)} banked=${U64.to_str(model.banked)}"
+    } else {
+        "SCORE: p1 points=${U64.to_str(points_for(model, 0))} grade=${grade_for(model, 0)} p2 points=${U64.to_str(points_for(model, 1))} grade=${grade_for(model, 1)} (${kind}) level=${U64.to_str(model.level)}"
+    }
+}
+
+hud_lines : Model -> List(Str)
+hud_lines = |model| [goal_line(model), danger_line(model), score_line(model), "Buttons: ${Str.join_with(buttons(model), " | ")}"]
 
 # --- Views -----------------------------------------------------------------
 
@@ -723,20 +1132,19 @@ layout = |model, width, height| {
             Ui.heading(1, "Battleship as seen by ${model.viewer}"),
             Ui.alert("info", model.last_msg),
             Ui.panel("Grids", [Ui.list("unordered", List.map(lines, Ui.item_text))]),
+            Ui.panel("Goal and controls", [Ui.list("unordered", List.map(hud_lines(model), Ui.item_text))]),
             Ui.panel("Journal", [Ui.list("ordered", journal)]),
             Ui.status_bar_text("battleship", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
         ]),
     ])
-    Ui.render_json(Ui.doc("Battleship", root, [
-        Ui.action("cpu", "cpu 1", "Play CPU"),
-        Ui.action("auto", "auto 1", "Auto place"),
-        Ui.action("reveal", "reveal", "Reveal"),
-        Ui.action("reset", "reset", "New game"),
-    ]))
+    actions = List.fold(buttons(model), { n: 0, items: [] }, |acc, cmd| {
+        { n: acc.n + 1, items: List.append(acc.items, Ui.action("b${U64.to_str(acc.n)}", cmd, cmd)) }
+    })
+    Ui.render_json(Ui.doc("Battleship", root, actions.items))
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
+stdio_view = |model| Str.join_with(List.concat([Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)], hud_lines(model)), "\n")
 
 # --- Records, snapshot, restore --------------------------------------------
 
@@ -753,6 +1161,12 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "shots", value: RocJson.Array(List.map(model.seats, |s| RocJson.Number(U64.to_str(List.len(s.shots))))) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+    { key: "level", value: RocJson.Number(U64.to_str(model.level)) },
+    { key: "points", value: RocJson.Number(U64.to_str(points_for(model, 0))) },
+    { key: "grade", value: RocJson.String(grade_for(model, 0)) },
+    { key: "wins", value: RocJson.Number(U64.to_str(model.wins)) },
+    { key: "losses", value: RocJson.Number(U64.to_str(model.losses)) },
+    { key: "banked", value: RocJson.Number(U64.to_str(model.banked)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
         key: "app_result",
@@ -776,6 +1190,12 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "cpu", value: RocJson.Bool(model.cpu) },
     { key: "cpu_seed", value: RocJson.Number(U64.to_str(model.cpu_seed)) },
+    { key: "level", value: RocJson.Number(U64.to_str(model.level)) },
+    { key: "wins", value: RocJson.Number(U64.to_str(model.wins)) },
+    { key: "losses", value: RocJson.Number(U64.to_str(model.losses)) },
+    { key: "banked", value: RocJson.Number(U64.to_str(model.banked)) },
+    { key: "seed", value: RocJson.Number(U64.to_str(model.seed)) },
+    { key: "starter", value: RocJson.Number(U64.to_str(model.starter)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     {
@@ -790,12 +1210,19 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     },
 ]), "{}")
 
+## Snapshots are validated against the board rules before they are
+## trusted: layouts must be legal fleets, a commitment must recompute
+## from its salt and layout, shot counts must match the phase, turn
+## and starter, and a winner or reveal must be earned by the shots.
+## Anything forged restores as a fresh game with a loud ERROR instead
+## of a free win, an early reveal or an inflated level. Legacy BSHIP1
+## snapshots without the campaign fields restore at level 1.
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
-    Err(_) => init(0)
+    Err(_) => invalid_snapshot
     Ok(obj) =>
         if RocJson.get_string_or(obj, "v", "") != "BSHIP1" {
-            init(0)
+            invalid_snapshot
         } else {
             seats = List.map(json_array_or(obj, "seats"), restore_seat)
             names = List.map(seats, |s| s.name)
@@ -803,9 +1230,9 @@ restore = |raw| match RocJson.decode(raw) {
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
             cpu = RocJson.get_bool_or(obj, "cpu", Bool.False)
             if names != seat_names or !(List.any(["setup", "play", "over"], |p| p == phase)) {
-                init(0)
+                invalid_snapshot
             } else {
-                {
+                candidate = {
                     seats: seats,
                     viewer: if cpu and viewer == "p2" { "p1" } else if viewer == "p1" or viewer == "p2" or viewer == "spectator" { viewer } else { "p1" },
                     phase: phase,
@@ -818,16 +1245,88 @@ restore = |raw| match RocJson.decode(raw) {
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     cpu: cpu,
                     cpu_seed: RocJson.get_digits_u64_or(obj, "cpu_seed", 19, 0),
+                    level: RocJson.get_digits_u64_or(obj, "level", 19, 1),
+                    wins: RocJson.get_digits_u64_or(obj, "wins", 19, 0),
+                    losses: RocJson.get_digits_u64_or(obj, "losses", 19, 0),
+                    banked: RocJson.get_digits_u64_or(obj, "banked", 19, 0),
+                    seed: RocJson.get_digits_u64_or(obj, "seed", 19, 0),
+                    starter: RocJson.get_digits_u64_or(obj, "starter", 19, 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY battleship")),
                 }
+                if valid_restored(candidate) { candidate } else { invalid_snapshot }
             }
         }
 }
 
+invalid_snapshot : Model
+invalid_snapshot = { ..init(0), last_msg: "ERROR: invalid_snapshot restored a fresh game" }
+
+valid_restored : Model -> Bool
+valid_restored = |model| {
+    p1 = seat_at(model, 0)
+    p2 = seat_at(model, 1)
+    campaign_ok = model.level >= 1 and model.level <= 9 and model.starter <= 1 and model.wins <= 100000 and model.losses <= 100000 and model.banked <= 100000000 and model.steps <= 1000000 and model.seed <= 1000000007 and model.cpu_seed <= 1000000007 and List.len(model.journal) <= 300 and (!model.cpu or model.starter == 0)
+    seats_ok = List.all(model.seats, valid_seat)
+    both_committed = p1.commit != "" and p2.commit != ""
+    sunk_p1 = fleet_sunk(p1, p2.shots)
+    sunk_p2 = fleet_sunk(p2, p1.shots)
+    salvo = opening_salvo(model)
+    first_shots = List.len(seat_at(model, model.starter).shots)
+    second_shots = List.len(seat_at(model, 1 - model.starter).shots)
+    phase_ok = match model.phase {
+        "setup" =>
+            List.is_empty(p1.shots) and List.is_empty(p2.shots) and model.winner == "" and !model.revealed and !both_committed and model.turn == model.starter and (!model.cpu or (p2.commit != "" and p1.commit == ""))
+        "play" =>
+            both_committed and model.winner == "" and !model.revealed and !sunk_p1 and !sunk_p2 and (if model.cpu {
+                model.turn == 0 and List.len(p2.shots) == List.len(p1.shots) + salvo
+            } else {
+                (model.turn == model.starter and first_shots == second_shots) or (model.turn != model.starter and first_shots == second_shots + 1)
+            })
+        _ =>
+            both_committed and (sunk_p1 != sunk_p2) and model.winner == (if sunk_p2 { "p1" } else { "p2" }) and model.turn == (if sunk_p2 { 0 } else { 1 }) and (if model.cpu {
+                if sunk_p2 { List.len(p2.shots) + 1 == List.len(p1.shots) + salvo } else { List.len(p2.shots) == List.len(p1.shots) + salvo }
+            } else if model.winner == (List.get(seat_names, model.starter) ?? "p1") {
+                first_shots == second_shots + 1
+            } else {
+                first_shots == second_shots
+            })
+    }
+    campaign_ok and seats_ok and phase_ok
+}
+
+## One seat as the game itself could have produced it: legal ships, no
+## overlaps or repeats, and either uncommitted or committed to exactly
+## this layout under a valid salt.
+valid_seat : Seat -> Bool
+valid_seat = |seat| {
+    cells = List.fold(seat.ships, [], |acc, ship| List.concat(acc, ship.cells))
+    codes_ok = List.all(seat.ships, |ship| List.count_if(seat.ships, |other| other.code == ship.code) == 1)
+    commit_ok = if seat.commit == "" {
+        seat.salt == ""
+    } else {
+        List.len(seat.ships) == List.len(fleet) and valid_salt(seat.salt) and seat.commit == commitment(seat.salt, layout_string(seat))
+    }
+    codes_ok and List.all(seat.ships, valid_ship) and unique_cells(cells) and unique_cells(seat.shots) and List.all(seat.shots, |c| c < cell_count) and commit_ok
+}
+
+valid_ship : Ship -> Bool
+valid_ship = |ship| match List.find_first(fleet, |spec| spec.code == ship.code) {
+    Err(_) => Bool.False
+    Ok(spec) => {
+        start = List.fold(ship.cells, cell_count, |acc, cell| if cell < acc { cell } else { acc })
+        horiz = List.map(RocList.indices(spec.size), |i| start + i)
+        vert = List.map(RocList.indices(spec.size), |i| start + i * side)
+        List.len(ship.cells) == spec.size and unique_cells(ship.cells) and List.all(ship.cells, |c| c < cell_count) and ((start % side + spec.size <= side and List.all(horiz, |c| List.contains(ship.cells, c))) or (start / side + spec.size <= side and List.all(vert, |c| List.contains(ship.cells, c))))
+    }
+}
+
+unique_cells : List(U64) -> Bool
+unique_cells = |cells| List.all(RocList.indices(List.len(cells)), |i| List.count_if(cells, |c| c == (List.get(cells, i) ?? cell_count)) == 1)
+
 restore_seat : RocJson -> Seat
 restore_seat = |item| {
     shots_text = RocJson.get_string_or(item, "shots", "")
-    shots = if shots_text == "" { [] } else { List.keep_if(List.map(Str.split_on(shots_text, ","), |c| RocText.digits_u64_or(c, 19, cell_count)), |c| c < cell_count) }
+    shots = if shots_text == "" { [] } else { List.map(Str.split_on(shots_text, ","), |c| RocText.digits_u64_or(c, 19, cell_count)) }
     {
         name: RocJson.get_string_or(item, "name", ""),
         ships: parse_layout(RocJson.get_string_or(item, "layout", "")),
@@ -1031,7 +1530,7 @@ expect run(both_ready, ["as p1", "fire A2", "as p2", "fire B1", "as p1", "fire A
 expect {
     finished.phase == "over"
     and finished.winner == "p1"
-    and finished.last_msg == "SUNK DESTROYER B9 WIN p1"
+    and finished.last_msg == "SUNK DESTROYER B9 WIN p1 score=3700 grade=S"
     and List.any(finished.journal, |e| e == "p1 fire E1 sunk carrier")
     and run(finished, ["as p2", "fire C1"]).last_msg == "ERROR: not_playing"
 }
@@ -1063,7 +1562,7 @@ expect {
 expect {
     m = run(init(0), ["auto 7"])
     cells = List.fold(seat_at(m, 0).ships, [], |acc, ship| List.concat(acc, ship.cells))
-    m.last_msg == "AUTO p1 ships=5/5"
+    m.last_msg == "AUTO p1 seed=7 ships=5/5"
     and List.len(cells) == 17
     and List.all(RocList.indices(17), |i| List.count_if(cells, |c| c == (List.get(cells, i) ?? 100)) == 1)
     and layout_string(seat_at(m, 0)) == layout_string(seat_at(run(init(0), ["auto 7"]), 0))
@@ -1083,10 +1582,12 @@ expect {
 }
 expect restore("not json").phase == "setup"
 
-# Reset keeps the viewer and clears the game.
+# Reset keeps the viewer and both placed fleets, uncommitted.
 expect {
     m = run(finished, ["as p2", "reset"])
-    m.phase == "setup" and m.viewer == "p2" and m.last_msg == "RESET battleship"
+    m.phase == "setup" and m.viewer == "p2" and m.last_msg == "RESET battleship fleets kept"
+    and List.len(seat_at(m, 0).ships) == 5 and List.len(seat_at(m, 1).ships) == 5
+    and seat_at(m, 0).commit == "" and List.is_empty(seat_at(m, 0).shots)
 }
 
 # --- Solo CPU mode ---------------------------------------------------------
@@ -1189,12 +1690,13 @@ expect {
     seeded = put_seat(base, { ..seat_at(base, 0), shots: List.take_first(p2_cells, 16) })
     m = run(seeded, ["as p1", "fire B9"])
     m.phase == "over" and m.winner == "p1"
-    and m.last_msg == "SUNK DESTROYER B9 WIN p1"
+    and m.last_msg == "SUNK DESTROYER B9 WIN p1 score=3700 grade=S"
     and List.is_empty(seat_at(m, 1).shots)
 }
 
-# A cpu snapshot restores as a cpu game; reset starts a fresh cpu game
-# with the next seed, ready for the human to place and ready again.
+# A cpu snapshot restores as a cpu game; reset in play forfeits (the
+# loss is recorded), starts a fresh cpu game with the next seed, and
+# keeps the human fleet ready to ready again.
 expect {
     m = run(cpu_game, ["fire A1"])
     back = restore(snapshot(m))
@@ -1202,11 +1704,216 @@ expect {
 }
 expect {
     m = run(cpu_game, ["reset"])
-    m.cpu and m.cpu_seed == 8 and m.phase == "setup" and m.viewer == "p1"
-    and seat_at(m, 1).commit != "" and List.is_empty(seat_at(m, 0).ships)
-    and Str.starts_with(m.last_msg, "RESET battleship CPU READY commit=")
+    m.cpu and m.cpu_seed == 8 and m.phase == "setup" and m.viewer == "p1" and m.losses == 1
+    and seat_at(m, 1).commit != "" and List.len(seat_at(m, 0).ships) == 5
+    and Str.starts_with(m.last_msg, "RESET battleship FORFEIT loss recorded CPU READY commit=")
+    and run(m, ["ready salt-one-11"]).phase == "play"
     and run(m, ["auto 3", "ready salt-one-11"]).phase == "play"
 }
 
 # Two-player games carry no cpu state or status segment.
 expect !both_ready.cpu and !Str.contains(status_line(both_ready), "mode=cpu")
+
+# --- Arcade layer: buttons, score, levels, strict input -------------------
+
+buttons_of : Model -> List(Str)
+buttons_of = |model| {
+    lines = Str.split_on(stdio_view(model), "\n")
+    line = match List.find_first(lines, |l| Str.starts_with(l, "Buttons: ")) {
+        Ok(found) => found
+        Err(_) => ""
+    }
+    text = List.get(Str.split_on(line, "Buttons: "), 1) ?? ""
+    if text == "" { [] } else { Str.split_on(text, " | ") }
+}
+
+## Press a button by its exact label, as the deck or text box would.
+press : Model, Str -> Model
+press = |model, label| if List.contains(buttons_of(model), label) {
+    update(model, 1, label)
+} else {
+    { ..model, last_msg: "ERROR: no such button ${label}" }
+}
+
+press_fire : Model, U64 -> Model
+press_fire = |model, idx| {
+    fire_btns = List.keep_if(buttons_of(model), |b| Str.starts_with(b, "fire "))
+    if List.is_empty(fire_btns) {
+        model
+    } else {
+        label = List.get(fire_btns, idx) ?? (List.get(fire_btns, List.len(fire_btns) - 1) ?? "")
+        press(model, label)
+    }
+}
+
+## Button-only two-player duel: the strong seat presses the suggested
+## fire button, the weak seat the sweep button, switching viewer with
+## the as button. Fuel only guards the recursion.
+button_duel : Model, U64, Bool -> Model
+button_duel = |model, fuel, p1_strong| if model.phase == "over" or fuel == 0 {
+    model
+} else {
+    shooter = List.get(seat_names, model.turn) ?? "p1"
+    if model.viewer != shooter {
+        button_duel(press(model, "as ${shooter}"), fuel - 1, p1_strong)
+    } else {
+        strong = (model.turn == 0) == p1_strong
+        button_duel(press_fire(model, if strong { 0 } else { 1 }), fuel - 1, p1_strong)
+    }
+}
+
+cpu_button_loop : Model, U64 -> Model
+cpu_button_loop = |model, fuel| if model.phase == "over" or fuel == 0 {
+    model
+} else {
+    cpu_button_loop(press_fire(model, 0), fuel - 1)
+}
+
+## The same fleets with seats swapped, for the button-only loss.
+swapped_ready : Model
+swapped_ready = run(init(0), ["as p1", "place carrier A1 v", "place battleship A3 v", "place cruiser A5 v", "place submarine A7 v", "place destroyer A9 v", "ready salt-one-11", "as p2", "place carrier A1 h", "place battleship C1 h", "place cruiser E1 h", "place submarine G1 h", "place destroyer I1 h", "ready salt-two-22"])
+
+# Every view carries GOAL, DANGER, SCORE and a verbatim Buttons row,
+# and the buttons are exactly the commands valid in that state.
+expect {
+    text = stdio_view(init(0))
+    Str.contains(text, "GOAL:") and Str.contains(text, "DANGER:") and Str.contains(text, "SCORE:")
+    and Str.contains(text, "Buttons: cpu 1 | auto 3 | as p2 | as spectator | reset")
+    and Str.contains(view(init(0)), "Buttons:")
+    and buttons_of(init(0)) == ["cpu 1", "auto 3", "as p2", "as spectator", "reset"]
+}
+expect buttons_of(run(both_ready, ["as p1"])) == ["fire A1", "as p2", "reset"]
+expect buttons_of(finished) == ["next", "reveal", "as p1", "as p2", "reset"]
+expect {
+    m = run(cpu_game, ["fire A1"])
+    Str.contains(stdio_view(m), "GOAL: sink the cpu fleet")
+    and Str.contains(stdio_view(m), "DANGER: cpu has hit")
+    and Str.contains(stdio_view(m), "Buttons: fire ")
+}
+
+# Junk is loud and changes nothing but the message, steps included.
+expect {
+    m = run(init(0), ["auto xyz"])
+    Str.starts_with(m.last_msg, "ERROR: invalid_seed") and List.is_empty(seat_at(m, 0).ships) and m.steps == 0
+}
+expect run(both_ready, ["as p1", "fire A1 junk"]).last_msg == "ERROR: usage fire <A1..J10>"
+expect run(init(0), ["cpu xyz"]).last_msg == "ERROR: invalid_seed use cpu [0-999999999]|cpu off"
+expect run(init(0), ["reset junk"]).last_msg == "ERROR: usage reset"
+expect run(init(0), ["place carrier A1"]).last_msg == "ERROR: usage place <ship> <A1..J10> h|v"
+expect Str.contains(run(init(0), ["dance"]).last_msg, "try help")
+
+# Button-only solo game: cpu, auto and ready buttons start play, then
+# the suggested fire button plays it to completion, win or lose.
+expect {
+    m1 = press(init(0), "cpu 1")
+    m2 = press(m1, List.get(buttons_of(m1), 0) ?? "")
+    m3 = press(m2, "ready salt-one-11")
+    m3.phase == "play" and cpu_button_loop(m3, 300).phase == "over"
+}
+
+# Button-only win and loss against the known fleets: suggested fire
+# sinks the vertical fleet in 22 shots for an A; sweeping while the
+# other seat plays suggested loses.
+expect {
+    m = button_duel(both_ready, 200, Bool.True)
+    m.phase == "over" and m.winner == "p1" and List.len(seat_at(m, 0).shots) == 22
+    and Str.contains(m.last_msg, "grade=A")
+}
+expect {
+    m = button_duel(swapped_ready, 200, Bool.False)
+    m.phase == "over" and m.winner == "p2"
+}
+
+# Score and grade: a perfect win is 3700 points and an S, the shut-out
+# loser scores nothing and grades F, and accuracy projects mid-game.
+expect points_for(finished, 0) == 3700 and grade_for(finished, 0) == "S"
+expect points_for(finished, 1) == 0 and grade_for(finished, 1) == "F"
+expect Str.contains(score_line(run(both_ready, ["as p1", "fire A1"])), "grade=") and Str.contains(score_line(run(both_ready, ["as p1", "fire A1"])), "(projected)")
+
+# Next after a cpu win banks the score and raises the level, keeping
+# the human fleet; next in play is refused.
+expect {
+    base = { ..both_ready, cpu: Bool.True, cpu_seed: 7 }
+    seeded = put_seat(base, { ..seat_at(base, 0), shots: List.take_first(p2_cells, 16) })
+    won = run(seeded, ["as p1", "fire B9"])
+    m = run(won, ["next"])
+    m.level == 2 and m.banked == 3700 and m.wins == 1 and m.phase == "setup"
+    and seat_at(m, 1).commit != "" and List.len(seat_at(m, 0).ships) == 5
+    and Str.starts_with(m.last_msg, "NEXT level=2 banked=3700")
+    and run(m, ["ready salt-one-11"]).phase == "play"
+    and run(cpu_game, ["next"]).last_msg == "ERROR: not_over next needs a finished game"
+}
+
+# Next after a cpu loss retries the same level with nothing banked.
+expect {
+    base = { ..both_ready, cpu: Bool.True, cpu_seed: 7 }
+    seeded = put_seat(base, { ..seat_at(base, 1), shots: [0, 1, 2, 3, 4, 20, 21, 22, 23, 40, 41, 42, 60, 61, 62, 70, 80, 90] })
+    lost = run(seeded, ["as p1", "fire A10"])
+    m = run(lost, ["next"])
+    lost.winner == "p2" and lost.losses == 1 and Str.contains(lost.last_msg, "WIN p2")
+    and m.level == 1 and m.banked == 0 and m.phase == "setup" and seat_at(m, 1).commit != ""
+}
+
+# Level 2 CPU hunts dense parity cells; level 3 opens with a salvo
+# before p1 fires, and that state restores cleanly.
+expect {
+    base = { ..both_ready, cpu: Bool.True, cpu_seed: 7, level: 2 }
+    m = run(base, ["as p1", "fire A2"])
+    cell = List.get(seat_at(m, 1).shots, 0) ?? cell_count
+    List.len(seat_at(m, 1).shots) == 1 and (cell / side + cell % side) % 2 == 0
+    and cell / side >= 1 and cell / side <= 8 and cell % side >= 1 and cell % side <= 8
+}
+expect {
+    setup = { ..run(init(0), ["cpu 7", "auto 3"]), level: 3 }
+    m = run(setup, ["ready salt-one-11"])
+    back = restore(snapshot(m))
+    m.phase == "play" and m.turn == 0 and List.len(seat_at(m, 1).shots) == 1
+    and Str.contains(m.last_msg, "CPU OPENING shots=1")
+    and back.phase == "play" and List.len(seat_at(back, 1).shots) == 1 and back.level == 3
+}
+
+# Two-player next swaps who fires first and keeps both fleets.
+expect {
+    m = run(finished, ["next"])
+    started = run(m, ["ready salt-two-22", "as p1", "ready salt-one-11"])
+    m.level == 2 and m.starter == 1 and m.viewer == "p2" and List.len(seat_at(m, 0).ships) == 5
+    and started.phase == "play" and started.turn == 1
+    and Str.ends_with(started.last_msg, " PLAY p2 fires first")
+}
+
+# Reset in setup is no forfeit; clear empties a fleet; ship names and
+# directions are case-insensitive; a second reveal changes nothing.
+expect {
+    m = run(init(0), ["cpu 7", "reset"])
+    m.losses == 0 and m.cpu_seed == 8 and m.phase == "setup"
+}
+expect {
+    m = run(init(0), ["place Carrier A1 H", "clear"])
+    m.last_msg == "CLEARED p1 ships=0/5" and List.is_empty(seat_at(m, 0).ships)
+    and run(init(0), List.concat(List.append(p1_layout, "ready salt-one-11"), ["clear"])).last_msg == "ERROR: already_ready"
+}
+expect {
+    m = run(finished, ["reveal", "reveal"])
+    m.last_msg == "NOTICE: already revealed" and List.len(m.journal) == List.len(run(finished, ["reveal"]).journal)
+}
+
+# The init seed drives cpu and auto defaults, and auto re-rolls.
+expect run(init(42), ["cpu"]).cpu_seed == 42
+expect {
+    m = run(init(42), ["auto", "auto"])
+    List.len(seat_at(m, 0).ships) == 5 and Str.contains(m.last_msg, "seed=43")
+}
+
+# Legacy snapshots restore at level 1; forged winners, levels and
+# overlapping layouts are rejected loudly instead of trusted.
+expect {
+    legacy = "{\"v\":\"BSHIP1\",\"viewer\":\"p1\",\"phase\":\"setup\",\"turn\":0,\"winner\":\"\",\"revealed\":false,\"steps\":0,\"cpu\":false,\"cpu_seed\":0,\"last_msg\":\"READY\",\"journal\":[],\"seats\":[{\"name\":\"p1\",\"layout\":\"C:;B:;R:;S:;D:\",\"shots\":\"\",\"salt\":\"\",\"commit\":\"\"},{\"name\":\"p2\",\"layout\":\"C:;B:;R:;S:;D:\",\"shots\":\"\",\"salt\":\"\",\"commit\":\"\"}]}"
+    back = restore(legacy)
+    back.phase == "setup" and back.level == 1 and back.banked == 0
+}
+expect {
+    forged = "{\"v\":\"BSHIP1\",\"viewer\":\"p1\",\"phase\":\"over\",\"turn\":0,\"winner\":\"p1\",\"revealed\":true,\"steps\":0,\"cpu\":false,\"cpu_seed\":0,\"level\":99,\"last_msg\":\"WIN\",\"journal\":[],\"seats\":[{\"name\":\"p1\",\"layout\":\"C:0,1,2,3,4;B:0,1,2,3;R:40,41,42;S:60,61,62;D:80,81\",\"shots\":\"\",\"salt\":\"\",\"commit\":\"\"},{\"name\":\"p2\",\"layout\":\"C:;B:;R:;S:;D:\",\"shots\":\"\",\"salt\":\"\",\"commit\":\"\"}]}"
+    back = restore(forged)
+    back.phase == "setup" and back.winner == "" and !back.revealed and back.level == 1
+    and Str.starts_with(back.last_msg, "ERROR: invalid_snapshot")
+}

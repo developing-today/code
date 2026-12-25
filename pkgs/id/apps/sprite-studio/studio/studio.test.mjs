@@ -418,3 +418,45 @@ test('oracle: throwing or missing setPointerCapture installs window pointerup/po
     dispatchWin('pointerup', { isPrimary: true, pointerId: 41 });
   }
 });
+
+test('oracle: F20 zoom controls scale stage width cleanly and pixel-cursor D-pad moves and paints with Undo/Redo parity', async () => {
+  const stage = getEl('stage');
+  const zoomIn = getEl('zoomIn');
+  const zoomOut = getEl('zoomOut');
+  const zoomLevel = getEl('zoomLevel');
+  const cursorToggle = getEl('cursorToggle');
+  const pixelPad = getEl('pixelPad');
+  const cursorRight = getEl('cursorRight');
+  const cursorDown = getEl('cursorDown');
+  const cursorAct = getEl('cursorAct');
+  const xy = getEl('xy');
+  const undo = getEl('undo');
+  const draw = getEl('draw');
+
+  assert.equal(zoomLevel.textContent, '100%');
+  await zoomIn.onclick();
+  assert.equal(zoomLevel.textContent, '150%');
+  assert.match(stage.style.width, /\* 1\.5\)$/);
+  await zoomOut.onclick();
+  assert.equal(zoomLevel.textContent, '100%');
+  assert.doesNotMatch(stage.style.width, /\* 1\.5\)$/);
+
+  selectBrush('Erase');
+  assert.equal(cursorAct.textContent, 'Erase');
+  selectBrush('Pen');
+  assert.equal(cursorAct.textContent, 'Paint');
+
+  await cursorToggle.onclick();
+  assert.equal(pixelPad.hidden, false);
+  const startXy = xy.textContent;
+  await cursorRight.onclick();
+  await cursorDown.onclick();
+  assert.notEqual(xy.textContent, startXy, 'D-pad movement must update pixel cursor coordinates');
+
+  draw._resetPutCount();
+  await cursorAct.onclick();
+  assert.ok(draw._getPutCount() >= 1, 'cursorAct Paint must draw onto canvas');
+  assert.equal(undo.disabled, false, 'cursorAct Paint must record an undo checkpoint');
+  await undo.onclick();
+});
+
