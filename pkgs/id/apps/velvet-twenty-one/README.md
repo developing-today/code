@@ -16,9 +16,9 @@ All chips are fictional, local to the run and have no monetary value. There are 
 
 ## Platforms and capabilities
 
-Declared in `app.toml`:
+Declared in `app.toml` (`id = "velvet-twenty-one"`, `name = "Velvet Twenty-One"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`):
 
-- Route: `/velvet-twenty-one` (`[interfaces.web]`, `mode = "adapter"`)
+- Program & web interface: `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/velvet-twenty-one"`
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/velvet-twenty-one-web.wasm`
