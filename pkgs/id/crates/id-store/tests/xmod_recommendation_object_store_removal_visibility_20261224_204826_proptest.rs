@@ -48,9 +48,10 @@ fn retention_class_strategy() -> impl Strategy<Value = RetentionClass> {
 }
 
 fn hide_directive_strategy() -> impl Strategy<Value = Option<HideDirective>> {
-    prop::option::of(("[a-z0-9_-]{1,12}", "[a-z0-9 _-]{1,24}").prop_map(
-        |(issued_by, reason)| HideDirective { issued_by, reason },
-    ))
+    prop::option::of(
+        ("[a-z0-9_-]{1,12}", "[a-z0-9 _-]{1,24}")
+            .prop_map(|(issued_by, reason)| HideDirective { issued_by, reason }),
+    )
 }
 
 fn unique_candidates_strategy(max_len: usize) -> impl Strategy<Value = Vec<Candidate>> {

@@ -264,9 +264,9 @@ impl LocatorBook {
     /// Total stored objects across all tenant namespaces in the shared bucket.
     #[must_use]
     pub fn total_objects(&self) -> usize {
-        self.tenants
-            .values()
-            .fold(0_usize, |acc, bucket| acc.saturating_add(bucket.objects.len()))
+        self.tenants.values().fold(0_usize, |acc, bucket| {
+            acc.saturating_add(bucket.objects.len())
+        })
     }
 
     /// Total stored ciphertext bytes in one tenant's namespace, for quota
@@ -322,11 +322,7 @@ impl LocatorBook {
     /// # Errors
     ///
     /// [`LocatorError::UnknownTenant`] if the tenant is not registered.
-    pub fn remove(
-        &mut self,
-        tenant: TenantId,
-        content: &ContentId,
-    ) -> Result<bool, LocatorError> {
+    pub fn remove(&mut self, tenant: TenantId, content: &ContentId) -> Result<bool, LocatorError> {
         let Some(bucket) = self.tenants.get_mut(&tenant) else {
             return Err(LocatorError::UnknownTenant(tenant));
         };

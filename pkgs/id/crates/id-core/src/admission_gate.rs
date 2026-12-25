@@ -747,7 +747,10 @@ mod gate_policy_budget_tests {
         let policy = GatePolicy::default();
         assert!(policy.admits_domain("id.events/v1"));
         for bad in ["", " ", " id.events", "id.events ", "id.events\n", "id\0"] {
-            assert!(!policy.admits_domain(bad), "bad domain {bad:?} must be rejected");
+            assert!(
+                !policy.admits_domain(bad),
+                "bad domain {bad:?} must be rejected"
+            );
         }
     }
 

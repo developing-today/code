@@ -463,16 +463,17 @@ export function layoutForStation(p) {
       }else if(stagger){
         const cols=p.y?3:4, rows=perBay/cols, row=Math.floor(i/cols)
         dx=(i%cols-(cols-1)/2)*(p.y?258:185)+(row%2?27:-27)
-        dy=(row-(rows-1)/2)*(p.y?490:270)+(i%2?23:-23)
+        dy=(row-(rows-1)/2)*(p.y?490:266)+(i%2?(p.y?23:16):(p.y?-23:-16))
       }else{
-        const radius=p.y?282:i<8?318:133
+        const radius=p.y?282:i<8?307:130
         const angle=phase+2*Math.PI*i/(p.y?6:i<8?8:4)+(i>=8?Math.PI/8:0)
         dx=radius*Math.cos(angle)
         dy=radius*Math.sin(angle)
       }
       if(transpose)[dx,dy]=[dy,dx]
-      const x=482+Math.round(dx)+next(19)-9+(p.y?ring*6:0)
-      const y=465+Math.round(dy)+next(19)-9+(p.y?ring*6:0)
+      const jitter=p.y?19:15, halfJitter=jitter>>1
+      const x=482+Math.round(dx)+next(jitter)-halfJitter+(p.y?ring*6:0)
+      const y=(p.y?465:500)+Math.round(dy)+next(jitter)-halfJitter+(p.y?ring*6:0)
       points.push([right?x:-x,south?y:-y])
     }
     for(let i=0;i<perBay;i++){

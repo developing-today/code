@@ -5,11 +5,11 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::agent_delegation::AgentId;
 use id_caps::admission_lock::{
     AdmissionFacts, LockError, LockExpr, NoLocks, Verb, decode_key_hex, evaluate, scope_by_name,
     validate_lock,
 };
+use id_caps::agent_delegation::AgentId;
 use id_caps::portal::{
     MAX_PORTAL_MESSAGE_BYTES, PORTAL_RATE_LIMIT, PORTAL_RATE_WINDOW_MS, PortalGrants,
     PortalRateWindow, PortalRefusal, check_portal_message,

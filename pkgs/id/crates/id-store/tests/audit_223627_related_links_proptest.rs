@@ -43,8 +43,10 @@ fn relation_strategy() -> impl Strategy<Value = String> {
 
 fn link_target_strategy() -> impl Strategy<Value = LinkTarget> {
     prop_oneof![
-        any::<[u8; 32]>()
-            .prop_map(|digest| LinkTarget::ContentRef(ContentId::new(HashProfile::RawBlake3_256, digest))),
+        any::<[u8; 32]>().prop_map(|digest| LinkTarget::ContentRef(ContentId::new(
+            HashProfile::RawBlake3_256,
+            digest
+        ))),
         any::<[u8; 32]>().prop_map(|digest| {
             LinkTarget::SnapshotRef(EnvelopeId::from_content_id(ContentId::new(
                 HashProfile::RawBlake3_256,

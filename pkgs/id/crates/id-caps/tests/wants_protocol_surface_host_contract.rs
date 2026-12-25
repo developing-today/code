@@ -285,9 +285,14 @@ fn poisoned_host_refuses_writes_audits_event_allows_reads_and_recovers_on_restar
     let crashed = std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                host.write(&editor(1), &plan_id(), T0, |_| -> Result<(), SurfaceError> {
-                    std::panic::resume_unwind(Box::new("simulated mid-write crash"))
-                })
+                host.write(
+                    &editor(1),
+                    &plan_id(),
+                    T0,
+                    |_| -> Result<(), SurfaceError> {
+                        std::panic::resume_unwind(Box::new("simulated mid-write crash"))
+                    },
+                )
             })
             .join()
     });

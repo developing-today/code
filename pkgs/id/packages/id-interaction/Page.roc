@@ -174,6 +174,30 @@ Page := {}.{
             }
         }
     }
+
+    ## Total number of pages required for `total` rows at `size` rows per page (`0` when empty).
+    page_count : U64, U64 -> Try(U64, [ZeroSize])
+    page_count = |total, size| {
+        if size == 0 {
+            Err(ZeroSize)
+        } else if total == 0 {
+            Ok(0)
+        } else {
+            Ok(((total - 1) / size) + 1)
+        }
+    }
+
+    ## Inclusive index of the final visible row in this window, or `Err(EmptyWindow)` when empty.
+    last_row : Window -> Try(U64, [EmptyWindow])
+    last_row = |w| if w.end <= w.start { Err(EmptyWindow) } else { Ok(w.end - 1) }
+
+    ## True when `size > 0` and this window displays a complete page of `size` rows.
+    is_full : Window, U64 -> Bool
+    is_full = |w, size| size > 0 and Page.count(w) == size
+
+    ## True when the inclusive row range `[first, last]` is non-empty and completely inside this window.
+    contains_range : Window, U64, U64 -> Bool
+    contains_range = |w, first, last| first <= last and first >= w.start and last < w.end
 }
 
 expect match Page.window(0, 10, 0) {
@@ -260,5 +284,28 @@ expect match (Page.window(0, 10, 0), Page.window(8, 10, 0), Page.window(40, 10, 
             and Page.clamp_row(mid, 3) == Ok(10)
             and Page.clamp_row(mid, 14) == Ok(14)
             and Page.clamp_row(mid, 99) == Ok(19)
+    _ => Bool.False
+}
+
+expect Page.page_count(0, 10) == Ok(0)
+expect Page.page_count(25, 10) == Ok(3)
+expect Page.page_count(20, 10) == Ok(2)
+expect Page.page_count(25, 0) == Err(ZeroSize)
+
+expect match (Page.window(0, 10, 0), Page.window(25, 10, 1), Page.window(25, 10, 2)) {
+    (Ok(empty), Ok(mid), Ok(tail)) =>
+        Page.last_row(empty) == Err(EmptyWindow)
+            and Page.last_row(mid) == Ok(19)
+            and Page.last_row(tail) == Ok(24)
+            and !Page.is_full(empty, 10)
+            and !Page.is_full(empty, 0)
+            and Page.is_full(mid, 10)
+            and !Page.is_full(tail, 10)
+            and Page.contains_range(mid, 10, 19)
+            and Page.contains_range(mid, 12, 12)
+            and !Page.contains_range(mid, 15, 12)
+            and !Page.contains_range(mid, 9, 15)
+            and !Page.contains_range(mid, 15, 20)
+            and !Page.contains_range(empty, 0, 0)
     _ => Bool.False
 }

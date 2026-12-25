@@ -26,7 +26,13 @@ fn make_genesis(seed: [u8; 32], day: u64, code_xor: u8) -> GenesisArtefacts {
     let identity = key.verifying_key().to_bytes();
     let codes =
         GeneratedRecoveryCodes::from_entropy(&identity, |slot| [code_xor ^ slot.index(); 13]);
-    GenesisArtefacts::sign(&key, CustodyVariant::B, &codes, AdvisoryDay::containing(day)).unwrap()
+    GenesisArtefacts::sign(
+        &key,
+        CustodyVariant::B,
+        &codes,
+        AdvisoryDay::containing(day),
+    )
+    .unwrap()
 }
 
 proptest! {

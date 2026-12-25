@@ -17,11 +17,11 @@ use id_worlds::world_fixture::{
     FIXTURE_VERSION, FixtureEvent, FixtureHeader, RecordSnapshot, check_module, decode, encode,
     first_divergence,
 };
-use serde_json::json;
 use id_worlds::world_functions::{
     BoundaryOutcome, FunctionRegistry, InstantiateOutcome, RejectionReason, RestoreOutcome,
 };
 use proptest::prelude::*;
+use serde_json::json;
 
 fn make_artifact(function: &str, bytes: &[u8]) -> (FunctionBinding, FunctionArtifact) {
     let iface = FunctionInterface::new(
