@@ -21,6 +21,9 @@ max_pixels = 100000000
 default_blake3 : Str
 default_blake3 = "4f9e8b2c1a7d3e6f0a5b8c9d2e4f1a3b7c6d5e8f9a0b1c2d3e4f5a6b7c8d9e0f"
 
+help_text : Str
+help_text = "HELP (?/help): info | zoom +|-|reset|<25-800> | pan left|right|up|down|reset | ladder kitty|sixel|halfblock|ascii | display text|auto | inspect <mime> <header> <w> <h> | quit"
+
 Model : {
     title : Str,
     format : Str,
@@ -108,6 +111,8 @@ update = |model, _pid, raw_ev| {
             } else if cmd == "info" or cmd == "status" {
                 msg = "INFO ${model.title} ${model.format} ${U64.to_str(model.width)}x${U64.to_str(model.height)} EXIF colorSpace=${model.color_space} camera=${model.camera} orientation=${model.orientation} BLAKE3=${model.blake3} ZOOM: ${U64.to_str(model.zoom_pct)}% PAN: ${I64.to_str(model.pan_x)},${I64.to_str(model.pan_y)}"
                 with_msg(model, msg)
+            } else if cmd == "help" or cmd == "?" {
+                { ..model, last_msg: help_text }
             } else if cmd == "zoom" {
                 next_z = if arg0_low == "+" or arg0_low == "in" {
                     z = model.zoom_pct + 50
@@ -460,6 +465,7 @@ render_semantic = |model, _w, _h| {
             Ui.button("pan up", "Pan Up"),
             Ui.button("pan down", "Pan Down"),
             Ui.button("pan reset", "Pan Reset"),
+            Ui.button("help", "Help"),
         ],
     )
 
@@ -517,6 +523,7 @@ render_semantic = |model, _w, _h| {
         Ui.action("zoom_out", "zoom -", "Zoom Out"),
         Ui.action("pan_right", "pan right", "Pan Right"),
         Ui.action("info", "info", "Inspect EXIF and BLAKE3"),
+        Ui.action("help", "help", "Show Commands Help"),
     ]
 
     Ui.render_json(Ui.doc("Image Viewer - ${model.title}", root, actions))
@@ -908,4 +915,27 @@ expect {
     and legacy.ladder == "ascii"
     and !Str.contains(stdio_view(legacy), "\u(2588)")
     and auto_again.ladder == "halfblock"
+}
+
+# Oracle: help, ?, and /help display accurate command guidance without mutating
+# steps, zoom, pan, ladder, display mode, or inspection state, with zero ESC bytes.
+expect {
+    m1 = update(update(init(0), 1, "zoom +"), 1, "pan right")
+    h1 = update(m1, 1, "help")
+    h2 = update(m1, 1, "?")
+    h3 = update(m1, 1, "/help")
+    h1 == h2
+    and h2 == h3
+    and h1.last_msg == help_text
+    and h1.steps == m1.steps
+    and h1.zoom_pct == m1.zoom_pct
+    and h1.pan_x == m1.pan_x
+    and h1.pan_y == m1.pan_y
+    and h1.ladder == m1.ladder
+    and h1.display_mode == m1.display_mode
+    and h1.inspect_ok == m1.inspect_ok
+    and !Line.has_escape(stdio_view(h1))
+    and Str.contains(stdio_view(h1), "HELP (?/help):")
+    and Str.contains(view(h1), "\"id\":\"help\"")
+    and snapshot(restore(snapshot(h1))) == snapshot(h1)
 }

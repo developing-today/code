@@ -13,6 +13,8 @@ Model : {
     score : U64,
     streak : U64,
     notice : Str,
+    paused : Bool,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -33,7 +35,7 @@ Game := {}.{
 
 
 init : U64 -> Model
-init = |_seed| { x: 2, y: 1, aim: ">", frame: 0, bells: 0, lives: 3, score: 0, streak: 0, notice: "Land on * to ring the next bell" }
+init = |_seed| { x: 2, y: 1, aim: ">", frame: 0, bells: 0, lives: 3, score: 0, streak: 0, notice: "Land on * to ring the next bell", paused: Bool.False, show_help: Bool.False }
 
 center : U64 -> U64
 center = |n|
@@ -65,7 +67,7 @@ over = |m| m.bells == 5 or m.lives == 0
 
 tick : Model -> Model
 tick = |m|
-    if m.frame == 0 or over(m) {
+    if m.frame == 0 or over(m) or m.paused {
         m
     } else {
         x = if m.aim == "<" and m.x > 0 { m.x - 1 }
@@ -105,18 +107,28 @@ tick = |m|
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" {
+    if key == "reset" or key == "RESET" {
         init(0)
+    } else if key == "help" or key == "Help" or key == "HELP" or key == "?" {
+        { ..m, show_help: !m.show_help }
     } else if over(m) {
         m
+    } else if key == "p" or key == "P" {
+        { ..m, paused: !m.paused }
+    } else if key == "pause" or key == "Pause" or key == "PAUSE" {
+        { ..m, paused: Bool.True }
+    } else if key == "resume" or key == "Resume" or key == "RESUME" {
+        { ..m, paused: Bool.False }
+    } else if m.paused {
+        m
     } else if key == "d" {
-        { ..m, aim: ">" }
+        { ..m, aim: ">", show_help: Bool.False }
     } else if key == "a" {
-        { ..m, aim: "<" }
+        { ..m, aim: "<", show_help: Bool.False }
     } else if key == "s" {
-        { ..m, aim: "|" }
+        { ..m, aim: "|", show_help: Bool.False }
     } else if (key == "x" or key == "w") and m.frame == 0 {
-        { ..m, frame: 1 }
+        { ..m, frame: 1, show_help: Bool.False }
     } else if key == "tick" {
         tick(m)
     } else if List.len(Str.to_utf8(key)) <= 512 {
@@ -149,6 +161,7 @@ status : Model -> Str
 status = |m|
     if m.bells == 5 { "Summit reached!  reset to replay" }
     else if m.lives == 0 { "Out of lives.  reset to retry" }
+    else if m.paused { "PAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" }
     else if m.frame == 0 { m.notice }
     else if m.frame <= 3 { "Rising" }
     else { "Falling" }
@@ -159,7 +172,9 @@ view = |m| {
         line = List.fold(cols, "", |s, x| "${s}${glyph(m, x, y)}")
         "${acc}\n|${line}|"
     })
-    "BELLHOP PEAK   ${m.bells.to_str()}/5   ${m.score.to_str()} pts\nLives ${m.lives.to_str()}   Streak x${m.streak.to_str()}   Aim ${m.aim}${board}\n|~~~~~~~~~~~~~~~~~|\n${status(m)}\na/d steer  s brake  x jump"
+    paused_note = if m.paused { "  PAUSED" } else { "" }
+    help_line = if m.show_help { "\nHelp: a/d steer left/right, s brake straight, x/w jump to *, p pause, ? help, reset restarts." } else { "" }
+    "BELLHOP PEAK   ${m.bells.to_str()}/5   ${m.score.to_str()} pts${paused_note}\nLives ${m.lives.to_str()}   Streak x${m.streak.to_str()}   Aim ${m.aim}${board}\n|~~~~~~~~~~~~~~~~~|\n${status(m)}${help_line}\nControls: a/d steer  s brake  x/w jump  p pause  ? help  reset"
 }
 
 layout : Model, U64, U64 -> Str
@@ -167,16 +182,20 @@ layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
 wants = |m|
-    if over(m) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${(320 - 20 * m.bells).to_str()}\"],\"requests\":[]}" }
+    if over(m) or m.paused { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${(320 - 20 * m.bells).to_str()}\"],\"requests\":[]}" }
 
 records : Model -> Str
 records = |m| {
     outcome = if m.bells == 5 { "won" } else if m.lives == 0 { "lost" } else { "in_progress" }
-    "{\"bells\":${m.bells.to_str()},\"lives\":${m.lives.to_str()},\"app_result\":{\"app_id\":\"bellhop-peak\",\"result_kind\":\"completion\",\"players\":[\"courier\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"${m.bells.to_str()} of 5 bells rung\"}}"
+    paused_json = if m.paused { "true" } else { "false" }
+    "{\"bells\":${m.bells.to_str()},\"lives\":${m.lives.to_str()},\"paused\":${paused_json},\"app_result\":{\"app_id\":\"bellhop-peak\",\"result_kind\":\"completion\",\"players\":[\"courier\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"${m.bells.to_str()} of 5 bells rung\"}}"
 }
 
 snapshot : Model -> Str
-snapshot = |m| "{\"v\":2,\"x\":${m.x.to_str()},\"y\":${m.y.to_str()},\"aim\":\"${m.aim}\",\"frame\":${m.frame.to_str()},\"bells\":${m.bells.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"streak\":${m.streak.to_str()},\"notice\":\"${m.notice}\"}"
+snapshot = |m| {
+    paused_field = if m.paused { ",\"paused\":true" } else { "" }
+    "{\"v\":2,\"x\":${m.x.to_str()},\"y\":${m.y.to_str()},\"aim\":\"${m.aim}\",\"frame\":${m.frame.to_str()},\"bells\":${m.bells.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"streak\":${m.streak.to_str()},\"notice\":\"${m.notice}\"${paused_field}}"
+}
 
 snapshot_v1 = |m| "{\"v\":1,\"x\":${m.x.to_str()},\"y\":${m.y.to_str()},\"aim\":\"${m.aim}\",\"frame\":${m.frame.to_str()},\"bells\":${m.bells.to_str()},\"lives\":${m.lives.to_str()}}"
 
@@ -189,9 +208,9 @@ valid = |m| {
     if !bounded or !facing {
         Bool.False
     } else if m.bells == 5 {
-        m.frame == 0 and m.lives > 0 and floor_at(m.x, m.y) == 5
+        !m.paused and m.frame == 0 and m.lives > 0 and floor_at(m.x, m.y) == 5
     } else if m.lives == 0 {
-        m.frame == 0 and m.x == center(m.bells) and m.y == 1 + m.bells * 2
+        !m.paused and m.frame == 0 and m.x == center(m.bells) and m.y == 1 + m.bells * 2
     } else if m.frame <= 1 {
         floor_at(m.x, m.y) <= m.bells
     } else {
@@ -206,12 +225,17 @@ valid = |m| {
 
 restore : Str -> Model
 restore = |text|
-    if List.len(Str.to_utf8(text)) > 220 {
+    if List.len(Str.to_utf8(text)) > 260 {
         init(0)
     } else {
         match RocJson.decode(text) {
             Err(_) => init(0)
             Ok(doc) => {
+                paused_ok = !RocJson.has_key(doc, "paused") or match RocJson.get_bool(doc, "paused") {
+                    Ok(_) => Bool.True
+                    Err(_) => Bool.False
+                }
+                paused = RocJson.get_bool_or(doc, "paused", Bool.False)
                 m = {
                     x: RocJson.get_number_u64_or(doc, "x", 255),
                     y: RocJson.get_number_u64_or(doc, "y", 255),
@@ -222,8 +246,10 @@ restore = |text|
                     score: RocJson.get_number_u64_or(doc, "score", 0),
                     streak: RocJson.get_number_u64_or(doc, "streak", 0),
                     notice: RocJson.get_string_or(doc, "notice", "Land on * to ring the next bell"),
+                    paused,
+                    show_help: Bool.False,
                 }
-                if valid(m) and (snapshot(m) == text or snapshot_v1(m) == text) { m } else { init(0) }
+                if paused_ok and valid(m) and (snapshot(m) == text or (!m.paused and snapshot_v1(m) == text)) { m } else { init(0) }
             }
         }
     }
@@ -269,3 +295,44 @@ expect restore(snapshot({ ..third, x: 80 })) == init(0)
 expect restore(snapshot({ ..third, y: 12, frame: 1 })) == init(0)
 expect restore(snapshot(summit)) == summit
 expect List.fold(List.concat(miss, route), third, |m, key| restore(snapshot(update(m, 1, key)))) == { ..summit, lives: 2, score: 950, streak: 2, notice: "PERFECT bell! +200 (streak x2)" }
+
+# Oracle: pause freezes flight ticks and controls, drops time.tick subscription,
+# persists across snapshot/restore with strict bool validation, and reset clears it.
+expect {
+    flying = play(init(0), ["x", "tick"])
+    paused = update(flying, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    helped = update(paused, 1, "help")
+    closed = update(helped, 1, "?")
+    p_snap = snapshot(paused)
+    bad_num = Str.replace_first(p_snap, "\"paused\":true", "\"paused\":123")
+    bad_str = Str.replace_first(p_snap, "\"paused\":true", "\"paused\":\"true\"")
+    bad_null = Str.replace_first(p_snap, "\"paused\":true", "\"paused\":null")
+    forged_won = snapshot({ ..summit, paused: Bool.True })
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 1, "{\"cap\":\"time.tick\"}") == paused
+        and update(paused, 1, "a") == paused
+        and wants(paused) == "{}"
+        and Str.contains(wants(flying), "time.tick")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and Str.contains(view(paused), "Controls:")
+        and Str.contains(records(paused), "\"paused\":true")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(p_snap) == paused
+        and restore(bad_num) == init(0)
+        and restore(bad_str) == init(0)
+        and restore(bad_null) == init(0)
+        and restore(forged_won) == init(0)
+        and update(paused, 1, "reset") == init(0)
+        and update(summit, 1, "pause") == summit
+}

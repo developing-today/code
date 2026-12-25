@@ -231,19 +231,6 @@ StepClock := {}.{
         }
     }
 
-    ## Whether the clock is currently paused.
-    is_paused : ClockState -> Bool
-    is_paused = |state| state.paused
-
-    ## Count of ticks advanced in normal Play mode (excluding NextTick steps).
-    play_ticks : ClockState -> U64
-    play_ticks = |state|
-        if state.ticks >= state.next_tick_count {
-            state.ticks - state.next_tick_count
-        } else {
-            0
-        }
-
     ## Whether any NextTick assist steps have been taken on this clock.
     is_assisted : ClockState -> Bool
     is_assisted = |state| state.next_tick_count > 0

@@ -55,8 +55,8 @@ history`, and verifies `hash`; on any failure it falls back to `init(0)`.
 
 ## Manifest and capabilities
 
-In `app.toml`, `nurikabe` declares `primary_genre = "indie"`,
-`genres = ["indie", "strategy"]`, `route = "/nurikabe"` (`mode = "adapter"`),
+In `app.toml`, `nurikabe` declares `version = "0.1.0"`, `primary_genre = "indie"`,
+`genres = ["indie", "strategy"]`, `[program]` (`kind = "roc-world"`, `source = "program/"`), `route = "/nurikabe"` (`mode = "adapter"`),
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`,
 `line_mode = true`, `wasm_bundle = "web/nurikabe-web.wasm"`, `purity = "pure"`,
@@ -64,8 +64,7 @@ and `permissions = []`. `wants` returns `{"v":1,"subscribe":[],"requests":[]}`.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path;
-`game/Game.roc` contains 14 `expect` checks):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 17 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/nurikabe/game/main.roc

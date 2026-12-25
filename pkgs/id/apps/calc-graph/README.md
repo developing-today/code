@@ -37,7 +37,7 @@ Below the plot the app lists up to four roots in the window, found where a sampl
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 61 `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 68 `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/calc-graph/core/main.roc
@@ -49,3 +49,7 @@ printf 'plot x^2 - 2
 ```
 
 Build outputs (`program/calc-graph.wasm`, `web/calc-graph-web.wasm`, and `stdio/calc-graph-stdio`) are gitignored.
+
+## Challenge mode
+
+`challenge` starts a scored root-target round (plot a quadratic with roots exactly -2 and 2, then other root, reciprocal and cubic rounds). Plot freely, then `check` submits the plot: a wrong check costs one of 3 lives, `hint` costs 25 points, winning banks 100 + 25 per remaining life, and `next` escalates after a win or retries after a loss. The view declares `[Challenge] [Check] [Hint] [Next] [Help]` buttons for the default-controls deck, auto text box and Quake terminal; challenge state is in records and snapshots (legacy snapshots restore calculator-only).

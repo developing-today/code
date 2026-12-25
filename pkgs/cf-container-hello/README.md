@@ -9,6 +9,10 @@ byte-for-byte into our account registry as `hello-world:v1`).
 Routes:
 
 - `/` — singleton HelloContainer (official image, default instance type)
+- `/name/<name>` — named HelloContainer instance via
+  `getContainer(env.HELLO_CONTAINER, name)` with URL-decoded `<name>`
+  (returns HTTP 400 `{"error":"malformed percent-encoding in name"}`
+  on malformed percent-encoding; `#2720`)
 - `/lite` — HelloLite (official image, instance_type "lite")
 - `/probe` — CrawlerProbe: the Lab Ops Hub crawler image inside a fresh
   container application (the isolation probe that split "our image" from

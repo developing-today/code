@@ -17,7 +17,8 @@ import lib.RocText
 # paddle for solo play (it tracks the ball on alternate ticks while
 # the ball comes its way; manual i/k still overrides), a
 # click on a court row moves the paddle on that half to centre on it, and
-# "time.tick" events (or "tick") advance the ball. "reset" starts again.
+# "time.tick" events (or "tick") advance the ball. "p"/"pause"/"resume"
+# toggles pause, "help"/"?" toggles controls help, and "reset" starts again.
 
 Model : {
     seed : U64,
@@ -32,6 +33,8 @@ Model : {
     right_score : U64,
     ticks : U64,
     cpu : Bool,
+    paused : Bool,
+    show_help : Bool,
 }
 
 Game := {}.{
@@ -86,7 +89,7 @@ init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
     rng = Rng.step(start)
-    { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0, cpu: Bool.True }
+    { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0, cpu: Bool.True, paused: Bool.False, show_help: Bool.False }
 }
 
 over : Model -> Bool
@@ -97,7 +100,17 @@ update = |model, _pid, ev| {
     trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
+    } else if trimmed == "help" or trimmed == "Help" or trimmed == "HELP" or trimmed == "?" {
+        { ..model, show_help: !model.show_help }
     } else if over(model) {
+        model
+    } else if trimmed == "p" or trimmed == "P" {
+        { ..model, paused: !model.paused }
+    } else if trimmed == "pause" or trimmed == "Pause" or trimmed == "PAUSE" {
+        { ..model, paused: Bool.True }
+    } else if trimmed == "resume" or trimmed == "Resume" or trimmed == "RESUME" {
+        { ..model, paused: Bool.False }
+    } else if model.paused {
         model
     } else {
         match RocJson.decode(trimmed) {
@@ -118,15 +131,15 @@ key = |model, k|
     if k == "tick" {
         tick(model)
     } else if k == "c" or k == "cpu" {
-        { ..model, cpu: !model.cpu }
+        { ..model, cpu: !model.cpu, show_help: Bool.False }
     } else if k == "w" or k == "up" or k == "\u(1b)[A" {
-        { ..model, left_top: raise(model.left_top) }
+        { ..model, left_top: raise(model.left_top), show_help: Bool.False }
     } else if k == "s" or k == "down" or k == "\u(1b)[B" {
-        { ..model, left_top: lower(model.left_top) }
+        { ..model, left_top: lower(model.left_top), show_help: Bool.False }
     } else if k == "i" or k == "right-up" {
-        { ..model, right_top: raise(model.right_top) }
+        { ..model, right_top: raise(model.right_top), show_help: Bool.False }
     } else if k == "k" or k == "right-down" {
-        { ..model, right_top: lower(model.right_top) }
+        { ..model, right_top: lower(model.right_top), show_help: Bool.False }
     } else {
         model
     }
@@ -168,9 +181,9 @@ click = |model, doc| {
         raised = if row < 2 { 0 } else { row - 2 }
         top = if raised > lowest_top { lowest_top } else { raised }
         if cx < centre_x {
-            { ..model, left_top: top }
+            { ..model, left_top: top, show_help: Bool.False }
         } else {
-            { ..model, right_top: top }
+            { ..model, right_top: top, show_help: Bool.False }
         }
     }
 }
@@ -241,7 +254,8 @@ view = |model| {
     } else {
         ""
     }
-    head = "left ${model.left_score.to_str()} right ${model.right_score.to_str()}${winner}"
+    paused_note = if model.paused { " PAUSED" } else { "" }
+    head = "left ${model.left_score.to_str()} right ${model.right_score.to_str()}${winner}${paused_note}"
     finished = over(model)
     court = List.fold(
         rows,
@@ -269,7 +283,9 @@ view = |model| {
         },
     )
     cpu_label = if model.cpu { "CPU on" } else { "CPU off" }
-    "${head}${court}\n[^][v] W/S left, I/K right, [C] ${cpu_label}, first to 5, T=${model.ticks.to_str()}"
+    pause_line = if model.paused { "\nPAUSED  [Resume] P/resume  [Reset] reset  [Help] ?" } else { "" }
+    help_line = if model.show_help { "\nHelp: W/S or arrows move left paddle; I/K right; C toggles CPU; click half to align; first to 5; P pause; ? help; reset restarts." } else { "" }
+    "${head}${court}${pause_line}${help_line}\nControls: [^][v] W/S left, I/K right, [C] ${cpu_label}, P pause, ? help, reset, first to 5, T=${model.ticks.to_str()}"
 }
 
 columns : List(U64)
@@ -278,13 +294,16 @@ columns = List.map_with_index(List.repeat("", 40), |_z, i| i)
 rows : List(U64)
 rows = List.map_with_index(List.repeat("", 20), |_z, i| i)
 
-## The ball moves on the host's tick clock.
+## The ball moves on the host's tick clock while active and unpaused.
 wants : Model -> Str
-wants = |model| {
-    pace = (model.left_score + model.right_score) * 6
-    ms = 100 - (if pace > 40 { 40 } else { pace })
-    "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
-}
+wants = |model|
+    if model.paused or over(model) {
+        "{}"
+    } else {
+        pace = (model.left_score + model.right_score) * 6
+        ms = 100 - (if pace > 40 { 40 } else { pace })
+        "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
+    }
 
 ## This program renders the same layout at any viewport.
 layout : Model, U64, U64 -> Str
@@ -311,6 +330,7 @@ records = |model| {
         RocJson.Object([
             { key: "scores", value: RocJson.Object([{ key: "left", value: RocJson.Number(model.left_score.to_str()) }, { key: "right", value: RocJson.Number(model.right_score.to_str()) }]) },
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
+            { key: "paused", value: RocJson.Bool(model.paused) },
             { key: "winner", value: RocJson.String(winner) },
             {
                 key: "app_result",
@@ -329,13 +349,14 @@ records = |model| {
 ## A snapshot is fixed width: both paddles' top rows, the ball's column and
 ## row as two digits each, its directions (1 for right and down), both
 ## scores, the ticks as ten digits, then the generator state and the seed
-## as twenty digits each.
+## as twenty digits each, CPU flag (byte 62), and optional pause flag (byte 63).
 snapshot : Model -> Str
 snapshot = |model| {
     right = if model.rightward "1" else "0"
     down = if model.downward "1" else "0"
     cpu_digit = if model.cpu "1" else "0"
-    "${RocText.zero_pad(model.left_top, 2)}${RocText.zero_pad(model.right_top, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${RocText.zero_pad(model.ticks, 10)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${cpu_digit}"
+    pause_tail = if model.paused "1" else ""
+    "${RocText.zero_pad(model.left_top, 2)}${RocText.zero_pad(model.right_top, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${RocText.zero_pad(model.ticks, 10)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${cpu_digit}${pause_tail}"
 }
 
 ## A snapshot is only taken back if play could leave it: paddles and ball
@@ -358,12 +379,14 @@ restore = |text| {
     scores_ok = left_score <= winning_score and right_score <= winning_score and (left_score < winning_score or right_score < winning_score)
     playing = left_score < winning_score and right_score < winning_score
     ball_ok = x < width and y < height and (!playing or (x >= 1 and x <= right_column))
-    cpu_digit = if List.len(bytes) == 63 { digit_at(bytes, 62) } else { 0 }
-    shape_ok = (List.len(bytes) == 62 or List.len(bytes) == 63) and left_top <= lowest_top and right_top <= lowest_top and right <= 1 and down <= 1 and rng != 0 and cpu_digit <= 1
+    cpu_digit = if List.len(bytes) >= 63 { digit_at(bytes, 62) } else { 0 }
+    pause_digit = if List.len(bytes) == 64 { digit_at(bytes, 63) } else { 0 }
+    pause_ok = pause_digit <= 1 and (pause_digit == 0 or playing)
+    shape_ok = (List.len(bytes) == 62 or List.len(bytes) == 63 or List.len(bytes) == 64) and left_top <= lowest_top and right_top <= lowest_top and right <= 1 and down <= 1 and rng != 0 and cpu_digit <= 1 and pause_ok
     if !shape_ok or !scores_ok or !ball_ok {
         init(0)
     } else {
-        { seed: seed, rng: rng, left_top: left_top, right_top: right_top, x: x, y: y, rightward: right == 1, downward: down == 1, left_score: left_score, right_score: right_score, ticks: ticks, cpu: cpu_digit == 1 }
+        { seed: seed, rng: rng, left_top: left_top, right_top: right_top, x: x, y: y, rightward: right == 1, downward: down == 1, left_score: left_score, right_score: right_score, ticks: ticks, cpu: cpu_digit == 1, paused: pause_digit == 1, show_help: Bool.False }
     }
 }
 
@@ -409,7 +432,7 @@ run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 tick_ev = "{\"cap\":\"time.tick\",\"now\":100,\"interval\":100}"
 
 expect snapshot(init(3)) == "080820101100000000000000000000003246809283000000000000000000031"
-expect view(init(3)) == "left 0 right 0\n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n #                  :                 # \n #                                    # \n #                  O                 # \n #                                    # \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n[^][v] W/S left, I/K right, [C] CPU on, first to 5, T=0"
+expect view(init(3)) == "left 0 right 0\n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n #                  :                 # \n #                                    # \n #                  O                 # \n #                                    # \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \n                    :                   \n                                        \nControls: [^][v] W/S left, I/K right, [C] CPU on, P pause, ? help, reset, first to 5, T=0"
 
 # Paddles move one row per key and stop at the walls.
 expect run(3, ["w"]).left_top == 7 and run(3, ["s"]).left_top == 9
@@ -511,6 +534,46 @@ solo_step = |model| {
 
 expect {
     solo = List.fold(List.repeat("", 283), init(3), |m, _z| solo_step(m))
+    mid = List.fold(List.repeat("", 260), init(3), |m, _z| solo_step(m))
     solo.left_score == 4 and solo.right_score == 5 and over(solo)
-    and Str.contains(wants(solo), "time.tick:60")
+    and wants(solo) == "{}"
+    and Str.contains(wants(mid), "time.tick:60")
+}
+
+# Oracle: pause freezes ticks/keys/clicks, drops time.tick subscription,
+# round-trips via 64-byte snapshot, rejects invalid/forged pause flag, and help toggles cleanly.
+expect {
+    running = run(3, ["tick", "tick"])
+    paused = update(running, 1, "pause")
+    resumed = update(paused, 1, "resume")
+    toggled = update(resumed, 1, "P")
+    untoggled = update(toggled, 1, "p")
+    helped = update(paused, 1, "help")
+    closed = update(helped, 1, "?")
+    p_snap = snapshot(paused)
+    bad_digit = "${snapshot(running)}2"
+    forged_won = snapshot({ ..left_win, paused: Bool.True })
+    paused.paused
+        and !resumed.paused
+        and toggled.paused
+        and !untoggled.paused
+        and update(paused, 1, "tick") == paused
+        and update(paused, 1, tick_ev) == paused
+        and update(paused, 1, "w") == paused
+        and update(paused, 1, click_release("2", "5")) == paused
+        and wants(paused) == "{}"
+        and Str.contains(wants(running), "time.tick:100")
+        and Str.contains(view(paused), "PAUSED")
+        and Str.contains(view(paused), "[Resume]")
+        and Str.contains(view(paused), "Controls:")
+        and Str.contains(records(paused), "\"paused\":true")
+        and helped.paused and helped.show_help
+        and Str.contains(view(helped), "Help:")
+        and Str.contains(view(helped), "PAUSED")
+        and closed == paused
+        and restore(p_snap) == paused
+        and restore(bad_digit) == init(0)
+        and restore(forged_won) == init(0)
+        and update(paused, 1, "reset") == init(3)
+        and update(left_win, 1, "pause") == left_win
 }

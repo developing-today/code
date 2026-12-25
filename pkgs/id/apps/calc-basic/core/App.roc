@@ -34,6 +34,7 @@ Model : {
     mem : Dec,
     tape : List(Entry),
     steps : U64,
+    game : Str,
     last_msg : Str,
 }
 
@@ -77,10 +78,10 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { ans: 0.0, mem: 0.0, tape: [], steps: 0, last_msg: "READY calc-basic" }
+init = |_seed| { ans: 0.0, mem: 0.0, tape: [], steps: 0, game: "", last_msg: "READY calc-basic" }
 
 help_text : Str
-help_text = "COMMANDS: eval <expr> | <expr> | m+ | m- | mr | mc | clear | ac | reset | help | usage"
+help_text = "COMMANDS: eval <expr> | <expr> | m+ | m- | mr | mc | clear | ac | challenge | check | hint | next | reset | help | usage"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -89,11 +90,15 @@ update = |model, _pid, raw_ev| {
     match cmd.command {
         "" => model
         "reset" => init(0)
+        "challenge" => challenge_cmd(model, "challenge")
+        "check" => challenge_cmd(model, "check")
+        "hint" => challenge_cmd(model, "hint")
+        "next" => challenge_cmd(model, "next")
         "help" => with_msg(model, help_text)
         "usage" => with_msg(model, help_text)
-        "clear" => { ans: 0.0, mem: model.mem, tape: [], steps: model.steps + 1, last_msg: "CLEARED" }
-        "ac" => { ans: 0.0, mem: 0.0, tape: [], steps: model.steps + 1, last_msg: "ALL CLEARED" }
-        "mc" => { ans: model.ans, mem: 0.0, tape: model.tape, steps: model.steps + 1, last_msg: "MEMORY 0" }
+        "clear" => { ans: 0.0, mem: model.mem, tape: [], steps: model.steps + 1, game: model.game, last_msg: "CLEARED" }
+        "ac" => { ans: 0.0, mem: 0.0, tape: [], steps: model.steps + 1, game: model.game, last_msg: "ALL CLEARED" }
+        "mc" => { ans: model.ans, mem: 0.0, tape: model.tape, steps: model.steps + 1, game: model.game, last_msg: "MEMORY 0" }
         "mr" => {
             shown = fmt_dec(model.mem)
             {
@@ -101,7 +106,7 @@ update = |model, _pid, raw_ev| {
                 mem: model.mem,
                 tape: push_tape(model.tape, { expr: "mr", result: shown }),
                 steps: model.steps + 1,
-                last_msg: "RESULT ${shown}",
+                game: model.game, last_msg: "RESULT ${shown}",
             }
         }
         "m+" => memory_apply(model, add_c(model.mem, model.ans))
@@ -112,12 +117,12 @@ update = |model, _pid, raw_ev| {
 }
 
 with_msg : Model, Str -> Model
-with_msg = |model, msg| { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, last_msg: msg }
+with_msg = |model, msg| { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, game: model.game, last_msg: msg }
 
 memory_apply : Model, Try(Dec, Str) -> Model
 memory_apply = |model, outcome| match outcome {
-    Ok(mem) => { ans: model.ans, mem, tape: model.tape, steps: model.steps + 1, last_msg: "MEMORY ${fmt_dec(mem)}" }
-    Err(code) => { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, last_msg: error_msg(code) }
+    Ok(mem) => { ans: model.ans, mem, tape: model.tape, steps: model.steps + 1, game: model.game, last_msg: "MEMORY ${fmt_dec(mem)}" }
+    Err(code) => { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, game: model.game, last_msg: error_msg(code) }
 }
 
 calculate : Model, Str -> Model
@@ -129,10 +134,10 @@ calculate = |model, expr| match evaluate(expr, { ans: model.ans, mem: model.mem 
             mem: model.mem,
             tape: push_tape(model.tape, { expr, result: shown }),
             steps: model.steps + 1,
-            last_msg: "RESULT ${shown}",
+            game: model.game, last_msg: "RESULT ${shown}",
         }
     }
-    Err(code) => { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, last_msg: error_msg(code) }
+    Err(code) => { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, game: model.game, last_msg: error_msg(code) }
 }
 
 push_tape : List(Entry), Entry -> List(Entry)
@@ -384,6 +389,110 @@ rest_after_command = |raw| {
     if stop >= len { "" } else { Str.from_utf8_lossy(List.sublist(bytes, { start: stop + 1, len: len - stop - 1 })) }
 }
 
+with_game : Model, Str, Str -> Model
+with_game = |model, game, msg| { ans: model.ans, mem: model.mem, tape: model.tape, steps: model.steps + 1, game, last_msg: msg }
+
+## ---- challenge mode (lane TR) -------------------------------------------
+## `game` encodes "round:score:lives:state" (state 0 playing, 1 won,
+## 2 lost; empty = calculator only). Use the calculator freely, then
+## `check` submits the current display for judging: a wrong check costs
+## a life, `hint` costs 25 points, `next` escalates after a win.
+game_num : Str, U64 -> U64
+game_num = |g, idx| U64.from_str(List.get(Str.split_on(g, ":"), idx) ?? "0") ?? 0
+
+game_round : Model -> U64
+game_round = |model| game_num(model.game, 0)
+
+game_score : Model -> U64
+game_score = |model| game_num(model.game, 1)
+
+game_lives : Model -> U64
+game_lives = |model| game_num(model.game, 2)
+
+game_state : Model -> U64
+game_state = |model| game_num(model.game, 3)
+
+make_game : U64, U64, U64, U64 -> Str
+make_game = |round, score, lives, state| "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}"
+
+challenge_line : Model -> Str
+challenge_line = |model| if model.game == "" {
+    "GOAL: press [Challenge] for a scored target round. [Challenge] [Check] [Hint] [Next] [Help]"
+} else if game_state(model) == 1 {
+    "GOAL round ${game_round(model).to_str()} WON score ${game_score(model).to_str()} - [Next] for a harder round. [Challenge] [Check] [Hint] [Next] [Help]"
+} else if game_state(model) == 2 {
+    "GOAL round ${game_round(model).to_str()} LOST score ${game_score(model).to_str()} - [Next] to retry. [Challenge] [Check] [Hint] [Next] [Help]"
+} else {
+    "GOAL round ${game_round(model).to_str()}: ${challenge_prompt(game_round(model))} Score ${game_score(model).to_str()} lives ${game_lives(model).to_str()}${if game_lives(model) == 1 { " DANGER last life" } else { "" }} [Challenge] [Check] [Hint] [Next] [Help]"
+}
+
+challenge_cmd : Model, Str -> Model
+challenge_cmd = |model, cmd| match cmd {
+    "challenge" => with_game(model, make_game(1, 0, 3, 0), "CHALLENGE round 1: ${challenge_prompt(1)} Then check.")
+    "next" => if model.game == "" or game_state(model) == 2 {
+        round = if model.game == "" { 1 } else { game_round(model) }
+        with_game(model, make_game(round, game_score(model), 3, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Then check.")
+    } else if game_state(model) == 1 {
+        round = game_round(model) + 1
+        with_game(model, make_game(round, game_score(model), 3, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Then check.")
+    } else {
+        with_game(model, model.game, "CHALLENGE still open: ${challenge_prompt(game_round(model))} Use check to submit.")
+    }
+    "hint" => if model.game != "" and game_state(model) == 0 {
+        score = if game_score(model) >= 25 { game_score(model) - 25 } else { 0 }
+        with_game(model, make_game(game_round(model), score, game_lives(model), 0), "HINT (-25): ${challenge_hint(game_round(model))}")
+    } else {
+        with_game(model, model.game, "HINT: start with challenge first.")
+    }
+    _ => if model.game == "" or game_state(model) != 0 {
+        with_game(model, model.game, "CHECK: no open challenge - start with challenge or next.")
+    } else if challenge_met(model) {
+        score = game_score(model) + 100 + 25 * game_lives(model)
+        with_game(model, make_game(game_round(model), score, game_lives(model), 1), "CHALLENGE WON round ${game_round(model).to_str()} score ${score.to_str()} - next for a harder round.")
+    } else if game_lives(model) <= 1 {
+        with_game(model, make_game(game_round(model), game_score(model), 0, 2), "CHALLENGE LOST round ${game_round(model).to_str()} score ${game_score(model).to_str()} - next to retry.")
+    } else {
+        lives = game_lives(model) - 1
+        with_game(model, make_game(game_round(model), game_score(model), lives, 0), "CHECK wrong - ${lives.to_str()} lives left. ${challenge_prompt(game_round(model))}")
+    }
+}
+
+challenge_prompt : U64 -> Str
+challenge_prompt = |round| match (round - 1) % 5 {
+    0 => "make ans exactly 42 with an expression using both * and +."
+    1 => "make ans exactly 0.3 from 0.1 and 0.2 (exact decimal, no float error)."
+    2 => "make ans exactly 144 with a parenthesised expression using *."
+    3 => "make ans exactly 5 with an expression using %."
+    _ => "store something in memory, then make ans exactly 1000 with an expression using mem."
+}
+
+challenge_hint : U64 -> Str
+challenge_hint = |round| match (round - 1) % 5 {
+    0 => "try 6 * 7 + 0, or any product plus a sum landing on 42."
+    1 => "0.1 + 0.2 is exact here."
+    2 => "(7 + 5) * 12."
+    3 => "50 * 10%."
+    _ => "1000, m+, clear, then mem * 1 - or scale any stored value to 1000."
+}
+
+last_expr : Model -> Str
+last_expr = |model| match List.last(model.tape) {
+    Ok(entry) => entry.expr
+    Err(_) => ""
+}
+
+challenge_met : Model -> Bool
+challenge_met = |model| {
+    expr = last_expr(model)
+    match (game_round(model) - 1) % 5 {
+        0 => model.ans == 42.0 and Str.contains(expr, "*") and Str.contains(expr, "+")
+        1 => model.ans == 0.3 and Str.contains(expr, "0.1") and Str.contains(expr, "0.2")
+        2 => model.ans == 144.0 and Str.contains(expr, "(") and Str.contains(expr, "*")
+        3 => model.ans == 5.0 and Str.contains(expr, "%")
+        _ => model.ans == 1000.0 and model.mem != 0.0 and Str.contains(expr, "mem")
+    }
+}
+
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
@@ -400,6 +509,7 @@ layout = |model, _w, _h| {
             Ui.text("Display: ${fmt_dec(model.ans)}"),
             Ui.text("Memory: ${fmt_dec(model.mem)}"),
             Ui.list("ordered", items),
+            Ui.text(challenge_line(model)),
             Ui.text("Status: ${model.last_msg}"),
         ]),
     ])
@@ -412,6 +522,10 @@ layout = |model, _w, _h| {
             Ui.action("mc", "mc", "Clear memory"),
             Ui.action("clear", "clear", "Clear display and tape"),
             Ui.action("reset", "reset", "Reset calculator"),
+            Ui.action("challenge", "challenge", "Start a scored challenge"),
+            Ui.action("check", "check", "Submit display for judging"),
+            Ui.action("hint", "hint", "Hint for 25 points"),
+            Ui.action("next", "next", "Next challenge round"),
             Ui.action("help", "help", "Help"),
         ]),
     )
@@ -421,7 +535,7 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     header = "CALC ans=${fmt_dec(model.ans)} mem=${fmt_dec(model.mem)}"
     lines = List.map(model.tape, |e| "${e.expr} = ${e.result}")
-    Line.format_lines(List.concat(List.concat([header], lines), [model.last_msg]))
+    Line.format_lines(List.concat(List.concat([header], lines), [challenge_line(model), model.last_msg]))
 }
 
 tape_json : List(Entry) -> RocJson
@@ -439,6 +553,8 @@ records = |model| encode_or_empty(
         { key: "ans", value: RocJson.String(fmt_dec(model.ans)) },
         { key: "mem", value: RocJson.String(fmt_dec(model.mem)) },
         { key: "tape", value: tape_json(model.tape) },
+        { key: "challenge_round", value: RocJson.Number(game_round(model).to_str()) },
+        { key: "challenge_score", value: RocJson.Number(game_score(model).to_str()) },
     ]),
 )
 
@@ -454,6 +570,7 @@ snapshot = |model| encode_or_empty(
         { key: "ans", value: RocJson.String(Dec.to_str(model.ans)) },
         { key: "mem", value: RocJson.String(Dec.to_str(model.mem)) },
         { key: "tape", value: tape_json(model.tape) },
+        { key: "game", value: RocJson.String(model.game) },
     ]),
 )
 
@@ -478,7 +595,7 @@ restore = |text| match RocJson.decode(text) {
             mem: dec_field(doc, "mem"),
             tape: List.take_last(tape, max_tape),
             steps: RocJson.get_number_u64_or(doc, "steps", 0),
-            last_msg: "RESTORED",
+            game: str_field(doc, "game"), last_msg: "RESTORED",
         }
     }
 }
@@ -589,3 +706,23 @@ expect {
     and Str.contains(view(init(0)), "\"help\"")
     and Str.contains(view(init(0)), "\"reset\"")
 }
+
+# Challenge mode (lane TR): scored target rounds over the calculator.
+expect run(["challenge", "6 * 7 + 0", "check"]).last_msg == "CHALLENGE WON round 1 score 175 - next for a harder round."
+expect run(["challenge", "42", "check"]).last_msg == "CHECK wrong - 2 lives left. make ans exactly 42 with an expression using both * and +."
+expect {
+    m = run(["challenge", "1", "check", "1", "check", "1", "check"])
+    game_state(m) == 2 and Str.contains(m.last_msg, "CHALLENGE LOST")
+}
+expect {
+    m = run(["challenge", "6 * 7 + 0", "check", "next", "0.1 + 0.2", "check"])
+    game_round(m) == 2 and game_state(m) == 1 and game_score(m) == 350
+}
+expect run(["challenge", "hint"]).game == "1:0:3:0"
+expect {
+    m = run(["challenge", "6 * 7 + 0", "check"])
+    r = restore(snapshot(m))
+    r.game == m.game and r.ans == m.ans
+}
+expect Str.contains(view(init(0)), "[Challenge] [Check] [Hint] [Next]")
+expect Str.contains(records(run(["challenge"])), "\"challenge_round\":1")

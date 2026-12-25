@@ -38,6 +38,7 @@ Model : {
     expr : Str,
     win : Window,
     steps : U64,
+    game : Str,
     last_msg : Str,
 }
 
@@ -107,7 +108,13 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { expr: "", win: default_window, steps: 0, last_msg: "READY calc-graph" }
+init = |_seed| { expr: "", win: default_window, steps: 0, game: "", last_msg: "READY calc-graph" }
+
+help_text : Str
+help_text = "Commands: plot <expr> | view <xmin> <xmax> <ymin> <ymax> | zoom in|out | pan left|right|up|down | reset | clear | challenge | check | hint | next | help"
+
+with_msg : Model, Str -> Model
+with_msg = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, game: model.game, last_msg: msg }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
@@ -115,8 +122,13 @@ update = |model, _pid, raw_ev| {
     cmd = Line.parse_line(line)
     match cmd.command {
         "" => model
+        "challenge" => challenge_cmd(model, "challenge")
+        "check" => challenge_cmd(model, "check")
+        "hint" => challenge_cmd(model, "hint")
+        "next" => challenge_cmd(model, "next")
+        "help" | "usage" => with_msg(model, help_text)
         "plot" => plot(model, Str.trim(rest_after_command(line)))
-        "clear" => { expr: "", win: model.win, steps: model.steps + 1, last_msg: "CLEARED" }
+        "clear" => { expr: "", win: model.win, steps: model.steps + 1, game: model.game, last_msg: "CLEARED" }
         "reset" => set_window(model, default_window, "VIEW")
         "view" => match parse_window(cmd.args) {
             Ok(w) => set_window(model, w, "VIEW")
@@ -182,11 +194,11 @@ dec_arg = |args, idx| match List.get(args, idx) {
 }
 
 fail : Model, Str -> Model
-fail = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, last_msg: msg }
+fail = |model, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, game: model.game, last_msg: msg }
 
 plot : Model, Str -> Model
 plot = |model, expr| match compile(expr) {
-    Ok(_) => { expr, win: model.win, steps: model.steps + 1, last_msg: "PLOT y = ${expr}" }
+    Ok(_) => { expr, win: model.win, steps: model.steps + 1, game: model.game, last_msg: "PLOT y = ${expr}" }
     Err(code) => fail(model, error_msg(code))
 }
 
@@ -199,7 +211,7 @@ set_window = |model, w, word| {
             expr: model.expr,
             win: w,
             steps: model.steps + 1,
-            last_msg: "${word} x ${fmt_dec(w.xmin)}..${fmt_dec(w.xmax)} y ${fmt_dec(w.ymin)}..${fmt_dec(w.ymax)}",
+            game: model.game, last_msg: "${word} x ${fmt_dec(w.xmin)}..${fmt_dec(w.xmax)} y ${fmt_dec(w.ymin)}..${fmt_dec(w.ymax)}",
         }
     }
 }
@@ -833,6 +845,104 @@ table_lines = |model| match compile(model.expr) {
     Ok(toks) => List.map(table(toks, model.win), |r| "f(${r.x}) = ${r.y}")
 }
 
+with_game : Model, Str, Str -> Model
+with_game = |model, game, msg| { expr: model.expr, win: model.win, steps: model.steps + 1, game, last_msg: msg }
+
+## ---- challenge mode (lane TR) -------------------------------------------
+## `game` encodes "round:score:lives:state" (state 0 playing, 1 won,
+## 2 lost; empty = calculator only). Use the calculator freely, then
+## `check` submits the current display for judging: a wrong check costs
+## a life, `hint` costs 25 points, `next` escalates after a win.
+game_num : Str, U64 -> U64
+game_num = |g, idx| U64.from_str(List.get(Str.split_on(g, ":"), idx) ?? "0") ?? 0
+
+game_round : Model -> U64
+game_round = |model| game_num(model.game, 0)
+
+game_score : Model -> U64
+game_score = |model| game_num(model.game, 1)
+
+game_lives : Model -> U64
+game_lives = |model| game_num(model.game, 2)
+
+game_state : Model -> U64
+game_state = |model| game_num(model.game, 3)
+
+make_game : U64, U64, U64, U64 -> Str
+make_game = |round, score, lives, state| "${round.to_str()}:${score.to_str()}:${lives.to_str()}:${state.to_str()}"
+
+challenge_line : Model -> Str
+challenge_line = |model| if model.game == "" {
+    "GOAL: press [Challenge] for a scored target round. [Challenge] [Check] [Hint] [Next] [Help]"
+} else if game_state(model) == 1 {
+    "GOAL round ${game_round(model).to_str()} WON score ${game_score(model).to_str()} - [Next] for a harder round. [Challenge] [Check] [Hint] [Next] [Help]"
+} else if game_state(model) == 2 {
+    "GOAL round ${game_round(model).to_str()} LOST score ${game_score(model).to_str()} - [Next] to retry. [Challenge] [Check] [Hint] [Next] [Help]"
+} else {
+    "GOAL round ${game_round(model).to_str()}: ${challenge_prompt(game_round(model))} Score ${game_score(model).to_str()} lives ${game_lives(model).to_str()}${if game_lives(model) == 1 { " DANGER last life" } else { "" }} [Challenge] [Check] [Hint] [Next] [Help]"
+}
+
+challenge_cmd : Model, Str -> Model
+challenge_cmd = |model, cmd| match cmd {
+    "challenge" => with_game(model, make_game(1, 0, 3, 0), "CHALLENGE round 1: ${challenge_prompt(1)} Then check.")
+    "next" => if model.game == "" or game_state(model) == 2 {
+        round = if model.game == "" { 1 } else { game_round(model) }
+        with_game(model, make_game(round, game_score(model), 3, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Then check.")
+    } else if game_state(model) == 1 {
+        round = game_round(model) + 1
+        with_game(model, make_game(round, game_score(model), 3, 0), "CHALLENGE round ${round.to_str()}: ${challenge_prompt(round)} Then check.")
+    } else {
+        with_game(model, model.game, "CHALLENGE still open: ${challenge_prompt(game_round(model))} Use check to submit.")
+    }
+    "hint" => if model.game != "" and game_state(model) == 0 {
+        score = if game_score(model) >= 25 { game_score(model) - 25 } else { 0 }
+        with_game(model, make_game(game_round(model), score, game_lives(model), 0), "HINT (-25): ${challenge_hint(game_round(model))}")
+    } else {
+        with_game(model, model.game, "HINT: start with challenge first.")
+    }
+    _ => if model.game == "" or game_state(model) != 0 {
+        with_game(model, model.game, "CHECK: no open challenge - start with challenge or next.")
+    } else if challenge_met(model) {
+        score = game_score(model) + 100 + 25 * game_lives(model)
+        with_game(model, make_game(game_round(model), score, game_lives(model), 1), "CHALLENGE WON round ${game_round(model).to_str()} score ${score.to_str()} - next for a harder round.")
+    } else if game_lives(model) <= 1 {
+        with_game(model, make_game(game_round(model), game_score(model), 0, 2), "CHALLENGE LOST round ${game_round(model).to_str()} score ${game_score(model).to_str()} - next to retry.")
+    } else {
+        lives = game_lives(model) - 1
+        with_game(model, make_game(game_round(model), game_score(model), lives, 0), "CHECK wrong - ${lives.to_str()} lives left. ${challenge_prompt(game_round(model))}")
+    }
+}
+
+challenge_prompt : U64 -> Str
+challenge_prompt = |round| match (round - 1) % 5 {
+    0 => "plot a quadratic (use x^2) whose roots are exactly -2 and 2."
+    1 => "plot a quadratic (use x^2) whose roots are exactly -3 and 1."
+    2 => "plot a reciprocal (use /) with no roots in the window."
+    3 => "plot a cubic (use x^3) whose only root is 0."
+    _ => "plot a quadratic (use x^2) whose roots are -1.414214 and 1.414214."
+}
+
+challenge_hint : U64 -> Str
+challenge_hint = |round| match (round - 1) % 5 {
+    0 => "plot x^2 - 4."
+    1 => "plot x^2 + 2x - 3."
+    2 => "plot 1/x."
+    3 => "plot x^3."
+    _ => "plot x^2 - 2."
+}
+
+challenge_met : Model -> Bool
+challenge_met = |model| {
+    found = roots_of(model.expr, model.win)
+    match (game_round(model) - 1) % 5 {
+        0 => Str.contains(model.expr, "x^2") and found == ["-2", "2"]
+        1 => Str.contains(model.expr, "x^2") and found == ["-3", "1"]
+        2 => Str.contains(model.expr, "/") and found == []
+        3 => Str.contains(model.expr, "x^3") and found == ["0"]
+        _ => Str.contains(model.expr, "x^2") and found == ["-1.414214", "1.414214"]
+    }
+}
+
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
@@ -850,7 +960,9 @@ layout = |model, _w, _h| {
             Ui.card("Plot", plot_items),
             Ui.list("unordered", List.map(analysis_lines(model), |l| Ui.item_text(l))),
             Ui.table("Samples", List.concat([Ui.row([Ui.header_cell("x"), Ui.header_cell("f(x)")])], table_rows)),
+            Ui.text(challenge_line(model)),
             Ui.text("Status: ${model.last_msg}"),
+            Ui.text(help_text),
         ]),
     ])
     Ui.render_json(
@@ -861,6 +973,12 @@ layout = |model, _w, _h| {
             Ui.action("pan-left", "pan left", "Pan left"),
             Ui.action("pan-right", "pan right", "Pan right"),
             Ui.action("reset", "reset", "Reset the window"),
+            Ui.action("challenge", "challenge", "Start a scored challenge"),
+            Ui.action("check", "check", "Submit plot for judging"),
+            Ui.action("hint", "hint", "Hint for 25 points"),
+            Ui.action("next", "next", "Next challenge round"),
+            Ui.action("clear", "clear", "Clear the function"),
+            Ui.action("help", "help", "Show help"),
         ]),
     )
 }
@@ -869,7 +987,7 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     header = "GRAPH ${window_text(model.win)}"
     lines = List.concat(List.concat(List.concat([header], plot_lines(model)), analysis_lines(model)), table_lines(model))
-    Line.format_lines(List.append(lines, model.last_msg))
+    Line.format_lines(List.concat(lines, [challenge_line(model), model.last_msg]))
 }
 
 records : Model -> Str
@@ -884,6 +1002,8 @@ records = |model| {
             { key: "expr", value: RocJson.String(model.expr) },
             { key: "window", value: window_json(model.win) },
             { key: "roots", value: RocJson.Array(root_values) },
+            { key: "challenge_round", value: RocJson.Number(game_round(model).to_str()) },
+            { key: "challenge_score", value: RocJson.Number(game_score(model).to_str()) },
         ]),
     )
 }
@@ -907,6 +1027,7 @@ snapshot = |model| encode_or_empty(
         { key: "steps", value: RocJson.Number(model.steps.to_str()) },
         { key: "expr", value: RocJson.String(model.expr) },
         { key: "window", value: window_json(model.win) },
+        { key: "game", value: RocJson.String(model.game) },
     ]),
 )
 
@@ -931,7 +1052,7 @@ restore = |text| match RocJson.decode(text) {
             }
             Err(_) => default_window
         }
-        { expr, win: w, steps: RocJson.get_number_u64_or(doc, "steps", 0), last_msg: "RESTORED" }
+        { expr, win: w, steps: RocJson.get_number_u64_or(doc, "steps", 0), game: str_field(doc, "game"), last_msg: "RESTORED" }
     }
 }
 
@@ -1049,3 +1170,38 @@ expect Str.contains(view(run(["plot x^2 - 4"])), "roots: -2, 2")
 expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect !Line.has_escape(stdio_view(run(["plot x\u(001b)[31m"])))
 expect Str.contains(records(run(["plot x - 3"])), "\"roots\":[\"3\"]")
+
+# Challenge mode (lane TR): scored root-target rounds over the plotter.
+expect run(["challenge", "plot x^2 - 4", "check"]).last_msg == "CHALLENGE WON round 1 score 175 - next for a harder round."
+expect run(["challenge", "plot x - 2", "check"]).game == "1:0:2:0"
+expect {
+    m = run(["challenge", "check", "check", "check"])
+    game_state(m) == 2 and Str.contains(m.last_msg, "CHALLENGE LOST")
+}
+expect {
+    m = run(["challenge", "plot x^2 - 4", "check", "next", "plot x^2 + 2x - 3", "check"])
+    game_round(m) == 2 and game_state(m) == 1 and game_score(m) == 350
+}
+expect {
+    m = run(["challenge", "plot x^2 - 4", "check"])
+    r = restore(snapshot(m))
+    r.game == m.game and r.expr == m.expr
+}
+expect Str.contains(view(init(0)), "[Challenge] [Check] [Hint] [Next]")
+expect Str.contains(records(run(["challenge"])), "\"challenge_round\":1")
+
+## UX conformance oracle (sibling, unioned): help/usage preserve expr/win.
+expect {
+    m_plot = run(["plot x^2 - 2", "zoom in"])
+    m_help = update(m_plot, 1, "help")
+    m_usage = update(m_plot, 1, "usage")
+    m_after = update(m_help, 1, "plot x + 1")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.expr == m_plot.expr
+    and m_help.win == m_plot.win
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"clear\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
+}

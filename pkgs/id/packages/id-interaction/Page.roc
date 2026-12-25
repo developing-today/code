@@ -134,6 +134,46 @@ Page := {}.{
     ## True when this window is non-empty and positioned on the final page.
     is_last : Window -> Bool
     is_last = |w| w.pages > 0 and w.page + 1 == w.pages
+
+    ## Number of rows strictly preceding this window's inclusive `start`.
+    rows_before : Window -> U64
+    rows_before = |w| w.start
+
+    ## True when all rows fit on exactly one page.
+    is_single_page : Window -> Bool
+    is_single_page = |w| w.pages == 1
+
+    ## Clamp a global row index into this window's inclusive `[start, end - 1]` range.
+    clamp_row : Window, U64 -> Try(U64, [EmptyWindow])
+    clamp_row = |w, row| {
+        if w.end <= w.start {
+            Err(EmptyWindow)
+        } else if row < w.start {
+            Ok(w.start)
+        } else if row >= w.end {
+            Ok(w.end - 1)
+        } else {
+            Ok(row)
+        }
+    }
+
+    ## Overflow-safe `0..=1000` permille progress of `(page + 1) / pages` (1000 when empty).
+    page_progress_permille : Window -> U64
+    page_progress_permille = |w| {
+        if w.pages == 0 {
+            1000
+        } else {
+            current = if w.page == 18446744073709551615 { w.pages } else { w.page + 1 }
+            if current >= w.pages {
+                1000
+            } else if current <= 18446744073709551 {
+                (current * 1000) / w.pages
+            } else {
+                raw = current / (w.pages / 1000)
+                if raw > 1000 { 1000 } else { raw }
+            }
+        }
+    }
 }
 
 expect match Page.window(0, 10, 0) {
@@ -208,5 +248,17 @@ expect match (Page.window(0, 10, 0), Page.window(25, 10, 0), Page.window(25, 10,
             and Page.remaining_pages(p0) == 2 and Page.rows_after(25, p0) == 15 and Page.is_first(p0) and !Page.is_last(p0)
             and Page.remaining_pages(p1) == 1 and Page.rows_after(25, p1) == 5 and !Page.is_first(p1) and !Page.is_last(p1)
             and Page.remaining_pages(p2) == 0 and Page.rows_after(25, p2) == 0 and !Page.is_first(p2) and Page.is_last(p2)
+    _ => Bool.False
+}
+
+expect match (Page.window(0, 10, 0), Page.window(8, 10, 0), Page.window(40, 10, 1)) {
+    (Ok(empty), Ok(single), Ok(mid)) =>
+        Page.rows_before(empty) == 0 and !Page.is_single_page(empty) and Page.page_progress_permille(empty) == 1000
+            and Page.clamp_row(empty, 0) == Err(EmptyWindow)
+            and Page.rows_before(single) == 0 and Page.is_single_page(single) and Page.page_progress_permille(single) == 1000
+            and Page.rows_before(mid) == 10 and !Page.is_single_page(mid) and Page.page_progress_permille(mid) == 500
+            and Page.clamp_row(mid, 3) == Ok(10)
+            and Page.clamp_row(mid, 14) == Ok(14)
+            and Page.clamp_row(mid, 99) == Ok(19)
     _ => Bool.False
 }

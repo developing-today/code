@@ -22,6 +22,11 @@ Model : {
     phase : U64,
     notice : Str,
     theme : U64,
+    chal_level : U64,
+    chal_moves : U64,
+    chal_hints : U64,
+    chal_score : U64,
+    chal_state : U64,
 }
 
 App := {}.{
@@ -82,7 +87,7 @@ from_base = |asset| {
 }
 
 start : Sheet -> Model
-start = |s| { sheet: s, back: [], ahead: [], playing: Bool.False, phase: 0, notice: "Ready", theme: 0 }
+start = |s| { sheet: s, back: [], ahead: [], playing: Bool.False, phase: 0, notice: "Ready", theme: 0, chal_level: 0, chal_moves: 0, chal_hints: 0, chal_score: 0, chal_state: 0 }
 
 init : U64 -> Model
 init = |_seed| {
@@ -100,7 +105,7 @@ color_at : Sheet -> U64
 color_at = |s| List.get(current(s).pixels, s.y * s.base.width + s.x) ?? 0
 
 pause : Model, Sheet -> Model
-pause = |m, s| { ..m, sheet: s, playing: Bool.False, phase: 0, notice: "Ready" }
+pause = |m, s| { ..m, sheet: s, playing: Bool.False, phase: 0, notice: if m.chal_state == 1 { chal_status(m) } else { "Ready" } }
 
 commit : Model, Sheet -> Model
 commit = |m, s| {
@@ -143,7 +148,17 @@ draw = |m, x, y, ink| {
             pause(m, moved)
         } else {
             pixels = List.set(cell.pixels, y * s.base.width + x, ink) ?? cell.pixels
-            change(m, moved, { ..cell, pixels })
+            drawn = change(m, moved, { ..cell, pixels })
+            if m.chal_state == 1 {
+                bumped = { ..drawn, chal_moves: m.chal_moves + 1 }
+                if bumped.chal_moves > chal_limit(m.chal_level) {
+                    { ..bumped, chal_state: 3, notice: "CHALLENGE LOST: out of moves at level ${m.chal_level.to_str()}. [challenge] retry [hint] was available" }
+                } else {
+                    { ..bumped, notice: chal_status(bumped) }
+                }
+            } else {
+                drawn
+            }
         }
     }
 }
@@ -245,6 +260,11 @@ command = |m, cmd| {
     else if cmd == "pick" or cmd == "i" { pause(m, { ..s, ink: color_at(s) }) }
     else if cmd == "+" { pause(m, { ..s, ink: (s.ink + 1) % 33 }) }
     else if cmd == "-" { pause(m, { ..s, ink: (s.ink + 32) % 33 }) }
+    else if cmd == "challenge" { start_challenge(m, 1, 0) }
+    else if cmd == "check" { check_challenge(m) }
+    else if cmd == "hint" { hint_challenge(m) }
+    else if cmd == "next" and m.chal_state == 2 { if m.chal_level >= 5 { start_challenge(m, 1, 0) } else { start_challenge(m, m.chal_level + 1, m.chal_score) } }
+    else if cmd == "next" and m.chal_state == 3 { start_challenge(m, m.chal_level, m.chal_score) }
     else if cmd == "prev" or cmd == "[" { pause(m, { ..s, frame: (s.frame + count - 1) % count }) }
     else if cmd == "next" or cmd == "]" { pause(m, { ..s, frame: (s.frame + 1) % count }) }
     else if cmd == "dupe" or cmd == "c" { insert(m, Bool.False) }
@@ -308,6 +328,113 @@ update = |m, pid, raw| {
     else { command(m, Str.trim(raw)) }
 }
 
+
+# --- Copy-the-target challenge ---------------------------------------------
+# [challenge] blanks the canvas and shows a target pattern (top-left).
+# Paint it exactly, then [check]. Levels grow 3x3 to 7x7, move budget is
+# 3x the painted cells, [hint] parks the cursor on the first wrong cell
+# and costs 25 from the level bonus. Win all 5 levels for the campaign.
+chal_size : U64 -> U64
+chal_size = |level| level + 2
+
+chal_ink : U64, U64, U64 -> U64
+chal_ink = |level, x, y| {
+    size = chal_size(level)
+    on = x == y or x + y + 1 == size or x == size / 2 or y == size / 2
+    if on { ((x * 7 + y * 13 + level * 5) % 4) + 1 } else { 0 }
+}
+
+chal_cells : U64 -> U64
+chal_cells = |level| {
+    size = chal_size(level)
+    List.fold_with_index(List.repeat(0, size * size), 0, |acc, _z, i| if chal_ink(level, i % size, i / size) > 0 { acc + 1 } else { acc })
+}
+
+chal_limit : U64 -> U64
+chal_limit = |level| chal_cells(level) * 3
+
+chal_wrong : Model -> U64
+chal_wrong = |m| {
+    size = chal_size(m.chal_level)
+    pixels = current(m.sheet).pixels
+    List.fold_with_index(List.repeat(0, size * size), 0, |acc, _z, i| {
+        x = i % size
+        y = i / size
+        got = List.get(pixels, y * m.sheet.base.width + x) ?? 0
+        if got == chal_ink(m.chal_level, x, y) { acc } else { acc + 1 }
+    })
+}
+
+chal_status : Model -> Str
+chal_status = |m| {
+    wrong = chal_wrong(m)
+    danger = if m.chal_moves + 3 >= chal_limit(m.chal_level) { " DANGER: moves nearly out." } else { "" }
+    "Challenge level ${m.chal_level.to_str()}/5 score ${m.chal_score.to_str()} moves ${m.chal_moves.to_str()}/${chal_limit(m.chal_level).to_str()} wrong ${wrong.to_str()}.${danger} [check] [hint]"
+}
+
+chal_target_lines : U64 -> List(Str)
+chal_target_lines = |level| {
+    size = chal_size(level)
+    glyphs = Str.to_utf8(".123456789")
+    List.map_with_index(List.repeat(0, size), |_empty, y| {
+        row = List.map(List.repeat(0, size), |_c| 0)
+        Str.from_utf8_lossy(List.map_with_index(row, |_z, x| List.get(glyphs, chal_ink(level, x, y)) ?? 46))
+    })
+}
+
+start_challenge : Model, U64, U64 -> Model
+start_challenge = |m, level, score| {
+    blanked = blank_sheet(m)
+    ready = { ..blanked, chal_level: level, chal_moves: 0, chal_hints: 0, chal_score: score, chal_state: 1, playing: Bool.False }
+    { ..ready, notice: "Challenge level ${level.to_str()}: copy the ${chal_size(level).to_str()}x${chal_size(level).to_str()} target into the top-left, then [check]. ${chal_status(ready)}" }
+}
+
+check_challenge : Model -> Model
+check_challenge = |m| {
+    if m.chal_state != 1 {
+        { ..m, notice: "Enter [challenge] to start the copy-the-target game." }
+    } else {
+        wrong = chal_wrong(m)
+        if wrong == 0 {
+            bonus = 500 + (if chal_limit(m.chal_level) > m.chal_moves { (chal_limit(m.chal_level) - m.chal_moves) * 10 } else { 0 })
+            paid = if bonus > m.chal_hints * 25 { bonus - m.chal_hints * 25 } else { 100 }
+            score = m.chal_score + paid
+            done = { ..m, chal_state: 2, chal_score: score }
+            if m.chal_level >= 5 {
+                { ..done, notice: "CAMPAIGN WON: all 5 levels copied, final score ${score.to_str()} grade ${if score >= 3000 { "S" } else if score >= 2500 { "A" } else { "B" }}. [next] play again" }
+            } else {
+                { ..done, notice: "LEVEL ${m.chal_level.to_str()} WON (+${paid.to_str()}): score ${score.to_str()}. [next] level ${(m.chal_level + 1).to_str()}" }
+            }
+        } else {
+            { ..m, notice: "Not yet: ${wrong.to_str()} cell(s) wrong. ${chal_status(m)}" }
+        }
+    }
+}
+
+hint_challenge : Model -> Model
+hint_challenge = |m| {
+    if m.chal_state != 1 {
+        { ..m, notice: "Enter [challenge] first, then [hint] finds the first wrong cell." }
+    } else {
+        size = chal_size(m.chal_level)
+        pixels = current(m.sheet).pixels
+        first = List.fold_with_index(List.repeat(0, size * size), size * size, |acc, _z, i| {
+            x = i % size
+            y = i / size
+            got = List.get(pixels, y * m.sheet.base.width + x) ?? 0
+            if acc == size * size and got != chal_ink(m.chal_level, x, y) { i } else { acc }
+        })
+        if first == size * size {
+            { ..m, notice: "Target already exact: [check] to bank it." }
+        } else {
+            x = first % size
+            y = first / size
+            moved = { ..m, sheet: { ..m.sheet, x, y, ink: chal_ink(m.chal_level, x, y) }, chal_hints: m.chal_hints + 1 }
+            { ..moved, notice: "Hint: cell ${x.to_str()},${y.to_str()} wants ink ${chal_ink(m.chal_level, x, y).to_str()} (cursor parked, ink set). ${chal_status(moved)}" }
+        }
+    }
+}
+
 # IDSP1 is a sparse diff against a hash-pinned catalog item. Comparing
 # final pixels also drops edits that were later painted back to the base.
 encode_cel : Sprites.Asset, Cel -> Str
@@ -329,14 +456,14 @@ snapshot = |m| {
     s = m.sheet
     frames = Str.join_with(List.map(s.cels, |cell| encode_cel(s.base, cell)), ",")
     name = Line.json_quote(s.base.name)
-    "{\"v\":\"IDSP1\",\"base\":${name},\"hash\":\"${s.base.hash}\",\"frame\":${s.frame.to_str()},\"ink\":${s.ink.to_str()},\"x\":${s.x.to_str()},\"y\":${s.y.to_str()},\"previewTheme\":${m.theme.to_str()},\"playing\":${flag(m.playing)},\"phase\":${m.phase.to_str()},\"frames\":[${frames}]}"
+    "{\"v\":\"IDSP1\",\"base\":${name},\"hash\":\"${s.base.hash}\",\"frame\":${s.frame.to_str()},\"ink\":${s.ink.to_str()},\"x\":${s.x.to_str()},\"y\":${s.y.to_str()},\"previewTheme\":${m.theme.to_str()},\"playing\":${flag(m.playing)},\"phase\":${m.phase.to_str()},\"chalLevel\":${m.chal_level.to_str()},\"chalMoves\":${m.chal_moves.to_str()},\"chalHints\":${m.chal_hints.to_str()},\"chalScore\":${m.chal_score.to_str()},\"chalState\":${m.chal_state.to_str()},\"frames\":[${frames}]}"
 }
 
 records : Model -> Str
 records = |m| {
     s = m.sheet
     name = Line.json_quote(s.base.name)
-    "{\"app_id\":\"sprite-studio\",\"base\":${name},\"hash\":\"${s.base.hash}\",\"frame\":${s.frame.to_str()},\"count\":${List.len(s.cels).to_str()},\"ms\":${current(s).ms.to_str()},\"ink\":${s.ink.to_str()},\"x\":${s.x.to_str()},\"y\":${s.y.to_str()},\"pixel\":${color_at(s).to_str()},\"playing\":${flag(m.playing)},\"phase\":${m.phase.to_str()},\"previewTheme\":${m.theme.to_str()}}"
+    "{\"app_id\":\"sprite-studio\",\"base\":${name},\"hash\":\"${s.base.hash}\",\"frame\":${s.frame.to_str()},\"count\":${List.len(s.cels).to_str()},\"ms\":${current(s).ms.to_str()},\"ink\":${s.ink.to_str()},\"x\":${s.x.to_str()},\"y\":${s.y.to_str()},\"pixel\":${color_at(s).to_str()},\"playing\":${flag(m.playing)},\"phase\":${m.phase.to_str()},\"previewTheme\":${m.theme.to_str()},\"chal_level\":${m.chal_level.to_str()},\"chal_moves\":${m.chal_moves.to_str()},\"chal_score\":${m.chal_score.to_str()},\"chal_state\":${m.chal_state.to_str()}}"
 }
 
 text_field : RocJson, Str -> Str
@@ -427,7 +554,7 @@ decode_sheet = |asset, doc, frames| {
             Err({})
         } else {
             loaded = start(s)
-            Ok({ ..loaded, playing, theme, phase })
+            Ok({ ..loaded, playing, theme, phase, chal_level: optional(doc, "chalLevel", 0), chal_moves: optional(doc, "chalMoves", 0), chal_hints: optional(doc, "chalHints", 0), chal_score: optional(doc, "chalScore", 0), chal_state: optional(doc, "chalState", 0) })
         }
     }
 }
@@ -478,6 +605,7 @@ help_lines = [
     "dot X Y INK | ink 0-32 | move X Y | blank | clear",
     "delay 20-10000 | frame N | delete | stop | tick",
     "export | import JSON | All coordinates start at 0",
+    "[challenge] copy-the-target game | [check] score it | [hint] first wrong cell",
 ]
 
 Piece : { text : Str, style : { fg : U8, bg : U8, bold : Bool } }
@@ -547,8 +675,9 @@ stdio_view = |m| {
             Str.from_utf8_lossy(glyph_row)
         })
         top = [heading(m), status(m)]
-        keyboard = "WASD move @ | X paint | [ ] frame | P play | help"
-        Line.format_lines(List.concat(List.concat(top, lines), [m.notice, keyboard]))
+        keyboard = "WASD move @ | X paint | [ ] frame | P play | [challenge] [check] [hint] | help"
+        target = if m.chal_state == 0 { [] } else { List.concat(["Target (copy into top-left, ink digits):"], chal_target_lines(m.chal_level)) }
+        Line.format_lines(List.concat(List.concat(List.concat(top, lines), target), [m.notice, keyboard]))
     }
 }
 
@@ -586,4 +715,43 @@ expect {
         Ok(art) => art.hash == "" and Sprites.compatible(scout.sheet.base, art)
             and (List.first(Sprites.pose(art, 0).pixels) ?? 0) == 21
     }
+}
+
+expect {
+    m1 = command(init(0), "challenge")
+    m1.chal_state == 1 and m1.chal_level == 1
+    and chal_wrong(m1) > 0
+    and Str.contains(m1.notice, "Challenge level 1")
+    and Str.contains(stdio_view(m1), "Target")
+    and Str.contains(command(m1, "check").notice, "Not yet")
+    and Str.contains(command(init(0), "check").notice, "challenge")
+}
+expect {
+    # Paint the level-1 target exactly via dot commands, then check wins.
+    begun = command(init(0), "challenge")
+    size = chal_size(1)
+    painted = List.fold_with_index(List.repeat(0, size * size), begun, |m, _z, i| {
+        x = i % size
+        y = i / size
+        ink = chal_ink(1, x, y)
+        if ink == 0 { m } else { command(m, "dot ${x.to_str()} ${y.to_str()} ${ink.to_str()}") }
+    })
+    won = command(painted, "check")
+    chal_wrong(painted) == 0
+    and won.chal_state == 2
+    and won.chal_score > 500
+    and Str.contains(won.notice, "LEVEL 1 WON")
+    and command(won, "next").chal_level == 2
+    and restore(snapshot(won)).chal_score == won.chal_score
+}
+expect {
+    m1 = command(init(0), "challenge")
+    hinted = command(m1, "hint")
+    # Burning the move budget on one cell loses the level.
+    burned = List.fold_with_index(List.repeat(0, chal_limit(1) + 1), m1, |m, _z, i| command(m, "dot 0 0 ${(i % 2 + 1).to_str()}"))
+    hinted.chal_hints == 1
+    and Str.contains(hinted.notice, "Hint:")
+    and burned.chal_state == 3
+    and Str.contains(burned.notice, "CHALLENGE LOST")
+    and command(burned, "next").chal_state == 1
 }
