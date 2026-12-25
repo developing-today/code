@@ -199,3 +199,97 @@ test("Vircon32 fixtures manifest matches schema and on-disk SHA-256 digests (ora
     assert.equal(entry.sha256, sha256Hex(bytes));
   }
 });
+
+function buildSyntheticV32(programWords, { numSounds = 0, sndOff = 0, sndSize = 0 } = {}) {
+  const progBytes = programWords.length * 4;
+  const out = new Uint8Array(128 + progBytes);
+  const magic = "V32-CART";
+  for (let i = 0; i < magic.length; i++) out[i] = magic.charCodeAt(i);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0x08, 1, true); // version
+  dv.setUint32(0x54, numSounds, true);
+  dv.setUint32(0x58, 128, true); // progOff
+  dv.setUint32(0x5c, progBytes, true);
+  dv.setUint32(0x68, sndOff, true);
+  dv.setUint32(0x6c, sndSize, true);
+  for (let i = 0; i < programWords.length; i++) {
+    dv.setUint32(128 + i * 4, programWords[i] >>> 0, true);
+  }
+  return out;
+}
+
+test("Vircon32 charges proportional GPU fuel for CLEAR DoS and rejects empty sound section when numSounds > 0 (oracle: fuel & ROM bounds)", async () => {
+  const { encodeV32Instruction, V32_OP, V32_PORT, V32_GPU_CMD } = await import("../adapters/vircon32.mjs");
+  // Loop: OUT GPU_CMD, CLEAR; JMP 0
+  const prog = [
+    ...encodeV32Instruction(V32_OP.OUT, 0, 0, true, V32_GPU_CMD.CLEAR, V32_PORT.GPU_CMD),
+    ...encodeV32Instruction(V32_OP.JMP, 0, 0, true, 0, 0),
+  ];
+  const dosRom = buildSyntheticV32(prog);
+  const adapter = createVircon32Adapter();
+  assert.equal(adapter.load(dosRom).ok, true);
+  const t0 = performance.now();
+  const res = adapter.runFrame();
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "fuel_exhausted");
+  assert.equal(res.cycles <= 120, true, `CLEAR DoS should halt in <=120 instructions, ran ${res.cycles}`);
+  assert.equal(elapsedMs < 250, true, `CLEAR DoS took ${elapsedMs}ms`);
+
+  // numSounds > 0 with sndSize === 0 rejected.
+  const badSnd = buildSyntheticV32(encodeV32Instruction(V32_OP.HLT), { numSounds: 1, sndOff: 0, sndSize: 0 });
+  assert.equal(parseV32Rom(badSnd).code, "oob_section");
+});
+
+test("Vircon32 restore validates errorCode/ip alignment/b64 cap/TOCTOU, step() returns ok:false on fault, and isolates getFrame().rgba and halted/paused (oracle: security hardening)", () => {
+  const adapter = createVircon32Adapter();
+  assert.equal(adapter.getDiagnostics().halted, false);
+  assert.equal(adapter.load(beacon).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+
+  adapter.pause();
+  assert.equal(adapter.getDiagnostics().paused, true);
+  assert.equal(adapter.getDiagnostics().halted, false);
+  adapter.resume();
+
+  // getFrame().rgba must return an isolated copy.
+  const f1 = adapter.getFrame();
+  const orig = f1.rgba[0];
+  f1.rgba[0] = (orig ^ 0xff) & 0xff;
+  const f2 = adapter.getFrame();
+  assert.notEqual(f1.rgba, f2.rgba);
+  assert.equal(f2.rgba[0], orig);
+
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const cloneEnv = (mut) => {
+    const e = structuredClone(snap.envelope);
+    mut(e);
+    return e;
+  };
+  assert.equal(adapter.restore(cloneEnv((e) => { e.payload.errorCode = "x".repeat(65); })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => { e.payload.errorCode = 42; })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => { e.payload.ip = 1; })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => { e.payload.memcardRle = "A".repeat(200_000); })).ok, false);
+
+  // TOCTOU getter on envelope.payload must not bypass validation.
+  let reads = 0;
+  const toctouEnv = {
+    ...snap.envelope,
+    get payload() {
+      reads += 1;
+      if (reads > 1) return { ...snap.envelope.payload, errorCode: "x".repeat(99) };
+      return snap.envelope.payload;
+    },
+  };
+  assert.equal(adapter.restore(toctouEnv).ok, false);
+  assert.equal(adapter.getDiagnostics().lastErrorCode, "invalid_payload");
+
+  // step() returns ok: false consistently after fault halt.
+  assert.equal(adapter.load(oobMemory).ok, true);
+  assert.equal(adapter.runFrame().ok, false);
+  const afterStep = adapter.step();
+  assert.equal(afterStep.ok, false);
+  assert.equal(afterStep.halted, true);
+  assert.equal(afterStep.code, "oob_memory_read");
+});

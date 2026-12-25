@@ -10,7 +10,9 @@
 //
 // Note: Upstream vircon32/ComputerSoftware (9b3f003acfa1) & ConsoleSoftware (a1bb910e74b5)
 // are dual-licensed BSD-3-Clause code / CC-BY-4.0 assets. This is an independent
-// clean-room implementation using zero proprietary BIOS or third-party assets.
+// clean-room subset runtime using zero proprietary BIOS or third-party assets.
+// Binary-compatibility caveat: this 128-byte V32-CART header and 2-word instruction
+// layout is NOT binary-compatible with upstream Vircon32 .v32 cartridges, ISA, or BIOS assets.
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
@@ -34,6 +36,8 @@ export const V32_MEMCARD_WORDS = 16_384; // 64 KiB
 export const V32_MEMCARD_BYTES = V32_MEMCARD_WORDS * 4;
 export const V32_ROM_BASE_ADDR = 0x2000_0000;
 export const V32_DEFAULT_FUEL_PER_FRAME = 200_000;
+const V32_FUEL_CLEAR = Math.max(1000, Math.ceil((V32_WIDTH * V32_HEIGHT) / 64)); // 3600
+const MAX_ERROR_CODE_LEN = 64;
 const MAX_AUDIO_EVENTS = 256;
 const BUDGET_MS = 1000 / 60;
 
@@ -255,6 +259,8 @@ function encodeU32RleBase64(words) {
 
 function decodeU32RleBase64(b64, expectedLen) {
   if (typeof b64 !== "string") return null;
+  const maxB64Len = Math.ceil((expectedLen * 8) / 3) * 4;
+  if (b64.length > maxB64Len) return null;
   let binary;
   try {
     binary = atob(b64);
@@ -404,6 +410,10 @@ export function parseV32Rom(rawInput, { maxRomBytes = V32_MAX_ROM_BYTES } = {}) 
     }
   }
 
+  if (numSounds > 0 && sndSize === 0) {
+    return { ok: false, code: "oob_section", reason: "numSounds > 0 but sound section is empty" };
+  }
+
   return {
     ok: true,
     digest: sha256Hex(bytes),
@@ -487,9 +497,15 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
     state.frameDirty = true;
   }
 
-  function execGpuCmd(cmd) {
+  function execGpuCmd(cmd, budget = null) {
     const color = state.gpuColor >>> 0;
     if (cmd === V32_GPU_CMD.CLEAR) {
+      if (budget) {
+        if (budget.used + V32_FUEL_CLEAR > budget.limit) {
+          return { ok: false, code: "fuel_exhausted" };
+        }
+        budget.used += V32_FUEL_CLEAR;
+      }
       state.fb.fill(color);
       state.frameDirty = true;
     } else if (cmd === V32_GPU_CMD.PIXEL) {
@@ -499,6 +515,14 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       const y0 = Math.max(0, state.gpuY0 | 0);
       const x1 = Math.min(V32_WIDTH, (state.gpuX0 | 0) + Math.max(0, state.gpuW | 0));
       const y1 = Math.min(V32_HEIGHT, (state.gpuY0 | 0) + Math.max(0, state.gpuH | 0));
+      const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+      if (budget && area > 0) {
+        const cost = Math.ceil(area / 64);
+        if (budget.used + cost > budget.limit) {
+          return { ok: false, code: "fuel_exhausted" };
+        }
+        budget.used += cost;
+      }
       for (let y = y0; y < y1; y++) {
         const row = y * V32_WIDTH;
         for (let x = x0; x < x1; x++) {
@@ -536,15 +560,27 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       if (!tex) return { ok: false, code: "invalid_texture" };
       const bx = state.gpuX0 | 0;
       const by = state.gpuY0 | 0;
-      for (let ty = 0; ty < tex.height; ty++) {
-        const py = by + ty;
-        if (py < 0 || py >= V32_HEIGHT) continue;
-        for (let tx = 0; tx < tex.width; tx++) {
-          const px = bx + tx;
-          if (px < 0 || px >= V32_WIDTH) continue;
-          const c = tex.pixels[ty * tex.width + tx] >>> 0;
+      const cx0 = Math.max(0, bx);
+      const cy0 = Math.max(0, by);
+      const cx1 = Math.min(V32_WIDTH, bx + tex.width);
+      const cy1 = Math.min(V32_HEIGHT, by + tex.height);
+      const area = Math.max(0, cx1 - cx0) * Math.max(0, cy1 - cy0);
+      if (budget && area > 0) {
+        const cost = Math.ceil(area / 64);
+        if (budget.used + cost > budget.limit) {
+          return { ok: false, code: "fuel_exhausted" };
+        }
+        budget.used += cost;
+      }
+      for (let py = cy0; py < cy1; py++) {
+        const ty = py - by;
+        const fbRow = py * V32_WIDTH;
+        const texRow = ty * tex.width;
+        for (let px = cx0; px < cx1; px++) {
+          const tx = px - bx;
+          const c = tex.pixels[texRow + tx] >>> 0;
           if ((c & 0xff) === 0) continue; // transparent alpha
-          state.fb[py * V32_WIDTH + px] = c;
+          state.fb[fbRow + px] = c;
         }
       }
       state.frameDirty = true;
@@ -602,7 +638,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
     }
   }
 
-  function writePort(port, val) {
+  function writePort(port, val, budget = null) {
     const v = val | 0;
     switch (port >>> 0) {
       case V32_PORT.GPU_COLOR: state.gpuColor = val >>> 0; return { ok: true };
@@ -613,7 +649,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       case V32_PORT.GPU_W: state.gpuW = v; return { ok: true };
       case V32_PORT.GPU_H: state.gpuH = v; return { ok: true };
       case V32_PORT.GPU_TEX_ID: state.gpuTexId = v; return { ok: true };
-      case V32_PORT.GPU_CMD: return execGpuCmd(v);
+      case V32_PORT.GPU_CMD: return execGpuCmd(v, budget);
       case V32_PORT.MEMCARD_ADDR: {
         if ((val >>> 0) >= V32_MEMCARD_WORDS) return { ok: false, code: "oob_memcard" };
         state.memcardAddr = val >>> 0;
@@ -650,12 +686,12 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
     return { ok: false, ran: false, code, cycles: state.cycles, ip: state.ip };
   }
 
-  function stepOne() {
+  function stepOne(budget = null) {
     if (!loaded || !state) {
       return { ok: false, ran: false, code: "not_loaded" };
     }
     if (state.halted) {
-      return { ok: true, ran: false, halted: true, code: state.errorCode, cycles: state.cycles, ip: state.ip };
+      return { ok: state.errorCode === null, ran: false, halted: true, code: state.errorCode, cycles: state.cycles, ip: state.ip };
     }
     if (state.ip < 0 || state.ip + 1 >= state.rom.length) {
       return fault("oob_rom_fetch");
@@ -831,7 +867,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       }
       case V32_OP.OUT: {
         const port = w0 & 0x1ffff;
-        const w = writePort(port, rhs);
+        const w = writePort(port, rhs, budget);
         if (!w.ok) return fault(w.code);
         break;
       }
@@ -913,16 +949,16 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       }
       state.waitingForFrame = false;
       state.fuelUsed = 0;
-      let steps = 0;
-      while (steps < maxFuel) {
-        const res = stepOne();
-        steps += 1;
-        state.fuelUsed = steps;
+      const budget = { used: 0, limit: maxFuel };
+      while (budget.used < budget.limit) {
+        budget.used += 1;
+        const res = stepOne(budget);
+        state.fuelUsed = budget.used;
         if (!res.ok) {
           return {
             ok: false,
             code: res.code,
-            fuelUsed: steps,
+            fuelUsed: budget.used,
             frameCount: state.frameCount,
             cycles: state.cycles,
             ip: state.ip,
@@ -932,14 +968,14 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
           break;
         }
       }
-      if (!state.waitingForFrame && !state.halted && steps >= maxFuel) {
+      if (!state.waitingForFrame && !state.halted && budget.used >= budget.limit) {
         state.halted = true;
         state.errorCode = "fuel_exhausted";
         lastErrorCode = "fuel_exhausted";
         return {
           ok: false,
           code: "fuel_exhausted",
-          fuelUsed: steps,
+          fuelUsed: budget.used,
           frameCount: state.frameCount,
           cycles: state.cycles,
           ip: state.ip,
@@ -951,7 +987,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
         ok: true,
         ran: true,
         frameCount: state.frameCount,
-        fuelUsed: steps,
+        fuelUsed: budget.used,
         cycles: state.cycles,
         halted: state.halted,
         frameDirty: dirty,
@@ -1007,7 +1043,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       return {
         width: V32_WIDTH,
         height: V32_HEIGHT,
-        rgba: rgbaOut,
+        rgba: rgbaOut.slice(),
         dirty: state.frameDirty,
       };
     },
@@ -1089,15 +1125,16 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
         lastErrorCode = check.code;
         return check;
       }
-      if (envelope.stateVersion !== 1) {
+      const env = check.value;
+      if (env.stateVersion !== 1) {
         lastErrorCode = "unsupported_state_version";
         return {
           ok: false,
           code: "unsupported_state_version",
-          reason: `unsupported Vircon32 save stateVersion ${envelope.stateVersion}`,
+          reason: `unsupported Vircon32 save stateVersion ${env.stateVersion}`,
         };
       }
-      const p = envelope.payload;
+      const p = env.payload;
       if (
         !p ||
         !Array.isArray(p.regs) ||
@@ -1106,6 +1143,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
         !Number.isInteger(p.ip) ||
         p.ip < 0 ||
         p.ip > state.rom.length ||
+        (p.ip & 1) !== 0 ||
         !Number.isInteger(p.sp) ||
         p.sp < 0 ||
         p.sp > V32_RAM_WORDS ||
@@ -1117,7 +1155,8 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
         !Number.isInteger(p.cycles) ||
         p.cycles < 0 ||
         typeof p.halted !== "boolean" ||
-        typeof p.paused !== "boolean"
+        typeof p.paused !== "boolean" ||
+        !(p.errorCode === null || p.errorCode === undefined || (typeof p.errorCode === "string" && p.errorCode.length <= MAX_ERROR_CODE_LEN))
       ) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "Vircon32 save payload invalid" };
@@ -1181,7 +1220,7 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
         pc: state ? state.ip : 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !state || state.halted || paused,
+        halted: !state ? false : state.halted,
         frameDirty: state ? state.frameDirty : false,
         audioEvents: state ? state.audioEvents.length : 0,
         paused,

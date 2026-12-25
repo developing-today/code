@@ -165,3 +165,122 @@ test("Arcade fixtures manifest matches schema and on-disk SHA-256 digests (oracl
     assert.equal(entry.sha256, sha256Hex(bytes));
   }
 });
+
+const encJson = (obj) => new TextEncoder().encode(JSON.stringify(obj));
+
+test("Arcade clips huge scene.drawRect without CPU freeze (oracle: viewport clipping DoS guard)", () => {
+  const bundle = encJson({
+    schema: "id.arcade-bundle/v1",
+    title: "Big Rect",
+    sprites: {},
+    onStart: [{ op: "scene.drawRect", x: -100_000, y: -100_000, w: 50_000_000, h: 50_000_000, color: 2 }],
+    onUpdate: [],
+  });
+  const adapter = createMakeCodeArcadeAdapter();
+  assert.equal(adapter.load(bundle).ok, true);
+  const t0 = performance.now();
+  const res = adapter.runFrame();
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res.ok, true);
+  assert.equal(elapsedMs < 100, true, `huge drawRect took ${elapsedMs}ms`);
+});
+
+test("Arcade rejects Unicode-escaped keys/vars, ftp/file/vbscript/blob/tab URLs, eval/function()/window./document. tokens, and non-object sprites while allowing benign prose (oracle: offline sandbox policy)", () => {
+  const raw = (text) => new TextEncoder().encode(text);
+
+  // Unicode-escaped URL & eval as object keys.
+  assert.equal(parseArcadeBundle(raw('{"schema":"id.arcade-bundle/v1","title":"OK","sprites":{},"onStart":[],"onUpdate":[],"\\u0068ttps://evil.example":1}')).code, "forbidden_url");
+  assert.equal(parseArcadeBundle(raw('{"schema":"id.arcade-bundle/v1","title":"OK","sprites":{},"onStart":[],"onUpdate":[],"\\u0065val":1}')).code, "forbidden_token");
+  // Unicode-escaped __proto__ as variable name.
+  assert.equal(parseArcadeBundle(raw('{"schema":"id.arcade-bundle/v1","title":"OK","sprites":{},"onStart":[{"op":"set","name":"\\u005f_proto__","value":1}],"onUpdate":[]}')).code, "forbidden_key");
+  // Expanded URL schemes & control-char obfuscation.
+  for (const url of ["ftp://evil.example", "file:///etc/passwd", "vbscript:msgbox(1)", "blob:x", "ht\ttp://evil.example"]) {
+    assert.equal(parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: url, sprites: {}, onStart: [], onUpdate: [] })).code, "forbidden_url", `expected reject for ${url}`);
+  }
+  // Dangerous code tokens & identifiers.
+  for (const tok of ["eval", "function(){}", "FETCH('x')", "window.location", "document.cookie"]) {
+    assert.equal(parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: tok, sprites: {}, onStart: [], onUpdate: [] })).code, "forbidden_token", `expected reject for ${tok}`);
+  }
+  assert.equal(parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: "OK", sprites: {}, onStart: [{ op: "set", name: "window", value: 1 }], onUpdate: [] })).code, "forbidden_token");
+  // Benign prose containing "window" stays allowed.
+  assert.equal(parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: "Open the window", sprites: {}, onStart: [], onUpdate: [] })).ok, true);
+  // Non-object sprites rejected when key present.
+  assert.equal(parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: "OK", sprites: "", onStart: [], onUpdate: [] })).code, "invalid_sprites");
+  assert.equal(parseArcadeBundle(encJson({ schema: "id.arcade-bundle/v1", title: "OK", sprites: null, onStart: [], onUpdate: [] })).code, "invalid_sprites");
+});
+
+test("Arcade inc enforces ARCADE_MAX_VARS cap (oracle: variable bound guard)", () => {
+  const cmds = [];
+  for (let i = 0; i < 257; i++) {
+    cmds.push({ op: "inc", name: `v${i}`, by: 1 });
+  }
+  const bundle = encJson({
+    schema: "id.arcade-bundle/v1",
+    title: "Many Vars",
+    sprites: {},
+    onStart: cmds,
+    onUpdate: [],
+  });
+  const adapter = createMakeCodeArcadeAdapter();
+  assert.equal(adapter.load(bundle).ok, true);
+  const res = adapter.runFrame();
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "var_limit_exceeded");
+});
+
+test("Arcade restore validates inner varsJson/entitiesJson/fbBase64/errorCode/TOCTOU and isolates getFrame().rgba and halted/paused (oracle: security hardening)", () => {
+  const adapter = createMakeCodeArcadeAdapter();
+  assert.equal(adapter.getDiagnostics().halted, false);
+  assert.equal(adapter.load(spriteDash).ok, true);
+  assert.equal(adapter.runFrame().ok, true);
+
+  adapter.pause();
+  assert.equal(adapter.getDiagnostics().paused, true);
+  assert.equal(adapter.getDiagnostics().halted, false);
+  adapter.resume();
+
+  // getFrame().rgba must return an isolated copy.
+  const f1 = adapter.getFrame();
+  const orig = f1.rgba[0];
+  f1.rgba[0] = (orig ^ 0xff) & 0xff;
+  const f2 = adapter.getFrame();
+  assert.notEqual(f1.rgba, f2.rgba);
+  assert.equal(f2.rgba[0], orig);
+
+  const snap = adapter.snapshot();
+  assert.equal(snap.ok, true);
+  const cloneEnv = (mut) => {
+    const e = structuredClone(snap.envelope);
+    mut(e);
+    return e;
+  };
+  assert.equal(adapter.restore(cloneEnv((e) => { e.payload.errorCode = "x".repeat(65); })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => { e.payload.errorCode = 99; })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => { e.payload.varsJson = '[["__proto__",1]]'; })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.varsJson = JSON.stringify(Array.from({ length: 257 }, (_, i) => [`k${i}`, i]));
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.entitiesJson = JSON.stringify(Array.from({ length: 65 }, (_, i) => ({ id: `e${i}`, sprite: "p", x: 0, y: 0, vx: 0, vy: 0, say: "" })));
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.entitiesJson = JSON.stringify([{ id: "e0", sprite: "p", x: null, y: 0, vx: 0, vy: 0, say: "" }]);
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => {
+    e.payload.entitiesJson = JSON.stringify([{ id: "e0", sprite: "p", x: 0, y: 0, vx: 0, vy: 0, say: "a".repeat(25) }]);
+  })).ok, false);
+  assert.equal(adapter.restore(cloneEnv((e) => { e.payload.fbBase64 = "A".repeat(30_000); })).ok, false);
+
+  // TOCTOU getter on envelope.payload must not bypass validation.
+  let reads = 0;
+  const toctouEnv = {
+    ...snap.envelope,
+    get payload() {
+      reads += 1;
+      if (reads > 1) return { ...snap.envelope.payload, errorCode: "x".repeat(99) };
+      return snap.envelope.payload;
+    },
+  };
+  assert.equal(adapter.restore(toctouEnv).ok, false);
+  assert.equal(adapter.getDiagnostics().lastErrorCode, "invalid_payload");
+});

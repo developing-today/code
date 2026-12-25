@@ -29,6 +29,10 @@ export const ARCADE_MAX_CALL_DEPTH = 32;
 export const ARCADE_MAX_VARS = 256;
 export const ARCADE_DEFAULT_FUEL_PER_FRAME = 50_000;
 const MAX_AUDIO_EVENTS = 256;
+const MAX_VARS_JSON_LEN = 262_144;
+const MAX_ENTITIES_JSON_LEN = 262_144;
+const MAX_FB_B64_LEN = Math.ceil(ARCADE_PIXELS / 3) * 4;
+const MAX_ERROR_CODE_LEN = 64;
 const BUDGET_MS = 1000 / 30;
 
 export const MAKECODE_ARCADE_SYSTEM_DESCRIPTOR = deepFreeze({
@@ -75,16 +79,16 @@ export const ARCADE_BUTTON = Object.freeze({
   B: 1 << 5,
 });
 
-const BTN_BY_NAME = Object.freeze({
+const BTN_BY_NAME = Object.freeze(Object.assign(Object.create(null), {
   up: ARCADE_BUTTON.UP,
   down: ARCADE_BUTTON.DOWN,
   left: ARCADE_BUTTON.LEFT,
   right: ARCADE_BUTTON.RIGHT,
   a: ARCADE_BUTTON.A,
   b: ARCADE_BUTTON.B,
-});
+}));
 
-const KEY_TO_BUTTON = Object.freeze({
+const KEY_TO_BUTTON = Object.freeze(Object.assign(Object.create(null), {
   ArrowUp: ARCADE_BUTTON.UP,
   w: ARCADE_BUTTON.UP,
   W: ARCADE_BUTTON.UP,
@@ -103,7 +107,7 @@ const KEY_TO_BUTTON = Object.freeze({
   x: ARCADE_BUTTON.B,
   X: ARCADE_BUTTON.B,
   Enter: ARCADE_BUTTON.B,
-});
+}));
 
 // Classic 16-color indexed palette (index 0 transparent on sprites, dark bg when used as scene bg).
 const PALETTE = Object.freeze([
@@ -172,10 +176,39 @@ const FONT_4X5 = Object.freeze({
 });
 
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const IDENT_FIELDS = new Set(["op", "name", "id", "var", "sprite", "kind", "prop"]);
 const FORBIDDEN_TOP_KEYS = new Set(["extensions", "packages", "cloud", "dependencies", "pxt", "github", "url", "cdn"]);
-const FORBIDDEN_URL_RE = /(?:https?:|wss?:|javascript:|data:)/i;
-const FORBIDDEN_TOKEN_RE = /\b(?:eval|Function|fetch|XMLHttpRequest|WebSocket|window|document|globalThis|process|require|import|localStorage|cookie)\b/;
+const FORBIDDEN_URL_RE = /(?:https?:|wss?:|ftp:|file:|vbscript:|blob:|javascript:|data:)/i;
+const FORBIDDEN_TOKEN_RE = /\b(?:eval|Function|fetch|XMLHttpRequest|WebSocket|globalThis|localStorage|require|import|cookie)\b/;
+const FORBIDDEN_CALL_RE = new RegExp("\\b(?:eval|function|fetch|xmlhttprequest|websocket|globalthis|localstorage|require|import)\\s*\\(|\\b(?:window|document|process|globalthis|localstorage)\\s*\\.|\\b(?:eval|xmlhttprequest|websocket|globalthis|localstorage)\\b", "i");
+const FORBIDDEN_IDENT_RE = /\b(?:window|document|process|eval|function|fetch|xmlhttprequest|websocket|globalthis|localstorage|require|import|cookie)\b/i;
 const HEX_ROW_RE = /^[0-9a-fA-F.]+$/;
+
+function hasForbiddenUrl(str) {
+  return FORBIDDEN_URL_RE.test(str.replace(/[\x00-\x1f\x7f\s]+/g, ""));
+}
+
+function hasForbiddenToken(str) {
+  return FORBIDDEN_TOKEN_RE.test(str) || FORBIDDEN_CALL_RE.test(str);
+}
+
+function hasDangerousKeysRecursive(val, depth = 0) {
+  if (depth > ARCADE_MAX_DEPTH) return true;
+  if (val === null || typeof val !== "object") return false;
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i++) {
+      if (hasDangerousKeysRecursive(val[i], depth + 1)) return true;
+    }
+    return false;
+  }
+  const keys = Object.getOwnPropertyNames(val);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (DANGEROUS_KEYS.has(k)) return true;
+    if (hasDangerousKeysRecursive(val[k], depth + 1)) return true;
+  }
+  return false;
+}
 
 function toBytes(input) {
   if (input instanceof Uint8Array) return input;
@@ -195,7 +228,10 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-function base64ToBytes(b64) {
+function base64ToBytes(b64, maxLen = MAX_FB_B64_LEN) {
+  if (typeof b64 !== "string" || b64.length > maxLen) {
+    throw new Error("base64 length exceeds limit");
+  }
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -221,10 +257,10 @@ function preflightJsonScan(text, maxDepth = ARCADE_MAX_DEPTH) {
         if (DANGEROUS_KEYS.has(token)) {
           return { ok: false, code: "forbidden_key", reason: `forbidden key '${token}' in bundle` };
         }
-        if (FORBIDDEN_URL_RE.test(token)) {
+        if (hasForbiddenUrl(token)) {
           return { ok: false, code: "forbidden_url", reason: "embedded URL/scheme rejected in offline bundle" };
         }
-        if (FORBIDDEN_TOKEN_RE.test(token)) {
+        if (hasForbiddenToken(token)) {
           return { ok: false, code: "forbidden_token", reason: "forbidden host/script token in bundle" };
         }
         inStr = false;
@@ -291,27 +327,39 @@ function validateSpriteMap(rawSprites) {
   return { ok: true, sprites };
 }
 
-function validateNoDangerousRecursive(val, depth = 0) {
+function validateNoDangerousRecursive(val, depth = 0, parentKey = "") {
   if (depth > ARCADE_MAX_DEPTH) {
     return { ok: false, code: "json_too_deep", reason: "bundle object nesting too deep" };
   }
   if (val === null || typeof val !== "object") {
     if (typeof val === "string") {
-      if (FORBIDDEN_URL_RE.test(val)) return { ok: false, code: "forbidden_url", reason: "embedded URL rejected" };
-      if (FORBIDDEN_TOKEN_RE.test(val)) return { ok: false, code: "forbidden_token", reason: "forbidden token rejected" };
+      if (IDENT_FIELDS.has(parentKey)) {
+        if (DANGEROUS_KEYS.has(val)) {
+          return { ok: false, code: "forbidden_key", reason: `forbidden identifier '${val}'` };
+        }
+        if (FORBIDDEN_IDENT_RE.test(val)) {
+          return { ok: false, code: "forbidden_token", reason: "forbidden identifier token rejected" };
+        }
+      }
+      if (hasForbiddenUrl(val)) return { ok: false, code: "forbidden_url", reason: "embedded URL rejected" };
+      if (hasForbiddenToken(val)) return { ok: false, code: "forbidden_token", reason: "forbidden token rejected" };
     }
     return { ok: true };
   }
   if (Array.isArray(val)) {
     for (const item of val) {
-      const r = validateNoDangerousRecursive(item, depth + 1);
+      const r = validateNoDangerousRecursive(item, depth + 1, parentKey);
       if (!r.ok) return r;
     }
     return { ok: true };
   }
   for (const key of Object.getOwnPropertyNames(val)) {
     if (DANGEROUS_KEYS.has(key)) return { ok: false, code: "forbidden_key", reason: `forbidden key '${key}'` };
-    const r = validateNoDangerousRecursive(val[key], depth + 1);
+    if (hasForbiddenUrl(key)) return { ok: false, code: "forbidden_url", reason: "embedded URL rejected in key" };
+    if (hasForbiddenToken(key) || FORBIDDEN_IDENT_RE.test(key)) {
+      return { ok: false, code: "forbidden_token", reason: "forbidden token rejected in key" };
+    }
+    const r = validateNoDangerousRecursive(val[key], depth + 1, key);
     if (!r.ok) return r;
   }
   return { ok: true };
@@ -365,7 +413,8 @@ export function parseArcadeBundle(rawInput, { maxRomBytes = ARCADE_MAX_BYTES } =
   if (typeof data.title !== "string" || !data.title.trim() || data.title.length > 64) {
     return { ok: false, code: "invalid_title", reason: "bundle title must be 1..64 chars" };
   }
-  const sprRes = validateSpriteMap(data.sprites || {});
+  const spritesInput = "sprites" in data ? data.sprites : {};
+  const sprRes = validateSpriteMap(spritesInput);
   if (!sprRes.ok) return sprRes;
 
   if (!Array.isArray(data.onStart) || !Array.isArray(data.onUpdate)) {
@@ -452,12 +501,18 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
     state.frameDirty = true;
   }
 
-  function fillRect(x, y, w, h, col) {
+  function fillRect(x, y, w, h, col, budget = null) {
     const c = col & 0x0f;
     const x0 = Math.max(0, x | 0);
     const y0 = Math.max(0, y | 0);
     const x1 = Math.min(ARCADE_WIDTH, (x | 0) + Math.max(0, w | 0));
     const y1 = Math.min(ARCADE_HEIGHT, (y | 0) + Math.max(0, h | 0));
+    const area = Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+    if (budget && area > 0) {
+      const cost = Math.ceil(area / 64);
+      if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
+      budget.used += cost;
+    }
     for (let py = y0; py < y1; py++) {
       const row = py * ARCADE_WIDTH;
       for (let px = x0; px < x1; px++) state.fb[row + px] = c;
@@ -465,19 +520,46 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
     state.frameDirty = true;
   }
 
-  function drawRect(x, y, w, h, col) {
+  function drawRect(x, y, w, h, col, budget = null) {
     const xi = x | 0;
     const yi = y | 0;
     const wi = Math.max(0, w | 0);
     const hi = Math.max(0, h | 0);
     if (wi === 0 || hi === 0) return;
-    for (let px = xi; px < xi + wi; px++) {
-      setPixel(px, yi, col);
-      setPixel(px, yi + hi - 1, col);
+    const xEnd = xi + wi - 1;
+    const yEnd = yi + hi - 1;
+    const cx0 = Math.max(0, xi);
+    const cx1 = Math.min(ARCADE_WIDTH - 1, xEnd);
+    const cy0 = Math.max(0, yi);
+    const cy1 = Math.min(ARCADE_HEIGHT - 1, yEnd);
+    if (cx0 > cx1 && cy0 > cy1) return;
+    const topIn = yi >= 0 && yi < ARCADE_HEIGHT;
+    const botIn = yEnd >= 0 && yEnd < ARCADE_HEIGHT;
+    const leftIn = xi >= 0 && xi < ARCADE_WIDTH;
+    const rightIn = xEnd >= 0 && xEnd < ARCADE_WIDTH;
+    const spanX = cx0 <= cx1 ? cx1 - cx0 + 1 : 0;
+    const spanY = cy0 <= cy1 ? cy1 - cy0 + 1 : 0;
+    const pixels = (topIn ? spanX : 0) + (botIn ? spanX : 0) + (leftIn ? spanY : 0) + (rightIn ? spanY : 0);
+    if (budget && pixels > 0) {
+      const cost = Math.ceil(pixels / 64);
+      if (budget.used + cost > budget.limit) throw new Error("fuel_exhausted");
+      budget.used += cost;
     }
-    for (let py = yi; py < yi + hi; py++) {
-      setPixel(xi, py, col);
-      setPixel(xi + wi - 1, py, col);
+    if (cx0 <= cx1) {
+      if (topIn) {
+        for (let px = cx0; px <= cx1; px++) setPixel(px, yi, col);
+      }
+      if (botIn && yEnd !== yi) {
+        for (let px = cx0; px <= cx1; px++) setPixel(px, yEnd, col);
+      }
+    }
+    if (cy0 <= cy1) {
+      if (leftIn) {
+        for (let py = cy0; py <= cy1; py++) setPixel(xi, py, col);
+      }
+      if (rightIn && xEnd !== xi) {
+        for (let py = cy0; py <= cy1; py++) setPixel(xEnd, py, col);
+      }
     }
   }
 
@@ -626,6 +708,9 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
       switch (cmd.op) {
         case "set": {
           const name = String(cmd.name || "");
+          if (DANGEROUS_KEYS.has(name)) {
+            throw new Error("forbidden_key");
+          }
           if (!state.vars.has(name) && state.vars.size >= ARCADE_MAX_VARS) {
             throw new Error("var_limit_exceeded");
           }
@@ -634,6 +719,12 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         }
         case "inc": {
           const name = String(cmd.name || "");
+          if (DANGEROUS_KEYS.has(name)) {
+            throw new Error("forbidden_key");
+          }
+          if (!state.vars.has(name) && state.vars.size >= ARCADE_MAX_VARS) {
+            throw new Error("var_limit_exceeded");
+          }
           const cur = Number(state.vars.get(name) ?? 0);
           const by = Number(evalExpr(cmd.by ?? 1, budget));
           state.vars.set(name, cur + by);
@@ -683,7 +774,8 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
             evalExpr(cmd.y, budget),
             evalExpr(cmd.w, budget),
             evalExpr(cmd.h, budget),
-            evalExpr(cmd.color, budget)
+            evalExpr(cmd.color, budget),
+            budget
           );
           break;
         }
@@ -693,7 +785,8 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
             evalExpr(cmd.y, budget),
             evalExpr(cmd.w, budget),
             evalExpr(cmd.h, budget),
-            evalExpr(cmd.color, budget)
+            evalExpr(cmd.color, budget),
+            budget
           );
           break;
         }
@@ -899,7 +992,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         rgbaOut[o++] = rgb[2];
         rgbaOut[o++] = 255;
       }
-      return { width: ARCADE_WIDTH, height: ARCADE_HEIGHT, rgba: rgbaOut, dirty: state.frameDirty };
+      return { width: ARCADE_WIDTH, height: ARCADE_HEIGHT, rgba: rgbaOut.slice(), dirty: state.frameDirty };
     },
     pause() { paused = true; },
     resume() { paused = false; },
@@ -959,33 +1052,79 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         lastErrorCode = check.code;
         return check;
       }
-      if (envelope.stateVersion !== 1) {
+      const env = check.value;
+      if (env.stateVersion !== 1) {
         lastErrorCode = "unsupported_state_version";
-        return { ok: false, code: "unsupported_state_version", reason: `unsupported arcade save version ${envelope.stateVersion}` };
+        return { ok: false, code: "unsupported_state_version", reason: `unsupported arcade save version ${env.stateVersion}` };
       }
-      const p = envelope.payload;
+      const p = env.payload;
       if (
         !p ||
         typeof p.varsJson !== "string" ||
+        p.varsJson.length > MAX_VARS_JSON_LEN ||
         typeof p.entitiesJson !== "string" ||
+        p.entitiesJson.length > MAX_ENTITIES_JSON_LEN ||
         typeof p.fbBase64 !== "string" ||
+        p.fbBase64.length > MAX_FB_B64_LEN ||
         !Number.isInteger(p.frameCount) ||
         p.frameCount < 0 ||
         typeof p.halted !== "boolean" ||
-        typeof p.paused !== "boolean"
+        typeof p.paused !== "boolean" ||
+        !(p.errorCode === null || p.errorCode === undefined || (typeof p.errorCode === "string" && p.errorCode.length <= MAX_ERROR_CODE_LEN))
       ) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "arcade save payload invalid" };
       }
       let nextVars, nextEntities, nextFb;
       try {
-        nextFb = base64ToBytes(p.fbBase64);
+        nextFb = base64ToBytes(p.fbBase64, MAX_FB_B64_LEN);
         if (nextFb.length !== ARCADE_PIXELS) throw new Error("bad fb length");
         const vArr = JSON.parse(p.varsJson);
         const eArr = JSON.parse(p.entitiesJson);
-        if (!Array.isArray(vArr) || !Array.isArray(eArr)) throw new Error("bad arrays");
-        nextVars = new Map(vArr.map(([k, v]) => [String(k), v]));
-        nextEntities = new Map(eArr.map((e) => [String(e.id), { ...e }]));
+        if (hasDangerousKeysRecursive(vArr) || hasDangerousKeysRecursive(eArr)) {
+          throw new Error("forbidden key in arcade save payload");
+        }
+        if (!Array.isArray(vArr) || vArr.length > ARCADE_MAX_VARS) {
+          throw new Error("bad vars array");
+        }
+        if (!Array.isArray(eArr) || eArr.length > ARCADE_MAX_SPRITES) {
+          throw new Error("bad entities array");
+        }
+        nextVars = new Map();
+        for (const entry of vArr) {
+          if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || DANGEROUS_KEYS.has(entry[0])) {
+            throw new Error("bad var entry");
+          }
+          nextVars.set(entry[0], entry[1]);
+        }
+        nextEntities = new Map();
+        for (const e of eArr) {
+          if (
+            !e ||
+            typeof e !== "object" ||
+            Array.isArray(e) ||
+            typeof e.id !== "string" ||
+            DANGEROUS_KEYS.has(e.id) ||
+            typeof e.sprite !== "string" ||
+            !Number.isFinite(e.x) ||
+            !Number.isFinite(e.y) ||
+            !Number.isFinite(e.vx) ||
+            !Number.isFinite(e.vy) ||
+            (e.say !== undefined && (typeof e.say !== "string" || e.say.length > 24))
+          ) {
+            throw new Error("bad entity entry");
+          }
+          nextEntities.set(e.id, {
+            id: e.id,
+            sprite: e.sprite,
+            kind: typeof e.kind === "string" ? e.kind : "player",
+            x: e.x,
+            y: e.y,
+            vx: e.vx,
+            vy: e.vy,
+            say: e.say ?? "",
+          });
+        }
       } catch {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt arcade save payload data" };
@@ -996,13 +1135,13 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
       state.fb.set(nextFb);
       state.bgColor = (Number(p.bgColor) || 0) & 0x0f;
       state.buttons = (Number(p.buttons) || 0) & 0x3f;
-      state.score = Number(p.score) || 0;
+      state.score = Number.isFinite(Number(p.score)) ? Number(p.score) : 0;
       state.rng = (Number(p.rng) >>> 0) || 1;
       state.started = Boolean(p.started);
       state.halted = p.halted;
       state.errorCode = typeof p.errorCode === "string" ? p.errorCode : null;
       state.frameCount = p.frameCount;
-      state.fuelUsed = Number(p.fuelUsed) || 0;
+      state.fuelUsed = Number.isFinite(Number(p.fuelUsed)) ? Math.max(0, Number(p.fuelUsed)) : 0;
       paused = p.paused;
       state.frameDirty = true;
       lastErrorCode = state.errorCode;
@@ -1029,7 +1168,7 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
         pc: 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !state || state.halted || paused,
+        halted: !state ? false : state.halted,
         frameDirty: state ? state.frameDirty : false,
         audioEvents: state ? state.audioEvents.length : 0,
         paused,

@@ -35,6 +35,12 @@ export const ZZT_MAX_FLAGS = 64;
 export const ZZT_DEFAULT_FUEL_PER_TURN = 10_000;
 const MAX_AUDIO_EVENTS = 256;
 const MAX_SEND_DEPTH = 16;
+const MAX_BOARDS_JSON_LEN = 2_000_000;
+const MAX_BOARD_B64_LEN = 4_096;
+const MAX_STAT_VALUE = 32_767;
+const MAX_ERROR_CODE_LEN = 64;
+const MAX_JSON_CHECK_DEPTH = 32;
+const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const BUDGET_MS = 1000 / 18;
 
 export const ZZT_SYSTEM_DESCRIPTOR = deepFreeze({
@@ -128,7 +134,7 @@ export const ZZT_ELEM = Object.freeze({
   TEXT_WHITE: 53,
 });
 
-const ELEM_BY_NAME = Object.freeze({
+const ELEM_BY_NAME = Object.freeze(Object.assign(Object.create(null), {
   empty: ZZT_ELEM.EMPTY,
   boardedge: ZZT_ELEM.BOARD_EDGE,
   player: ZZT_ELEM.PLAYER,
@@ -162,9 +168,9 @@ const ELEM_BY_NAME = Object.freeze({
   shark: ZZT_ELEM.SHARK,
   slime: ZZT_ELEM.SLIME,
   pusher: ZZT_ELEM.PUSHER,
-});
+}));
 
-const COLOR_BY_NAME = Object.freeze({
+const COLOR_BY_NAME = Object.freeze(Object.assign(Object.create(null), {
   blue: 9,
   green: 10,
   cyan: 11,
@@ -172,7 +178,7 @@ const COLOR_BY_NAME = Object.freeze({
   purple: 13,
   yellow: 14,
   white: 15,
-});
+}));
 
 // Authentic 16-color CGA/EGA palette (RGB).
 const CGA_PALETTE = Object.freeze([
@@ -295,6 +301,32 @@ const FONT_5X7 = Object.freeze({
   0x5d: [0x0e, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0e],
   0x5e: [0x04, 0x0a, 0x11, 0x00, 0x00, 0x00, 0x00],
   0x5f: [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f],
+  0x61: [0x00, 0x00, 0x0e, 0x01, 0x0f, 0x11, 0x0f], // a
+  0x62: [0x10, 0x10, 0x1e, 0x11, 0x11, 0x11, 0x1e], // b
+  0x63: [0x00, 0x00, 0x0e, 0x10, 0x10, 0x10, 0x0e], // c
+  0x64: [0x01, 0x01, 0x0f, 0x11, 0x11, 0x11, 0x0f], // d
+  0x65: [0x00, 0x00, 0x0e, 0x11, 0x1f, 0x10, 0x0e], // e
+  0x66: [0x06, 0x08, 0x1e, 0x08, 0x08, 0x08, 0x08], // f
+  0x67: [0x00, 0x00, 0x0f, 0x11, 0x0f, 0x01, 0x0e], // g
+  0x68: [0x10, 0x10, 0x1e, 0x11, 0x11, 0x11, 0x11], // h
+  0x69: [0x04, 0x00, 0x0c, 0x04, 0x04, 0x04, 0x0e], // i
+  0x6a: [0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0c], // j
+  0x6b: [0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12], // k
+  0x6c: [0x0c, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0e], // l
+  0x6d: [0x00, 0x00, 0x1a, 0x15, 0x15, 0x11, 0x11], // m
+  0x6e: [0x00, 0x00, 0x1e, 0x11, 0x11, 0x11, 0x11], // n
+  0x6f: [0x00, 0x00, 0x0e, 0x11, 0x11, 0x11, 0x0e], // o
+  0x70: [0x00, 0x00, 0x1e, 0x11, 0x1e, 0x10, 0x10], // p
+  0x71: [0x00, 0x00, 0x0f, 0x11, 0x0f, 0x01, 0x01], // q
+  0x72: [0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10], // r
+  0x73: [0x00, 0x00, 0x0f, 0x10, 0x0e, 0x01, 0x1e], // s
+  0x74: [0x08, 0x08, 0x1e, 0x08, 0x08, 0x09, 0x06], // t
+  0x75: [0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0d], // u
+  0x76: [0x00, 0x00, 0x11, 0x11, 0x11, 0x0a, 0x04], // v
+  0x77: [0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0a], // w
+  0x78: [0x00, 0x00, 0x11, 0x0a, 0x04, 0x0a, 0x11], // x
+  0x79: [0x00, 0x00, 0x11, 0x11, 0x0f, 0x01, 0x0e], // y
+  0x7a: [0x00, 0x00, 0x1f, 0x02, 0x04, 0x08, 0x1f], // z
   0x7c: [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
   0x7e: [0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00],
 });
@@ -346,11 +378,41 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-function base64ToBytes(b64) {
+function base64ToBytes(b64, maxLen = MAX_BOARD_B64_LEN) {
+  if (typeof b64 !== "string" || b64.length > maxLen) {
+    throw new Error("base64 length exceeds limit");
+  }
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+function sanitizeControlChars(str, maxLen = 56) {
+  return String(str).replace(/[\x00-\x1f\x7f]/g, "").slice(0, maxLen);
+}
+
+function clampStatValue(n) {
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(MAX_STAT_VALUE, Math.trunc(n)));
+}
+
+function hasDangerousKeysRecursive(value, depth = 0) {
+  if (depth > MAX_JSON_CHECK_DEPTH) return true;
+  if (value === null || typeof value !== "object") return false;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (hasDangerousKeysRecursive(value[i], depth + 1)) return true;
+    }
+    return false;
+  }
+  const keys = Object.getOwnPropertyNames(value);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (DANGEROUS_KEYS.has(k)) return true;
+    if (hasDangerousKeysRecursive(value[k], depth + 1)) return true;
+  }
+  return false;
 }
 
 function isWalkable(elem) {
@@ -825,16 +887,24 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         }
         break;
       } else {
-        state.dialog.push(raw.slice(0, 56));
+        const safeLine = sanitizeControlChars(raw, 56);
+        state.dialog.push(safeLine);
         if (state.dialog.length > 12) state.dialog.shift();
-        state.statusMessage = raw.slice(0, 56);
+        state.statusMessage = safeLine;
         state.frameDirty = true;
       }
     }
     return { ok: true };
   }
 
-  function execOopCommand(b, statIdx, cmdText, budget, depth) {
+  function execOopCommand(b, statIdx, cmdText, budget, depth = 0) {
+    if (depth > MAX_SEND_DEPTH) {
+      return { ok: false, code: "oop_loop_limit" };
+    }
+    if (budget.used >= budget.limit) {
+      return { ok: false, code: "oop_loop_limit" };
+    }
+    budget.used += 1;
     const stat = b.stats[statIdx];
     const parts = cmdText.replace(/^#+\s*/, "").split(/\s+/).filter(Boolean);
     if (parts.length === 0) return { ok: true };
@@ -904,7 +974,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         return { ok: true, stop: true };
       }
       if (verb === "try" && parts[2]) {
-        return execOopCommand(b, statIdx, `send ${parts.slice(2).join(" ")}`, budget, depth);
+        return execOopCommand(b, statIdx, `send ${parts.slice(2).join(" ")}`, budget, depth + 1);
       }
       return { ok: true, stop: true };
     }
@@ -940,38 +1010,39 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
     }
     if (verb === "give" || verb === "take") {
       const field = (parts[1] || "").toLowerCase();
-      const amount = Math.max(0, Number.parseInt(parts[2], 10) || 0);
+      const parsedAmount = Number.parseInt(parts[2], 10);
+      const amount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
       const sign = verb === "give" ? 1 : -1;
       const ok = (() => {
         if (field === "health") {
           if (sign < 0 && state.health < amount) return false;
-          state.health += sign * amount;
+          state.health = clampStatValue(state.health + sign * amount);
           return true;
         }
         if (field === "ammo") {
           if (sign < 0 && state.ammo < amount) return false;
-          state.ammo += sign * amount;
+          state.ammo = clampStatValue(state.ammo + sign * amount);
           return true;
         }
         if (field === "gems") {
           if (sign < 0 && state.gems < amount) return false;
-          state.gems += sign * amount;
+          state.gems = clampStatValue(state.gems + sign * amount);
           return true;
         }
         if (field === "score") {
           if (sign < 0 && state.score < amount) return false;
-          state.score += sign * amount;
+          state.score = clampStatValue(state.score + sign * amount);
           return true;
         }
         if (field === "torches") {
           if (sign < 0 && state.torches < amount) return false;
-          state.torches += sign * amount;
+          state.torches = clampStatValue(state.torches + sign * amount);
           return true;
         }
         return true;
       })();
       if (!ok && parts[3]) {
-        return execOopCommand(b, statIdx, `send ${parts[3]}`, budget, depth);
+        return execOopCommand(b, statIdx, `send ${parts[3]}`, budget, depth + 1);
       }
       state.frameDirty = true;
       return { ok: true };
@@ -1019,7 +1090,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       const condTokens = parts.slice(1, cmdStart + condLen);
       const rest = parts.slice(cmdStart + condLen).join(" ");
       if (checkCondition(b, stat, condTokens) && rest) {
-        return execOopCommand(b, statIdx, rest, budget, depth);
+        return execOopCommand(b, statIdx, rest, budget, depth + 1);
       }
       return { ok: true };
     }
@@ -1075,7 +1146,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
   function movePlayer(dx, dy, budget) {
     const b = currentBoard();
     const p = b.stats[0];
-    if (!p) return;
+    if (!p) return { ok: true };
     const nx = p.x + dx;
     const ny = p.y + dy;
 
@@ -1083,25 +1154,25 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       if (b.exits[2] > 0 && b.exits[2] < state.boards.length) {
         transitionBoard(b.exits[2], ZZT_BOARD_W, p.y);
       }
-      return;
+      return { ok: true };
     }
     if (nx > ZZT_BOARD_W) {
       if (b.exits[3] > 0 && b.exits[3] < state.boards.length) {
         transitionBoard(b.exits[3], 1, p.y);
       }
-      return;
+      return { ok: true };
     }
     if (ny < 1) {
       if (b.exits[0] > 0 && b.exits[0] < state.boards.length) {
         transitionBoard(b.exits[0], p.x, ZZT_BOARD_H);
       }
-      return;
+      return { ok: true };
     }
     if (ny > ZZT_BOARD_H) {
       if (b.exits[1] > 0 && b.exits[1] < state.boards.length) {
         transitionBoard(b.exits[1], p.x, 1);
       }
-      return;
+      return { ok: true };
     }
 
     const ti = tileIdx(nx, ny);
@@ -1110,27 +1181,27 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
 
     if (isWalkable(elem)) {
       moveStatTo(b, 0, nx, ny);
-      return;
+      return { ok: true };
     }
     if (elem === ZZT_ELEM.GEM) {
       b.elems[ti] = ZZT_ELEM.EMPTY;
-      state.gems += 1;
-      state.health += 1;
-      state.score += 10;
+      state.gems = clampStatValue(state.gems + 1);
+      state.health = clampStatValue(state.health + 1);
+      state.score = clampStatValue(state.score + 10);
       moveStatTo(b, 0, nx, ny);
-      return;
+      return { ok: true };
     }
     if (elem === ZZT_ELEM.AMMO) {
       b.elems[ti] = ZZT_ELEM.EMPTY;
-      state.ammo += 5;
+      state.ammo = clampStatValue(state.ammo + 5);
       moveStatTo(b, 0, nx, ny);
-      return;
+      return { ok: true };
     }
     if (elem === ZZT_ELEM.TORCH) {
       b.elems[ti] = ZZT_ELEM.EMPTY;
-      state.torches += 1;
+      state.torches = clampStatValue(state.torches + 1);
       moveStatTo(b, 0, nx, ny);
-      return;
+      return { ok: true };
     }
     if (elem === ZZT_ELEM.KEY) {
       const kIdx = (color & 0x0f) - 9;
@@ -1140,7 +1211,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         state.statusMessage = "Collected key!";
         moveStatTo(b, 0, nx, ny);
       }
-      return;
+      return { ok: true };
     }
     if (elem === ZZT_ELEM.DOOR) {
       const kIdx = ((color >> 4) & 0x07) - 1;
@@ -1152,7 +1223,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       } else {
         state.statusMessage = "Door is locked.";
       }
-      return;
+      return { ok: true };
     }
     if (elem === ZZT_ELEM.PASSAGE) {
       const si = getStatAt(b, nx, ny);
@@ -1162,7 +1233,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
           transitionBoard(destBoard, state.boards[destBoard].enterX, state.boards[destBoard].enterY);
         }
       }
-      return;
+      return { ok: true };
     }
     if (elem === ZZT_ELEM.OBJECT) {
       const si = getStatAt(b, nx, ny);
@@ -1174,9 +1245,10 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
           s.currentInstruction = touchLine;
           s.ended = false;
         }
-        runStatOop(b, si, budget, 0);
+        return runStatOop(b, si, budget, 0);
       }
     }
+    return { ok: true };
   }
 
   function stepTick() {
@@ -1196,7 +1268,14 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
     if (state.pendingDir) {
       const [dx, dy] = state.pendingDir;
       state.pendingDir = null;
-      movePlayer(dx, dy, budget);
+      const moveRes = movePlayer(dx, dy, budget);
+      if (!moveRes.ok) {
+        state.halted = true;
+        state.errorCode = moveRes.code;
+        lastErrorCode = moveRes.code;
+        state.fuelUsed = budget.used;
+        return { ok: false, code: moveRes.code, fuelUsed: budget.used, frameCount: state.frameCount };
+      }
     }
 
     for (let i = 1; i < b.stats.length; i++) {
@@ -1397,7 +1476,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: new Uint8Array(ZZT_WIDTH * ZZT_HEIGHT * 4), dirty: false };
       }
       renderRgba();
-      return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: rgbaOut, dirty: state.frameDirty };
+      return { width: ZZT_WIDTH, height: ZZT_HEIGHT, rgba: rgbaOut.slice(), dirty: state.frameDirty };
     },
     getTextScreen() {
       if (!loaded || !state) {
@@ -1502,20 +1581,24 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         lastErrorCode = check.code;
         return check;
       }
-      if (envelope.stateVersion !== 1) {
+      const env = check.value;
+      if (env.stateVersion !== 1) {
         lastErrorCode = "unsupported_state_version";
-        return { ok: false, code: "unsupported_state_version", reason: `unsupported ZZT save version ${envelope.stateVersion}` };
+        return { ok: false, code: "unsupported_state_version", reason: `unsupported ZZT save version ${env.stateVersion}` };
       }
-      const p = envelope.payload;
+      const p = env.payload;
       if (
         !p ||
         typeof p.boardsJson !== "string" ||
+        p.boardsJson.length > MAX_BOARDS_JSON_LEN ||
         !Number.isInteger(p.currentBoard) ||
         p.currentBoard < 0 ||
         !Number.isInteger(p.frameCount) ||
         p.frameCount < 0 ||
         typeof p.halted !== "boolean" ||
-        typeof p.paused !== "boolean"
+        typeof p.paused !== "boolean" ||
+        !(p.errorCode === null || p.errorCode === undefined || (typeof p.errorCode === "string" && p.errorCode.length <= MAX_ERROR_CODE_LEN)) ||
+        (p.dialog !== undefined && !Array.isArray(p.dialog))
       ) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "ZZT save payload invalid" };
@@ -1523,28 +1606,79 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       let nextBoards;
       try {
         const rawBoards = JSON.parse(p.boardsJson);
+        if (hasDangerousKeysRecursive(rawBoards)) {
+          throw new Error("forbidden key in board pack");
+        }
         if (!Array.isArray(rawBoards) || rawBoards.length === 0 || rawBoards.length > ZZT_MAX_BOARDS) {
           throw new Error("bad board array");
         }
         nextBoards = rawBoards.map((b) => {
-          const elems = base64ToBytes(b.elemsB64);
-          const colors = base64ToBytes(b.colorsB64);
+          if (!b || typeof b !== "object" || Array.isArray(b)) {
+            throw new Error("bad board entry");
+          }
+          const elems = base64ToBytes(b.elemsB64, MAX_BOARD_B64_LEN);
+          const colors = base64ToBytes(b.colorsB64, MAX_BOARD_B64_LEN);
           if (elems.length !== ZZT_TILES_PER_BOARD || colors.length !== ZZT_TILES_PER_BOARD) {
             throw new Error("bad board tile size");
           }
+          if (!Array.isArray(b.exits) || b.exits.length !== 4 || !b.exits.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) {
+            throw new Error("bad board exits");
+          }
+          if (!Number.isInteger(b.enterX) || b.enterX < 1 || b.enterX > ZZT_BOARD_W || !Number.isInteger(b.enterY) || b.enterY < 1 || b.enterY > ZZT_BOARD_H) {
+            throw new Error("bad board entry coordinates");
+          }
+          if (!Array.isArray(b.stats) || b.stats.length > ZZT_MAX_STATS) {
+            throw new Error("bad board stats array");
+          }
+          const stats = b.stats.map((s) => {
+            if (!s || typeof s !== "object" || Array.isArray(s)) {
+              throw new Error("bad stat entry");
+            }
+            if (typeof s.code !== "string" || s.code.length > ZZT_MAX_CODE_BYTES) {
+              throw new Error("bad stat code");
+            }
+            if (!Number.isInteger(s.x) || s.x < 1 || s.x > ZZT_BOARD_W || !Number.isInteger(s.y) || s.y < 1 || s.y > ZZT_BOARD_H) {
+              throw new Error("bad stat coordinates");
+            }
+            if (!Number.isInteger(s.cycle) || s.cycle < -32768 || s.cycle > 32767) {
+              throw new Error("bad stat cycle");
+            }
+            return {
+              x: s.x,
+              y: s.y,
+              stepX: Number.isFinite(Number(s.stepX)) ? Math.trunc(Number(s.stepX)) : 0,
+              stepY: Number.isFinite(Number(s.stepY)) ? Math.trunc(Number(s.stepY)) : 0,
+              cycle: s.cycle,
+              p1: Number.isFinite(Number(s.p1)) ? Number(s.p1) & 0xff : 0,
+              p2: Number.isFinite(Number(s.p2)) ? Number(s.p2) & 0xff : 0,
+              p3: Number.isFinite(Number(s.p3)) ? Number(s.p3) & 0xff : 0,
+              follower: Number.isFinite(Number(s.follower)) ? Math.trunc(Number(s.follower)) : -1,
+              leader: Number.isFinite(Number(s.leader)) ? Math.trunc(Number(s.leader)) : -1,
+              underElem: Number.isFinite(Number(s.underElem)) ? Number(s.underElem) & 0xff : 0,
+              underColor: Number.isFinite(Number(s.underColor)) ? Number(s.underColor) & 0xff : 0,
+              currentInstruction: Number.isFinite(Number(s.currentInstruction)) ? Math.trunc(Number(s.currentInstruction)) : 0,
+              code: s.code,
+              bindIndex: Number.isFinite(Number(s.bindIndex)) ? Math.trunc(Number(s.bindIndex)) : -1,
+              locked: Boolean(s.locked),
+              ended: Boolean(s.ended),
+              name: typeof s.name === "string" ? sanitizeControlChars(s.name, 64).toLowerCase() : "",
+              walkX: Number.isFinite(Number(s.walkX)) ? Math.trunc(Number(s.walkX)) : 0,
+              walkY: Number.isFinite(Number(s.walkY)) ? Math.trunc(Number(s.walkY)) : 0,
+            };
+          });
           return {
-            name: String(b.name || ""),
+            name: sanitizeControlChars(b.name || "", 50),
             elems,
             colors,
-            maxShots: Number(b.maxShots) || 0,
+            maxShots: Number.isFinite(Number(b.maxShots)) ? Math.trunc(Number(b.maxShots)) : 0,
             isDark: Boolean(b.isDark),
-            exits: Array.isArray(b.exits) ? b.exits.map((v) => Number(v) || 0) : [0, 0, 0, 0],
+            exits: [...b.exits],
             restartWhenZapped: Boolean(b.restartWhenZapped),
-            message: String(b.message || ""),
-            enterX: Number(b.enterX) || 1,
-            enterY: Number(b.enterY) || 1,
-            timeLimit: Number(b.timeLimit) || 0,
-            stats: Array.isArray(b.stats) ? b.stats.map((s) => ({ ...s })) : [],
+            message: sanitizeControlChars(b.message || "", 58),
+            enterX: b.enterX,
+            enterY: b.enterY,
+            timeLimit: Number.isFinite(Number(b.timeLimit)) ? Math.trunc(Number(b.timeLimit)) : 0,
+            stats,
           };
         });
       } catch {
@@ -1557,23 +1691,23 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       }
       // Atomic commit.
       state.boards = nextBoards;
-      state.worldName = String(p.worldName || "");
+      state.worldName = sanitizeControlChars(p.worldName || "", 20);
       state.currentBoard = p.currentBoard;
-      state.ammo = Number(p.ammo) || 0;
-      state.gems = Number(p.gems) || 0;
+      state.ammo = clampStatValue(Number(p.ammo) || 0);
+      state.gems = clampStatValue(Number(p.gems) || 0);
       state.keys = Array.isArray(p.keys) ? p.keys.slice(0, 7).map(Boolean) : Array(7).fill(false);
-      state.health = Number(p.health) || 0;
-      state.torches = Number(p.torches) || 0;
-      state.torchCycles = Number(p.torchCycles) || 0;
-      state.energizerCycles = Number(p.energizerCycles) || 0;
-      state.score = Number(p.score) || 0;
-      state.flags = Array.isArray(p.flags) ? p.flags.slice(0, ZZT_MAX_FLAGS).map(String) : [];
-      state.dialog = Array.isArray(p.dialog) ? p.dialog.slice(0, 12).map(String) : [];
-      state.statusMessage = String(p.statusMessage || "");
+      state.health = clampStatValue(Number(p.health) || 0);
+      state.torches = clampStatValue(Number(p.torches) || 0);
+      state.torchCycles = Number.isFinite(Number(p.torchCycles)) ? Math.max(0, Math.trunc(Number(p.torchCycles))) : 0;
+      state.energizerCycles = Number.isFinite(Number(p.energizerCycles)) ? Math.max(0, Math.trunc(Number(p.energizerCycles))) : 0;
+      state.score = clampStatValue(Number(p.score) || 0);
+      state.flags = Array.isArray(p.flags) ? p.flags.slice(0, ZZT_MAX_FLAGS).map((f) => sanitizeControlChars(f, 20).toLowerCase()) : [];
+      state.dialog = Array.isArray(p.dialog) ? p.dialog.slice(0, 12).map((line) => sanitizeControlChars(line, 56)) : [];
+      state.statusMessage = sanitizeControlChars(p.statusMessage || "", 58);
       state.rng = (Number(p.rng) >>> 0) || 1;
-      state.tick = Number(p.tick) || 0;
+      state.tick = Number.isFinite(Number(p.tick)) ? Math.max(0, Math.trunc(Number(p.tick))) : 0;
       state.frameCount = p.frameCount;
-      state.fuelUsed = Number(p.fuelUsed) || 0;
+      state.fuelUsed = Number.isFinite(Number(p.fuelUsed)) ? Math.max(0, Math.trunc(Number(p.fuelUsed))) : 0;
       state.halted = p.halted;
       state.errorCode = typeof p.errorCode === "string" ? p.errorCode : null;
       paused = p.paused;
@@ -1602,7 +1736,7 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         pc: state ? state.currentBoard : 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !state || state.halted || paused,
+        halted: !state ? false : state.halted,
         frameDirty: state ? state.frameDirty : false,
         audioEvents: state ? state.audioEvents.length : 0,
         paused,

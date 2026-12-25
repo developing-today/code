@@ -5,6 +5,9 @@
 # MemoryCard VM and V32-CART binary validator with zero proprietary BIOS or
 # third-party assets. Upstream ComputerSoftware (9b3f003acfa1) and
 # ConsoleSoftware (a1bb910e74b5) are BSD-3-Clause code / CC-BY-4.0 assets.
+# Binary-compatibility caveat: this 128-byte V32-CART header / 2-word instruction
+# layout is a clean-room subset runtime and is NOT binary-compatible with
+# upstream Vircon32 .v32 cartridges, ISA, or BIOS assets.
 
 format_version = 1
 kind = "platform"
