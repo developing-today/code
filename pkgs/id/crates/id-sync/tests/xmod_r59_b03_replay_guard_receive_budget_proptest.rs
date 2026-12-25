@@ -252,7 +252,7 @@ proptest! {
         prop_assert_eq!(metrics.total_pauses(), obj_pauses.saturating_add(byte_pauses));
         prop_assert_eq!(metrics.total_freshness_refusals(), 0);
         prop_assert_eq!(metrics.total_events(), metrics.total_pauses());
-        prop_assert_eq!(metrics.has_recorded_events(), metrics.total_events() > 0);
+        prop_assert_eq!(metrics.has_refusals(), metrics.total_events() > 0);
     }
 
     #[test]
@@ -302,11 +302,11 @@ proptest! {
             snap.total_events(),
             u64::try_from(ops.len()).unwrap_or(u64::MAX)
         );
-        prop_assert_eq!(snap.has_recorded_events(), !ops.is_empty());
+        prop_assert_eq!(snap.has_refusals(), !ops.is_empty());
 
         metrics.reset();
         prop_assert_eq!(metrics.total_events(), 0);
-        prop_assert!(!metrics.has_recorded_events());
+        prop_assert!(!metrics.has_refusals());
     }
 }
 

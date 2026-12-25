@@ -161,7 +161,7 @@ proptest! {
         prop_assert_eq!(metrics.receive_pause_count(ReceivePause::ByteLimit), expected_byte_pauses);
         prop_assert_eq!(metrics.total_pauses(), expected_obj_pauses + expected_byte_pauses);
         prop_assert_eq!(metrics.total_events(), metrics.total_pauses());
-        prop_assert_eq!(metrics.has_recorded_events(), metrics.total_events() > 0);
+        prop_assert_eq!(metrics.has_refusals(), metrics.total_events() > 0);
         prop_assert_eq!(
             budget.is_exhausted(),
             budget.remaining_objects() == 0 || budget.remaining_bytes() == 0

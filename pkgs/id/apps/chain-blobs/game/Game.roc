@@ -13,7 +13,9 @@ import lib.RocText
 ## - Stage (1..5), Endless, and Fever (pre-built 3-chain) modes
 ## - Deterministic seed (id-rng) and multi-attempt replay overlay (id-replay-overlay)
 ## - Canonical versioned CB1:<seed>:<count>:<tape> snapshot/restore
-## - Declared button row, pause toggle, `next` after clear/top-out, DANGER stack warning
+## - Declared state-aware Buttons: rows, GOAL line, grade at completion,
+##   pause toggle, `next` after clear/top-out, DANGER stack warning
+## - Paid, capped hints (debt at score 0); reset/seed preserve setup
 
 Cell : [Empty, Red, Green, Blue, Yellow, Nuisance]
 Dir : [Up, Right, Down, Left]
@@ -84,6 +86,8 @@ Model : {
     pops : U64,
     nuisance_cleared : U64,
     pieces_locked : U64,
+    hints_used : U64,
+    hint_debt : U64,
     tick : U64,
     attempt_num : U64,
     current_frames : List(Overlay.Frame),
@@ -135,8 +139,16 @@ spawn_col = 2
 spawn_row : U64
 spawn_row = 1
 
+# Tape bound. Consecutive host ticks merge into one `tick <n>` entry, so
+# this covers a long run; restore rejects counts above it.
 max_command_log : U64
-max_command_log = 240
+max_command_log = 960
+
+hint_cost : U64
+hint_cost = 25
+
+max_hints_per_board : U64
+max_hints_per_board = 3
 
 max_replay_attempts : U64
 max_replay_attempts = 16
@@ -325,13 +337,30 @@ build_stage_board = |stage| {
     List.fold(spec.nuisance_cells, empty_board, |b, pt| set_cell(b, pt.col, pt.row, Nuisance))
 }
 
-## Pre-built textbook 3-chain stair pattern with an adjacent nuisance stone.
-## Dropping a Red pivot into column 4 (right, right, drop) triggers:
-##   1x: 4 Red + 1 Nuisance = (40 + 15) * 1 = 55
-##   4x: 4 Green            = 40 * 4        = 160
-##   8x: 4 Blue             = 40 * 8        = 320  (Total: 535, 3-chain!)
-build_fever_board : List(Cell)
-build_fever_board = {
+color_index : Cell -> U64
+color_index = |c| match c {
+    Red => 0
+    Green => 1
+    Blue => 2
+    _ => 3
+}
+
+rotate_color : Cell, U64 -> Cell
+rotate_color = |c, shift| {
+    if is_color(c) {
+        color_from_index(color_index(c) + shift)
+    } else {
+        c
+    }
+}
+
+## Pre-built 3-chain stair pattern with an adjacent nuisance stone.
+## The seed varies it (odd seeds mirror the well, colors rotate by
+## seed % 4; seed 0 is the base form below) so a memorised drop from
+## one seed does not solve every seed. The opening pair rotates with
+## the board, so the chain is always triggerable.
+build_fever_board : U64 -> List(Cell)
+build_fever_board = |seed| {
     placements : List({ col : U64, row : U64, cell : Cell })
     placements = [
         # Row 11: B B G G G Y
@@ -352,7 +381,12 @@ build_fever_board = {
         # Row 8: . . B . . .
         { col: 2, row: 8, cell: Blue },
     ]
-    List.fold(placements, empty_board, |b, p| set_cell(b, p.col, p.row, p.cell))
+    mirror = seed % 2 == 1
+    List.fold(
+        placements,
+        empty_board,
+        |b, p| set_cell(b, if mirror { well_cols - 1 - p.col } else { p.col }, p.row, rotate_color(p.cell, seed % 4)),
+    )
 }
 
 # ---------------------------------------------------------------------------
@@ -400,10 +434,16 @@ init_with_mode = |seed, mode, raw_stage, overlay, attempt_num| {
     board = match mode {
         Stage => build_stage_board(stage)
         Endless => empty_board
-        Fever => build_fever_board
+        Fever => build_fever_board(clean_seed)
     }
     first_pair = match mode {
-        Fever => { col: spawn_col, row: spawn_row, dir: Up, pivot: Red, sat: Yellow }
+        Fever => {
+            col: spawn_col,
+            row: spawn_row,
+            dir: Up,
+            pivot: rotate_color(Red, clean_seed % 4),
+            sat: rotate_color(Yellow, clean_seed % 4),
+        }
         _ => spawn_pair(d1.pair)
     }
     target = match mode {
@@ -414,7 +454,7 @@ init_with_mode = |seed, mode, raw_stage, overlay, attempt_num| {
     notice = match mode {
         Stage => "Stage ${stage.to_str()}: ${stage_spec(stage).name}. Target ${target.to_str()} pts."
         Endless => "Endless mode. Build 4+ matches and chain cascades!"
-        Fever => "Fever 3-chain ready! Try 'right', 'right', 'drop'."
+        Fever => "Fever chain ready! Clear the stone with a 2+ chain."
     }
     initial_frame : Overlay.Frame
     initial_frame = {
@@ -441,6 +481,8 @@ init_with_mode = |seed, mode, raw_stage, overlay, attempt_num| {
         pops: 0,
         nuisance_cleared: 0,
         pieces_locked: 0,
+        hints_used: 0,
+        hint_debt: 0,
         tick: 0,
         attempt_num,
         current_frames: [initial_frame],
@@ -796,6 +838,47 @@ commit_attempt = |m, outcome| {
     }
 }
 
+## Completion grade from the (hint-adjusted) score. Target modes grade
+## against the target; endless against fixed survival thresholds. A win
+## with a 3+ chain is an S even at the bare target.
+grade_for : U64, U64, U64, Bool -> Str
+grade_for = |score, target, max_chain, won| {
+    if target > 0 {
+        pct = score * 100 / target
+        if pct >= 180 or (won and max_chain >= 3 and pct >= 100) {
+            "S"
+        } else if pct >= 140 {
+            "A"
+        } else if pct >= 110 {
+            "B"
+        } else if pct >= 80 {
+            "C"
+        } else if pct >= 40 {
+            "D"
+        } else {
+            "F"
+        }
+    } else if score >= 1500 {
+        "S"
+    } else if score >= 1000 {
+        "A"
+    } else if score >= 600 {
+        "B"
+    } else if score >= 300 {
+        "C"
+    } else if score >= 100 {
+        "D"
+    } else {
+        "F"
+    }
+}
+
+grade_letter : Model -> Str
+grade_letter = |m| {
+    effective = m.score - if m.hint_debt < m.score { m.hint_debt } else { m.score }
+    grade_for(effective, m.target_score, m.max_chain, m.phase == Won)
+}
+
 # ---------------------------------------------------------------------------
 # Lock Piece, Check Win / Top-Out, Spawn Next
 # ---------------------------------------------------------------------------
@@ -809,7 +892,12 @@ lock_active_pair : Model -> Model
 lock_active_pair = |m| {
     raw_placed = place_pair_on_board(m.board, m.active)
     casc = resolve_cascades(raw_placed, m.tick, m.active.col)
-    new_score = m.score + casc.score_gained
+    # Hint debt is repaid out of this lock's gains before score grows.
+    # The stage-clear check uses stage_score, so debt never makes a
+    # clear unreachable; it only lowers the score/grade.
+    debt_paid = if m.hint_debt < casc.score_gained { m.hint_debt } else { casc.score_gained }
+    remaining_debt = m.hint_debt - debt_paid
+    provisional_score = m.score + (casc.score_gained - debt_paid)
     new_stage_score = m.stage_score + casc.score_gained
     new_max_chain = if casc.chains > m.max_chain { casc.chains } else { m.max_chain }
     new_pops = m.pops + casc.popped_colors
@@ -831,6 +919,13 @@ lock_active_pair = |m| {
         Endless => Bool.False
     }
     topped = is_topped_out(casc.board)
+    # At a terminal lock any unpaid hint debt settles against the score
+    # (floored at 0) so the final score/grade cannot dodge it.
+    terminal = won or topped
+    debt_settled = if terminal and remaining_debt < provisional_score { remaining_debt } else if terminal { provisional_score } else { 0 }
+    new_score = provisional_score - debt_settled
+    new_hint_debt = if terminal { 0 } else { remaining_debt }
+    grade = grade_for(new_score, m.target_score, new_max_chain, won)
     chain_note = if casc.chains == 0 {
         "Locked pair at col ${m.active.col.to_str()}."
     } else if casc.cleared_nuisance > 0 {
@@ -848,14 +943,15 @@ lock_active_pair = |m| {
         pops: new_pops,
         nuisance_cleared: new_nuis_cleared,
         pieces_locked: new_locked,
+        hint_debt: new_hint_debt,
         tick: new_tick,
         current_frames: frames1,
     }
     if won {
         win_note = if m.mode == Fever {
-            "FEVER CLEAR! ${casc.chains.to_str()}-chain for +${casc.score_gained.to_str()} pts! Type 'next'."
+            "FEVER CLEAR! ${casc.chains.to_str()}-chain, score ${new_score.to_str()}, grade ${grade}! Type 'next'."
         } else {
-            "STAGE ${m.stage.to_str()} CLEAR! Score ${new_stage_score.to_str()}/${m.target_score.to_str()}! Type 'next'."
+            "STAGE ${m.stage.to_str()} CLEAR! Score ${new_score.to_str()}, grade ${grade}! Type 'next'."
         }
         commit_attempt({ ..base, phase: Won, notice: clip_str(win_note, 74) }, Cleared)
     } else if topped {
@@ -870,7 +966,7 @@ lock_active_pair = |m| {
             {
                 ..base,
                 phase: Lost,
-                notice: "TOP OUT at col 2! Score ${new_score.to_str()}. Type 'next' to retry.",
+                notice: "TOP OUT! Score ${new_score.to_str()}, grade ${grade}. Type 'next' to retry.",
             },
             Failed(fail_info),
         )
@@ -977,10 +1073,37 @@ sanitize_cmd = |raw| {
     }
 }
 
+tick_entry_count : Str -> U64
+tick_entry_count = |entry| {
+    if entry == "tick" {
+        1
+    } else if Str.starts_with(entry, "tick ") {
+        match RocText.canonical_u64(List.get(Str.split_on(entry, " "), 1) ?? "") {
+            Ok(n) => n
+            Err(_) => 0
+        }
+    } else {
+        0
+    }
+}
+
+## Record the canonical command on the tape. Consecutive host ticks
+## merge into one `tick <n>` entry so a real-time host cannot flood
+## the bounded tape; replaying `tick <n>` applies n ticks in order.
 record_cmd : Model, Str -> Model
 record_cmd = |m, raw_cmd| {
     clean = sanitize_cmd(raw_cmd)
-    if clean == "" or List.len(m.command_log) >= max_command_log {
+    log_len = List.len(m.command_log)
+    added_ticks = tick_entry_count(clean)
+    last_entry = if log_len == 0 { "" } else { List.get(m.command_log, log_len - 1) ?? "" }
+    last_ticks = tick_entry_count(last_entry)
+    if clean == "" {
+        m
+    } else if added_ticks > 0 and added_ticks <= 10000 and last_ticks > 0 {
+        total = last_ticks + added_ticks
+        merged = "tick ${(if total > 10000 { 10000 } else { total }).to_str()}"
+        { ..m, command_log: list_set_or(m.command_log, log_len - 1, merged) }
+    } else if log_len >= max_command_log {
         m
     } else {
         { ..m, command_log: List.append(m.command_log, clean) }
@@ -1022,6 +1145,42 @@ switch_board = |m, next_mode, next_stage| {
     archived = archive_if_active(m, "switched")
     fresh = init_with_mode(m.seed, next_mode, next_stage, archived.overlay, archived.attempt_num)
     { ..fresh, command_log: m.command_log }
+}
+
+## Reset restarts the SAME setup (seed/mode/stage), archiving a live
+## attempt and keeping the overlay record and tape. It must not wipe
+## the player back to stage 1 or erase their record.
+cmd_reset : Model -> Model
+cmd_reset = |m| {
+    fresh = switch_board(m, m.mode, m.stage)
+    { ..fresh, notice: clip_str("Reset. ${fresh.notice}", 74) }
+}
+
+## Tape prefix that rebuilds the current mode/stage from init(seed),
+## so a re-seeded game still snapshot/restores to the same setup.
+setup_log : Model -> List(Str)
+setup_log = |m| match m.mode {
+    Stage => if m.stage == 1 { [] } else { ["stage ${m.stage.to_str()}"] }
+    Endless =>
+        if m.stage == 1 {
+            ["mode endless"]
+        } else {
+            ["stage ${m.stage.to_str()}", "mode endless"]
+        }
+    Fever =>
+        if m.stage == 1 {
+            ["mode fever"]
+        } else {
+            ["stage ${m.stage.to_str()}", "mode fever"]
+        }
+}
+
+## Re-seed keeps the current mode/stage; the fresh tape starts with
+## the setup prefix so restore reproduces this exact setup.
+cmd_seed : Model, U64 -> Model
+cmd_seed = |m, new_seed| {
+    fresh = init_with_mode(new_seed, m.mode, m.stage, Overlay.empty_with_cap(max_replay_attempts), 1)
+    { ..fresh, command_log: setup_log(m) }
 }
 
 cmd_move_horiz : Model, I64 -> Model
@@ -1104,16 +1263,37 @@ cmd_drop = |m| {
     lock_active_pair(dropped)
 }
 
+## Paid, capped hint oracle: hint_cost per use, at most
+## max_hints_per_board per board. Paid from score when possible; any
+## shortfall becomes hint_debt repaid from future lock gains. A hint
+## with no legal drop, or past the cap, is refused free of charge.
 cmd_hint : Model -> Model
 cmd_hint = |m| {
-    match compute_hint(m) {
-        Err(_) => { ..m, notice: "Hint: no legal drop found." }
-        Ok(h) =>
-            if h.chains > 0 {
-                { ..m, notice: clip_str("Hint: col ${h.col.to_str()}, rot ${dir_name(h.dir)} (+${h.score_gained.to_str()}, ${h.chains.to_str()}-chain).", 74) }
-            } else {
-                { ..m, notice: clip_str("Hint: col ${h.col.to_str()}, rot ${dir_name(h.dir)} (stack/pair).", 74) }
+    if m.hints_used >= max_hints_per_board {
+        {
+            ..m,
+            notice: "No hints left this board (${max_hints_per_board.to_str()} max).",
+        }
+    } else {
+        match compute_hint(m) {
+            Err(_) => { ..m, notice: "Hint: no legal drop found (not charged)." }
+            Ok(h) => {
+                paid = if m.score < hint_cost { m.score } else { hint_cost }
+                used = m.hints_used + 1
+                left = max_hints_per_board - used
+                charged = {
+                    ..m,
+                    score: m.score - paid,
+                    hint_debt: m.hint_debt + (hint_cost - paid),
+                    hints_used: used,
+                }
+                if h.chains > 0 {
+                    { ..charged, notice: clip_str("Hint (-${hint_cost.to_str()}): col ${h.col.to_str()}, rot ${dir_name(h.dir)} (+${h.score_gained.to_str()}, ${h.chains.to_str()}-chain). ${left.to_str()} left.", 74) }
+                } else {
+                    { ..charged, notice: clip_str("Hint (-${hint_cost.to_str()}): col ${h.col.to_str()}, rot ${dir_name(h.dir)} (stack/pair). ${left.to_str()} left.", 74) }
+                }
             }
+        }
     }
 }
 
@@ -1126,7 +1306,8 @@ tick_gravity = |m, steps| {
     }
 }
 
-## `next` after Won: next stage (Endless after stage 5 / Fever clear).
+## `next` after Won: next stage; after stage 5 / Fever clear, fast
+## Endless (stage 5 gravity: 2 rows per tick) as the escalation.
 ## `next` after Lost: retry the same mode/stage. Recorded on the tape via
 ## dispatch, so snapshot replay reproduces it; switch_board keeps the log
 ## and overlay (the finished attempt was already committed on win/loss).
@@ -1139,98 +1320,236 @@ cmd_next = |m| {
     } else if m.mode == Stage and m.stage < 5 {
         switch_board(m, Stage, m.stage + 1)
     } else {
-        switch_board(m, Endless, m.stage)
+        fresh = switch_board(m, Endless, 5)
+        { ..fresh, notice: "Fast endless! Gravity is 2 rows per tick." }
     }
 }
 
-## Button-row labels parse as their commands, canonicalized before recording
-## so the tape (and snapshot) only ever holds the plain verb.
+## Input canonicalisation, applied before dispatch AND before recording,
+## so the tape (and snapshot) only ever holds the plain canonical verb:
+## case-insensitive, whitespace/`;`/`:`-separated, bracketed button
+## labels and one-letter aliases all fold to the same command.
+normalize_cmd : Str -> Str
+normalize_cmd = |raw| {
+    bytes = List.map(
+        Str.to_utf8(RocText.lowercase(Str.trim(raw))),
+        |b| if b == 59 or b == 58 or b == 9 or b == 13 or b == 10 or b == 33 or b == 46 or b == 44 { 32 } else { b },
+    )
+    spaced = match Str.from_utf8(bytes) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+    Str.join_with(List.keep_if(Str.split_on(spaced, " "), |p| p != ""), " ")
+}
+
+canonical_token : Str -> Str
+canonical_token = |tok| {
+    if tok == "left" or tok == "l" or tok == "a" or tok == "<" or tok == "[<]" or tok == "[left]" or tok == "(left)" {
+        "left"
+    } else if tok == "right" or tok == "r" or tok == "d" or tok == ">" or tok == "[>]" or tok == "[right]" or tok == "(right)" {
+        "right"
+    } else if tok == "rot" or tok == "cw" or tok == "w" or tok == "rotate" or tok == "[rot]" or tok == "[cw]" or tok == "(rot)" {
+        "rot"
+    } else if tok == "ccw" or tok == "q" or tok == "[ccw]" or tok == "(ccw)" {
+        "ccw"
+    } else if tok == "down" or tok == "s" or tok == "soft" or tok == "[down]" or tok == "(down)" {
+        "down"
+    } else if tok == "drop" or tok == "space" or tok == "hard" or tok == "[drop]" or tok == "(drop)" {
+        "drop"
+    } else if tok == "hint" or tok == "[hint]" or tok == "(hint)" {
+        "hint"
+    } else if tok == "pause" or tok == "p" or tok == "[pause]" or tok == "(pause)" {
+        "pause"
+    } else if tok == "resume" or tok == "unpause" or tok == "[resume]" or tok == "(resume)" {
+        "resume"
+    } else if tok == "reset" or tok == "restart" or tok == "retry" or tok == "[reset]" or tok == "(reset)" {
+        "reset"
+    } else if tok == "next" or tok == "[next]" or tok == "(next)" {
+        "next"
+    } else if tok == "help" or tok == "?" or tok == "[help]" or tok == "(help)" {
+        "help"
+    } else if tok == "records" or tok == "[records]" {
+        "records"
+    } else if tok == "replay" or tok == "[replay]" {
+        "replay"
+    } else {
+        tok
+    }
+}
+
+canonical_arg : Str -> Str
+canonical_arg = |tok| {
+    if tok == "[stage]" {
+        "stage"
+    } else if tok == "[endless]" {
+        "endless"
+    } else if tok == "[fever]" {
+        "fever"
+    } else {
+        tok
+    }
+}
+
 canonical_cmd : Str -> Str
-canonical_cmd = |cmd| match cmd {
-    "[<]" => "left"
-    "<" => "left"
-    "[>]" => "right"
-    ">" => "right"
-    "[rot]" => "rot"
-    "[down]" => "down"
-    "[drop]" => "drop"
-    "[hint]" => "hint"
-    "[pause]" => "pause"
-    "[reset]" => "reset"
-    _ => cmd
+canonical_cmd = |cmd| {
+    if cmd == "" {
+        "noop"
+    } else if cmd == "hard drop" {
+        "drop"
+    } else if cmd == "soft drop" {
+        "down"
+    } else {
+        parts = Str.split_on(cmd, " ")
+        verb = canonical_token(List.first(parts) ?? "")
+        rest = List.map(
+            List.sublist(parts, { start: 1, len: List.len(parts) - 1 }),
+            canonical_arg,
+        )
+        if List.len(rest) == 0 {
+            verb
+        } else {
+            "${verb} ${Str.join_with(rest, " ")}"
+        }
+    }
+}
+
+## Apply n host ticks in order. Each tick drops the pair one row (two
+## rows once the run heats up: stage 3+ or 20+ pieces locked), locking
+## when blocked. Paused/terminal ticks change nothing (the standing
+## PAUSED / clear / game-over notice already explains why).
+apply_ticks : Model, U64 -> Model
+apply_ticks = |m, n| {
+    if n == 0 or m.phase != InProgress or m.paused {
+        { ..m, inspect: "" }
+    } else {
+        steps = if m.stage >= 3 or m.pieces_locked >= 20 { 2 } else { 1 }
+        apply_ticks(tick_gravity({ ..m, inspect: "" }, steps), n - 1)
+    }
 }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = canonical_cmd(RocText.lowercase(Str.trim(raw)))
-    if cmd == "" {
-        m
-    } else if cmd == "tick" {
-        # Real falling pressure: a host tick drops the pair one row (two
-        # rows once the run heats up: stage 3+ or 20+ pieces locked),
-        # locking when blocked. Recorded so snapshot replay reproduces it.
-        if m.phase != InProgress {
-            m
-        } else if m.paused {
-            record_cmd(m, cmd)
-        } else {
-            steps = if m.stage >= 3 or m.pieces_locked >= 20 { 2 } else { 1 }
-            record_cmd(tick_gravity(m, steps), cmd)
-        }
-    } else if cmd == "reset" {
-        init(m.seed)
+    cmd = canonical_cmd(normalize_cmd(raw))
+    parts = Str.split_on(cmd, " ")
+    verb = List.first(parts) ?? ""
+    arg1 = List.get(parts, 1) ?? ""
+    argc = List.len(parts)
+    tape_full = List.len(m.command_log) >= max_command_log
+    last_ticks = if List.len(m.command_log) == 0 {
+        0
     } else {
-        parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
-        verb = List.first(parts) ?? ""
-        arg1 = List.get(parts, 1) ?? ""
-        if verb == "seed" {
+        tick_entry_count(List.get(m.command_log, List.len(m.command_log) - 1) ?? "")
+    }
+    if verb == "seed" {
+        if argc != 2 {
+            record_cmd({ ..m, inspect: "", notice: "Usage: seed <non-negative integer>." }, cmd)
+        } else {
             match RocText.canonical_u64(arg1) {
-                Ok(new_seed) => init(new_seed)
-                Err(_) => record_cmd({ ..m, notice: "Usage: seed <non-negative integer>." }, cmd)
+                Ok(new_seed) => cmd_seed(m, new_seed)
+                Err(_) => record_cmd({ ..m, inspect: "", notice: "Usage: seed <non-negative integer>." }, cmd)
+            }
+        }
+    } else if verb == "tick" {
+        if tape_full and last_ticks == 0 {
+            {
+                ..m,
+                inspect: "",
+                notice: "Tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>'.",
+            }
+        } else if argc == 1 {
+            record_cmd(apply_ticks(m, 1), cmd)
+        } else if argc == 2 {
+            match RocText.canonical_u64(arg1) {
+                Ok(n) =>
+                    if n >= 1 and n <= 10000 {
+                        record_cmd(apply_ticks(m, n), cmd)
+                    } else {
+                        record_cmd({ ..m, inspect: "", notice: "Usage: tick [1..10000]." }, cmd)
+                    }
+                Err(_) => record_cmd({ ..m, inspect: "", notice: "Usage: tick [1..10000]." }, cmd)
             }
         } else {
-            next = dispatch(m, cmd, verb, arg1)
-            record_cmd(next, cmd)
+            record_cmd({ ..m, inspect: "", notice: "Usage: tick [1..10000]." }, cmd)
         }
+    } else if tape_full and verb == "reset" and argc == 1 {
+        # Tape-full escape hatch: fresh tape, same setup. (A normal
+        # reset preserves the tape and overlay; see cmd_reset.)
+        fresh = cmd_seed(m, m.seed)
+        { ..fresh, notice: clip_str("Reset. ${fresh.notice}", 74) }
+    } else if tape_full and verb != "help" and verb != "records" and verb != "replay" and !(verb == "tick" and last_ticks > 0) {
+        {
+            ..m,
+            inspect: "",
+            notice: "Tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>'.",
+        }
+    } else {
+        record_cmd(dispatch(m, cmd, verb, arg1), cmd)
     }
 }
 
 stdio_update : Model, Str -> Model
-stdio_update = |m, line| {
-    cmd = RocText.lowercase(Str.trim(line))
-    if cmd == "records" {
-        { ..m, inspect: "records" }
-    } else {
-        update(m, 1, line)
-    }
-}
+stdio_update = |m, line| update(m, 1, line)
 
 dispatch : Model, Str, Str, Str -> Model
 dispatch = |m, cmd, verb, arg1| {
-    if cmd == "help" or cmd == "?" {
-        { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
-    } else if cmd == "records" {
-        { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
-    } else if cmd == "replay" {
-        { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
+    argc = List.len(Str.split_on(cmd, " "))
+    extra_words = {
+        ..m,
+        inspect: "",
+        notice: "'${verb}' takes no extra words. Type 'help'.",
+    }
+    if verb == "noop" {
+        if argc == 1 {
+            { ..m, inspect: "", notice: "Type a command. Type 'help'." }
+        } else {
+            extra_words
+        }
+    } else if verb == "help" {
+        if argc != 1 {
+            extra_words
+        } else {
+            { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
+        }
+    } else if verb == "records" {
+        if argc != 1 {
+            extra_words
+        } else {
+            { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
+        }
+    } else if verb == "replay" {
+        if argc != 1 {
+            extra_words
+        } else {
+            { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
+        }
+    } else if verb == "reset" {
+        if argc != 1 { extra_words } else { cmd_reset(m) }
     } else if verb == "next" {
-        cmd_next(m)
+        if argc != 1 { extra_words } else { cmd_next(m) }
     } else if verb == "stage" {
-        match RocText.canonical_u64(arg1) {
-            Ok(n) =>
-                if n >= 1 and n <= 5 {
-                    switch_board(m, Stage, n)
-                } else {
-                    { ..m, inspect: "", notice: "Usage: stage <1..5>." }
-                }
-            Err(_) => { ..m, inspect: "", notice: "Usage: stage <1..5>." }
+        if argc != 2 {
+            { ..m, inspect: "", notice: "Usage: stage <1..5>." }
+        } else {
+            match RocText.canonical_u64(arg1) {
+                Ok(n) =>
+                    if n >= 1 and n <= 5 {
+                        switch_board(m, Stage, n)
+                    } else {
+                        { ..m, inspect: "", notice: "Usage: stage <1..5>." }
+                    }
+                Err(_) => { ..m, inspect: "", notice: "Usage: stage <1..5>." }
+            }
         }
     } else if verb == "mode" {
-        match arg1 {
-            "stage" => switch_board(m, Stage, m.stage)
-            "endless" => switch_board(m, Endless, m.stage)
-            "fever" => switch_board(m, Fever, m.stage)
-            _ => { ..m, inspect: "", notice: "Usage: mode <endless|fever|stage>." }
+        if argc != 2 {
+            { ..m, inspect: "", notice: "Usage: mode <endless|fever|stage>." }
+        } else {
+            match arg1 {
+                "stage" => switch_board(m, Stage, m.stage)
+                "endless" => switch_board(m, Endless, m.stage)
+                "fever" => switch_board(m, Fever, m.stage)
+                _ => { ..m, inspect: "", notice: "Usage: mode <endless|fever|stage>." }
+            }
         }
     } else if m.phase != InProgress {
         msg = match m.phase {
@@ -1239,37 +1558,38 @@ dispatch = |m, cmd, verb, arg1| {
             InProgress => ""
         }
         { ..m, inspect: "", notice: msg }
-    } else if verb == "pause" or verb == "p" {
-        {
-            ..m,
-            inspect: "",
-            paused: !m.paused,
-            notice: if m.paused { "Resumed." } else { "PAUSED. Type 'pause' to resume." },
+    } else if verb == "pause" {
+        if argc != 1 {
+            extra_words
+        } else {
+            {
+                ..m,
+                inspect: "",
+                paused: !m.paused,
+                notice: if m.paused { "Resumed." } else { "PAUSED. Type 'pause' to resume." },
+            }
         }
-    } else if verb == "resume" or verb == "unpause" {
-        { ..m, inspect: "", paused: Bool.False, notice: "Resumed." }
+    } else if verb == "resume" {
+        if argc != 1 {
+            extra_words
+        } else if m.paused {
+            { ..m, inspect: "", paused: Bool.False, notice: "Resumed." }
+        } else {
+            { ..m, inspect: "", notice: "Not paused." }
+        }
     } else if m.paused {
         { ..m, inspect: "", notice: "PAUSED. Type 'pause' to resume." }
+    } else if argc != 1 and List.any(["left", "right", "rot", "ccw", "down", "drop", "hint"], |v| v == verb) {
+        extra_words
     } else {
         base = { ..m, inspect: "" }
         match verb {
             "left" => cmd_move_horiz(base, -1)
-            "<" => cmd_move_horiz(base, -1)
-            "l" => cmd_move_horiz(base, -1)
-            "a" => cmd_move_horiz(base, -1)
             "right" => cmd_move_horiz(base, 1)
-            ">" => cmd_move_horiz(base, 1)
-            "r" => cmd_move_horiz(base, 1)
-            "d" => cmd_move_horiz(base, 1)
             "rot" => cmd_rotate(base, Bool.True)
-            "cw" => cmd_rotate(base, Bool.True)
-            "w" => cmd_rotate(base, Bool.True)
             "ccw" => cmd_rotate(base, Bool.False)
-            "q" => cmd_rotate(base, Bool.False)
             "down" => cmd_down(base)
-            "s" => cmd_down(base)
             "drop" => cmd_drop(base)
-            "space" => cmd_drop(base)
             "hint" => cmd_hint(base)
             _ => { ..base, notice: "Unknown cmd '${clip_str(verb, 16)}'. Type 'help'." }
         }
@@ -1280,8 +1600,43 @@ dispatch = |m, cmd, verb, arg1| {
 # Escape-Free ASCII View (0x1B-free, <= 78 cols)
 # ---------------------------------------------------------------------------
 
-buttons_row : Str
-buttons_row = "[<] [>] [Rot] [Down] [Drop] [Hint] [Pause] [Reset]"
+## Declared, state-aware button row. Every label is exactly a command
+## that works when typed in that state (canonicalised on the tape).
+buttons_row : Model -> Str
+buttons_row = |m| {
+    if m.inspect == "replay" {
+        "Buttons: [replay] [help] [reset]"
+    } else if m.inspect == "help" {
+        if m.phase != InProgress {
+            "Buttons: [help] [next] [reset]"
+        } else if m.paused {
+            "Buttons: [help] [resume] [reset]"
+        } else {
+            "Buttons: [help] [reset]"
+        }
+    } else if m.phase != InProgress {
+        "Buttons: [next] [reset] [help]"
+    } else if m.paused {
+        "Buttons: [resume] [reset] [help]"
+    } else {
+        "Buttons: [<] [>] [rot] [down] [drop] [hint] [pause] [reset] [help]"
+    }
+}
+
+goal_line : Model -> Str
+goal_line = |m| {
+    stones = count_nuisance(m.board)
+    clip_str(
+        match m.mode {
+            Stage =>
+                "GOAL: clear all # (${stones.to_str()} left) + reach ${m.target_score.to_str()} pts (${m.stage_score.to_str()}/${m.target_score.to_str()})."
+            Fever =>
+                "GOAL: 2+ chain, clear all # (${stones.to_str()} left), reach ${m.target_score.to_str()} pts (${m.stage_score.to_str()}/${m.target_score.to_str()})."
+            Endless => "GOAL: survive + chain for score. Grades: C 300, B 600, A 1000, S 1500."
+        },
+        max_view_cols,
+    )
+}
 
 ## Settled stack in the top 4 rows (row 3 or higher) is within ~3 rows of
 ## the spawn top-out. Settled board only: the active pair spawns at rows 0-1.
@@ -1328,7 +1683,7 @@ side_panel_lines = |m| {
         "[${cell_color_char(m.next.pivot)}]      B Blue  Y Yellow",
         "         # Stone  . Empty",
         "PIVOT    r*/g*/b*/y* active",
-        "(${m.active.col.to_str()},${m.active.row.to_str()})    Top-out: col 2 row 0",
+        "(${m.active.col.to_str()},${m.active.row.to_str()})    Top-out: spawn blocked",
         "${RocText.pad_right(dir_name(m.active.dir), 9)}Attempts: ${U64.to_str(List.len(m.overlay.attempts))}",
         "",
         "KEYS",
@@ -1352,11 +1707,12 @@ status_banner = |m| {
 
 status_stats : Model -> Str
 status_stats = |m| {
-    target_txt = if m.target_score > 0 { "/${m.target_score.to_str()}" } else { "" }
     st = phase_slug(m.phase)
     paused_txt = if m.paused { " | PAUSED" } else { "" }
+    grade_txt = if m.phase != InProgress { " | Grade: ${grade_letter(m)}" } else { "" }
+    debt_txt = if m.hint_debt > 0 { " | Debt: ${m.hint_debt.to_str()}" } else { "" }
     clip_str(
-        "Score: ${m.score.to_str()}${target_txt} | Chain: ${m.last_chain.to_str()}/${m.max_chain.to_str()} | Pops: ${m.pops.to_str()} | #:${U64.to_str(count_nuisance(m.board))} | ${st}${paused_txt}",
+        "Score: ${m.score.to_str()}${grade_txt}${debt_txt} | Chain: ${m.last_chain.to_str()}/${m.max_chain.to_str()} | Pops: ${m.pops.to_str()} | #:${U64.to_str(count_nuisance(m.board))} | ${st}${paused_txt}",
         max_view_cols,
     )
 }
@@ -1378,12 +1734,12 @@ view_board = |m| {
         []
     }
     all_lines = List.concat(
-        [status_banner(m), status_stats(m), top_border],
+        [status_banner(m), goal_line(m), status_stats(m), top_border],
         List.concat(
             rows,
             List.concat(
                 [bot_border, col_labels, notice_line],
-                List.concat(danger_lines, [buttons_row]),
+                List.concat(danger_lines, [buttons_row(m)]),
             ),
         ),
     )
@@ -1394,6 +1750,7 @@ view_help : Model -> Str
 view_help = |m| {
     lines = [
         status_banner(m),
+        goal_line(m),
         "--- CHAIN BLOBS HELP ---",
         "Match 4+ orthogonally connected same-color blobs (R,G,B,Y) to pop.",
         "Adjacent # stones clear with pops. Chains scale 1x, 4x, 8x, 16x, ...",
@@ -1407,14 +1764,16 @@ view_help = |m| {
         "  drop | space      Hard drop and resolve cascades",
         "  stage <1..5>      Load stage 1..5 in stage mode",
         "  mode <m>          Switch mode: endless | fever | stage",
-        "  hint | reset      Suggest best drop | reset current seed",
+        "  hint              Best drop: -25 pts, max 3/board (debt at 0)",
+        "  reset             Restart same seed/mode/stage (keeps record)",
         "  pause | p         Toggle pause (tick/moves frozen while paused)",
-        "  next              After clear: next stage/endless; after loss: retry",
-        "  Buttons: [<] [>] [Rot] [Down] [Drop] [Hint] [Pause] [Reset]",
+        "  resume            Unpause",
+        "  next              After clear: next stage/fast endless; loss: retry",
         "  DANGER warns when the settled stack reaches row 3 or higher.",
-        "  seed <n>          Re-seed deterministically",
+        "  seed <n>          Re-seed, keeping mode/stage",
         "  replay | records  Toggle replay overlay summary | JSON records",
         "  help | ?          Toggle this help screen",
+        buttons_row(m),
     ]
     Str.join_with(List.map(lines, |l| clip_str(l, max_view_cols)), "\n")
 }
@@ -1446,7 +1805,7 @@ view_replay = |m| {
     ]
     all = List.concat(
         header,
-        List.concat(attempt_lines, List.concat(marker_lines, ["Type 'replay' to close."])),
+        List.concat(attempt_lines, List.concat(marker_lines, ["Type 'replay' to close.", buttons_row(m)])),
     )
     Str.join_with(List.map(all, |l| clip_str(l, max_view_cols)), "\n")
 }
@@ -1506,6 +1865,9 @@ records = |m| {
         "\"nuisance_left\":${nuis_left.to_str()}",
         "\"nuisance_cleared\":${m.nuisance_cleared.to_str()}",
         "\"pieces_locked\":${m.pieces_locked.to_str()}",
+        "\"hints_used\":${m.hints_used.to_str()}",
+        "\"hint_debt\":${m.hint_debt.to_str()}",
+        "\"grade\":${JsonText.quote(grade_letter(m))}",
         "\"replay_overlay\":${overlay_json}",
         "\"app_result\":${app_result}}",
     ], ",")
@@ -1520,6 +1882,31 @@ snapshot = |m| {
     count = List.len(m.command_log)
     tape = Str.join_with(m.command_log, ";")
     "CB1:${m.seed.to_str()}:${count.to_str()}:${tape}"
+}
+
+## Canonical form of a tape, for restore validation. Legacy tapes may
+## hold alias verbs (`l`, `cw`, `space`, `?`, ...) and unmerged host
+## ticks; they canonicalise to exactly the log replay produces today,
+## so they still restore, with their original tape preserved verbatim
+## (snapshot bytes unchanged).
+canonical_tape : List(Str) -> List(Str)
+canonical_tape = |cmds| {
+    List.fold(cmds, [], |acc, raw_cmd| {
+        clean = canonical_cmd(normalize_cmd(raw_cmd))
+        added_ticks = tick_entry_count(clean)
+        acc_len = List.len(acc)
+        last_ticks = if acc_len == 0 {
+            0
+        } else {
+            tick_entry_count(List.get(acc, acc_len - 1) ?? "")
+        }
+        if added_ticks > 0 and added_ticks <= 10000 and last_ticks > 0 {
+            total = last_ticks + added_ticks
+            list_set_or(acc, acc_len - 1, "tick ${(if total > 10000 { 10000 } else { total }).to_str()}")
+        } else {
+            List.append(acc, clean)
+        }
+    })
 }
 
 restore : Str -> Model
@@ -1538,7 +1925,11 @@ restore = |raw| {
                             init(0)
                         } else {
                             replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
+                            if replayed.seed == seed and replayed.command_log == canonical_tape(cmds) {
+                                { ..replayed, command_log: cmds }
+                            } else {
+                                init(0)
+                            }
                         }
                     }
                 }
@@ -1567,6 +1958,12 @@ same_model = |a, b| {
         a.pops == b.pops and
         a.nuisance_cleared == b.nuisance_cleared and
         a.pieces_locked == b.pieces_locked and
+        a.hints_used == b.hints_used and
+        a.hint_debt == b.hint_debt and
+        a.seed == b.seed and
+        a.mode == b.mode and
+        a.stage == b.stage and
+        a.command_log == b.command_log and
         a.phase == b.phase and
         a.paused == b.paused and
         a.board == b.board and
@@ -1583,7 +1980,7 @@ has_no_escape : Str -> Bool
 has_no_escape = |text| !List.any(Str.to_utf8(text), |b| b == 27)
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (40 tests)
+# Unit & Property Expect Tests (52 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init invariants: 6x12 board, stage 1, seed 0, spawn at (2,1) Up.
@@ -1889,11 +2286,12 @@ expect {
         closed.inspect == ""
 }
 
-# 29. `hint` recommends col 4 on the Fever 3-chain setup.
+# 29. `hint` recommends col 4 on the Fever 3-chain setup, charged as debt.
 expect {
     f0 = update(init(0), 1, "mode fever")
     f1 = update(f0, 1, "hint")
-    Str.contains(f1.notice, "col 4") and Str.contains(f1.notice, "3-chain")
+    Str.contains(f1.notice, "col 4") and Str.contains(f1.notice, "3-chain") and
+        f1.hints_used == 1 and f1.hint_debt == 25 and f1.score == 0
 }
 
 # 30. `mode endless` starts empty with target_score 0 and never auto-wins.
@@ -1941,8 +2339,10 @@ expect {
     m0 = stdio_init(0)
     m1 = stdio_update(m0, "records")
     m2 = stdio_update(m1, "help")
+    m3 = stdio_update(m1, "records")
     Str.contains(stdio_view(m1), "\"app_result\"") and
-        Str.contains(stdio_view(m2), "CHAIN BLOBS HELP")
+        Str.contains(stdio_view(m2), "CHAIN BLOBS HELP") and
+        m3.inspect == "" and Str.contains(stdio_view(m3), "CHAIN BLOBS")
 }
 
 # 35. Escape-free ASCII views (<= 78 cols), layout matches view, wants declares v1 schema.
@@ -1978,7 +2378,8 @@ expect {
 expect {
     s0 = init(0)
     moved = play(s0, ["left"])
-    Str.contains(view(s0), "[<] [>] [Rot] [Down] [Drop] [Hint] [Pause] [Reset]") and
+    Str.contains(view(s0), "Buttons: [<] [>] [rot] [down] [drop] [hint] [pause] [reset] [help]") and
+        Str.contains(view(s0), "GOAL:") and
         same_model(update(s0, 1, "[<]"), update(s0, 1, "left")) and
         same_model(update(s0, 1, "<"), update(s0, 1, "left")) and
         same_model(update(s0, 1, "[>]"), update(s0, 1, "right")) and
@@ -2044,8 +2445,233 @@ expect {
     hv = view(high)
     is_danger(high.board) and !is_danger(safe.board) and !is_danger(init(0).board) and
         Str.contains(hv, "DANGER") and
-        Str.contains(hv, buttons_row) and
+        Str.contains(hv, buttons_row(high)) and
         !Str.contains(view(safe), "DANGER") and
         !Str.contains(view(init(0)), "DANGER") and
         has_no_escape(hv) and all_lines_within(hv, 78)
+}
+
+# 41. Hints are paid and capped: debt at score 0, paid from score when
+#     possible, 4th hint refused free, debt repaid from the winning lock
+#     (535 - 25 = 510, still a clear because stage_score is untouched).
+expect {
+    f0 = update(init(0), 1, "mode fever")
+    h1 = update(f0, 1, "hint")
+    h3 = play(h1, ["hint", "hint"])
+    h4 = update(h3, 1, "hint")
+    win = play(h1, ["right", "right", "drop"])
+    paid = update({ ..init(0), score: 100 }, 1, "hint")
+    h1.hints_used == 1 and h1.hint_debt == 25 and Str.contains(h1.notice, "2 left") and
+        h3.hints_used == 3 and h3.hint_debt == 75 and
+        h4.hints_used == 3 and h4.hint_debt == 75 and Str.contains(h4.notice, "No hints left") and
+        win.phase == Won and win.score == 510 and win.stage_score == 535 and
+        win.hint_debt == 0 and Str.contains(win.notice, "grade S") and
+        paid.score == 75 and paid.hint_debt == 0 and paid.hints_used == 1
+}
+
+# 42. Fever is seed-variant (odd seeds mirror, colors rotate) with no
+#     solution leaked in the notice; seed 1 and seed 2 both still clear
+#     for the full 535 through the real input path.
+expect {
+    f1 = update(init(1), 1, "mode fever")
+    hint1 = update(f1, 1, "hint")
+    win1 = play(f1, ["left", "drop"])
+    win2 = play(init(2), ["mode fever", "right", "right", "drop"])
+    Str.contains(hint1.notice, "col 1") and Str.contains(hint1.notice, "3-chain") and
+        win1.phase == Won and win1.score == 535 and win1.max_chain == 3 and
+        win2.phase == Won and win2.score == 535 and win2.max_chain == 3 and
+        !Str.contains(f1.notice, "right") and !Str.contains(f1.notice, "drop")
+}
+
+# 43. `reset` restarts the same seed/mode/stage, archives a live attempt,
+#     and keeps the overlay record and tape (snapshot round-trips).
+expect {
+    s = play(init(7), ["stage 3", "drop"])
+    r = update(s, 1, "reset")
+    fever_r = play(init(0), ["mode fever", "right", "reset"])
+    endless_r = play(init(0), ["stage 5", "mode endless", "drop", "reset"])
+    r.seed == 7 and r.mode == Stage and r.stage == 3 and r.phase == InProgress and
+        r.score == 0 and r.pieces_locked == 0 and count_nuisance(r.board) == 8 and
+        List.len(r.overlay.attempts) == 1 and
+        same_model(restore(snapshot(r)), r) and
+        fever_r.mode == Fever and fever_r.phase == InProgress and
+        count_nuisance(fever_r.board) == 1 and
+        endless_r.mode == Endless and endless_r.stage == 5 and endless_r.phase == InProgress
+}
+
+# 44. `seed <n>` keeps mode/stage and the fresh tape encodes the setup,
+#     so snapshot/restore reproduces the exact re-seeded game.
+expect {
+    seeded_stage = play(init(0), ["stage 3", "drop", "seed 42"])
+    seeded_fever = play(init(0), ["mode fever", "seed 1"])
+    seeded_endless = play(init(0), ["stage 5", "mode endless", "seed 9"])
+    seeded_stage.seed == 42 and seeded_stage.mode == Stage and seeded_stage.stage == 3 and
+        snapshot(seeded_stage) == "CB1:42:1:stage 3" and
+        same_model(restore(snapshot(seeded_stage)), seeded_stage) and
+        seeded_fever.seed == 1 and seeded_fever.mode == Fever and
+        cell_at(seeded_fever.board, 0, 10) == Nuisance and
+        same_model(restore(snapshot(seeded_fever)), seeded_fever) and
+        seeded_endless.seed == 9 and seeded_endless.mode == Endless and
+        seeded_endless.stage == 5 and
+        same_model(restore(snapshot(seeded_endless)), seeded_endless)
+}
+
+# 45. Input canonicalisation (case/brackets/aliases/spacing) is exact on
+#     the tape; extra words, empty and unknown inputs get explanatory
+#     notices and change nothing else.
+expect {
+    s0 = init(0)
+    extra_drop = update(s0, 1, "drop now")
+    extra_hint = update(s0, 1, "hint please")
+    semi = update(s0, 1, "left;right")
+    empty = update(s0, 1, "   ")
+    unknown = update(s0, 1, "frobnicate")
+    same_model(update(s0, 1, "  LEFT  "), update(s0, 1, "left")) and
+        same_model(update(s0, 1, "[Left]"), update(s0, 1, "left")) and
+        same_model(update(s0, 1, "(left)"), update(s0, 1, "l")) and
+        same_model(update(s0, 1, "hard drop"), update(s0, 1, "drop")) and
+        same_model(update(s0, 1, "soft drop"), update(s0, 1, "down")) and
+        same_model(update(s0, 1, "MODE [Fever]"), update(s0, 1, "mode fever")) and
+        same_model(update(s0, 1, "stage   3"), update(s0, 1, "stage 3")) and
+        extra_drop.pieces_locked == 0 and Str.contains(extra_drop.notice, "extra words") and
+        extra_hint.hints_used == 0 and extra_hint.hint_debt == 0 and
+        update(s0, 1, "stage 2 extra").stage == 1 and
+        Str.contains(update(s0, 1, "stage 2 extra").notice, "Usage:") and
+        update(s0, 1, "seed 5 extra").seed == 0 and
+        update(s0, 1, "mode fever extra").mode == Stage and
+        update(s0, 1, "help me").inspect == "" and
+        semi.active.col == 2 and Str.contains(semi.notice, "extra words") and
+        same_model(restore(snapshot(semi)), semi) and
+        Str.contains(empty.notice, "Type a command") and empty.command_log == ["noop"] and
+        same_model(restore(snapshot(empty)), empty) and
+        Str.contains(unknown.notice, "Unknown cmd") and unknown.active == s0.active and
+        Str.contains(update(s0, 1, "resume").notice, "Not paused")
+}
+
+# 46. Buttons rows are state-aware and every label works when typed:
+#     terminal [next]/[reset]/[help], paused [resume], help/replay rows.
+expect {
+    won = play(init(0), ["mode fever", "right", "right", "drop"])
+    paused = update(init(0), 1, "pause")
+    lost = { ..init(0), phase: Lost }
+    help_open = update(won, 1, "[help]")
+    replay_open = update(init(0), 1, "replay")
+    Str.contains(view(won), "Buttons: [next] [reset] [help]") and
+        update(won, 1, "[next]").mode == Endless and
+        update(won, 1, "[reset]").mode == Fever and
+        update(won, 1, "[reset]").phase == InProgress and
+        help_open.inspect == "help" and
+        Str.contains(view(help_open), "Buttons: [help] [next] [reset]") and
+        Str.contains(view(paused), "Buttons: [resume] [reset] [help]") and
+        !update(paused, 1, "[resume]").paused and
+        Str.contains(view(lost), "Buttons: [next] [reset] [help]") and
+        update(lost, 1, "[next]").phase == InProgress and
+        Str.contains(view(replay_open), "Buttons: [replay] [help] [reset]") and
+        update(replay_open, 1, "[replay]").inspect == "" and
+        Str.contains(update(won, 1, "hint").notice, "Cleared") and
+        update(won, 1, "hint").hints_used == 0 and
+        update(paused, 1, "hint").hints_used == 0
+}
+
+# 47. GOAL line per mode and S-F grade at completion.
+expect {
+    won = play(init(0), ["mode fever", "right", "right", "drop"])
+    Str.contains(view(init(0)), "GOAL: clear all # (0 left) + reach 80 pts (0/80)") and
+        Str.contains(view(update(init(0), 1, "stage 2")), "GOAL: clear all # (4 left) + reach 160 pts") and
+        Str.contains(view(update(init(0), 1, "mode endless")), "GOAL: survive") and
+        Str.contains(view(update(init(0), 1, "mode fever")), "GOAL: 2+ chain") and
+        grade_for(535, 500, 3, Bool.True) == "S" and
+        grade_for(400, 500, 1, Bool.True) == "C" and
+        grade_for(200, 500, 0, Bool.False) == "D" and
+        grade_for(100, 500, 0, Bool.False) == "F" and
+        grade_for(1500, 0, 0, Bool.False) == "S" and
+        grade_for(999, 0, 0, Bool.False) == "B" and
+        grade_for(99, 0, 0, Bool.False) == "F" and
+        Str.contains(view(won), "Grade: S") and
+        Str.contains(records(won), "\"grade\":\"S\"") and
+        Str.contains(records(won), "\"hints_used\":0")
+}
+
+# 48. Lose to completion through the real input path: dropping onto a
+#     near-full spawn column tops out, grades F, and `next` retries
+#     the same stage.
+expect {
+    full_col2 = List.fold(
+        range_u64(2, 12),
+        empty_board,
+        |b, r| set_cell(b, 2, r, color_from_index(r)),
+    )
+    s0 = {
+        ..init(0),
+        stage: 3,
+        target_score: 280,
+        board: full_col2,
+        active: { col: 2, row: 1, dir: Up, pivot: Green, sat: Yellow },
+    }
+    lost = update(s0, 1, "drop")
+    retry = update(lost, 1, "next")
+    lost.phase == Lost and lost.score == 0 and
+        Str.contains(lost.notice, "TOP OUT") and Str.contains(lost.notice, "grade F") and
+        Str.contains(view(lost), "Grade: F") and
+        retry.phase == InProgress and retry.mode == Stage and retry.stage == 3 and
+        count_nuisance(retry.board) == 8 and retry.score == 0
+}
+
+# 49. Host ticks merge on the tape (`tick <n>`); legacy alias/unmerged
+#     tapes still restore with their snapshot bytes preserved verbatim;
+#     a forged tape containing a bare `seed` entry is rejected.
+expect {
+    ticks = play(init(0), ["tick", "tick", "tick"])
+    legacy_alias = restore("CB1:0:3:l;cw;space")
+    legacy_ticks = restore("CB1:0:2:tick;tick")
+    ticks.command_log == ["tick 3"] and ticks.active.row == 4 and
+        snapshot(ticks) == "CB1:0:1:tick 3" and
+        same_model(restore(snapshot(ticks)), ticks) and
+        same_model(play(init(0), ["tick", "tick"]), update(init(0), 1, "tick 2")) and
+        snapshot(legacy_alias) == "CB1:0:3:l;cw;space" and
+        legacy_alias.pieces_locked == 1 and
+        legacy_alias.board == play(init(0), ["left", "rot", "drop"]).board and
+        snapshot(legacy_ticks) == "CB1:0:2:tick;tick" and
+        legacy_ticks.active.row == 3 and
+        same_model(restore("CB1:0:1:seed 5"), init(0)) and
+        same_model(restore("CB1:0:2:left;seed 5"), init(0))
+}
+
+# 50. Snapshot round-trip across a mixed run (hint debt, reset, pause,
+#     mode switch) and across a re-seed that preserves the setup.
+expect {
+    s = play(
+        init(9),
+        ["stage 2", "left", "hint", "drop", "reset", "right", "drop", "pause", "tick", "resume", "mode fever", "hint"],
+    )
+    reseeded = play(update(s, 1, "seed 3"), ["left", "drop"])
+    same_model(restore(snapshot(s)), s) and
+        reseeded.seed == 3 and reseeded.mode == Fever and reseeded.stage == 2 and
+        same_model(restore(snapshot(reseeded)), reseeded)
+}
+
+# 51. Escalation after a clear: stage 5 / Fever clear go to fast
+#     endless (stage-5 gravity, 2 rows per tick), not a soft reset.
+expect {
+    fever_next = play(init(0), ["mode fever", "right", "right", "drop", "next"])
+    won5_next = update({ ..init(0), phase: Won, stage: 5 }, 1, "next")
+    fever_next.mode == Endless and fever_next.stage == 5 and
+        Str.contains(fever_next.notice, "Fast endless") and
+        update(fever_next, 1, "tick").active.row == fever_next.active.row + 2 and
+        won5_next.mode == Endless and won5_next.stage == 5 and
+        same_model(restore(snapshot(fever_next)), fever_next)
+}
+
+# 52. Win to completion through the real input path from a fresh seed,
+#     then keep playing: clear -> next -> drop locks a piece in endless
+#     with no dead-end, and the whole run snapshot round-trips.
+expect {
+    run = play(
+        init(0),
+        ["mode fever", "right", "right", "drop", "next", "left", "drop", "right", "drop"],
+    )
+    run.mode == Endless and run.phase == InProgress and
+        run.pieces_locked == 2 and
+        List.len(run.overlay.attempts) == 1 and
+        same_model(restore(snapshot(run)), run)
 }
