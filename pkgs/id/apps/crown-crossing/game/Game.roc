@@ -240,7 +240,7 @@ play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, RocTe
 
 # Greedy line against the CPU: the CPU captures three pawns and
 # blocks the last one, so the match ends instead of stalling.
-finish = play("xwxssdxdzx")
+finish = play("xxssdxdzx")
 
 expect finish.outcome == "B" and Str.contains(records(finish), "\"outcome\":\"B\"")
 expect update(finish, 1, "x") == finish and update(finish, 1, "reset") == init(0)
@@ -258,7 +258,7 @@ expect {
     update(faced, 1, "x") == faced and restore(snapshot(faced)) == faced
 }
 expect {
-    before = play("xwxssd")
+    before = play("xxs")
     update(before, 1, "z") == before and update(before, 1, "x") == before
     and target(before.board, "A", 13, 0) == 9
 }
