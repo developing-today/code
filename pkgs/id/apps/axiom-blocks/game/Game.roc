@@ -634,10 +634,10 @@ split_words = |text|
 
 parse_move_dir : Str -> Try(Motion.Direction, {})
 parse_move_dir = |cmd| match cmd {
-    "w" | "up" | "north" | "n" => Ok(Motion.Direction.North)
-    "s" | "down" | "south" => Ok(Motion.Direction.South)
-    "a" | "left" | "west" => Ok(Motion.Direction.West)
-    "d" | "right" | "east" | "e" => Ok(Motion.Direction.East)
+    "w" | "up" | "north" | "n" | "^" => Ok(Motion.Direction.North)
+    "s" | "down" | "south" | "v" => Ok(Motion.Direction.South)
+    "a" | "left" | "west" | "<" => Ok(Motion.Direction.West)
+    "d" | "right" | "east" | "e" | ">" => Ok(Motion.Direction.East)
     _ => Err({})
 }
 
@@ -1067,7 +1067,7 @@ board_view = |m, stacked| {
         else if m.phase == "cleared" { "CLEARED" }
         else { "PLAYING" }
     header = "AXIOM BLOCKS  Room ${m.room.to_str()}/${total_rooms.to_str()}: ${def.name}  [${status}]"
-    stats = "Moves: ${m.moves.to_str()}  Par: ${def.par.to_str()}  Cleared: ${List.len(m.cleared_rooms).to_str()}/${total_rooms.to_str()}  Score: ${score(m).to_str()}"
+    stats = "Moves: ${m.moves.to_str()}  Par: ${def.par.to_str()} (${if m.moves <= def.par { "on pace" } else { "over par" }})  Cleared: ${List.len(m.cleared_rooms).to_str()}/${total_rooms.to_str()}  Score: ${score(m).to_str()}"
     ys = List.map_with_index(List.repeat(0, m.bounds.rows), |_, y| y)
     boards =
         if stacked {
@@ -1085,7 +1085,7 @@ board_view = |m, stacked| {
     active = unique_rule_texts(m.rules)
     rules_line = if List.is_empty(active) { "(none)" } else { Str.join_with(active, " | ") }
     hud = "RULES: ${rules_line}\nYOU: ${you_glyphs_text(m.rules)}   Rule breaks: ${m.rule_breaks.to_str()}   Attempts: ${List.len(m.timeline.attempts).to_str()}"
-    controls = "WASD/arrows move | shift <x> <y> <dir> | undo | retry | next | room <1-8> | rules | trace | graph | help | legend"
+    controls = "[^][<][v][>] move | shift <x> <y> <dir> | [Undo] [Retry] [Next] room <1-8> | [Rules] [Help] [Legend]"
     "${header}\n${stats}\n\n${boards}\n\n${hud}\n${m.notice}\n${controls}"
 }
 
@@ -1707,4 +1707,11 @@ expect {
     rx = update(s, 1, "room abc")
     r0.room == 1 and r9.room == 1 and rx.room == 1 and
         Str.contains(r0.notice, "1 to 8")
+}
+
+# Lane RE: arrow-glyph buttons + par pace.
+expect {
+    m0 = init(1)
+    update(m0, 1, ">").history == update(m0, 1, "d").history and
+        Str.contains(view(m0), "[^][<][v][>]") and Str.contains(view(m0), "on pace")
 }
