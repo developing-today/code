@@ -189,7 +189,11 @@ impl Quarantine {
     /// # Errors
     ///
     /// [`QuarantineError`] as the module docs describe.
-    pub fn reject(&mut self, seen: &BTreeSet<BranchId>, now_ms: u64) -> Result<(), QuarantineError> {
+    pub fn reject(
+        &mut self,
+        seen: &BTreeSet<BranchId>,
+        now_ms: u64,
+    ) -> Result<(), QuarantineError> {
         self.check(seen, now_ms)?;
         self.outcome = Outcome::Rejected;
         Ok(())

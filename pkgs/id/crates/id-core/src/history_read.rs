@@ -215,7 +215,7 @@ impl<'a> HistoryGate<'a> {
             items.push(item.clone());
             last = Some(*position);
         }
-        let next = more.then(|| HistoryCursor {
+        let next = more.then_some(HistoryCursor {
             authorization,
             cut: cursor.cut,
             after: last,
