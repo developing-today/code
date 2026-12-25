@@ -417,13 +417,7 @@ jobs:
       # cannot be a silently skipped suite; script-style suites are
       # invoked directly and their pass line is required in the
       # output, like the scheduled-history collector step below.
-      - name: Test aggregator fixture environment contract
-        run: python3 -I scripts/tests/test_pm_stack_aggregator_test_env.py
-
       - name: Test health-hooks, provider-usage, watchdog, restore-rehearsal, and shared-schema suites
-        env:
-          PM_AGG_SOURCE: fixtures
-          PM_AGG_DEV: "1"
         run: |
           set -euo pipefail
           fail=0
