@@ -149,7 +149,7 @@ proptest! {
         let cloned = info.clone();
         prop_assert_eq!(&info, &cloned);
         prop_assert_eq!(info.world_id.as_str(), world_id.as_str());
-        prop_assert_eq!(info.active_module_hash, hash);
+        prop_assert_eq!(&info.active_module_hash, &hash);
         prop_assert_eq!(info.current_sequence, seq);
         { let __prop_ok = (!format!("{info:?}").is_empty()); prop_assert!(__prop_ok); };
     }

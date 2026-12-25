@@ -145,10 +145,10 @@ proptest! {
         let eff = &tick_a.effective[0];
         if delegate_wins {
             prop_assert_eq!(eff.source, IntentSource::Function);
-            prop_assert_eq!(&eff.action, Some(serde_json::json!(fn_val)));
+            prop_assert_eq!(eff.action.as_ref(), Some(&serde_json::json!(fn_val)));
         } else {
             prop_assert_eq!(eff.source, IntentSource::Human);
-            prop_assert_eq!(&eff.action, Some(serde_json::json!(human_val)));
+            prop_assert_eq!(eff.action.as_ref(), Some(&serde_json::json!(human_val)));
         }
         prop_assert!(eff.superseded.is_some());
 
@@ -158,10 +158,10 @@ proptest! {
         let next_eff = &next_tick.effective[0];
         if hold_on_missing {
             prop_assert_eq!(next_eff.source, IntentSource::FallbackHold);
-            prop_assert_eq!(&next_eff.action, None);
+            prop_assert!(next_eff.action.is_none());
         } else {
             prop_assert_eq!(next_eff.source, IntentSource::FallbackRepeat);
-            prop_assert_eq!(&next_eff.action, eff.action);
+            prop_assert_eq!(next_eff.action.as_ref(), eff.action.as_ref());
         }
     }
 

@@ -209,8 +209,8 @@ proptest! {
                         *last ^= 0x01;
                     }
                     let bad = SignedReplicationEnvelope::decode_frame(&tampered)
-                        .and_then(|d| d.verify_signature());
-                    prop_assert!(bad.is_err());
+                        .and_then(|d| d.verify_signature().ok());
+                    prop_assert!(bad.is_none());
                 }
             }
         }
