@@ -37,8 +37,12 @@ Pure, zero-I/O, escape-free (`0x1B`-free, `<= 78` columns) line-mode design supp
 ```
 
 - `@` — Current heir (enters at `(2,4)`).
-- `>` — Stairs Up at `(2,0)` on Floors 1–5 (`ascend` / `u`).
-- `E` / `X` — Floor Guard and Elite foe.
+- `>` — Stairs Up at `(2,0)` on Floors 1–5 (`ascend` / `u`), **sealed until
+  that floor's center guard `E` is slain** — sidestepping every foe is not a
+  free climb. Ascending restores stamina and `+6 MP`.
+- `E` / `X` — Floor Guard (seals the stairs) and Elite foe (optional
+  risk/reward). Ascension heat raises foe/boss HP, ATK and DEF (and their
+  XP/score), and brings the Sovereign's enrage earlier.
 - `S` — Shrine of Dawn (heal, shield, mana, `+2 ATK` buff).
 - `$` — Relic Cache (floor-tiered weapon/armor upgrade + heal).
 - `G` — Ancestor death-ghost echo projected at the exact `(floor, x, y)` where a fallen heir died (`bless` to heal & buff, or `duel` in a 1v1 `Combat.DuelState`).
@@ -46,37 +50,47 @@ Pure, zero-I/O, escape-free (`0x1B`-free, `<= 78` columns) line-mode design supp
 
 ## Controls
 
-Goal: climb Floors 1–6 and slay the Floor 6 Spire Sovereign. Every
-(non-`records`) view shows a live goal/score line (`Score`, `Kills`, and
-`Heat` once ascension rises), a `!! DANGER:` warning when HP is low, a foe
-is adjacent, or the Sovereign is near/enraged/telegraphing, and a declared
-button row that follows the phase — explore:
+Goal: slay each floor guard to unseal the stairs, climb Floors 1–6 and
+slay the Floor 6 Spire Sovereign. Every (non-`records`) view shows a live
+goal/score line (`Score`, `Kills`, and `Heat` once ascension rises), a
+`!! DANGER:`/`!! SEALED:` warning when HP is low, a foe is adjacent, the
+stairs are sealed, or the Sovereign is near/enraged/telegraphing, and a
+declared button row that follows the phase — explore:
 `[North] [South] [East] [West] [Attack]` / `[Loot] [Ascend] [Hint] [Help]
-[Reset]`; combat: `[Attack] [Guard] [Skill] [Hint] [Help] [Reset]`;
-fallen/won: `[Next] [Lineage] [Hint] [Help] [Reset]`. Bracket labels are
-accepted command tokens, case-insensitively (the deck sends the label text
-itself). Empty input answers with a hint; unknown/illegal commands always
-answer with visible feedback (never hidden behind an inspect view).
+[Reset]` / `[Guard] [Skill] [Bless] [Duel] [Boon] [Lineage]`; combat:
+`[Attack] [Guard] [Skill] [Flee] [Hint] [Help] [Reset]`; fallen/won:
+`[Next] [Heir] [Lineage] [Status] [Hint] [Help] [Reset]`. Bracket labels
+are accepted command tokens, case-insensitively (the deck sends the label
+text itself), so the whole game — guard/skill, bless/duel, boon — is
+playable from the button deck alone. Empty input answers with a hint;
+unknown/illegal commands (including extra words, which are never silently
+ignored or acted on) always answer with visible feedback, never hidden
+behind an inspect view. Ended runs show a score grade (`S` ≥900, `A`
+≥700, `B` ≥550, `C` ≥400, `D` ≥250, else `E`) in the goal line and in
+`records` as `grade`. Stamina (`STA`, shown in the header) gates combat:
+attack costs 3, skill 6; guard recovers 12, moving 1, ascending refills.
 
 | Command                               | Effect                                                                                        |
 | ------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `n` / `s` / `e` / `w`, `north`…, `up` / `down` / `left` / `right`, `move`/`go <dir>` | Move across the 5x5 spire floor |
-| `attack` / `a` / `fight` / `hit`      | Strike enemy, ghost duel echo, or Spire Sovereign                                             |
-| `guard` / `g` / `block` / `defend`    | Raise shield (`+8 SHD`), restore stamina & mana                                               |
-| `skill` / `k` / `cast` / `spell`      | Spend `10 MP` for a 180% heirloom strike                                                      |
-| `loot` / `t` / `take` / `pray`        | Open relic cache `$`, pray at shrine `S`, or bless nearby ghost `G`                           |
-| `ascend` / `u` / `climb` / `stairs`   | Climb stairs `>` at `(2,0)` to the next floor                                                 |
-| `bless` / `commune`, `duel` / `challenge` | Commune with or 1v1 duel an ancestor death-ghost echo (`G`)                               |
+| `attack` / `a` / `fight` / `hit`      | Strike enemy, ghost duel echo, or Spire Sovereign (3 stamina)                                 |
+| `guard` / `g` / `block` / `brace` / `wait` | In combat `+8 SHD`, `+12` stamina, `+4 MP` (foe counters; ghost-duel guard deals no damage). In explore only raises shield to 8 |
+| `skill` / `k` / `cast` / `spell`      | Spend `10 MP` + 6 stamina for a 180% (+5% per equipped MAG) heirloom strike                   |
+| `loot` / `t` / `take` / `pray` / `heal` | Open relic cache `$` (armor `+HP` raises max HP), pray at shrine `S`, or bless nearby ghost `G` |
+| `ascend` / `u` / `climb` / `stairs`   | Climb stairs `>` at `(2,0)` once the floor guard is slain; restores stamina/`+6 MP`           |
+| `flee` / `run` / `retreat`            | Escape a foe (it counters once) or break off a ghost duel; the Sovereign bars escape          |
+| `boon`                                | Spend 20 meta currency, once per heir in explore: `+10` max HP and shield                     |
+| `bless` / `commune`, `duel` / `challenge` | Commune with or 1v1 duel an ancestor death-ghost echo (`G`); only the first ghost honored each run pays score/meta, and bless ATK does not stack |
 | `hint` / `suggest` / `tip`            | State-sensitive next-move suggestion (combat, ghost, shrine, stairs, boss, next heir)         |
 | `status` / `score` / `look` / `goal`  | Read out the goal + score/kills/heat line                                                     |
-| `heir <choice>`                       | Choose crest (`warden`, `duelist`, `mystic`, `firstborn`, `ember`) or fallen ancestor `#1..N` |
+| `heir <choice>`                       | Choose crest (`warden`, `duelist`, `mystic`, `firstborn`, `ember`) or fallen ancestor `#1..N` (`heir #1` works; `heir 0` is invalid) |
 | `next` / `continue` / `again`         | After a fall/win: next heir keeping lineage (fall: ancestor trait+relic; win: Ember Will + Sovereign Seal at raised heat). Mid-run it only explains — it never sacrifices the heir |
 | `retry` / `newheir`                   | Start the next generation heir (mid-run this sacrifices the current heir)                     |
 | `lineage` / `ghosts` / `overlay`      | Toggle bloodline ledger, death-ghost echoes, or replay overlay view                           |
 | `graph` / `inv` / `legend` / `help`   | Toggle ID-graph triples, equipment/relics, legend, or command help                            |
-| `seed <n>`                            | Re-initialize cleanly to deterministic seed `<n>` (wipes lineage)                             |
+| `seed <n>`                            | Re-initialize to deterministic seed `<n>` (wipes lineage, keeps chosen crest)                 |
 | `records`                             | Toggle raw JSON export (`stdio_program` and `view`)                                           |
-| `reset`                               | Restart: wipe bloodline back to Gen 1, keeping only the current seed. Use `next` to keep lineage after a run ends |
+| `reset`                               | Restart: wipe bloodline back to Gen 1, keeping seed + chosen crest (Ember/Seal must be re-earned). Use `next` to keep lineage after a run ends |
 | `restart`                             | Explains `next` (keep lineage) vs `reset` (wipe) instead of silently wiping                    |
 
 ## Export & Save Schemas
@@ -86,7 +100,7 @@ answer with visible feedback (never hidden behind an inspect view).
 Emits a single valid JSON object including:
 
 - `app_id`: `"bloodline-ascent"`
-- `seed`, `generation`, `floor`, `max_floor`, `ancestors`, `won`, `phase`, `trait`, `relic`, `hp`, `max_hp`, `kills`, `score`, plus additive `heat_level`, `goal`, and `hint` (current suggestion)
+- `seed`, `generation`, `floor`, `max_floor`, `ancestors`, `won`, `phase`, `trait`, `relic`, `hp`, `max_hp`, `kills`, `score`, plus additive `grade`, `heat_level`, `goal`, and `hint` (current suggestion)
 - `graph_records`: array of `{ "subject", "predicate", "object" }` triples using `id.bloodline-ascent/v1:bloodline`, `id.bloodline-ascent/v1:heir:<gen>`, `id.bloodline-ascent/v1:ancestor:<attempt>`, `id.bloodline-ascent/v1:ghost:<floor>:<attempt>`, and `id.bloodline-ascent/v1:event:<n>`
 - `run_history`: embedded `id.roguelike.ledger/v1` JSON (`RunHistory.encode_ledger_json`)
 - `progression`: embedded `id.roguelike.profile/v1` JSON (`Progression.encode_profile_json`)
@@ -96,7 +110,7 @@ Emits a single valid JSON object including:
 ### Canonical Snapshot / Restore
 
 `snapshot` produces `BA1:<seed>:<command_count>:<semicolon_separated_commands>`. Commands are recorded verbatim (bracket button tokens like `[north]` included, empty input as `hint`), so legacy `BA1` tapes still replay to the identical snapshot string.
-`restore` strictly validates the `BA1` tag, canonical decimal `seed` (`< 1000000`) and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+Legacy tapes still restore to the same snapshot string; note the stairs-seal/stamina rules mean a pre-seal tape that sidestepped a guard now replays to a sealed-stairs state instead of the old floor. `restore` strictly validates the `BA1` tag, canonical decimal `seed` (`< 1000000`) and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
 
 ## Verification
 

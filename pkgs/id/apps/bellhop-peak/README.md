@@ -1,10 +1,10 @@
 # Bellhop Peak
 
-Ring five mountain bells before the surf takes your three lives. Aim the courier (`@`) at the next bell (`*`), then press **x** or **w** to launch. **a** and **d** set a persistent heading. **s** cuts horizontal motion even in midair. You can take your time aiming on a ledge.
+Ring five mountain bells before the surf takes your three lives. Aim the courier (`@`) at the next bell (`*`), then **Jump** to launch. **Left** and **Right** set a persistent heading. **Brake** cuts horizontal motion even in midair. You can take your time aiming on a ledge — the view always shows the goal, a hint naming the next bell's direction and distance, and the exact brake timing for a centre landing.
 
-Each 320 ms tick carries you one column in your heading. Rise three steps and then fall until you catch a roof. The first two bells accept a landing anywhere on their roofs. Upper spires are one column wide, so count steps and brake early. Missing the towers costs a life and returns you to your highest bell. A lower landing keeps your progress.
+Each tick carries you one column in your heading, and every bell rung makes the tick faster (320 ms at the start, 20 ms faster per bell). Rise three steps and then fall until you catch a roof: a jump to the next roof lasts four horizontal steps, so head toward `*` for that many steps and then brake. The first two bells accept a landing anywhere on their roofs, but landing off-centre can leave the next bell more than four columns away — the hint then tells you to re-centre with a jump that lands back on the same ledge. Upper spires are one column wide. Centre landings are PERFECT and score 100 + 50 × your perfect streak (1250 points and grade S for a flawless climb; winning grades run S/A/B/C, losing grades D/F). Missing every roof costs a life and returns you to your highest bell. A lower landing keeps your bells but loses the streak.
 
-The line host can send `tick` manually. Try `d x tick tick tick tick` one command per line to reach the first roof. Use `reset` for a fresh run. The same Roc game package renders, scores, and restores mid-jump saves across hosts (`purity = "impure"`, `permissions = ["time.tick"]`).
+The line host can send `tick` (or `step`) manually. Try `Right Jump tick tick tick tick` one command per line to reach the first roof. Use `Reset` (or `again`/`retry`/`replay`) for a fresh run. Unknown or inapplicable commands explain themselves in the notice line instead of going silent. The same Roc game package renders, scores, and restores mid-jump saves across hosts (`purity = "impure"`, `permissions = ["time.tick"]`).
 
 ## Manifest and hosts
 
@@ -17,15 +17,15 @@ Declared in [`app.toml`](app.toml):
 
 ## Commands and host contract
 
-- **Gameplay**: `a` (aim `<`), `d` (aim `>`), `s` (brake `|`), `x` or `w` (launch when `frame == 0`), `p`/`pause`/`resume` (toggle pause), `help`/`?` (toggle controls help), `tick` (advance one 320 ms step), `reset` (reinitialize to `init(0)`). The game also accepts JSON capability events `{"cap":"time.tick",...}` up to 512 UTF-8 bytes.
+- **Gameplay**: the view declares a button row — `[Left] [Right] [Brake] [Jump] [Pause] [Help] [Reset]` in play, `[Resume] [Reset] [Help]` while paused, `[Reset] [Help]` when won/lost — and every label works verbatim as a command. Commands are case-insensitive and trimmed, and the same words typed in a text box or terminal work identically: `a`/`left`/`west`/`<`/`arrowleft` (aim `<`), `d`/`right`/`east`/`>`/`arrowright` (aim `>`), `s`/`brake`/`stop`/`straight`/`|`/`arrowdown` (brake), `x`/`w`/`jump`/`launch`/`leap`/`up`/`arrowup` (launch from a ledge; midair it reports you are already airborne), `p` (toggle pause), `pause`, `resume`/`unpause`, `help`/`?`/`h`/`commands` (toggle controls help), `tick`/`step` (advance one flight step; on a ledge it reports to Jump first), `reset`/`restart`/`again`/`retry`/`replay` (reinitialize to `init(0)`). Unknown commands get an explanatory notice. The game also accepts JSON capability events `{"cap":"time.tick",...}` up to 512 UTF-8 bytes.
 - **Stdio inspection**: `records` in `stdio/main.roc` switches the view to `Game.program.records` JSON until the next input line.
-- **Capabilities (`wants`)**: Returns `{"v":1,"subscribe":["time.tick:..."],"requests":[]}` while a run is active and unpaused, and `{}` when paused, won (`bells == 5`), or lost (`lives == 0`).
-- **Records (`records`)**: Emits JSON with `bells`, `lives`, `paused`, and `app_result` (`app_id: "bellhop-peak"`, `result_kind: "completion"`, `players: ["courier"]`, `score`, `outcome` in `in_progress` | `won` | `lost`, and `summary`).
+- **Capabilities (`wants`)**: Returns `{"v":1,"subscribe":["time.tick:..."],"requests":[]}` only while airborne and unpaused, with the interval shrinking 20 ms per bell rung (320 ms down to 240 ms at four bells); `{}` on a ledge (where a tick does nothing), when paused, won (`bells == 5`), or lost (`lives == 0`).
+- **Records (`records`)**: Emits JSON with `bells`, `lives`, `paused`, `grade` (`S`/`A`/`B`/`C` for a win by score, `D`/`F` for a loss, `-` in progress), and `app_result` (`app_id: "bellhop-peak"`, `result_kind: "completion"`, `players: ["courier"]`, `score`, `outcome` in `in_progress` | `won` | `lost`, and `summary`, which includes the grade once the run ends).
 - **Snapshots (`snapshot` / `restore`)**: Serializes `v:2` JSON (with `"paused":true` when paused, at most 260 UTF-8 bytes) and still restores legacy `v:1` snapshots. `restore` strictly validates boolean `"paused"`, bounds, and canonical round-trip equality against `snapshot`, falling back to `init(0)` on invalid input.
 
 ## Build and test
 
-Run from `pkgs/id/apps/bellhop-peak` in the pinned ID build environment (14 `expect` tests in `game/Game.roc`):
+Run from `pkgs/id/apps/bellhop-peak` in the pinned ID build environment (24 `expect` tests in `game/Game.roc`, including button-label/word-alias play to both a win and a loss, invalid-input feedback, hint/grade checks, and legacy snapshot restore):
 
 ```sh
 roc test game/main.roc
