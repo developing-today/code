@@ -293,7 +293,7 @@ update = |m, _pid, key|
     else { m }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 points : Model -> U64
 points = |m| {

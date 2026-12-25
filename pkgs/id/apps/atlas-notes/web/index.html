@@ -145,27 +145,28 @@
       <section aria-labelledby="challenge-title">
         <h2 id="challenge-title">Arcade challenge</h2>
         <p>
-          Eight escalating rounds about grants, citations and copies. Three
-          lives; a hint halves a round. This local game never touches your
-          notes, session or grants.
+          Eight escalating rounds about grants, citations and copies.
+          Winning raises the level (fewer lives, more points); hints are
+          limited and cost points. This local game never touches your
+          notes, session or grants. Button labels are the exact typed
+          terminal commands.
         </p>
-        <p id="challenge-status" role="status" aria-live="polite">
-          Press Start challenge. Goal: survive all eight rounds.
-        </p>
+        <p id="challenge-status" role="status" aria-live="polite" style="white-space: pre-line">GOAL: survive all 8 rounds. Type challenge to start.
+Buttons: challenge</p>
         <label>Your answer <input id="challenge-answer" autocomplete="off" /></label>
         <div>
-          <button type="button" id="challenge-start">Start challenge</button>
-          <button type="button" id="challenge-submit">Answer</button>
-          <button type="button" id="challenge-hint">Hint</button>
-          <button type="button" id="challenge-next">Next</button>
-          <button type="button" id="challenge-restart">Restart</button>
+          <button type="button" id="challenge-start">challenge</button>
+          <button type="button" id="challenge-submit">answer</button>
+          <button type="button" id="challenge-hint">hint</button>
+          <button type="button" id="challenge-next">next</button>
+          <button type="button" id="challenge-restart">restart</button>
         </div>
         <label>Snapshot JSON
           <textarea id="challenge-snapshot" rows="3"></textarea>
         </label>
         <div>
-          <button type="button" id="challenge-save">Save snapshot</button>
-          <button type="button" id="challenge-restore">Restore snapshot</button>
+          <button type="button" id="challenge-save">challenge-snapshot</button>
+          <button type="button" id="challenge-restore">challenge-restore</button>
         </div>
       </section>
       <p><a href="/atlas-notes/basic">Search using basic HTML</a></p>

@@ -348,12 +348,17 @@ restore = |s| {
         init(0)
     } else {
         ids = List.map_with_index(List.repeat("", (core_len - 15) / 2), |_v, i| i)
+        head_code = number(bytes, 13)
+        requested = head_code / 10 + 1
         replay = List.fold(ids, init_level(seed_value(bytes), level), |m, i| {
             code_digit = number(bytes, 15 + i * 2)
-            chosen = select_full(m, code_digit % 10, number(bytes, 16 + i * 2), code_digit / 10 + 1)
+            # The log stores the paid stake. On a capped last spin keep the
+            # selector too, since a finished wheel rejects selector changes.
+            paid = code_digit / 10 + 1
+            stake = if i + 1 == List.len(ids) and paid == m.chips and requested > paid and requested <= 3 { requested } else { paid }
+            chosen = select_full(m, code_digit % 10, number(bytes, 16 + i * 2), stake)
             update(chosen, 1, "x")
         })
-        head_code = number(bytes, 13)
         selected = select_full(replay, head_code % 10, number(bytes, 14), head_code / 10 + 1)
         candidate = { ..selected, notice: notice_text(code) }
         if snapshot(candidate) == s { candidate } else { init(0) }
@@ -453,3 +458,5 @@ expect {
     restore(snapshot(level2_done)) == level2_done
         and update(level2_done, 1, "next").level == 3
 }
+
+expect snapshot(restore("M111328458826J8009071H2G198!12")) == "M111328458826J8009071H2G198!12"

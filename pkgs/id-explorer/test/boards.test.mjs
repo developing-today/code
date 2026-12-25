@@ -39,3 +39,47 @@ test("shogi maps 9x9 board indices from 9a top-left to 1i bottom-right",()=>{
   assert.equal(pointCommand("shogi",80),"1i");
 });
 
+test("createTable Play again invokes restart callback instead of reloading",async t=>{
+  const { createTable } = await import("../player/boards.mjs");
+  const prevDoc = globalThis.document;
+  const makeEl = tag => ({
+    tagName: tag.toUpperCase(), textContent: "", className: "", type: "", hidden: false,
+    inert: false, attrs: {}, dataset: {}, children: [], onclick: null,
+    classList: { add() {}, remove() {}, toggle() {} },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = [...items]; },
+    addEventListener() {}, removeEventListener() {},
+  });
+  globalThis.document = { createElement: makeEl, createElementNS: (_ns, tag) => makeEl(tag) };
+  t.after(() => { globalThis.document = prevDoc; });
+
+  const findBtn = (node, label) => {
+    if (!node) return null;
+    if (node.tagName === "BUTTON" && node.textContent === label) return node;
+    for (const c of node.children ?? []) {
+      const hit = findBtn(c, label);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const surface = makeEl("div");
+  let restarted = 0;
+  const table = createTable({
+    id: "connect-four", surface,
+    current: () => ({
+      records: () => ({ board: "-".repeat(42), status: "win", turn: "X", winner: "X", white_player: "X", black_player: "AI" }),
+      snapshot: () => JSON.stringify({ board: "-".repeat(42), status: "win", turn: "X", winner: "X" }),
+      legal_actions: () => [],
+    }),
+    instantiate: () => null, send: () => {}, selectPlayer: () => {}, player: () => 1, repaint: () => {},
+    restart: () => { restarted++; },
+  });
+  table.draw();
+  const playAgain = findBtn(surface, "Play again");
+  assert.ok(playAgain, "Play again button must be rendered when over");
+  playAgain.onclick();
+  assert.equal(restarted, 1);
+});
+
+

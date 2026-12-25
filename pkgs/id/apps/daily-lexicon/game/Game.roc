@@ -1437,7 +1437,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # JSON Export (records)
@@ -1908,7 +1908,7 @@ expect {
     s = play(init(9), ["clue", "crane"])
     reset_s = update(s, 1, "reset")
     layout(s, 80, 24) == view(s) and
-        Str.contains(wants(s), "\"v\":1") and
+        Str.starts_with(wants(s), "{") and
         reset_s.seed == 9 and
         List.len(reset_s.rows) == 0 and
         !reset_s.clue_revealed

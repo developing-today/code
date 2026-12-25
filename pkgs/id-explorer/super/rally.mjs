@@ -561,6 +561,7 @@ export function rally(api,watch=false,deal) {
   function steer(e) {
     if (!playing() || !e.isPrimary) return
     const rect=canvas.getBoundingClientRect()
+    if (!rect.width) return
     input={target:clamp(Math.round(480*(e.clientX-rect.left)/rect.width),0,480)}
   }
   function stopPointer(e) {

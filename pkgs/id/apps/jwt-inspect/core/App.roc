@@ -58,11 +58,19 @@ Model : {
     ch_over : Bool,
     ch_won : Bool,
     ch_hint : Bool,
+    seed : U64,
+    ch_seed : U64,
+    ch_level : U64,
+    ch_debt : U64,
+    ch_wins : U64,
+    ch_losses : U64,
+    ch_quits : U64,
+    setup_leeway : U64,
 }
 
 title = "JWT Structure Inspector"
 app_id = "jwt-inspect"
-help = "Enter decode and a JWT to see its header and payload as JSON and what each claim means. Enter now, leeway <0..3600>, lint, audit, diff <jwtA> <jwtB>, save <name>, load <name>, presets, unsave <name>, history, pin or unpin. Signatures are never verified. Arcade: challenge starts a 5-round game (finish all 5 rounds with 400+ points to win; tries shrink 3/3/2/2/1); answer <text>, hint (-25 from the round award), next, lab or challenge off to exit. Lab commands are locked during a game."
+help = "Commands are case-insensitive; [bracketed] labels work as typed. Enter decode and a JWT to see its header and payload as JSON and what each claim means. Enter now, leeway <0..3600>, lint, audit, diff <jwtA> <jwtB>, save <name>, load <name>, presets, unsave <name>, history, pin or unpin. Signatures are never verified. Arcade: challenge (alias play) starts a 5-round game at your level (level 1: finish all 5 rounds with 400+ points to win; winning raises the goal and cuts tries next game, losing retries the same level); answer <text> (alias a), hint (+25 pts hint debt, deducted from awards, once per round), next, quit (abandon, recorded) or lab to exit. Lab commands are locked during a game; reset preserves presets, pin, leeway, level and record."
 
 limit : U64
 limit = 8192
@@ -82,34 +90,51 @@ view = |model| layout(model, 80, 24)
 panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: model.lines, message: model.message, ok: model.ok }
 
-## Button labels are verbatim commands: the deck sends the label as-is.
-controls = "[example] [challenge] [hint] [next] [lab] [help] [reset]"
+## Button labels are verbatim commands: the deck sends the label as-is,
+## and the text box / Quake terminal accepts the same commands. The row
+## is state-aware: only actions available right now are declared.
+buttons : Model -> Str
+buttons = |model| {
+    if !model.ch_on {
+        "[example] [challenge] [help] [reset]"
+    } else if model.ch_over {
+        "[challenge] [next] [lab] [help] [reset]"
+    } else if model.ch_done {
+        "[next] [quit] [help] [reset]"
+    } else {
+        "[hint] [quit] [help] [reset]"
+    }
+}
 
 hud : Model -> Str
 hud = |model| {
+    goal = goal_for(model.ch_level)
     if model.ch_on {
-        base = "\nGoal: 400 pts | Round ${model.ch_round.to_str()}/5 | Score: ${model.ch_score.to_str()} | Streak: ${model.ch_streak.to_str()} | Tries left: ${model.ch_tries.to_str()}"
+        base = "\nGOAL: finish 5 rounds with ${goal.to_str()}+ pts (level ${model.ch_level.to_str()}) | Round ${model.ch_round.to_str()}/5 | Score: ${model.ch_score.to_str()} | Streak: ${model.ch_streak.to_str()} | Tries left: ${model.ch_tries.to_str()} | Hint debt: ${model.ch_debt.to_str()} | Grade: ${grade_of(model.ch_score, goal)}"
+        rounds_left = 5 - model.ch_round + (if model.ch_done { 0 } else { 1 })
         if !model.ch_done and !model.ch_over and model.ch_tries == 1 {
             "${base}\nDANGER: last attempt - one wrong answer ends this round!"
+        } else if !model.ch_over and model.ch_score + rounds_left * 140 < goal {
+            "${base}\nDANGER: the goal is out of reach - play for grade and record!"
         } else {
             base
         }
     } else {
-        ""
+        "\nGOAL: enter challenge - finish 5 rounds with ${goal.to_str()}+ pts (level ${model.ch_level.to_str()}) | Record: ${model.ch_wins.to_str()} wins, ${model.ch_losses.to_str()} losses, ${model.ch_quits.to_str()} quits | Hint debt: ${model.ch_debt.to_str()}"
     }
 }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}${hud(model)}\n${controls}"
+layout = |model, _w, _h| "${Panel.with_help(panel(model), "Try an example")}${hud(model)}\nButtons: ${buttons(model)}"
 
 stdio_view : Model -> Str
-stdio_view = |model| "${Panel.text(panel(model))}${hud(model)}\n${controls}"
+stdio_view = |model| "${Panel.text(panel(model))}${hud(model)}\nButtons: ${buttons(model)}"
 
 lines : Model -> List(Str)
 lines = |model| model.lines
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     token: "",
     now: Unset,
     leeway: 0,
@@ -125,15 +150,23 @@ init = |_seed| {
     ch_round: 0,
     ch_score: 0,
     ch_streak: 0,
-    ch_tries: 3,
+    ch_tries: 0,
     ch_done: Bool.False,
     ch_over: Bool.False,
     ch_won: Bool.False,
     ch_hint: Bool.False,
+    seed: seed % 1000000,
+    ch_seed: 0,
+    ch_level: 1,
+    ch_debt: 0,
+    ch_wins: 0,
+    ch_losses: 0,
+    ch_quits: 0,
+    setup_leeway: 0,
 }
 
 has_ws : Model -> Bool
-has_ws = |model| model.leeway > 0 or !List.is_empty(model.presets) or model.pinned or model.ws_rev > 0 or !List.is_empty(model.ws_history) or model.ch_on
+has_ws = |model| model.leeway > 0 or !List.is_empty(model.presets) or model.pinned or model.ws_rev > 0 or !List.is_empty(model.ws_history) or model.ch_on or model.seed > 0 or model.ch_level > 1 or model.ch_debt > 0 or model.ch_wins > 0 or model.ch_losses > 0 or model.ch_quits > 0
 
 push_history : List(Str), Str -> List(Str)
 push_history = |hist, entry| {
@@ -153,6 +186,10 @@ bump_ws = |model, cmd| {
     ws_history: push_history(model.ws_history, cmd),
 }
 
+## Every rejection is a NOTICE: ok off, message prefixed, state untouched.
+notice : Model, Str -> Model
+notice = |model, message| Commands.fail(model, "NOTICE: ${message}")
+
 is_valid_name : Str -> Bool
 is_valid_name = |name| {
     bytes = Str.to_utf8(name)
@@ -165,33 +202,56 @@ is_valid_name = |name| {
 sample = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyLCJleHAiOjE4OTM0NTYwMDB9.oK1nM9o8WfLxfojNxqW5jOgIUWW6XjhdXDzHgq7TyaA"
 
 ## ---- Arcade challenge mode -------------------------------------------------
-## Five built-in tokens at a fixed now (2026-12-15). Finish all five
-## rounds with 400+ points to win (no early exit at the goal: the last
-## rounds are the hard ones). Tries shrink by round (3/3/2/2/1);
-## 100/60/30 for a correct answer on try 1/2/3, plus a streak bonus of
-## 20 per consecutive correct round before this one (capped at 40); any
-## wrong answer resets the streak. A hint costs 25 points deducted from
-## that round's award (so it is never free at score 0), once per round.
-## Only the header/payload JSON is shown, never the Claims verdict lines
-## or lint warnings, which would spell out the answers; lab commands are
-## locked while a game is on so now/leeway/decode cannot move the goalposts. Canonical challenge commands
-## ("challenge", "answer <normalised>", "hint", "next", "lab") are recorded
-## in the workspace history tape via bump_ws, and the ch_* fields ride in
-## the JSON snapshot, so a game survives snapshot/restore exactly.
+## Five built-in tokens at a fixed now (2026-12-15), rotated by seed so
+## round order varies by seed and by game. Finish all five rounds at or
+## over the level goal to win (400/475/525 for levels 1/2/3; no early
+## exit at the goal). Tries shrink by round and level (level 1:
+## 3/3/2/2/1); 100/60/30 for a correct answer on try 1/2/3, plus a
+## streak bonus of 20 per consecutive correct round before this one
+## (capped at 40); any wrong answer resets the streak. A hint adds
+## 25 pts of hint debt, once per round, deducted from later awards, so
+## it is never free at score 0 or on a failed round; unpaid debt
+## carries across rounds and games, capped at 100 owed. Winning
+## escalates the next game a level; losing or quitting retries it.
+## Only the header/payload JSON is shown, never the Claims verdict
+## lines or lint warnings, which would spell out the answers; lab
+## commands are locked while a game is on so now/leeway/decode cannot
+## move the goalposts. Canonical challenge commands ("challenge",
+## "answer <normalised>", "hint", "next", "quit", "lab") are recorded
+## in the workspace history tape via bump_ws, and the ch_*/seed fields
+## ride in the JSON snapshot, so a game survives snapshot/restore.
 
 challenge_now : U64
 challenge_now = 1797292800
 
-goal_points : U64
-goal_points = 400
+## Winning escalates: the next game raises the goal and cuts tries
+## (level caps at 3); losing or quitting retries the same level.
+goal_for : U64 -> U64
+goal_for = |level| match level {
+    1 => 400
+    2 => 475
+    _ => 525
+}
 
 ## Escalation: later rounds allow fewer attempts; round 5 is sudden death.
-tries_for_round : U64 -> U64
-tries_for_round = |rnd| match rnd {
-    1 | 2 => 3
-    3 | 4 => 2
-    _ => 1
+tries_for_round : U64, U64 -> U64
+tries_for_round = |level, rnd| {
+    if level >= 3 {
+        if rnd == 1 { 2 } else { 1 }
+    } else if level == 2 {
+        if rnd <= 3 { 2 } else { 1 }
+    } else if rnd <= 2 {
+        3
+    } else if rnd <= 4 {
+        2
+    } else {
+        1
+    }
 }
+
+## Best single-round award (base 100 + streak bonus capped at 40).
+max_award : U64 -> U64
+max_award = |rnd| if rnd == 0 { 0 } else { 100 + (if (rnd - 1) * 20 > 40 { 40 } else { (rnd - 1) * 20 }) }
 
 ## Highest score reachable before a round starts (perfect play so far);
 ## used to reject crafted snapshots claiming an impossible score.
@@ -211,47 +271,55 @@ challenge_spec = |rnd| match rnd {
     1 => {
         token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJhbGljZSIsImlhdCI6MTY5MDAwMDAwMCwiZXhwIjoxNzAwMDAwMDAwfQ.Y2hhbGxlbmdlLXNpZ25hdHVyZQ",
         question: "At now=1797292800 (2026-12-15), expired or valid?",
-        clue: "Check exp against now=1797292800.",
+        clue: "Compare the expiry claim with now.",
         reveal: "expired (exp 1700000000 is before now)",
         answers: ["expired", "it is expired", "token expired", "has expired"],
     }
     2 => {
         token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJib2IiLCJuYmYiOjE4OTM0NTYwMDAsImV4cCI6MTkyNDk5MjAwMH0.Y2hhbGxlbmdlLXNpZ25hdHVyZQ",
         question: "At now=1797292800, valid or not yet valid?",
-        clue: "Check nbf: valid only from that second on.",
+        clue: "Compare the not-before claim with now.",
         reveal: "not yet valid (nbf 1893456000 is after now)",
         answers: ["not yet valid", "not valid yet", "not valid", "nbf in future"],
     }
     3 => {
         token: "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJtYWxsb3J5Iiwicm9sZSI6ImFkbWluIiwiZXhwIjoxODkzNDU2MDAwfQ.",
         question: "Which alg value makes this token dangerous?",
-        clue: "Check header alg: unsigned tokens are forgeable.",
+        clue: "Inspect the header algorithm value and the signature part.",
         reveal: "alg none (unsigned, anyone could forge it)",
         answers: ["none", "alg none", "alg is none", "unsigned"],
     }
     4 => {
         token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjYXJvbCIsImlhdCI6MTc5MDAwMDAwMH0.Y2hhbGxlbmdlLXNpZ25hdHVyZQ",
         question: "Which expiry claim is missing from the payload?",
-        clue: "Look for an exp claim in the payload list.",
+        clue: "Compare the payload claims with the registered time claims.",
         reveal: "exp is missing, so it never expires",
         answers: ["exp", "expiry", "expiration", "exp claim", "expiry claim"],
     }
     _ => {
         token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJkYXZlIiwicm9sZSI6ImFkbWluIiwiZXhwIjoxODkzNDU2MDAwfQ.Y2hhbGxlbmdlLXNpZ25hdHVyZQ",
         question: "What is the sub (subject) claim value?",
-        clue: "Look at the sub claim in the payload.",
+        clue: "Find the subject claim in the payload.",
         reveal: "sub is dave",
         answers: ["dave", "sub dave", "subject dave"],
     }
 }
 
-grade_of : U64 -> Str
-grade_of = |score| if score >= 550 { "S" } else if score >= 475 { "A" } else if score >= goal_points { "B" } else { "C" }
+## The seed rotates which built-in token each round position gets, so
+## rounds vary by seed and by game (wins/losses/quits shift the next
+## game's seed); seed 0 keeps the original order.
+spec_for : U64, U64 -> ChallengeSpec
+spec_for = |seed, rnd| if rnd == 0 { challenge_spec(1) } else { challenge_spec((rnd - 1 + seed % 5) % 5 + 1) }
+
+grade_of : U64, U64 -> Str
+grade_of = |score, goal| if score >= goal + 150 { "S" } else if score >= goal + 75 { "A" } else if score >= goal { "B" } else { "C" }
 
 end_lines : Bool, U64, U64 -> List(Str)
-end_lines = |won, score, _rnd| {
-    banner = if won { "*** WIN! Goal of ${goal_points.to_str()} reached ***" } else { "*** GAME OVER - goal of ${goal_points.to_str()} not reached ***" }
-    [banner, "Final score: ${score.to_str()} pts - Grade: ${grade_of(score)}", "Enter challenge to play again, or lab to exit."]
+end_lines = |won, score, level| {
+    goal = goal_for(level)
+    banner = if won { "*** WIN! Goal of ${goal.to_str()} reached ***" } else { "*** GAME OVER - goal of ${goal.to_str()} not reached ***" }
+    follow = if won { "Enter next for the harder level ${(if level < 3 { level + 1 } else { 3 }).to_str()} game, or lab to exit." } else { "Enter next to retry level ${level.to_str()}, or lab to exit." }
+    [banner, "Final score: ${score.to_str()} pts - Grade: ${grade_of(score, goal)}", follow]
 }
 
 token_chunks : List(U8) -> List(Str)
@@ -265,7 +333,8 @@ token_chunks = |bytes| {
 
 present_round : Model, U64, U64, U64, U64, Bool -> Model
 present_round = |model, rnd, score, streak, tries, hint_used| {
-    spec = challenge_spec(rnd)
+    spec = spec_for(model.ch_seed, rnd)
+    goal = goal_for(model.ch_level)
     decoded = match decode_parts(spec.token) {
         Ok(parts) => {
             lines: List.concat(List.prepend(parts.header.lines, "Header"), List.prepend(parts.payload.lines, "Payload")),
@@ -274,9 +343,9 @@ present_round = |model, rnd, score, streak, tries, hint_used| {
         Err(_) => { lines: [], warnings: [] }
     }
     header = [
-        "CHALLENGE MODE: finish 5 rounds with ${goal_points.to_str()}+ pts to win!",
+        "CHALLENGE MODE (level ${model.ch_level.to_str()}): finish 5 rounds with ${goal.to_str()}+ pts to win!",
         "Round ${rnd.to_str()}/5: ${spec.question}",
-        "Answer with: answer <text> (${tries.to_str()} ${if tries == 1 { "try" } else { "tries" }}; hint costs 25 pts from the round award)",
+        "Answer with: answer <text> (${tries.to_str()} ${if tries == 1 { "try" } else { "tries" }}; hint adds 25 pts hint debt, deducted from awards)",
         "JWT:",
     ]
     {
@@ -287,7 +356,7 @@ present_round = |model, rnd, score, streak, tries, hint_used| {
         lines: List.concat(List.concat(header, token_chunks(Str.to_utf8(spec.token))), decoded.lines),
         warnings: decoded.warnings,
         ok: Bool.True,
-        message: "Round ${rnd.to_str()}/5: ${spec.question} Score ${score.to_str()}/${goal_points.to_str()}, tries left ${tries.to_str()}.",
+        message: "Round ${rnd.to_str()}/5: ${spec.question} Score ${score.to_str()}/${goal.to_str()}, tries left ${tries.to_str()}, hint debt ${model.ch_debt.to_str()}.",
         ch_on: Bool.True,
         ch_round: rnd,
         ch_score: score,
@@ -300,39 +369,85 @@ present_round = |model, rnd, score, streak, tries, hint_used| {
     }
 }
 
+## Start a fresh game at the model's level. The game seed derives from
+## the host seed plus the recorded game count, so replays rotate rounds.
+start_game : Model -> Model
+start_game = |model| {
+    seeded = { ..model, setup_leeway: if model.ch_on { model.setup_leeway } else { model.leeway }, ch_seed: (model.seed + model.ch_wins + model.ch_losses + model.ch_quits + (model.ch_level - 1) * 7) % 1000000 }
+    bump_ws(present_round(seeded, 1, 0, 0, tries_for_round(seeded.ch_level, 1), Bool.False), "challenge")
+}
+
+## Level for the game after a finished one: up only after a win.
+escalated : Model -> Model
+escalated = |model| if model.ch_won and model.ch_level < 3 { { ..model, ch_level: model.ch_level + 1 } } else { model }
+
 run_challenge : Model, List(Str) -> Model
 run_challenge = |model, words| {
-    if List.len(words) == 2 and Commands.arg(words, 1) == "off" {
-        run_lab(model)
+    if List.len(words) == 2 and lower_ascii(Commands.arg(words, 1)) == "off" {
+        run_exit(model, Bool.False)
     } else if List.len(words) != 1 {
-        Commands.fail(model, "Enter challenge on its own, or challenge off to exit.")
+        notice(model, "Enter challenge on its own, or challenge off to exit.")
     } else if model.ch_on and !model.ch_over and !model.ch_done {
-        Commands.fail(model, "Round ${model.ch_round.to_str()} is live (tries left ${model.ch_tries.to_str()}): answer <text>, hint, or lab to quit.")
+        notice(model, "Round ${model.ch_round.to_str()} is live (tries left ${model.ch_tries.to_str()}): answer <text>, hint, or quit to abandon.")
     } else if model.ch_on and !model.ch_over and model.ch_done {
-        bump_ws(present_round(model, model.ch_round + 1, model.ch_score, model.ch_streak, tries_for_round(model.ch_round + 1), Bool.False), "next")
+        bump_ws(present_round(model, model.ch_round + 1, model.ch_score, model.ch_streak, tries_for_round(model.ch_level, model.ch_round + 1), Bool.False), "next")
+    } else if model.ch_on and model.ch_over {
+        start_game(escalated(model))
     } else {
-        bump_ws(present_round(model, 1, 0, 0, tries_for_round(1), Bool.False), "challenge")
+        start_game(model)
     }
 }
 
 run_next : Model, List(Str) -> Model
 run_next = |model, words| {
     if List.len(words) != 1 {
-        Commands.fail(model, "Enter next on its own.")
+        notice(model, "Enter next on its own.")
     } else if !model.ch_on {
-        Commands.fail(model, "No challenge running. Enter challenge to start round 1.")
+        notice(model, "No challenge running. Enter challenge to start round 1.")
     } else if model.ch_over {
-        Commands.fail(model, "The game is over. Enter challenge to play again, or lab to exit.")
+        start_game(escalated(model))
     } else if !model.ch_done {
-        Commands.fail(model, "Round ${model.ch_round.to_str()} is live: answer <text> or hint first (tries left ${model.ch_tries.to_str()}).")
+        notice(model, "Round ${model.ch_round.to_str()} is live: answer <text> or hint first (tries left ${model.ch_tries.to_str()}).")
     } else {
-        bump_ws(present_round(model, model.ch_round + 1, model.ch_score, model.ch_streak, tries_for_round(model.ch_round + 1), Bool.False), "next")
+        bump_ws(present_round(model, model.ch_round + 1, model.ch_score, model.ch_streak, tries_for_round(model.ch_level, model.ch_round + 1), Bool.False), "next")
     }
 }
 
-run_lab : Model -> Model
-run_lab = |model| {
-    bump_ws({ ..model, ch_on: Bool.False, lines: ["Lab mode: decode <jwt>, now <date>, lint, diff <a> <b>."], ok: Bool.True, message: "Challenge off. Back in the lab: decode a token or enter challenge to play." }, "lab")
+## Clear the per-game fields; level, hint debt and record persist.
+cleared : Model -> Model
+cleared = |model| { ..model, ch_on: Bool.False, ch_round: 0, ch_score: 0, ch_streak: 0, ch_tries: 0, ch_done: Bool.False, ch_over: Bool.False, ch_won: Bool.False, ch_hint: Bool.False }
+
+## lab / challenge off / quit. Leaving a live game abandons it: the quit
+## is recorded, the level is unchanged and hint debt carries over.
+## Leaving a finished game banks the win's escalation. A finished game
+## mints nothing here: wins/losses were recorded when it ended.
+run_exit : Model, Bool -> Model
+run_exit = |model, via_quit| {
+    if !model.ch_on {
+        notice(model, if via_quit { "No challenge to quit. Enter challenge to play." } else { "Already in the lab. Enter challenge to play, or decode <jwt>." })
+    } else if !model.ch_over {
+        quits = model.ch_quits + 1
+        goal = goal_for(model.ch_level)
+        bump_ws({ ..cleared(model), leeway: model.setup_leeway, ch_quits: quits, lines: ["Challenge abandoned at round ${model.ch_round.to_str()}/5, score ${model.ch_score.to_str()}/${goal.to_str()} - recorded as quit #${quits.to_str()}.", "Hint debt ${model.ch_debt.to_str()} pts carries into the next game; level ${model.ch_level.to_str()} unchanged.", "Lab mode: decode <jwt>, now <date>, lint, diff <a> <b>."], warnings: [], ok: Bool.True, message: "Abandoned and recorded as quit #${quits.to_str()}. Back in the lab: decode a token or enter challenge to retry level ${model.ch_level.to_str()}." }, "quit")
+    } else {
+        next_model = { ..cleared(escalated(model)), leeway: model.setup_leeway }
+        bump_ws({ ..next_model, lines: ["Lab mode: decode <jwt>, now <date>, lint, diff <a> <b>."], warnings: [], ok: Bool.True, message: "Challenge closed. Next game is level ${next_model.ch_level.to_str()} (goal ${goal_for(next_model.ch_level).to_str()}). Back in the lab." }, "lab")
+    }
+}
+
+## Reset preserves setup (presets, pin, leeway, seed, level, hint debt,
+## record) and clears only the token/view; resetting a live game
+## abandons it and records the quit, so reset is not a free escape.
+run_reset : Model -> Model
+run_reset = |model| {
+    abandoned = model.ch_on and !model.ch_over
+    quits = if abandoned { model.ch_quits + 1 } else { model.ch_quits }
+    base = { ..init(model.seed), leeway: if model.ch_on { model.setup_leeway } else { model.leeway }, setup_leeway: if model.ch_on { model.setup_leeway } else { model.leeway }, presets: model.presets, pinned: model.pinned, ws_rev: model.ws_rev, ws_history: model.ws_history, ch_seed: model.ch_seed, ch_level: if model.ch_on and model.ch_over and model.ch_won and model.ch_level < 3 { model.ch_level + 1 } else { model.ch_level }, ch_debt: model.ch_debt, ch_wins: model.ch_wins, ch_losses: model.ch_losses, ch_quits: quits, ok: Bool.True, message: if abandoned { "Reset: challenge abandoned and recorded as quit #${quits.to_str()}; presets, pin, leeway, level and record preserved." } else { "Reset: token cleared; presets, pin, leeway, level and record preserved." } }
+    if has_ws(model) or model.token != "" {
+        bump_ws(base, "reset")
+    } else {
+        base
+    }
 }
 
 normalize_answer : Str -> Str
@@ -354,51 +469,55 @@ run_answer : Model, List(Str) -> Model
 run_answer = |model, words| {
     given = normalize_answer(Str.join_with(List.drop_first(words, 1), " "))
     canon = "answer ${Str.from_utf8_lossy(List.take_first(Str.to_utf8(given), 40))}"
-    spec = challenge_spec(model.ch_round)
+    spec = spec_for(model.ch_seed, model.ch_round)
+    goal = goal_for(model.ch_level)
     if !model.ch_on {
-        Commands.fail(model, "No challenge running. Enter challenge to start round 1.")
+        notice(model, "No challenge running. Enter challenge to start round 1.")
     } else if model.ch_over {
-        Commands.fail(model, "The game is over. Enter challenge to play again, or lab to exit.")
+        notice(model, "The game is over. Enter next or challenge to play again, or lab to exit.")
     } else if model.ch_done {
-        Commands.fail(model, "Round ${model.ch_round.to_str()} is finished. Enter next to continue.")
+        notice(model, "Round ${model.ch_round.to_str()} is finished and mints nothing more. Enter next to continue.")
     } else if given == "" {
-        Commands.fail(model, "Use answer <text>, like answer expired.")
+        notice(model, "Use answer <text>.")
     } else if List.contains(spec.answers, given) {
-        attempt = tries_for_round(model.ch_round) - model.ch_tries + 1
+        attempt = tries_for_round(model.ch_level, model.ch_round) - model.ch_tries + 1
         base_pts = if attempt == 1 { 100 } else if attempt == 2 { 60 } else { 30 }
         bonus = if model.ch_streak * 20 > 40 { 40 } else { model.ch_streak * 20 }
-        hint_cost = if model.ch_hint { 25 } else { 0 }
-        gained = base_pts + bonus - hint_cost
-        score2 = model.ch_score + gained
+        total = model.ch_score + base_pts + bonus
+        debt_paid = if model.ch_debt > total { total } else { model.ch_debt }
+        debt2 = model.ch_debt - debt_paid
+        score2 = total - debt_paid
+        gained_str = if score2 >= model.ch_score { "+${(score2 - model.ch_score).to_str()}" } else { "-${(model.ch_score - score2).to_str()}" }
         over = model.ch_round >= 5
-        won = over and score2 >= goal_points
+        won = over and score2 >= goal
         tail = if over {
-            end_lines(won, score2, model.ch_round)
-        } else if score2 >= goal_points {
+            end_lines(won, score2, model.ch_level)
+        } else if score2 >= goal {
             ["Goal reached! Finish the remaining rounds to bank the win and chase a grade.", "Enter next for round ${(model.ch_round + 1).to_str()}."]
         } else {
             ["Enter next for round ${(model.ch_round + 1).to_str()}."]
         }
-        result = List.concat(["Correct! Answer: ${spec.reveal}.", "+${gained.to_str()} pts (${base_pts.to_str()} + streak bonus ${bonus.to_str()} - hint ${hint_cost.to_str()}). Score ${score2.to_str()}/${goal_points.to_str()}."], tail)
-        suffix = if over and won { " WIN! Grade ${grade_of(score2)}." } else if over { " GAME OVER. Grade ${grade_of(score2)}." } else { " Enter next." }
-        bump_ws({ ..model, lines: List.concat(model.lines, result), ok: Bool.True, message: "Correct! +${gained.to_str()} pts. Score ${score2.to_str()}/${goal_points.to_str()}.${suffix}", ch_score: score2, ch_streak: model.ch_streak + 1, ch_done: Bool.True, ch_over: over, ch_won: won }, canon)
+        result = List.concat(["Correct! Answer: ${spec.reveal}.", "${gained_str} pts (${base_pts.to_str()} + streak bonus ${bonus.to_str()} - hint debt ${debt_paid.to_str()}). Score ${score2.to_str()}/${goal.to_str()}. Hint debt left ${debt2.to_str()}."], tail)
+        suffix = if over and won { " WIN! Grade ${grade_of(score2, goal)}." } else if over { " GAME OVER. Grade ${grade_of(score2, goal)}." } else { " Enter next." }
+        bump_ws({ ..model, lines: List.concat(model.lines, result), ok: Bool.True, message: "Correct! ${gained_str} pts. Score ${score2.to_str()}/${goal.to_str()}.${suffix}", ch_score: score2, ch_streak: model.ch_streak + 1, ch_done: Bool.True, ch_over: over, ch_won: won, ch_debt: debt2, ch_wins: model.ch_wins + (if won { 1 } else { 0 }), ch_losses: model.ch_losses + (if over and !won { 1 } else { 0 }) }, canon)
     } else {
         tries2 = if model.ch_tries > 0 { model.ch_tries - 1 } else { 0 }
         failed = tries2 == 0
         over = failed and model.ch_round >= 5
-        won = over and model.ch_score >= goal_points
+        won = over and model.ch_score >= goal
+        debt_note = if model.ch_debt > 0 { " Hint debt ${model.ch_debt.to_str()} pts still owed." } else { "" }
         head = if failed {
-            ["Wrong answer - no tries left. Answer: ${spec.reveal}.", "Score ${model.ch_score.to_str()}/${goal_points.to_str()}. Streak reset."]
+            ["Wrong answer - no tries left. Answer: ${spec.reveal}.", "Score ${model.ch_score.to_str()}/${goal.to_str()}. Streak reset.${debt_note}"]
         } else if tries2 == 1 {
             ["Wrong answer. Tries left: 1.", "DANGER: last attempt - one wrong answer ends this round!"]
         } else {
             ["Wrong answer. Tries left: ${tries2.to_str()}."]
         }
-        tail = if over { end_lines(won, model.ch_score, model.ch_round) } else if failed { ["Enter next for round ${(model.ch_round + 1).to_str()}."] } else { [] }
+        tail = if over { end_lines(won, model.ch_score, model.ch_level) } else if failed { ["Enter next for round ${(model.ch_round + 1).to_str()}."] } else { [] }
         msg = if over and won {
-            "Wrong, but the goal was already banked. WIN! Final score ${model.ch_score.to_str()}/${goal_points.to_str()}. Grade ${grade_of(model.ch_score)}."
+            "Wrong, but the goal was already banked. WIN! Final score ${model.ch_score.to_str()}/${goal.to_str()}. Grade ${grade_of(model.ch_score, goal)}."
         } else if over {
-            "Wrong. GAME OVER. Final score ${model.ch_score.to_str()}/${goal_points.to_str()}. Grade ${grade_of(model.ch_score)}."
+            "Wrong. GAME OVER. Final score ${model.ch_score.to_str()}/${goal.to_str()}. Grade ${grade_of(model.ch_score, goal)}."
         } else if failed {
             "Wrong - round failed. Answer: ${spec.reveal}. Enter next."
         } else if tries2 == 1 {
@@ -406,33 +525,63 @@ run_answer = |model, words| {
         } else {
             "Wrong answer. Tries left: ${tries2.to_str()}."
         }
-        bump_ws({ ..model, lines: List.concat(model.lines, List.concat(head, tail)), ok: Bool.False, message: msg, ch_tries: tries2, ch_streak: 0, ch_done: failed, ch_over: over, ch_won: won }, canon)
+        bump_ws({ ..model, lines: List.concat(model.lines, List.concat(head, tail)), ok: Bool.False, message: msg, ch_tries: tries2, ch_streak: 0, ch_done: failed, ch_over: over, ch_won: won, ch_wins: model.ch_wins + (if won { 1 } else { 0 }), ch_losses: model.ch_losses + (if over and !won { 1 } else { 0 }) }, canon)
     }
 }
 
+## Hint: once per round, +25 pts of hint debt (never free, even at
+## score 0 or on a round that then fails; unpaid debt carries across
+## rounds and games until awards pay it down). Refused at the debt cap.
 run_hint : Model, List(Str) -> Model
 run_hint = |model, words| {
-    spec = challenge_spec(model.ch_round)
+    spec = spec_for(model.ch_seed, model.ch_round)
     if List.len(words) != 1 {
-        Commands.fail(model, "Enter hint on its own.")
+        notice(model, "Enter hint on its own.")
     } else if !model.ch_on {
-        Commands.fail(model, "No challenge running. Enter challenge to start round 1.")
+        notice(model, "No challenge running. Enter challenge to start round 1.")
     } else if model.ch_over or model.ch_done {
-        Commands.fail(model, "No live round to hint. Enter next, challenge, or lab.")
+        notice(model, "No live round to hint. Enter next, challenge, or lab.")
     } else if model.ch_hint {
         { ..model, ok: Bool.True, message: "Hint already used this round (no extra cost): ${spec.clue}" }
+    } else if model.ch_debt >= 100 {
+        notice(model, "Hint debt cap reached (${model.ch_debt.to_str()} pts owed). Earn points to pay it down before another hint.")
     } else {
-        bump_ws({ ..model, lines: List.append(model.lines, "Hint (-25 pts from this round's award): ${spec.clue}"), ok: Bool.True, message: "Hint (-25 pts from this round's award): ${spec.clue}", ch_hint: Bool.True }, "hint")
+        debt = model.ch_debt + 25
+        bump_ws({ ..model, lines: List.append(model.lines, "Hint (+25 pts hint debt, now ${debt.to_str()}; deducted from awards): ${spec.clue}"), ok: Bool.True, message: "Hint (+25 pts hint debt, now ${debt.to_str()}): ${spec.clue}", ch_hint: Bool.True, ch_debt: debt }, "hint")
+    }
+}
+
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+upper_ascii : Str -> Str
+upper_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+
+## Canonical command word: case-insensitive, [bracketed] labels typed
+## verbatim work, and aliases fold to the declared token. Arguments are
+## never folded here (tokens and preset names are case-sensitive).
+canon_cmd : Str -> Str
+canon_cmd = |word| {
+    bare = lower_ascii(Str.replace_each(Str.replace_each(word, "[", ""), "]", ""))
+    match bare {
+        "play" | "start" | "game" => "challenge"
+        "a" | "guess" => "answer"
+        "h" => "hint"
+        "continue" | "advance" => "next"
+        "abandon" | "giveup" | "give-up" | "exit" | "stop" => "quit"
+        "restart" => "reset"
+        "?" => "help"
+        _ => bare
     }
 }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => Commands.fail(model, "Use at most 8192 bytes. Enter help for an example.")
-    Multiline => Commands.fail(model, "Paste the token on one line.")
+    TooLong => notice(model, "Use at most 8192 bytes. Enter help for an example.")
+    Multiline => notice(model, "Paste the token on one line.")
     Help => { ..model, ok: Bool.True, message: help }
-    Reset => init(0)
-    Example => if model.ch_on { Commands.fail(model, "Lab is locked during a challenge: answer <text>, hint, next, lab to exit, or reset.") } else { show({ ..model, now: At(1797292800), token: sample }, model, Bool.False, "", "") }
+    Reset => run_reset(model)
+    Example => if model.ch_on { notice(model, "Lab is locked during a challenge: answer <text>, hint, next, quit, or reset.") } else { show({ ..model, now: At(1797292800), token: sample }, model, Bool.False, "", "") }
     Submit(words) => apply(model, words)
 }
 
@@ -442,38 +591,41 @@ Action : [
 ]
 
 apply : Model, List(Str) -> Model
-apply = |model, words| {
-    if model.ch_on and !List.contains(["challenge", "next", "answer", "hint", "lab"], Commands.arg(words, 0)) {
-        Commands.fail(model, "Lab is locked during a challenge: answer <text>, hint, next, lab to exit, or reset.")
+apply = |model, raw_words| {
+    words = if List.is_empty(raw_words) { raw_words } else { List.prepend(List.drop_first(raw_words, 1), canon_cmd(Commands.arg(raw_words, 0))) }
+    if List.is_empty(words) {
+        notice(model, "Enter a command, like challenge or decode <jwt>. Enter help for the list.")
+    } else if model.ch_on and !List.contains(["challenge", "next", "answer", "hint", "lab", "quit", "help", "reset", "example"], Commands.arg(words, 0)) {
+        notice(model, "Lab is locked during a challenge: answer <text>, hint, next, quit, or reset.")
     } else {
     action : Action
     action = match Commands.arg(words, 0) {
         "decode" => {
-            token = if Commands.arg(words, 1) == "Bearer" { Commands.arg(words, 2) } else { Commands.arg(words, 1) }
-            extra = if Commands.arg(words, 1) == "Bearer" { 3 } else { 2 }
+            token = if lower_ascii(Commands.arg(words, 1)) == "bearer" { Commands.arg(words, 2) } else { Commands.arg(words, 1) }
+            extra = if lower_ascii(Commands.arg(words, 1)) == "bearer" { 3 } else { 2 }
             if token == "" {
-                Ready(Commands.fail(model, "Enter decode and the token, like decode ${sample}."))
+                Ready(notice(model, "Enter decode and the token, like decode ${sample}."))
             } else if List.len(words) > extra {
-                Ready(Commands.fail(model, "A JWT has no spaces: paste it as one word."))
+                Ready(notice(model, "A JWT has no spaces: paste it as one word."))
             } else {
                 Refresh({ next: { ..model, token }, force_ws: Bool.False, ws_cmd: "", msg_prefix: "" })
             }
         }
-        "now" => match moment(Commands.arg(words, 1)) {
+        "now" => match moment(upper_ascii(Commands.arg(words, 1))) {
             Ok(seconds) => if List.len(words) > 2 {
-                Ready(Commands.fail(model, "Give now one date, like now 2026-12-15."))
+                Ready(notice(model, "Give now one date, like now 2026-12-15."))
             } else {
                 Refresh({ next: { ..model, now: At(seconds) }, force_ws: Bool.False, ws_cmd: "", msg_prefix: "" })
             }
-            Err(_) => Ready(Commands.fail(model, "Give now a date from 1970 to 9999 as 2026-12-15 or 2026-12-15T08:30:00Z, or Unix seconds like 1797292800."))
+            Err(_) => Ready(notice(model, "Give now a date from 1970 to 9999 as 2026-12-15 or 2026-12-15T08:30:00Z, or Unix seconds like 1797292800."))
         }
         "leeway" => {
             if List.len(words) != 2 {
-                Ready(Commands.fail(model, "Use leeway <seconds> from 0 to 3600."))
+                Ready(notice(model, "Use leeway <seconds> from 0 to 3600."))
             } else {
                 match number(Str.to_utf8(Commands.arg(words, 1))) {
                     Ok(secs) if secs <= 3600 => Refresh({ next: { ..model, leeway: secs }, force_ws: Bool.True, ws_cmd: "leeway ${secs.to_str()}", msg_prefix: "" })
-                    _ => Ready(Commands.fail(model, "Give leeway as whole seconds from 0 to 3600."))
+                    _ => Ready(notice(model, "Give leeway as whole seconds from 0 to 3600."))
                 }
             }
         }
@@ -482,11 +634,11 @@ apply = |model, words| {
         "save" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 or !is_valid_name(pname) {
-                Ready(Commands.fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or .."))
+                Ready(notice(model, "Use save <name> with 1 to 40 letters, digits, -, _ or .."))
             } else if model.token == "" {
-                Ready(Commands.fail(model, "Decode a token before saving a preset."))
+                Ready(notice(model, "Decode a token before saving a preset."))
             } else if !List.any(model.presets, |p| p.name == pname) and List.len(model.presets) >= max_presets {
-                Ready(Commands.fail(model, "At most 16 presets can be saved. Use unsave <name> first."))
+                Ready(notice(model, "At most 16 presets can be saved. Use unsave <name> first."))
             } else {
                 presets = if List.any(model.presets, |p| p.name == pname) {
                     List.map(model.presets, |p| if p.name == pname { { name: pname, command: model.token } } else { p })
@@ -499,17 +651,17 @@ apply = |model, words| {
         "load" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 {
-                Ready(Commands.fail(model, "Use load <name> to load a saved JWT preset."))
+                Ready(notice(model, "Use load <name> to load a saved JWT preset."))
             } else {
                 match List.find_first(model.presets, |p| p.name == pname) {
-                    Err(_) => Ready(Commands.fail(model, "No saved preset named '${pname}'."))
+                    Err(_) => Ready(notice(model, "No saved preset named '${pname}'."))
                     Ok(found) => Refresh({ next: { ..model, token: found.command }, force_ws: Bool.True, ws_cmd: "load ${pname}", msg_prefix: "Loaded preset '${pname}': " })
                 }
             }
         }
         "presets" => {
             if List.len(words) != 1 {
-                Ready(Commands.fail(model, "Enter presets on its own."))
+                Ready(notice(model, "Enter presets on its own."))
             } else if List.is_empty(model.presets) {
                 Ready({ ..model, lines: ["No saved presets."], ok: Bool.True, message: "No saved presets yet. Use save <name>." })
             } else {
@@ -520,9 +672,9 @@ apply = |model, words| {
         "unsave" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 {
-                Ready(Commands.fail(model, "Use unsave <name> to remove a preset."))
+                Ready(notice(model, "Use unsave <name> to remove a preset."))
             } else if !List.any(model.presets, |p| p.name == pname) {
-                Ready(Commands.fail(model, "No saved preset named '${pname}'."))
+                Ready(notice(model, "No saved preset named '${pname}'."))
             } else {
                 next_presets = List.keep_if(model.presets, |p| p.name != pname)
                 Ready(bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed preset '${pname}'." }, "unsave ${pname}"))
@@ -530,7 +682,7 @@ apply = |model, words| {
         }
         "history" => {
             if List.len(words) != 1 {
-                Ready(Commands.fail(model, "Enter history on its own."))
+                Ready(notice(model, "Enter history on its own."))
             } else {
                 hist = effective_history(model)
                 if List.is_empty(hist) {
@@ -545,10 +697,14 @@ apply = |model, words| {
         "next" => Ready(run_next(model, words))
         "answer" => Ready(run_answer(model, words))
         "hint" => Ready(run_hint(model, words))
-        "lab" => Ready(if List.len(words) == 1 { run_lab(model) } else { Commands.fail(model, "Enter lab on its own.") })
-        "pin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") })
-        "unpin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") })
-        _ => Ready(Commands.fail(model, help))
+        "lab" => Ready(if List.len(words) == 1 { run_exit(model, Bool.False) } else { notice(model, "Enter lab on its own.") })
+        "quit" => Ready(if List.len(words) == 1 { run_exit(model, Bool.True) } else { notice(model, "Enter quit on its own.") })
+        "help" => Ready(if List.len(words) == 1 { { ..model, ok: Bool.True, message: help } } else { notice(model, "Enter help on its own.") })
+        "reset" => Ready(if List.len(words) == 1 { run_reset(model) } else { notice(model, "Enter reset on its own.") })
+        "example" => Ready(if List.len(words) != 1 { notice(model, "Enter example on its own.") } else if model.ch_on { notice(model, "Lab is locked during a challenge: answer <text>, hint, next, quit, or reset.") } else { show({ ..model, now: At(1797292800), token: sample }, model, Bool.False, "", "") })
+        "pin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { notice(model, "Enter pin on its own.") })
+        "unpin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { notice(model, "Enter unpin on its own.") })
+        _ => Ready(notice(model, "Unknown command '${Commands.arg(raw_words, 0)}'. Enter help for the command list."))
     }
     match action {
         Ready(m) => m
@@ -576,7 +732,7 @@ show = |next, before, force_ws, ws_cmd, msg_prefix| {
                     updated
                 }
             }
-            Err(message) => Commands.fail(before, message)
+            Err(message) => notice(before, message)
         }
     }
 }
@@ -676,9 +832,9 @@ audit_warnings = |header, payload, sig_len, now, leeway| {
 run_lint : Model, List(Str) -> Model
 run_lint = |model, words| {
     if List.len(words) != 1 {
-        Commands.fail(model, "Enter lint or audit on its own after decoding a token.")
+        notice(model, "Enter lint or audit on its own after decoding a token.")
     } else if model.token == "" {
-        Commands.fail(model, "Decode a token first before running lint.")
+        notice(model, "Decode a token first before running lint.")
     } else {
         ws = model.warnings
         out = if List.is_empty(ws) {
@@ -713,10 +869,10 @@ decode_pair_loop = |toks, i, acc| match List.get(toks, i) {
 run_diff : Model, List(Str) -> Model
 run_diff = |model, words| {
     if List.len(words) != 3 {
-        Commands.fail(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
+        notice(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
     } else {
         match decode_pair_loop([Commands.arg(words, 1), Commands.arg(words, 2)], 0, []) {
-            Err(e) => Commands.fail(model, e)
+            Err(e) => notice(model, e)
             Ok([pa, pb]) => {
                 hd = diff_members("header", pa.header.members, pb.header.members)
                 pd = diff_members("payload", pa.payload.members, pb.payload.members)
@@ -728,7 +884,7 @@ run_diff = |model, words| {
                 }
                 bump_ws({ ..model, lines: out, ok: Bool.True, message: "Compared two JWTs (${List.len(all_diffs).to_str()} diff(s))." }, "diff")
             }
-            Ok(_) => Commands.fail(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
+            Ok(_) => notice(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
         }
     }
 }
@@ -1016,7 +1172,7 @@ persistence_hint : Model -> Str
 persistence_hint = |model| {
     if model.pinned {
         "pinned_permanent"
-    } else if model.token == "" and model.now == Unset and List.is_empty(model.presets) and List.is_empty(model.ws_history) and model.leeway == 0 and !model.ch_on {
+    } else if model.token == "" and model.now == Unset and List.is_empty(model.presets) and List.is_empty(model.ws_history) and model.leeway == 0 and !model.ch_on and model.ch_debt == 0 and model.ch_wins == 0 and model.ch_losses == 0 and model.ch_quits == 0 and model.ch_level == 1 {
         "ephemeral"
     } else {
         "auto_saved"
@@ -1035,7 +1191,7 @@ graph_proposal_str = |model|
 
 records : Model -> Str
 records = |model| {
-    "{\"app_id\":${Line.json_quote(app_id)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"lines\":${json_str_list(model.lines)},\"lint_warnings\":${json_str_list(model.warnings)},\"challenge\":{\"on\":${json_bool_str(model.ch_on)},\"round\":${model.ch_round.to_str()},\"score\":${model.ch_score.to_str()},\"goal\":${goal_points.to_str()},\"streak\":${model.ch_streak.to_str()},\"tries\":${model.ch_tries.to_str()},\"done\":${json_bool_str(model.ch_done)},\"over\":${json_bool_str(model.ch_over)},\"won\":${json_bool_str(model.ch_won)}},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${workspace_export_str(model)},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}}"
+    "{\"app_id\":${Line.json_quote(app_id)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"lines\":${json_str_list(model.lines)},\"lint_warnings\":${json_str_list(model.warnings)},\"challenge\":{\"on\":${json_bool_str(model.ch_on)},\"round\":${model.ch_round.to_str()},\"score\":${model.ch_score.to_str()},\"goal\":${goal_for(model.ch_level).to_str()},\"level\":${model.ch_level.to_str()},\"debt\":${model.ch_debt.to_str()},\"wins\":${model.ch_wins.to_str()},\"losses\":${model.ch_losses.to_str()},\"quits\":${model.ch_quits.to_str()},\"buttons\":${Line.json_quote(buttons(model))},\"streak\":${model.ch_streak.to_str()},\"tries\":${model.ch_tries.to_str()},\"done\":${json_bool_str(model.ch_done)},\"over\":${json_bool_str(model.ch_over)},\"won\":${json_bool_str(model.ch_won)}},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${workspace_export_str(model)},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}}"
 }
 
 legacy_snapshot : Model -> Str
@@ -1057,7 +1213,7 @@ snapshot = |model| {
             At(seconds) => seconds.to_str()
             Unset => "unset"
         }
-        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"now\":${Line.json_quote(now_val)},\"token\":${Line.json_quote(model.token)},\"leeway\":${model.leeway.to_str()},\"lines\":${json_str_list(model.lines)},\"warnings\":${json_str_list(model.warnings)},\"ok\":${json_bool_str(model.ok)},\"message\":${Line.json_quote(model.message)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)},\"ch_on\":${json_bool_str(model.ch_on)},\"ch_round\":${model.ch_round.to_str()},\"ch_score\":${model.ch_score.to_str()},\"ch_streak\":${model.ch_streak.to_str()},\"ch_tries\":${model.ch_tries.to_str()},\"ch_done\":${json_bool_str(model.ch_done)},\"ch_over\":${json_bool_str(model.ch_over)},\"ch_won\":${json_bool_str(model.ch_won)},\"ch_hint\":${json_bool_str(model.ch_hint)}}"
+        "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":${Line.json_quote(app_id)},\"now\":${Line.json_quote(now_val)},\"token\":${Line.json_quote(model.token)},\"leeway\":${model.leeway.to_str()},\"lines\":${json_str_list(model.lines)},\"warnings\":${json_str_list(model.warnings)},\"ok\":${json_bool_str(model.ok)},\"message\":${Line.json_quote(model.message)},\"pinned\":${json_bool_str(model.pinned)},\"ws_rev\":${model.ws_rev.to_str()},\"presets\":${json_presets(model.presets)},\"history\":${json_str_list(model.ws_history)},\"ch_on\":${json_bool_str(model.ch_on)},\"ch_round\":${model.ch_round.to_str()},\"ch_score\":${model.ch_score.to_str()},\"ch_streak\":${model.ch_streak.to_str()},\"ch_tries\":${model.ch_tries.to_str()},\"ch_done\":${json_bool_str(model.ch_done)},\"ch_over\":${json_bool_str(model.ch_over)},\"ch_won\":${json_bool_str(model.ch_won)},\"ch_hint\":${json_bool_str(model.ch_hint)},\"seed\":${model.seed.to_str()},\"ch_seed\":${model.ch_seed.to_str()},\"ch_level\":${model.ch_level.to_str()},\"ch_debt\":${model.ch_debt.to_str()},\"ch_wins\":${model.ch_wins.to_str()},\"ch_losses\":${model.ch_losses.to_str()},\"ch_quits\":${model.ch_quits.to_str()},\"setup_leeway\":${model.setup_leeway.to_str()}}"
     }
 }
 
@@ -1135,35 +1291,57 @@ restore_json = |text| {
                 restored_lines = List.map(List.take_first(split_json_arr(value_of(ms, "lines") ?? "[]"), 64), JsonText.plain)
                 warnings = List.map(List.take_first(split_json_arr(value_of(ms, "warnings") ?? "[]"), 16), JsonText.plain)
                 ws_history = List.map(List.take_first(split_json_arr(value_of(ms, "history") ?? "[]"), max_history), JsonText.plain)
-                # Challenge fields are optional: snapshots written before
-                # challenge mode have none and restore with the game off.
+                # Challenge fields are optional/additive: snapshots from
+                # before challenge mode (or before seed/level/debt/record)
+                # restore with defaults. A legacy hint already taken
+                # implies its 25-pt debt unless an award already paid it.
                 ch_round_raw = number(Str.to_utf8(value_of(ms, "ch_round") ?? "0")) ?? 0
                 ch_score_raw = number(Str.to_utf8(value_of(ms, "ch_score") ?? "0")) ?? 0
                 ch_streak_raw = number(Str.to_utf8(value_of(ms, "ch_streak") ?? "0")) ?? 0
-                ch_tries_raw = number(Str.to_utf8(value_of(ms, "ch_tries") ?? "3")) ?? 3
+                ch_tries_raw = number(Str.to_utf8(value_of(ms, "ch_tries") ?? "0")) ?? 0
                 ch_done_raw = (value_of(ms, "ch_done") ?? "false") == "true"
                 ch_over_raw = (value_of(ms, "ch_over") ?? "false") == "true"
                 ch_won_raw = (value_of(ms, "ch_won") ?? "false") == "true"
+                ch_hint_raw = (value_of(ms, "ch_hint") ?? "false") == "true"
                 ch_claimed_on = (value_of(ms, "ch_on") ?? "false") == "true"
-                # A claimed live game must be a state play can actually
-                # reach: right token/clock, tries within the round's
-                # allowance (a live round has at least one), score within
-                # what earlier rounds could have paid, and done/over/won
-                # in agreement. Anything else restores with the game off
-                # (lab state kept), never as a free win. Snapshots with
-                # the game off keep their stale fields as written.
-                ch_consistent = !ch_claimed_on or (
+                seed_raw = number(Str.to_utf8(value_of(ms, "seed") ?? "0")) ?? 0
+                ch_seed_raw = number(Str.to_utf8(value_of(ms, "ch_seed") ?? "0")) ?? 0
+                ch_level_raw = number(Str.to_utf8(value_of(ms, "ch_level") ?? "1")) ?? 1
+                ch_debt_parsed = number(Str.to_utf8(value_of(ms, "ch_debt") ?? "0")) ?? 0
+                ch_debt_raw = if ch_debt_parsed == 0 and ch_hint_raw and (!ch_done_raw or ch_tries_raw == 0) { 25 } else { ch_debt_parsed }
+                ch_wins_raw = number(Str.to_utf8(value_of(ms, "ch_wins") ?? "0")) ?? 0
+                ch_losses_raw = number(Str.to_utf8(value_of(ms, "ch_losses") ?? "0")) ?? 0
+                ch_quits_raw = number(Str.to_utf8(value_of(ms, "ch_quits") ?? "0")) ?? 0
+                setup_leeway_parsed = number(Str.to_utf8(value_of(ms, "setup_leeway") ?? "9999")) ?? 9999
+                setup_leeway_raw = if setup_leeway_parsed <= 3600 { setup_leeway_parsed } else if ch_claimed_on { 0 } else { leeway }
+                allowance = tries_for_round(ch_level_raw, ch_round_raw)
+                # A claimed game must be a state play can reach: right
+                # token for its seed/round, fixed clock, tries/streak/
+                # score within what the rounds so far could pay, hint
+                # debt present while unpaid, and done/over/won in
+                # agreement with the level goal. A game claimed off
+                # must carry cleared per-game fields (no stale win in
+                # records). Anything else restores game-off with the
+                # per-game fields zeroed; lab state, level, debt and
+                # record are kept but clamped to their caps.
+                ch_consistent = if ch_claimed_on {
                     ch_round_raw >= 1 and ch_round_raw <= 5
-                    and ch_tries_raw <= tries_for_round(ch_round_raw)
-                    and ch_streak_raw <= ch_round_raw
-                    and ch_score_raw <= score_cap_before(ch_round_raw) + (if ch_done_raw { 140 } else { 0 })
-                    and token == challenge_spec(ch_round_raw).token
+                    and ch_level_raw >= 1 and ch_level_raw <= 3
+                    and ch_tries_raw <= allowance
+                    and ch_streak_raw <= (if ch_done_raw or ch_round_raw == 0 { ch_round_raw } else { ch_round_raw - 1 })
+                    and (ch_done_raw or ch_tries_raw == allowance or ch_streak_raw == 0)
+                    and (!ch_done_raw or (if ch_tries_raw == 0 { ch_streak_raw == 0 } else { ch_streak_raw >= 1 }))
+                    and ch_score_raw <= score_cap_before(ch_round_raw) + (if ch_done_raw { max_award(ch_round_raw) } else { 0 })
+                    and token == spec_for(ch_seed_raw, ch_round_raw).token
                     and now == At(challenge_now) and leeway == 0
+                    and (!ch_hint_raw or ch_done_raw and ch_tries_raw > 0 or ch_debt_raw >= 25)
                     and (if ch_done_raw { ch_round_raw < 5 or ch_over_raw } else { !ch_over_raw and ch_tries_raw >= 1 })
-                    and (if ch_over_raw { ch_done_raw and (if ch_won_raw { ch_score_raw >= 300 } else { ch_round_raw == 5 and ch_score_raw < goal_points }) } else { !ch_won_raw })
-                )
-                ch_valid = ch_consistent and ch_round_raw <= 5 and ch_score_raw <= 640 and ch_streak_raw <= 5 and ch_tries_raw <= 3
-                ch_on = ch_valid and ch_claimed_on and ch_round_raw >= 1
+                    and (if ch_over_raw { ch_round_raw == 5 and ch_done_raw and (if ch_won_raw { ch_score_raw >= goal_for(ch_level_raw) } else { ch_score_raw < goal_for(ch_level_raw) }) } else { !ch_won_raw })
+                } else {
+                    ch_round_raw == 0 and ch_score_raw == 0 and ch_streak_raw == 0 and ch_tries_raw == 0 and !ch_done_raw and !ch_over_raw and !ch_won_raw and !ch_hint_raw
+                }
+                ch_valid = ch_consistent and ch_score_raw <= 640 and ch_debt_raw <= 125 and ch_wins_raw <= 9999 and ch_losses_raw <= 9999 and ch_quits_raw <= 9999 and seed_raw <= 999999 and ch_seed_raw <= 999999 and ch_level_raw >= 1 and ch_level_raw <= 3
+                ch_on = ch_valid and ch_claimed_on
                 presets = List.fold(List.take_first(split_json_arr(value_of(ms, "presets") ?? "[]"), max_presets), [], |acc, raw_p| {
                     pm = JsonText.members(raw_p)
                     pname = JsonText.plain(value_of(pm, "name") ?? "")
@@ -1184,17 +1362,25 @@ restore_json = |text| {
                     message: if msg == "" { help } else { msg },
                     presets,
                     pinned,
-                    ws_rev,
+                    ws_rev: if ws_rev > 1000000 { 1000000 } else { ws_rev },
                     ws_history,
                     ch_on,
                     ch_round: if ch_valid { ch_round_raw } else { 0 },
                     ch_score: if ch_valid { ch_score_raw } else { 0 },
                     ch_streak: if ch_valid { ch_streak_raw } else { 0 },
-                    ch_tries: if ch_valid { ch_tries_raw } else { 3 },
+                    ch_tries: if ch_valid { ch_tries_raw } else { 0 },
                     ch_done: ch_valid and ch_done_raw,
                     ch_over: ch_valid and ch_over_raw,
                     ch_won: ch_valid and ch_won_raw,
-                    ch_hint: ch_valid and (value_of(ms, "ch_hint") ?? "false") == "true",
+                    ch_hint: ch_valid and ch_hint_raw,
+                    seed: seed_raw % 1000000,
+                    ch_seed: ch_seed_raw % 1000000,
+                    ch_level: if ch_level_raw >= 1 and ch_level_raw <= 3 { ch_level_raw } else { 1 },
+                    ch_debt: if ch_debt_raw > 125 { 125 } else { ch_debt_raw },
+                    ch_wins: if ch_wins_raw > 9999 { 9999 } else { ch_wins_raw },
+                    ch_losses: if ch_losses_raw > 9999 { 9999 } else { ch_losses_raw },
+                    ch_quits: if ch_quits_raw > 9999 { 9999 } else { ch_quits_raw },
+                    setup_leeway: setup_leeway_raw,
                 }
             }
             _ => init(0)
@@ -1301,12 +1487,12 @@ expect {
 expect {
     broken = update(fixture({}), 1, "decode eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIi*iIxMjM0NTY3ODkwIn0.sig")
     !broken.ok and lines(broken) == lines(fixture({}))
-    and broken.message == "The payload (part 2) is not base64url: it cannot contain '*' at position 9 (character 46 of the token)."
+    and broken.message == "NOTICE: The payload (part 2) is not base64url: it cannot contain '*' at position 9 (character 46 of the token)."
 }
-expect update(init(0), 1, "decode abc.def").message == "A JWT has three parts separated by dots, header.payload.signature; this has 2."
-expect update(init(0), 1, "decode e30.eyJhIjo.x").message == "The payload (part 2) is not JSON: unexpected end at position 6 of its decoded text."
-expect update(init(0), 1, "decode WzFd.e30.").message == "The header (part 1) is JSON but not an object."
-expect update(init(0), 1, "decode e30.e30.a").message == "The signature (part 3) has 1 character, which cannot be whole bytes in base64url: one is missing or extra."
+expect update(init(0), 1, "decode abc.def").message == "NOTICE: A JWT has three parts separated by dots, header.payload.signature; this has 2."
+expect update(init(0), 1, "decode e30.eyJhIjo.x").message == "NOTICE: The payload (part 2) is not JSON: unexpected end at position 6 of its decoded text."
+expect update(init(0), 1, "decode WzFd.e30.").message == "NOTICE: The header (part 1) is JSON but not an object."
+expect update(init(0), 1, "decode e30.e30.a").message == "NOTICE: The signature (part 3) has 1 character, which cannot be whole bytes in base64url: one is missing or extra."
 
 # alg none: an unsigned token.
 expect {
@@ -1387,8 +1573,8 @@ expect {
     m = challenge_play(["challenge"])
     m.ch_on and m.ch_round == 1 and m.ch_score == 0 and m.ch_tries == 3 and !m.ch_done
     and List.contains(lines(m), "Round 1/5: At now=1797292800 (2026-12-15), expired or valid?")
-    and Str.contains(view(m), "Goal: 400 pts | Round 1/5 | Score: 0")
-    and Str.contains(view(m), "[example] [challenge] [hint] [next] [lab] [help] [reset]")
+    and Str.contains(view(m), "GOAL: finish 5 rounds with 400+ pts (level 1) | Round 1/5 | Score: 0")
+    and Str.contains(view(m), "Buttons: [hint] [quit] [help] [reset]")
 }
 
 expect {
@@ -1412,7 +1598,7 @@ expect {
     m1 = challenge_play(["challenge", "answer expired", "next", "hint"])
     m2 = update(m1, 1, "hint")
     m1.ch_score == 100 and m1.ch_hint
-    and List.contains(lines(m1), "Hint (-25 pts from this round's award): Check nbf: valid only from that second on.")
+    and List.contains(lines(m1), "Hint (+25 pts hint debt, now 25; deducted from awards): Compare the not-before claim with now.")
     and m2.ch_score == 100
     and update(m1, 1, "answer not yet valid").ch_score == 195
 }
@@ -1475,7 +1661,7 @@ expect {
 expect {
     m = challenge_play(["challenge", "hint", "answer expired"])
     m.ch_score == 75 and m.ch_done
-    and List.contains(lines(m), "+75 pts (100 + streak bonus 0 - hint 25). Score 75/400.")
+    and List.contains(lines(m), "+75 pts (100 + streak bonus 0 - hint debt 25). Score 75/400. Hint debt left 0.")
 }
 
 # Escalation: round 5 is sudden death (one try, DANGER from the start).
@@ -1500,4 +1686,103 @@ expect {
     !inflated.ch_on and inflated.message == "hi"
     and !no_tries.ch_on
     and restore(snapshot(real)) == real
+}
+
+# State-aware Buttons row, GOAL/DANGER/grade HUD in every state.
+expect {
+    lab = init(0)
+    live = challenge_play(["challenge"])
+    done = challenge_play(["challenge", "answer expired"])
+    over = challenge_play(["challenge", "answer valid", "answer valid", "answer valid", "next", "answer valid", "answer valid", "answer valid", "next", "answer hs256", "answer hs256", "next", "answer sub", "answer sub", "next", "answer alice"])
+    Str.contains(view(lab), "Buttons: [example] [challenge] [help] [reset]")
+    and Str.contains(view(lab), "GOAL: enter challenge")
+    and Str.contains(view(done), "Buttons: [next] [quit] [help] [reset]")
+    and Str.contains(view(over), "Buttons: [challenge] [next] [lab] [help] [reset]")
+    and Str.contains(view(live), "Grade: C")
+    and over.ch_losses == 1 and over.ch_wins == 0
+}
+
+# Case-insensitive commands, bracketed labels and aliases drive the
+# same game; unknown and empty input are NOTICEs that change nothing.
+expect {
+    m = challenge_play(["[PLAY]", "A EXPIRED", "[next]", "H", "guess not yet valid"])
+    unknown = update(init(0), 1, "frobnicate x")
+    empty = update(init(0), 1, "")
+    m.ch_round == 2 and m.ch_done and m.ch_score == 195 and m.ch_debt == 0
+    and !unknown.ok and Str.starts_with(unknown.message, "NOTICE: Unknown command 'frobnicate'")
+    and !empty.ok and Str.starts_with(empty.message, "NOTICE: Enter a command")
+    and update(init(0), 1, "DECODE bearer ${sample}").ok
+    and !update(challenge_play(["challenge"]), 1, "DECODE ${sample}").ok
+}
+
+# The seed rotates rounds; seed 0 keeps the original order.
+expect {
+    seeded = update(init(1), 1, "challenge")
+    seeded.ch_round == 1 and seeded.ch_seed == 1
+    and List.contains(lines(seeded), "Round 1/5: At now=1797292800, valid or not yet valid?")
+    and update(seeded, 1, "answer not yet valid").ch_score == 100
+    and List.contains(lines(update(init(5), 1, "challenge")), "Round 1/5: At now=1797292800 (2026-12-15), expired or valid?")
+    and restore(snapshot(seeded)) == seeded
+}
+
+# Hint debt is never free: failing the hinted round keeps the debt,
+# and the next award pays it down. The debt cap refuses more hints.
+expect {
+    m = challenge_play(["challenge", "hint", "answer valid", "answer valid", "answer valid"])
+    m2 = challenge_play(["challenge", "hint", "answer valid", "answer valid", "answer valid", "next", "answer not yet valid"])
+    capped = update({ ..challenge_play(["challenge"]), ch_debt: 100 }, 1, "hint")
+    m.ch_done and m.ch_score == 0 and m.ch_debt == 25
+    and m2.ch_score == 75 and m2.ch_debt == 0
+    and !capped.ok and Str.contains(capped.message, "NOTICE: Hint debt cap")
+}
+
+# Quit/abandon is recorded, keeps level and debt, and a finished
+# round mints nothing from further answers or hints.
+expect {
+    m = challenge_play(["challenge", "hint", "quit"])
+    done = challenge_play(["challenge", "answer expired"])
+    again = update(update(done, 1, "answer expired"), 1, "hint")
+    !m.ch_on and m.ch_quits == 1 and m.ch_debt == 25 and m.ch_level == 1 and m.ch_score == 0
+    and Str.contains(m.message, "recorded as quit #1")
+    and !again.ok and again.ch_score == 100 and again.ch_debt == 0
+    and !update(init(0), 1, "quit").ok
+}
+
+# Reset preserves setup and record; resetting a live game records a quit.
+expect {
+    setup = challenge_play(["example", "save prod", "pin", "leeway 60"])
+    live = update(setup, 1, "challenge")
+    reset = update(live, 1, "RESET")
+    !reset.ch_on and reset.ch_quits == 1 and reset.pinned and reset.leeway == 60
+    and List.len(reset.presets) == 1 and reset.token == ""
+    and Str.contains(reset.message, "recorded as quit #1")
+    and restore(snapshot(reset)) == reset
+}
+
+# Next escalates only after a win; after a loss it retries the level.
+expect {
+    won = challenge_play(["challenge", "answer expired", "next", "answer not yet valid", "next", "answer none", "next", "answer exp", "next", "answer dave"])
+    harder = update(won, 1, "next")
+    lost = challenge_play(["challenge", "answer valid", "answer valid", "answer valid", "next", "answer valid", "answer valid", "answer valid", "next", "answer hs256", "answer hs256", "next", "answer sub", "answer sub", "next", "answer alice"])
+    retry = update(lost, 1, "next")
+    won.ch_wins == 1 and harder.ch_level == 2 and harder.ch_round == 1 and harder.ch_tries == 2
+    and Str.contains(view(harder), "GOAL: finish 5 rounds with 475+ pts (level 2)")
+    and lost.ch_losses == 1 and retry.ch_level == 1 and retry.ch_round == 1 and retry.ch_tries == 3
+}
+
+# Forged snapshots are clamped: a claimed win under the goal, and a
+# stale win with the game off, both restore with no game and no win.
+expect {
+    forged_win = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"jwt-inspect\",\"now\":\"1797292800\",\"token\":\"${spec_for(0, 5).token}\",\"leeway\":0,\"lines\":[],\"warnings\":[],\"ok\":true,\"message\":\"hi\",\"pinned\":false,\"ws_rev\":1,\"presets\":[],\"history\":[],\"ch_on\":true,\"ch_round\":5,\"ch_score\":350,\"ch_streak\":5,\"ch_tries\":1,\"ch_done\":true,\"ch_over\":true,\"ch_won\":true,\"ch_hint\":false}")
+    stale_win = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"jwt-inspect\",\"now\":\"unset\",\"token\":\"\",\"leeway\":0,\"lines\":[],\"warnings\":[],\"ok\":true,\"message\":\"hi\",\"pinned\":false,\"ws_rev\":1,\"presets\":[],\"history\":[],\"ch_on\":false,\"ch_round\":5,\"ch_score\":640,\"ch_streak\":5,\"ch_tries\":1,\"ch_done\":true,\"ch_over\":true,\"ch_won\":true,\"ch_hint\":false}")
+    !forged_win.ch_on and !forged_win.ch_won and forged_win.ch_score == 0
+    and !stale_win.ch_on and !stale_win.ch_won and stale_win.ch_score == 0 and stale_win.message == "hi"
+}
+
+# A mid-game snapshot in the previous format (no seed/level/debt/
+# record fields) restores additively, hint debt inferred.
+expect {
+    legacy = restore("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"jwt-inspect\",\"now\":\"1797292800\",\"token\":\"${challenge_spec(1).token}\",\"leeway\":0,\"lines\":[],\"warnings\":[],\"ok\":true,\"message\":\"hi\",\"pinned\":false,\"ws_rev\":2,\"presets\":[],\"history\":[\"challenge\",\"hint\"],\"ch_on\":true,\"ch_round\":1,\"ch_score\":0,\"ch_streak\":0,\"ch_tries\":3,\"ch_done\":false,\"ch_over\":false,\"ch_won\":false,\"ch_hint\":true}")
+    legacy.ch_on and legacy.ch_round == 1 and legacy.ch_level == 1 and legacy.ch_debt == 25
+    and update(legacy, 1, "answer expired").ch_score == 75
 }

@@ -1704,7 +1704,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # ---------------------------------------------------------------------------
 # Scoring & Canonical JSON / ID-Graph Export (`records`)
@@ -2010,7 +2010,7 @@ expect {
     r4_won.phase == "room_cleared" and
         r4_won.cleared_rooms == [1, 2, 3, 4] and
         List.len(active_timeline(back_r1).attempts) == 1 and
-        Str.contains(wants(back_r1), "subscribe") and
+        Str.starts_with(wants(back_r1), "{") and
         layout(back_r1, 80, 24) == view(back_r1)
 }
 

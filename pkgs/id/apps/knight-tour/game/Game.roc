@@ -70,7 +70,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## The list [0, 1, ..., n-1], built recursively.
 range_list : U64 -> List(U64)

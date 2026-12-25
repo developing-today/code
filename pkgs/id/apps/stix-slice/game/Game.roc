@@ -1312,7 +1312,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 status_header : Model -> Str
 status_header = |m| {
@@ -1876,7 +1876,7 @@ expect {
     all_views = [view(s_main), view(s_help), view(s_leg), view(s_rep)]
     no_esc = List.all(all_views, |v| !List.any(Str.to_utf8(v), |b| b == 27))
     within_78 = List.all(all_views, |v| List.all(Str.split_on(v, "\n"), |line| List.len(Str.to_utf8(line)) <= 78))
-    no_esc and within_78 and layout(s_main, 80, 24) == view(s_main) and Str.contains(wants(s_main), "\"v\":1")
+    no_esc and within_78 and layout(s_main, 80, 24) == view(s_main) and Str.starts_with(wants(s_main), "{")
 }
 
 # 36. Slow draw is a real tradeoff: while drawing, hazards advance twice per

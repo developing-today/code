@@ -306,7 +306,7 @@ restore = |text| match RocJson.decode(text) {
         base = deal(seed, requested_words)
         unique_found = List.len(unique_strings(found)) == List.len(found)
         paths_valid = List.all(found, |w| List.contains(base.words, w))
-        selection_valid = anchor_selection_valid(base, selected, anchor, found)
+        selection_valid = anchor_selection_valid(base, selected, anchor, found) or (anchor == 100 and hints > 0 and valid_hint_selection(base, found, selected))
         complete = List.len(found) == List.len(base.words)
         fields_valid = List.all(["version", "seed", "requested_words", "words", "found", "selected", "anchor", "history", "won"], |key| has_field(doc, key))
         arrays_valid = List.all(["requested_words", "words", "found", "selected", "history"], |key| has_array_field(doc, key))
@@ -399,6 +399,13 @@ concat_bytes = |chunks| List.fold(chunks, [], |acc, chunk| List.concat(acc, chun
 
 unique_strings : List(Str) -> List(Str)
 unique_strings = |items| List.fold(items, [], |acc, item| if List.contains(acc, item) { acc } else { List.append(acc, item) })
+
+# A hint highlights the first unfound word without starting a two-tap selection.
+valid_hint_selection : Model, List(Str), List(U64) -> Bool
+valid_hint_selection = |model, found, selected| match List.find_first(model.placements, |p| !List.contains(found, p.word)) {
+    Ok(placement) => selected == [placement.start]
+    Err(_) => Bool.False
+}
 
 anchor_selection_valid : Model, List(U64), U64, List(Str) -> Bool
 anchor_selection_valid = |model, selected, anchor, found|
@@ -525,7 +532,7 @@ expect {
 expect {
     hinted = update(fixture, 0, "hint")
     target = List.first(fixture.placements) ?? { word: "", start: 100, direction: 0, cells: [] }
-    hinted.hints == 1 and hinted.selected == [target.start] and hinted.cursor == target.start
+    restore(snapshot(hinted)) == hinted and hinted.hints == 1 and hinted.selected == [target.start] and hinted.cursor == target.start
 }
 expect {
     missed = update(fixture, 0, "select 0 9")

@@ -2,21 +2,39 @@
 
 Play six rounds of open-hand Twenty-One. Each of four seats starts with
 24 fictional chips, risks two each hand and competes for the highest final
-balance. Tied leaders draw. Chips have no monetary value.
+balance. Tied leaders draw. Chips have no monetary value. The view shows a
+GOAL line, a DANGER warning when P1 is trailing into the final hand, down
+to a few chips, or mathematically unable to catch the leader, and a RESULT
+line with P1's score and grade (S/A/B for a clear win by final chips, C for
+a shared lead, D within four chips, F otherwise) when the match ends.
 
-- Set the human count with **U** and the bot difficulty with **V** before
-  dealing. Pass the device in seat order. **X** deals the initial cards.
-- On your turn **X** hits, **Z** stands and **D** doubles the stake in
-  exchange for exactly one more card on your first decision.
+- The view ends with a state-aware `Buttons:` row; every label is a command
+  that works exactly as typed in that state. Commands are case-insensitive
+  and accept bracketed forms (`[hit]`) and aliases (`h`/`s`, `players`,
+  `difficulty`, `restart`, `new`); they are canonicalised before being
+  recorded. Unknown, extra-word or mistimed commands (for example `hit`
+  before dealing, `deal` mid-hand, `double` after the first decision, or
+  changing setup mid-match) explain themselves and consume no turn.
+- Set the human count with **humans** and the bot difficulty with **level**
+  before dealing; setup locks once the match starts. Pass the device in
+  seat order. **deal** deals the initial cards.
+- On your turn **hit** hits, **stand** stands and **double** doubles the
+  stake in exchange for exactly one more card on your first decision.
 - Aces are worth 1 or 11. A two-card 21 wins three chips, beats a drawn
   21 and pushes against another natural. Busts always lose. The common
   dealer stands on all 17s, including soft 17. Each round uses a fresh
   single deck. No splits, insurance or surrender.
-- **B** automates one human decision and **C** advances a computer seat
-  manually in hosts without automatic scheduling. Easy players stand at
-  13, normal players at 17, and hard players use soft totals, doubling
-  opportunities and the dealer's exposed card.
-- Use **reset** to start over. Snapshots replay only legal commands.
+- **auto** plays one human decision with the same policy the bots use at
+  the chosen difficulty (and deals when no hand is live); **cpu** advances
+  a computer seat manually in hosts without automatic scheduling. Easy
+  players stand at 13, normal players at 17, and hard players use soft
+  totals, doubling opportunities and the dealer's exposed card.
+- **reset** replays the same match keeping the human count and difficulty.
+  After six hands, **next** starts a new match on the next seed keeping
+  the setup — and if a human won, the bots level up one difficulty step
+  (capped at Hard) for the rematch. Snapshots replay only legal canonical
+  commands; a refusal note rides as an additive suffix, and legacy
+  snapshots without one restore exactly as before.
 
 The Roc guest is deterministic. Play with trusted friends on a shared
 device, since a saved seed lets anyone reconstruct the cards.
@@ -30,10 +48,10 @@ Declared in `app.toml` (`id = "coral-casino"`, `version = "0.1.0"`, `primary_gen
 - **Build & test:** From `pkgs/id/apps/coral-casino/` inside `nix develop ./pkgs/id` (`program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc  # 28 inline expect checks in game/Game.roc
+roc test game/main.roc  # 42 inline expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
 
-Buttons/words (`[deal] [hit] [stand] [double] [auto]`) canonicalise to the tape keys; soft totals, bust/21 and the leader show live; `next` after six hands starts a new match keeping humans/difficulty, reset keeps them too.
+Buttons words (`deal humans level auto reset`, then `hit stand double auto reset`, `cpu reset` on bot turns, `next reset` after six hands) canonicalise to the tape keys; soft totals, bust/21, the leader, DANGER and the final grade show live.

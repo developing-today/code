@@ -1251,30 +1251,39 @@ export function atmosphere(api) {
     arcade:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
     den:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
   }
+  let hotelLightLevel=1
   const actorList=()=>[api.player,...(typeof api.people==='function'?api.people():[])].filter(Boolean)
   const objGap=(p,o)=>Math.hypot(Math.max(0,Math.abs((p?.x??0)-(o?.x??0))-(o?.w??0)/2),Math.max(0,Math.abs((p?.y??0)-(o?.y??0))-(o?.h??0)/2))
   const canAutoWrite=o=>api.online?.()!==true||objGap(api.player,o)<=150
   const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
+  const readEffective=(k,f)=>api.online?.()===true?readConfirmed(k,f):api.read(k,f)
   const isObjClosed=(o,key,reader)=>key==='breakroom'
     ?reader(key,false)===true
     :(!reader(o.gateKey,true)||reader(key,true)===true)
   const roomKeyOf=name=>name==='Arcade'||name==='arcade'?'arcade':name==='Den'||name==='den'?'den':null
   function roomLightLevel(name){
     const key=roomKeyOf(name)
-    return key?roomAlarms[key].lightLevel:1
+    return key?roomAlarms[key].lightLevel:hotelLightLevel
   }
   function alarmState(){
     const active=roomAlarms.arcade.active||roomAlarms.den.active
+    const dimming=roomAlarms.arcade.lightLevel>0&&roomAlarms.arcade.lightLevel<1||
+      roomAlarms.den.lightLevel>0&&roomAlarms.den.lightLevel<1||
+      (hotelLightLevel>0&&hotelLightLevel<1)
     const intensity=Math.max(roomAlarms.arcade.intensity,roomAlarms.den.intensity)
+    const playerRoom=typeof api.room==='function'&&api.player?api.room(api.player.x,api.player.y):''
+    const insideAlarm=(roomAlarms.arcade.active&&playerRoom==='Arcade')||(roomAlarms.den.active&&playerRoom==='Den')
     const banner=roomAlarms.arcade.active&&roomAlarms.den.active
-      ?'Gate warning · Arcade & Den closing'
-      :roomAlarms.arcade.active?'Gate warning · Arcade closing'
-      :roomAlarms.den.active?'Gate warning · Den closing':''
+      ?(insideAlarm?'Gate warning · Arcade & Den closing — please exit room':'Gate warning · Arcade & Den closing')
+      :roomAlarms.arcade.active?(insideAlarm?'Gate warning · Arcade closing — please exit room':'Gate warning · Arcade closing')
+      :roomAlarms.den.active?(insideAlarm?'Gate warning · Den closing — please exit room':'Gate warning · Den closing'):''
     return {
       active,
+      dimming,
       intensity:Number(intensity.toFixed(3)),
       arcade:{active:roomAlarms.arcade.active,intensity:Number(roomAlarms.arcade.intensity.toFixed(3)),lightLevel:Number(roomAlarms.arcade.lightLevel.toFixed(3))},
       den:{active:roomAlarms.den.active,intensity:Number(roomAlarms.den.intensity.toFixed(3)),lightLevel:Number(roomAlarms.den.lightLevel.toFixed(3))},
+      hotelLightLevel:Number(hotelLightLevel.toFixed(3)),
       banner,
     }
   }
@@ -1282,6 +1291,11 @@ export function atmosphere(api) {
     const rk=roomKeyOf(key)
     if(!rk)return false
     const st=roomAlarms[rk]
+    if(st.active){
+      st.closingPending=true
+      st.dimming=false
+      return true
+    }
     st.active=true
     st.closingPending=true
     st.dimming=false
@@ -1294,30 +1308,62 @@ export function atmosphere(api) {
   }
   function stepAlarms(safeDt){
     const people=actorList()
+    const adminFlags=api.read('adminFlags',null)
+    const hotelMode=adminFlags?.lightsOff?.hotel
+    const hotelTarget=hotelMode==='off'?0:1
+    hotelLightLevel=hotelLightLevel<hotelTarget
+      ?Math.min(hotelTarget,hotelLightLevel+safeDt*2.5)
+      :Math.max(hotelTarget,hotelLightLevel-safeDt*1.25)
     for(const [rk,st] of Object.entries(roomAlarms)){
       const target=ROOM_RECTS[rk].name
-      const isClosed=readConfirmed(rk,false)===true
+      const isClosed=readEffective(rk,false)===true
+      const sharedAlarm=readEffective(rk+'Alarm',false)===true
+      if(sharedAlarm&&!isClosed){
+        st.synced=true
+        if(!st.active){
+          st.active=true
+          st.closingPending=true
+          st.dimming=false
+          st.elapsed=0
+          st.intensity=0.25
+          st.nextToneAt=0
+          st.nextWriteAt=0
+        }
+      }else if(isClosed&&st.active){
+        st.active=false
+        st.closingPending=false
+        st.intensity=0
+        st.synced=false
+        pendingGateSounds.delete(rk)
+        a.sound('gate')
+      }else if(st.active&&st.synced&&!sharedAlarm&&api.read(rk+'Alarm',false)!==true){
+        st.active=false
+        st.closingPending=false
+        st.intensity=0
+        st.synced=false
+        pendingGateSounds.delete(rk)
+      }
+      const occupied=typeof api.room==='function'&&people.some(p=>api.room(p.x,p.y)===target)
+      const doorwayBlocked=api.objects.some(o=>o.kind==='shutter'&&o.key===rk&&people.some(p=>inside(p,o,12)))
       if(st.active){
         st.elapsed+=safeDt
         st.intensity=clamp(0.25+st.elapsed/6*0.75,0.25,1)
-        const occupied=typeof api.room==='function'&&people.some(p=>api.room(p.x,p.y)===target)
-        const doorwayBlocked=api.objects.some(o=>o.kind==='shutter'&&o.key===rk&&people.some(p=>inside(p,o,12)))
         if(!occupied&&!doorwayBlocked){
           if(isClosed){
             st.active=false
             st.closingPending=false
             st.intensity=0
-            st.dimming=true
+            st.synced=false
             pendingGateSounds.delete(rk)
             a.sound('gate')
-          }else if(ms>=st.nextWriteAt&&api.objects.some(o=>o.kind==='button'&&o.key===rk&&canAutoWrite(o))){
+          }else if(ms>=st.nextWriteAt&&api.online?.()!==true){
             st.nextWriteAt=ms+AUTO_CLOSE_RETRY_MS
             api.write?.(rk,true)
-            if(readConfirmed(rk,false)===true){
+            if(readEffective(rk,false)===true){
               st.active=false
               st.closingPending=false
               st.intensity=0
-              st.dimming=true
+              st.synced=false
               pendingGateSounds.delete(rk)
               a.sound('gate')
             }
@@ -1330,20 +1376,25 @@ export function atmosphere(api) {
             a.voice(freq,0.18,0.06+st.intensity*0.07,'sawtooth',0,1.08,'actions')
           }
         }
-      }else if(st.dimming){
-        if(!isClosed){
-          st.dimming=false
-          continue
-        }
+      }
+      const lightOverride=adminFlags?.lightsOff?.[rk]
+      const shouldBeDark=lightOverride==='off'?true
+        :lightOverride==='on'?false
+        :(isClosed&&!occupied&&!doorwayBlocked&&!st.active)
+      if(shouldBeDark){
+        st.dimming=st.lightLevel>0
         st.lightLevel=Math.max(0,st.lightLevel-safeDt*1.25)
-        if(st.lightLevel===0&&!st.reloaded){
-          st.reloaded=true
+        if(st.lightLevel===0){
           st.dimming=false
-          api.onRoomEmptyReload?.(target)
+          if(isClosed&&!st.reloaded){
+            st.reloaded=true
+            api.onRoomEmptyReload?.(target)
+          }
         }
-      }else if(!isClosed&&st.lightLevel<1){
-        st.lightLevel=Math.min(1,st.lightLevel+safeDt*2.5)
-        if(st.lightLevel===1)st.reloaded=false
+      }else{
+        st.dimming=false
+        if(st.lightLevel<1)st.lightLevel=Math.min(1,st.lightLevel+safeDt*2.5)
+        if(!isClosed)st.reloaded=false
       }
     }
   }
@@ -1425,7 +1476,19 @@ export function atmosphere(api) {
     ms=serverNow()
     const safeDt=Number.isFinite(dt)&&dt>=0?Math.min(1,dt):Math.max(0,Math.min(1,(ms-lastStepMs)/1000))
     lastStepMs=ms
-    weather=sky(ms)
+    const rawWeather=sky(ms)
+    const adminFlags=api.read('adminFlags',null)
+    if(adminFlags&&(adminFlags.timeOverride&&adminFlags.timeOverride!=='auto'||adminFlags.weatherOverride&&adminFlags.weatherOverride!=='auto')){
+      const night=adminFlags.timeOverride==='night'?true:adminFlags.timeOverride==='day'?false:rawWeather.night
+      const light=adminFlags.timeOverride==='night'?0:adminFlags.timeOverride==='day'?1:rawWeather.light
+      const w=adminFlags.weatherOverride
+      const storm=w==='storm'?true:w==='clear'||w==='rain'?false:rawWeather.storm
+      const rain=w==='storm'?1:w==='rain'?0.7:w==='clear'?0:rawWeather.rain
+      const cloud=w==='storm'?1:w==='rain'?0.8:w==='clear'?0:rawWeather.cloud
+      weather={...rawWeather,night,light,storm,rain,cloud}
+    }else{
+      weather=rawWeather
+    }
     stage=clock()
     a.play(ms,weather,stage)
     stepAlarms(safeDt)
@@ -1524,10 +1587,9 @@ export function atmosphere(api) {
       case 'button': {
         if(o.gateKey && !api.read(o.gateKey,true)) {api.say('Rails lowered');break}
         const closing=!api.read(o.key,!['arcade','den','breakroom'].includes(o.key))
-        const anyAlarm=roomAlarms.arcade.active||roomAlarms.den.active
-        if(o.key==='breakroom'&&!closing&&anyAlarm){
+        if(o.key==='breakroom'&&!closing&&roomAlarms.arcade.active){
           const here=typeof api.room==='function'?api.room(api.player.x,api.player.y):''
-          // Allow exiting from inside Arcade; block opening from Backroom/Warehouse side while alarm is active.
+          // Allow exiting from inside Arcade; block opening from Backroom/Warehouse side while Arcade alarm is active.
           if(here!=='Arcade'){
             a.voice(196,0.25,0.08,'triangle',0,0.72,'actions')
             api.say?.('Lockdown active · Breakroom door locked')
@@ -1537,6 +1599,7 @@ export function atmosphere(api) {
         const people=actorList()
         if(closing && (o.key==='arcade'||o.key==='den') && blocked(o,api.objects,people,api.room)) {
           triggerAlarm(o.key)
+          if(api.read(o.key+'Alarm',false)!==true) api.write?.(o.key+'Alarm',true)
           a.voice(420,0.2,0.08,'sawtooth',0,1.08,'actions')
           api.say?.((ROOM_RECTS[o.key].name)+' closing · exit room')
           break
@@ -1550,9 +1613,11 @@ export function atmosphere(api) {
           if(!closing&&(o.key==='arcade'||o.key==='den')){
             const st=roomAlarms[o.key]
             st.active=false;st.closingPending=false;st.dimming=false;st.intensity=0;st.reloaded=false
+            if(api.read(o.key+'Alarm',false)===true) api.write?.(o.key+'Alarm',false)
           }else if(closing&&(o.key==='arcade'||o.key==='den')){
-            roomAlarms[o.key].dimming=true
-            roomAlarms[o.key].reloaded=false
+            const st=roomAlarms[o.key]
+            st.active=false;st.closingPending=false;st.intensity=0;st.dimming=true;st.reloaded=false
+            if(api.read(o.key+'Alarm',false)===true) api.write?.(o.key+'Alarm',false)
           }else if(!closing){
             openSince.set(o.key,ms)
             nextCloseAttemptAt.delete(o.key)
@@ -1621,7 +1686,8 @@ export function atmosphere(api) {
     for(const o of garden)if(visible(o.x,o.y,102)){
       finch(c,birdPose(o,ms,weather,stage.still),api.palette?.honey??'#ffbf72')
     }
-    for(const m of cabinets) {
+    const arcadeLit=roomAlarms.arcade.lightLevel*hotelLightLevel
+    if(arcadeLit>0) for(const m of cabinets) {
       if(!visible(m.x,m.y,75))continue
       const dir=m.facing==='north'?-1:1
       c.save()
@@ -1629,54 +1695,73 @@ export function atmosphere(api) {
       c.scale(1,dir)
       c.fillStyle=api.skin?.neon?.[m.slot%api.skin.neon.length]||'#77fff1'
       for(let j=0;j<7;j++) {
-        c.globalAlpha=(7-j)*.024
+        c.globalAlpha=(7-j)*.024*arcadeLit
         c.fillRect(-23-j*2,j*6,46+j*4,5)
       }
       c.restore()
     }
     for(const ball of balls) if(Math.abs(x-ball.b.x)<w/2+100 && Math.abs(y-ball.b.y)<h/2+240) {
+      if(hideBackroomMask&&ball.b.x>-72&&ball.b.x<840&&ball.b.y>=220&&ball.b.y<1840) continue
       ballSprite(c,ball.b,ball.goalTime,a.gentle())
     }
     c.restore()
   }
-  function effects(c,x,y,w,h) {
-    if(y<220) return
+  let hideBackroomMask=false
+  function setHideBackroom(v){hideBackroomMask=Boolean(v)}
+  function effects(c,x,y,w,h,opts={}) {
+    if(y+h/2<220) return
+    const hideBackroom=opts?.hideBackroom!==undefined?Boolean(opts.hideBackroom):hideBackroomMask
     const reduced=a.gentle()
     const t=reduced?0:ms/1000
     const {light,sun,storm,night,rain}=weather
     const visible=(px,py,r)=>Math.abs(px-x)<w/2+r && Math.abs(py-y)<h/2+r
+    const inBackroom=(px,py)=>px>-72&&px<840&&py>=220&&py<1840
+    const inRoomRect=(px,py,rk)=>{const rc=ROOM_RECTS[rk];return px>=rc.x&&px<rc.x+rc.w&&py>=rc.y&&py<rc.y+rc.h}
+    const localLit=(px,py)=>inRoomRect(px,py,'den')?roomAlarms.den.lightLevel:inRoomRect(px,py,'arcade')?roomAlarms.arcade.lightLevel:1
     c.save()
     c.beginPath()
     c.rect(-1460,220,4532,5116)
-    c.clip()
+    if(hideBackroom){
+      c.rect(-62,220,892,1554)
+      try{c.clip('evenodd')}catch{c.clip()}
+    }else{
+      c.clip()
+    }
     c.fillStyle='rgba(18,16,61,'+(.19*(1-light))+')'
     c.fillRect(x-w/2,y-h/2,w,h)
-    function glow(px,py,r,color) {
-      if(!visible(px,py,r)) return
+    function glow(px,py,r,color,gain=1) {
+      if(gain<=0||!visible(px,py,r)) return
       const grad=c.createRadialGradient(px,py,0,px,py,r)
       grad.addColorStop(0,color)
       grad.addColorStop(1,'transparent')
+      if(gain<1){c.save();c.globalAlpha*=gain}
       c.fillStyle=grad
       c.fillRect(px-r,py-r,r*2,r*2)
+      if(gain<1)c.restore()
     }
     c.globalCompositeOperation='lighter'
     for(const o of lamps) {
+      if(hideBackroom&&(o.kind==='pool'||o.backroomOnly||inBackroom(o.x,o.y))) continue
+      const g=localLit(o.x,o.y)
+      if(g<=0) continue
       if(o.kind==='pool'){
-        glow(o.x,o.y-30,285,'#ffdc7130')
-        glow(o.x,o.y-118,110,'#a5f6dc20')
-      }else if(o.kind==='desk')glow(o.x,o.y,275,'#ffae461e')
+        glow(o.x,o.y-30,285,'#ffdc7130',g)
+        glow(o.x,o.y-118,110,'#a5f6dc20',g)
+      }else if(o.kind==='desk')glow(o.x,o.y,275,'#ffae461e',g)
       else if(o.kind==='bar'){
-        for(let i=-2;i<=2;i++)glow(o.x+i*110,o.y-35,156,i%2?'#fe64471a':'#feb14d28')
+        for(let i=-2;i<=2;i++)glow(o.x+i*110,o.y-35,156,i%2?'#fe64471a':'#feb14d28',g)
       }else{
         const fire=o.kind==='fire'
-        glow(o.x,o.y-32,fire?182+9*Math.sin(t*9):108,fire?'#ff71252b':'#ffe58b1c')
+        glow(o.x,o.y-32,fire?182+9*Math.sin(t*9):108,fire?'#ff71252b':'#ffe58b1c',g)
       }
     }
     for(const [index,[u,v]] of skylights.entries()) {
       const left=u+192*Math.cos(sun)-224, top=v-146-109*Math.sin(sun)
       if(!visible(left+220,top+140,440)) continue
-      glow(left+220,top+140,395,'rgba(255,200,140,'+light*.086+')')
-      c.fillStyle='rgba(255,231,160,'+light*(.08+.022*Math.cos(t*.35))+')'
+      const sg=localLit(u,v)
+      if(sg<=0) continue
+      glow(left+220,top+140,395,'rgba(255,200,140,'+light*.086*sg+')')
+      c.fillStyle='rgba(255,231,160,'+light*sg*(.08+.022*Math.cos(t*.35))+')'
       for(let i=0;i<4;i++) for(let j=0;j<3;j++) c.fillRect(left+i*112,top+j*98,106,92)
       c.save()
       c.beginPath()
@@ -1710,22 +1795,41 @@ export function atmosphere(api) {
       }
       finch(c,birdPose(o,ms,weather,reduced),api.palette?.mint??'#73d7d1')
     }
-    if(visible(2480,770,700)) {
+    const denLit=roomAlarms.den.lightLevel
+    if(denLit>0&&visible(2480,770,700)) {
       if(night) for(let i=0;i<4;i++) {
         const phase=(reduced?0:ms*a.records[3].beat*tau/960000)+i*tau/4
-        glow(2480+230*Math.sin(phase),770+147*Math.cos(phase),194,i%2?'#f52a9e30':'#39d6f039')
-      } else glow(2480,770,275,'#7736dc1c')
+        glow(2480+230*Math.sin(phase),770+147*Math.cos(phase),194,i%2?'#f52a9e30':'#39d6f039',denLit)
+      } else glow(2480,770,275,'#7736dc1c',denLit)
     }
     if(storm && !reduced && ms%38000<1100) {
       const intensity=Math.sin(Math.PI*(ms%38000)/1100)
-      for(const [u,v] of skylights)glow(u,v,520,'rgba(150,190,255,'+intensity*.14+')')
+      for(const [u,v] of skylights)glow(u,v,520,'rgba(150,190,255,'+intensity*.14*localLit(u,v)+')')
       for(const o of glass)glow(o.x,o.y,300,'rgba(150,190,255,'+intensity*.09+')')
     }
     c.globalCompositeOperation='source-over'
+    const adminLights=api.read('adminFlags',null)?.lightsOff
+    if(hotelLightLevel<1){
+      const exemptOn=Object.entries(roomAlarms).filter(([rk])=>adminLights?.[rk]==='on').map(([rk])=>ROOM_RECTS[rk])
+      if(exemptOn.length){
+        c.save()
+        c.beginPath()
+        c.rect(x-w/2,y-h/2,w,h)
+        for(const rect of exemptOn) c.rect(rect.x,rect.y,rect.w,rect.h)
+        try{c.clip('evenodd')}catch{c.clip()}
+        c.fillStyle='rgba(0,0,0,'+clamp(1-hotelLightLevel)+')'
+        c.fillRect(x-w/2,y-h/2,w,h)
+        c.restore()
+      }else{
+        c.fillStyle='rgba(0,0,0,'+clamp(1-hotelLightLevel)+')'
+        c.fillRect(x-w/2,y-h/2,w,h)
+      }
+    }
     for(const [rk,st] of Object.entries(roomAlarms)){
       const rect=ROOM_RECTS[rk]
-      if(st.lightLevel<1){
-        c.fillStyle='rgba(0,0,0,'+clamp(1-st.lightLevel)+')'
+      if(adminLights?.[rk]!=='on'&&st.lightLevel<hotelLightLevel){
+        const extra=clamp(1-st.lightLevel/Math.max(1e-6,hotelLightLevel))
+        c.fillStyle='rgba(0,0,0,'+extra+')'
         c.fillRect(rect.x,rect.y,rect.w,rect.h)
       }
       if(st.active&&!reduced&&st.intensity>0){
@@ -1789,7 +1893,7 @@ export function atmosphere(api) {
     settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,approachDoor,kick,canKick,drunk,
     mute:a.mute,muted:a.muted,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
-    roomLightLevel,alarmState,triggerAlarm,
+    roomLightLevel,alarmState,triggerAlarm,setHideBackroom,
     setClockOffset,clockOffset:()=>clockOffsetMs,
     barrierCache:a.barrierCache,prefs:a.prefs,dispose:a.dispose,
     attachAndroidPort:a.attachAndroidPort,detachAndroidPort:a.detachAndroidPort,androidStatus:a.androidStatus,

@@ -72,11 +72,12 @@
           "event",
           "form_result_status",
           "module_info",
+          "provider_request",
           "records",
           "snapshot",
           "view"
         ],
-        "providers": [],
+        "providers": ["client.notify"],
         "sends": [
           "chat",
           "document",
@@ -87,6 +88,8 @@
           "join",
           "paste",
           "pointer",
+          "provider_offer",
+          "provider_reply",
           "records",
           "resize"
         ],

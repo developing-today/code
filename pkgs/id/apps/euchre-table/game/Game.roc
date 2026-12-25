@@ -588,7 +588,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 records : Model -> Str
 records = |m| {
@@ -772,7 +772,7 @@ expect {
     and play(automatic, "adxfz").note == 5
     and List.len(Str.to_utf8(play(automatic, "b").journal)) == List.len(Str.to_utf8(automatic.journal)) + 1 and !cpu(play(automatic, "c"))
     and play(automatic, "c").stage == "play" and restore(snapshot(play(automatic, "c"))) == play(automatic, "c")
-    and Str.contains(records(automatic), "\"cpu\":true") and Str.contains(wants(automatic), "requests")
+    and Str.contains(records(automatic), "\"cpu\":true") and Str.starts_with(wants(automatic), "{")
 }
 expect {
     start = init(62)

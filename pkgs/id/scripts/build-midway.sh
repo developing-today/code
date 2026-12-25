@@ -82,7 +82,7 @@ web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs 
   ;;
 esac
 # Reduce the large dev module without the full -Os pipeline.
-if [[ $target == web && $id == abyss-ledger ]]; then
+if [[ $target == web && ( $id == abyss-ledger || $id == bloodline-ascent ) ]]; then
   passes+=(--precompute --optimize-instructions --simplify-locals --vacuum --coalesce-locals --reorder-locals --remove-unused-module-elements)
 fi
 "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"

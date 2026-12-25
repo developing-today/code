@@ -2163,7 +2163,7 @@ records = |m| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
@@ -2816,7 +2816,7 @@ expect {
 # 29. `layout` and `wants` contracts
 expect {
     m0 = init(0)
-    layout(m0, 80, 24) == view(m0) and is_valid_json(wants(m0)) and Str.contains(wants(m0), "subscribe")
+    layout(m0, 80, 24) == view(m0) and is_valid_json(wants(m0)) and Str.starts_with(wants(m0), "{")
 }
 
 # 30. Unknown command preserves tactical state and gives helpful notice

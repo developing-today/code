@@ -670,7 +670,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 marker_bar : Score, U64 -> Str
 marker_bar = |score, code_len| {

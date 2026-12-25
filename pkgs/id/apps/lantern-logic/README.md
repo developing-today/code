@@ -19,7 +19,7 @@ A solve scores 500, plus 25 for every lantern press under twice the switch count
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "text"`, `line_mode = true`
 - **Web bundle:** `web/lantern-logic-web.wasm`
-- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:317` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`)
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:317` returns `wants = |_m| "{}"`)
 
 ## Build and test
 

@@ -743,7 +743,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_model| "{}"
 
 ## A deterministic digest of the puzzle and the player's marks. Deliberately
 ## unchanged by level/cursor/lost: legacy snapshots verify against this hash
