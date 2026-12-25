@@ -299,7 +299,7 @@ const HAS_SEED_IDS = new Set([
   "archivists-conspiracy", "artillery-wind", "asteroids", "atc-sequencing", "aurora-reach",
   "axiom-blocks", "backgammon", "basalt-borough", "bastion-turn", "berzerk-rooms", "binairo",
   "bloodline-ascent", "boids-flock", "bomber-arena", "brass-darts", "brass-lantern-if", "bricks",
-  "bridge", "bridge-builder", "bulls-and-cows", "burrow", "burrow-bell", "cage-sudoku", "canasta", "cart-runner",
+  "bridge", "bridge-builder", "bulls-and-cows", "burrow", "burrow-bell", "cage-sudoku", "canasta", "capacitor-code", "cart-runner",
   "cave-copter", "cells", "centipede-trail", "chain-blobs", "checkers", "chess", "chip8",
   "chomper-maze", "cistern-keep", "citadel-race", "codenames", "colony", "comet-rally",
   "compass-flip", "connect-four", "coral-casino", "core-arena", "craps", "crest-tricks",
