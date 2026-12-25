@@ -43,6 +43,19 @@ Model : {
     # full-tape reset cleared the tape that used to encode them.
     base_prestige : U64,
     base_victory : U64,
+    # Assist debt: every `hint` adds 1 (cap max_hint_debt, -25 score
+    # each). It survives reset/restart/quit/seed/prestige and is carried
+    # in the EE3 snapshot header (base_hint_debt) once the tape clears,
+    # so it cannot be laundered away. `relief` eases the run after a
+    # loss (+10 warmth/+5 embers per level, cap 3, cleared by a win);
+    # `losses` counts lost runs (-50 score each, penalty capped).
+    hint_debt : U64,
+    relief : U64,
+    losses : U64,
+    ended : Bool,
+    base_hint_debt : U64,
+    base_relief : U64,
+    base_losses : U64,
     events : List(Str),
     command_log : List(Str),
     notice : Str,
@@ -105,6 +118,15 @@ max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 16
+
+max_hint_debt : U64
+max_hint_debt = 20
+
+max_relief : U64
+max_relief = 3
+
+max_losses : U64
+max_losses = 20
 
 currency_codes : List(Str)
 currency_codes = ["SCR", "IRN", "GLS", "COL", "REL"]
@@ -309,24 +331,53 @@ init = |seed| {
         victory_count: 0,
         base_prestige: 0,
         base_victory: 0,
+        hint_debt: 0,
+        relief: 0,
+        losses: 0,
+        ended: Bool.False,
+        base_hint_debt: 0,
+        base_relief: 0,
+        base_losses: 0,
         events: ["A dim ember sleeps in the hearth. Stoke it to wake the dark."],
         command_log: [],
-        notice: "Cold dim hearth. Tap [gather], then [stoke]; [hint] names the goal.",
+        notice: "Cold dim hearth. Type 'gather', then 'stoke'; 'hint' names the goal.",
         inspect: "",
     }
 }
 
 # A fresh run at a prestige level: bonus starting warmth/embers, with the
 # colder-ash / hotter-ignite escalation carried by `prestige` itself.
-fresh_run : U64, U64, U64 -> Model
-fresh_run = |seed, prestige, victory_count| {
+# `relief` is the loss-easing level: each lost run restarted adds +10
+# starting warmth and +5 embers (cap max_relief), cleared by a win.
+fresh_run : U64, U64, U64, U64 -> Model
+fresh_run = |seed, prestige, victory_count, relief| {
     {
         ..init(seed),
         prestige,
         victory_count,
-        warmth: add_cap(20, prestige * 15, max_warmth_cap),
-        embers: add_cap(10, prestige * 15, resource_cap),
+        relief,
+        warmth: add_cap(add_cap(20, prestige * 15, max_warmth_cap), relief * 10, max_warmth_cap),
+        embers: add_cap(add_cap(10, prestige * 15, resource_cap), relief * 5, resource_cap),
     }
+}
+
+# Persistent carry-over after leaving a run: a lost run eases the next
+# one (relief +1, losses +1); a won run clears relief (win escalates
+# via prestige instead). Hint debt always carries.
+relief_after : Model -> U64
+relief_after = |m| {
+    if is_lost(m) {
+        if m.relief >= max_relief { max_relief } else { m.relief + 1 }
+    } else if m.beacon_lit {
+        0
+    } else {
+        m.relief
+    }
+}
+
+losses_after : Model -> U64
+losses_after = |m| {
+    if is_lost(m) and m.losses < max_losses { m.losses + 1 } else { m.losses }
 }
 
 stdio_init : U64 -> Model
@@ -391,34 +442,79 @@ update = |m, _pid, raw| {
     # one canonical tape entry (legacy alias tapes still restore: see
     # restore, which compares against the canonicalised tape).
     cmd = canonical_cmd(raw)
+    parts = non_empty_parts(cmd)
     if cmd == "" {
-        { ..m, notice: "No command given. Type 'hint' for the goal, or 'help'." }
+        { ..m, notice: "ERROR: No command given. Type 'hint' for the goal, or 'help'." }
+    } else if !valid_cmd(parts) {
+        # Junk / wrong arity / out-of-range argument: ERROR with zero
+        # state change (notice only; inspect and tape untouched), so
+        # malformed input can neither mutate nor be replayed.
+        { ..m, notice: error_text(cmd, parts) }
     } else if cmd == "reset" {
-        # Reset restarts the run but preserves the prestige difficulty/bonus
-        # mode and victory count (also the restart out of a lost run). The
-        # prior tape is kept and "reset" is appended so snapshot replay
-        # reconstructs the preserved prestige. A full tape starts a fresh
-        # log, but then prestige/victories move into the EE2 snapshot
-        # header (base_*) so restore still reconstructs them exactly.
+        # Reset restarts the run but preserves hint debt, losses, and
+        # victories. A lost run eases the next (relief +1); resetting a
+        # WON run escalates like `next` (prestige +1, offset scout RNG)
+        # instead of replay-farming the identical board for victories.
+        # The prior tape is kept and "reset" is appended so snapshot
+        # replay reconstructs the carry-over. A full tape starts a fresh
+        # log, but then carry-over moves into the EE2/EE3 snapshot header
+        # (base_*) so restore still reconstructs it exactly.
         full = List.len(m.command_log) >= max_command_log
         log = if full { [] } else { List.append(m.command_log, "reset") }
-        kept = if m.prestige > 0 { ", prestige ${m.prestige.to_str()} kept" } else { "" }
+        next_p = if m.beacon_lit { m.prestige + 1 } else { m.prestige }
+        relief2 = relief_after(m)
+        losses2 = losses_after(m)
+        base = fresh_run(m.seed, next_p, m.victory_count, relief2)
+        rng2 = if m.beacon_lit {
+            List.fold(List.repeat(0.U8, next_p), base.rng, |r, _| step_rng(r))
+        } else {
+            base.rng
+        }
+        kept = if m.beacon_lit {
+            ", prestige ${next_p.to_str()} (win escalates)"
+        } else if m.prestige > 0 {
+            ", prestige ${m.prestige.to_str()} kept"
+        } else {
+            ""
+        }
+        ease = if is_lost(m) { " Relief ${relief2.to_str()}: +${(relief2 * 10).to_str()} warmth, +${(relief2 * 5).to_str()} embers." } else { "" }
+        debt = if m.hint_debt > 0 { " Hint debt ${m.hint_debt.to_str()} kept." } else { "" }
         {
-            ..fresh_run(m.seed, m.prestige, m.victory_count),
+            ..base,
+            rng: rng2,
+            hint_debt: m.hint_debt,
+            losses: losses2,
             command_log: log,
-            base_prestige: if full { m.prestige } else { m.base_prestige },
+            base_prestige: if full { next_p } else { m.base_prestige },
             base_victory: if full { m.victory_count } else { m.base_victory },
-            notice: "Hearth reset (seed ${m.seed.to_str()}${kept}). [hint] names the goal.",
+            base_hint_debt: if full { m.hint_debt } else { m.base_hint_debt },
+            base_relief: if full { relief2 } else { m.base_relief },
+            base_losses: if full { losses2 } else { m.base_losses },
+            notice: "Hearth reset (seed ${m.seed.to_str()}${kept}).${ease}${debt} 'hint' names the goal.",
         }
     } else {
-        parts = non_empty_parts(cmd)
         match parts {
             ["seed", raw_seed] => match parse_canonical_u64(raw_seed) {
                 Ok(n) => {
-                    fresh = init(n)
-                    { ..fresh, notice: "Seed set to ${fresh.seed.to_str()}. New ember (prestige cleared)." }
+                    # A fresh seed clears prestige/victories, but hint
+                    # debt (and loss relief/losses) carry over, so
+                    # reseeding cannot launder assist debt. The cleared
+                    # tape moves carry-over into the EE3 header (base_*).
+                    relief2 = relief_after(m)
+                    losses2 = losses_after(m)
+                    fresh = fresh_run(n % max_seed, 0, 0, relief2)
+                    debt = if m.hint_debt > 0 { " Hint debt ${m.hint_debt.to_str()} kept." } else { "" }
+                    {
+                        ..fresh,
+                        hint_debt: m.hint_debt,
+                        losses: losses2,
+                        base_hint_debt: m.hint_debt,
+                        base_relief: relief2,
+                        base_losses: losses2,
+                        notice: "Seed set to ${fresh.seed.to_str()}. New ember (prestige cleared).${debt}",
+                    }
                 }
-                Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
+                Err(_) => { ..m, notice: "ERROR: Usage: seed <non-negative integer>" }
             }
             _ =>
                 if List.len(m.command_log) >= max_command_log {
@@ -454,11 +550,23 @@ toggle_inspect = |m, target, open_msg| {
 # "wait", "b kiln") restore to the same state as canonical tapes.
 canonical_cmd : Str -> Str
 canonical_cmd = |raw| {
-    parts = non_empty_parts(RocText.lowercase(Str.trim(raw)))
+    # A bracketed label ("[build kiln]", "[Gather]") is the same command
+    # as its plain verbatim label; strip one bracket pair, then fold case.
+    trimmed = Str.trim(raw)
+    bytes = Str.to_utf8(trimmed)
+    unbracketed = if List.len(bytes) >= 2 and List.first(bytes) == Ok(91.U8) and List.last(bytes) == Ok(93.U8) {
+        match Str.from_utf8(List.drop_first(List.take_first(bytes, List.len(bytes) - 1), 1)) {
+            Ok(inner) => inner
+            Err(_) => trimmed
+        }
+    } else {
+        trimmed
+    }
+    parts = non_empty_parts(RocText.lowercase(unbracketed))
     match parts {
-        ["s"] | ["stoke"] | ["warm"] | ["[stoke]"] => "stoke"
-        ["g"] | ["gather"] | ["collect"] | ["[gather]"] => "gather"
-        ["f"] | ["fuel"] | ["split"] | ["[fuel]"] => "fuel"
+        ["s"] | ["stoke"] | ["warm"] => "stoke"
+        ["g"] | ["gather"] | ["collect"] => "gather"
+        ["f"] | ["fuel"] | ["split"] => "fuel"
         ["w"] | ["t"] | ["wait"] | ["tick"] => "advance 1"
         ["advance"] => "advance 4"
         ["advance", n] | ["wait", n] | ["tick", n] => "advance ${n}"
@@ -471,12 +579,69 @@ canonical_cmd = |raw| {
         ["exp", depth] | ["expedition", depth] | ["scout", depth] => "scout ${depth}"
         ["inv"] | ["status"] | ["ledger"] => "ledger"
         ["?"] | ["help"] => "help"
-        ["h"] | ["hint"] | ["[hint]"] => "hint"
-        ["n"] | ["next"] | ["[next]"] => "next"
+        ["h"] | ["hint"] => "hint"
+        ["n"] | ["next"] => "next"
         ["p"] | ["prestige"] => "prestige"
-        ["[reset]"] => "reset"
+        ["restart"] | ["reset"] => "reset"
         ["trade", "scrap"] => "trade relic"
         _ => Str.join_with(parts, " ")
+    }
+}
+
+# Syntactic validity of a canonical command: exact arity, known argument
+# words, and numeric arguments in range. State-dependent refusals
+# (unaffordable, locked phase, capped) are NOT junk and keep their
+# explanatory notices in dispatch; everything rejected here is an ERROR
+# with zero state change and no tape entry.
+valid_cmd : List(Str) -> Bool
+valid_cmd = |parts| {
+    match parts {
+        ["stoke"] | ["gather"] | ["fuel"] | ["hint"] | ["next"] | ["prestige"]
+        | ["ignite"] | ["quit"] | ["reset"] | ["help"] | ["legend"]
+        | ["ledger"] | ["graph"] | ["records"] | ["beacon"] | ["salvage"] => Bool.True
+        ["advance", n] => match parse_canonical_u64(n) {
+            Ok(v) => v >= 1 and v <= 60
+            Err(_) => Bool.False
+        }
+        ["salvage", n] => match parse_canonical_u64(n) {
+            Ok(v) => v >= 1 and v <= 20
+            Err(_) => Bool.False
+        }
+        ["seed", n] => match parse_canonical_u64(n) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+        ["build", item] => item == "kiln" or item == "bellows" or item == "trap" or item == "hut" or item == "smelter" or item == "forge"
+        ["craft", item] => item == "iron" or item == "glass" or item == "coil"
+        ["trade", item] => item == "relic" or item == "iron"
+        ["scout", depth] => depth == "short" or depth == "deep"
+        ["beacon", part] => part == "frame" or part == "lens" or part == "core"
+        ["assign", role] => role == "gather" or role == "fuel" or role == "smith" or role == "scout" or role == "idle"
+        ["assign", role, n] => {
+            role_ok = role == "gather" or role == "fuel" or role == "smith" or role == "scout" or role == "idle"
+            n_ok = match parse_canonical_u64(n) {
+                Ok(v) => v >= 1 and v <= 8
+                Err(_) => Bool.False
+            }
+            role_ok and n_ok
+        }
+        _ => Bool.False
+    }
+}
+
+error_text : Str, List(Str) -> Str
+error_text = |cmd, parts| {
+    match parts {
+        ["build"] | ["build", _] => "ERROR: Usage: build kiln|bellows|trap|hut|smelter|forge"
+        ["craft"] | ["craft", _] => "ERROR: Usage: craft iron|glass|coil"
+        ["trade"] | ["trade", _] => "ERROR: Usage: trade relic|iron"
+        ["assign"] | ["assign", _] | ["assign", _, _] => "ERROR: Usage: assign <gather|fuel|smith|scout|idle> [1..8]"
+        ["scout", _] => "ERROR: Usage: scout [short|deep]"
+        ["beacon", _] => "ERROR: Usage: beacon frame|lens|core"
+        ["advance", _] => "ERROR: Usage: advance <1..60>"
+        ["salvage", _] => "ERROR: Usage: salvage [1..20]"
+        ["seed"] | ["seed", _] => "ERROR: Usage: seed <non-negative integer>"
+        _ => "ERROR: Unknown command '${cmd}'. Type 'help', or 'hint' for the next goal."
     }
 }
 
@@ -502,7 +667,15 @@ dispatch = |m, cmd, parts| {
         { ..m, inspect: "", notice: "Returned to hearth view." }
     } else if is_lost(m) and cmd != "hint" and cmd != "next" {
         # Lost run: only inspection, hint/next, reset, and seed still work.
-        { ..m, inspect: "", notice: "ASH COLD - RUN LOST (grade F). 'reset' restarts, prestige kept; 'seed <n>' starts fresh." }
+        { ..m, inspect: "", notice: "ASH COLD - RUN LOST (grade F). 'reset' restarts eased (relief +1), hint debt kept; 'seed <n>' starts fresh." }
+    } else if m.ended and cmd != "hint" and cmd != "next" {
+        # Quit run: only inspection, hint/next, reset, and seed still work.
+        { ..m, inspect: "", notice: "RUN ENDED by quit. 'reset' restarts, hint debt kept; 'seed <n>' starts fresh." }
+    } else if m.warmth == 0 and cmd != "stoke" and cmd != "hint" and cmd != "next" and cmd != "quit" {
+        # Cold hearth stops ALL active work, not just idle production:
+        # building/crafting/trading cold used to progress the workshop
+        # for free while gather/advance were blocked.
+        { ..m, inspect: "", notice: "Hearth is cold - idle work stopped. 'stoke' relights for ${relight_cost(m).to_str()} embers (have ${m.embers.to_str()})." }
     } else {
         # Clear inspect screen on active commands
         active = if m.inspect != "" { { ..m, inspect: "" } } else { m }
@@ -536,14 +709,26 @@ dispatch = |m, cmd, parts| {
             ["beacon", part] => do_beacon_part(active, part)
             ["ignite"] => do_ignite(active)
             ["prestige"] => do_prestige(active)
-            ["hint"] => { ..active, notice: hint_text(active) }
+            ["hint"] => {
+                # Assist debt: each hint costs 1 debt (-25 score), capped.
+                # Debt survives reset/restart/quit/seed/prestige/restore.
+                debt2 = if active.hint_debt >= max_hint_debt { max_hint_debt } else { active.hint_debt + 1 }
+                {
+                    ..active,
+                    hint_debt: debt2,
+                    notice: "${hint_text(active)} (hint debt ${debt2.to_str()}/${max_hint_debt.to_str()}, -${(debt2 * 25).to_str()} score)",
+                }
+            }
             ["next"] => do_next(active)
-            ["seed"] => { ..active, notice: "Current seed is ${active.seed.to_str()}. Use 'seed <n>' to restart." }
-            ["build"] => { ..active, notice: "Usage: build kiln|bellows|trap|hut|smelter|forge" }
-            ["craft"] => { ..active, notice: "Usage: craft iron|glass|coil" }
-            ["trade"] => { ..active, notice: "Usage: trade relic|iron" }
-            ["assign"] => { ..active, notice: "Usage: assign <gather|fuel|smith|scout|idle> [n]" }
-            _ => { ..active, notice: "Unknown command '${cmd}'. Type 'help', or 'hint' for the next goal." }
+            ["quit"] => {
+                fate = if active.beacon_lit { "Beacon already lit; 'next' prestiges, 'reset' escalates." } else { "Run forfeited (grade F)." }
+                {
+                    ..active,
+                    ended: Bool.True,
+                    notice: "QUIT. ${fate} Hint debt ${active.hint_debt.to_str()} kept; 'reset' restarts, 'seed <n>' starts fresh.",
+                }
+            }
+            _ => { ..active, notice: "ERROR: Unknown command '${cmd}'. Type 'help', or 'hint' for the next goal." }
         }
     }
 }
@@ -1202,7 +1387,7 @@ do_beacon_part = |m, part| {
 do_ignite : Model -> Model
 do_ignite = |m| {
     if m.beacon_lit {
-        { ..m, notice: "The Signal Beacon already burns bright! [next] starts a prestige run." }
+        { ..m, notice: "The Signal Beacon already burns bright! 'next' starts a prestige run." }
     } else if !m.beacon_frame or !m.beacon_lens or !m.beacon_core {
         { ..m, notice: "Install frame, lens, and core before igniting the Beacon." }
     } else if m.warmth < ignite_warmth_req(m) {
@@ -1220,7 +1405,7 @@ do_ignite = |m| {
         }
         m2 = {
             ..m1,
-            notice: "VICTORY! Grade ${grade_of(m1)}, score ${score_of(m1).to_str()}, ticks ${m.eng.ticks.to_str()}. [next] = prestige ${(m.prestige + 1).to_str()}: colder ash, ignite at ${ignite_req_for(m.prestige + 1).to_str()} warmth. Or keep playing.",
+            notice: "VICTORY! Grade ${grade_of(m1)}, score ${score_of(m1).to_str()}, ticks ${m.eng.ticks.to_str()}. 'next' = prestige ${(m.prestige + 1).to_str()}: colder ash, ignite at ${ignite_req_for(m.prestige + 1).to_str()} warmth. Or keep playing.",
         }
         push_event(m2, "SIGNAL BEACON LIT! Victory #${vc.to_str()} recorded.")
     }
@@ -1232,18 +1417,23 @@ do_prestige = |m| {
         { ..m, notice: "Prestige unlocks after 'ignite'. ${hint_text(m)}" }
     } else {
         next_p = m.prestige + 1
-        base = fresh_run(m.seed, next_p, m.victory_count)
+        base = fresh_run(m.seed, next_p, m.victory_count, 0)
         # Offset the expedition RNG per prestige level, so the same seed
         # does not replay the identical scout sequence every run.
         rng2 = List.fold(List.repeat(0.U8, next_p), base.rng, |r, _| step_rng(r))
         {
             ..base,
             rng: rng2,
+            hint_debt: m.hint_debt,
+            losses: m.losses,
             command_log: m.command_log,
             base_prestige: m.base_prestige,
             base_victory: m.base_victory,
+            base_hint_debt: m.base_hint_debt,
+            base_relief: m.base_relief,
+            base_losses: m.base_losses,
             events: ["Prestige ${next_p.to_str()}: A stronger ember endures in the dark."],
-            notice: "Prestige ${next_p.to_str()} begun! Warmth ${base.warmth.to_str()}, colder ash, relight ${relight_cost(base).to_str()} embers, ignite at ${ignite_warmth_req(base).to_str()} warmth. [hint] for goal.",
+            notice: "Prestige ${next_p.to_str()} begun! Warmth ${base.warmth.to_str()}, colder ash, relight ${relight_cost(base).to_str()} embers, ignite at ${ignite_warmth_req(base).to_str()} warmth. 'hint' for goal.",
         }
     }
 }
@@ -1255,6 +1445,8 @@ do_next : Model -> Model
 do_next = |m| {
     if m.beacon_lit {
         do_prestige(m)
+    } else if m.ended {
+        { ..m, notice: "Run ended by quit. 'reset' restarts, hint debt kept; 'seed <n>' starts fresh." }
     } else {
         { ..m, notice: "Next run unlocks after igniting the Beacon. ${hint_text(m)}" }
     }
@@ -1264,7 +1456,9 @@ do_next = |m| {
 goal_text : Model -> Str
 goal_text = |m| {
     if is_lost(m) {
-        "RUN LOST - 'reset' (prestige kept) or 'seed <n>'"
+        "RUN LOST - 'reset' (eased, debt kept) or 'seed <n>'"
+    } else if m.ended and !m.beacon_lit {
+        "RUN ENDED - 'reset' (debt kept) or 'seed <n>'"
     } else if m.beacon_lit {
         "'next' prestige run, or raise score"
     } else if !m.eng.kiln {
@@ -1287,7 +1481,9 @@ hint_text = |m| {
     irn = hearth_bal(m.bank, "IRN")
     scr = hearth_bal(m.bank, "SCR")
     if is_lost(m) {
-        "Hint: RUN LOST (grade F) - cold hearth, embers ${m.embers.to_str()}/${relight_cost(m).to_str()}. 'reset' restarts with prestige/victories kept; 'seed <n>' starts fresh."
+        "Hint: RUN LOST (grade F) - cold hearth, embers ${m.embers.to_str()}/${relight_cost(m).to_str()}. 'reset' restarts eased (relief +1), hint debt kept; 'seed <n>' starts fresh."
+    } else if m.ended and !m.beacon_lit {
+        "Hint: run ended by quit (grade F). 'reset' restarts with hint debt kept; 'seed <n>' starts fresh."
     } else if m.beacon_lit {
         "Hint: Beacon lit! 'next' starts prestige ${(m.prestige + 1).to_str()} (colder ash, ignite at ${ignite_req_for(m.prestige + 1).to_str()} warmth); or keep playing for score."
     } else if m.warmth == 0 {
@@ -1357,7 +1553,11 @@ hint_text = |m| {
 danger_text : Model -> Str
 danger_text = |m| {
     if is_lost(m) {
-        "! DANGER: ASH COLD - RUN LOST. 'reset' (prestige kept) or 'seed <n>'."
+        "! DANGER: ASH COLD - RUN LOST. 'reset' (eased, debt kept) or 'seed <n>'."
+    } else if m.ended and !m.beacon_lit {
+        "! DANGER: run ended by quit (grade F). 'reset' or 'seed <n>'."
+    } else if m.ended {
+        ""
     } else if m.warmth == 0 {
         "! DANGER: hearth cold - 'stoke' relights for ${relight_cost(m).to_str()} embers (have ${m.embers.to_str()})."
     } else if m.warmth <= 12 and m.embers < relight_cost(m) {
@@ -1365,20 +1565,127 @@ danger_text = |m| {
     } else if m.warmth <= 12 {
         "! DANGER: warmth low (${m.warmth.to_str()}/${m.max_warmth.to_str()}) - stoke soon; gather/scout chill."
     } else if m.eng.kiln and m.eng.fuel == 0 and m.eng.wood == 0 {
-        "! WARNING: no fuel or wood - kiln idle; 'gather' then 'fuel'."
+        "! DANGER: no fuel or wood - kiln idle; 'gather' then 'fuel'."
     } else if m.eng.kiln and m.eng.fuel == 0 {
-        "! WARNING: fuel empty - kiln idle; 'fuel' (1 wood -> 4 fuel)."
+        "! DANGER: fuel empty - kiln idle; 'fuel' (1 wood -> 4 fuel)."
     } else {
         ""
     }
 }
 
 # Declared button row for host default-controls decks, the text box, and
-# Quake-style terminals: each [label] is the verbatim command, and
-# canonical_cmd also accepts the bracketed/capitalised label itself, so
-# every surface sends the same canonical tape entry.
-button_row : Str
-button_row = "Buttons: [stoke] [gather] [fuel] [hint] [next] [reset]"
+# Quake-style terminals: each label is the verbatim plain command to send
+# (no brackets/capitals), state-aware with no dead buttons: unaffordable,
+# capped, locked, or cold-blocked actions are omitted. Bracketed and
+# capitalised spellings are still accepted as input aliases.
+button_candidates : Model -> List(Str)
+button_candidates = |m| {
+    scr = hearth_bal(m.bank, "SCR")
+    irn = hearth_bal(m.bank, "IRN")
+    gls = hearth_bal(m.bank, "GLS")
+    col = hearth_bal(m.bank, "COL")
+    rel = hearth_bal(m.bank, "REL")
+    if m.ended and m.beacon_lit {
+        ["next", "reset", "hint", "help"]
+    } else if is_lost(m) or m.ended {
+        ["reset", "hint", "help"]
+    } else if m.warmth == 0 {
+        # Cold: only relight (when affordable), prestige, and meta work.
+        List.concat(
+            List.concat(
+                if m.beacon_lit { ["next"] } else { [] },
+                if m.embers >= relight_cost(m) { ["stoke"] } else { [] },
+            ),
+            ["hint", "reset", "help"],
+        )
+    } else {
+        primary = List.concat(
+            List.concat(
+                List.concat(
+                    if m.beacon_lit { ["next"] } else { [] },
+                    if !m.beacon_lit and m.beacon_frame and m.beacon_lens and m.beacon_core and m.warmth >= ignite_warmth_req(m) and m.eng.fuel >= 2 { ["ignite"] } else { [] },
+                ),
+                List.concat(
+                    List.concat(
+                        if m.phase >= 4 and !m.beacon_frame and irn >= 5 and scr >= 6 { ["beacon frame"] } else { [] },
+                        if m.phase >= 4 and !m.beacon_lens and gls >= 3 and rel >= 2 { ["beacon lens"] } else { [] },
+                    ),
+                    if m.phase >= 4 and !m.beacon_core and col >= 2 and rel >= 2 { ["beacon core"] } else { [] },
+                ),
+            ),
+            List.concat(
+                List.concat(
+                    List.concat(
+                        if !m.eng.kiln and m.eng.ore >= 6 and m.eng.wood >= 4 { ["build kiln"] } else { [] },
+                        if m.eng.kiln and m.forges == 0 and irn >= 4 and scr >= 6 { ["build forge"] } else { [] },
+                    ),
+                    List.concat(
+                        if m.eng.kiln and !m.eng.bellows and avail_ingots(m) >= 4 { ["build bellows"] } else { [] },
+                        if m.eng.kiln and m.huts < max_huts and scr >= 5 and irn >= 1 { ["build hut"] } else { [] },
+                    ),
+                ),
+                List.concat(
+                    List.concat(
+                        if m.eng.kiln and m.smelters < max_smelters and avail_ingots(m) >= 4 and scr >= 4 { ["build smelter"] } else { [] },
+                        if m.eng.kiln and m.traps < max_traps and scr >= 3 { ["build trap"] } else { [] },
+                    ),
+                    List.concat(
+                        if m.phase >= 3 and m.warmth >= 20 and irn >= 2 and scr >= 2 { ["scout deep"] } else { [] },
+                        if m.phase >= 3 and m.warmth >= 12 and irn >= 1 { ["scout short"] } else { [] },
+                    ),
+                ),
+            ),
+        )
+        crafts = List.concat(
+            List.concat(
+                if m.forges > 0 and irn >= 2 and gls >= 2 { ["craft coil"] } else { [] },
+                if m.forges > 0 and irn >= 1 and scr >= 2 { ["craft glass"] } else { [] },
+            ),
+            if m.eng.kiln and avail_ingots(m) >= 2 and scr >= 2 { ["craft iron"] } else { [] },
+        )
+        core = List.concat(
+            List.concat(
+                ["gather"],
+                if m.eng.fuel > 0 or m.eng.wood > 0 { ["stoke"] } else { [] },
+            ),
+            List.concat(
+                List.concat(
+                    if m.eng.wood > 0 { ["fuel"] } else { [] },
+                    if m.phase >= 2 { ["advance 4"] } else { [] },
+                ),
+                ["hint", "reset"],
+            ),
+        )
+        extras = List.concat(
+            List.concat(
+                if workers_idle(m) > 0 { ["assign gather 1"] } else { [] },
+                if rel >= 1 { ["trade relic"] } else { [] },
+            ),
+            List.concat(
+                List.concat(
+                    if scr >= 4 { ["trade iron"] } else { [] },
+                    if avail_ingots(m) >= 1 { ["salvage 1"] } else { [] },
+                ),
+                ["help"],
+            ),
+        )
+        List.concat(List.concat(primary, crafts), List.concat(core, extras))
+    }
+}
+
+button_row : Model -> Str
+button_row = |m| {
+    # Greedily keep priority candidates while the row fits 78 cols.
+    chosen = List.fold(button_candidates(m), [], |acc, cand| {
+        trial = List.append(acc, cand)
+        if List.len(Str.to_utf8("Buttons: ${Str.join_with(trial, " | ")}")) <= 78 {
+            trial
+        } else {
+            acc
+        }
+    })
+    "Buttons: ${Str.join_with(chosen, " | ")}"
+}
 
 # ---------------------------------------------------------------------------
 # Escape-Free ASCII Views (0x1B-free, every line <= 78 cols)
@@ -1437,15 +1744,15 @@ view = |m| {
     if m.inspect == "records" {
         records(m)
     } else if m.inspect == "help" {
-        "${view_help(m)}\n${button_row}"
+        "${view_help(m)}\n${button_row(m)}"
     } else if m.inspect == "legend" {
-        "${view_legend(m)}\n${button_row}"
+        "${view_legend(m)}\n${button_row(m)}"
     } else if m.inspect == "ledger" {
-        "${view_ledger(m)}\n${button_row}"
+        "${view_ledger(m)}\n${button_row(m)}"
     } else if m.inspect == "beacon" {
-        "${view_beacon(m)}\n${button_row}"
+        "${view_beacon(m)}\n${button_row(m)}"
     } else if m.inspect == "graph" {
-        "${view_graph(m)}\n${button_row}"
+        "${view_graph(m)}\n${button_row(m)}"
     } else {
         view_main(m)
     }
@@ -1464,9 +1771,13 @@ header_lines : Model -> List(Str)
 header_lines = |m| {
     ok = if Currency.conserved(m.bank) { "OK" } else { "ERR" }
     pt = if m.prestige > 0 { " P${m.prestige.to_str()}" } else { "" }
+    danger = if danger_text(m) == "" { "DANGER: none" } else { danger_text(m) }
     [
         "=== EMBER ENGINE ===  Phase ${phase_title(m.phase)}${pt}  [seed ${m.seed.to_str()}]",
         "Warmth ${warmth_bar(m.warmth, m.max_warmth)} ${m.warmth.to_str()}/${m.max_warmth.to_str()} | Embers ${m.embers.to_str()} | Ticks ${m.eng.ticks.to_str()} | Ledger ${ok}",
+        clip_ascii("SCORE: ${score_of(m).to_str()} GRADE: ${grade_of(m)} HINT-DEBT: ${m.hint_debt.to_str()}/${max_hint_debt.to_str()}", 78),
+        clip_ascii("GOAL: ${goal_text(m)}", 78),
+        clip_ascii(danger, 78),
     ]
 }
 
@@ -1503,8 +1814,7 @@ hearth_art = |m| {
 
 view_main : Model -> Str
 view_main = |m| {
-    score_line = clip_ascii("Score ${score_of(m).to_str()} | Grade ${grade_of(m)} | Goal: ${goal_text(m)}", 78)
-    base = List.concat(List.append(header_lines(m), score_line), hearth_art(m))
+    base = List.concat(header_lines(m), hearth_art(m))
     r_line = "Ore ${m.eng.ore.to_str()} | Wood ${m.eng.wood.to_str()} | Fuel ${m.eng.fuel.to_str()} | Ingots ${avail_ingots(m).to_str()} (life ${m.eng.total.to_str()}/20)"
     b1 = List.concat(base, ["", r_line])
 
@@ -1535,10 +1845,10 @@ view_main = |m| {
         b3
     }
 
-    b5 = if danger_text(m) == "" { b4 } else { List.append(b4, danger_text(m)) }
+    b5 = b4
     notice_lines = wrap_line("> ${m.notice}", 76)
-    hint = if is_lost(m) {
-        "Cmd: reset (prestige kept) | seed <n> | hint | help"
+    hint = if is_lost(m) or (m.ended and !m.beacon_lit) {
+        "Cmd: reset (eased, debt kept) | seed <n> | hint | help"
     } else if m.beacon_lit {
         "Cmd: next (prestige run) | keep playing | hint | reset | help"
     } else if m.phase == 1 {
@@ -1550,7 +1860,7 @@ view_main = |m| {
     } else {
         "Cmd: beacon frame|lens|core | ignite | next | scout | hint | help"
     }
-    tail = List.concat(notice_lines, [hint, button_row])
+    tail = List.concat(notice_lines, [hint, button_row(m)])
     Str.join_with(List.concat(List.append(b5, ""), tail), "\n")
 }
 
@@ -1574,11 +1884,14 @@ view_help = |m| {
             "  trade relic|iron        1 REL->4 SCR+1 GLS | 4 SCR->1 IRN",
             "  beacon frame|lens|core  Escrow Signal Beacon parts (Phase IV)",
             "  ignite | next           Light Beacon to win; next = prestige run",
-            "  cold hearth             'stoke' relights for embers (5+prestige);",
-            "                          cold with too few embers = RUN LOST (F)",
-            "  hint (h)                Name the exact next objective command",
-            "  reset                   Restart run, prestige/victories kept",
-            "  seed <n>                Fresh deterministic seed (prestige cleared)",
+            "  cold hearth             All work stops; 'stoke' relights for",
+            "                          embers (5+prestige); too few = LOST (F)",
+            "  hint (h)                Next objective (+1 hint debt, -25 score;",
+            "                          debt survives reset/quit/seed/restore)",
+            "  quit                    Forfeit run (grade F unless Beacon lit)",
+            "  reset                   Restart: loss eases (relief+1), win",
+            "                          escalates (prestige+1), debt kept",
+            "  seed <n>                Fresh seed (prestige cleared, debt kept)",
             "  ledger | beacon | graph | legend | records | help",
         ],
     )
@@ -1668,14 +1981,19 @@ score_of = |m| {
     base = m.eng.total * 10 + m.expeditions * 50 + m.relics_found * 40
     parts = (if m.beacon_frame { 150 } else { 0 }) + (if m.beacon_lens { 150 } else { 0 }) + (if m.beacon_core { 150 } else { 0 })
     win_bonus = (if m.beacon_lit { 1000 } else { 0 }) + m.victory_count * 500 + m.prestige * 250
-    base + parts + win_bonus
+    # Assist/loss debt is priced into score: -25 per hint (cap 20),
+    # -50 per lost run (penalty capped at 4 losses).
+    penalty = m.hint_debt * 25 + (if m.losses > 4 { 4 } else { m.losses }) * 50
+    sub_clamp(base + parts + win_bonus, penalty)
 }
 
 # Grade from this run's score (prestige/victory carry-over excluded, so a
-# fresh prestige run starts ungraded again). A lost run grades F.
+# fresh prestige run starts ungraded again; hint/loss debt included).
+# A lost or quit-forfeited run grades F. Bands: D 100 (early workshop),
+# C 550, B 1100, A 1800 (typical win), S 2400 (strong win).
 grade_of : Model -> Str
 grade_of = |m| {
-    if is_lost(m) {
+    if is_lost(m) or (m.ended and !m.beacon_lit) {
         "F"
     } else {
         pts = sub_clamp(score_of(m), m.prestige * 250 + m.victory_count * 500)
@@ -1683,7 +2001,7 @@ grade_of = |m| {
         else if pts >= 1800 { "A" }
         else if pts >= 1100 { "B" }
         else if pts >= 550 { "C" }
-        else if pts >= 150 { "D" }
+        else if pts >= 100 { "D" }
         else { "-" }
     }
 }
@@ -1723,7 +2041,7 @@ records : Model -> Str
 records = |m| {
     pts = score_of(m)
     conserved = Currency.conserved(m.bank)
-    outcome = if m.beacon_lit { "won" } else if is_lost(m) { "lost" } else { "in_progress" }
+    outcome = if m.beacon_lit { "won" } else if is_lost(m) or m.ended { "lost" } else { "in_progress" }
     eng_tok = engine_snapshot_str(m)
     summary = "Ember Engine phase ${m.phase.to_str()} (${phase_name(m.phase)}), ingots ${m.eng.total.to_str()}, expeditions ${m.expeditions.to_str()}, beacon_lit=${bool_json(m.beacon_lit)}, score ${pts.to_str()}, grade ${grade_of(m)}, outcome ${outcome}"
     app_result = Str.join_with([
@@ -1773,7 +2091,11 @@ records = |m| {
         "\"victory_count\":${m.victory_count.to_str()}",
         "\"score\":${pts.to_str()}",
         "\"grade\":${JsonText.quote(grade_of(m))}",
-        "\"lost\":${bool_json(is_lost(m))}",
+        "\"lost\":${bool_json(is_lost(m) or (m.ended and !m.beacon_lit))}",
+        "\"hint_debt\":${m.hint_debt.to_str()}",
+        "\"relief\":${m.relief.to_str()}",
+        "\"losses\":${m.losses.to_str()}",
+        "\"ended\":${bool_json(m.ended)}",
         "\"relight_cost\":${relight_cost(m).to_str()}",
         "\"conserved\":${bool_json(conserved)}",
         "\"engine_snapshot\":${JsonText.quote(eng_tok)}",
@@ -1784,20 +2106,63 @@ records = |m| {
 
 # ---------------------------------------------------------------------------
 # Canonical Versioned Snapshot / Restore
-# EE1:<seed>:<count>:<tape> normally; EE2:<seed>:<base_prestige>:
-# <base_victory>:<count>:<tape> only after a full-tape reset moved
-# prestige/victories into the header. Legacy EE1 tapes (including alias
-# spellings) restore exactly as before.
+# EE1:<seed>:<count>:<tape> normally (fresh/legacy snapshots byte-identical);
+# EE2:<seed>:<base_prestige>:<base_victory>:<count>:<tape> after a full-tape
+# reset moved prestige/victories into the header; EE3 adds
+# <base_hint_debt>:<base_relief>:<base_losses> when assist/loss carry-over
+# must survive a cleared tape (seed/full reset). Legacy EE1/EE2 tapes
+# (including alias spellings) restore exactly as before. Header carry-over
+# is tightly bounded (prestige/victory <= 100, debt <= 20, relief <= 3,
+# losses <= 20) and the replayed snapshot must match the canonicalised
+# tape, so tampered headers/tapes fall back to init(0).
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
 snapshot = |m| {
     count = List.len(m.command_log)
     tape = Str.join_with(m.command_log, ";")
-    if m.base_prestige > 0 or m.base_victory > 0 {
+    if m.base_hint_debt > 0 or m.base_relief > 0 or m.base_losses > 0 {
+        "EE3:${m.seed.to_str()}:${m.base_prestige.to_str()}:${m.base_victory.to_str()}:${m.base_hint_debt.to_str()}:${m.base_relief.to_str()}:${m.base_losses.to_str()}:${count.to_str()}:${tape}"
+    } else if m.base_prestige > 0 or m.base_victory > 0 {
         "EE2:${m.seed.to_str()}:${m.base_prestige.to_str()}:${m.base_victory.to_str()}:${count.to_str()}:${tape}"
     } else {
         "EE1:${m.seed.to_str()}:${count.to_str()}:${tape}"
+    }
+}
+
+# Replay a validated tape from a base model; the result is accepted only
+# if its snapshot reproduces the canonicalised tape under the same header.
+replay_tape : Model, Str, U64, Str -> Model
+replay_tape = |start, header, count, tape| {
+    if count == 0 {
+        if tape == "" and snapshot(start) == "${header}0:" { start } else { init(0) }
+    } else {
+        cmds = Str.split_on(tape, ";")
+        if List.len(cmds) != count or List.any(cmds, |c| c == "" or List.len(Str.to_utf8(c)) > 40) {
+            init(0)
+        } else {
+            replayed = List.fold(cmds, start, |acc, cmd| update(acc, 1, cmd))
+            # Legacy tapes recorded aliases verbatim ("s", "inv", "wait");
+            # replay now records canonical spellings, so compare against
+            # the canonicalised tape. Tampered/junk tapes still mismatch
+            # (junk is an unrecorded ERROR, so its replay log is shorter).
+            canonical_tape = Str.join_with(List.map(cmds, canonical_cmd), ";")
+            if snapshot(replayed) == "${header}${count.to_str()}:${canonical_tape}" { replayed } else { init(0) }
+        }
+    }
+}
+
+base_model : U64, U64, U64, U64, U64, U64 -> Model
+base_model = |seed, base_p, base_v, base_debt, base_relief, base_losses| {
+    {
+        ..fresh_run(seed, base_p, base_v, base_relief),
+        hint_debt: base_debt,
+        losses: base_losses,
+        base_prestige: base_p,
+        base_victory: base_v,
+        base_hint_debt: base_debt,
+        base_relief,
+        base_losses,
     }
 }
 
@@ -1806,55 +2171,50 @@ restore = |raw| {
     match Str.split_on(raw, ":") {
         ["EE1", seed_str, count_str, tape] => {
             match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
+                (Ok(seed), Ok(count)) =>
                     if seed >= max_seed or count > max_command_log {
                         init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
                     } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            # Legacy tapes recorded aliases verbatim ("s",
-                            # "inv", "wait"); replay now records canonical
-                            # spellings, so compare against the canonicalised
-                            # tape. Tampered tapes still mismatch.
-                            canonical_tape = Str.join_with(List.map(cmds, canonical_cmd), ";")
-                            if snapshot(replayed) == "EE1:${seed_str}:${count_str}:${canonical_tape}" { replayed } else { init(0) }
-                        }
+                        replay_tape(init(seed), "EE1:${seed_str}:", count, tape)
                     }
-                }
                 _ => init(0)
             }
         }
         ["EE2", seed_str, prestige_str, victory_str, count_str, tape] => {
             match (parse_canonical_u64(seed_str), parse_canonical_u64(prestige_str), parse_canonical_u64(victory_str), parse_canonical_u64(count_str)) {
-                (Ok(seed), Ok(base_p), Ok(base_v), Ok(count)) => {
-                    if seed >= max_seed or base_p > 1000 or base_v > 1000 or count > max_command_log {
+                (Ok(seed), Ok(base_p), Ok(base_v), Ok(count)) =>
+                    if seed >= max_seed or base_p > 100 or base_v > 100 or count > max_command_log {
                         init(0)
-                    } else if count == 0 {
+                    } else if count == 0 and tape == "" {
+                        # Preserve the legacy full-tape-reset notice.
                         kept = if base_p > 0 { ", prestige ${base_p.to_str()} kept" } else { "" }
                         start = {
-                            ..fresh_run(seed, base_p, base_v),
-                            base_prestige: base_p,
-                            base_victory: base_v,
-                            notice: "Hearth reset (seed ${seed.to_str()}${kept}). [hint] names the goal.",
+                            ..base_model(seed, base_p, base_v, 0, 0, 0),
+                            notice: "Hearth reset (seed ${seed.to_str()}${kept}). 'hint' names the goal.",
                         }
-                        if tape == "" and snapshot(start) == raw { start } else { init(0) }
+                        if snapshot(start) == raw { start } else { init(0) }
                     } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            start = { ..fresh_run(seed, base_p, base_v), base_prestige: base_p, base_victory: base_v }
-                            replayed = List.fold(cmds, start, |acc, cmd| update(acc, 1, cmd))
-                            canonical_tape = Str.join_with(List.map(cmds, canonical_cmd), ";")
-                            if snapshot(replayed) == "EE2:${seed_str}:${prestige_str}:${victory_str}:${count_str}:${canonical_tape}" { replayed } else { init(0) }
-                        }
+                        replay_tape(base_model(seed, base_p, base_v, 0, 0, 0), "EE2:${seed_str}:${prestige_str}:${victory_str}:", count, tape)
                     }
-                }
+                _ => init(0)
+            }
+        }
+        ["EE3", seed_str, prestige_str, victory_str, debt_str, relief_str, losses_str, count_str, tape] => {
+            match (parse_canonical_u64(seed_str), parse_canonical_u64(prestige_str), parse_canonical_u64(victory_str), parse_canonical_u64(debt_str), parse_canonical_u64(relief_str), parse_canonical_u64(losses_str), parse_canonical_u64(count_str)) {
+                (Ok(seed), Ok(base_p), Ok(base_v), Ok(base_debt), Ok(base_relief), Ok(base_losses), Ok(count)) =>
+                    if seed >= max_seed or base_p > 100 or base_v > 100 or base_debt > max_hint_debt or base_relief > max_relief or base_losses > max_losses or count > max_command_log {
+                        init(0)
+                    } else if count == 0 and tape == "" {
+                        kept = if base_p > 0 { ", prestige ${base_p.to_str()} kept" } else { "" }
+                        debt = if base_debt > 0 { " Hint debt ${base_debt.to_str()} kept." } else { "" }
+                        start = {
+                            ..base_model(seed, base_p, base_v, base_debt, base_relief, base_losses),
+                            notice: "Hearth reset (seed ${seed.to_str()}${kept}).${debt} 'hint' names the goal.",
+                        }
+                        if snapshot(start) == raw { start } else { init(0) }
+                    } else {
+                        replay_tape(base_model(seed, base_p, base_v, base_debt, base_relief, base_losses), "EE3:${seed_str}:${prestige_str}:${victory_str}:${debt_str}:${relief_str}:${losses_str}:", count, tape)
+                    }
                 _ => init(0)
             }
         }
@@ -1879,7 +2239,11 @@ same_model = |a, b| {
         a.warmth == b.warmth and
         a.embers == b.embers and
         a.beacon_lit == b.beacon_lit and
-        a.prestige == b.prestige
+        a.prestige == b.prestige and
+        a.hint_debt == b.hint_debt and
+        a.relief == b.relief and
+        a.losses == b.losses and
+        a.ended == b.ended
 }
 
 escape_free_and_narrow : Str -> Bool
@@ -1891,7 +2255,7 @@ escape_free_and_narrow = |text| {
 }
 
 # ---------------------------------------------------------------------------
-# Expect Tests (53 expect blocks)
+# Expect Tests (61 expect blocks)
 # ---------------------------------------------------------------------------
 
 # 1. Init invariants: phase 1, warmth > 0, conserved bank, valid EE1 engine snapshot.
@@ -2169,7 +2533,7 @@ expect {
         Str.contains(records(base), "\"outcome\":\"won\"") and
         Str.contains(base.notice, "VICTORY! Grade ") and
         Str.contains(records(base), "\"grade\":\"") and
-        Str.contains(view(base), "Grade ${grade_of(base)}") and
+        Str.contains(view(base), "GRADE: ${grade_of(base)}") and
         Currency.conserved(base.bank) and
         after_p.prestige == 1 and after_p.victory_count == 1 and after_p.phase == 1 and
         !after_p.beacon_lit and Currency.conserved(after_p.bank)
@@ -2267,9 +2631,11 @@ expect {
 # 37. Button row + live score/goal are declared in the main and help views.
 expect {
     v = view(init(0))
-    Str.contains(v, "Buttons: [stoke] [gather] [fuel] [hint] [next] [reset]") and
-        Str.contains(v, "Score 0 | Grade - | Goal: build kiln (ore 0/6 wood 0/4)") and
-        Str.contains(view(update(init(0), 1, "help")), "Buttons: [stoke] [gather] [fuel] [hint] [next] [reset]") and
+    Str.contains(v, "Buttons: gather | hint | reset | help") and
+        Str.contains(v, "SCORE: 0 GRADE: - HINT-DEBT: 0/20") and
+        Str.contains(v, "GOAL: build kiln (ore 0/6 wood 0/4)") and
+        Str.contains(v, "DANGER: none") and
+        Str.contains(view(update(init(0), 1, "help")), "Buttons: gather | hint | reset | help") and
         escape_free_and_narrow(v)
 }
 
@@ -2280,8 +2646,9 @@ expect {
     idle = play(init(0), ["g", "g", "build kiln"])
     Str.contains(view(cold), "! DANGER: hearth cold") and
         Str.contains(view(low), "! DANGER: warmth low (12/100)") and
-        Str.contains(view(idle), "! WARNING: no fuel or wood") and
-        !Str.contains(view(init(0)), "DANGER") and
+        Str.contains(view(idle), "! DANGER: no fuel or wood") and
+        Str.contains(view(init(0)), "DANGER: none") and
+        !Str.contains(view(init(0)), "! DANGER") and
         escape_free_and_narrow(view(cold))
 }
 
@@ -2296,6 +2663,8 @@ expect {
     Str.contains(h0.notice, "'gather' toward the kiln: ore 0/6, wood 0/4") and
         Str.contains(h1.notice, "'build kiln' now") and
         h1.eng.ore == ready.eng.ore and h1.warmth == ready.warmth and
+        h0.hint_debt == 1 and h1.hint_debt == 1 and
+        Str.contains(h0.notice, "hint debt 1/20, -25 score") and
         Str.contains(h2.notice, "Beacon frame needs 5 IRN + 6 SCR") and
         Str.contains(h3.notice, "'stoke' to 40+ warmth")
 }
@@ -2356,7 +2725,7 @@ expect {
 # 45. Live score/goal line tracks progress into Phase II.
 expect {
     s = play(init(0), ["g", "g", "build kiln", "g", "g", "fuel", "advance 4"])
-    Str.contains(view(s), "Score 40 | Grade - | Goal: build forge (IRN 0/4 SCR 8/6)") and
+    Str.contains(view(s), "SCORE: 40 GRADE: -") and Str.contains(view(s), "GOAL: build forge (IRN 0/4 SCR 8/6)") and
         escape_free_and_narrow(view(s))
 }
 
@@ -2375,13 +2744,14 @@ expect {
     is_lost(lost) and lost.warmth == 0 and lost.embers == 0 and
         Str.contains(lost.notice, "RUN LOST") and
         Str.contains(view(lost), "! DANGER: ASH COLD - RUN LOST") and
-        Str.contains(view(lost), "Grade F") and
+        Str.contains(view(lost), "GRADE: F") and
         Str.contains(records(lost), "\"outcome\":\"lost\"") and
         Str.contains(records(lost), "\"lost\":true") and
         blocked.eng.ore == lost.eng.ore and
         blocked_adv.eng.ticks == lost.eng.ticks and
         Str.contains(update(lost, 1, "hint").notice, "RUN LOST (grade F)") and
-        back.warmth == 20 and back.embers == 10 and !is_lost(back) and
+        back.warmth == 30 and back.embers == 15 and back.relief == 1 and
+        back.losses == 1 and !is_lost(back) and
         same_model(lost, restore(snapshot(lost))) and
         escape_free_and_narrow(view(lost))
 }
@@ -2466,4 +2836,149 @@ expect {
     Str.contains(view(low), "cold loses") and
         Str.contains(update(low, 1, "hint").notice, "loses the run") and
         escape_free_and_narrow(view(low))
+}
+
+# 53. Junk / wrong arity / out-of-range input is an ERROR with zero state
+# change: snapshot, records, and the open inspection view are untouched.
+expect {
+    base = play(init(0), ["gather", "help"])
+    junk_ok = |c| {
+        j = update(base, 1, c)
+        snapshot(j) == snapshot(base) and records(j) == records(base) and
+            j.inspect == "help" and Str.starts_with(j.notice, "ERROR:")
+    }
+    List.all(
+        ["gather junk", "build kiln extra", "advance 61", "advance x", "assign gather 99", "seed nope", "seed", "frobnicate", "reset now", "hint please", "quit now", "build rocket", "scout sideways", "beacon roof", "salvage 21", ""],
+        junk_ok,
+    )
+}
+
+# 54. Hint debt accumulates (capped), is priced into score, and survives
+# reset, quit+reset, seed, prestige, and snapshot/restore.
+expect {
+    h = play(init(0), ["hint", "hint"])
+    reset = update(h, 1, "reset")
+    quit = update(h, 1, "quit")
+    qreset = update(quit, 1, "reset")
+    seeded = update(h, 1, "seed 7")
+    capped = play(init(0), List.repeat("hint", 25))
+    lit = { ..h, beacon_lit: Bool.True, victory_count: 1 }
+    after_next = update(lit, 1, "next")
+    h.hint_debt == 2 and reset.hint_debt == 2 and
+        same_model(reset, restore(snapshot(reset))) and
+        quit.ended and grade_of(quit) == "F" and
+        Str.contains(records(quit), "\"outcome\":\"lost\"") and
+        update(quit, 1, "gather").eng.ore == 0 and
+        qreset.hint_debt == 2 and !qreset.ended and
+        seeded.hint_debt == 2 and snapshot(seeded) == "EE3:7:0:0:2:0:0:0:" and
+        restore(snapshot(seeded)).hint_debt == 2 and
+        snapshot(restore(snapshot(seeded))) == snapshot(seeded) and
+        capped.hint_debt == 20 and
+        after_next.hint_debt == 2 and after_next.prestige == 1
+}
+
+# 55. Buttons row is state-aware verbatim plain commands: no dead,
+# unaffordable, or locked labels; bracketed multiword labels canonicalise.
+expect {
+    ready = play(init(0), ["gather", "gather"])
+    cold = play(init(0), ["gather", "gather", "gather", "gather", "gather"])
+    lost = play(init(0), [
+        "gather", "gather", "gather", "gather", "gather", "stoke",
+        "gather", "gather", "gather", "stoke",
+        "gather", "gather", "gather", "stoke",
+    ])
+    lit = { ..init(0), beacon_lit: Bool.True, victory_count: 1 }
+    bracketed = update(ready, 1, "[Build Kiln]")
+    button_row(init(0)) == "Buttons: gather | hint | reset | help" and
+        button_row(ready) == "Buttons: build kiln | gather | stoke | fuel | hint | reset | trade iron | help" and
+        button_row(cold) == "Buttons: stoke | hint | reset | help" and
+        button_row(lost) == "Buttons: reset | hint | help" and
+        button_row(lit) == "Buttons: next | gather | hint | reset | help" and
+        bracketed.eng.kiln and
+        snapshot(bracketed) == "EE1:0:3:gather;gather;build kiln" and
+        escape_free_and_narrow(view(ready))
+}
+
+# 56. GOAL/DANGER/SCORE/GRADE are labelled in every view; records stays
+# pure JSON (no Buttons line) with the new carry-over fields.
+expect {
+    labelled = |v| Str.contains(v, "GOAL:") and Str.contains(v, "DANGER:") and
+        Str.contains(v, "SCORE:") and Str.contains(v, "GRADE:")
+    views = [
+        view(init(0)),
+        view(update(init(0), 1, "help")),
+        view(update(init(0), 1, "ledger")),
+        view(update(init(0), 1, "beacon")),
+        view(update(init(0), 1, "graph")),
+        view(update(init(0), 1, "legend")),
+    ]
+    List.all(views, labelled) and
+        Str.contains(records(init(0)), "\"hint_debt\":0") and
+        Str.contains(records(init(0)), "\"relief\":0") and
+        !Str.contains(records(init(0)), "Buttons:")
+}
+
+# 57. Loss eases (relief, capped) and win escalates on reset, so neither
+# identical-board victory farming nor repeated identical losses occur.
+expect {
+    lost = play(init(0), [
+        "gather", "gather", "gather", "gather", "gather", "stoke",
+        "gather", "gather", "gather", "stoke",
+        "gather", "gather", "gather", "stoke",
+    ])
+    back = update(lost, 1, "reset")
+    seeded = update(lost, 1, "seed 9")
+    capped = update({ ..lost, relief: 3 }, 1, "reset")
+    lit = { ..init(0), beacon_lit: Bool.True, victory_count: 1 }
+    escalated = update(lit, 1, "reset")
+    back.relief == 1 and back.losses == 1 and back.warmth == 30 and back.embers == 15 and
+        same_model(back, restore(snapshot(back))) and
+        seeded.relief == 1 and seeded.losses == 1 and seeded.warmth == 30 and
+        snapshot(seeded) == "EE3:9:0:0:0:1:1:0:" and
+        restore(snapshot(seeded)).relief == 1 and
+        capped.relief == 3 and capped.warmth == 50 and capped.embers == 25 and
+        escalated.prestige == 1 and escalated.warmth == 35 and escalated.embers == 25 and
+        escalated.rng != init(0).rng and Str.contains(escalated.notice, "win escalates")
+}
+
+# 58. Snapshot forgery bounds: out-of-range EE2/EE3 headers, non-canonical
+# EE3, and junk tapes fall back to init(0); fresh EE1 is byte-identical
+# and a legitimate EE3 debt tape restores exactly.
+expect {
+    zero = init(0)
+    legit = restore("EE3:0:0:0:2:0:0:1:hint")
+    snapshot(init(5)) == "EE1:5:0:" and same_model(restore("EE1:5:0:"), init(5)) and
+        legit.hint_debt == 3 and snapshot(legit) == "EE3:0:0:0:2:0:0:1:hint" and
+        same_model(restore("EE3:0:0:0:21:0:0:0:"), zero) and
+        same_model(restore("EE3:0:0:0:0:4:0:0:"), zero) and
+        same_model(restore("EE3:0:0:0:0:0:21:0:"), zero) and
+        same_model(restore("EE2:0:101:0:0:"), zero) and
+        same_model(restore("EE3:0:101:0:1:0:0:0:"), zero) and
+        same_model(restore("EE3:0:0:0:0:0:0:0:"), zero) and
+        same_model(restore("EE1:0:1:frobnicate"), zero)
+}
+
+# 59. Cold hearth blocks workshop work too (build/trade/assign), not just
+# gather/advance; stoke relights and work resumes.
+expect {
+    base = play(init(0), ["g", "g", "build kiln"])
+    cold = { ..base, warmth: 0 }
+    trap = update(cold, 1, "build trap")
+    trade = update(cold, 1, "trade iron")
+    assign = update(cold, 1, "assign gather 1")
+    relit = update(cold, 1, "stoke")
+    trap.traps == 0 and Str.contains(trap.notice, "cold") and
+        hearth_bal(trade.bank, "SCR") == hearth_bal(cold.bank, "SCR") and
+        assign.w_gather == 0 and relit.warmth == 10
+}
+
+# 60. Grade bands are reachable and hint debt moves the grade; D at 100.
+expect {
+    base = init(0)
+    strong = { ..base, beacon_lit: Bool.True, victory_count: 1, eng: { ..base.eng, total: 100 } }
+    indebted = { ..strong, hint_debt: 20 }
+    early = { ..base, eng: { ..base.eng, total: 10 } }
+    score_of(strong) == 2500 and grade_of(strong) == "A" and
+        score_of(indebted) == 2000 and grade_of(indebted) == "B" and
+        score_of(early) == 100 and grade_of(early) == "D"
 }

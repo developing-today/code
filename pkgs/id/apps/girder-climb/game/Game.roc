@@ -96,6 +96,9 @@ Model : {
     rivets : List(Pos),
     cues : List(Str),
     notice : Str,
+    hint_debt : U64,
+    relief : U64,
+    run : U64,
 }
 
 Game := {}.{
@@ -159,6 +162,18 @@ max_ticks = 1_000_000_000
 
 max_score : U64
 max_score = 1_000_000_000
+
+# Hint assist debt: each Hint adds 1 (cap below), each point shaves 150 off
+# the grade-effective score; stage clears repay 1, loop clears repay 2.
+# Debt survives restart/quit/loss and travels in snapshots, so it cannot be
+# laundered by resetting. Relief (loss easing, cap 2) likewise survives and
+# shaves 400/level off grade-effective score, so farming losses for an
+# easier board is never grade-positive.
+max_hint_debt : U64
+max_hint_debt = 6
+
+max_relief : U64
+max_relief = 2
 
 elev_min_y : I64
 elev_min_y = 6
@@ -733,6 +748,15 @@ grade_for_score = |score|
     else if score >= 3000 { "D" }
     else { "F" }
 
+effective_score : Model -> U64
+effective_score = |m| {
+    penalty = m.hint_debt * 150 + m.relief * 400
+    if m.score > penalty { m.score - penalty } else { 0 }
+}
+
+grade_for_model : Model -> Str
+grade_for_model = |m| grade_for_score(effective_score(m))
+
 start_stage : U64, U64, U64, U64, U64, U64, U64, List(Str), Str -> Model
 start_stage = |seed, rng, st, loop, lives, score, ticks, cues, notice| {
     sp = stage_spawn(st)
@@ -773,6 +797,9 @@ start_stage = |seed, rng, st, loop, lives, score, ticks, cues, notice| {
         rivets: if st == 4 { initial_rivets } else { [] },
         cues,
         notice,
+        hint_debt: 0,
+        relief: 0,
+        run: 0,
     }
 }
 
@@ -826,7 +853,7 @@ clamp_x = |x| if x < 0 { 0 } else if x >= board_w { board_w - 1 } else { x }
 
 spawn_interval : Model -> U64
 spawn_interval = |m| {
-    base = if m.stage == 1 { 15 } else if m.stage == 2 { 16 } else if m.stage == 3 { 14 } else { 18 }
+    base = (if m.stage == 1 { 15 } else if m.stage == 2 { 16 } else if m.stage == 3 { 14 } else { 18 }) + m.relief * 2
     drop = (m.loop - 1) * 3
     if base > drop + 6 { base - drop } else { 6 }
 }
@@ -1021,7 +1048,7 @@ move_spark = |m, h| {
         { hazard: { ..h, y: h.y + 1 }, rng: r1 }
     } else {
         target_dir = if m.px < h.x { -1 } else if m.px > h.x { 1 } else { h.dir }
-        dir = if (r1 % 100) < (65 + m.loop * 5) { target_dir } else { h.dir }
+        dir = if (r1 % 100) < (65 + m.loop * 5 - m.relief * 10) { target_dir } else { h.dir }
         nx = h.x + dir
         if nx < 0 or nx >= board_w {
             { hazard: { ..h, dir: 0 - dir }, rng: r1 }
@@ -1281,9 +1308,11 @@ lose_life = |m, reason| {
             ..m,
             lives: 0,
             phase: "lost",
+            paused: Bool.False,
             hammer_ticks: 0,
+            relief: if m.relief < max_relief { m.relief + 1 } else { max_relief },
             cues,
-            notice: "${reason} Game over — press r to restart.",
+            notice: "${reason} Game over - GRADE:${grade_for_model(m)} - [Next] restarts eased (relief), hint debt kept.",
         }
     } else {
         sp = stage_spawn(m.stage)
@@ -1301,7 +1330,7 @@ lose_life = |m, reason| {
             jump_over_count: 0,
             hammer_ticks: 0,
             hammer_combo: 0,
-            bonus: bonus_for_loop(m.loop),
+            bonus: bonus_for_loop(m.loop) + m.relief * 500,
             bonus_tick: 0,
             hazards: initial_hazards(m.stage, m.loop),
             cues,
@@ -1362,7 +1391,9 @@ check_stage_clear = |m|
         m
     } else if m.stage == 4 {
         if List.is_empty(m.rivets) {
-            clear_pts = 1000 * m.loop + m.bonus
+            # Relief bonus is extra time only: clear points cap at the
+            # standard loop bonus so easing cannot be farmed for score.
+            clear_pts = 1000 * m.loop + (if m.bonus < bonus_for_loop(m.loop) { m.bonus } else { bonus_for_loop(m.loop) })
             sc = add_score(m, clear_pts)
             cues = push_cue(push_cue(push_cue(push_cue(m.cues, "boss"), "explosion"), "levelup"), "score")
             next_loop = if m.loop < max_loop { m.loop + 1 } else { max_loop }
@@ -1375,16 +1406,17 @@ check_stage_clear = |m|
                 sc.score,
                 m.ticks,
                 cues,
-                "Iron Ape defeated! +${clear_pts.to_str()} — Loop ${next_loop.to_str()}! Grade:${grade_for_score(sc.score)}",
+                "Iron Ape defeated! +${clear_pts.to_str()} — Loop ${next_loop.to_str()}! GRADE:${grade_for_score(if sc.score > (if m.hint_debt >= 2 { m.hint_debt - 2 } else { 0 }) * 150 { sc.score - (if m.hint_debt >= 2 { m.hint_debt - 2 } else { 0 }) * 150 } else { 0 })}",
             )
-            { ..next_m, best_score: sc.best_score }
+            # Win escalates: relief is spent, hint debt repaid by 2.
+            { ..next_m, best_score: sc.best_score, hint_debt: if m.hint_debt >= 2 { m.hint_debt - 2 } else { 0 }, relief: 0, run: m.run }
         } else {
             m
         }
     } else {
         # Reach the captive on the summit deck!
         if m.py == 1 and m.px >= 11 and m.px <= 16 {
-            clear_pts = 500 * m.stage + m.bonus
+            clear_pts = 500 * m.stage + (if m.bonus < bonus_for_loop(m.loop) { m.bonus } else { bonus_for_loop(m.loop) })
             sc = add_score(m, clear_pts)
             cues = push_cue(push_cue(m.cues, "levelup"), "score")
             next_stage = m.stage + 1
@@ -1399,7 +1431,14 @@ check_stage_clear = |m|
                 cues,
                 "Stage cleared! +${clear_pts.to_str()} — ${stage_title(next_stage)}!",
             )
-            { ..next_m, best_score: sc.best_score }
+            {
+                ..next_m,
+                best_score: sc.best_score,
+                bonus: bonus_for_loop(m.loop) + m.relief * 500,
+                hint_debt: if m.hint_debt > 0 { m.hint_debt - 1 } else { 0 },
+                relief: m.relief,
+                run: m.run,
+            }
         } else {
             m
         }
@@ -1561,7 +1600,7 @@ tick = |m|
 danger_tag : Model -> Str
 danger_tag = |m|
     if m.phase != "playing" {
-        ""
+        "  DANGER: run over - [Next] or [Restart] starts a fresh climb (relief eases it, hint debt kept)."
     } else if List.any(m.hazards, |h| abs_i64(m.px - h.x) <= 2 and abs_i64(m.py - h.y) <= 1) {
         "  DANGER: hazard close - Jump, move, or smash it with a hammer!"
     } else if abs_i64(m.px - ape_pos(m.stage).x) <= 2 and m.py == ape_pos(m.stage).y {
@@ -1572,16 +1611,22 @@ danger_tag = |m|
         "  DANGER: Iron Ape is pounding the girders!"
     } else if m.hammer_ticks > 0 and m.hammer_ticks <= 4 {
         "  DANGER: hammer expiring - ladders unlock soon!"
+    } else if m.show_help {
+        "  DANGER: help open - world frozen; [Next] closes help."
+    } else if m.paused {
+        "  DANGER: paused - world frozen; [Next] or [Pause] resumes."
     } else {
-        ""
+        "  DANGER: none right now - keep climbing."
     }
 
 goal_line : Model -> Str
 goal_line = |m|
-    if m.stage == 4 {
-        "Goal: pull all 8 rivets (R) - ${List.len(m.rivets).to_str()} left - to drop the Iron Ape and win the loop."
+    if m.phase == "lost" {
+        "GOAL: run over - [Next] or [Restart] starts a fresh climb; final GRADE is in the header."
+    } else if m.stage == 4 {
+        "GOAL: pull all 8 rivets (R) - ${List.len(m.rivets).to_str()} left - to drop the Iron Ape and win the loop."
     } else {
-        "Goal: climb the H ladders to the captive (&) on the summit deck; dodge or Jump hazards."
+        "GOAL: climb the H ladders to the captive (&) on the summit deck; dodge or Jump hazards."
     }
 
 # Contextual, non-advancing guidance for the Hint button / word command.
@@ -1626,18 +1671,70 @@ advance_after_action = |before, after| {
     }
 }
 
+step_rng_n : U64, U64 -> U64
+step_rng_n = |rng, n|
+    if n == 0 { rng } else { step_rng_n(Rng.step(rng), n - 1) }
+
+# Fresh run after restart / loss: best, hint debt and relief survive (no
+# laundering), and the run counter reseeds hazard RNG so replaying the same
+# seed never deals the identical board twice in a row.
+fresh_run : Model -> Model
+fresh_run = |m| {
+    new_run = if m.run >= 9999 { 1 } else { m.run + 1 }
+    base = init(m.seed)
+    {
+        ..base,
+        best_score: m.best_score,
+        hint_debt: m.hint_debt,
+        relief: m.relief,
+        run: new_run,
+        rng: step_rng_n(base.rng, (new_run % 97) + 1),
+        bonus: bonus_for_loop(1) + m.relief * 500,
+        notice: if m.relief > 0 or m.hint_debt > 0 {
+            "Run ${new_run.to_str()}: relief ${m.relief.to_str()} eases spawns/clock, hint debt ${m.hint_debt.to_str()}/${max_hint_debt.to_str()} kept. Climb!"
+        } else {
+            "Run ${new_run.to_str()}: climb to the top! Jump barrels or grab an Iron Hammer [T]."
+        },
+    }
+}
+
 handle_token : Model, Str -> Model
 handle_token = |m, tok|
     if tok == "r" or tok == "R" or tok == "reset" or tok == "Reset" or tok == "RESET" or tok == "restart" or tok == "Restart" or tok == "RESTART" or tok == "[Restart]" {
-        { ..init(m.seed), best_score: m.best_score }
+        fresh_run(m)
+    } else if tok == "q" or tok == "Q" or tok == "quit" or tok == "Quit" or tok == "QUIT" or tok == "[Quit]" {
+        if m.phase == "lost" {
+            { ..m, notice: "ERROR: Already game over - [Next] or [Restart] starts a fresh climb." }
+        } else {
+            {
+                ..m,
+                lives: 0,
+                phase: "lost",
+                paused: Bool.False,
+                show_help: Bool.False,
+                hammer_ticks: 0,
+                relief: if m.relief < max_relief { m.relief + 1 } else { max_relief },
+                cues: push_cue(m.cues, "hurt"),
+                notice: "Quit - run forfeited. Hint debt kept; relief eases the next run but costs grade points.",
+            }
+        }
     } else if tok == "?" or tok == "h" or tok == "H" or tok == "help" or tok == "Help" or tok == "HELP" or tok == "[Help]" {
         { ..m, show_help: !m.show_help }
     } else if tok == "hint" or tok == "Hint" or tok == "HINT" or tok == "[Hint]" or tok == "goal" or tok == "Goal" or tok == "GOAL" {
-        { ..m, show_help: Bool.False, notice: hint_for(m) }
+        if m.hint_debt >= max_hint_debt {
+            { ..m, notice: "ERROR: Hint debt capped at ${max_hint_debt.to_str()} - clear a stage to repay 1 before asking again." }
+        } else {
+            {
+                ..m,
+                show_help: Bool.False,
+                hint_debt: m.hint_debt + 1,
+                notice: "${hint_for(m)} (hint debt ${(m.hint_debt + 1).to_str()}/${max_hint_debt.to_str()}: -150 grade pts each, stage clear repays 1, survives restart)",
+            }
+        }
     } else if tok == "next" or tok == "Next" or tok == "NEXT" or tok == "[Next]" or tok == "continue" or tok == "Continue" or tok == "CONTINUE" {
         # Continue button: restart after a loss, close help, resume, else wait one tick.
         if m.phase == "lost" {
-            { ..init(m.seed), best_score: m.best_score }
+            fresh_run(m)
         } else if m.show_help {
             { ..m, show_help: Bool.False, notice: "" }
         } else if m.paused {
@@ -1721,8 +1818,27 @@ apply_key_events = |m, keys|
         }
     )
 
+# Bracketed button labels typed in any case resolve to the declared label;
+# everything else must match a known token exactly (arity junk like
+# "left right" or "left 2" stays an unknown-command ERROR, zero change).
+normalize_token : Str -> Str
+normalize_token = |raw|
+    if raw == "[left]" or raw == "[LEFT]" { "[Left]" }
+    else if raw == "[right]" or raw == "[RIGHT]" { "[Right]" }
+    else if raw == "[up]" or raw == "[UP]" { "[Up]" }
+    else if raw == "[down]" or raw == "[DOWN]" { "[Down]" }
+    else if raw == "[jump]" or raw == "[JUMP]" { "[Jump]" }
+    else if raw == "[hint]" or raw == "[HINT]" { "[Hint]" }
+    else if raw == "[next]" or raw == "[NEXT]" { "[Next]" }
+    else if raw == "[pause]" or raw == "[PAUSE]" { "[Pause]" }
+    else if raw == "[restart]" or raw == "[RESTART]" { "[Restart]" }
+    else if raw == "[help]" or raw == "[HELP]" { "[Help]" }
+    else if raw == "[quit]" or raw == "[QUIT]" { "[Quit]" }
+    else { raw }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| {
+update = |m, _pid, raw_in| {
+    raw = normalize_token(raw_in)
     fresh = { ..m, cues: [] }
     if raw == "Escape" or raw == "ESCAPE" or raw == "esc" or raw == "Esc" or raw == "ESC" {
         if fresh.show_help { { ..fresh, show_help: Bool.False } } else { { ..fresh, notice: "ERROR: Nothing to close - [Help] opens help, [Pause] pauses." } }
@@ -1738,6 +1854,7 @@ update = |m, _pid, raw| {
         or raw == "?" or raw == "h" or raw == "H" or raw == "help" or raw == "Help" or raw == "HELP" or raw == "[Help]"
         or raw == "hint" or raw == "Hint" or raw == "HINT" or raw == "[Hint]" or raw == "goal" or raw == "Goal" or raw == "GOAL"
         or raw == "next" or raw == "Next" or raw == "NEXT" or raw == "[Next]" or raw == "continue" or raw == "Continue" or raw == "CONTINUE"
+        or raw == "q" or raw == "Q" or raw == "quit" or raw == "Quit" or raw == "QUIT" or raw == "[Quit]"
     {
         handle_token(fresh, raw)
     } else if List.len(Str.to_utf8(raw)) <= 512 and Str.starts_with(raw, "{") {
@@ -1745,10 +1862,12 @@ update = |m, _pid, raw| {
             Ok(doc) =>
                 if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
                     tick(fresh)
+                } else if RocJson.get_string_or(doc, "cap", "") == "" {
+                    { ..fresh, notice: "ERROR: Unknown command - try Left/Right/Up/Down/Jump, [Hint], [Help], or r restart." }
                 } else {
                     fresh
                 }
-            Err(_) => fresh
+            Err(_) => { ..fresh, notice: "ERROR: Unknown command - try Left/Right/Up/Down/Jump, [Hint], [Help], or r restart." }
         }
     } else if Str.starts_with(raw, "\u(1b)") or List.len(Str.to_utf8(raw)) == 1 {
         # Arrow/escape sequences and single keys only. Unknown words are ignored
@@ -1854,17 +1973,26 @@ build_cols = |m, y, x, acc|
 # Verbatim, state-aware button row: every label is exactly a typed command,
 # and only buttons that do something in the current state are declared.
 buttons_line : Model -> Str
-buttons_line = |m|
+buttons_line = |m| {
+    hint_btn = if m.hint_debt < max_hint_debt { "[Hint] " } else { "" }
     if m.phase == "lost" {
-        "Buttons: [Next] [Restart] [Hint] [Help]"
+        "Buttons: [Next] [Restart] ${hint_btn}[Help]"
     } else if m.show_help {
-        "Buttons: [Next] [Help] [Hint] [Restart]"
+        "Buttons: [Next] [Help] ${hint_btn}[Restart] [Quit]"
     } else if m.paused {
-        "Buttons: [Next] [Pause] [Hint] [Restart] [Help]"
+        "Buttons: [Next] [Pause] ${hint_btn}[Restart] [Help] [Quit]"
     } else {
-        "Buttons: [Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]"
+        # Only live buttons: no [Up]/[Down] without a climbable ladder (or
+        # while a hammer locks ladders), no [Left]/[Right] into a dead end,
+        # no [Jump] from a ladder, no [Hint] at the debt cap.
+        left_btn = if try_walk(m, -1).notice == "" { "[Left] " } else { "" }
+        right_btn = if try_walk(m, 1).notice == "" { "[Right] " } else { "" }
+        up_btn = if try_climb(m, -1).notice == "" { "[Up] " } else { "" }
+        down_btn = if try_climb(m, 1).notice == "" { "[Down] " } else { "" }
+        jump_btn = if m.climbing { "" } else { "[Jump] " }
+        "Buttons: ${left_btn}${right_btn}${up_btn}${down_btn}${jump_btn}${hint_btn}[Next] [Pause] [Restart] [Help] [Quit]"
     }
-
+}
 view : Model -> Str
 view = |m| {
     board = build_rows(m, 0, "")
@@ -1873,19 +2001,20 @@ view = |m| {
     rivet_tag = if m.stage == 4 { "  Rivets:${List.len(m.rivets).to_str()}" } else { "" }
     help_line =
         if m.show_help {
-            "\nHelp: ${goal_line(m)} Move a/d or Left/Right, climb H ladders w/s or Up/Down, Jump space/j/z over O barrels (+100/+300/+500). Grab T hammer to smash (locks ladders). Bonus drains - at zero you lose a life; 3 lives, then GAME OVER. Clear stages 1-3 at the captive, pull all 8 R rivets on Stage 4 to drop K Iron Ape and win the loop (faster next loop). [Hint] goal tip, [Next] wait/continue, [Pause] p, [Restart] r."
+            "\nHelp: ${goal_line(m)} Move a/d or Left/Right, climb H ladders w/s or Up/Down, Jump space/j/z over O barrels (+100/+300/+500). Grab T hammer to smash (locks ladders). Bonus drains - at zero you lose a life; 3 lives, then GAME OVER. Clear stages 1-3 at the captive, pull all 8 R rivets on Stage 4 to drop K Iron Ape and win the loop (faster next loop, relief spent). [Hint] goal tip costs hint debt (-150 grade pts, cap ${max_hint_debt.to_str()}, stage clear repays 1, survives restart/quit); losing/quit grants relief (easier spawns/clock, -400 grade pts/level). [Next] wait/continue, [Pause] p, [Restart] r, [Quit] q forfeits."
         } else {
             ""
         }
     status_line =
         if m.phase == "lost" {
-            "GAME OVER  Score:${m.score.to_str()}  Best:${m.best_score.to_str()}  Grade:${grade_for_score(m.score)}  ${m.notice}"
+            "GAME OVER  SCORE:${m.score.to_str()}  Best:${m.best_score.to_str()}  GRADE:${grade_for_model(m)}  ${m.notice}"
         } else if m.paused {
             "PAUSED  ${m.notice}"
         } else {
             m.notice
         }
-    "GIRDER CLIMB  L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}${paused_tag}\nScore:${m.score.to_str()}  Best:${m.best_score.to_str()}  Grade:${grade_for_score(m.score)}  Bonus:${m.bonus.to_str()}  Lives:${m.lives.to_str()}${rivet_tag}${hammer_tag}${danger_tag(m)}\n${goal_line(m)}${board}\n${status_line}${help_line}\n${buttons_line(m)}\nControls: a/d move  w/s climb  space/j/z jump  hint/next words  p pause  ? help  r restart (each successful move/climb/jump advances the world one tick; blocked input changes nothing but this notice)"
+    debt_tag = if m.hint_debt > 0 or m.relief > 0 { "  Debt:${m.hint_debt.to_str()}/${max_hint_debt.to_str()}  Relief:${m.relief.to_str()}" } else { "" }
+    "GIRDER CLIMB  L${m.loop.to_str()}-S${m.stage.to_str()} ${stage_title(m.stage)}${paused_tag}\nSCORE:${m.score.to_str()}  Best:${m.best_score.to_str()}  GRADE:${grade_for_model(m)}  Bonus:${m.bonus.to_str()}  Lives:${m.lives.to_str()}${rivet_tag}${hammer_tag}${debt_tag}${danger_tag(m)}\n${goal_line(m)}${board}\n${status_line}${help_line}\n${buttons_line(m)}\nControls: a/d move  w/s climb  space/j/z jump  hint/next words  p pause  ? help  r restart  q quit (each successful move/climb/jump advances the world one tick; blocked input changes nothing but this notice)"
 }
 
 layout : Model, U64, U64 -> Str
@@ -1896,7 +2025,7 @@ wants = |m|
     if m.phase != "playing" or m.paused or m.show_help {
         "{}"
     } else {
-        base_ms = 260
+        base_ms = 260 + m.relief * 20
         step_ms = (m.loop - 1) * 30 + (m.stage - 1) * 10
         ms = if base_ms > step_ms + 120 { base_ms - step_ms } else { 120 }
         "{\"v\":1,\"subscribe\":[\"time.tick:${ms.to_str()}\"],\"requests\":[]}"
@@ -1930,7 +2059,7 @@ records = |m| {
     cp = captive_pos(m.stage)
     rivets_left = List.len(m.rivets)
     scene = "{\"w\":${board_w.to_str()},\"h\":${board_h.to_str()},\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"player\":{\"x\":${m.px.to_str()},\"y\":${m.py.to_str()},\"facing\":\"${m.facing}\",\"climbing\":${if m.climbing { "true" } else { "false" }},\"jumping\":${if m.jump_ticks > 0 { "true" } else { "false" }},\"hammer\":${m.hammer_ticks.to_str()}},\"ape\":{\"x\":${ap.x.to_str()},\"y\":${ap.y.to_str()},\"pound\":${m.ape_pound.to_str()}},\"captive\":{\"x\":${cp.x.to_str()},\"y\":${cp.y.to_str()}},\"rivets\":${rivets_left.to_str()},\"elevators\":[${m.elev_a_y.to_str()},${m.elev_b_y.to_str()}],\"hazards\":${encode_scene_hazards(m.hazards)},\"hammers\":${encode_pos_array(m.hammers)},\"sprites\":\"grove-8x8\"}"
-    "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"best_score\":${m.best_score.to_str()},\"grade\":\"${grade_for_score(m.score)}\",\"bonus\":${m.bonus.to_str()},\"rivets_left\":${rivets_left.to_str()},\"hammer_ticks\":${m.hammer_ticks.to_str()},\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"girder-climb\",\"result_kind\":\"score\",\"players\":[\"climber\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"Loop ${m.loop.to_str()} Stage ${m.stage.to_str()} (${stage_title(m.stage)})\"}}"
+    "{\"stage\":${m.stage.to_str()},\"loop\":${m.loop.to_str()},\"lives\":${m.lives.to_str()},\"score\":${m.score.to_str()},\"best_score\":${m.best_score.to_str()},\"grade\":\"${grade_for_model(m)}\",\"hint_debt\":${m.hint_debt.to_str()},\"relief\":${m.relief.to_str()},\"run\":${m.run.to_str()},\"bonus\":${m.bonus.to_str()},\"rivets_left\":${rivets_left.to_str()},\"hammer_ticks\":${m.hammer_ticks.to_str()},\"paused\":${paused_json},\"phase\":\"${m.phase}\",\"audio_cues\":${encode_str_array(m.cues)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"arcade\",\"boss\":${boss_json},\"intensity\":${intensity_str(m)},\"mml\":\"${mml}\"},\"scene\":${scene},\"app_result\":{\"app_id\":\"girder-climb\",\"result_kind\":\"score\",\"players\":[\"climber\"],\"score\":${m.score.to_str()},\"outcome\":\"${outcome}\",\"summary\":\"Loop ${m.loop.to_str()} Stage ${m.stage.to_str()} (${stage_title(m.stage)})\"}}"
 }
 
 # --- snapshot / restore (strict validated JSON roundtrip) --------------------
@@ -1964,7 +2093,13 @@ to_json_hazard = |h|
 
 snapshot : Model -> Str
 snapshot = |m| {
-    doc = RocJson.Object([
+    # Additive fields are omitted at their legacy defaults, so a fresh
+    # model's snapshot is byte-identical to a legacy snapshot; restore
+    # defaults missing fields to 0 (legacy snapshots preserved).
+    extra1 = if m.hint_debt > 0 { [{ key: "hint_debt", value: RocJson.Number(m.hint_debt.to_str()) }] } else { [] }
+    extra2 = if m.relief > 0 { [{ key: "relief", value: RocJson.Number(m.relief.to_str()) }] } else { [] }
+    extra3 = if m.run > 0 { [{ key: "run", value: RocJson.Number(m.run.to_str()) }] } else { [] }
+    doc = RocJson.Object(List.concat(List.concat(List.concat([
         { key: "v", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(m.seed.to_str()) },
         { key: "rng", value: RocJson.Number(m.rng.to_str()) },
@@ -2002,7 +2137,7 @@ snapshot = |m| {
         { key: "rivets", value: RocJson.Array(List.map(m.rivets, to_json_pos)) },
         { key: "cues", value: RocJson.Array(List.map(m.cues, |s| RocJson.String(s))) },
         { key: "notice", value: RocJson.String(m.notice) },
-    ])
+    ], extra1), extra2), extra3))
     RocJson.encode_or(doc, "{}")
 }
 
@@ -2205,7 +2340,7 @@ valid_hammers = |stage, hammers| {
 valid_hazard_kind : U64, Hazard -> Bool
 valid_hazard_kind = |stage, h|
     if h.kind == "spring" {
-        stage == 3 and (h.dir == 0 or h.dir == 1)
+        stage == 3 and (h.dir == 0 or h.dir == 1) and h.bounce <= 40
     } else if h.kind == "tub" {
         stage == 2 and (h.dir == -1 or h.dir == 1) and h.bounce == 0
     } else if h.kind == "barrel" {
@@ -2231,15 +2366,28 @@ valid_model = |m|
         and m.jump_over_count <= max_hazards
         and m.lives <= 3
         and m.score <= max_score
+        and m.score <= 100000 * m.loop + 50000
+        and m.hint_debt <= max_hint_debt
+        and m.relief <= max_relief
+        and m.run <= 9999
         and m.best_score <= max_score
         and m.best_score >= m.score
-        and m.bonus <= bonus_for_loop(m.loop)
-        and m.bonus_tick <= 12
+        and m.bonus <= bonus_for_loop(m.loop) + m.relief * 500
+        and m.bonus % 100 == 0
+        and m.bonus_tick <= 11
         and m.hammer_ticks <= hammer_duration
         and m.hammer_combo <= 64
         and !(m.climbing and m.hammer_ticks > 0)
         and (m.phase == "playing" or m.phase == "lost")
         and (m.phase == "lost") == (m.lives == 0)
+        and !(m.paused and m.phase == "lost")
+        and !(m.climbing and m.jump_ticks > 0)
+        and !(m.stage < 4 and m.py == 1)
+        and !(m.stage == 4 and List.is_empty(m.rivets))
+        and count_sparks(m.hazards) <= max_sparks_for(m)
+        and List.len(List.drop_if(m.hazards, |h| h.kind != "spring")) <= 3
+        and List.len(List.drop_if(m.hazards, |h| h.kind != "tub")) <= 4
+        and (m.stage == 3 or (m.elev_a_y == 16 and m.elev_b_y == 10 and m.elev_a_dir == -1 and m.elev_b_dir == 1))
         and m.ape_tick <= 18
         and m.ape_pound <= 3
         and m.elev_a_y >= elev_min_y and m.elev_a_y <= elev_max_y
@@ -2268,6 +2416,9 @@ restore = |text|
                 and strict_bool_ok(doc, "paused")
                 and strict_bool_ok(doc, "show_help")
                 and strict_str_ok(doc, "notice")
+                and (!RocJson.has_key(doc, "hint_debt") or RocJson.has_number_u64(doc, "hint_debt"))
+                and (!RocJson.has_key(doc, "relief") or RocJson.has_number_u64(doc, "relief"))
+                and (!RocJson.has_key(doc, "run") or RocJson.has_number_u64(doc, "run"))
             if !scalars_ok {
                 init(0)
             } else {
@@ -2323,6 +2474,9 @@ restore = |text|
                                                             rivets,
                                                             cues,
                                                             notice: RocJson.get_string_or(doc, "notice", ""),
+                                                            hint_debt: RocJson.get_number_u64_or(doc, "hint_debt", 0),
+                                                            relief: RocJson.get_number_u64_or(doc, "relief", 0),
+                                                            run: RocJson.get_number_u64_or(doc, "run", 0),
                                                         }
                                                         if valid_model(m) { m } else { init(0) }
                                                     }
@@ -2650,13 +2804,16 @@ expect {
         and !resumed.paused
 }
 
-# Oracle 27: Restart (`r` / `reset`) restores initial stage, score, lives, and preserves seed and best_score.
+# Oracle 27: Restart (`r` / `reset`) restores initial stage, score, lives, preserves seed/best, and reseeds hazard RNG per run (no identical replay board).
 expect {
     progressed = { ..start_stage(77, 999, 3, 2, 1, 4500, 88, [], "mid"), best_score: 6200, paused: Bool.True }
     r1 = update(progressed, 1, "r")
     r2 = update(progressed, 1, "reset")
-    expected = { ..init(77), best_score: 6200 }
-    r1 == expected and r2 == expected
+    r3 = update(r1, 1, "r")
+    r1 == r2
+        and r1.stage == 1 and r1.loop == 1 and r1.score == 0 and r1.lives == 3
+        and r1.seed == 77 and r1.best_score == 6200 and r1.run == 1
+        and r3.run == 2 and r3.rng != r1.rng
 }
 
 # Oracle 28: Exact snapshot/restore roundtrip preserves gameplay state, hazards, rivets, pause, and rejects bad JSON.
@@ -2984,8 +3141,8 @@ expect {
         and won.score == 7900
         and won.best_score == 7900
         and Str.contains(won.notice, "Iron Ape defeated")
-        and Str.contains(won.notice, "Grade:C")
-        and Str.contains(view(won), "Buttons: [Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]")
+        and Str.contains(won.notice, "GRADE:C")
+        and Str.contains(view(won), "Buttons: [Left] [Right] [Jump] [Hint] [Next] [Pause] [Restart] [Help] [Quit]")
 }
 
 # Oracle 46: LOSE to completion - bonus timeouts (and any barrel hits) burn
@@ -2997,7 +3154,7 @@ expect {
     lost.phase == "lost"
         and lost.lives == 0
         and Str.contains(view(lost), "GAME OVER")
-        and Str.contains(view(lost), "Grade:F")
+        and Str.contains(view(lost), "GRADE:F")
         and Str.contains(view(lost), "Buttons: [Next] [Restart] [Hint] [Help]")
         and wants(lost) == "{}"
         and restarted.phase == "playing"
@@ -3006,6 +3163,10 @@ expect {
         and restarted.loop == 1
         and restarted.score == 0
         and restarted.best_score == lost.best_score
+        and lost.relief == 1
+        and restarted.relief == 1
+        and restarted.bonus == 5500
+        and restarted.run == 1
 }
 
 # Oracle 47: Declared buttons and word aliases drive the same commands as
@@ -3026,13 +3187,14 @@ expect {
     on_ladder = { ..m, px: 22, py: 20 }
     climbed = update(on_ladder, 1, "Up")
     descended = update(climbed, 1, "Down")
-    Str.contains(view(m), "Buttons: [Left] [Right] [Up] [Down] [Jump] [Hint] [Next] [Pause] [Restart] [Help]")
-        and Str.contains(view(m), "Goal:")
+    Str.contains(view(m), "Buttons: [Left] [Right] [Jump] [Hint] [Next] [Pause] [Restart] [Help] [Quit]")
+        and Str.contains(view(m), "GOAL:")
         and right.px == m.px + 1
         and right.score == 400
         and left.px == m.px
         and jumped.jump_ticks == 3
         and Str.contains(hinted.notice, "Hint:")
+        and hinted.hint_debt == 1
         and hinted.ticks == m.ticks
         and hinted.px == m.px
         and waited.ticks == m.ticks + 1
@@ -3051,13 +3213,13 @@ expect {
 }
 
 # Oracle 48: DANGER warning names close hazards and a dying bonus timer,
-# and stays silent on a safe opening board.
+# and reads DANGER: none on a safe opening board (labelled every state).
 expect {
     safe = { ..init(1), hazards: [] }
     near = { ..safe, hazards: [{ kind: "barrel", x: 8, y: 21, dir: -1, bounce: 0, jumped: Bool.False }] }
     low_bonus = { ..safe, bonus: 400 }
     hinted_near = update(near, 1, "hint")
-    !Str.contains(view(safe), "DANGER")
+    Str.contains(view(safe), "DANGER: none")
         and Str.contains(view(near), "DANGER: hazard close")
         and Str.contains(view(low_bonus), "DANGER: bonus almost out")
         and Str.contains(hinted_near.notice, "DANGER")
@@ -3127,10 +3289,10 @@ expect {
         and grade_for_score(7000) == "C"
         and grade_for_score(3000) == "D"
         and grade_for_score(2999) == "F"
-        and Str.contains(view(m), "Grade:F")
-        and Str.contains(view(paused), "Buttons: [Next] [Pause] [Hint] [Restart] [Help]")
+        and Str.contains(view(m), "GRADE:F")
+        and Str.contains(view(paused), "Buttons: [Next] [Pause] [Hint] [Restart] [Help] [Quit]")
         and !Str.contains(view(paused), "[Left]")
-        and Str.contains(view(helped), "Buttons: [Next] [Help] [Hint] [Restart]")
+        and Str.contains(view(helped), "Buttons: [Next] [Help] [Hint] [Restart] [Quit]")
         and Str.contains(view(lost), "Buttons: [Next] [Restart] [Hint] [Help]")
         and !Str.contains(view(lost), "[Jump]")
         and Str.contains(records({ ..m, score: 26000, best_score: 26000 }), "\"grade\":\"S\"")
@@ -3159,4 +3321,147 @@ expect {
         and dup_pickup == fallback
         and restore(snapshot(base)) == base
         and restore(snapshot(s4)) == s4
+}
+
+# Oracle 53: Hint debt accrues per Hint, shaves grade-effective score,
+# survives restart/quit/loss-next, caps with an ERROR (button omitted),
+# and is repaid by clearing a stage.
+expect {
+    m = { ..init(1), hazards: [], score: 3150, best_score: 3150 }
+    hinted = update(m, 1, "Hint")
+    hinted2 = update(hinted, 1, "[hint]")
+    restarted = update(hinted2, 1, "Restart")
+    quit = update(hinted, 1, "Quit")
+    quit_again = update(quit, 1, "Quit")
+    after_quit = update(quit, 1, "Next")
+    capped = { ..m, hint_debt: 6 }
+    refused = update(capped, 1, "Hint")
+    clearing = { ..init(1), px: 14, py: 2, climbing: Bool.True, bonus: 3000, hazards: [], hint_debt: 2 }
+    cleared = update(clearing, 1, "w")
+    hinted.hint_debt == 1
+        and hinted2.hint_debt == 2
+        and Str.contains(view(hinted2), "SCORE:3150")
+        and Str.contains(view(hinted2), "GRADE:F")
+        and restarted.hint_debt == 2 and restarted.score == 0 and restarted.run == 1
+        and quit.phase == "lost" and quit.hint_debt == 1 and quit.relief == 1
+        and quit_again.phase == "lost" and quit_again.relief == 1
+        and Str.contains(quit_again.notice, "ERROR:")
+        and after_quit.hint_debt == 1 and after_quit.relief == 1 and after_quit.bonus == 5500
+        and refused.hint_debt == 6 and refused.ticks == capped.ticks
+        and Str.contains(refused.notice, "ERROR:")
+        and !Str.contains(view(capped), "[Hint]")
+        and restore(snapshot(capped)) == capped
+        and cleared.stage == 2 and cleared.hint_debt == 1 and cleared.score == 3500
+}
+
+# Oracle 54: Buttons row declares only live buttons - no [Up]/[Down]
+# without a climbable ladder or under a hammer, no [Jump] from a ladder,
+# no [Left] at the edge; bracket labels work in any case.
+expect {
+    m = { ..init(1), hazards: [] }
+    ladder_foot = { ..m, px: 22, py: 20 }
+    climbing = { ..m, px: 22, py: 19, climbing: Bool.True }
+    hammered = { ..m, px: 22, py: 20, hammer_ticks: 10 }
+    edge = { ..m, px: 0 }
+    Str.contains(view(m), "Buttons: [Left] [Right] [Jump] [Hint] [Next] [Pause] [Restart] [Help] [Quit]")
+        and Str.contains(view(ladder_foot), "[Up]")
+        and !Str.contains(view(ladder_foot), "[Down]")
+        and Str.contains(view(climbing), "Buttons: [Up] [Down] [Hint] [Next] [Pause] [Restart] [Help] [Quit]")
+        and !Str.contains(view(hammered), "[Up]")
+        and Str.contains(view(hammered), "[Jump]")
+        and !Str.contains(view(edge), "[Left]")
+        and Str.contains(view(edge), "[Right]")
+        and update(m, 1, "[right]").px == m.px + 1
+        and update(m, 1, "[QUIT]").phase == "lost"
+}
+
+# Oracle 55: Junk and arity errors (multi-word, trailing args, malformed
+# or cap-less JSON, leading spaces) answer ERROR with zero state change;
+# a well-formed non-tick cap event stays silent.
+expect {
+    m = { ..init(1), hazards: [], score: 400, best_score: 400 }
+    junk = List.map(["left right", "left 2", "{not json", "{\"x\":1}", "  left", "hint hint"], |raw| update(m, 1, raw))
+    cap_event = update(m, 1, "{\"cap\":\"other\"}")
+    List.all(junk, |j|
+        j.px == m.px and j.py == m.py and j.ticks == m.ticks
+            and j.score == 400 and j.hint_debt == 0 and j.phase == "playing"
+            and Str.contains(j.notice, "ERROR:")
+    )
+        and cap_event.ticks == m.ticks
+        and !Str.contains(cap_event.notice, "ERROR:")
+}
+
+# Oracle 56: Loss eases (relief slows spawns and the real-time clock,
+# extends bonus time) but relief time is not score and relief costs
+# grade points; winning the loop spends relief and escalates.
+expect {
+    eased = { ..init(1), relief: 2 }
+    clearing = { ..init(1), px: 14, py: 2, climbing: Bool.True, bonus: 5500, hazards: [], relief: 1 }
+    cleared = update(clearing, 1, "w")
+    finale = {
+        ..start_stage(9, 9, 4, 1, 3, 1400, 10, [], ""),
+        px: 5,
+        py: 19,
+        bonus: 2000,
+        rivets: [{ x: 6, y: 20 }],
+        hazards: [],
+        relief: 2,
+        hint_debt: 3,
+    }
+    won = update(finale, 1, "d")
+    spawn_interval(eased) == 19
+        and Str.contains(wants(eased), "time.tick:300")
+        and cleared.score == 5500
+        and cleared.bonus == 5500
+        and cleared.relief == 1
+        and grade_for_model({ ..init(1), score: 3400, best_score: 3400, relief: 2 }) == "F"
+        and won.loop == 2 and won.relief == 0 and won.hint_debt == 1
+        and won.bonus == 4500 and won.score == 4600
+}
+
+# Oracle 57: Snapshot forgery bounds for the new fields and dealt-state
+# invariants; legacy snapshots restore with zero defaults and a fresh
+# snapshot omits the additive fields (byte-identical legacy form).
+expect {
+    base = init(42)
+    s3 = start_stage(42, 42, 3, 1, 3, 0, 0, [], "")
+    spark = { kind: "spark", x: 10, y: 20, dir: 1, bounce: 0, jumped: Bool.False }
+    legacy = restore("{\"v\":1,\"seed\":42,\"rng\":42,\"stage\":1,\"loop\":1,\"ticks\":0,\"px\":6,\"py\":21,\"facing\":\">\",\"jump_ticks\":0,\"coyote_ticks\":0,\"jump_buffer\":0,\"fall_start_y\":21,\"climbing\":false,\"jump_over_count\":0,\"lives\":3,\"score\":0,\"best_score\":0,\"bonus\":5000,\"bonus_tick\":0,\"hammer_ticks\":0,\"hammer_combo\":0,\"phase\":\"playing\",\"paused\":false,\"show_help\":false,\"ape_tick\":0,\"ape_pound\":0,\"elev_a_y\":16,\"elev_b_y\":10,\"elev_a_dir\":-1,\"elev_b_dir\":1,\"hazards\":[],\"hammers\":[],\"pickups\":[],\"rivets\":[],\"cues\":[],\"notice\":\"\"}")
+    carried = { ..base, hint_debt: 2, relief: 1, run: 3, bonus: 5500 }
+    fallback = init(0)
+    restore(snapshot({ ..base, hint_debt: 7 })) == fallback
+        and restore(snapshot({ ..base, relief: 3 })) == fallback
+        and restore(snapshot({ ..base, run: 10000 })) == fallback
+        and restore(snapshot({ ..base, score: 200000, best_score: 200000 })) == fallback
+        and restore(snapshot({ ..base, bonus: 5100 })) == fallback
+        and restore(snapshot({ ..base, bonus: 5050 })) == fallback
+        and restore(snapshot({ ..base, hazards: [spark, spark, spark] })) == fallback
+        and restore(snapshot({ ..start_stage(42, 42, 4, 1, 3, 0, 0, [], ""), rivets: [] })) == fallback
+        and restore(snapshot({ ..base, py: 1 })) == fallback
+        and restore(snapshot({ ..base, phase: "lost", lives: 0, paused: Bool.True })) == fallback
+        and restore(snapshot({ ..base, climbing: Bool.True, jump_ticks: 2 })) == fallback
+        and restore(snapshot({ ..base, elev_a_y: 7 })) == fallback
+        and restore(snapshot({ ..s3, hazards: [{ kind: "spring", x: 5, y: 4, dir: 1, bounce: 41, jumped: Bool.False }] })) == fallback
+        and legacy.hint_debt == 0 and legacy.relief == 0 and legacy.run == 0 and legacy.px == 6
+        and !Str.contains(snapshot(base), "hint_debt")
+        and restore(snapshot(carried)) == carried
+}
+
+# Oracle 58: GOAL/DANGER/SCORE/GRADE labelled in every state; quit
+# forfeits to a lost run with an F grade at zero score.
+expect {
+    m = { ..init(1), hazards: [] }
+    paused = update(m, 1, "Pause")
+    helped = update(m, 1, "Help")
+    quit = update(m, 1, "q")
+    labelled = |st|
+        Str.contains(view(st), "GOAL:")
+            and Str.contains(view(st), "DANGER:")
+            and Str.contains(view(st), "SCORE:")
+            and Str.contains(view(st), "GRADE:")
+    labelled(m) and labelled(paused) and labelled(helped) and labelled(quit)
+        and quit.phase == "lost" and quit.lives == 0 and quit.relief == 1
+        and Str.contains(view(quit), "GRADE:F")
+        and Str.contains(view(quit), "Buttons: [Next] [Restart] [Hint] [Help]")
+        and wants(quit) == "{}"
 }

@@ -26,12 +26,16 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 ## Unfolding Phases
 
-1. **Phase I — Hearth**: Begin with a dim ember in the ash (`warmth 20/100`). Stoke the hearth (`stoke` / `s`, banking embers), gather ore, wood, and scrap (`gather` / `g`), split fuel (`fuel` / `f`, +1 warmth), and keep warmth above 0. A cold hearth stops idle work and relights only by spending embers (`5 + prestige`, capped at 10); cold with too few embers **loses the run** (grade F, `outcome: "lost"`) — `reset` restarts with prestige/victories kept. Gather 6 ore and 4 wood to build the kiln (`build kiln`).
+1. **Phase I — Hearth**: Begin with a dim ember in the ash (`warmth 20/100`). Stoke the hearth (`stoke` / `s`, banking embers), gather ore, wood, and scrap (`gather` / `g`), split fuel (`fuel` / `f`, +1 warmth), and keep warmth above 0. A cold hearth stops idle work and relights only by spending embers (`5 + prestige`, capped at 10); cold with too few embers **loses the run** (grade F, `outcome: "lost"`) — `reset`/`seed` restart eased (relief +1, cap 3: +10 warmth/+5 embers per level, −50 score per loss) with prestige/victories/hint debt kept. A cold hearth stops **all** active work (build/craft/trade/assign included), not just idle production; only `stoke`, `hint`, `next`, `quit`, inspection, `reset`, and `seed` still work. Gather 6 ore and 4 wood to build the kiln (`build kiln`).
 2. **Phase II — Workshop & Gatherers**: Building the kiln attracts 2 wandering survivors and unfolds automated production: `build bellows` (2x smelting rate), `build trap` (passive `SCR`), `build hut` (+2 workers, up to 3 huts), `build smelter` (auto-refines `IRN` & buffers warmth), `build forge`, worker assignment (`assign <gather|fuel|smith|scout|idle> [n]`), `craft iron|glass|coil`, and `salvage [n]`.
 3. **Phase III — Expeditions**: Unlocks when you build the forge or hit the 20 lifetime ingot milestone (`Engine.milestone`). Dispatch seeded scouting trips (`scout short`, `scout deep`) using deterministic xorshift64 RNG for relics (`REL`), glass (`GLS`), coils (`COL`), and scrap (`SCR`), balancing heat risk against reward. Trade at `trade relic` or `trade iron`.
-4. **Phase IV — Signal Beacon**: Unlocks after 2 expeditions (or holding 2 `REL` + 1 `COL`). Escrow all three Beacon assemblies into the conserved `beacon` ledger account (`beacon frame`, `beacon lens`, `beacon core`), then `ignite` at `warmth >= 40 + 5*prestige` (capped at 60) and `fuel >= 2` to win (`outcome: "won"`, `beacon_lit: true`, with grade/score/ticks feedback). Continue endlessly or run `next` (alias `prestige` / `p`) for a harder prestige run: warmth/gather bonuses, but colder ash chills each gather (up to +3) and `advance`, relight costs more embers, ignition needs more warmth, and the expedition RNG is offset so the same seed scouts differently.
+4. **Phase IV — Signal Beacon**: Unlocks after 2 expeditions (or holding 2 `REL` + 1 `COL`). Escrow all three Beacon assemblies into the conserved `beacon` ledger account (`beacon frame`, `beacon lens`, `beacon core`), then `ignite` at `warmth >= 40 + 5*prestige` (capped at 60) and `fuel >= 2` to win (`outcome: "won"`, `beacon_lit: true`, with grade/score/ticks feedback). Continue endlessly or run `next` (alias `prestige` / `p`) for a harder prestige run (resetting a won run escalates the same way instead of replay-farming the identical board for victories): warmth/gather bonuses, but colder ash chills each gather (up to +3) and `advance`, relight costs more embers, ignition needs more warmth, and the expedition RNG is offset so the same seed scouts differently.
 
-The main view always shows a live `Score … | Grade … | Goal: …` line (grade `-`/D/C/B/A/S from this run's score, F when lost; current objective with have/need counts), a `! DANGER`/`! WARNING` line when warmth is low/cold, embers are too few to relight, or the kiln is fuel-starved, and the declared button row `Buttons: [stoke] [gather] [fuel] [hint] [next] [reset]` for host default-controls decks, text boxes, and Quake-style terminals (also appended to inspection views; `records` stays pure JSON). Button labels verbatim (`[stoke]`, `[Gather]`, …), capitals, and word aliases (`s`, `collect`, `inv`, `wait`, `b kiln`, …) are canonicalised before dispatch and command-log recording, so every surface/spelling replays as one canonical tape entry. Empty input and bare `build`/`craft`/`trade`/`assign` get usage feedback instead of silence.
+Every non-`records` view (main and inspection panels) shows labelled `SCORE: … GRADE: … HINT-DEBT: …/20`, `GOAL: …` (current objective with have/need counts), and `DANGER: …` (`DANGER: none` when safe; `! DANGER: …` for low/cold warmth, ember shortage, fuel starvation, lost/quit runs) lines. Grades are `-`/D (100)/C (550)/B (1100)/A (1800)/S (2400) from this run's score, F on a lost or quit-forfeited run.
+
+The declared button row is state-aware verbatim plain commands, e.g. `Buttons: gather | hint | reset | help` at start and `Buttons: build kiln | gather | stoke | fuel | hint | reset | trade iron | help` when the kiln is affordable — exactly what host default-controls decks, text boxes, and Quake-style terminals should send. Unaffordable, capped, locked, cold-blocked, and otherwise dead actions are omitted (cold: only `stoke`/`hint`/`reset`/`help`; lost/quit: only `reset`/`hint`/`help`, plus `next` after a lit quit). Bracketed/capitalised labels (`[Build Kiln]`, `[Gather]`) and word aliases (`s`, `collect`, `inv`, `wait`, `b kiln`, `restart`, …) are still accepted as input and canonicalised before dispatch and command-log recording, so every surface/spelling replays as one canonical tape entry. Junk, wrong-arity, unknown-argument, and out-of-range input is an `ERROR:` with zero state change (notice only; inspection view and tape untouched).
+
+`hint` names the exact next objective but costs assist debt: +1 hint debt per hint (cap 20, −25 score each, shown in the view/records). Debt survives `reset`/`restart`, `quit`, `seed`, prestige, and snapshot/restore, so it cannot be laundered. `quit` forfeits the run (grade F unless the Beacon is lit); only inspection, `hint`, `next`, `reset`, and `seed` work afterwards.
 
 ## Controls
 
@@ -42,7 +46,7 @@ The main view always shows a live `Score … | Grade … | Goal: …` line (grad
 | `fuel` / `f`                                              | `Engine.fuel`: 1 wood -> +4 fuel & +1 warmth (refused when cold) |
 | `advance [1..60]` / `wait` / `w` / `tick` / `t`           | Step kiln smelting, traps, workers, smelters, and cooling (stopped when cold; buffers slow cooling, never heat) |
 | `build kiln\|bellows\|trap\|hut\|smelter\|forge`          | Construct workshop upgrades                                  |
-| `assign <gather\|fuel\|smith\|scout\|idle> [n]`           | Assign or reset workshop workers                             |
+| `assign <gather\|fuel\|smith\|scout\|idle> [1..8]`        | Assign or reset workshop workers                             |
 | `craft iron\|glass\|coil`                                 | Refine `IRN`, blow `GLS`, wind `COL`                         |
 | `salvage [n]`                                             | Convert 1..20 available ingots into +3 `SCR` each            |
 | `scout [short\|deep]`                                     | Seeded expedition for `REL`, `GLS`, `COL`, and `SCR`         |
@@ -50,11 +54,12 @@ The main view always shows a live `Score … | Grade … | Goal: …` line (grad
 | `beacon frame\|lens\|core`                                | Escrow Signal Beacon assemblies into `beacon` account        |
 | `ignite`                                                  | Ignite the assembled Signal Beacon (warmth >= 40+5*prestige, fuel >= 2) |
 | `next` / `n` / `prestige`                                 | After victory: harder prestige run (warmth & gather bonuses, colder ash); before victory, names the remaining goal |
-| `hint` / `h`                                              | Name the exact next objective command with have/need counts  |
-| `seed <n>`                                                | Fresh deterministic seed `n mod 1_000_000` (prestige cleared) |
+| `hint` / `h`                                              | Name the exact next objective command (+1 hint debt, cap 20, −25 score; debt survives reset/quit/seed/restore) |
+| `seed <n>`                                                | Fresh deterministic seed `n mod 1_000_000` (prestige cleared; hint debt/relief/losses kept) |
+| `quit`                                                    | Forfeit the run (grade F unless Beacon lit; hint debt kept)  |
 | `ledger` / `inv` / `beacon` / `graph` / `legend` / `help` | Toggle inspection panels                                     |
 | `records`                                                 | Toggle raw JSON export (same toggling/taped path on stdio, text, terminal) |
-| `reset`                                                   | Restart the current seed's run, preserving prestige & victories |
+| `reset` / `restart`                                       | Restart: loss eases (relief +1), win escalates (prestige +1), hint debt/victories kept |
 
 ## Export & Save Schemas
 
@@ -66,7 +71,7 @@ Single valid JSON line containing:
 - `seed`, `phase`, `phase_name`, `warmth`, `max_warmth`, `embers`, `ore`, `wood`, `fuel`, `ingots`, `total_ingots`, `ticks`
 - `scrap`, `iron`, `glass`, `coils`, `relics`
 - `workers_total`, `traps`, `huts`, `smelters`, `forges`, `kiln`, `bellows`, `expeditions`
-- `beacon_frame`, `beacon_lens`, `beacon_core`, `beacon_lit`, `prestige`, `victory_count`, `score`, `grade`, `lost`, `relight_cost`
+- `beacon_frame`, `beacon_lens`, `beacon_core`, `beacon_lit`, `prestige`, `victory_count`, `score`, `grade`, `lost`, `hint_debt`, `relief`, `losses`, `ended`, `relight_cost`
 - `conserved`: boolean from `Currency.conserved(m.bank)`
 - `engine_snapshot`: inner `id-ember-engine` `EE1:...` token
 - `graph_records`: `id.ember-engine-idle/v1:...` triples for hearth state, milestones (`kiln`, `bellows`, `twenty_ingots`, `forge`, `expedition`, `beacon_lit`), and resource balances
@@ -74,8 +79,8 @@ Single valid JSON line containing:
 
 ### Canonical Snapshot / Restore
 
-`snapshot` emits `EE1:<seed>:<command_count>:<semicolon_separated_commands>` with canonical command spellings (aliases/button labels are canonicalised before recording). `reset` appends to the existing tape so replay reconstructs the preserved prestige level; a full-tape (2000-command) reset starts a fresh log and moves prestige/victories into an `EE2:<seed>:<base_prestige>:<base_victory>:<count>:<tape>` header so restore still reconstructs them exactly.
-`restore` validates the `EE1`/`EE2` header, canonical decimal `seed` (`< 1000000`), header prestige/victory bounds, and `command_count`, replays every command from `init(seed)` (or the EE2 prestige base), and checks the replayed snapshot against the canonicalised tape — so legacy EE1 tapes recorded with aliases (`s`, `g`, `inv`, `wait`, `b kiln`) still restore exactly. Any malformed or tampered token falls back cleanly to `init(0)`.
+`snapshot` emits `EE1:<seed>:<command_count>:<semicolon_separated_commands>` with canonical command spellings (aliases/button labels are canonicalised before recording); fresh/legacy snapshots are byte-identical. `reset` appends to the existing tape so replay reconstructs carry-over (prestige, hint debt, relief, losses); a full-tape (2000-command) reset starts a fresh log and moves prestige/victories into an `EE2:<seed>:<base_prestige>:<base_victory>:<count>:<tape>` header, or — when hint debt/relief/losses must also survive a cleared tape (full-tape reset or `seed`) — an `EE3:<seed>:<base_prestige>:<base_victory>:<base_hint_debt>:<base_relief>:<base_losses>:<count>:<tape>` header.
+`restore` validates the `EE1`/`EE2`/`EE3` header, canonical decimal `seed` (`< 1000000`), tight header bounds (prestige/victory ≤ 100, hint debt ≤ 20, relief ≤ 3, losses ≤ 20), `command_count`, and per-command length, replays every command from the header base, and checks the replayed snapshot against the canonicalised tape — so legacy EE1/EE2 tapes recorded with aliases (`s`, `g`, `inv`, `wait`, `b kiln`) still restore exactly, while tampered headers, non-canonical EE3, and junk tapes (junk is an unrecorded `ERROR`, so its replay log is shorter) fall back cleanly to `init(0)`.
 
 ## Verification
 
@@ -88,5 +93,5 @@ roc check pkgs/id/apps/ember-engine-idle/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
 ```
 
-- **Tests**: 53 authored `expect` blocks in `game/Game.roc`, including a full win (grade/score feedback) and a full lose (cold hearth, ember reserve drained, grade F, reset recovery), declared `Buttons:` row verbatim/bracketed labels, cold-hearth idle stop, no-free-heating regressions, EE2 full-tape-reset restore, prestige escalation (hotter ignite, pricier relight, offset scout RNG), hint objectives, alias canonicalisation, and legacy alias-tape restore.
+- **Tests**: 61 authored `expect` blocks in `game/Game.roc`, including a full win (grade/score feedback) and a full lose (cold hearth, ember reserve drained, grade F, eased reset recovery), state-aware verbatim `Buttons:` rows with no dead labels, labelled GOAL/DANGER/SCORE/GRADE in every view, junk/arity `ERROR` zero-change, hint debt surviving reset/quit/seed/prestige/restore (capped, score-priced), loss relief vs win-reset prestige escalation, cold-hearth stop of all active work, no-free-heating regressions, EE2/EE3 snapshot restore with forgery bounds, prestige escalation (hotter ignite, pricier relight, offset scout RNG), hint objectives, alias canonicalisation, and legacy alias-tape restore.
 - **Status**: Ready to be cataloged as a `featured` unfolding incremental game.

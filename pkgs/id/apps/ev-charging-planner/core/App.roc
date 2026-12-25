@@ -61,6 +61,10 @@ ChallengeState : {
     answer : U64,
     grade : Str,
     prev : List(Str),
+    ## Difficulty easing earned by losses: the effective difficulty
+    ## round is round - ease, so a loss holds the level steady on a
+    ## fresh board while a win advances it (and burns ease faster).
+    ease : U64,
 }
 
 ChargeParams : {
@@ -91,7 +95,7 @@ title = "EV Charging Time & Cost Planner"
 app_id = "ev-charging-planner"
 help = "Enter charge 60 20 80 7.4 30 5 for battery kWh, from and to percent, charger kW, tariff cents per kWh and efficiency in km per kWh."
 workspace_help = "Workspace: preset save/load/del/defaults, presets, history [clear], pin a|b [seq], pins clear, compare, undo, redo, ascii, need <min> <kw> [eff], charger <kwh> <min> [eff], export csv|md|json|graph."
-challenge_help = "Challenge (arcade): challenge/next/hint/undo/reset/help plus restart/quit, case-insensitive; the Buttons row is state-aware and every label works typed verbatim, e.g. [Hint]. challenge/restart start a fresh seeded game (calculator kept but paused during play so it cannot reveal the answer), reset clears the game preserving the calculator (reset all clears everything), answer with a plain number to the nearest minute/cent/km or guess <number> [matching unit]. 3 tries/lives, correct +100 plus 10 per streak (bonus capped at +50), hint -25 once per round, skipping mid-round -25, goal 300 completes the campaign; undo reverses navigation only and never refunds a guess, hint, win, or loss; levels rise every 3 rounds with less round numbers."
+challenge_help = "Challenge (arcade): challenge/next/hint/undo/reset/help plus restart/quit, case-insensitive; the Buttons row is state-aware and every label works typed verbatim, e.g. [Hint]. challenge/restart start a fresh seeded game (calculator kept but paused during play so it cannot reveal the answer), reset clears the game preserving the calculator (reset all clears everything), answer with a plain number to the nearest minute/cent/km or guess <number> [matching unit]. 3 tries/lives, correct +100 plus 10 per streak (bonus capped at +50), hint -25 once per round, skipping mid-round -25, net debt (capped at 100) carries into a fresh game across reset/quit/restart/restore so it cannot be laundered, goal 300 completes the campaign; a win escalates the level and a loss eases it on a fresh board; grades run S/A/B/C/D with F on a loss; undo reverses navigation only and never refunds a guess, hint, win, or loss; levels rise every 3 rounds with less round numbers."
 
 ## State-aware button row: every label shown works typed verbatim
 ## (brackets included) or as the plain command. Undo is only offered
@@ -101,11 +105,12 @@ button_row : Model -> Str
 button_row = |model| {
     undo_part = if challenge_undo_available(model) { " [Undo]" } else { "" }
     if model.challenge.status == 1 {
-        "Buttons: [Hint] [Skip]${undo_part} [Reset] [Help]"
+        hint_part = if model.challenge.hint_used { "" } else { " [Hint]" }
+        "Buttons:${hint_part} [Skip]${undo_part} [Reset] [Help]"
     } else if model.challenge.status == 2 or model.challenge.status == 3 {
         "Buttons: [Next] [Restart] [Reset] [Help]"
     } else if List.is_empty(model.challenge.prev) {
-        "Buttons: [Challenge] [Reset] [Help]"
+        "Buttons: [Challenge] [Help]"
     } else {
         "Buttons: [Challenge]${undo_part} [Reset] [Help]"
     }
@@ -113,6 +118,35 @@ button_row = |model| {
 
 challenge_goal : U64
 challenge_goal = 300
+
+## Net hint/skip debt carried into a fresh game, capped so a deep
+## hole is bounded but reset/quit/restart can never launder it away.
+challenge_debt_cap : U64
+challenge_debt_cap = 100
+
+carried_debt : ChallengeState -> U64
+carried_debt = |c|
+    if c.score_debt > c.score_points {
+        net = c.score_debt - c.score_points
+        if net > challenge_debt_cap { challenge_debt_cap } else { net }
+    } else {
+        0
+    }
+
+debt_note : U64 -> Str
+debt_note = |carried|
+    if carried > 0 { "; debt of ${carried.to_str()} pts carries into the next game" } else { "" }
+
+effective_round : ChallengeState -> U64
+effective_round = |c|
+    if c.round > c.ease { c.round - c.ease } else { 1 }
+
+## Undo history is bounded; the oldest navigation steps fall off.
+push_prev : List(Str), Str -> List(Str)
+push_prev = |prev, encoded| {
+    next = List.append(prev, encoded)
+    if List.len(next) > 64 { List.drop_first(next, List.len(next) - 64) } else { next }
+}
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -170,6 +204,7 @@ idle_challenge = {
     answer: 0,
     grade: "-",
     prev: [],
+    ease: 0,
 }
 
 init : U64 -> Model
@@ -199,8 +234,10 @@ update = |model, _pid, raw| {
     playing = model.challenge.status == 1
     round_over = model.challenge.status == 2 or model.challenge.status == 3
     if count == 0 {
-        if playing {
-            { ..model, mode: Challenge, ok: Bool.False, message: "Answer with a plain number (${challenge_unit(model.challenge.kind)}), or use hint/next/undo/help." }
+        if round_over {
+            { ..model, ok: Bool.False, message: "ERROR: round over. Type next for another round, restart for a fresh game, or help." }
+        } else if playing {
+            { ..model, ok: Bool.False, message: "Answer with a plain number (${challenge_unit(model.challenge.kind)}), or use hint/next/undo/help." }
         } else {
             Commands.dispatch(model, raw, 400, help_text, { reset: init, example, apply })
         }
@@ -222,14 +259,18 @@ update = |model, _pid, raw| {
         } else if !List.is_empty(model.challenge.prev) and (model.challenge_last or !Workspace.can_undo(model.workspace)) {
             challenge_undo(model)
         } else if model.challenge.status != 0 {
-            { ..model, mode: Challenge, ok: Bool.False, message: "Nothing to undo here: undo reverses navigation only and never refunds a guess, hint, win, or loss. Use skip/next, reset, or restart." }
+            { ..model, ok: Bool.False, message: "Nothing to undo here: undo reverses navigation only and never refunds a guess, hint, win, or loss. Use skip/next, reset, or restart." }
         } else {
             dispatched = Commands.dispatch(model, canonical_command(words, head), 400, help_text, { reset: init, example, apply })
             { ..dispatched, challenge_last: Bool.False }
         }
     } else if head == "reset" {
         if count == 2 and lower_ascii(Commands.arg(words, 1)) == "all" {
-            { ..init(model.seed), message: "Full reset: calculator, workspace, and challenge cleared. Type challenge for arcade mode." }
+            played = model.challenge.status != 0 or !List.is_empty(model.challenge.prev) or model.challenge.score_debt > 0
+            fresh_seed = if played { hash_mix(model.seed, model.challenge.round + List.len(model.challenge.prev) + model.challenge.score_points + model.challenge.score_debt, 31) + 1 } else { model.seed }
+            carried = carried_debt(model.challenge)
+            cleared = init(fresh_seed)
+            { ..cleared, challenge: { ..idle_challenge, score_debt: carried }, message: "Full reset: calculator and workspace cleared${debt_note(carried)}. Type challenge for arcade mode." }
         } else if count != 1 {
             { ..model, ok: Bool.False, message: "Usage: reset [all]" }
         } else if model.challenge.status != 0 {
@@ -264,7 +305,7 @@ update = |model, _pid, raw| {
         if playing {
             challenge_guess(model, Commands.arg(words, 0), "")
         } else if round_over {
-            { ..model, mode: Challenge, ok: Bool.True, message: "Round over. Type next for a harder round." }
+            { ..model, ok: Bool.False, message: "ERROR: round over. Type next for another round." }
         } else {
             Commands.dispatch(model, raw, 400, help_text, { reset: init, example, apply })
         }
@@ -272,21 +313,21 @@ update = |model, _pid, raw| {
         if playing {
             challenge_guess(model, Commands.arg(words, 0), lower_ascii(Commands.arg(words, 1)))
         } else if round_over {
-            { ..model, mode: Challenge, ok: Bool.True, message: "Round over. Type next for a harder round." }
+            { ..model, ok: Bool.False, message: "ERROR: round over. Type next for another round." }
         } else {
             Commands.dispatch(model, raw, 400, help_text, { reset: init, example, apply })
         }
     } else if is_known_head(head) {
         if model.challenge.status != 0 {
-            { ..model, mode: Challenge, ok: Bool.False, message: "Calculator paused during the challenge so it cannot reveal the answer (no try used). Finish, skip, quit, or reset first; your calculator setup is preserved." }
+            { ..model, ok: Bool.False, message: "Calculator paused during the challenge so it cannot reveal the answer (no try used). Finish, skip, quit, or reset first; your calculator setup is preserved." }
         } else {
             dispatched = Commands.dispatch(model, canonical_command(words, head), 400, help_text, { reset: init, example, apply })
             if is_mutating_head(head) or (head == "history" and count == 2 and lower_ascii(Commands.arg(words, 1)) == "clear") { { ..dispatched, challenge_last: Bool.False } } else { dispatched }
         }
     } else if playing {
-        { ..model, mode: Challenge, ok: Bool.False, message: "Answer with a plain number (${challenge_unit(model.challenge.kind)}), or use hint/next/undo/help." }
+        { ..model, ok: Bool.False, message: "Answer with a plain number (${challenge_unit(model.challenge.kind)}), or use hint/next/undo/help." }
     } else if round_over {
-        { ..model, mode: Challenge, ok: Bool.False, message: "Round over. Type next for a harder round, restart for a fresh game, or help." }
+        { ..model, ok: Bool.False, message: "Round over. Type next for a harder round, restart for a fresh game, or help." }
     } else {
         Commands.dispatch(model, raw, 400, help_text, { reset: init, example, apply })
     }
@@ -560,7 +601,7 @@ challenge_params_for = |scenario, round| {
 }
 
 challenge_params : ChallengeState -> ChargeParams
-challenge_params = |c| challenge_params_for(c.scenario, c.round)
+challenge_params = |c| challenge_params_for(c.scenario, effective_round(c))
 
 challenge_kind_title : U64 -> Str
 challenge_kind_title = |kind|
@@ -629,10 +670,10 @@ challenge_status_line : Model -> Str
 challenge_status_line = |model| {
     c = model.challenge
     round_str = if c.round == 0 { "-" } else { c.round.to_str() }
-    danger = if c.status == 1 and c.tries == 1 { " DANGER!" } else { "" }
+    danger = if c.status == 1 and c.tries == 1 { "DANGER! last try" } else { "none" }
     goal = if c.status != 0 and c.score_points >= c.score_debt + challenge_goal { " GOAL!" } else { "" }
-    level = if c.status == 0 { "" } else { " | Level: ${(challenge_tier(c.round) + 1).to_str()}" }
-    "Challenge Score: ${challenge_score_str(c)} | Goal: ${challenge_goal.to_str()} | Round: ${round_str} | Lives: ${c.tries.to_str()} | Streak: ${c.streak.to_str()}${level}${danger}${goal}"
+    level = if c.status == 0 { "" } else { " | Level: ${(challenge_tier(effective_round(c)) + 1).to_str()}" }
+    "Challenge Score: ${challenge_score_str(c)} | Goal: ${challenge_goal.to_str()}${goal} | Grade: ${c.grade} | Danger: ${danger} | Round: ${round_str} | Lives: ${c.tries.to_str()} | Streak: ${c.streak.to_str()}${level}"
 }
 
 challenge_lines : Model -> List(Str)
@@ -659,7 +700,7 @@ challenge_lines = |model| {
         List.concat(
             List.concat(
                 [
-                    "Challenge Round ${c.round.to_str()} (Level ${(challenge_tier(c.round) + 1).to_str()}): ${challenge_kind_title(c.kind)} | Tries/Lives: ${c.tries.to_str()} | Streak: ${c.streak.to_str()} | Grade: ${c.grade}",
+                    "Challenge Round ${c.round.to_str()} (Level ${(challenge_tier(effective_round(c)) + 1).to_str()}): ${challenge_kind_title(c.kind)} | Tries/Lives: ${c.tries.to_str()} | Streak: ${c.streak.to_str()} | Grade: ${c.grade}",
                 ],
                 prompt,
             ),
@@ -678,8 +719,8 @@ challenge_prompt_message = |model| {
 ## Start a round with the given banked score/streak, pushing the encoded
 ## prior state (supplied by the caller, so a fresh game can advance the
 ## seed while undo still restores the exact prior game) onto the stack.
-challenge_begin_round : Model, Str, U64, U64, U64, U64 -> Model
-challenge_begin_round = |model, prev_encoded, round, streak, score_points, score_debt| {
+challenge_begin_round : Model, Str, U64, U64, U64, U64, U64 -> Model
+challenge_begin_round = |model, prev_encoded, round, streak, score_points, score_debt, ease| {
     scenario = scenario_code_for(model.seed, round)
     kind = kind_for(model.seed, round)
     c = {
@@ -692,9 +733,10 @@ challenge_begin_round = |model, prev_encoded, round, streak, score_points, score
         hint_used: Bool.False,
         kind,
         scenario,
-        answer: challenge_answer_for(challenge_params_for(scenario, round), kind),
+        answer: challenge_answer_for(challenge_params_for(scenario, if round > ease { round - ease } else { 1 }), kind),
         grade: "-",
-        prev: List.append(model.challenge.prev, prev_encoded),
+        prev: push_prev(model.challenge.prev, prev_encoded),
+        ease,
     }
     next = { ..model, challenge: c, mode: Challenge, ok: Bool.True, message: "", challenge_last: Bool.True }
     { ..next, message: challenge_prompt_message(next) }
@@ -711,13 +753,14 @@ challenge_start = |model| {
     } else {
         hash_mix(model.seed, model.challenge.round + List.len(model.challenge.prev) + model.challenge.score_points + model.challenge.score_debt, 29) + 1
     }
-    next = challenge_begin_round({ ..model, seed: fresh_seed }, encode_challenge(model), 1, 0, 0, 0)
+    carried = carried_debt(model.challenge)
+    next = challenge_begin_round({ ..model, seed: fresh_seed }, encode_challenge(model), 1, 0, 0, carried, 0)
     if first_game {
         { ..next, message: "Challenge started! ${next.message} Hint costs 25." }
     } else if model.challenge.status == 0 {
-        { ..next, message: "Fresh game started with a new seeded sequence; calculator kept (undo returns to before). ${next.message} Hint costs 25." }
+        { ..next, message: "Fresh game started with a new seeded sequence; calculator kept (undo returns to before)${debt_note(carried)}. ${next.message} Hint costs 25." }
     } else {
-        { ..next, message: "Fresh game started with a new seeded sequence; previous score ${challenge_score_str(model.challenge)} after round ${model.challenge.round.to_str()} discarded (undo restores it). ${next.message} Hint costs 25." }
+        { ..next, message: "Fresh game started with a new seeded sequence; previous score ${challenge_score_str(model.challenge)} after round ${model.challenge.round.to_str()} discarded (undo restores it)${debt_note(carried)}. ${next.message} Hint costs 25." }
     }
 }
 
@@ -727,34 +770,36 @@ challenge_next = |model|
         challenge_start(model)
     } else if model.challenge.status == 1 {
         skipped = model.challenge
-        next = challenge_begin_round(model, encode_challenge(model), skipped.round + 1, 0, skipped.score_points, skipped.score_debt + 25)
+        next = challenge_begin_round(model, encode_challenge(model), skipped.round + 1, 0, skipped.score_points, skipped.score_debt + 25, skipped.ease)
         {
             ..next,
             message: "Skipped round ${skipped.round.to_str()} (-25 pts, answer hidden); score banked, streak reset. ${next.message}",
         }
     } else {
         c = model.challenge
-        next = challenge_begin_round(model, encode_challenge(model), c.round + 1, c.streak, c.score_points, c.score_debt)
+        next_ease = if c.status == 3 { c.ease + 1 } else if c.ease > 0 { c.ease - 1 } else { 0 }
+        next = challenge_begin_round(model, encode_challenge(model), c.round + 1, c.streak, c.score_points, c.score_debt, next_ease)
         goal_note = if c.score_points >= c.score_debt + challenge_goal {
             " Campaign complete - playing on for a higher score."
         } else {
             ""
         }
-        { ..next, message: "Score banked: ${challenge_score_str(c)}.${goal_note} ${next.message}" }
+        pace_note = if c.status == 3 { " Loss eases the level on a fresh board." } else { " Win escalates the level." }
+        { ..next, message: "Score banked: ${challenge_score_str(c)}.${goal_note}${pace_note} ${next.message}" }
     }
 
 challenge_quit : Model -> Model
 challenge_quit = |model|
     if model.challenge.status == 0 {
-        { ..model, ok: Bool.True, message: "No challenge running. ${help}" }
+        { ..model, ok: Bool.False, message: "ERROR: no challenge running. Type challenge to start." }
     } else {
         c = model.challenge
         {
             ..model,
-            challenge: { ..idle_challenge, prev: List.append(c.prev, encode_challenge(model)) },
+            challenge: { ..idle_challenge, score_debt: carried_debt(c), prev: push_prev(c.prev, encode_challenge(model)) },
             mode: Calc,
             ok: Bool.True,
-            message: "Challenge over. Final score: ${challenge_score_str(c)} after round ${c.round.to_str()}. Calculator unchanged; undo resumes the game, challenge starts a fresh one.",
+            message: "Challenge over. Final score: ${challenge_score_str(c)} after round ${c.round.to_str()}${debt_note(carried_debt(c))}. Calculator unchanged; undo resumes the game, challenge starts a fresh one.",
             challenge_last: Bool.True,
         }
     }
@@ -767,10 +812,10 @@ challenge_reset = |model| {
     c = model.challenge
     {
         ..model,
-        challenge: { ..idle_challenge, prev: List.append(c.prev, encode_challenge(model)) },
+        challenge: { ..idle_challenge, score_debt: carried_debt(c), prev: push_prev(c.prev, encode_challenge(model)) },
         mode: Calc,
         ok: Bool.True,
-        message: "Challenge reset. Score was ${challenge_score_str(c)} after round ${c.round.to_str()}. Calculator and workspace unchanged; undo resumes the game, challenge starts a fresh one.",
+        message: "Challenge reset. Score was ${challenge_score_str(c)} after round ${c.round.to_str()}${debt_note(carried_debt(c))}. Calculator and workspace unchanged; undo resumes the game, challenge starts a fresh one.",
         challenge_last: Bool.True,
     }
 }
@@ -780,9 +825,13 @@ challenge_reset = |model| {
 challenge_reset_idle : Model -> Model
 challenge_reset_idle = |model| {
     had_history = !List.is_empty(model.challenge.prev)
+    ## Clearing history must not enable replaying the memorised board
+    ## (seed advances) nor launder carried debt (it is retained).
+    fresh_seed = if had_history { hash_mix(model.seed, model.challenge.score_debt + List.len(model.challenge.prev), 37) + 1 } else { model.seed }
     {
         ..model,
-        challenge: idle_challenge,
+        seed: fresh_seed,
+        challenge: { ..idle_challenge, score_debt: carried_debt(model.challenge) },
         mode: if model.mode == Challenge { Calc } else { model.mode },
         ok: Bool.True,
         message: if had_history {
@@ -797,9 +846,9 @@ challenge_reset_idle = |model| {
 challenge_hint : Model -> Model
 challenge_hint = |model|
     if model.challenge.status == 0 {
-        { ..model, ok: Bool.True, message: "No challenge yet - type challenge to start a round." }
+        { ..model, ok: Bool.False, message: "ERROR: no challenge yet - type challenge to start a round." }
     } else if model.challenge.status != 1 {
-        { ..model, mode: Challenge, ok: Bool.True, message: "Round over. Type next for a harder round." }
+        { ..model, ok: Bool.False, message: "ERROR: round over. Type next for another round." }
     } else if model.challenge.hint_used {
         { ..model, mode: Challenge, ok: Bool.True, message: "${challenge_hint_text(model.challenge)} (already paid for) ${challenge_status_line(model)}" }
     } else {
@@ -809,7 +858,7 @@ challenge_hint = |model|
 challenge_apply_hint : Model -> Model
 challenge_apply_hint = |model| {
     c = model.challenge
-    prev = List.append(c.prev, encode_challenge(model))
+    prev = push_prev(c.prev, encode_challenge(model))
     next = {
         ..model,
         challenge: { ..c, hint_used: Bool.True, score_debt: c.score_debt + 25, prev },
@@ -827,25 +876,27 @@ challenge_grade_for = |tries_left, hint_used|
         "S"
     } else if tries_left >= 3 or (tries_left == 2 and !hint_used) {
         "A"
-    } else if tries_left == 2 or (tries_left == 1 and !hint_used) {
+    } else if tries_left == 2 {
         "B"
-    } else {
+    } else if tries_left == 1 and !hint_used {
         "C"
+    } else {
+        "D"
     }
 
 challenge_guess : Model, Str, Str -> Model
 challenge_guess = |model, token, unit|
     if !is_plain_number(token) {
-        { ..model, mode: Challenge, ok: Bool.False, message: "Enter a plain number (${challenge_unit(model.challenge.kind)}); no try used." }
+        { ..model, ok: Bool.False, message: "Enter a plain number (${challenge_unit(model.challenge.kind)}); no try used." }
     } else if !unit_matches(model.challenge.kind, unit) {
-        { ..model, mode: Challenge, ok: Bool.False, message: "That unit does not match this round: answer in ${challenge_unit(model.challenge.kind)}; no try used." }
+        { ..model, ok: Bool.False, message: "That unit does not match this round: answer in ${challenge_unit(model.challenge.kind)}; no try used." }
     } else if Portions.amount(strip_plus(token), 1) == Portions.invalid or Portions.amount(strip_plus(token), 1) > 100000 {
-        { ..model, mode: Challenge, ok: Bool.False, message: "That number is far outside any reachable answer (${challenge_unit(model.challenge.kind)}); no try used." }
+        { ..model, ok: Bool.False, message: "That number is far outside any reachable answer (${challenge_unit(model.challenge.kind)}); no try used." }
     } else {
         c = model.challenge
         guess_tenths = Portions.amount(strip_plus(token), 1)
         answer_tenths = c.answer * 10
-        prev = List.append(c.prev, encode_challenge(model))
+        prev = push_prev(c.prev, encode_challenge(model))
         if guess_tenths == answer_tenths {
             streak_bonus = if c.streak > 5 { 50 } else { 10 * c.streak }
             award = 100 + streak_bonus
@@ -944,11 +995,11 @@ challenge_undo = |model| {
         Err(_) => { ..model, ok: Bool.False, message: "Nothing to undo." }
         Ok(decoded) =>
             if undo_is_refund(model, decoded.challenge) {
-                { ..model, mode: Challenge, ok: Bool.False, message: "Undo cannot refund a guess, hint, win, or loss. Use skip/next, reset, or restart." }
+                { ..model, ok: Bool.False, message: "Undo cannot refund a guess, hint, win, or loss. Use skip/next, reset, or restart." }
             } else {
             restored = {
                 ..model,
-                seed: decoded.seed,
+                seed: if decoded.challenge.status == 0 and model.challenge.status != 0 { hash_mix(decoded.seed, model.challenge.round + model.challenge.score_debt, 41) + 1 } else { decoded.seed },
                 challenge: { ..decoded.challenge, prev: List.take_first(prev, List.len(prev) - 1) },
                 mode: if decoded.challenge.status == 0 { Calc } else { Challenge },
                 ok: Bool.True,
@@ -979,7 +1030,8 @@ encode_challenge : Model -> Str
 encode_challenge = |model| {
     c = model.challenge
     hint = if c.hint_used { "1" } else { "0" }
-    "${model.seed.to_str()},${c.status.to_str()},${c.round.to_str()},${c.score_points.to_str()},${c.score_debt.to_str()},${c.streak.to_str()},${c.tries.to_str()},${hint},${c.kind.to_str()},${c.scenario.to_str()},${c.answer.to_str()},${c.grade}"
+    ease_part = if c.ease > 0 { ",${c.ease.to_str()}" } else { "" }
+    "${model.seed.to_str()},${c.status.to_str()},${c.round.to_str()},${c.score_points.to_str()},${c.score_debt.to_str()},${c.streak.to_str()},${c.tries.to_str()},${hint},${c.kind.to_str()},${c.scenario.to_str()},${c.answer.to_str()},${c.grade}${ease_part}"
 }
 
 ## Most points `wins` consecutive wins can have awarded, with the
@@ -1069,22 +1121,23 @@ decode_challenge = |text| {
     scenario = nat_value(scenario_parsed)
     answer = Portions.amount(Commands.arg(fields, 10), 0)
     grade = Commands.arg(fields, 11)
-    valid_grade = grade == "-" or grade == "S" or grade == "A" or grade == "B" or grade == "C" or grade == "F"
-    invalid = !nat_ok(seed_parsed) or status == Portions.invalid or round == Portions.invalid or score_points == Portions.invalid or score_debt == Portions.invalid or streak == Portions.invalid or tries == Portions.invalid or hint == Portions.invalid or kind == Portions.invalid or !nat_ok(scenario_parsed) or answer == Portions.invalid
+    ease = if List.len(fields) == 13 { Portions.amount(Commands.arg(fields, 12), 0) } else { 0 }
+    valid_grade = grade == "-" or grade == "S" or grade == "A" or grade == "B" or grade == "C" or grade == "D" or grade == "F"
+    invalid = ease == Portions.invalid or !nat_ok(seed_parsed) or status == Portions.invalid or round == Portions.invalid or score_points == Portions.invalid or score_debt == Portions.invalid or streak == Portions.invalid or tries == Portions.invalid or hint == Portions.invalid or kind == Portions.invalid or !nat_ok(scenario_parsed) or answer == Portions.invalid
     ## Reachable-state check: a forged encoding must still be a state
     ## real play can produce. Idle is canonical; a live/finished round
     ## must re-derive its scenario, kind, and answer from seed+round,
     ## carry a grade consistent with tries/hint/status, and stay within
     ## the score/debt/streak bounds capped awards and 25-pt costs allow.
-    idle_reachable = status == 0 and round == 0 and score_points == 0 and score_debt == 0 and streak == 0 and tries == 3 and hint == 0 and kind == 0 and scenario == 0 and answer == 0 and grade == "-"
+    idle_reachable = status == 0 and round == 0 and score_points == 0 and score_debt <= challenge_debt_cap and streak == 0 and tries == 3 and hint == 0 and kind == 0 and scenario == 0 and answer == 0 and grade == "-" and ease == 0
     ## Clamp forged magnitudes before re-deriving anything, so the
     ## reachable check itself cannot overflow; the bounds in the final
     ## test below still reject the unclamped values.
     round_b = if round > 100000 { 100001 } else { round }
     scenario_b = if scenario > 12000000 { 0 } else { scenario }
     wins = if status == 2 { round_b } else if round_b >= 1 { round_b - 1 } else { 0 }
-    debt_ok = if round_b >= 1 { score_debt <= 50 * round_b - 25 } else { Bool.False }
-    round_reachable = status != 0 and round >= 1 and scenario == scenario_code_for(seed, round_b) and kind == kind_for(seed, round_b) and answer == challenge_answer_for(challenge_params_for(scenario_b, round_b), kind) and score_points <= challenge_max_points(wins) and debt_ok and streak <= round
+    debt_ok = if round_b >= 1 { score_debt <= challenge_debt_cap + 50 * round_b - 25 } else { Bool.False }
+    round_reachable = status != 0 and round >= 1 and ease < round and scenario == scenario_code_for(seed, round_b) and kind == kind_for(seed, round_b) and answer == challenge_answer_for(challenge_params_for(scenario_b, if round_b > ease { round_b - ease } else { 1 }), kind) and score_points <= challenge_max_points(wins) and debt_ok and streak <= round
     status_reachable = if status == 1 {
         tries >= 1 and grade == "-" and (tries == 3 or streak == 0)
     } else if status == 2 {
@@ -1095,7 +1148,7 @@ decode_challenge = |text| {
         Bool.True
     }
     reachable = (idle_reachable or round_reachable) and status_reachable
-    if List.len(fields) != 12 or invalid or status > 3 or round > 100000 or tries > 3 or hint > 1 or kind > 2 or !valid_grade or !reachable {
+    if (List.len(fields) != 12 and List.len(fields) != 13) or invalid or status > 3 or round > 100000 or tries > 3 or hint > 1 or kind > 2 or !valid_grade or !reachable {
         Err(Bad)
     } else {
         Ok({
@@ -1113,6 +1166,7 @@ decode_challenge = |text| {
                 answer,
                 grade,
                 prev: [],
+                ease,
             },
         })
     }
@@ -1530,7 +1584,7 @@ snapshot = |m| {
         Err(Empty) => ""
         Ok(p) => format_charge_cmd(p)
     }
-    if m.seed == 0 and m.challenge.status == 0 {
+    if m.seed == 0 and m.challenge.status == 0 and m.challenge.score_debt == 0 {
         base
     } else if Str.is_empty(base) {
         "|ev1:${encode_challenge(m)}"
@@ -1553,7 +1607,7 @@ restore_charge = |text, seed|
 restore : Str -> Model
 restore = |text| {
     parts = Str.split_on(text, "|")
-    if List.len(parts) > 2 {
+    if Str.count_utf8_bytes(text) > 512 or List.len(parts) > 2 {
         init(0)
     } else if List.len(parts) == 2 {
         restore_with_suffix(Commands.arg(parts, 0), Commands.arg(parts, 1))
@@ -1568,7 +1622,7 @@ restore = |text| {
 restore_with_suffix : Str, Str -> Model
 restore_with_suffix = |charge_text, suffix| {
     suffix_token = Commands.arg(tokenize(suffix), 0)
-    decoded = if Str.starts_with(suffix_token, "ev1:") {
+    decoded = if List.len(tokenize(suffix)) == 1 and Str.starts_with(suffix_token, "ev1:") {
         decode_challenge(Str.from_utf8_lossy(List.drop_first(Str.to_utf8(suffix_token), 4)))
     } else {
         Err(Bad)
@@ -1896,7 +1950,8 @@ expect {
         m4.challenge.status == 0 and
         m5.ok and
         m5.challenge.status == 0 and
-        snapshot(m5) == "" and
+        Str.starts_with(snapshot(m5), "|ev1:") and
+        Str.contains(view(m5), "Challenge Score: -25") and
         m6.ok and
         Str.contains(m6.message, "challenge/next/hint/undo/reset/help")
 }
@@ -2028,7 +2083,7 @@ expect {
     m10 = update(m9, 1, "reset all")
     m5.ok and
         m5.challenge.status == 0 and
-        snapshot(m5) == "charge 60.0 20 80 7.4 30 5.0" and
+        Str.starts_with(snapshot(m5), "charge 60.0 20 80 7.4 30 5.0|ev1:") and
         List.len(Workspace.list_presets(m5.workspace)) == 1 and
         Str.contains(m5.message, "Calculator and workspace unchanged") and
         m6.ok and
@@ -2040,7 +2095,7 @@ expect {
         m7.challenge.status == 1 and
         m7.challenge.round == 1 and
         m7.seed != m6.seed and
-        Str.contains(view(m7), "Challenge Score: 0") and
+        Str.contains(view(m7), "Challenge Score: -25") and
         Str.starts_with(snapshot(m7), "charge 60.0 20 80 7.4 30 5.0|ev1:") and
         m8.challenge.status == 0 and
         Str.starts_with(snapshot(m8), "charge 60.0 20 80 7.4 30 5.0|ev1:") and
@@ -2071,9 +2126,9 @@ expect {
     !m2.ok and
         m3.ok and
         m3.challenge.status == 0 and
-        snapshot(m3) == "" and
+        Str.starts_with(snapshot(m3), "|ev1:") and
         m4.ok and
-        snapshot(m4) == "charge 60.0 20 80 7.4 30 5.0" and
+        Str.starts_with(snapshot(m4), "charge 60.0 20 80 7.4 30 5.0|ev1:") and
         n3.challenge.status == 0 and
         n4.ok and
         n4.challenge.status == 1 and
@@ -2081,7 +2136,7 @@ expect {
         !k2.ok and
         k3.ok and
         k3.challenge.status == 0 and
-        snapshot(k3) == "charge 60.0 20 80 7.4 30 5.0"
+        Str.starts_with(snapshot(k3), "charge 60.0 20 80 7.4 30 5.0|ev1:")
 }
 
 ## Challenge oracle (second pass): starting a fresh game over a banked
@@ -2144,8 +2199,8 @@ expect {
         m4.challenge.status == 2 and
         !m5.ok and
         Str.contains(m5.message, "Round over.") and
-        m6.ok and
-        Str.contains(m6.message, "Round over.") and
+        !m6.ok and
+        Str.contains(m6.message, "round over") and
         m7.ok and
         Str.contains(m7.message, "restart/quit") and
         m8.ok and
@@ -2178,7 +2233,7 @@ expect {
         Str.contains(view(w6), "Challenge Score: 330") and
         Str.contains(view(w6), "Buttons: [Next] [Restart] [Reset] [Help]") and
         l2.ok and
-        Str.contains(view(l2), "Buttons: [Hint] [Skip] [Reset] [Help]") and
+        Str.contains(view(l2), "Buttons: [Skip] [Reset] [Help]") and
         l5.challenge.status == 3 and
         Str.contains(l5.message, "Grade: F") and
         l6.ok and
@@ -2306,4 +2361,114 @@ expect {
         m8.challenge.streak == 7 and
         Str.contains(m8.message, "Correct! +150 pts") and
         Str.contains(view(m8), "Challenge Score: 900")
+}
+
+## Challenge oracle (JG): hint debt cannot be laundered through reset,
+## restart, quit, double reset, or reset all; carried debt is capped.
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "hint")
+    m2 = update(update(m1, 1, "reset"), 1, "challenge")
+    m3 = update(m2, 1, "restart")
+    m4 = update(update(m3, 1, "quit"), 1, "challenge")
+    m5 = update(update(update(m4, 1, "reset"), 1, "reset"), 1, "challenge")
+    m6 = update(update(m5, 1, "reset all"), 1, "challenge")
+    c1 = update(update(init(0), 1, "challenge"), 1, "hint")
+    c2 = update(update(c1, 1, "skip"), 1, "hint")
+    c3 = update(update(c2, 1, "skip"), 1, "hint")
+    c4 = update(c3, 1, "restart")
+    Str.contains(view(m2), "Challenge Score: -25") and
+        Str.contains(view(m3), "Challenge Score: -25") and
+        Str.contains(view(m4), "Challenge Score: -25") and
+        Str.contains(view(m5), "Challenge Score: -25") and
+        m5.seed != m4.seed and
+        Str.contains(view(m6), "Challenge Score: -25") and
+        Str.contains(view(c3), "Challenge Score: -125") and
+        Str.contains(view(c4), "Challenge Score: -100")
+}
+
+## Challenge oracle (JG): grade D is reachable (hint plus last try), a
+## loss eases the next round on a fresh board, the following win burns
+## the ease and escalates again, and SCORE/GOAL/GRADE/DANGER labels
+## show in idle, playing, danger, and won states.
+expect {
+    d1 = update(update(init(0), 1, "challenge"), 1, "hint")
+    d2 = update(update(d1, 1, "100"), 1, "999")
+    d3 = update(d2, 1, "240")
+    e1 = update(update(update(update(init(0), 1, "challenge"), 1, "100"), 1, "999"), 1, "100")
+    e2 = update(e1, 1, "next")
+    e3 = update(e2, 1, "572")
+    e4 = update(e3, 1, "next")
+    Str.contains(d3.message, "Grade: D") and
+        Str.contains(view(d3), "Challenge Score: 75") and
+        e1.challenge.status == 3 and
+        Str.contains(e1.message, "Grade: F") and
+        e2.challenge.round == 2 and
+        e2.challenge.ease == 1 and
+        Str.contains(e2.message, "Loss eases") and
+        e3.ok and
+        e3.challenge.status == 2 and
+        e4.challenge.round == 3 and
+        e4.challenge.ease == 0 and
+        Str.contains(e4.message, "Win escalates") and
+        Str.contains(view(init(0)), "Challenge Score: 0") and
+        Str.contains(view(init(0)), "Goal: 300") and
+        Str.contains(view(init(0)), "Grade: -") and
+        Str.contains(view(init(0)), "Danger: none") and
+        Str.contains(view(init(0)), "Buttons: [Challenge] [Help]") and
+        Str.contains(view(d2), "Danger: DANGER! last try") and
+        Str.contains(view(d3), "Grade: D")
+}
+
+## Challenge oracle (JG): junk and wrong-arity input is an ERROR with
+## zero state change in every state, never a notice that mutates.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    j1 = update(m1, 1, "frobnicate")
+    j2 = update(m1, 1, "hint extra")
+    j3 = update(m1, 1, "guess")
+    j4 = update(m1, 1, "")
+    w1 = update(m1, 1, "240")
+    w2 = update(w1, 1, "240")
+    w3 = update(w1, 1, "hint")
+    w4 = update(w1, 1, "")
+    !j1.ok and !j2.ok and !j3.ok and !j4.ok and
+        j1.challenge == m1.challenge and
+        j2.challenge == m1.challenge and
+        j3.challenge == m1.challenge and
+        j4.challenge == m1.challenge and
+        !update(init(0), 1, "hint").ok and
+        !update(init(0), 1, "quit").ok and
+        !w2.ok and !w3.ok and !w4.ok and
+        w2.challenge == w1.challenge and
+        Str.contains(view(w1), "Challenge Score: 100")
+}
+
+## Challenge oracle (JG): carried debt survives snapshot restore,
+## forged idle debt / ease / suffix junk is dropped, and neither
+## undo-to-idle nor clearing history replays the memorised board.
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "hint")
+    m2 = update(m1, 1, "reset")
+    restored = restore(snapshot(m2))
+    m3 = update(restored, 1, "challenge")
+    forged_debt = restore("|ev1:0,0,0,0,999,0,3,0,0,0,0,-")
+    forged_ease = restore("${snapshot(update(init(0), 1, "challenge"))},5")
+    suffix_junk = restore("${snapshot(update(init(0), 1, "challenge"))} junk")
+    u1 = update(init(0), 1, "challenge")
+    u2 = update(update(u1, 1, "undo"), 1, "challenge")
+    r1 = update(init(0), 1, "challenge")
+    r2 = update(update(update(r1, 1, "reset"), 1, "reset"), 1, "challenge")
+    restored.ok and
+        restored.challenge.status == 0 and
+        restored.challenge.score_debt == 25 and
+        Str.contains(view(m3), "Challenge Score: -25") and
+        !forged_debt.ok and
+        forged_debt.challenge.status == 0 and
+        snapshot(forged_debt) == "" and
+        !forged_ease.ok and
+        forged_ease.challenge.status == 0 and
+        !suffix_junk.ok and
+        suffix_junk.challenge.status == 0 and
+        u2.seed != u1.seed and
+        r2.seed != r1.seed
 }
