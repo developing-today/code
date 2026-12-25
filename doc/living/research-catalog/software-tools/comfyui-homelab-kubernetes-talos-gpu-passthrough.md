@@ -25,7 +25,7 @@ Deploying **`ComfyUI`** and BentoML's **`comfy-pack`** onto a self-hosted **`Tal
 - **Talos Linux GPU Attachment Models (2026)**:
   - **Containerized GPU Workloads (Recommended for ComfyUI)**: Install `nvidia-open-gpu-kernel-modules` (`<driver>-<talos-ver>`) and `nvidia-container-toolkit` (`<driver>-<toolkit-ver>`) via Talos Image Factory schematics, load `nvidia`, `nvidia_uvm`, `nvidia_drm`, and `nvidia_modeset` in `machine.kernel.modules`, and deploy the NVIDIA GPU Operator (`>= v26.3.1`) or NVIDIA Device Plugin with a `nvidia` `RuntimeClass` (`docs.siderolabs.com/talos/v1.14/.../nvidia-gpu`).
   - **VFIO Whole-GPU Passthrough (`XCP-ng` / `KubeVirt`)**: Binds the GPU to `vfio-pci` on the hypervisor and passes the full PCIe device to a Talos worker VM; requires no proprietary host driver on the hypervisor (`cozystack.io/docs/v1.7/virtualization/vgpu/`). Note that Talos `container` mode and `vfio-pci` VM passthrough are mutually exclusive on the same GPU.
-  - **Hardware Exception**: ARM64 Grace Blackwell (`GB10`, e.g., NVIDIA DGX Spark) requires NVIDIA's *proprietary* kernel module flavor rather than the OSS modules (`docs.siderolabs.com`).
+  - **Hardware Exception**: ARM64 Grace Blackwell (`GB10`, e.g., NVIDIA DGX Spark) requires NVIDIA's _proprietary_ kernel module flavor rather than the OSS modules (`docs.siderolabs.com`).
 - **Declarative Packaging with `comfy-pack` + Nix**:
   - **`bentoml/comfy-pack`** snapshots a ComfyUI graph into a lightweight `.cpack.zip` archive recording exact Python package versions, ComfyUI core commit, custom-node Git revisions, and **SHA-256 model hashes** (without embedding multi-GB weights in the zip).
   - Annotating graphs with `comfy-pack` I/O nodes (`ImageInput`, `StringInput`, `IntInput`, `AnyInput`, `ImageOutput`, `FileOutput`) exposes a typed HTTP `POST /generate` endpoint via BentoML (`127.0.0.1:3000` by default), isolating callers from ComfyUI's internal `/prompt` graph JSON.
@@ -33,11 +33,11 @@ Deploying **`ComfyUI`** and BentoML's **`comfy-pack`** onto a self-hosted **`Tal
 
 ## Mechanics, State Models & Weight Caching
 
-| Storage Strategy | Cold-Start Load Latency | Multi-Node Scaling | Air-Gap & Integrity | Homelab Verdict |
-| :--- | :--- | :--- | :--- | :--- |
-| **Local NVMe `ReadWriteOnce` PVC** | Lowest (`3–7 GB/s` sequential read for 12–24 GB FLUX checkpoints) | Single-node affinity (or manual sync per GPU node) | High (local BLAKE3/SHA-256 verified) | **Best primary runtime mount** for 1–3 homelab GPU nodes |
-| **S3 / Cloudflare R2 / MinIO via S3 CSI** | Higher (network-bound; 1–10 Gbps LAN/WAN) | Seamless across elastic GPU pools (`aws-samples/comfyui-on-eks`) | Medium–High (depends on local MinIO vs. WAN R2) | **Best canonical weight registry**, not direct hot-path on 1 GbE |
-| **Hybrid: R2/MinIO Registry + Init-Container Sync to Local NVMe PVC** | Fast after first sync; bounded one-time fetch | Clean across multiple Talos GPU workers | High (hash-verified sync by `.cpack.zip` digest manifest) | **Recommended homelab default** |
+| Storage Strategy                                                      | Cold-Start Load Latency                                           | Multi-Node Scaling                                               | Air-Gap & Integrity                                       | Homelab Verdict                                                  |
+| :-------------------------------------------------------------------- | :---------------------------------------------------------------- | :--------------------------------------------------------------- | :-------------------------------------------------------- | :--------------------------------------------------------------- |
+| **Local NVMe `ReadWriteOnce` PVC**                                    | Lowest (`3–7 GB/s` sequential read for 12–24 GB FLUX checkpoints) | Single-node affinity (or manual sync per GPU node)               | High (local BLAKE3/SHA-256 verified)                      | **Best primary runtime mount** for 1–3 homelab GPU nodes         |
+| **S3 / Cloudflare R2 / MinIO via S3 CSI**                             | Higher (network-bound; 1–10 Gbps LAN/WAN)                         | Seamless across elastic GPU pools (`aws-samples/comfyui-on-eks`) | Medium–High (depends on local MinIO vs. WAN R2)           | **Best canonical weight registry**, not direct hot-path on 1 GbE |
+| **Hybrid: R2/MinIO Registry + Init-Container Sync to Local NVMe PVC** | Fast after first sync; bounded one-time fetch                     | Clean across multiple Talos GPU workers                          | High (hash-verified sync by `.cpack.zip` digest manifest) | **Recommended homelab default**                                  |
 
 ### Immutable Custom-Node Pinning Workflow
 
@@ -49,7 +49,7 @@ Deploying **`ComfyUI`** and BentoML's **`comfy-pack`** onto a self-hosted **`Tal
 ## Benchmarks, Performance & Operational Constraints
 
 - **Model Footprint**: Modern 2026 diffusion stacks (e.g., FLUX.2 4B/9B, SDXL, Wan 2.1/2.2 video) range from `6 GB` to `24+ GB` per checkpoint+encoder bundle. Loading a `20 GB` checkpoint over `1 GbE` S3 CSI takes `~170 s` vs. `~4–6 s` from local PCIe Gen4 NVMe.
-- **Talos Extension Lockstep**: Both `nvidia-open-gpu-kernel-modules` and `nvidia-container-toolkit` must match the exact NVIDIA driver version *and* the exact Talos release tag; upgrading Talos without regenerating the Image Factory schematic breaks GPU scheduling until both extensions match.
+- **Talos Extension Lockstep**: Both `nvidia-open-gpu-kernel-modules` and `nvidia-container-toolkit` must match the exact NVIDIA driver version _and_ the exact Talos release tag; upgrading Talos without regenerating the Image Factory schematic breaks GPU scheduling until both extensions match.
 - **Pod Security Admission**: The `gpu-operator` namespace requires `pod-security.kubernetes.io/enforce=privileged` on Talos, while the `comfyui` workload namespace itself can remain `baseline` or `restricted` (requesting only `nvidia.com/gpu: 1` via `runtimeClassName: nvidia`).
 
 ## Design Trade-Offs & Failure Modes

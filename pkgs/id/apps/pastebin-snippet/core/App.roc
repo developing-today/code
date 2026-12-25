@@ -915,7 +915,9 @@ restore = |text| {
                 { model: st.model, good: Bool.False }
             } else {
                 seeded = if fresh_entry { { ..st.model, seed_off: if word == "challenge" and st.model.runs == 0 { encoded.variant } else { st.model.seed_off }, pending: encoded.variant, has_pending: Bool.True } } else { st.model }
-                next = update(seeded, 1, base)
+                # Only a fresh-start entry carries a `#N` variant; any other
+                # entry replays whole, since a pasted line may hold a `#`.
+                next = update(seeded, 1, if fresh_entry { base } else { entry })
                 { model: next, good: next.ok }
             }
         })
@@ -930,6 +932,12 @@ run = |commands| List.fold(commands, init(0), |m, command| update(m, 1, command)
 
 hash_of : Str -> Str
 hash_of = |text| sha256(Str.to_utf8(text))
+
+## A paste line holding `#` restores whole, not cut at the `#`.
+expect {
+    pasted = run(["line a#b # c", "paste"])
+    snapshot(restore(snapshot(pasted))) == snapshot(pasted) and Str.contains(snapshot(pasted), "a#b # c")
+}
 
 # Published SHA-256 test vectors (FIPS 180-4 examples) and padding edges.
 expect hash_of("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

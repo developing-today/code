@@ -4473,8 +4473,8 @@ mod authority_boundary_tests {
             "clipboard.write",
             "fs.sandbox.read",
             "fs.sandbox.write",
-            // #31852 declares these for console adapters. The world
-            // actor has no console device or cartridge executor.
+            // #31852 and Epic #31813 M7 declare these for console adapters.
+            // The world actor has no console device or cartridge executor.
             "display.framebuffer",
             "input.gamepad",
             "input.keypad",
@@ -4487,6 +4487,21 @@ mod authority_boundary_tests {
             "timer.delay",
             "timer.sound",
             "netplay.rollback",
+            "display.text-stream",
+            "display.tile-text",
+            "input.controller",
+            "input.keyboard-text",
+            "program.bundle",
+            "program.gba",
+            "program.rom",
+            "program.story",
+            "program.world",
+            "step.frame",
+            "step.instruction",
+            "step.turn",
+            "storage.memory-card",
+            "storage.snapshot",
+            "storage.sram",
         ];
         let mut actor = boundary_actor();
         let mut served = 0;

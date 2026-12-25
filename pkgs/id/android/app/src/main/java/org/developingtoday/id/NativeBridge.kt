@@ -67,6 +67,11 @@ class NativeBridge {
             System.loadLibrary("id_android_remote")
         }
 
+        /** [nativeShare] kinds, mirrored in share.rs (#32141). */
+        const val SHARE_WATCH = 0
+        const val SHARE_PLAY = 1
+        const val SHARE_PLAY_AND_CHAT = 2
+
         /** [nativeTouch] action codes, mirrored in android_jni.rs. */
         const val TOUCH_DOWN = 0
         const val TOUCH_MOVE = 1
@@ -179,6 +184,14 @@ class NativeBridge {
      * says why).
      */
     external fun nativePutBlob(sessionId: Long, bytes: ByteArray): Boolean
+
+    /**
+     * Share the joined world with a friend (#32141): mint a narrower capability
+     * from the session's own, of [kind] ([SHARE_WATCH], [SHARE_PLAY] or
+     * [SHARE_PLAY_AND_CHAT]), named [name], lasting [hours]. It lands in the
+     * snapshot's `shared`; false when refused (the notice says why).
+     */
+    external fun nativeShare(sessionId: Long, kind: Int, name: String, hours: Int): Boolean
 
     /**
      * Read the public world directory of the host at [address] (#32081): world

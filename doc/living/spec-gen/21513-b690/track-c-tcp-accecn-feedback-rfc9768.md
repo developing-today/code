@@ -17,12 +17,12 @@ RFC 9768 updates Classic TCP ECN feedback (RFC 3168), which conveys at most one 
 - **Client SYN**: MUST set `(AE, CWR, ECE) = (1, 1, 1)` and MUST NOT include an AccECN Option on the SYN.
 - **Server SYN/ACK**: Enters AccECN mode on both half-connections and encodes the IP-ECN codepoint received on the SYN:
 
-| SYN IP-ECN Received | SYN/ACK `(AE, CWR, ECE)` | Client Mode Entered |
-| --- | --- | --- |
-| `Not-ECT` (`0b00`) | `0 1 0` | AccECN (`Not-ECT` SYN) |
-| `ECT(1)` (`0b01`) | `0 1 1` | AccECN (`ECT(1)` on SYN) |
-| `ECT(0)` (`0b10`) | `1 0 0` | AccECN (`ECT(0)` on SYN) |
-| `CE` (`0b11`) | `1 1 0` | AccECN (`CE` on SYN) |
+| SYN IP-ECN Received | SYN/ACK `(AE, CWR, ECE)` | Client Mode Entered      |
+| ------------------- | ------------------------ | ------------------------ |
+| `Not-ECT` (`0b00`)  | `0 1 0`                  | AccECN (`Not-ECT` SYN)   |
+| `ECT(1)` (`0b01`)   | `0 1 1`                  | AccECN (`ECT(1)` on SYN) |
+| `ECT(0)` (`0b10`)   | `1 0 0`                  | AccECN (`ECT(0)` on SYN) |
+| `CE` (`0b11`)       | `1 1 0`                  | AccECN (`CE` on SYN)     |
 
 - **Fallback**: `(0, 0, 1)` -> Classic ECN (RFC 3168); `(0, 0, 0)` -> Not ECN; `(1, 1, 1)` (broken reflection) -> Not ECN; `(1, 0, 1)` (reserved) -> forward-compatible AccECN.
 - **Mode Immutability & RST Rules**: Once a host enters a feedback mode from Table 2, it MUST NOT switch modes. Hosts MUST NOT mix Classic ECN `(0, 1, 1)`/`(0, 0, 1)` and AccECN handshake packets on the same connection and MUST emit `RST` if both are received during the same handshake.
@@ -43,11 +43,11 @@ Each Data Receiver maintains four counters (`r.cep`, `r.ceb`, `r.e0b`, `r.e1b`) 
 Two opposite-order 24-bit big-endian option layouts allow tail truncation of unchanged counters:
 
 | Length | `AccECN0` (Kind `172`, Order 0) | `AccECN1` (Kind `174`, Order 1) |
-| --- | --- | --- |
-| `11` | `EE0B`, `ECEB`, `EE1B` | `EE1B`, `ECEB`, `EE0B` |
-| `8` | `EE0B`, `ECEB` | `EE1B`, `ECEB` |
-| `5` | `EE0B` | `EE1B` |
-| `2` | empty (path test) | empty (path test) |
+| ------ | ------------------------------- | ------------------------------- |
+| `11`   | `EE0B`, `ECEB`, `EE1B`          | `EE1B`, `ECEB`, `EE0B`          |
+| `8`    | `EE0B`, `ECEB`                  | `EE1B`, `ECEB`                  |
+| `5`    | `EE0B`                          | `EE1B`                          |
+| `2`    | empty (path test)               | empty (path test)               |
 
 - **Precedence**: When option space is constrained and SACK is negotiated, the receiver MUST give precedence to at least two SACK blocks (18 octets) over AccECN Options. If changed counters do not fit, omit the entire AccECN Option.
 - **Consistency Check**: If `s.ceb` increases while `s.cep` does not (with no wrap ambiguity), the Data Sender MUST disable sending ECT (`Not-ECT`) for the remainder of the half-connection.

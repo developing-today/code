@@ -1,7 +1,7 @@
 # RFC 9761: Manufacturer Usage Description (MUD) for TLS and DTLS Profiles for IoT Devices (Track E, E910-E912)
 
 - **Batch:** `21513-b688` (Track E: `E910`, `E911`, `E912`)
-- **Primary Source:** RFC 9761, *Manufacturer Usage Description (MUD) for TLS and DTLS Profiles for Internet of Things (IoT) Devices* (T. Reddy.K, D. Wing, B. Anderson, IETF OPSAWG, April 2025, Proposed Standard) - https://www.rfc-editor.org/info/rfc9761/
+- **Primary Source:** RFC 9761, _Manufacturer Usage Description (MUD) for TLS and DTLS Profiles for Internet of Things (IoT) Devices_ (T. Reddy.K, D. Wing, B. Anderson, IETF OPSAWG, April 2025, Proposed Standard) - https://www.rfc-editor.org/info/rfc9761/
 - **Issue References:** Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Architecture and YANG Data Models (E910)
@@ -10,11 +10,11 @@ RFC 9761 extends MUD (RFC 8520) and YANG Network ACLs (RFC 8519) so IoT device m
 
 ### 1.1 Three YANG Modules (`revision 2025-04-18`)
 
-| Module | Namespace | Prefix | Role |
-| :--- | :--- | :--- | :--- |
-| `ietf-acl-tls` | `urn:ietf:params:xml:ns:yang:ietf-acl-tls` | `acl-tls` (IANA reg: `ietf-acl-tls`) | Augments `/acl:acls/acl:acl/acl:aces/acl:ace/acl:matches` with `client-profiles/tls-dtls-profile* [name]` gated by `if-feature "match-on-tls-dtls"`. |
-| `iana-tls-profile` | `urn:ietf:params:xml:ns:yang:iana-tls-profile` | `ianatp` | IANA-maintained module defining typedefs (`extension-type`, `supported-group`, `signature-algorithm`, `psk-key-exchange-mode`, `application-protocol`, `cert-compression-algorithm`, `cipher-algorithm`, `tls-version`, `dtls-version`). |
-| `ietf-mud-tls` | `urn:ietf:params:xml:ns:yang:ietf-mud-tls` | `ietf-mud-tls` | Augments `/ietf-mud:mud` with `leaf is-tls-dtls-profile-supported` (`boolean`, default `false`). Registered as MUD extension `ietf-mud-tls`. |
+| Module             | Namespace                                      | Prefix                               | Role                                                                                                                                                                                                                                     |
+| :----------------- | :--------------------------------------------- | :----------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ietf-acl-tls`     | `urn:ietf:params:xml:ns:yang:ietf-acl-tls`     | `acl-tls` (IANA reg: `ietf-acl-tls`) | Augments `/acl:acls/acl:acl/acl:aces/acl:ace/acl:matches` with `client-profiles/tls-dtls-profile* [name]` gated by `if-feature "match-on-tls-dtls"`.                                                                                     |
+| `iana-tls-profile` | `urn:ietf:params:xml:ns:yang:iana-tls-profile` | `ianatp`                             | IANA-maintained module defining typedefs (`extension-type`, `supported-group`, `signature-algorithm`, `psk-key-exchange-mode`, `application-protocol`, `cert-compression-algorithm`, `cipher-algorithm`, `tls-version`, `dtls-version`). |
+| `ietf-mud-tls`     | `urn:ietf:params:xml:ns:yang:ietf-mud-tls`     | `ietf-mud-tls`                       | Augments `/ietf-mud:mud` with `leaf is-tls-dtls-profile-supported` (`boolean`, default `false`). Registered as MUD extension `ietf-mud-tls`.                                                                                             |
 
 ### 1.2 Profile Parameter Set and Constraints (Section 5)
 
@@ -27,6 +27,7 @@ Each `tls-dtls-profile` entry (key `name`, `string` length `1..64`, no spaces or
 - TLS/DTLS 1.3-only leaves (`if-feature "tls13 or dtls13"`): `psk-key-exchange-mode` (`uint8`), `signature-algorithm-cert` (`uint16`), `cert-compression-algorithm` (`uint16`, RFC 8879), and `certificate-authorities` (DER-encoded X.501 DNs, RFC 8446 Section 4.2.4)
 
 **Mandatory Exclusions:**
+
 - Profiles MUST NOT include GREASE (RFC 8701) random values for any (D)TLS parameter.
 - Data compression methods are excluded (RFC 9325 disables TLS compression; TLS 1.3 permits only `null`).
 - Only `accept` or `drop` forwarding actions SHOULD be used with (D)TLS profiles (RFC 8520 Section 2).
@@ -35,12 +36,12 @@ Each `tls-dtls-profile` entry (key `name`, `string` length `1..64`, no spaces or
 
 ### 2.1 Anti-Ossification Processing Rules (Section 6)
 
-| Observed vs. Profile Condition | Firewall Recognized? | Required Action |
-| :--- | :--- | :--- |
-| Parameter in session NOT in MUD profile | Yes | Identify unexpected/malicious (D)TLS usage; block or alert to quarantine/remediate. |
-| Parameter in session NOT in MUD profile | No | Ignore unrecognized parameter; MUST NOT block (preserves RFC 8446 Section 9.3 middlebox invariants and GREASE interoperability). |
-| Parameter IN MUD profile (newer profile) | No | Ignore unrecognized parameter during flow check AND trigger alert to firewall vendor and IoT owner/admin so firewall definitions can be updated. |
-| Parameter IN MUD profile is attack-susceptible / weak crypto | Yes | MUST trigger alert to firewall vendor and IoT owner/admin. |
+| Observed vs. Profile Condition                               | Firewall Recognized? | Required Action                                                                                                                                  |
+| :----------------------------------------------------------- | :------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parameter in session NOT in MUD profile                      | Yes                  | Identify unexpected/malicious (D)TLS usage; block or alert to quarantine/remediate.                                                              |
+| Parameter in session NOT in MUD profile                      | No                   | Ignore unrecognized parameter; MUST NOT block (preserves RFC 8446 Section 9.3 middlebox invariants and GREASE interoperability).                 |
+| Parameter IN MUD profile (newer profile)                     | No                   | Ignore unrecognized parameter during flow check AND trigger alert to firewall vendor and IoT owner/admin so firewall definitions can be updated. |
+| Parameter IN MUD profile is attack-susceptible / weak crypto | Yes                  | MUST trigger alert to firewall vendor and IoT owner/admin.                                                                                       |
 
 ### 2.2 (D)TLS 1.3, ECH, and Encrypted DNS (Sections 4 & 8)
 

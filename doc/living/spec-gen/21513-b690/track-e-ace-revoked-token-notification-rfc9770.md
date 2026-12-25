@@ -28,19 +28,19 @@ To prevent active adversaries from mutating unprotected headers or CBOR tags to 
 
 The TRL endpoint supports `GET` only and returns `2.05 Content` with Content-Format `262` (`application/ace-trl+cbor`) carrying a CBOR map:
 
-| Parameter | CBOR Key | CBOR Type | Usage |
-| --- | --- | --- | --- |
-| `full_set` | `0` | array of `bytes` | Unordered set of pertaining revoked token hashes (Full query, REQUIRED on AS) |
-| `diff_set` | `1` | array of `diff_entry` | Reverse-chronological `[removed, added]` patch pairs (Diff query, OPTIONAL) |
-| `cursor` | `2` | `null` or `uint` | Current `last_index` / batch index (Cursor extension, OPTIONAL) |
-| `more` | `3` | `bool` | `true` if further diff entries remain beyond `MAX_DIFF_BATCH` |
+| Parameter  | CBOR Key | CBOR Type             | Usage                                                                         |
+| ---------- | -------- | --------------------- | ----------------------------------------------------------------------------- |
+| `full_set` | `0`      | array of `bytes`      | Unordered set of pertaining revoked token hashes (Full query, REQUIRED on AS) |
+| `diff_set` | `1`      | array of `diff_entry` | Reverse-chronological `[removed, added]` patch pairs (Diff query, OPTIONAL)   |
+| `cursor`   | `2`      | `null` or `uint`      | Current `last_index` / batch index (Cursor extension, OPTIONAL)               |
+| `more`     | `3`      | `bool`                | `true` if further diff entries remain beyond `MAX_DIFF_BATCH`                 |
 
 ### Query Modes and Cursor Extension
 
 - **Full Query**: `GET /revoke/trl` returns `full_set` (plus `cursor` if Cursor extension is supported).
 - **Diff Query (`?diff=N`)**: AS retains up to `MAX_N >= 1` chronological update items per requester. `diff=0` requests up to `MAX_N`; `diff=N` requests `min(N, MAX_N, SIZE)` entries in reverse chronological order.
 - **Cursor Extension (`?diff=N&cursor=P`)**: Assigns wraparound `index` in `[0, MAX_INDEX]` (`MAX_INDEX >= MAX_N - 1`, RECOMMENDED `>= 2^32 - 1`, `<= 2^64 - 1`) and caps responses at `MAX_DIFF_BATCH <= MAX_N`. If both `P` and `(P + 1) % (MAX_INDEX + 1)` were evicted, the AS returns `diff_set: []`, `cursor: null`, `more: true`, signaling the requester to perform a Full Query.
-- **Error Responses**: Invalid parameters return `4.00 Bad Request` with Content-Format `257` (`application/concise-problem-details+cbor`) carrying Custom Problem Detail key `1` (`ace-trl-error = { 0: int, ? 1: uint / null }`) with error IDs `0` (*Invalid parameter value*), `1` (*Invalid set of parameters*, e.g., `cursor` without `diff`), and `2` (*Out of bound cursor value*).
+- **Error Responses**: Invalid parameters return `4.00 Bad Request` with Content-Format `257` (`application/concise-problem-details+cbor`) carrying Custom Problem Detail key `1` (`ace-trl-error = { 0: int, ? 1: uint / null }`) with error IDs `0` (_Invalid parameter value_), `1` (_Invalid set of parameters_, e.g., `cursor` without `diff`), and `2` (_Out of bound cursor value_).
 
 ## 4. Device Revocation Handling and IANA Registrations
 

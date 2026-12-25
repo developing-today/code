@@ -2,20 +2,20 @@
 
 - Batch: `21513-b692` (Track B: `B916-B918`)
 - Issues: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- Primary Source: [RFC 9777 / STD 101](https://www.rfc-editor.org/info/rfc9777/) -- *Multicast Listener Discovery Version 2 (MLDv2) for IPv6* (B. Haberman, Ed., IETF PIM WG, March 2025, Internet Standard; updates RFC 2710, obsoletes RFC 3810)
-- Related IANA Registry Policy: [RFC 9778 / BCP 57](https://www.rfc-editor.org/info/rfc9778/) (*IANA Considerations for Internet Group Management Protocols*, March 2025)
+- Primary Source: [RFC 9777 / STD 101](https://www.rfc-editor.org/info/rfc9777/) -- _Multicast Listener Discovery Version 2 (MLDv2) for IPv6_ (B. Haberman, Ed., IETF PIM WG, March 2025, Internet Standard; updates RFC 2710, obsoletes RFC 3810)
+- Related IANA Registry Policy: [RFC 9778 / BCP 57](https://www.rfc-editor.org/info/rfc9778/) (_IANA Considerations for Internet Group Management Protocols_, March 2025)
 
 ## 1. Scope and IPv6/ICMPv6 Transport Framing
 
 MLDv2 is the IPv6 counterpart to IGMPv3, enabling IPv6 nodes to report multicast listener state (including source filtering for SSM and ASM) to neighboring IPv6 multicast routers. RFC 9777 promotes MLDv2 to Internet Standard (STD 101), incorporates verified RFC 3810 errata (Errata 4773, 5977, and 6725), and delegates `Flags` field allocation policy to RFC 9778 (BCP 57).
 
-| Field / Requirement | Normative Value |
-|---|---|
-| Transport Header | ICMPv6 (`Next Header = 58`) |
-| IPv6 Hop Limit | `1` (packets with Hop Limit != 1 MUST be silently discarded) |
-| Extension Header | IPv6 Hop-by-Hop Options header containing IPv6 Router Alert Option (RFC 2711, value `0` for MLD) |
-| Source Address (Queries) | MUST be a valid IPv6 link-local unicast address (`fe80::/64`); routers MUST silently discard non-link-local Queries |
-| Source Address (Reports) | Link-local unicast (`fe80::/64`), or unspecified (`::`) during pre-DAD bootstrap; routers MUST silently discard Reports with any other source address |
+| Field / Requirement       | Normative Value                                                                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Transport Header          | ICMPv6 (`Next Header = 58`)                                                                                                                            |
+| IPv6 Hop Limit            | `1` (packets with Hop Limit != 1 MUST be silently discarded)                                                                                           |
+| Extension Header          | IPv6 Hop-by-Hop Options header containing IPv6 Router Alert Option (RFC 2711, value `0` for MLD)                                                       |
+| Source Address (Queries)  | MUST be a valid IPv6 link-local unicast address (`fe80::/64`); routers MUST silently discard non-link-local Queries                                    |
+| Source Address (Reports)  | Link-local unicast (`fe80::/64`), or unspecified (`::`) during pre-DAD bootstrap; routers MUST silently discard Reports with any other source address  |
 | Excluded Multicast Scopes | MLD messages MUST NOT be sent for the link-scope all-nodes address (`ff02::1`) or any multicast address with scope `< 2` (interface-local or reserved) |
 
 ## 2. Message Types and Encoding
@@ -51,15 +51,15 @@ Multicast routers maintain per-interface, per-multicast-address state in one of 
 
 ## 4. Default Timers and Protocol Variables
 
-| Variable | Default Value | Notes |
-|---|---|---|
-| `Robustness Variable (RV)` | `2` | MUST NOT be `0`; SHOULD NOT be `1` |
-| `Query Interval (QI)` | `125` s | Interval between General Queries |
-| `Query Response Interval (QRI)` | `10000` ms (`10` s) | Expressed in milliseconds in MLDv2 |
-| `Multicast Address Listening Interval (MALI)` | `(RV * QI) + 2 * QRI` | Updated per errata to `2 * QRI` |
-| `Last Listener Query Interval (LLQI)` | `1000` ms (`1` s) | Wait interval per retransmission |
-| `Last Listener Query Count (LLQC)` | `RV` (`2`) | Retransmission count |
-| `Last Listener Query Time (LLQT)` | `LLQI * LLQC` | Total wait before pruning state |
+| Variable                                      | Default Value         | Notes                              |
+| --------------------------------------------- | --------------------- | ---------------------------------- |
+| `Robustness Variable (RV)`                    | `2`                   | MUST NOT be `0`; SHOULD NOT be `1` |
+| `Query Interval (QI)`                         | `125` s               | Interval between General Queries   |
+| `Query Response Interval (QRI)`               | `10000` ms (`10` s)   | Expressed in milliseconds in MLDv2 |
+| `Multicast Address Listening Interval (MALI)` | `(RV * QI) + 2 * QRI` | Updated per errata to `2 * QRI`    |
+| `Last Listener Query Interval (LLQI)`         | `1000` ms (`1` s)     | Wait interval per retransmission   |
+| `Last Listener Query Count (LLQC)`            | `RV` (`2`)            | Retransmission count               |
+| `Last Listener Query Time (LLQT)`             | `LLQI * LLQC`         | Total wait before pruning state    |
 
 ## 5. Conformance Checklist and Implementation Invariants
 

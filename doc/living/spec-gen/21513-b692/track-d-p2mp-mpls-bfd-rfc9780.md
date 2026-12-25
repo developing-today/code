@@ -2,7 +2,7 @@
 
 - Batch: `21513-b692` (Track D: `D916-D918`)
 - Issues: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- Primary Source: [RFC 9780](https://www.rfc-editor.org/info/rfc9780/) -- *Bidirectional Forwarding Detection (BFD) for Multipoint Networks over Point-to-Multipoint MPLS Label Switched Paths (LSPs)* (G. Mirsky, G. Mishra, D. Eastlake 3rd, IETF MPLS WG, May 2025, Proposed Standard; updates RFC 8562)
+- Primary Source: [RFC 9780](https://www.rfc-editor.org/info/rfc9780/) -- _Bidirectional Forwarding Detection (BFD) for Multipoint Networks over Point-to-Multipoint MPLS Label Switched Paths (LSPs)_ (G. Mirsky, G. Mishra, D. Eastlake 3rd, IETF MPLS WG, May 2025, Proposed Standard; updates RFC 8562)
 
 ## 1. Scope and Multipoint BFD Architecture
 
@@ -17,6 +17,7 @@ RFC 9780 specifies how to run Multipoint Bidirectional Forwarding Detection (RFC
 ### 2.1 IP/UDP Encapsulation and Dummy IPv6 Prefix Update
 
 RFC 9780 formally **updates RFC 8562 Section 5.8**:
+
 - For IPv6-encapsulated MPLS echo and BFD OAM packets, the destination address SHOULD be selected from the IANA-allocated **Dummy IPv6 Prefix `100:0:0:1::/64`** (IPv6 Special-Purpose Address Registry attributes: `Source = True`, `Destination = False`, `Forwardable = False`, `Globally Reachable = False`).
 - Use of IPv4-mapped IPv6 loopback addresses (`::ffff:7f00/104`, e.g., `::ffff:127.0.0.1/128`) is discouraged.
 
@@ -24,11 +25,11 @@ RFC 9780 formally **updates RFC 8562 Section 5.8**:
 
 To eliminate IP/UDP header overhead (saving up to `28` octets per BFD packet over IPv4/UDP and even more over IPv6/UDP), P2MP MPLS BFD supports non-IP encapsulation:
 
-| Layer | Value / Requirement |
-|---|---|
-| Bottom MPLS Label | `GAL (13, S = 1)` |
-| G-ACh Channel Type | **`0x0013`** (Multipoint BFD Session, IANA-assigned) |
-| Payload | BFD Control Packet |
+| Layer                  | Value / Requirement                                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Bottom MPLS Label      | `GAL (13, S = 1)`                                                                                                                          |
+| G-ACh Channel Type     | **`0x0013`** (Multipoint BFD Session, IANA-assigned)                                                                                       |
+| Payload                | BFD Control Packet                                                                                                                         |
 | Trailing Mandatory TLV | **Source Address TLV** (RFC 7212 Section 4.1) immediately following the BFD Control Packet so tails can still demultiplex by head identity |
 
 ## 3. Session Bootstrapping and Periodic Verification
