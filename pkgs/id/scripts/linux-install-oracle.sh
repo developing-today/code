@@ -331,7 +331,8 @@ IFS= read -r -t "$timeout_s" frame <&"$join_out_fd" || fail join "no-first-frame
 printf '%s\n' "$frame" >>"$join_out"
 printf 'join: first server frame received\n'
 
-printf '/chat %s\n' "$nonce" >&"$join_in_fd" || fail act "write" "$join_err"
+# In command mode a plain line is chat; commands start with a slash.
+printf '%s\n' "$nonce" >&"$join_in_fd" || fail act "write" "$join_err"
 seen=0
 deadline=$(($(date +%s) + timeout_s))
 while [ "$(date +%s)" -lt "$deadline" ]; do
