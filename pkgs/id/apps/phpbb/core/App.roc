@@ -16,10 +16,13 @@ import kit.Commands
 ## - Native Semantic JSON v1 (`Ui.render_json`) and escape-free `roc-stdio` CLI.
 ## - Moderation Triage challenge (`challenge`): 6 escalating forum-moderation
 ##   rounds, 3 lives, decaying points + streak bonus, capped hints paid from
-##   score or as debt that survives reset/retry/quit, WIN/LOSE grade, `next`
-##   banking into a harder set (pricier hints, faster decay), and `reset`
-##   replaying the current level from the banked score. The seed rotates the
-##   option order. A state-aware `Buttons:` row is always declared in the
+##   score (banked score included, so reset cannot refund them) or as debt,
+##   WIN/LOSE grade, `next` banking into a harder set (fresh question set,
+##   pricier hints, faster decay), and `reset` replaying the current level
+##   from the banked score. Hints used, hint debt and per-round wrong picks
+##   survive reset/retry/quit/restart until a WIN is banked, so neither the
+##   hint cap nor wrong-pick point decay can be farmed away. The seed
+##   rotates the option order. A state-aware `Buttons:` row is always declared in the
 ##   view; every label works typed verbatim.
 
 Board : {
@@ -113,6 +116,7 @@ Model : {
     challenge_feedback : Str,
     challenge_debt : U64,
     challenge_seed : U64,
+    challenge_wrongs : U64,
 }
 
 App := {}.{
@@ -165,6 +169,7 @@ init = |seed| {
     challenge_feedback: "",
     challenge_debt: 0,
     challenge_seed: seed % 1000000,
+    challenge_wrongs: 0,
 }
 
 stdio_init : U64 -> Model
@@ -191,10 +196,10 @@ apply_json_cmd = |model, doc| {
             { ..model, outcome: "bad_args", stdio_reply: "ERR: board needs an id - nothing changed. Buttons: [Challenge] [Help]" }
         } else {
             b = { id: id, name: if name == "" { id } else { name }, parent: parent }
-            { ..model, boards: List.append(model.boards, b), outcome: "board-created" }
+            { ..model, boards: List.append(model.boards, b), outcome: "board-created", stdio_reply: "BOARD_CREATED id=${id} Buttons: [Challenge] [Help]" }
         }
     } else if kind == "topic" or kind == "CreateTopic" {
-        create_topic(
+        m1 = create_topic(
             model,
             RocJson.get_string_or(doc, "id", ""),
             RocJson.get_string_or(doc, "board", ""),
@@ -202,8 +207,9 @@ apply_json_cmd = |model, doc| {
             RocJson.get_string_or(doc, "title", ""),
             RocJson.get_string_or(doc, "body", ""),
         )
+        { ..m1, stdio_reply: "TOPIC_CREATED count=${U64.to_str(List.len(m1.topics))} Buttons: [Challenge] [Help]" }
     } else if kind == "post" or kind == "reply" or kind == "Reply" {
-        add_post(
+        m1 = add_post(
             model,
             RocJson.get_string_or(doc, "id", ""),
             RocJson.get_string_or(doc, "topic_id", ""),
@@ -211,6 +217,7 @@ apply_json_cmd = |model, doc| {
             RocJson.get_string_or(doc, "author", ""),
             RocJson.get_string_or(doc, "body", ""),
         )
+        { ..m1, stdio_reply: "POST outcome=${m1.outcome} count=${U64.to_str(List.len(m1.posts))} Buttons: [Challenge] [Help]" }
     } else if kind == "poll" or kind == "CreatePoll" {
         tid = RocJson.get_string_or(doc, "topic_id", "")
         q = RocJson.get_string_or(doc, "question", "")
@@ -219,10 +226,11 @@ apply_json_cmd = |model, doc| {
         if q == "" or List.len(opts) < 2 {
             { ..model, outcome: "bad_args", stdio_reply: "ERR: poll needs a question and at least 2 options - nothing changed. Buttons: [Challenge] [Help]" }
         } else {
-            { ..model, polls: List.append(model.polls, { id: pid_str, topic_id: tid, question: q, options: opts }), outcome: "poll-created" }
+            { ..model, polls: List.append(model.polls, { id: pid_str, topic_id: tid, question: q, options: opts }), outcome: "poll-created", stdio_reply: "POLL_CREATED id=${pid_str} Buttons: [Challenge] [Help]" }
         }
     } else if kind == "vote" or kind == "Vote" {
-        vote_poll(model, RocJson.get_string_or(doc, "poll_id", ""), RocJson.get_number_u64_or(doc, "option", 0))
+        m1 = vote_poll(model, RocJson.get_string_or(doc, "poll_id", ""), RocJson.get_number_u64_or(doc, "option", 0))
+        { ..m1, stdio_reply: "VOTE outcome=${m1.outcome} Buttons: [Challenge] [Help]" }
     } else if kind == "moderate" or kind == "Moderate" {
         m1 = moderate(model, RocJson.get_string_or(doc, "topic_id", ""), RocJson.get_string_or(doc, "post_id", ""), RocJson.get_string_or(doc, "action", ""), RocJson.get_string_or(doc, "moderator", ""), RocJson.get_string_or(doc, "role", ""))
         { ..m1, stdio_reply: "MODERATED outcome=${m1.outcome} Buttons: [Challenge] [Help]" }
@@ -297,48 +305,48 @@ apply_tool_cmd = |model, cmd, verb| {
             id = Line.arg(cmd, 0) ?? ""
             parent = Line.arg(cmd, 1) ?? ""
             if (Line.arg(cmd, 2) ?? "") != "" {
-                { ..model, stdio_reply: "ERR: unexpected extra words - usage board <id> [parent]" }
+                { ..model, stdio_reply: "ERR: unexpected extra words - usage board <id> [parent] Buttons: [Challenge] [Help]" }
             } else if id == "" {
-                { ..model, stdio_reply: "ERR: usage board <id> [parent]" }
+                { ..model, stdio_reply: "ERR: usage board <id> [parent] Buttons: [Challenge] [Help]" }
             } else {
                 b = { id: id, name: id, parent: parent }
-                { ..model, boards: List.append(model.boards, b), outcome: "board-created", stdio_reply: "BOARD_CREATED id=${id}" }
+                { ..model, boards: List.append(model.boards, b), outcome: "board-created", stdio_reply: "BOARD_CREATED id=${id} Buttons: [Challenge] [Help]" }
             }
         }
         "topic" => {
             rest = tail_after_first_space(cmd.raw)
             sp = RocText.split_first_word(rest)
             if sp.first == "" {
-                { ..model, stdio_reply: "ERR: usage topic <board> <title>" }
+                { ..model, stdio_reply: "ERR: usage topic <board> <title> Buttons: [Challenge] [Help]" }
             } else {
                 m1 = create_topic(model, "", sp.first, "guest", sp.rest, sp.rest)
-                { ..m1, stdio_reply: "TOPIC_CREATED count=${U64.to_str(List.len(m1.topics))}" }
+                { ..m1, stdio_reply: "TOPIC_CREATED count=${U64.to_str(List.len(m1.topics))} Buttons: [Challenge] [Help]" }
             }
         }
         "reply" => {
             rest = tail_after_first_space(cmd.raw)
             sp = RocText.split_first_word(rest)
             if sp.first == "" or sp.rest == "" {
-                { ..model, stdio_reply: "ERR: usage reply <topic_id> <body>" }
+                { ..model, stdio_reply: "ERR: usage reply <topic_id> <body> Buttons: [Challenge] [Help]" }
             } else {
                 m1 = add_post(model, "", sp.first, "", "guest", sp.rest)
-                { ..m1, stdio_reply: "POST_CREATED count=${U64.to_str(List.len(m1.posts))}" }
+                { ..m1, stdio_reply: "POST_CREATED count=${U64.to_str(List.len(m1.posts))} Buttons: [Challenge] [Help]" }
             }
         }
         "hide" => {
             tid = Line.arg(cmd, 0) ?? ""
             pid_str = Line.arg(cmd, 1) ?? ""
             if (Line.arg(cmd, 2) ?? "") != "" {
-                { ..model, stdio_reply: "ERR: unexpected extra words - usage hide <topic_id> <post_id>" }
+                { ..model, stdio_reply: "ERR: unexpected extra words - usage hide <topic_id> <post_id> Buttons: [Challenge] [Help]" }
             } else {
                 m1 = moderate(model, tid, pid_str, "hide", "mod", "moderator")
-                { ..m1, stdio_reply: "MODERATED action=hide outcome=${m1.outcome}" }
+                { ..m1, stdio_reply: "MODERATED action=hide outcome=${m1.outcome} Buttons: [Challenge] [Help]" }
             }
         }
         "theme" => {
             name = tail_after_first_space(cmd.raw)
             m1 = set_theme(model, name, name)
-            { ..m1, stdio_reply: "THEME active=${m1.active_theme} outcome=${m1.outcome}" }
+            { ..m1, stdio_reply: "THEME active=${m1.active_theme} outcome=${m1.outcome} Buttons: [Challenge] [Help]" }
         }
         "list" =>
             if (Line.arg(cmd, 0) ?? "") != "" {
@@ -356,7 +364,7 @@ apply_tool_cmd = |model, cmd, verb| {
             } else {
                 {
                     ..model,
-                    stdio_reply: "COMMANDS: board <id> [parent] | topic <board> <title> | reply <topic_id> <body> | hide <topic_id> <post_id> | theme <name> | list | quit | challenge (Moderation Triage: GOAL clear 6 rounds before 3 wrong picks; answer <1-4>, hint capped and costed as score/debt, next banks a WIN harder or retries a LOSE, reset replays the level from the banked score, quit returns here; picks are final, no undo) Buttons: [Challenge] [Help]",
+                    stdio_reply: "COMMANDS: board <id> [parent] | topic <board> <title> | reply <topic_id> <body> | hide <topic_id> <post_id> | theme <name> | list | quit | challenge (Moderation Triage: GOAL clear 6 rounds before 3 wrong picks; answer <1-4>, hint capped and costed as score/debt, hints/debt/wrong-pick decay carry over until a WIN is banked, next banks a WIN into a fresh harder question set or retries a LOSE, reset replays the level from the banked score, quit returns here; picks are final, no undo) Buttons: [Challenge] [Help]",
                 }
             }
         _ => { ..model, stdio_reply: "ERR: unknown_command - type help for forum commands, or challenge to play Moderation Triage. Buttons: [Challenge] [Help]" }
@@ -369,8 +377,10 @@ apply_tool_cmd = |model, cmd, verb| {
 # lock, data-only themes, non-renumbering post numbers): 6 escalating
 # rounds, 3 lives, points decay with wrong tries plus a streak bonus, the
 # seed rotates the option order, hints are capped per level and paid from
-# score or as debt (debt survives reset/retry/quit and is repaid from
-# future points, so hints are never free at score 0), `next` banks a won
+# score (banked score included, so reset cannot refund a hint) or as debt
+# (repaid from future points, so hints are never free at score 0); hints
+# used, debt and per-round wrong picks survive reset/retry/quit/restart
+# until a WIN is banked. `next` banks a won
 # set into a harder level or retries a lost one, `reset` replays the
 # current level from the banked score, and `quit` returns to the forum
 # tools untouched. Picks are final: there is no undo refunding lives,
@@ -444,6 +454,34 @@ hint_cap = |level| if level >= 3 { 2 } else { 3 }
 cap_u64 : U64, U64 -> U64
 cap_u64 = |v, max| if v > max { max } else { v }
 
+# Per-round wrong picks, packed 2 bits per round (rounds 1-6, each capped
+# at 3). This survives reset/retry/quit/restart until a WIN is banked, so
+# resetting after a wrong pick restores lives but never refunds that
+# round's point decay or grade - elimination-oracle farming still pays.
+pow4 : U64 -> U64
+pow4 = |n|
+    match n {
+        0 => 1
+        1 => 4
+        2 => 16
+        3 => 64
+        4 => 256
+        _ => 1024
+    }
+
+wrongs_for_round : U64, U64 -> U64
+wrongs_for_round = |packed, round|
+    if round < 1 or round > 6 { 0 } else { (packed // pow4(round - 1)) % 4 }
+
+bump_wrongs : U64, U64 -> U64
+bump_wrongs = |packed, round|
+    if wrongs_for_round(packed, round) >= 3 { packed } else { packed + pow4(round - 1) }
+
+total_wrongs : U64 -> U64
+total_wrongs = |packed|
+    wrongs_for_round(packed, 1) + wrongs_for_round(packed, 2) + wrongs_for_round(packed, 3)
+        + wrongs_for_round(packed, 4) + wrongs_for_round(packed, 5) + wrongs_for_round(packed, 6)
+
 challenge_cmd : Model, Str, Str, Str -> Model
 challenge_cmd = |model, verb, arg0, arg1|
     if verb == "" {
@@ -462,13 +500,17 @@ challenge_cmd = |model, verb, arg0, arg1|
             with_feedback(model, "Already triaging - finish this set, reset to replay this level from the banked score, or quit to return to the forums.")
         } else {
             debt_note = if model.challenge_debt > 0 { " Hint debt ${U64.to_str(model.challenge_debt)} carries over and is repaid from points you earn." } else { "" }
-            start_challenge(model, 1, 0, 0, 0, "Moderation Triage: GOAL clear all 6 rounds before 3 wrong picks end the set. Wrong picks cost a life and decay the points; correct picks add a streak bonus. Hints are capped per level and paid from score or debt.${debt_note}")
+            fresh = model.challenge_phase == "won"
+            carry_hints = if fresh { 0 } else { model.challenge_hints }
+            carry_wrongs = if fresh { 0 } else { model.challenge_wrongs }
+            carry_note = if carry_hints > 0 or carry_wrongs > 0 { " Hints used (${U64.to_str(carry_hints)}) and wrong-pick decay carry over until a WIN is banked." } else { "" }
+            start_challenge(model, 1, 0, 0, carry_hints, carry_wrongs, "Moderation Triage: GOAL clear all 6 rounds before 3 wrong picks end the set. Wrong picks cost a life and decay the points; correct picks add a streak bonus. Hints are capped per level and paid from score or debt.${debt_note}${carry_note}")
         }
     } else if verb == "reset" {
         if model.challenge_phase == "idle" {
             { ..model, stdio_reply: "No challenge running - nothing to reset; type challenge to play Moderation Triage. Buttons: [Challenge] [Help]" }
         } else {
-            start_challenge(model, model.challenge_level, model.challenge_banked, model.challenge_banked, model.challenge_hints, "Reset: replaying level ${U64.to_str(model.challenge_level)} from the banked score ${U64.to_str(model.challenge_banked)} - forum state, seed, hints used (${U64.to_str(model.challenge_hints)}/${U64.to_str(hint_cap(model.challenge_level))}) and hint debt ${U64.to_str(model.challenge_debt)} preserved.")
+            start_challenge(model, model.challenge_level, model.challenge_banked, model.challenge_banked, model.challenge_hints, model.challenge_wrongs, "Reset: replaying level ${U64.to_str(model.challenge_level)} from the banked score ${U64.to_str(model.challenge_banked)} - forum state, seed, hints used (${U64.to_str(model.challenge_hints)}/${U64.to_str(hint_cap(model.challenge_level))}), hint debt ${U64.to_str(model.challenge_debt)} and wrong-pick decay preserved.")
         }
     } else if verb == "quit" {
         if model.challenge_phase == "idle" {
@@ -477,12 +519,12 @@ challenge_cmd = |model, verb, arg0, arg1|
             quit_challenge(model)
         }
     } else if verb == "undo" {
-        challenge_error(model, "ERROR: picks are final - no undo, so lives, tries, hints and score are never refunded. Reset replays the level from the banked score (hint debt carries over).")
+        challenge_error(model, "ERROR: picks are final - no undo, so lives, tries, hints and score are never refunded. Reset replays the level from the banked score (hints used, hint debt and wrong-pick decay carry over).")
     } else if verb == "help" {
         if model.challenge_phase == "idle" {
             { ..model, stdio_reply: "No challenge running - type challenge to play Moderation Triage. Buttons: [Challenge] [Help]" }
         } else {
-            with_feedback(model, "Controls: answer 1-4 (or tap the number buttons), hint costs ${U64.to_str(hint_cost(model.challenge_level))} from score or debt (cap ${U64.to_str(hint_cap(model.challenge_level))} per level, debt survives reset/retry/quit), next banks a WIN into a harder level or retries a LOSE, reset replays this level from the banked score, quit returns to the forums with tool state preserved. Picks are final - no undo.")
+            with_feedback(model, "Controls: answer 1-4 (or tap the number buttons), hint costs ${U64.to_str(hint_cost(model.challenge_level))} from score or debt (cap ${U64.to_str(hint_cap(model.challenge_level))} per level; hints used, debt and wrong-pick decay survive reset/retry/quit/restart until a WIN is banked), next banks a WIN into a harder level or retries a LOSE, reset replays this level from the banked score, quit returns to the forums with tool state preserved. Picks are final - no undo.")
         }
     } else if verb == "hint" {
         hint_challenge(model)
@@ -511,8 +553,8 @@ with_feedback = |model, msg| {
     { ..m, stdio_reply: challenge_reply(m) }
 }
 
-start_challenge : Model, U64, U64, U64, U64, Str -> Model
-start_challenge = |model, level, score, banked, hints, feedback| {
+start_challenge : Model, U64, U64, U64, U64, U64, Str -> Model
+start_challenge = |model, level, score, banked, hints, wrongs, feedback| {
     m = {
         ..model,
         challenge_phase: "active",
@@ -525,6 +567,7 @@ start_challenge = |model, level, score, banked, hints, feedback| {
         challenge_streak: 0,
         challenge_hints: hints,
         challenge_hint_used: Bool.False,
+        challenge_wrongs: wrongs,
         challenge_feedback: feedback,
         outcome: "challenge-started",
     }
@@ -538,6 +581,8 @@ quit_challenge = |model| {
     boards = List.len(model.boards)
     topics = List.len(model.topics)
     debt_note = if model.challenge_debt > 0 { " Hint debt ${U64.to_str(model.challenge_debt)} carries over to your next set." } else { "" }
+    fresh = model.challenge_phase == "won"
+    carry_note = if !fresh and (model.challenge_hints > 0 or model.challenge_wrongs > 0) { " Hints used (${U64.to_str(model.challenge_hints)}) and wrong-pick decay carry over until a WIN is banked." } else { "" }
     {
         ..model,
         challenge_phase: "idle",
@@ -548,11 +593,12 @@ quit_challenge = |model| {
         challenge_lives: 0,
         challenge_tries: 0,
         challenge_streak: 0,
-        challenge_hints: 0,
+        challenge_hints: if fresh { 0 } else { model.challenge_hints },
         challenge_hint_used: Bool.False,
+        challenge_wrongs: if fresh { 0 } else { model.challenge_wrongs },
         challenge_feedback: "",
         outcome: "challenge-quit",
-        stdio_reply: "CHALLENGE QUIT level=${U64.to_str(level)} score=${U64.to_str(score)} set aside - forum tool state preserved (boards=${U64.to_str(boards)} topics=${U64.to_str(topics)}).${debt_note} Buttons: [Challenge] [Help]",
+        stdio_reply: "CHALLENGE QUIT level=${U64.to_str(level)} score=${U64.to_str(score)} set aside - forum tool state preserved (boards=${U64.to_str(boards)} topics=${U64.to_str(topics)}).${debt_note}${carry_note} Buttons: [Challenge] [Help]",
     }
 }
 
@@ -567,13 +613,14 @@ hint_challenge = |model|
     } else if model.challenge_hints >= hint_cap(model.challenge_level) {
         with_feedback(model, "ERROR: hint cap reached (${U64.to_str(hint_cap(model.challenge_level))} per level) - no charge, pick from the options.")
     } else {
-        q = challenge_question(model.challenge_round)
+        q = challenge_question(model.challenge_round, model.challenge_level)
         cost = hint_cost(model.challenge_level)
         paid = if model.challenge_score >= cost { cost } else { model.challenge_score }
         owed = cost - paid
         m = {
             ..model,
             challenge_score: model.challenge_score - paid,
+            challenge_banked: if model.challenge_banked >= paid { model.challenge_banked - paid } else { 0 },
             challenge_debt: model.challenge_debt + owed,
             challenge_hints: model.challenge_hints + 1,
             challenge_hint_used: Bool.True,
@@ -595,9 +642,9 @@ next_challenge = |model|
         with_feedback(model, "Finish this set first - next banks a WIN into a harder level, or retries a LOSE from the banked score.")
     } else if model.challenge_phase == "won" {
         next_level = cap_u64(model.challenge_level + 1, 20)
-        start_challenge(model, next_level, model.challenge_score, model.challenge_score, 0, "Banked ${U64.to_str(model.challenge_score)} - harder level ${U64.to_str(next_level)}: options rotated by seed and level, a twist added, hints cost ${U64.to_str(hint_cost(next_level))} (cap ${U64.to_str(hint_cap(next_level))}), points decay faster after a wrong pick, level bonus capped.")
+        start_challenge(model, next_level, model.challenge_score, model.challenge_score, 0, 0, "Banked ${U64.to_str(model.challenge_score)} - harder level ${U64.to_str(next_level)}: a fresh question set rotated by seed and level, hints cost ${U64.to_str(hint_cost(next_level))} (cap ${U64.to_str(hint_cap(next_level))}), points decay faster after a wrong pick, level bonus capped.")
     } else {
-        start_challenge(model, model.challenge_level, model.challenge_banked, model.challenge_banked, model.challenge_hints, "Retrying level ${U64.to_str(model.challenge_level)} from the banked score ${U64.to_str(model.challenge_banked)} - 3 fresh lives; hints used (${U64.to_str(model.challenge_hints)}/${U64.to_str(hint_cap(model.challenge_level))}) and hint debt ${U64.to_str(model.challenge_debt)} carry over.")
+        start_challenge(model, model.challenge_level, model.challenge_banked, model.challenge_banked, model.challenge_hints, model.challenge_wrongs, "Retrying level ${U64.to_str(model.challenge_level)} from the banked score ${U64.to_str(model.challenge_banked)} - 3 fresh lives; hints used (${U64.to_str(model.challenge_hints)}/${U64.to_str(hint_cap(model.challenge_level))}), hint debt ${U64.to_str(model.challenge_debt)} and wrong-pick decay carry over.")
     }
 
 answer_challenge : Model, U64 -> Model
@@ -609,12 +656,16 @@ answer_challenge = |model, n|
     } else if n < 1 or n > 4 {
         with_feedback(model, "ERROR: Invalid answer - pick 1, 2, 3 or 4 (no life lost).")
     } else {
-        q = challenge_question(model.challenge_round)
+        q = challenge_question(model.challenge_round, model.challenge_level)
         if n == correct_display_number(model, q) {
-            base = if model.challenge_tries == 0 {
+            carried = wrongs_for_round(model.challenge_wrongs, model.challenge_round)
+            effective_tries = if carried > model.challenge_tries { carried } else { model.challenge_tries }
+            base = if effective_tries == 0 {
                 100
-            } else if model.challenge_tries == 1 {
-                if model.challenge_level >= 2 { 50 } else { 60 }
+            } else if effective_tries == 1 {
+                if model.challenge_level >= 5 { 40 } else if model.challenge_level >= 2 { 50 } else { 60 }
+            } else if model.challenge_level >= 5 {
+                10
             } else if model.challenge_level >= 2 {
                 20
             } else {
@@ -669,6 +720,7 @@ answer_challenge = |model, n|
             }
         } else {
             lives_left = if model.challenge_lives > 0 { model.challenge_lives - 1 } else { 0 }
+            new_wrongs = bump_wrongs(model.challenge_wrongs, model.challenge_round)
             correct_n = correct_display_number(model, q)
             correct_text = displayed_option(q, challenge_shift(model), correct_n - 1)
             if lives_left == 0 {
@@ -678,7 +730,8 @@ answer_challenge = |model, n|
                     challenge_lives: 0,
                     challenge_streak: 0,
                     challenge_tries: model.challenge_tries + 1,
-                    challenge_feedback: "WRONG - correct was ${U64.to_str(correct_n)}) ${correct_text}. ${q.explain} LOSE grade F - score ${U64.to_str(model.challenge_score)}. Next or reset retries this level from banked ${U64.to_str(model.challenge_banked)} (hints used and hint debt ${U64.to_str(model.challenge_debt)} carry over); challenge restarts; quit returns to the forums.",
+                    challenge_wrongs: new_wrongs,
+                    challenge_feedback: "WRONG - correct was ${U64.to_str(correct_n)}) ${correct_text}. ${q.explain} LOSE grade F - score ${U64.to_str(model.challenge_score)}. Next or reset retries this level from banked ${U64.to_str(model.challenge_banked)} (hints used, hint debt ${U64.to_str(model.challenge_debt)} and wrong-pick decay carry over); challenge restarts; quit returns to the forums.",
                     outcome: "challenge-lost",
                 }
                 { ..m, stdio_reply: challenge_reply(m) }
@@ -689,7 +742,8 @@ answer_challenge = |model, n|
                     challenge_lives: lives_left,
                     challenge_streak: 0,
                     challenge_tries: model.challenge_tries + 1,
-                    challenge_feedback: "WRONG - ${danger}lives left ${U64.to_str(lives_left)}, points for this round decay. Hint costs ${U64.to_str(hint_cost(model.challenge_level))} (cap ${U64.to_str(hint_cap(model.challenge_level))} per level).",
+                    challenge_wrongs: new_wrongs,
+                    challenge_feedback: "WRONG - ${danger}lives left ${U64.to_str(lives_left)}, points for this round decay (decay sticks across reset/retry/quit). Hint costs ${U64.to_str(hint_cost(model.challenge_level))} (cap ${U64.to_str(hint_cap(model.challenge_level))} per level).",
                     outcome: "challenge-wrong",
                 }
                 { ..m, stdio_reply: challenge_reply(m) }
@@ -699,11 +753,11 @@ answer_challenge = |model, n|
 
 grade_str : Model -> Str
 grade_str = |model|
-    if model.challenge_lives >= 3 and model.challenge_hints == 0 and model.challenge_debt == 0 {
+    if model.challenge_lives >= 3 and model.challenge_hints == 0 and model.challenge_debt == 0 and total_wrongs(model.challenge_wrongs) == 0 {
         "S"
-    } else if model.challenge_lives >= 3 {
+    } else if model.challenge_lives >= 3 and total_wrongs(model.challenge_wrongs) == 0 {
         "A"
-    } else if model.challenge_lives == 2 {
+    } else if model.challenge_lives >= 2 {
         "B"
     } else if model.challenge_lives == 1 and model.challenge_hints <= 1 {
         "C"
@@ -727,7 +781,7 @@ challenge_hud = |model| {
         ""
     }
     grade_display = if model.challenge_phase == "lost" { "F" } else { grade_str(model) }
-    "CHALLENGE level=${U64.to_str(model.challenge_level)} round=${U64.to_str(model.challenge_round)}/6 score=${U64.to_str(model.challenge_score)} banked=${U64.to_str(model.challenge_banked)} lives=${U64.to_str(model.challenge_lives)} streak=${U64.to_str(model.challenge_streak)} hints=${U64.to_str(model.challenge_hints)}/${U64.to_str(hint_cap(model.challenge_level))} debt=${U64.to_str(model.challenge_debt)} best_grade=${grade_display}${danger}"
+    "CHALLENGE level=${U64.to_str(model.challenge_level)} round=${U64.to_str(model.challenge_round)}/6 score=${U64.to_str(model.challenge_score)} banked=${U64.to_str(model.challenge_banked)} lives=${U64.to_str(model.challenge_lives)} streak=${U64.to_str(model.challenge_streak)} hints=${U64.to_str(model.challenge_hints)}/${U64.to_str(hint_cap(model.challenge_level))} debt=${U64.to_str(model.challenge_debt)} wrongs=${U64.to_str(total_wrongs(model.challenge_wrongs))} best_grade=${grade_display}${danger}"
 }
 
 goal_line : Model -> Str
@@ -763,7 +817,7 @@ buttons_row = |model|
 challenge_prompt : Model -> Str
 challenge_prompt = |model|
     if model.challenge_phase == "active" {
-        q = challenge_question(model.challenge_round)
+        q = challenge_question(model.challenge_round, model.challenge_level)
         shift = challenge_shift(model)
         o1 = displayed_option(q, shift, 0)
         o2 = displayed_option(q, shift, 1)
@@ -811,8 +865,128 @@ correct_display_number = |model, q| {
     }
 }
 
-challenge_question : U64 -> ChallengeQuestion
-challenge_question = |round|
+# Level 1 keeps the original set (legacy snapshots/layouts unchanged).
+# Higher levels rotate through two harder variant sets, so memorised
+# level-1 answers stop working: even levels use set B, odd levels >= 3
+# use set C, on top of pricier hints and faster decay.
+challenge_question : U64, U64 -> ChallengeQuestion
+challenge_question = |round, level|
+    if level == 2 or (level >= 4 and level % 2 == 0) {
+        question_set_b(round)
+    } else if level >= 3 {
+        question_set_c(round)
+    } else {
+        question_set_a(round)
+    }
+
+question_set_b : U64 -> ChallengeQuestion
+question_set_b = |round|
+    match round {
+        1 => {
+            title: "Compromised regular",
+            scenario: "A trusted regular's account suddenly drops the same crypto link into many topics. What is the phpBB move?",
+            options: ["Lock the whole board", "Pin the spam as a warning", "Hide the spam posts (tombstone, audit-logged)", "Delete every topic they touched"],
+            correct: 2,
+            hint: "Tombstone the spam; do not punish the board or renumber survivors.",
+            explain: "Hidden spam keeps its post numbers and the audit log records each hide.",
+        }
+        2 => {
+            title: "Corrected answer",
+            scenario: "The pinned solve is now outdated and a corrected topic has been posted. Make the correction easy to find.",
+            options: ["Pin the corrected topic", "Lock the corrected topic", "Hide the corrected topic", "Delete the board"],
+            correct: 0,
+            hint: "Pinning floats a topic; locking would stop follow-ups.",
+            explain: "The corrected topic belongs pinned and open.",
+        }
+        3 => {
+            title: "Warnings ignored",
+            scenario: "A thread keeps reigniting into insults after two moderator warnings in the thread.",
+            options: ["Pin the topic", "Start a poll about it", "Hide every post in the forum", "Lock the topic"],
+            correct: 3,
+            hint: "Locked topics reject new posts.",
+            explain: "Locking freezes the one thread instead of erasing the forum.",
+        }
+        4 => {
+            title: "Embarrassing bug report",
+            scenario: "A member politely reports a bug that embarrasses the mod team and breaks no rule. The team wants it gone.",
+            options: ["Hide the report", "Leave it visible", "Lock the topic", "Pin it as a warning"],
+            correct: 1,
+            hint: "Moderation is for rule breaks, not embarrassment.",
+            explain: "No rule break means no tombstone.",
+        }
+        5 => {
+            title: "Theme with handlers",
+            scenario: "A submitted theme token carries an onerror handler and a javascript: link.",
+            options: ["Refuse the executable theme", "Apply the theme", "Pin the theme", "Hide the newest post"],
+            correct: 0,
+            hint: "Themes here are data-only.",
+            explain: "Theme validation rejects executable payloads however they are dressed up.",
+        }
+        _ => {
+            title: "Sequence arithmetic",
+            scenario: "Posts #4, #5 and #6 exist and #5 is hidden. What number does the next new post get?",
+            options: ["#5", "#6", "#4", "#7"],
+            correct: 3,
+            hint: "The post sequence never reuses a tombstoned number.",
+            explain: "The next post is #7; #5 stays a tombstone gap.",
+        }
+    }
+
+question_set_c : U64 -> ChallengeQuestion
+question_set_c = |round|
+    match round {
+        1 => {
+            title: "Spam in a poll topic",
+            scenario: "New accounts flood a legitimate poll topic with link replies. The poll itself is fine.",
+            options: ["Hide the spam replies, keep the poll", "Lock the whole board", "Pin the spam", "Apply it as a theme"],
+            correct: 0,
+            hint: "Tombstone the replies; the poll is not the problem.",
+            explain: "Hiding spam replies leaves the poll and post numbers intact.",
+        }
+        2 => {
+            title: "Buried answer, live discussion",
+            scenario: "The topic that solves the weekly question is buried, and members still need to ask follow-ups in it.",
+            options: ["Lock the topic", "Hide the topic", "Delete the board", "Pin it and keep replies open"],
+            correct: 3,
+            hint: "Pinning floats a topic without closing it.",
+            explain: "A pinned topic stays on top and stays open.",
+        }
+        3 => {
+            title: "One hot thread",
+            scenario: "One thread has derailed into insults while the rest of the board is calm.",
+            options: ["Lock the whole board", "Lock that topic", "Pin the insults", "Hide every post in the forum"],
+            correct: 1,
+            hint: "Freeze the thread, not the board.",
+            explain: "Locking the topic stops the escalation in place.",
+        }
+        4 => {
+            title: "Criticism plus doxxing",
+            scenario: "A post criticises a moderator and also publishes that moderator's home address.",
+            options: ["Leave it all visible", "Pin it as a warning", "Hide the post (rule break, audit-logged)", "Lock the whole board"],
+            correct: 2,
+            hint: "Criticism is allowed; publishing private addresses is a rule break.",
+            explain: "The doxxing makes it a tombstone case, recorded in the audit log.",
+        }
+        5 => {
+            title: "Plain data theme",
+            scenario: "A submitted theme contains only colour and font tokens - no script, handlers or links.",
+            options: ["Refuse all themes", "Hide the newest post", "Lock the topic", "Apply the data-only theme"],
+            correct: 3,
+            hint: "Data-only themes are exactly what validation allows.",
+            explain: "Colour/font tokens pass; executable payloads do not.",
+        }
+        _ => {
+            title: "Two tombstones",
+            scenario: "Posts #1, #2, #3 and #4 exist. Posts #2 and #3 are hidden. Which numbers stay visible?",
+            options: ["#1 and #4", "#1 and #2", "#3 and #4", "#1 only"],
+            correct: 0,
+            hint: "Hiding never renumbers the survivors.",
+            explain: "Visible posts keep #1 and #4; the gap is the tombstones.",
+        }
+    }
+
+question_set_a : U64 -> ChallengeQuestion
+question_set_a = |round|
     match round {
         1 => {
             title: "Spam flood",
@@ -919,6 +1093,8 @@ vote_poll : Model, Str, U64 -> Model
 vote_poll = |model, poll_id, opt_idx| {
     if !List.any(model.polls, |p| p.id == poll_id) {
         { ..model, outcome: "not-found", stdio_reply: "ERR: no such poll - nothing changed. Buttons: [Challenge] [Help]" }
+    } else if !List.any(model.polls, |p| p.id == poll_id and opt_idx < List.len(p.options)) {
+        { ..model, outcome: "bad_args", stdio_reply: "ERR: no such poll option - nothing changed. Buttons: [Challenge] [Help]" }
     } else {
         polls = List.map(model.polls, |p| {
             if p.id == poll_id {
@@ -936,6 +1112,12 @@ moderate : Model, Str, Str, Str, Str, Str -> Model
 moderate = |model, topic_id, post_id, action, moderator, role| {
     if role != "moderator" and role != "admin" {
         { ..model, outcome: "cap_denied" }
+    } else if action != "hide" and action != "pin" and action != "lock" {
+        { ..model, outcome: "bad_args" }
+    } else if action == "hide" and !List.any(model.posts, |post| post.id == post_id) {
+        { ..model, outcome: "not-found" }
+    } else if action != "hide" and !List.any(model.topics, |t| t.id == topic_id) {
+        { ..model, outcome: "not-found" }
     } else {
         next_topics = List.map(model.topics, |t| {
             if t.id == topic_id {
@@ -975,10 +1157,14 @@ moderate = |model, topic_id, post_id, action, moderator, role| {
 
 set_theme : Model, Str, Str -> Model
 set_theme = |model, name, tokens| {
-    unsafe = Str.contains(name, "<script")
-        or Str.contains(tokens, "<script")
-        or Str.contains(tokens, "javascript:")
-        or Str.contains(name, "javascript:")
+    lname = lower_str(name)
+    ltokens = lower_str(tokens)
+    unsafe = Str.contains(lname, "<")
+        or Str.contains(ltokens, "<")
+        or Str.contains(ltokens, "javascript:")
+        or Str.contains(lname, "javascript:")
+        or Str.contains(ltokens, "onerror")
+        or Str.contains(ltokens, "data:text/html")
     if unsafe or name == "" {
         { ..model, outcome: "refused-executable-theme" }
     } else {
@@ -1024,8 +1210,13 @@ view = |model| {
         } else {
             ""
         }
+        carry_note = if model.challenge_hints > 0 or model.challenge_wrongs > 0 {
+            " Hints used (${U64.to_str(model.challenge_hints)}) and wrong-pick decay carry over until a WIN is banked."
+        } else {
+            ""
+        }
         [Ui.section("Moderation Triage", [Ui.list("unordered", [
-            Ui.item_text("${goal_line(model)}${debt_note}"),
+            Ui.item_text("${goal_line(model)}${debt_note}${carry_note}"),
             Ui.item_text(buttons_row(model)),
         ])])]
     } else {
@@ -1075,7 +1266,8 @@ records = |model| {
     p_j = Str.join_with(List.map(vis_posts, encode_post), ",")
     a_j = Str.join_with(List.map(model.audit_log, encode_audit), ",")
     ar_j = Str.join_with(List.map(model.app_results, encode_app_result), ",")
-    "{\"app_id\":\"phpbb\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_theme\":${Line.json_quote(model.active_theme)},\"outcome\":${Line.json_quote(model.outcome)},\"boards\":[${b_j}],\"topics\":[${t_j}],\"posts\":[${p_j}],\"audit_log\":[${a_j}],\"app_results\":[${ar_j}]}"
+    poll_j = Str.join_with(List.map(model.polls, encode_poll), ",")
+    "{\"app_id\":\"phpbb\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_theme\":${Line.json_quote(model.active_theme)},\"outcome\":${Line.json_quote(model.outcome)},\"boards\":[${b_j}],\"topics\":[${t_j}],\"posts\":[${p_j}],\"audit_log\":[${a_j}],\"app_results\":[${ar_j}],\"polls\":[${poll_j}]}"
 }
 
 encode_board : Board -> Str
@@ -1086,6 +1278,15 @@ encode_topic = |t| "{\"id\":${Line.json_quote(t.id)},\"board\":${Line.json_quote
 
 encode_post : Post -> Str
 encode_post = |p| "{\"id\":${Line.json_quote(p.id)},\"topic_id\":${Line.json_quote(p.topic_id)},\"post_number\":${U64.to_str(p.post_number)},\"parent_ref\":${Line.json_quote(p.parent_ref)},\"display_depth\":${U64.to_str(p.depth)},\"author\":${Line.json_quote(p.author)},\"body\":${Line.json_quote(p.body)},\"hidden\":${bool_str(p.hidden)}}"
+
+encode_poll_option : PollOption -> Str
+encode_poll_option = |o| "{\"label\":${Line.json_quote(o.label)},\"votes\":${U64.to_str(o.votes)}}"
+
+encode_poll : Poll -> Str
+encode_poll = |poll| {
+    opts = Str.join_with(List.map(poll.options, encode_poll_option), ",")
+    "{\"id\":${Line.json_quote(poll.id)},\"topic_id\":${Line.json_quote(poll.topic_id)},\"question\":${Line.json_quote(poll.question)},\"options\":[${opts}]}"
+}
 
 encode_audit : ModAudit -> Str
 encode_audit = |a| "{\"seq\":${U64.to_str(a.seq)},\"topic_id\":${Line.json_quote(a.topic_id)},\"post_id\":${Line.json_quote(a.post_id)},\"action\":${Line.json_quote(a.action)},\"moderator\":${Line.json_quote(a.moderator)}}"
@@ -1100,18 +1301,25 @@ snapshot = |model| {
     p_j = Str.join_with(List.map(model.posts, encode_post), ",")
     a_j = Str.join_with(List.map(model.audit_log, encode_audit), ",")
     ar_j = Str.join_with(List.map(model.app_results, encode_app_result), ",")
-    # Additive only: idle with no hint debt and seed 0 adds nothing, so
-    # legacy snapshots stay byte-identical. Idle debt/seed (which survive
-    # quit) are stored as two extra fields; a running/finished set stores
-    # the full challenge_* block plus debt/seed.
-    c_j = if model.challenge_phase == "idle" and model.challenge_debt == 0 and model.challenge_seed == 0 {
+    # Additive only: no polls, and idle with no debt/seed/carried
+    # hints/wrongs, adds nothing, so legacy snapshots stay byte-identical.
+    # Idle carried state (which survives quit) is stored as extra fields; a
+    # running/finished set stores the full challenge_* block, with
+    # challenge_wrongs appended only when nonzero.
+    poll_j = if List.is_empty(model.polls) {
+        ""
+    } else {
+        ",\"polls\":[${Str.join_with(List.map(model.polls, encode_poll), ",")}]"
+    }
+    wrongs_j = if model.challenge_wrongs == 0 { "" } else { ",\"challenge_wrongs\":${U64.to_str(model.challenge_wrongs)}" }
+    c_j = if model.challenge_phase == "idle" and model.challenge_debt == 0 and model.challenge_seed == 0 and model.challenge_hints == 0 and model.challenge_wrongs == 0 {
         ""
     } else if model.challenge_phase == "idle" {
-        ",\"challenge_debt\":${U64.to_str(model.challenge_debt)},\"challenge_seed\":${U64.to_str(model.challenge_seed)}"
+        ",\"challenge_debt\":${U64.to_str(model.challenge_debt)},\"challenge_seed\":${U64.to_str(model.challenge_seed)},\"challenge_hints\":${U64.to_str(model.challenge_hints)},\"challenge_wrongs\":${U64.to_str(model.challenge_wrongs)}"
     } else {
-        ",\"challenge_phase\":${Line.json_quote(model.challenge_phase)},\"challenge_level\":${U64.to_str(model.challenge_level)},\"challenge_round\":${U64.to_str(model.challenge_round)},\"challenge_score\":${U64.to_str(model.challenge_score)},\"challenge_banked\":${U64.to_str(model.challenge_banked)},\"challenge_lives\":${U64.to_str(model.challenge_lives)},\"challenge_tries\":${U64.to_str(model.challenge_tries)},\"challenge_streak\":${U64.to_str(model.challenge_streak)},\"challenge_hints\":${U64.to_str(model.challenge_hints)},\"challenge_hint_used\":${bool_str(model.challenge_hint_used)},\"challenge_feedback\":${Line.json_quote(model.challenge_feedback)},\"challenge_debt\":${U64.to_str(model.challenge_debt)},\"challenge_seed\":${U64.to_str(model.challenge_seed)}"
+        ",\"challenge_phase\":${Line.json_quote(model.challenge_phase)},\"challenge_level\":${U64.to_str(model.challenge_level)},\"challenge_round\":${U64.to_str(model.challenge_round)},\"challenge_score\":${U64.to_str(model.challenge_score)},\"challenge_banked\":${U64.to_str(model.challenge_banked)},\"challenge_lives\":${U64.to_str(model.challenge_lives)},\"challenge_tries\":${U64.to_str(model.challenge_tries)},\"challenge_streak\":${U64.to_str(model.challenge_streak)},\"challenge_hints\":${U64.to_str(model.challenge_hints)},\"challenge_hint_used\":${bool_str(model.challenge_hint_used)},\"challenge_feedback\":${Line.json_quote(model.challenge_feedback)},\"challenge_debt\":${U64.to_str(model.challenge_debt)},\"challenge_seed\":${U64.to_str(model.challenge_seed)}${wrongs_j}"
     }
-    "{\"v\":\"BB1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"theme\":${Line.json_quote(model.active_theme)},\"outcome\":${Line.json_quote(model.outcome)},\"boards\":[${b_j}],\"topics\":[${t_j}],\"posts\":[${p_j}],\"audit_log\":[${a_j}],\"app_results\":[${ar_j}]${c_j}}"
+    "{\"v\":\"BB1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"theme\":${Line.json_quote(model.active_theme)},\"outcome\":${Line.json_quote(model.outcome)},\"boards\":[${b_j}],\"topics\":[${t_j}],\"posts\":[${p_j}],\"audit_log\":[${a_j}],\"app_results\":[${ar_j}]${poll_j}${c_j}}"
 }
 
 restore : Str -> Model
@@ -1130,14 +1338,14 @@ restore = |text| match RocJson.decode(text) {
                 body: RocJson.get_string_or(i, "body", ""),
                 pinned: RocJson.get_bool_or(i, "pinned", Bool.False),
                 locked: RocJson.get_bool_or(i, "locked", Bool.False),
-                post_seq: RocJson.get_number_u64_or(i, "post_seq", 0),
+                post_seq: cap_u64(RocJson.get_number_u64_or(i, "post_seq", 0), 1000000),
             })
             posts = List.map(RocJson.get_array_or(doc, "posts", []), |i| {
                 id: RocJson.get_string_or(i, "id", ""),
                 topic_id: RocJson.get_string_or(i, "topic_id", ""),
-                post_number: RocJson.get_number_u64_or(i, "post_number", 0),
+                post_number: cap_u64(RocJson.get_number_u64_or(i, "post_number", 0), 1000000),
                 parent_ref: RocJson.get_string_or(i, "parent_ref", ""),
-                depth: RocJson.get_number_u64_or(i, "display_depth", 0),
+                depth: cap_u64(RocJson.get_number_u64_or(i, "display_depth", 0), 32),
                 author: RocJson.get_string_or(i, "author", ""),
                 body: RocJson.get_string_or(i, "body", ""),
                 hidden: RocJson.get_bool_or(i, "hidden", Bool.False),
@@ -1156,6 +1364,14 @@ restore = |text| match RocJson.decode(text) {
                 summary: RocJson.get_string_or(i, "summary", ""),
                 badge: RocJson.get_string_or(i, "badge", ""),
             })
+            polls = List.map(RocJson.get_array_or(doc, "polls", []), |i| {
+                id: RocJson.get_string_or(i, "id", ""),
+                topic_id: RocJson.get_string_or(i, "topic_id", ""),
+                question: RocJson.get_string_or(i, "question", ""),
+                options: List.map(RocJson.get_array_or(i, "options", []), |o| { label: RocJson.get_string_or(o, "label", ""), votes: cap_u64(RocJson.get_number_u64_or(o, "votes", 0), 1000000) }),
+            })
+            theme_raw = RocJson.get_string_or(doc, "theme", "")
+            theme_safe = if theme_raw == "" or Str.contains(theme_raw, "<") or Str.contains(lower_str(theme_raw), "javascript:") { "default" } else { theme_raw }
             # Forged snapshots are bounded: every challenge number is
             # capped to its legit range, an active set with 0 lives is a
             # loss, and feedback carrying a fake button row (or absurdly
@@ -1177,11 +1393,11 @@ restore = |text| match RocJson.decode(text) {
                 boards: if List.is_empty(boards) { init(0).boards } else { boards },
                 topics: topics,
                 posts: posts,
-                polls: [],
-                active_theme: RocJson.get_string_or(doc, "theme", ""),
+                polls: polls,
+                active_theme: theme_safe,
                 audit_log: audits,
                 app_results: ars,
-                events: RocJson.get_number_u64_or(doc, "events", 0),
+                events: cap_u64(RocJson.get_number_u64_or(doc, "events", 0), 1000000000),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
                 outcome: RocJson.get_string_or(doc, "outcome", ""),
@@ -1191,14 +1407,15 @@ restore = |text| match RocJson.decode(text) {
                 challenge_round: if c_phase == "idle" { 0 } else if c_phase == "won" { 6 } else if c_round_raw == 0 { 1 } else { cap_u64(c_round_raw, 6) },
                 challenge_score: if c_phase == "idle" { 0 } else { cap_u64(RocJson.get_number_u64_or(doc, "challenge_score", 0), 1000000) },
                 challenge_banked: if c_phase == "idle" { 0 } else { cap_u64(RocJson.get_number_u64_or(doc, "challenge_banked", 0), 1000000) },
-                challenge_lives: if c_phase == "idle" or c_phase == "lost" { 0 } else { c_lives },
-                challenge_tries: if c_phase == "idle" { 0 } else { cap_u64(RocJson.get_number_u64_or(doc, "challenge_tries", 0), 3) },
+                challenge_lives: if c_phase == "idle" or c_phase == "lost" { 0 } else if c_phase == "won" and c_lives == 0 { 1 } else { c_lives },
+                challenge_tries: if c_phase == "idle" { 0 } else if c_phase == "active" { cap_u64(RocJson.get_number_u64_or(doc, "challenge_tries", 0), 2) } else { cap_u64(RocJson.get_number_u64_or(doc, "challenge_tries", 0), 3) },
                 challenge_streak: if c_phase == "idle" { 0 } else { cap_u64(RocJson.get_number_u64_or(doc, "challenge_streak", 0), 6) },
-                challenge_hints: if c_phase == "idle" { 0 } else { cap_u64(RocJson.get_number_u64_or(doc, "challenge_hints", 0), 6) },
+                challenge_hints: if c_phase == "idle" { cap_u64(RocJson.get_number_u64_or(doc, "challenge_hints", 0), 3) } else { cap_u64(RocJson.get_number_u64_or(doc, "challenge_hints", 0), 6) },
                 challenge_hint_used: if c_phase == "idle" { Bool.False } else { RocJson.get_bool_or(doc, "challenge_hint_used", Bool.False) },
                 challenge_feedback: if c_phase == "idle" { "" } else { c_feedback },
                 challenge_debt: cap_u64(RocJson.get_number_u64_or(doc, "challenge_debt", 0), 10000),
                 challenge_seed: cap_u64(RocJson.get_number_u64_or(doc, "challenge_seed", 0), 1000000),
+                challenge_wrongs: cap_u64(RocJson.get_number_u64_or(doc, "challenge_wrongs", 0), 4095),
             }
             if m.challenge_phase == "idle" {
                 { ..m, stdio_reply: "READY Forums Buttons: [Challenge] [Help]" }
@@ -1438,8 +1655,11 @@ expect {
         and !Str.contains(m7.stdio_reply, "[Hint]")
 }
 
-# Losing then `next` retries the same level, but hints used and hint debt
-# carry over (no hint/debt farming through the retry).
+# Losing then `next` retries the same level, but hints used, hint debt
+# and wrong-pick decay carry over (no hint/debt/decay farming through the
+# retry): the three wrong picks on round 1 decay its retry points to the
+# 30 tier (100 -> 60 -> 30), and the 20 hint debt is repaid from them,
+# so the correct retry pick nets 30 - 20 = 10, not 100 - 20 = 80.
 expect {
     m0 = stdio_update(init(1), "challenge")
     m1 = stdio_update(m0, "hint")
@@ -1449,9 +1669,11 @@ expect {
     m5 = stdio_update(m4, "next")
     m6 = stdio_update(m5, "answer 3")
     m4.challenge_phase == "lost" and m4.challenge_debt == 20 and m4.challenge_hints == 1
+        and m4.challenge_wrongs == 3
         and m5.challenge_phase == "active" and m5.challenge_level == 1 and m5.challenge_lives == 3
         and m5.challenge_score == 0 and m5.challenge_debt == 20 and m5.challenge_hints == 1
-        and m6.challenge_score == 80 and m6.challenge_debt == 0
+        and m5.challenge_wrongs == 3
+        and m6.challenge_score == 10 and m6.challenge_debt == 0 and m6.challenge_wrongs == 3
 }
 
 # Winning then `next` escalates for real (level-2 hints cost 30); `reset`
@@ -1487,7 +1709,7 @@ expect {
         and stdio_update(s2, "answer 2").challenge_score == 100
         and stdio_update(s1, "answer 2").challenge_lives == 2
         and forged.challenge_level == 20 and forged.challenge_round == 6 and forged.challenge_score == 1000000
-        and forged.challenge_banked == 1000000 and forged.challenge_lives == 3 and forged.challenge_tries == 3
+        and forged.challenge_banked == 1000000 and forged.challenge_lives == 3 and forged.challenge_tries == 2
         and forged.challenge_streak == 6 and forged.challenge_hints == 6 and forged.challenge_debt == 10000
         and forged.challenge_seed == 1000000 and !Str.contains(snapshot(forged), "[Fake]")
         and dead.challenge_phase == "lost"
@@ -1508,4 +1730,101 @@ expect {
         and m2.challenge_round == 2 and m2.challenge_score == 100
         and Str.contains(m3.stdio_reply, "Blocked") and List.len(m3.topics) == 0
         and bad.outcome == "bad_args" and Str.contains(bad.stdio_reply, "ERR: unknown kind")
+}
+
+# Reset/quit/restart cannot refund wrong-pick decay or grade: a wrong pick,
+# then reset, then the correct pick pays the decayed 60 (not 100), the
+# eventual WIN grades B (not S), and quit + challenge carries the decay.
+expect {
+    m0 = stdio_update(init(1), "challenge")
+    m1 = stdio_update(m0, "answer 1")
+    m2 = stdio_update(m1, "reset")
+    m3 = stdio_update(m2, "answer 3")
+    m4 = stdio_update(m3, "answer 3")
+    m5 = stdio_update(m4, "answer 2")
+    m6 = stdio_update(m5, "answer 4")
+    m7 = stdio_update(m6, "answer 3")
+    m8 = stdio_update(m7, "answer 3")
+    q1 = stdio_update(m2, "quit")
+    q2 = stdio_update(restore(snapshot(q1)), "challenge")
+    q3 = stdio_update(q2, "answer 3")
+    m1.challenge_lives == 2 and m2.challenge_lives == 3 and m2.challenge_wrongs == 1
+        and m3.challenge_score == 60 and m8.challenge_phase == "won" and m8.challenge_score == 710
+        and Str.contains(m8.stdio_reply, "WIN grade B")
+        and q1.challenge_phase == "idle" and q1.challenge_wrongs == 1
+        and q2.challenge_wrongs == 1 and q3.challenge_score == 60
+}
+
+# A hint paid from banked score is not refunded by reset, and hints used
+# survive quit + snapshot/restore + restart (no hint-cap farming); only
+# banking a WIN refreshes the cap. The level-2 hint costs 30, so it takes
+# both score and banked from 750 to 720 and reset replays from 720.
+expect {
+    m0 = stdio_update(init(1), "challenge")
+    m1 = stdio_update(m0, "answer 3")
+    m2 = stdio_update(m1, "answer 3")
+    m3 = stdio_update(m2, "answer 2")
+    m4 = stdio_update(m3, "answer 4")
+    m5 = stdio_update(m4, "answer 3")
+    m6 = stdio_update(m5, "answer 3")
+    n1 = stdio_update(m6, "next")
+    h1 = stdio_update(n1, "hint")
+    r1 = stdio_update(h1, "reset")
+    q1 = stdio_update(r1, "quit")
+    restored = restore(snapshot(q1))
+    c1 = stdio_update(restored, "challenge")
+    m6.challenge_phase == "won" and n1.challenge_banked == 750 and n1.challenge_hints == 0
+        and h1.challenge_score == 720 and h1.challenge_banked == 720 and h1.challenge_hints == 1
+        and r1.challenge_score == 720 and r1.challenge_banked == 720 and r1.challenge_level == 2
+        and r1.challenge_hints == 1
+        and q1.challenge_phase == "idle" and q1.challenge_hints == 1
+        and restored.challenge_hints == 1 and c1.challenge_hints == 1 and c1.challenge_level == 1
+}
+
+# Level 2 is a fresh question set (set B), winnable to completion for the
+# level-bonus score; level 3 rotates to set C. Memorised level-1 answers
+# (3,3,2,4,3,3) do not clear level 2.
+expect {
+    m0 = stdio_update(init(1), "challenge")
+    m1 = stdio_update(m0, "answer 3")
+    m2 = stdio_update(m1, "answer 3")
+    m3 = stdio_update(m2, "answer 2")
+    m4 = stdio_update(m3, "answer 4")
+    m5 = stdio_update(m4, "answer 3")
+    m6 = stdio_update(m5, "answer 3")
+    n1 = stdio_update(m6, "next")
+    b1 = stdio_update(n1, "answer 3")
+    b2 = stdio_update(b1, "answer 4")
+    b3 = stdio_update(b2, "answer 2")
+    b4 = stdio_update(b3, "answer 3")
+    b5 = stdio_update(b4, "answer 1")
+    b6 = stdio_update(b5, "answer 3")
+    n2 = stdio_update(b6, "next")
+    c1 = stdio_update(n2, "answer 4")
+    Str.contains(n1.stdio_reply, "Compromised regular")
+        and b6.challenge_phase == "won" and b6.challenge_level == 2 and b6.challenge_score == 1650
+        and Str.contains(b6.stdio_reply, "WIN grade S")
+        and n2.challenge_level == 3 and Str.contains(n2.stdio_reply, "Spam in a poll topic")
+        and c1.challenge_round == 2 and c1.challenge_score == 1800
+}
+
+# Domain hardening: uppercase executable themes are refused, out-of-range
+# poll votes and bogus/missing-target moderation change nothing (no audit
+# entry), polls survive snapshot/restore, and tool replies declare Buttons.
+expect {
+    t1 = update(init(1), 1, "{\"kind\":\"theme\",\"name\":\"<SCRIPT>alert(1)</SCRIPT>\",\"tokens\":\"x\"}")
+    p1 = update(init(1), 1, "{\"kind\":\"poll\",\"topic_id\":\"top-1\",\"question\":\"Best?\",\"options\":[\"a\",\"b\"]}")
+    p2 = update(p1, 1, "{\"kind\":\"vote\",\"poll_id\":\"poll-1\",\"option\":1}")
+    p3 = update(p2, 1, "{\"kind\":\"vote\",\"poll_id\":\"poll-1\",\"option\":9}")
+    restored = restore(snapshot(p2))
+    bad_mod = update(init(1), 1, "{\"kind\":\"moderate\",\"topic_id\":\"top-1\",\"post_id\":\"p1\",\"action\":\"explode\",\"moderator\":\"mod\",\"role\":\"moderator\"}")
+    missing_mod = update(init(1), 1, "{\"kind\":\"moderate\",\"topic_id\":\"top-1\",\"post_id\":\"nope\",\"action\":\"hide\",\"moderator\":\"mod\",\"role\":\"moderator\"}")
+    board_reply = stdio_update(init(1), "board announcements")
+    t1.outcome == "refused-executable-theme" and t1.active_theme == "default"
+        and p2.outcome == "voted" and p3.outcome == "bad_args"
+        and List.len(restored.polls) == 1 and snapshot(restored) == snapshot(p2)
+        and Str.contains(snapshot(p2), "\"votes\":1")
+        and bad_mod.outcome == "bad_args" and List.len(bad_mod.audit_log) == 0
+        and missing_mod.outcome == "not-found" and List.len(missing_mod.audit_log) == 0
+        and Str.contains(board_reply.stdio_reply, "Buttons: [Challenge] [Help]")
 }
