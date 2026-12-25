@@ -10,7 +10,8 @@
 //      Blocked open-PR files are explicitly listed and skipped until merged:
 //      - player/player.mjs (#30796, #31012)
 //      - store/account.mjs (#30915)
-//   4. CSS mobile/a11y oracle across all 20 M4-owned stylesheets:
+//   4. CSS mobile/a11y oracle across all 44 active stylesheets (plus dedicated
+//      M7 checks on super/hotel.css and crew/style.css = 46/46 total):
 //      - zero font-size declarations below 11px
 //      - at least one :focus-visible selector rule
 //      - every :hover selector sits inside an @media (...) block matching hover: hover
@@ -68,26 +69,50 @@ export const BLOCKED_JS_BUTTON_FILES = {
 };
 
 const OWNED_CSS_FILES = [
+  "community/activity.css",
   "community/appearance.css",
-  "store/store.css",
-  "pages/pages.css",
-  "pages/editor.css",
-  "community/panel.css",
   "community/audio.css",
   "community/circles.css",
   "community/dock.css",
   "community/follow.css",
   "community/id-open.css",
   "community/palette.css",
+  "community/panel.css",
+  "community/people.css",
   "community/private-saves.css",
+  "community/shell.css",
   "graph/graph.css",
+  "graph/picker.css",
+  "haven/style.css",
   "live/cabinet.css",
   "live/races/race.css",
+  "pages/editor.css",
+  "pages/pages.css",
+  "platforms/platform.css",
+  "player/boards.css",
+  "player/checklist.css",
   "player/club/garden.css",
   "player/club/pair.css",
+  "player/player.css",
+  "player/replay.css",
+  "player/replays/library.css",
+  "player/vault.css",
+  "reach/reach.css",
+  "realms/hollow.css",
   "realms/journeys.css",
   "realms/party.css",
+  "realms/style.css",
+  "realms/town-panel.css",
+  "realms/trail.css",
   "realms/vale-look.css",
+  "realms/vale.css",
+  "services/atlas-notes/theme.css",
+  "signal/style.css",
+  "starter/style.css",
+  "store/publish.css",
+  "store/store.css",
+  "super/fixtures.css",
+  "tables/workshop.css",
 ];
 
 function discoverHtmlFiles(dir, prefix = "") {
@@ -147,6 +172,30 @@ function stripCssComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
 }
 
+function isHoverGuardedMedia(header) {
+  if (!/^@media\b/i.test(header)) return false;
+  const query = header.replace(/^@media\b/i, "").trim();
+  if (!query) return false;
+  const clauses = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < query.length; i++) {
+    if (query[i] === "(") depth++;
+    else if (query[i] === ")") depth = Math.max(0, depth - 1);
+    else if (query[i] === "," && depth === 0) {
+      clauses.push(query.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  clauses.push(query.slice(start).trim());
+  return clauses.every((clause) => {
+    if (!clause) return false;
+    const parts = clause.split(/\(\s*hover\s*:\s*hover\s*\)/i);
+    if (parts.length < 2) return false;
+    return !/\bnot\b/i.test(parts[0]);
+  });
+}
+
 function findUnguardedHoverSelectors(css) {
   const cleaned = stripCssComments(css);
   const violations = [];
@@ -166,7 +215,7 @@ function findUnguardedHoverSelectors(css) {
       const header = prelude.trim();
       const isMedia = /^@media\b/i.test(header);
       const isKeyframes = /^@(?:-webkit-)?keyframes\b/i.test(header);
-      const hoverGuarded = isMedia && /\(\s*hover\s*:\s*hover\s*\)/i.test(header);
+      const hoverGuarded = isHoverGuardedMedia(header);
       const inHoverGuard = stack.some((s) => s.hoverGuarded);
       const inKeyframes = stack.some((s) => s.isKeyframes);
       if (!isMedia && !isKeyframes && !inKeyframes && header.includes(":hover")) {
@@ -461,4 +510,178 @@ test("super/hotel.css and crew/style.css guard base/themed link rules against #i
     /(^|\n)a:where\(:not\(#id-appearance\s+\*\)\)\s*\{[^}]*color:\s*var\(--teal\)/s,
     "crew/style.css base `a` rule must use :where(:not(#id-appearance *))",
   );
+});
+
+function splitTopLevelCommas(str) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === "(") depth++;
+    else if (str[i] === ")") depth = Math.max(0, depth - 1);
+    else if (str[i] === "," && depth === 0) {
+      parts.push(str.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(str.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+function stripParenContents(str) {
+  let out = "";
+  let depth = 0;
+  for (const ch of str) {
+    if (ch === "(") {
+      depth++;
+      out += "(";
+    } else if (ch === ")") {
+      depth = Math.max(0, depth - 1);
+      out += ")";
+    } else if (depth === 0) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function findCabinetPlayToolFormHides(css) {
+  const cleaned = stripCssComments(css);
+  const hits = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(cleaned)) !== null) {
+    const body = m[2];
+    if (!/\bdisplay\s*:\s*none\b/i.test(body)) continue;
+    for (const rawSel of splitTopLevelCommas(m[1])) {
+      const sel = stripParenContents(rawSel.replace(/\s+/g, " ").trim());
+      if (!/body\[data-cabinet="play"\]/i.test(sel)) continue;
+      // Split on top-level combinators to isolate the subject compound selector.
+      const tokens = sel.split(/(?:\s*>\s*|\s*\+\s*|\s*~\s*|\s+)/).filter(Boolean);
+      const subject = tokens[tokens.length - 1] || "";
+      if (/\.tool-form(?![\w-])/.test(subject) && !/\[hidden\]|:empty\b/i.test(subject)) {
+        hits.push(rawSel.replace(/\s+/g, " ").trim());
+      }
+    }
+  }
+  return hits;
+}
+
+function hexContrastRatio(fgHex, bgHex) {
+  const lum = (hex) => {
+    const h = hex.replace(/^#/, "");
+    const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+    const ch = [0, 2, 4].map((i) => {
+      const v = parseInt(full.slice(i, i + 2), 16) / 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  };
+  const l1 = lum(fgHex);
+  const l2 = lum(bgHex);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function extractCssBlock(css, selectorRe) {
+  const cleaned = stripCssComments(css);
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(cleaned)) !== null) {
+    if (selectorRe.test(m[1].replace(/\s+/g, " ").trim())) return m[2];
+  }
+  return null;
+}
+
+test("findUnguardedHoverSelectors rejects OR-clause @media bypasses", () => {
+  const orBypass = "@media (hover: hover), (pointer: coarse) { .x:hover { color: red; } }";
+  assert.equal(findUnguardedHoverSelectors(orBypass).length, 1);
+  const negBypass = "@media not (hover: hover) { .x:hover { color: red; } }";
+  assert.equal(findUnguardedHoverSelectors(negBypass).length, 1);
+  const valid = "@media (hover: hover) and (min-width: 600px) { .x:hover { color: red; } }";
+  assert.equal(findUnguardedHoverSelectors(valid).length, 0);
+});
+
+test("boards.css and player.css keep .tool-form and #hold-mode-toggle visible in cabinet play mode (Pass 5 M1 oracle)", () => {
+  const boardsCss = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "player/boards.css"), "utf8"),
+  );
+  const playerCss = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "player/player.css"), "utf8"),
+  );
+  assert.deepEqual(
+    findCabinetPlayToolFormHides(boardsCss),
+    [],
+    "player/boards.css must not hide .tool-form in data-cabinet=play",
+  );
+  assert.deepEqual(
+    findCabinetPlayToolFormHides(playerCss),
+    [],
+    "player/player.css must not hide .tool-form in data-cabinet=play",
+  );
+  assert.deepEqual(
+    findCabinetPlayToolFormHides('body[data-cabinet="play"] main > .tool-form { display: none; }'),
+    ['body[data-cabinet="play"] main > .tool-form'],
+    "hide detector must catch direct-child .tool-form bypasses",
+  );
+  assert.match(
+    playerCss,
+    /main:not\(\.bc\)\s*>\s*:not\([^)]*\.tool-form[^)]*\)/,
+    "player/player.css must exempt .tool-form from cabinet play hiding rule",
+  );
+  assert.match(
+    playerCss,
+    /#controls\s*>\s*:not\([^)]*#hold-mode-toggle[^)]*\)/,
+    "player/player.css must exempt #hold-mode-toggle from cabinet play hiding rule",
+  );
+  assert.match(
+    playerCss,
+    /main:not\(\.bc\):has\(>\s*\.tool-form:not\(\[hidden\],\s*:empty\)\)/,
+    "player/player.css must assign a dedicated grid area only for non-hidden, non-empty .tool-form",
+  );
+});
+
+test("checklist.css keeps dark summary/meter and theme-aware warning/delete contrast >= 4.5:1", () => {
+  const css = stripCssComments(
+    fs.readFileSync(path.join(ROOT, "player/checklist.css"), "utf8"),
+  );
+  const summaryBlock = extractCssBlock(css, /^\.task-summary$/);
+  assert.ok(summaryBlock, "checklist.css must define .task-summary");
+  const summaryBg = summaryBlock.match(/background-color\s*:\s*(#[0-9a-f]{3,6})/i)?.[1];
+  const summaryFg = summaryBlock.match(/(?:^|[;\s])color\s*:\s*(#[0-9a-f]{3,6})/i)?.[1];
+  assert.ok(summaryBg, ".task-summary must declare a solid background-color fallback");
+  assert.ok(summaryFg, ".task-summary must declare an explicit foreground color");
+  assert.ok(
+    hexContrastRatio(summaryFg, summaryBg) >= 4.5,
+    `.task-summary contrast ${summaryFg} on ${summaryBg} must be >= 4.5:1`,
+  );
+
+  const meterBlock = extractCssBlock(css, /^\.task-meter\s+strong$/);
+  assert.ok(meterBlock, "checklist.css must define .task-meter strong");
+  const meterFg = meterBlock.match(/(?:^|[;\s])color\s*:\s*(#[0-9a-f]{3,6})/i)?.[1];
+  assert.ok(meterFg, ".task-meter strong must declare an explicit foreground color");
+  assert.ok(
+    hexContrastRatio(meterFg, summaryBg) >= 4.5,
+    `.task-meter strong contrast ${meterFg} on ${summaryBg} must be >= 4.5:1`,
+  );
+
+  const warnBlock = extractCssBlock(css, /^\.task-warning,\s*\.task-shell\s+\[data-op="delete"\]$/);
+  assert.ok(warnBlock, "checklist.css must style .task-warning and [data-op=delete]");
+  assert.match(warnBlock, /var\(--id-danger\b/, ".task-warning / [data-op=delete] must use --id-danger");
+  const darkFallback = warnBlock.match(/#([0-9a-f]{3,6})/i)?.[0];
+  assert.ok(darkFallback && hexContrastRatio(darkFallback, "#151e2c") >= 4.5);
+
+  const lightWarnBlock = extractCssBlock(
+    css,
+    /^html\[data-id-scheme="light"\]\s+\.task-warning,\s*html\[data-id-scheme="light"\]\s+\.task-shell\s+\[data-op="delete"\]$/,
+  );
+  assert.ok(lightWarnBlock, "checklist.css must provide a light-scheme rule for .task-warning and [data-op=delete]");
+  assert.match(lightWarnBlock, /var\(--id-danger\b/);
+  const lightFallback = lightWarnBlock.match(/#([0-9a-f]{3,6})/i)?.[0];
+  assert.ok(lightFallback, "light-scheme warning rule must include a dark fallback hex");
+  for (const bg of ["#f6f0df", "#edf5eb", "#f1f6ff", "#ffffff"]) {
+    assert.ok(
+      hexContrastRatio(lightFallback, bg) >= 4.5,
+      `light fallback ${lightFallback} on ${bg} must be >= 4.5:1`,
+    );
+  }
 });

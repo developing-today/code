@@ -573,9 +573,18 @@ expect match Semver.parse("0.0.1") {
 expect Semver.has_prerelease("1.2.3-rc.1+build.4") == Ok(Bool.True)
 expect Semver.has_prerelease("1.2.3+build.4") == Ok(Bool.False)
 expect Semver.has_prerelease("01.2.3") == Err(InvalidVersion)
-expect (match Semver.next_stable("1.2.3-rc.1+build.4") { Ok(text) => text == "1.2.3", _ => Bool.False })
-expect (match Semver.next_stable("1.2.3+build.4") { Ok(text) => text == "1.2.4", _ => Bool.False })
-expect (match Semver.next_stable("bad") { Err(BumpFailure.InvalidVersion) => Bool.True, _ => Bool.False })
+expect match Semver.next_stable("1.2.3-rc.1+build.4") {
+    Ok(stable) => stable == "1.2.3"
+    Err(_) => Bool.False
+}
+expect match Semver.next_stable("1.2.3+build.4") {
+    Ok(stable) => stable == "1.2.4"
+    Err(_) => Bool.False
+}
+expect match Semver.next_stable("bad") {
+    Err(BumpFailure.InvalidVersion) => Bool.True
+    _ => Bool.False
+}
 expect Semver.compare_prerelease_only("1.0.0", "2.0.0") == Ok(Same)
 expect Semver.compare_prerelease_only("1.0.0", "9.9.9-rc.1") == Ok(Newer)
 expect Semver.compare_prerelease_only("9.9.9-alpha.1", "1.0.0-alpha.2") == Ok(Older)

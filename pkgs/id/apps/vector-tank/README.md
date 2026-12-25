@@ -40,7 +40,9 @@ One shell destroys an enemy in round 1, for 100 points times the round; you can 
 - `w` (or `f`, `fwd`, `forward`), `s` (or `b`, `back`): drive.
 - `a` (or `l`, `left`), `d` (or `r`, `right`): turn a step. `q`/`e`: snap-turn 45 degrees in one tick (a plain turn is 1/32 per 200 ms tick, so a full turn otherwise takes 6.4 s).
 - `c` (or `continue`): after a win, start the next round.
-- `x` (or `fire`, `p`): fire.
+- `x` (or `fire`): fire.
+- `p` (or `P`, `pause`, `resume`): pause or resume the duel clock.
+- `help` (or `?`): toggle controls help without advancing a tick.
 - `.` or `wait`: let a tick pass. The host clock does this every 200 ms.
 - `restart`, `new <seed>`: start again.
 
