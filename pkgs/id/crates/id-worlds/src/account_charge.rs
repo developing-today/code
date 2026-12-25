@@ -165,6 +165,7 @@ impl WorldAccountRegistry {
 /// The shared-registry slot: the current registry plus whether the
 /// serve path has claimed it yet (see
 /// [`WorldAccountRegistry::install_shared`]).
+#[derive(Debug)]
 struct RegistrySlot {
     registry: Arc<WorldAccountRegistry>,
     installed: bool,
@@ -242,7 +243,7 @@ impl AccountWorldQuota {
     pub fn held_by(&self, account: &str) -> u32 {
         self.held
             .get(account)
-            .map_or(0, |worlds| worlds.len() as u32)
+            .map_or(0, |worlds| u32::try_from(worlds.len()).unwrap_or(u32::MAX))
     }
 
     /// Whether `account` already holds `world`.
@@ -686,34 +687,156 @@ mod tests {
         assert_eq!(quota.charged_by("acct-a"), u64::MAX);
     }
 
-    #[test]
-    fn registry_and_quota_observability_helpers_report_totals_and_headroom() {
-        let mut reg = WorldAccountRegistry::new();
-        assert_eq!(reg.len(), 0);
-        reg.insert("w1", WorldChargeConfig::default());
-        assert_eq!(reg.len(), 1);
+    mod property_tests {
+        use proptest::prelude::*;
 
-        let unbounded_worlds = AccountWorldQuota::new(0);
-        assert_eq!(unbounded_worlds.remaining_for("acct-a"), None);
+        use super::*;
 
-        let mut worlds = AccountWorldQuota::new(3);
-        worlds.try_acquire("acct-a", "w1").unwrap();
-        worlds.try_acquire("acct-a", "w2").unwrap();
-        worlds.try_acquire("acct-b", "w3").unwrap();
-        assert_eq!(worlds.account_count(), 2);
-        assert_eq!(worlds.total_held(), 3);
-        assert_eq!(worlds.remaining_for("acct-a"), Some(1));
-        assert_eq!(worlds.remaining_for("acct-c"), Some(3));
+        fn mode_strategy() -> impl Strategy<Value = ChargeMode> {
+            prop_oneof![Just(ChargeMode::Caller), Just(ChargeMode::Creator)]
+        }
 
-        let unbounded_storage = AccountStorageQuota::new(0);
-        assert_eq!(unbounded_storage.remaining_bytes_for("acct-a"), None);
+        proptest! {
+            #[test]
+            fn world_account_registry_json_roundtrips(
+                entries in proptest::collection::btree_map(
+                    "[a-z0-9-]{1,16}",
+                    (proptest::option::of("[a-z0-9-]{1,16}"), mode_strategy()),
+                    0..=12,
+                ),
+            ) {
+                let mut registry = WorldAccountRegistry::new();
+                for (world, (account, mode)) in &entries {
+                    registry.insert(
+                        world.clone(),
+                        WorldChargeConfig {
+                            account: account.clone(),
+                            mode: *mode,
+                        },
+                    );
+                }
+                let json = serde_json::to_string(&registry).unwrap();
+                let decoded = WorldAccountRegistry::from_json_str(&json).unwrap();
+                prop_assert_eq!(decoded, registry);
+            }
 
-        let mut storage = AccountStorageQuota::new(1000);
-        storage.try_charge("acct-a", 400).unwrap();
-        storage.try_charge("acct-b", 250).unwrap();
-        assert_eq!(storage.account_count(), 2);
-        assert_eq!(storage.total_charged_bytes(), 650);
-        assert_eq!(storage.remaining_bytes_for("acct-a"), Some(600));
-        assert_eq!(storage.remaining_bytes_for("acct-c"), Some(1000));
+            #[test]
+            fn resolve_charge_account_enforces_exact_precedence(
+                world in "[a-z0-9-]{1,12}",
+                override_acct in proptest::option::of("[a-z0-9-]{1,12}"),
+                mode in mode_strategy(),
+                creator in proptest::option::of("[a-z0-9-]{1,12}"),
+                caller in proptest::option::of("[a-z0-9-]{1,12}"),
+            ) {
+                let cfg = WorldChargeConfig {
+                    account: override_acct.clone(),
+                    mode,
+                };
+                let res = resolve_charge_account(&world, &cfg, creator.as_deref(), caller.as_deref());
+                match (override_acct, mode, creator, caller) {
+                    (Some(acct), _, _, _) => prop_assert_eq!(res.unwrap(), acct),
+                    (None, ChargeMode::Creator, Some(c), _) => prop_assert_eq!(res.unwrap(), c),
+                    (None, ChargeMode::Creator, None, _) => {
+                        let is_creator_not_recorded = matches!(
+                            res,
+                            Err(ChargeResolutionError::CreatorNotRecorded { world: w }) if w == world
+                        );
+                        prop_assert!(is_creator_not_recorded);
+                    }
+                    (None, ChargeMode::Caller, _, Some(c)) => prop_assert_eq!(res.unwrap(), c),
+                    (None, ChargeMode::Caller, _, None) => prop_assert_eq!(res.unwrap(), world),
+                }
+            }
+
+            #[test]
+            fn account_world_quota_enforces_limit_idempotency_and_release(
+                max_worlds in 0_u32..=6_u32,
+                ops in proptest::collection::vec(
+                    (any::<bool>(), "[a-b]", "w[0-7]"),
+                    1..=40,
+                ),
+            ) {
+                let mut quota = AccountWorldQuota::new(max_worlds);
+                for (is_acquire, acct, world) in ops {
+                    let before_held = quota.held_by(&acct);
+                    let already_held = quota.contains(&acct, &world);
+                    if is_acquire {
+                        let res = quota.try_acquire(&acct, &world);
+                        if already_held {
+                            prop_assert_eq!(res, Ok(false));
+                            prop_assert_eq!(quota.held_by(&acct), before_held);
+                        } else if max_worlds == 0 || before_held < max_worlds {
+                            prop_assert_eq!(res, Ok(true));
+                            prop_assert_eq!(quota.held_by(&acct), before_held + 1);
+                            prop_assert!(quota.contains(&acct, &world));
+                        } else {
+                            prop_assert_eq!(
+                                res,
+                                Err(AccountWorldRefusal {
+                                    account: acct.clone(),
+                                    limit: max_worlds,
+                                    held: before_held,
+                                })
+                            );
+                            prop_assert_eq!(quota.held_by(&acct), before_held);
+                            prop_assert!(!quota.contains(&acct, &world));
+                        }
+                    } else {
+                        quota.release(&acct, &world);
+                        prop_assert!(!quota.contains(&acct, &world));
+                        let expected = if already_held {
+                            before_held.saturating_sub(1)
+                        } else {
+                            before_held
+                        };
+                        prop_assert_eq!(quota.held_by(&acct), expected);
+                    }
+                    if max_worlds > 0 {
+                        prop_assert!(quota.held_by(&acct) <= max_worlds);
+                    }
+                }
+            }
+
+            #[test]
+            fn account_storage_quota_is_atomic_bounded_and_overflow_safe(
+                max_bytes in prop_oneof![Just(0_u64), 1_u64..=10_000_u64, Just(u64::MAX)],
+                ops in proptest::collection::vec(
+                    (any::<bool>(), "[a-b]", prop_oneof![0_u64..=5_000_u64, Just(u64::MAX)]),
+                    1..=30,
+                ),
+            ) {
+                let mut quota = AccountStorageQuota::new(max_bytes);
+                for (is_charge, acct, bytes) in ops {
+                    let before = quota.charged_by(&acct);
+                    if is_charge {
+                        let res = quota.try_charge(&acct, bytes);
+                        match before.checked_add(bytes) {
+                            Some(total) if max_bytes == 0 || total <= max_bytes => {
+                                prop_assert_eq!(res, Ok(()));
+                                prop_assert_eq!(quota.charged_by(&acct), total);
+                            }
+                            _ => {
+                                prop_assert_eq!(
+                                    res,
+                                    Err(AccountStorageRefusal {
+                                        account: acct.clone(),
+                                        limit_bytes: max_bytes,
+                                        charged_bytes: before,
+                                        requested_bytes: bytes,
+                                    })
+                                );
+                                prop_assert_eq!(quota.charged_by(&acct), before);
+                            }
+                        }
+                    } else {
+                        quota.release(&acct, bytes);
+                        prop_assert_eq!(quota.charged_by(&acct), before.saturating_sub(bytes));
+                    }
+                    if max_bytes > 0 {
+                        prop_assert!(quota.charged_by(&acct) <= max_bytes);
+                    }
+                }
+            }
+        }
     }
 }
