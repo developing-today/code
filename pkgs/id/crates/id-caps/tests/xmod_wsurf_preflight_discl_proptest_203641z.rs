@@ -50,7 +50,10 @@ proptest! {
     #[test]
     fn work_surfaces_board_owner_lifecycle_and_claim_expiry(
         board_name in "[a-z][a-z0-9_-]{1,12}",
-        title in "[a-zA-Z0-9 ]{1,24}",
+        title in "[a-zA-Z0-9 ]{1,24}".prop_filter(
+            "title stays non-blank",
+            |t| t.chars().any(|c| c.is_ascii_alphanumeric()),
+        ),
         t0 in 1_000u64..=50_000u64,
         lease_secs in 10u64..=600u64,
     ) {

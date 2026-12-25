@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_caps::agent_delegation::{AgentId, MAX_LIFETIME_SECS, MIN_LIFETIME_SECS};
-use id_caps::agent_quota_ledger::QuotaLedgerStore;
+use id_caps::agent_quota_ledger::{AgentQuotaLedger, QuotaLedgerStore};
 use id_caps::mcp_bridge::{BridgeSession, v1_tool_definitions};
 use id_caps::mcp_policy::{CapabilityCeiling, Quota, RoleGrant};
 use id_caps::role_config::{
@@ -243,12 +243,27 @@ proptest! {
         );
         prop_assert_eq!(bad_claim, Err(DelegationError::NotAssignee));
 
-        // Assigned participant claims the task.
+        // Assigned participant claims the task. Agent acts now require
+        // the acting agent's own quota ledger (one tool_call per act).
+        let participant_ledger = AgentQuotaLedger::open(
+            agent_id.0,
+            &world,
+            "participant",
+            QuotaClass {
+                budget: Quota {
+                    frames: 0,
+                    tool_calls: 100,
+                    program_invocations: 0,
+                },
+                replenishment: None,
+            },
+            now,
+        );
         let ok_claim = td.claim(
             &mut surfaces,
             &registry,
             &participant_actor,
-            None,
+            Some(&participant_ledger),
             "work",
             item_id,
             1,

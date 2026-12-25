@@ -134,7 +134,7 @@ proptest! {
     ) {
         let mut reg = RoleRegistry::new("world-maj");
         let visitor_role = starter_visitor_role();
-        prop_assert_eq!(visitor_role.name, VISITOR_ROLE);
+        prop_assert_eq!(visitor_role.name.as_str(), VISITOR_ROLE);
         let _ = reg.upsert(visitor_role, "owner-1", t0);
 
         let mut store = ProfileStore::new("world-maj", "owner-1");

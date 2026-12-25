@@ -127,7 +127,11 @@ proptest! {
             let page = res.unwrap();
             prop_assert_eq!(page.rows.len(), 1);
         } else {
-            prop_assert!(res.is_err());
+            // The classified policy is a deny-wins row filter, not a
+            // serve refusal: an unpermitted classification serves an
+            // empty page.
+            let page = res.unwrap();
+            prop_assert_eq!(page.rows.len(), 0);
         }
     }
 
@@ -269,8 +273,8 @@ proptest! {
 
         prop_assert!(matches!(
             serve_path(&path_cap, &other_query, &snapshot, &Profile::INITIAL, now_ok),
-            Err(ServeError::DigestMismatch)
-        ), "expected Err(ServeError::DigestMismatch)");
+            Err(ServeError::DigestNotInSet)
+        ), "expected Err(ServeError::DigestNotInSet)");
         prop_assert!(matches!(
             serve_path(&path_cap, &query, &snapshot, &Profile::INITIAL, expires_at),
             Err(ServeError::Expired)

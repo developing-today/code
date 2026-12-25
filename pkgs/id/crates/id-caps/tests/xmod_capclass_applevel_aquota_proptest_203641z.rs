@@ -138,7 +138,7 @@ proptest! {
 
         let pure = AppLevel::pure();
         prop_assert_eq!(pure.rank(), Some(0));
-        prop_assert_eq!(a.union(&pure), a);
+        prop_assert_eq!(a.union(&pure), a.clone());
         prop_assert!(a.covers(&pure));
     }
 
