@@ -342,7 +342,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## 500 for a solve, plus 25 for every lantern press under twice the switch count.
 points : Model -> U64

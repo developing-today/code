@@ -682,7 +682,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 records : Model -> Str
 records = |m| {
@@ -807,7 +807,7 @@ expect {
         score(after) == 474 and Str.contains(after.notice, "[Next]") and
         update(escaped, 1, "reset") == init(0)
 }
-expect layout(escaped, 320, 640) == view(escaped) and Str.contains(wants(escaped), "subscribe")
+expect layout(escaped, 320, 640) == view(escaped) and Str.starts_with(wants(escaped), "{")
 expect restore("${snapshot(escaped)}x") == init(0) and restore("garbage") == init(0)
 expect restore("R110000010") == init(0) and restore("R110000012?") == init(0)
 expect restore(snapshot(play(init(999999), "vvax"))) == play(init(999999), "vvax")

@@ -62,6 +62,7 @@ Model : {
     phase : Str,
     milestone : Bool,
     notice : Str,
+    hints_used : U64,
     tape : List(U8),
 }
 
@@ -102,6 +103,14 @@ fov_radius = 5
 ## restore limit. Old snapshots (tape <= 1200) replay byte-identically.
 max_tape : U64
 max_tape = 1900
+
+## Hint budget: capped, and each hint banks score debt that reset/new/
+## difficulty changes cannot refund (carried in the model + snapshot suffix).
+hint_cap : U64
+hint_cap = 8
+
+hint_cost : U64
+hint_cost = 25
 
 tile_wall : U8
 tile_wall = 0
@@ -639,13 +648,21 @@ start = |seed, difficulty| {
         pickups: f.pickups,
         phase: "in_progress",
         milestone: Bool.False,
-        notice: "Explore Floor 1/5. Reach > to descend; claim * on Floor 5. Type hint if lost, help for controls.",
+        notice: "Explore Floor 1/5. Reach > to descend; claim * on Floor 5. hint costs 25 score (max 8, debt survives reset); help is free.",
+        hints_used: 0,
         tape: [],
     }
 }
 
 init : U64 -> Model
 init = |seed| start(seed, 2)
+
+## Reset/new/difficulty restart the dungeon but never refund hint debt.
+restart_preserving : Model, U64, U64 -> Model
+restart_preserving = |m, seed, difficulty| { ..start(seed, difficulty), hints_used: m.hints_used }
+
+hints_left : Model -> U64
+hints_left = |m| if m.hints_used >= hint_cap { 0 } else { hint_cap - m.hints_used }
 
 # --- scoring & state hash --------------------------------------------------
 
@@ -654,7 +671,28 @@ compute_score = |m| {
     win_bonus = if m.phase == "won" { 1000 + m.hp * 25 } else { 0 }
     raw = m.gold + (m.floor - 1) * 250 + m.depth * 1000 + m.kills * 30 + win_bonus
     penalty = if m.ticks > 500 { 500 } else { m.ticks }
-    if raw > penalty { raw - penalty } else { 0 }
+    total_penalty = penalty + m.hints_used * hint_cost
+    if raw > total_penalty { raw - total_penalty } else { 0 }
+}
+
+## Completion grade (S-F). Bars rise per Depth (banked score grows) and
+## with Easy's stat head start; Hard earns the same grade for less score.
+grade_letter : Model -> Str
+grade_letter = |m| {
+    if m.phase == "in_progress" {
+        ""
+    } else {
+        adj : I64
+        adj = if m.difficulty == 1 { 300 } else if m.difficulty == 3 { -200 } else { 0 }
+        s_bar = 2600 + m.depth.to_i64_wrap() * 2000 + adj
+        score = compute_score(m).to_i64_wrap()
+        if score >= s_bar { "S" }
+        else if score >= s_bar - 350 { "A" }
+        else if score >= s_bar - 650 { "B" }
+        else if score >= s_bar - 950 { "C" }
+        else if score >= s_bar - 1300 { "D" }
+        else { "F" }
+    }
 }
 
 phase_code : Str -> U64
@@ -936,6 +974,11 @@ try_wait_or_descend = |m| {
     }
 }
 
+## Pure wait: never descends/claims. New tape byte '.' (46), unreachable in
+## legacy tapes (where wait shared the x byte), so old snapshots replay as-is.
+try_wait_pure : Model -> Model
+try_wait_pure = |m| finish_turn({ ..m, milestone: Bool.False, notice: "Waited a turn." }, 46)
+
 try_potion : Model -> Model
 try_potion = |m|
     if m.potions == 0 {
@@ -1115,7 +1158,7 @@ is_hint_cmd = |cmd|
     cmd == "hint" or cmd == "guide" or cmd == "objective" or cmd == "where" or cmd == "where to go"
 
 help_text : Str
-help_text = "Help: descend the stairs (>) through 5 floors, slay the Depth Warden (W), claim the Amulet (*), then N for the next harder Depth. WASD/hjkl/arrows move or bump-attack, X wait/descend/claim, Z potion (+8 HP), F scroll reveal/blink, G guard (+2 DEF for one foe phase), take collects loot underfoot, hint gives guidance, V or easy/normal/hard picks difficulty before moving, reset replays this seed, new starts a fresh seed. Help, hint and unknown commands spend no turn."
+help_text = "Help: descend the stairs (>) through 5 floors, slay the Depth Warden (W), claim the Amulet (*) for a grade (S-F), then N for the next harder Depth. WASD/hjkl/arrows move or bump-attack, X waits or uses stairs/Amulet underfoot, wait/. only waits, descend/claim only work on the goal, Z potion (+8 HP), F scroll reveal/blink, G guard (+2 DEF for one foe phase), take collects loot underfoot, hint gives guidance for 25 score debt (max 8, debt survives reset/new), V or easy/normal/hard picks difficulty before moving, reset replays this seed, new starts a fresh seed. Help and unknown commands spend no turn; button labels type verbatim too."
 
 compass_dir : U64, U64, U64, U64 -> Str
 compass_dir = |px, py, tx, ty| {
@@ -1151,8 +1194,9 @@ nearest_unexplored = |m|
         }
     })
 
-## Free guidance (no turn, no tape byte, notice is not hashed, so snapshots
-## and legacy replay are untouched). Priorities: end state, standing on the
+## Costly guidance (no turn/tape byte; the caller banks hint debt, which
+## the snapshot suffix carries - legacy no-hint snapshots are untouched).
+## Priorities: end state, standing on the
 ## goal/loot, survival, adjacent/archer danger, then navigation - to the
 ## stairs only once explored, otherwise toward the nearest dark edge.
 hint_text : Model -> Str
@@ -1161,16 +1205,16 @@ hint_text = |m| {
     goal_dist = manhattan(m.px, m.py, m.stairs_x, m.stairs_y)
     goal_dir = compass_dir(m.px, m.py, m.stairs_x, m.stairs_y)
     low_hp = m.hp * 4 <= m.max_hp
-    loot_here = List.any(m.pickups, |pk| pk.x == m.px and pk.y == m.py and (pk.kind != 5 or pk.revealed))
+    loot_here = List.any(m.pickups, |pk| pk.x == m.px and pk.y == m.py and pk.kind != 5)
     foe_adj = List.first(List.keep_if(m.monsters, |mon| mon.hp > 0 and mon.revealed and manhattan(mon.x, mon.y, m.px, m.py) == 1))
     archer_aim = List.any(m.monsters, |mon| mon.kind == 2 and archer_can_shoot(m.tiles, mon, m.px, m.py))
     dark = nearest_unexplored(m)
     goal_name = if m.floor < max_floors { "stairs (>)" } else { "Amulet (*)" }
     goal_action = if m.floor < max_floors { "stairs (>) and press X" } else { "Amulet (*) and press X" }
     if m.phase == "won" {
-        "Hint: Amulet claimed, score ${compute_score(m).to_str()} banked on N. Press N for the next harder Depth, reset to replay this seed, or new for a fresh seed."
+        "Hint: Amulet claimed, score ${compute_score(m).to_str()}, Grade ${grade_letter(m)}, banked on N. Press N for the next harder Depth, reset to replay this seed, or new for a fresh seed."
     } else if m.phase == "lost" {
-        "Hint: permadeath ends this run at score ${compute_score(m).to_str()}. Press reset to retry this dungeon or new for a fresh seed."
+        "Hint: permadeath ends this run at score ${compute_score(m).to_str()}, Grade ${grade_letter(m)}. Press reset to retry this dungeon or new for a fresh seed."
     } else if m.px == m.stairs_x and m.py == m.stairs_y {
         if m.floor < max_floors {
             "Hint: you stand on the stairs (>) - press X to descend and bank +250 score."
@@ -1210,23 +1254,67 @@ hint_text = |m| {
     }
 }
 
+strip_brackets : Str -> Str
+strip_brackets = |text| {
+    bs = Str.to_utf8(text)
+    first_b = List.first(bs) ?? 0
+    last_b = List.last(bs) ?? 0
+    if first_b == 91 and last_b == 93 and List.len(bs) >= 3 {
+        trim_ascii(RocText.text_of(List.drop_last(List.drop_first(bs, 1), 1)))
+    } else {
+        text
+    }
+}
+
+## Button labels typed verbatim (and close synonyms) canonicalise to the
+## same action/tape byte as the button itself, so no declared label is dead.
+canonical_cmd : Str -> Str
+canonical_cmd = |cmd|
+    if cmd == "w up" or cmd == "move north" or cmd == "go north" or cmd == "go up" { "w" }
+    else if cmd == "a left" or cmd == "move west" or cmd == "go west" or cmd == "go left" { "a" }
+    else if cmd == "s down" or cmd == "move south" or cmd == "go south" or cmd == "go down" { "s" }
+    else if cmd == "d right" or cmd == "move east" or cmd == "go east" or cmd == "go right" { "d" }
+    else if cmd == "x wait/stairs" or cmd == "wait/stairs" { "x" }
+    else if cmd == "z potion" { "z" }
+    else if cmd == "f scroll" { "f" }
+    else if cmd == "g guard" { "g" }
+    else if cmd == "hint hint" { "hint" }
+    else if cmd == "v difficulty: easy" or cmd == "v difficulty: normal" or cmd == "v difficulty: hard" { "v" }
+    else if cmd == "difficulty: easy" or cmd == "difficulty easy" { "easy" }
+    else if cmd == "difficulty: normal" or cmd == "difficulty normal" { "normal" }
+    else if cmd == "difficulty: hard" or cmd == "difficulty hard" { "hard" }
+    else if cmd == "n next depth" { "n" }
+    else if cmd == "reset replay" or cmd == "replay" or cmd == "reset retry same dungeon" or cmd == "retry same dungeon" or cmd == "retry" { "reset" }
+    else if cmd == "new fresh seed" or cmd == "fresh seed" { "new" }
+    else if cmd == "help help" { "help" }
+    else if cmd == "take take" { "take" }
+    else if cmd == "descend stairs" { "descend" }
+    else if cmd == "claim amulet" or cmd == "take amulet" { "claim" }
+    else { cmd }
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     # Case-insensitive; every alias funnels into the same canonical tape byte
     # (w/a/s/d/x/z/f, plus n next depth and new g guard / t take), so
-    # legacy snapshots stay compatible; help/hint spend no turn or tape.
-    cmd = lower_ascii(trim_ascii(raw))
+    # legacy snapshots stay compatible; help spends no turn/tape, hint
+    # banks capped score debt instead of a turn.
+    cmd = canonical_cmd(strip_brackets(lower_ascii(trim_ascii(raw))))
     if cmd == "reset" or cmd == "restart" or cmd == "again" {
-        # Restart keeps the chosen difficulty (was: silently back to Normal).
-        start(m.seed, m.difficulty)
+        # Restart keeps difficulty and hint debt (never a refund).
+        restart_preserving(m, m.seed, m.difficulty)
     } else if cmd == "new" or cmd == "new game" or cmd == "fresh" {
-        start(if m.seed == 18446744073709551615 { 0 } else { m.seed + 1 }, m.difficulty)
+        restart_preserving(m, if m.seed == 18446744073709551615 { 0 } else { m.seed + 1 }, m.difficulty)
     } else if cmd == "" {
         { ..m, notice: "No command entered - type help for controls or hint for guidance. No turn spent." }
     } else if is_help_cmd(cmd) {
         { ..m, notice: help_text }
     } else if is_hint_cmd(cmd) {
-        { ..m, notice: hint_text(m) }
+        if hints_left(m) == 0 {
+            { ..m, notice: "Hint budget exhausted (${hint_cap.to_str()}/${hint_cap.to_str()} used) - no more hints; help is still free and the debt already banked survives reset/new." }
+        } else {
+            hinted = { ..m, hints_used: m.hints_used + 1 }
+            { ..hinted, notice: "${hint_text(hinted)} (Hint ${hinted.hints_used.to_str()}/${hint_cap.to_str()}: -${hint_cost.to_str()} score debt, survives reset/new.)" }
+        }
     } else if is_next_cmd(cmd) and m.phase == "won" {
         if List.len(m.tape) >= max_tape {
             { ..m, notice: "Tape full - this run cannot record a next Depth. Press reset or new." }
@@ -1244,13 +1332,13 @@ update = |m, _pid, raw| {
     } else if is_diff_cmd(cmd) and m.ticks > 0 {
         { ..m, notice: "Difficulty is locked once you move - reset to change it." }
     } else if cmd == "v" or cmd == "difficulty" {
-        start(m.seed, 1 + m.difficulty % 3)
+        restart_preserving(m, m.seed, 1 + m.difficulty % 3)
     } else if cmd == "difficulty 1" or cmd == "easy" {
-        start(m.seed, 1)
+        restart_preserving(m, m.seed, 1)
     } else if cmd == "difficulty 2" or cmd == "normal" {
-        start(m.seed, 2)
+        restart_preserving(m, m.seed, 2)
     } else if cmd == "difficulty 3" or cmd == "hard" {
-        start(m.seed, 3)
+        restart_preserving(m, m.seed, 3)
     } else if cmd == "w" or cmd == "k" or cmd == "move n" or cmd == "up" or cmd == "arrowup" or cmd == "north" {
         try_move(m, 0, -1, 119)
     } else if cmd == "s" or cmd == "j" or cmd == "move s" or cmd == "down" or cmd == "arrowdown" or cmd == "south" {
@@ -1259,7 +1347,25 @@ update = |m, _pid, raw| {
         try_move(m, -1, 0, 97)
     } else if cmd == "d" or cmd == "l" or cmd == "move e" or cmd == "right" or cmd == "arrowright" or cmd == "east" {
         try_move(m, 1, 0, 100)
-    } else if cmd == "x" or cmd == "." or cmd == ">" or cmd == "wait" or cmd == "descend" or cmd == "stairs" or cmd == "enter" {
+    } else if cmd == "wait" or cmd == "." {
+        try_wait_pure(m)
+    } else if cmd == "descend" or cmd == "stairs" {
+        if m.px == m.stairs_x and m.py == m.stairs_y and m.floor < max_floors {
+            try_wait_or_descend(m)
+        } else if m.floor == max_floors {
+            { ..m, notice: "No stairs on Floor 5 - claim the Amulet (*) instead. No turn spent." }
+        } else {
+            { ..m, notice: "You are not on the stairs (>) - no turn spent. Explore toward them, or type hint." }
+        }
+    } else if cmd == "claim" {
+        if m.floor == max_floors and m.px == m.stairs_x and m.py == m.stairs_y {
+            try_wait_or_descend(m)
+        } else if m.floor < max_floors {
+            { ..m, notice: "No Amulet on Floor ${m.floor.to_str()} - descend the stairs (>) to Floor 5 first. No turn spent." }
+        } else {
+            { ..m, notice: "You are not on the Amulet (*) - no turn spent. Reach it, slay the Warden (W), then claim." }
+        }
+    } else if cmd == "x" or cmd == ">" or cmd == "enter" {
         try_wait_or_descend(m)
     } else if cmd == "z" or cmd == "potion" or cmd == "use potion" or cmd == "heal" or cmd == "drink" {
         try_potion(m)
@@ -1270,7 +1376,7 @@ update = |m, _pid, raw| {
     } else if cmd == "t" or cmd == "take" or cmd == "pickup" or cmd == "pick up" or cmd == "collect" or cmd == "grab" {
         try_take(m)
     } else {
-        { ..m, notice: "Unknown command '${cmd}'. Type help or hint, or use the buttons below - no turn spent." }
+        { ..m, notice: "Unknown command '${cmd}' - no turn spent. Use one exact button label or word (W/A/S/D, X, Z, F, G, take, hint, help, reset, new); extra words are not understood." }
     }
 }
 
@@ -1329,15 +1435,15 @@ render_cell = |m, x, y| {
 goal_line : Model -> Str
 goal_line = |m|
     if m.phase == "won" {
-        "*** VICTORY - Amulet claimed on Depth ${(m.depth + 1).to_str()}! Final score ${compute_score(m).to_str()} ***"
+        "*** VICTORY - Amulet claimed on Depth ${(m.depth + 1).to_str()}! Final score ${compute_score(m).to_str()} - Grade ${grade_letter(m)} ***"
     } else if m.phase == "lost" {
-        "*** PERMADEATH on Floor ${m.floor.to_str()}/${max_floors.to_str()}, Depth ${(m.depth + 1).to_str()} - score ${compute_score(m).to_str()} ***"
+        "*** PERMADEATH on Floor ${m.floor.to_str()}/${max_floors.to_str()}, Depth ${(m.depth + 1).to_str()} - score ${compute_score(m).to_str()} - Grade ${grade_letter(m)} ***"
     } else if m.floor < max_floors {
-        "Goal: reach the stairs (>) - descending banks +250 score. Foes left here: ${List.len(m.monsters).to_str()}"
+        "GOAL: reach the stairs (>) on Floor ${m.floor.to_str()}/${max_floors.to_str()} - descending banks +250 score; claim the Amulet (*) on Floor 5. Foes left here: ${List.len(m.monsters).to_str()}"
     } else if has_living_warden(m.monsters) {
-        "Goal: slay the Depth Warden (W), then claim the Amulet (*). Foes left here: ${List.len(m.monsters).to_str()}"
+        "GOAL: slay the Depth Warden (W), then claim the Amulet (*). Foes left here: ${List.len(m.monsters).to_str()}"
     } else {
-        "Goal: claim the Amulet (*) to win Depth ${(m.depth + 1).to_str()}!"
+        "GOAL: claim the Amulet (*) to win Depth ${(m.depth + 1).to_str()}!"
     }
 
 warning_line : Model -> Str
@@ -1374,36 +1480,50 @@ warning_line = |m| {
         } else {
             ""
         }
-        parts = List.keep_if([low_hp, surrounded, archer, on_goal, tape_warn], |part| part != "")
+        worst_hit = List.fold(m.monsters, 0, |best, mon| {
+            threatens = mon.hp > 0 and mon.revealed
+                and (manhattan(mon.x, mon.y, m.px, m.py) == 1 or (mon.kind == 2 and archer_can_shoot(m.tiles, mon, m.px, m.py)))
+            dmg = if mon.atk > m.def { mon.atk - m.def } else { 1 }
+            if threatens and dmg > best { dmg } else { best }
+        })
+        lethal = if worst_hit > 0 and m.hp <= worst_hit {
+            "!! DANGER next hit could kill you - heal (Z), guard (G), scroll (F) or flee !!"
+        } else {
+            ""
+        }
+        parts = List.keep_if([lethal, low_hp, surrounded, archer, on_goal, tape_warn], |part| part != "")
         Str.join_with(parts, "  ")
     }
 }
 
-## Declared actions for this state, as a button row in the view text.
+## Declared actions for this state, as a verbatim Buttons: row. Only actions
+## valid right now are declared (no Z/F with empty stock, no hint when the
+## budget is spent, no V after moving); every label types verbatim.
 button_row : Model -> Str
 button_row = |m| {
-    base = if m.phase == "won" {
-        if List.len(m.tape) >= max_tape {
-            "[reset Replay] [new Fresh Seed] [help Help]"
-        } else {
-            "[N Next Depth] [reset Replay] [new Fresh Seed] [help Help]"
-        }
+    hint_btn = if hints_left(m) > 0 { " [hint Hint]" } else { "" }
+    if m.phase == "won" {
+        next_btn = if List.len(m.tape) >= max_tape { "" } else { "[N Next Depth] " }
+        Str.join_with(["Buttons: ", next_btn, "[reset Replay] [new Fresh Seed]", hint_btn, " [help Help]"], "")
     } else if m.phase == "lost" {
-        "[reset Retry Same Dungeon] [new Fresh Seed] [help Help]"
+        Str.join_with(["Buttons: [reset Retry Same Dungeon] [new Fresh Seed]", hint_btn, " [help Help]"], "")
     } else if List.len(m.tape) >= max_tape {
-        "[reset Replay] [new Fresh Seed] [help Help]"
-    } else if m.ticks == 0 {
-        "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll] [G Guard] [hint Hint] [V Difficulty: ${diff_label(m.difficulty)}]"
+        Str.join_with(["Buttons: [reset Replay] [new Fresh Seed]", hint_btn, " [help Help]"], "")
     } else {
-        "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll] [G Guard] [hint Hint] [reset]"
-    }
-    loot_here = m.phase == "in_progress"
-        and List.len(m.tape) < max_tape
-        and List.any(m.pickups, |pk| pk.x == m.px and pk.y == m.py and (pk.kind != 5 or pk.revealed))
-    if loot_here {
-        Str.concat(base, " [take Take]")
-    } else {
-        base
+        z_btn = if m.potions > 0 { " [Z Potion]" } else { "" }
+        f_btn = if m.scrolls > 0 { " [F Scroll]" } else { "" }
+        v_btn = if m.ticks == 0 { " [V Difficulty: ${diff_label(m.difficulty)}]" } else { "" }
+        loot_btn = if List.any(m.pickups, |pk| pk.x == m.px and pk.y == m.py and pk.kind != 5) { " [take Take]" } else { "" }
+        Str.join_with([
+            "Buttons: [W Up] [A Left] [S Down] [D Right] [X Wait/Stairs]",
+            z_btn,
+            f_btn,
+            " [G Guard]",
+            hint_btn,
+            v_btn,
+            " [reset] [help Help]",
+            loot_btn,
+        ], "")
     }
 }
 
@@ -1411,7 +1531,7 @@ view : Model -> Str
 view = |m| {
     score = compute_score(m)
     hdr = "ROGUE FOV  F${m.floor.to_str()}/${max_floors.to_str()}  ${diff_label(m.difficulty)}  DEPTH ${(m.depth + 1).to_str()}  HP ${m.hp.to_str()}/${m.max_hp.to_str()}  ATK ${m.atk.to_str()}  DEF ${m.def.to_str()}"
-    sub = "LVL ${m.level.to_str()}  XP ${m.xp.to_str()}/${(m.level * 40).to_str()}  GOLD ${m.gold.to_str()}  POT ${m.potions.to_str()}  SCR ${m.scrolls.to_str()}  KILLS ${m.kills.to_str()}  FOES ${List.len(m.monsters).to_str()}  SCORE ${score.to_str()}  T${m.ticks.to_str()}"
+    sub = "LVL ${m.level.to_str()}  XP ${m.xp.to_str()}/${(m.level * 40).to_str()}  GOLD ${m.gold.to_str()}  POT ${m.potions.to_str()}  SCR ${m.scrolls.to_str()}  KILLS ${m.kills.to_str()}  FOES ${List.len(m.monsters).to_str()}  SCORE ${score.to_str()}  HINT ${hints_left(m).to_str()}/${hint_cap.to_str()}  T${m.ticks.to_str()}"
     rows = List.map(RocList.indices(map_h), |y|
         Str.join_with(List.map(RocList.indices(map_w), |x| render_cell(m, x, y)), ""),
     )
@@ -1518,6 +1638,8 @@ records = |m| {
         "\"scrolls\":${m.scrolls.to_str()}",
         "\"kills\":${m.kills.to_str()}",
         "\"score\":${score.to_str()}",
+        "\"grade\":${Line.json_quote(grade_letter(m))}",
+        "\"hints_used\":${m.hints_used.to_str()}",
         "\"phase\":${Line.json_quote(m.phase)}",
         "\"monsters_alive\":${List.len(m.monsters).to_str()}",
         "\"persistence_hint\":${Line.json_quote(hint)}",
@@ -1528,13 +1650,20 @@ records = |m| {
     ], ",")
 }
 
-# --- compact verified snapshot (RFD1|<seed>|<diff>|<hash16>|<tape>) --------
+# --- compact verified snapshot (RFD1|<seed>|<diff>|<hash16>|<tape>[|h<n>]) -
 
 snapshot : Model -> Str
 snapshot = |m| {
     hash = state_hash(m)
     tape_str = RocText.text_of(m.tape)
-    "RFD1|${m.seed.to_str()}|${m.difficulty.to_str()}|${hash}|${tape_str}"
+    base = "RFD1|${m.seed.to_str()}|${m.difficulty.to_str()}|${hash}|${tape_str}"
+    # Additive suffix only when hint debt exists, so no-hint (legacy)
+    # snapshots stay byte-identical to the original RFD1 format.
+    if m.hints_used > 0 {
+        "${base}|h${m.hints_used.to_str()}"
+    } else {
+        base
+    }
 }
 
 split_byte : List(U8), U8 -> List(List(U8))
@@ -1579,10 +1708,49 @@ is_lower_hex = |bs| List.all(bs, |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 
 
 is_valid_tape_byte : U8 -> Bool
 is_valid_tape_byte = |b|
-    # w/a/s/d/x/z/f/n are the legacy bytes; g (guard) and t (take) are new
-    # verbs old tapes could never contain, so legacy snapshots still verify.
+    # w/a/s/d/x/z/f/n are the legacy bytes; g (guard), t (take) and '.'
+    # (pure wait) are new verbs old tapes could never contain, so legacy
+    # snapshots still verify.
     b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 122 or b == 102 or b == 110
-    or b == 103 or b == 116
+    or b == 103 or b == 116 or b == 46
+
+parse_hint_field : List(U8) -> Try(U64, [Bad])
+parse_hint_field = |bs| {
+    if (List.first(bs) ?? 0) != 104 {
+        Err(Bad)
+    } else {
+        match parse_u64_bytes(List.drop_first(bs, 1)) {
+            Ok(n) if n >= 1 and n <= hint_cap => Ok(n)
+            _ => Err(Bad)
+        }
+    }
+}
+
+restore_parts : List(U8), List(U8), List(U8), List(U8), List(U8), U64 -> Model
+restore_parts = |magic_b, seed_b, diff_b, hash_b, tape_b, hints| {
+    if magic_b != [82, 70, 68, 49]
+        or List.len(hash_b) != 16
+        or !is_lower_hex(hash_b)
+        or List.len(tape_b) > max_tape
+        or !List.all(tape_b, is_valid_tape_byte)
+    {
+        init(0)
+    } else {
+        match (parse_u64_bytes(seed_b), parse_u64_bytes(diff_b)) {
+            (Ok(seed), Ok(diff)) if diff >= 1 and diff <= 3 => {
+                replayed = List.fold(tape_b, start(seed, diff), |st, b| update(st, 1, RocText.text_of([b])))
+                with_hints = { ..replayed, hints_used: hints }
+                expected_hash = RocText.text_of(hash_b)
+                if state_hash(with_hints) == expected_hash and with_hints.tape == tape_b {
+                    with_hints
+                } else {
+                    init(0)
+                }
+            }
+            _ => init(0)
+        }
+    }
+}
 
 restore : Str -> Model
 restore = |raw| {
@@ -1592,29 +1760,14 @@ restore = |raw| {
     } else {
         parts = split_byte(bytes, 124)
         match parts {
-            [magic_b, seed_b, diff_b, hash_b, tape_b] => {
-                if magic_b != [82, 70, 68, 49]
-                    or List.len(hash_b) != 16
-                    or !is_lower_hex(hash_b)
-                    or List.len(tape_b) > max_tape
-                    or !List.all(tape_b, is_valid_tape_byte)
-                {
-                    init(0)
-                } else {
-                    match (parse_u64_bytes(seed_b), parse_u64_bytes(diff_b)) {
-                        (Ok(seed), Ok(diff)) if diff >= 1 and diff <= 3 => {
-                            replayed = List.fold(tape_b, start(seed, diff), |st, b| update(st, 1, RocText.text_of([b])))
-                            expected_hash = RocText.text_of(hash_b)
-                            if state_hash(replayed) == expected_hash and replayed.tape == tape_b {
-                                replayed
-                            } else {
-                                init(0)
-                            }
-                        }
-                        _ => init(0)
-                    }
+            # Legacy 5-field snapshots (no hint debt) restore byte-identically.
+            [magic_b, seed_b, diff_b, hash_b, tape_b] =>
+                restore_parts(magic_b, seed_b, diff_b, hash_b, tape_b, 0)
+            [magic_b, seed_b, diff_b, hash_b, tape_b, hint_b] =>
+                match parse_hint_field(hint_b) {
+                    Ok(hints) => restore_parts(magic_b, seed_b, diff_b, hash_b, tape_b, hints)
+                    Err(_) => init(0)
                 }
-            }
             _ => init(0)
         }
     }
@@ -1893,10 +2046,13 @@ expect {
     and restarted == init(0)
 }
 
-# 24: Line commands (`move e`, `wait`, `potion`, `scroll`, `difficulty 1`) match single-key actions
+# 24: Line commands match single-key actions; wait is pure wait (tape '.'),
+# distinct from x (wait-or-use-goal, tape 'x') even off the goal
 expect {
     m0 = init(3)
-    update(m0, 1, "wait") == update(m0, 1, "x")
+    update(m0, 1, "wait").tape == [46]
+    and update(m0, 1, "x").tape == [120]
+    and update(m0, 1, "wait").ticks == 1
     and update(m0, 1, "potion") == update(m0, 1, "z")
     and update(m0, 1, "scroll") == update(m0, 1, "f")
     and update(m0, 1, "difficulty 1") == start(3, 1)
@@ -1938,7 +2094,8 @@ expect {
     Str.contains(v, "ROGUE FOV  F1/5  Normal  DEPTH 1")
     and Str.contains(v, "@")
     and Str.contains(v, "SCORE 0")
-    and Str.contains(v, "Goal: reach the stairs")
+    and Str.contains(v, "GOAL: reach the stairs")
+    and Str.contains(v, "Buttons: [W Up]")
     and Str.contains(v, "[W Up] [A Left] [S Down] [D Right] [X Wait/Stairs] [Z Potion] [F Scroll]")
 }
 
@@ -1951,7 +2108,7 @@ expect {
     and update(m0, 1, "ArrowDown") == update(m0, 1, "s")
     and update(m0, 1, "west") == update(m0, 1, "a")
     and update(m0, 1, "east") == update(m0, 1, "d")
-    and update(m0, 1, ".") == update(m0, 1, "x")
+    and update(m0, 1, ".").tape == [46] and update(m0, 1, ".").ticks == 1
     and update(m0, 1, "heal") == update(m0, 1, "z")
     and update(m0, 1, "read") == update(m0, 1, "f")
     and update(m0, 1, "easy") == start(3, 1)
@@ -2060,8 +2217,8 @@ expect {
     and restore(snapshot(play_keys(init(7), "xxdaws"))) == play_keys(init(7), "xxdaws")
 }
 
-# 36: Help/hint/empty input are free (no turn, tape, or hash change); a hint
-# navigates to explored stairs and never leaks unexplored ones
+# 36: Help/empty input are free; hint spends no turn/tape but banks capped
+# score debt, navigates to explored stairs, never leaks unexplored ones
 expect {
     m0 = init(0)
     hinted = update(m0, 1, "hint")
@@ -2069,8 +2226,8 @@ expect {
     blank = update(m0, 1, "  ")
     seen = { ..m0, explored: set_u8(m0.explored, cell_idx(m0.stairs_x, m0.stairs_y), 1), monsters: [], pickups: [] }
     seen_hint = update(seen, 1, "where")
-    hinted.ticks == 0 and List.is_empty(hinted.tape) and state_hash(hinted) == state_hash(m0)
-    and Str.contains(hinted.notice, "Hint:")
+    hinted.ticks == 0 and List.is_empty(hinted.tape) and hinted.hints_used == 1
+    and Str.contains(hinted.notice, "Hint:") and Str.contains(hinted.notice, "-25 score debt")
     and Str.contains(helped.notice, "G guard") and Str.contains(helped.notice, "take collects")
     and Str.contains(blank.notice, "No command entered") and blank.ticks == 0
     and Str.contains(seen_hint.notice, "the stairs (>) lie")
@@ -2124,7 +2281,7 @@ expect {
     deeper = update(won, 1, "n")
     Str.contains(hinted.notice, "still guards it")
     and slain.kills == 1 and List.is_empty(slain.monsters) and slain.phase == "in_progress"
-    and won.phase == "won" and compute_score(won) >= 1000 and Str.contains(view(won), "VICTORY")
+    and won.phase == "won" and compute_score(won) >= 1000 and Str.contains(view(won), "VICTORY") and Str.contains(view(won), "Grade ")
     and deeper.phase == "in_progress" and deeper.depth == 1 and deeper.floor == 1
     and Str.contains(view(deeper), "DEPTH 2")
 }
@@ -2157,4 +2314,126 @@ expect {
     spent = update(revealed, 1, "f")
     wasted.potions == 0 and wasted.ticks == 1 and Str.contains(wasted.notice, "wasted")
     and spent.scrolls == 0 and spent.ticks == 1 and Str.contains(spent.notice, "already revealed")
+}
+
+# 41: Every declared button label types verbatim (case/brackets too), and
+# unusable actions are not declared (empty stock, spent hint budget)
+expect {
+    m0 = init(0)
+    dry = { ..m0, potions: 0, scrolls: 0, hints_used: hint_cap }
+    update(m0, 1, "W Up") == update(m0, 1, "w")
+    and update(m0, 1, "[A Left]") == update(m0, 1, "a")
+    and update(m0, 1, "S Down") == update(m0, 1, "s")
+    and update(m0, 1, "D Right") == update(m0, 1, "d")
+    and update(m0, 1, "X Wait/Stairs") == update(m0, 1, "x")
+    and update(m0, 1, "Z Potion") == update(m0, 1, "z")
+    and update(m0, 1, "F Scroll") == update(m0, 1, "f")
+    and update(m0, 1, "G Guard") == update(m0, 1, "g")
+    and update(m0, 1, "hint Hint") == update(m0, 1, "hint")
+    and update(m0, 1, "V Difficulty: Normal") == update(m0, 1, "v")
+    and update(m0, 1, "reset") == init(0)
+    and update(m0, 1, "help Help") == update(m0, 1, "help")
+    and !Str.contains(view(dry), "[Z Potion]")
+    and !Str.contains(view(dry), "[F Scroll]")
+    and !Str.contains(view(dry), "[hint Hint]")
+    and Str.contains(view(dry), "Buttons: [W Up]")
+}
+
+# 42: Terminal button labels type verbatim; next-depth only after the win
+expect {
+    m0 = init(0)
+    won = { ..m0, phase: "won" }
+    lost = { ..m0, phase: "lost", hp: 0 }
+    update(won, 1, "N Next Depth").depth == 1
+    and update(won, 1, "reset Replay") == init(0)
+    and update(won, 1, "new Fresh Seed") == start(1, 2)
+    and update(lost, 1, "reset Retry Same Dungeon") == init(0)
+    and update(lost, 1, "new Fresh Seed") == start(1, 2)
+    and Str.contains(view(won), "Buttons: [N Next Depth] [reset Replay] [new Fresh Seed] [hint Hint] [help Help]")
+    and Str.contains(view(lost), "Buttons: [reset Retry Same Dungeon] [new Fresh Seed] [hint Hint] [help Help]")
+}
+
+# 43: Hint debt is capped, costs score, and cannot be refunded by
+# reset/new/difficulty; the snapshot suffix carries it, legacy has none
+expect {
+    m0 = init(0)
+    rich = { ..m0, gold: 100 }
+    hinted = update(rich, 1, "hint")
+    capped = update({ ..m0, hints_used: hint_cap }, 1, "hint")
+    legacy_snap = snapshot(init(7))
+    hint_snap = snapshot(update(init(7), 1, "hint"))
+    compute_score(rich) == 100 and compute_score(hinted) == 75 and hinted.hints_used == 1
+    and update(hinted, 1, "reset").hints_used == 1
+    and update(hinted, 1, "new").hints_used == 1
+    and update(hinted, 1, "easy").hints_used == 1
+    and capped.hints_used == hint_cap and Str.contains(capped.notice, "Hint budget exhausted")
+    and !Str.contains(legacy_snap, "|h") and restore(legacy_snap) == init(7)
+    and hint_snap == "${legacy_snap}|h1"
+    and restore(hint_snap).hints_used == 1 and snapshot(restore(hint_snap)) == hint_snap
+    and restore("${legacy_snap}|h99") == init(0)
+    and restore("${legacy_snap}|h0") == init(0)
+}
+
+# 44: wait never descends; descend/claim mistimed are free feedback,
+# on-goal descend/claim work (claim wins once the Warden is gone)
+expect {
+    m0 = init(0)
+    on_stairs = { ..m0, px: m0.stairs_x, py: m0.stairs_y, monsters: [] }
+    waited = update(on_stairs, 1, "wait")
+    early_descend = update(m0, 1, "descend")
+    early_claim = update(m0, 1, "claim amulet")
+    f5 = setup_floor(7, 5, 2)
+    on_amulet = { ..init(7), floor: 5, tiles: f5.tiles, px: f5.stairs_x, py: f5.stairs_y, stairs_x: f5.stairs_x, stairs_y: f5.stairs_y, monsters: [] }
+    claimed = update(on_amulet, 1, "claim")
+    waited.floor == 1 and waited.ticks == 1 and waited.tape == [46]
+    and early_descend.ticks == 0 and Str.contains(early_descend.notice, "not on the stairs")
+    and early_claim.ticks == 0 and Str.contains(early_claim.notice, "No Amulet on Floor 1")
+    and update(on_stairs, 1, "descend").floor == 2
+    and claimed.phase == "won"
+    and restore(snapshot(play_keys(init(7), ".x"))) == play_keys(init(7), ".x")
+}
+
+# 45: Grades at completion (hand-traced: won at full HP, no gold/kills/
+# ticks scores 1000 + 18*25 = 1450 -> D on Normal) and lethal-hit DANGER
+expect {
+    m0 = init(0)
+    won = { ..m0, phase: "won" }
+    lost = { ..m0, phase: "lost", hp: 0 }
+    goblin = spawn_monster(93, 1, m0.px + 1, m0.py, 1, 2)
+    doomed = { ..m0, hp: 2, tiles: set_u8(m0.tiles, cell_idx(m0.px + 1, m0.py), tile_floor), monsters: [goblin] }
+    compute_score(won) == 1450 and grade_letter(won) == "D"
+    and grade_letter(lost) == "F" and grade_letter(m0) == ""
+    and Str.contains(view(won), "Grade D") and Str.contains(view(lost), "Grade F")
+    and Str.contains(view(doomed), "DANGER next hit could kill you")
+    and Str.contains(records(won), "\"grade\":\"D\"")
+}
+
+# 46: Grade bars shift with difficulty at identical score (1450: Easy F,
+# Normal D, Hard C) and rise per Depth
+expect {
+    m0 = init(0)
+    grade_letter({ ..m0, phase: "won", difficulty: 1 }) == "F"
+    and grade_letter({ ..m0, phase: "won", difficulty: 2 }) == "D"
+    and grade_letter({ ..m0, phase: "won", difficulty: 3 }) == "C"
+    and grade_letter({ ..m0, phase: "won", depth: 1 }) == "F"
+}
+
+# 47: Extra-word and mistimed inputs are explanatory and spend no turn
+expect {
+    m0 = init(0)
+    extra = update(m0, 1, "w please")
+    extra_reset = update(m0, 1, "reset now")
+    bad_diff = update(m0, 1, "difficulty 4")
+    early_next = update(m0, 1, "N Next Depth")
+    extra.ticks == 0 and Str.contains(extra.notice, "Unknown command 'w please'")
+    and extra_reset.ticks == 0 and Str.contains(extra_reset.notice, "extra words are not understood")
+    and bad_diff.ticks == 0 and Str.contains(bad_diff.notice, "Unknown command")
+    and early_next.ticks == 0 and Str.contains(early_next.notice, "unlocks after claiming")
+}
+
+# 48: Deeper Depths escalate foes (depth 2: +2 HP, +20 gold over base
+# templates, so every foe has max_hp >= 4 and gold >= 30)
+expect {
+    deep = setup_floor_depth(7, 1, 2, 2)
+    List.all(deep.monsters, |mon| mon.max_hp >= 4 and mon.gold >= 30)
 }

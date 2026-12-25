@@ -141,7 +141,7 @@ Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `primary_g
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/horde-vanguard-web.wasm"`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` in `game/Game.roc`)
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`)
 
 ## Verification

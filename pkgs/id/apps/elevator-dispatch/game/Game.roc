@@ -452,7 +452,7 @@ step = |m, key|
     else { reject(m, "!") }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 my_wait : Model -> U64
 my_wait = |m| total_wait(m.riders, m.clock)

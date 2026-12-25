@@ -59,6 +59,8 @@ Model : {
     replay_ctrl : Overlay.Control,
     phase : Str,
     paused : Bool,
+    cycle : U64,
+    hints_used : U64,
     notice : Str,
     inspect : Str,
     command_log : List(Str),
@@ -145,6 +147,18 @@ max_overlay_attempts = 16
 max_step_repeat : U64
 max_step_repeat = 30
 
+max_cycle : U64
+max_cycle = 3
+
+max_hints : U64
+max_hints = 5
+
+hint_cost : U64
+hint_cost = 100
+
+max_command_chars : U64
+max_command_chars = 64
+
 spawn_x : U64
 spawn_x = grid_w / 2
 
@@ -163,6 +177,36 @@ stage_config = |stage| {
         { stage: 4, title: "Arc Cage", qix_speed: 2, sparx_count: 3, target_pct: target_claim_pct }
     } else {
         { stage: max_stages, title: "Core Overload", qix_speed: 3, sparx_count: 4, target_pct: target_claim_pct }
+    }
+}
+
+# Escalation cycle (lane XW): `next` after won/lost (or `loop <n>`) raises
+# the cycle, capped at max_cycle. Each cycle adds Qix speed, one Sparx
+# (cap 6), and +5% claim target (cap 90%). Cycle 0 is the original game, so
+# legacy SS1 tapes without a setup prefix replay at the original difficulty.
+cycle_capped : U64 -> U64
+cycle_capped = |cycle| if cycle > max_cycle { max_cycle } else { cycle }
+
+target_pct_for_cycle : U64 -> U64
+target_pct_for_cycle = |cycle| {
+    pct = target_claim_pct + cycle_capped(cycle) * 5
+    if pct > 90 { 90 } else { pct }
+}
+
+sparx_count_for : U64, U64 -> U64
+sparx_count_for = |stage, cycle| {
+    count = stage_config(stage).sparx_count + cycle_capped(cycle)
+    if count > 6 { 6 } else { count }
+}
+
+cfg_for : Model -> StageConfig
+cfg_for = |m| {
+    base = stage_config(m.stage)
+    {
+        ..base,
+        qix_speed: base.qix_speed + cycle_capped(m.cycle),
+        sparx_count: sparx_count_for(m.stage, m.cycle),
+        target_pct: target_pct_for_cycle(m.cycle),
     }
 }
 
@@ -286,16 +330,17 @@ spawn_qix = |rng0, stage| {
     { qix: { x: qx, y: qy, dx: qdx, dy: qdy }, rng: d4.state }
 }
 
-spawn_sparx_for_stage : U64 -> List(Sparx)
-spawn_sparx_for_stage = |stage| {
-    cfg = stage_config(stage)
+spawn_sparx_for_stage : U64, U64 -> List(Sparx)
+spawn_sparx_for_stage = |stage, cycle| {
     all = [
         { x: 12, y: 13, prev_x: 11, prev_y: 13, dir: 1 },
         { x: 0, y: 7, prev_x: 0, prev_y: 6, dir: -1 },
         { x: 23, y: 7, prev_x: 23, prev_y: 8, dir: 1 },
         { x: 4, y: 13, prev_x: 5, prev_y: 13, dir: -1 },
+        { x: 18, y: 0, prev_x: 19, prev_y: 0, dir: -1 },
+        { x: 5, y: 0, prev_x: 4, prev_y: 0, dir: 1 },
     ]
-    List.sublist(all, { start: 0, len: cfg.sparx_count })
+    List.sublist(all, { start: 0, len: sparx_count_for(stage, cycle) })
 }
 
 initial_frame : U64, U64, U64, DrawMode -> Overlay.Frame
@@ -320,7 +365,7 @@ init_stage_model = |m, next_stage, notice| {
         drawing: Bool.False,
         trail_len: 0,
         qix: q.qix,
-        sparx: spawn_sparx_for_stage(next_stage),
+        sparx: spawn_sparx_for_stage(next_stage, m.cycle),
         claimed_interior: 0,
         claimed_pct: 0,
         attempt_tick: 0,
@@ -345,7 +390,7 @@ init = |raw_seed| {
         draw_mode: Fast,
         trail_len: 0,
         qix: q.qix,
-        sparx: spawn_sparx_for_stage(1),
+        sparx: spawn_sparx_for_stage(1, 0),
         claimed_interior: 0,
         claimed_pct: 0,
         score: 0,
@@ -360,9 +405,50 @@ init = |raw_seed| {
         replay_ctrl: Overlay.control_init,
         phase: "in_progress",
         paused: Bool.False,
+        cycle: 0,
+        hints_used: 0,
         notice: "Stage 1: Grid Entry. Move with u/d/l/r [n], slice 75% to clear!",
         inspect: "",
         command_log: [],
+    }
+}
+
+## Canonical setup prefix for the command log: replaying it from init(seed)
+## reproduces cycle + draw mode, so reset/next/seed/loop snapshots restore
+## exactly under the legacy SS1 tape format. Defaults need no prefix, so
+## pre-XW tapes (no prefix) still mean cycle 0 / fast.
+setup_log : U64, DrawMode -> List(Str)
+setup_log = |cycle, mode| {
+    cycle_part = if cycle > 0 { ["loop ${cycle_capped(cycle).to_str()}"] } else { [] }
+    mode_part = if mode == Slow { ["slow"] } else { [] }
+    List.concat(cycle_part, mode_part)
+}
+
+## Fresh run preserving the player's setup (cycle + draw mode) unless the
+## caller explicitly escalates the cycle. Reset/restart therefore retry
+## the same seed at the same difficulty in the same draw mode. The notice
+## is canonical - exactly what replaying the setup prefix from init(seed)
+## produces - so snapshot/restore of a restarted run is exact; the header
+## and GOAL line carry the seed/cycle/target the restart landed on.
+restart_model : U64, U64, DrawMode -> Model
+restart_model = |seed, cycle, mode| {
+    base = init(seed)
+    capped = cycle_capped(cycle)
+    notice = if mode == Slow {
+        "Draw mode: SLOW (20 pts/cell, 2x bonus, hazards move 2x while drawing)."
+    } else if capped > 0 {
+        "Loop ${capped.to_str()}: seed ${base.seed.to_str()} restarted (target ${target_pct_for_cycle(capped).to_str()}%, ${draw_mode_upper(mode)} preserved)."
+    } else {
+        base.notice
+    }
+    {
+        ..base,
+        cycle: capped,
+        draw_mode: mode,
+        sparx: spawn_sparx_for_stage(1, capped),
+        current_frames: [initial_frame(0, spawn_x, spawn_y, mode)],
+        command_log: setup_log(capped, mode),
+        notice,
     }
 }
 
@@ -760,7 +846,7 @@ trigger_death = |m, cause, fail_x, fail_y| {
         _ => "Hazard collision"
     }
     msg = if new_lives == 0 {
-        "${cause_text}! Game over (score ${m.score.to_str()}, grade ${grade_for_phase("lost", m.score, m.stage)}). 'next' = fresh seed, 'reset' = retry."
+        "${cause_text}! Game over (score ${m.score.to_str()}, grade ${grade_for_phase("lost", m.score, m.stage)}). 'next' escalates, 'reset' retries setup."
     } else {
         "${cause_text}! Lives left: ${new_lives.to_str()}. Ghost saved to replay."
     }
@@ -845,19 +931,21 @@ dir_label = |dx, dy| {
 
 cells_needed_for_target : Model -> U64
 cells_needed_for_target = |m| {
-    need_total = (total_interior * target_claim_pct + 99) / 100
+    need_total = (total_interior * target_pct_for_cycle(m.cycle) + 99) / 100
     if m.claimed_interior >= need_total { 0 } else { need_total - m.claimed_interior }
 }
 
-## Free advice, no hazard tick: while drawing, the safest step back to
+## Tactical advice, no hazard tick (the hint command charges hint_cost
+## points and caps at max_hints per run; see update): while drawing, the
+## safest step back to
 ## claimed ground (with the exact capture payoff if it lands now); while
 ## riding the border, the entry cell farthest from Qix and Sparx.
 hint_text : Model -> Str
 hint_text = |m| {
     if m.phase != "in_progress" {
-        "Hint: run ${m.phase} (grade ${grade_for_phase(m.phase, m.score, m.stage)}). 'next' = fresh seed, 'reset' = retry."
+        "Hint: run ${m.phase} (grade ${grade_for_phase(m.phase, m.score, m.stage)}). 'next' escalates, 'reset' retries setup."
     } else if m.paused {
-        "Hint: paused - 'pause' again to resume; hazards are frozen."
+        "Hint: paused - 'resume' to unfreeze hazards; no hint charge while paused."
     } else if m.drawing {
         near = nearest_cell_of(m.grid, cell_claimed, m.px, m.py)
         dirs = [(0.I64, -1.I64), (0, 1), (-1, 0), (1, 0)]
@@ -909,10 +997,10 @@ hint_text = |m| {
         })
         need = cells_needed_for_target(m)
         if best.found {
-            "Hint: slice ${dir_label(best.dx, best.dy)} into . (nearest hazard ${best.safety.to_str()} away); ${need.to_str()} more cells for 75%."
+            "Hint: slice ${dir_label(best.dx, best.dy)} into . (nearest hazard ${best.safety.to_str()} away); ${need.to_str()} more cells for ${target_pct_for_cycle(m.cycle).to_str()}%."
         } else {
             near = nearest_cell_of(m.grid, cell_unclaimed, m.px, m.py)
-            "Hint: ride # toward unclaimed ground near (${near.x.to_str()},${near.y.to_str()}); ${need.to_str()} more cells for 75%."
+            "Hint: ride # toward unclaimed ground near (${near.x.to_str()},${near.y.to_str()}); ${need.to_str()} more cells for ${target_pct_for_cycle(m.cycle).to_str()}%."
         }
     }
 }
@@ -939,7 +1027,7 @@ advance_hazards_once = |m| {
     if m.phase != "in_progress" {
         m
     } else {
-        cfg = stage_config(m.stage)
+        cfg = cfg_for(m)
         q_res = advance_qix_steps(m.grid, m.qix, m.rng, cfg.qix_speed, m.px, m.py, m.drawing)
         if q_res.dead {
             trigger_death({ ..m, qix: q_res.qix, rng: q_res.rng }, "qix", q_res.hit_x, q_res.hit_y)
@@ -979,7 +1067,7 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
     new_tick = m.attempt_tick + 1
     frames1 = append_frame(m.current_frames, new_tick, new_px, new_py, m.draw_mode)
     snapped_sparx = List.map(m.sparx, |sp| snap_sparx_to_frontier(cap.grid, sp))
-    cfg = stage_config(m.stage)
+    cfg = cfg_for(m)
 
     if cap.claimed_pct >= cfg.target_pct {
         over = over_capture_bonus_for(cap.claimed_pct)
@@ -997,7 +1085,7 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
             init_stage_model(
                 { ..recorded, tick: m.tick + 1 },
                 next_st,
-                "Stage ${m.stage.to_str()} cleared at ${cap.claimed_pct.to_str()}%! +${stage_bonus.to_str()}${over_msg} +1 life (${new_lives.to_str()}). Next: ${next_cfg.title}.",
+                "Stage ${m.stage.to_str()} cleared at ${cap.claimed_pct.to_str()}%! +${stage_bonus.to_str()}${over_msg} +1 life (${new_lives.to_str()}). Next: ${next_cfg.title} (target ${cfg.target_pct.to_str()}%).",
             )
         } else {
             {
@@ -1012,7 +1100,7 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
                 claimed_pct: cap.claimed_pct,
                 tick: m.tick + 1,
                 phase: "won",
-                notice: "VICTORY! All 5 stages cleared (${cap.claimed_pct.to_str()}%). +${stage_bonus.to_str()}${over_msg} Score ${total_score.to_str()} - grade ${grade_for_phase("won", total_score, m.stage)}! 'next' for a fresh seed.",
+                notice: "VICTORY! All 5 stages cleared (${cap.claimed_pct.to_str()}%, cycle ${m.cycle.to_str()}). +${stage_bonus.to_str()}${over_msg} Score ${total_score.to_str()} - grade ${grade_for_phase("won", total_score, m.stage)}! 'next' escalates, 'reset' retries setup.",
             }
         }
     } else {
@@ -1031,7 +1119,7 @@ apply_capture_and_progress = |m, grid_with_player, new_px, new_py| {
             tick: m.tick + 1,
             attempt_tick: new_tick,
             current_frames: frames1,
-            notice: "Captured ${cap.newly_claimed.to_str()} cells (+${pts.to_str()}${mode_tag}). Area: ${cap.claimed_pct.to_str()}%/75%.",
+            notice: "Captured ${cap.newly_claimed.to_str()} cells (+${pts.to_str()}${mode_tag}). Area: ${cap.claimed_pct.to_str()}%/${cfg.target_pct.to_str()}%.",
         }
     }
 }
@@ -1114,10 +1202,30 @@ step_player_repeat = |m, dx, dy, count| {
 # ---------------------------------------------------------------------------
 # Command Parsing & Update
 # ---------------------------------------------------------------------------
+#
+# Lane XW input contract (default-controls deck, text box, and Quake
+# terminal all drive this same update):
+# - Every Buttons: label typed verbatim works (see buttons_lines).
+# - Input is case-insensitive; aliases are canonicalised before logging,
+#   so the SS1 tape holds one canonical spelling per command (up/north/^
+#   all log as "u", h as "hint", restart/new as "reset", p as the
+#   pause/resume it performed, draw as the mode it selected, counts
+#   without leading zeros). Legacy tapes with alias spellings still
+#   replay through the same parser.
+# - Every refusal sets a notice and changes nothing else: empty input,
+#   over-long input, unknown commands, wrong arity, bad counts, locked
+#   draw mode, paused/terminal gates, exhausted hints, and a full
+#   command log all answer instead of silently doing nothing (or
+#   silently doing something else, as resume-while-running once did).
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    # Lowercase, and turn tape separators / list punctuation into spaces
+    # so "u;reset" can never smuggle a second command into the log: it
+    # becomes two tokens and is refused for arity.
+    bytes = List.map(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| {
+        if b == 58 or b == 59 or b == 44 or b == 124 or b == 9 or b == 10 or b == 13 { 32 } else { b }
+    })
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -1143,139 +1251,355 @@ parse_dir = |tok| match tok {
     _ => Err(NotDir)
 }
 
+canonical_dir : Str -> Str
+canonical_dir = |tok| match tok {
+    "u" | "up" | "w" | "n" | "north" | "^" => "u"
+    "d" | "down" | "s" | "south" | "v" => "d"
+    "l" | "left" | "a" | "west" | "<" => "l"
+    "r" | "right" | "e" | "east" | ">" => "r"
+    _ => tok
+}
+
+is_dir_tok : Str -> Bool
+is_dir_tok = |tok| match parse_dir(tok) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
 parse_step_count : Str -> Try(U64, [Invalid])
 parse_step_count = |tok| {
     match U64.from_str(tok) {
-        Ok(n) => if n == 0 { Err(Invalid) } else if n > max_step_repeat { Ok(max_step_repeat) } else { Ok(n) }
+        # Out-of-range counts are refused with a notice, never silently
+        # clamped to a different move than the one typed.
+        Ok(n) => if n == 0 or n > max_step_repeat { Err(Invalid) } else { Ok(n) }
         Err(_) => Err(Invalid)
+    }
+}
+
+is_valid_count : Str -> Bool
+is_valid_count = |tok| match parse_step_count(tok) {
+    Ok(_) => Bool.True
+    Err(_) => Bool.False
+}
+
+canonical_num : Str -> Str
+canonical_num = |tok| match U64.from_str(tok) {
+    Ok(n) => n.to_str()
+    Err(_) => tok
+}
+
+arg_suffix : Str -> Str
+arg_suffix = |tok| if tok == "" { "" } else { " ${tok}" }
+
+## One canonical spelling per command for the snapshot tape. Needs the
+## model for state-dependent aliases: p means pause or resume, and draw
+## means the mode it selects (kept as "draw" while locked, where the
+## refusal replays identically).
+canonical_cmd : Model, Str, Str, Str, Str -> Str
+canonical_cmd = |m, head, arg1, arg2, arg3| {
+    next_mode = if m.draw_mode == Fast { Slow } else { Fast }
+    if is_dir_tok(head) {
+        "${canonical_dir(head)}${arg_suffix(canonical_num(arg1))}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+    } else if head == "fast" or head == "slow" {
+        "${head}${arg_suffix(canonical_dir(arg1))}${arg_suffix(canonical_num(arg2))}${arg_suffix(arg3)}"
+    } else if head == "draw" {
+        if m.drawing or arg1 != "" {
+            "draw${arg_suffix(arg1)}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+        } else {
+            "${draw_mode_label(next_mode)}${arg_suffix(arg1)}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+        }
+    } else if head == "h" {
+        "hint${arg_suffix(arg1)}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+    } else if head == "p" {
+        "${if m.paused { "resume" } else { "pause" }}${arg_suffix(arg1)}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+    } else if head == "tick" or head == "." {
+        "wait${arg_suffix(canonical_num(arg1))}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+    } else if head == "wait" {
+        "wait${arg_suffix(canonical_num(arg1))}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+    } else if head == "restart" or head == "new" {
+        "reset${arg_suffix(arg1)}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+    } else if head == "?" {
+        "help${arg_suffix(arg1)}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+    } else if head == "seed" or head == "replay" or head == "loop" {
+        "${head}${arg_suffix(canonical_num(arg1))}${arg_suffix(arg2)}${arg_suffix(arg3)}"
+    } else {
+        "${head}${arg_suffix(arg1)}${arg_suffix(arg2)}${arg_suffix(arg3)}"
     }
 }
 
 split_tokens : Str -> List(Str)
 split_tokens = |s| List.keep_if(Str.split_on(RocText.lowercase(Str.trim(s)), " "), |t| t != "")
 
+wait_repeat : Model, U64 -> Model
+wait_repeat = |m, count| {
+    if count == 0 or m.phase != "in_progress" {
+        m
+    } else {
+        f1 = append_frame(m.current_frames, m.attempt_tick + 1, m.px, m.py, m.draw_mode)
+        ticked = { ..m, inspect: "", tick: m.tick + 1, attempt_tick: m.attempt_tick + 1, current_frames: f1, notice: "Tick advanced." }
+        next_m = advance_hazards(ticked)
+        if next_m.deaths != m.deaths or next_m.phase != "in_progress" {
+            next_m
+        } else {
+            wait_repeat(next_m, count - 1)
+        }
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _ts, raw_input| {
     clean = sanitize_cmd(raw_input)
-    tokens = split_tokens(clean)
-    if List.len(tokens) == 0 {
-        m
+    raw_tokens = split_tokens(clean)
+    # Empty and over-long input get canonical spellings so the refusal
+    # itself is logged and snapshot/restore reproduces it exactly.
+    tokens = if List.len(raw_tokens) == 0 {
+        ["noop"]
+    } else if List.len(Str.to_utf8(clean)) > max_command_chars {
+        ["toolong"]
     } else {
-        head = List.first(tokens) ?? ""
-        arg1 = List.get(tokens, 1) ?? ""
-        arg2 = List.get(tokens, 2) ?? ""
-        if head == "seed" {
+        raw_tokens
+    }
+    head = List.first(tokens) ?? ""
+    arg1 = List.get(tokens, 1) ?? ""
+    arg2 = List.get(tokens, 2) ?? ""
+    arg3 = List.get(tokens, 3) ?? ""
+    arity = List.len(tokens)
+    canon = canonical_cmd(m, head, arg1, arg2, arg3)
+    # A full log must never execute unlogged commands (the snapshot
+    # would silently diverge from the live model). Restart-family
+    # commands clear the log, so they stay available.
+    restarts = head == "reset" or head == "restart" or head == "new" or head == "seed" or head == "next" or head == "loop"
+    if List.len(m.command_log) >= max_command_log and !restarts {
+        { ..m, notice: "Command log full (${max_command_log.to_str()}): 'reset', 'seed <n>', 'loop <n>' or 'next' to continue." }
+    } else if head == "noop" {
+        record_cmd({ ..m, inspect: "", notice: "Empty command: type a Buttons label or 'help'." }, canon)
+    } else if head == "toolong" {
+        record_cmd({ ..m, inspect: "", notice: "Command too long (max ${max_command_chars.to_str()} chars): nothing done. Type 'help'." }, canon)
+    } else if head == "seed" {
+        if arity != 2 {
+            record_cmd({ ..m, notice: "Usage: seed <number>" }, canon)
+        } else {
             match U64.from_str(arg1) {
-                Ok(n) => init(n)
-                Err(_) => record_cmd({ ..m, notice: "Usage: seed <number>" }, clean)
+                Ok(n) =>
+                    restart_model(n, m.cycle, m.draw_mode)
+                Err(_) => record_cmd({ ..m, notice: "Usage: seed <number>" }, canon)
             }
-        } else if head == "next" {
-            if m.phase == "in_progress" {
-                record_cmd({ ..m, notice: "Finish this run first: slice 75% per stage, or lose all lives. Next opens a fresh seed after won/lost." }, clean)
-            } else {
-                init(m.seed + 1)
-            }
-        } else if head == "reset" or head == "restart" or head == "new" {
-            init(m.seed)
-        } else if head == "pause" or head == "resume" or head == "p" {
-            if m.phase != "in_progress" {
-                record_cmd({ ..m, notice: "Run ${m.phase}: nothing to pause. 'next' or 'reset'." }, clean)
-            } else if m.paused {
-                record_cmd({ ..m, paused: Bool.False, inspect: "", notice: "Resumed - hazards live again." }, clean)
-            } else {
-                record_cmd({ ..m, paused: Bool.True, inspect: "", notice: "PAUSED - hazards frozen. 'pause' to resume." }, clean)
-            }
-        } else if head == "hint" or head == "h" {
-            record_cmd({ ..m, inspect: "", notice: hint_text(m) }, clean)
-        } else if m.paused and head != "records" and head != "help" and head != "?" and head != "legend" and head != "replay" {
-            record_cmd({ ..m, notice: "PAUSED - hazards frozen. 'pause' to resume, 'hint' for advice." }, clean)
-        } else if head == "records" {
-            next_i = if m.inspect == "records" { "" } else { "records" }
-            record_cmd({ ..m, inspect: next_i }, clean)
-        } else if head == "help" or head == "?" {
-            next_i = if m.inspect == "help" { "" } else { "help" }
-            record_cmd({ ..m, inspect: next_i }, clean)
-        } else if head == "legend" {
-            next_i = if m.inspect == "legend" { "" } else { "legend" }
-            record_cmd({ ..m, inspect: next_i }, clean)
-        } else if head == "replay" {
-            if arg1 == "" {
-                next_i = if m.inspect == "replay" { "" } else { "replay" }
-                dur = Overlay.duration_ticks(m.overlay)
-                ctrl = Overlay.seek_clamped(Overlay.control_init, dur, dur)
-                record_cmd({ ..m, inspect: next_i, replay_ctrl: ctrl }, clean)
-            } else {
-                match U64.from_str(arg1) {
-                    Ok(tk) => {
-                        dur = Overlay.duration_ticks(m.overlay)
-                        ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, tk)
-                        record_cmd({ ..m, inspect: "replay", replay_ctrl: ctrl }, clean)
+        }
+    } else if head == "next" {
+        if arity != 1 {
+            record_cmd({ ..m, notice: "Usage: next (after won/lost; escalates the cycle)" }, canon)
+        } else if m.phase == "in_progress" {
+            record_cmd({ ..m, notice: "Finish this run first: slice ${target_pct_for_cycle(m.cycle).to_str()}% per stage, or lose all lives. Next escalates after won/lost." }, canon)
+        } else {
+            restart_model(m.seed + 1, cycle_capped(m.cycle + 1), m.draw_mode)
+        }
+    } else if head == "reset" or head == "restart" or head == "new" {
+        if arity != 1 {
+            record_cmd({ ..m, notice: "Usage: reset (retry same seed, cycle and draw mode)" }, canon)
+        } else {
+            restart_model(m.seed, m.cycle, m.draw_mode)
+        }
+    } else if head == "loop" {
+        if arity != 2 {
+            record_cmd({ ..m, notice: "Usage: loop <0-${max_cycle.to_str()}> (restart at that escalation cycle)" }, canon)
+        } else {
+            match U64.from_str(arg1) {
+                Ok(n) =>
+                    if n > max_cycle {
+                        record_cmd({ ..m, notice: "Loop cycle must be 0-${max_cycle.to_str()}: nothing done." }, canon)
+                    } else {
+                        restart_model(m.seed, n, m.draw_mode)
                     }
-                    Err(_) => record_cmd({ ..m, notice: "Usage: replay [tick]" }, clean)
-                }
+                Err(_) => record_cmd({ ..m, notice: "Usage: loop <0-${max_cycle.to_str()}> (restart at that escalation cycle)" }, canon)
             }
-        } else if head == "fast" {
+        }
+    } else if head == "pause" or head == "resume" or head == "p" {
+        if arity != 1 {
+            record_cmd({ ..m, notice: "Usage: pause | resume" }, canon)
+        } else if m.phase != "in_progress" {
+            record_cmd({ ..m, notice: "Run ${m.phase}: nothing to pause. 'next' escalates, 'reset' retries." }, canon)
+        } else if head == "pause" and m.paused {
+            record_cmd({ ..m, notice: "Already PAUSED: 'resume' to unfreeze hazards." }, canon)
+        } else if head == "resume" and !m.paused {
+            record_cmd({ ..m, notice: "Not paused: hazards are live. 'pause' to freeze them." }, canon)
+        } else if head == "resume" or (head == "p" and m.paused) {
+            record_cmd({ ..m, paused: Bool.False, inspect: "", notice: "Resumed - hazards live again." }, canon)
+        } else {
+            record_cmd({ ..m, paused: Bool.True, inspect: "", notice: "PAUSED - hazards frozen. 'resume' to continue." }, canon)
+        }
+    } else if head == "hint" or head == "h" {
+        if arity != 1 {
+            record_cmd({ ..m, notice: "Usage: hint (${hint_cost.to_str()} pts, max ${max_hints.to_str()} per run)" }, canon)
+        } else if m.phase != "in_progress" or m.paused {
+            # Status advice only: no tactical information, so no charge.
+            record_cmd({ ..m, inspect: "", notice: hint_text(m) }, canon)
+        } else if m.hints_used >= max_hints {
+            record_cmd({ ..m, inspect: "", notice: "No hints left (${max_hints.to_str()} per run used): trust the DANGER line." }, canon)
+        } else {
+            paid = if m.score >= hint_cost { hint_cost } else { m.score }
+            left = max_hints - (m.hints_used + 1)
+            record_cmd(
+                {
+                    ..m,
+                    inspect: "",
+                    score: m.score - paid,
+                    hints_used: m.hints_used + 1,
+                    notice: "${hint_text(m)} (-${paid.to_str()} pts; ${left.to_str()} hints left)",
+                },
+                canon,
+            )
+        }
+    } else if m.paused and head != "records" and head != "help" and head != "?" and head != "legend" and head != "replay" {
+        record_cmd({ ..m, notice: "PAUSED - hazards frozen. 'resume' to continue, 'hint' for status." }, canon)
+    } else if head == "records" {
+        if arity != 1 {
+            record_cmd({ ..m, notice: "Usage: records" }, canon)
+        } else {
+            next_i = if m.inspect == "records" { "" } else { "records" }
+            msg = if next_i == "records" { "Records open (JSON). 'records' again to close." } else { "Records closed." }
+            record_cmd({ ..m, inspect: next_i, notice: msg }, canon)
+        }
+    } else if head == "help" or head == "?" {
+        if arity != 1 {
+            record_cmd({ ..m, notice: "Usage: help" }, canon)
+        } else {
+            next_i = if m.inspect == "help" { "" } else { "help" }
+            msg = if next_i == "help" { "Help open. 'help' again to close." } else { "Help closed." }
+            record_cmd({ ..m, inspect: next_i, notice: msg }, canon)
+        }
+    } else if head == "legend" {
+        if arity != 1 {
+            record_cmd({ ..m, notice: "Usage: legend" }, canon)
+        } else {
+            next_i = if m.inspect == "legend" { "" } else { "legend" }
+            msg = if next_i == "legend" { "Legend open. 'legend' again to close." } else { "Legend closed." }
+            record_cmd({ ..m, inspect: next_i, notice: msg }, canon)
+        }
+    } else if head == "replay" {
+        if arity > 2 {
+            record_cmd({ ..m, notice: "Usage: replay [tick]" }, canon)
+        } else if arg1 == "" {
+            next_i = if m.inspect == "replay" { "" } else { "replay" }
+            dur = Overlay.duration_ticks(m.overlay)
+            ctrl = Overlay.seek_clamped(Overlay.control_init, dur, dur)
+            msg = if next_i == "replay" {
+                "Replay open at tick ${dur.to_str()}/${dur.to_str()} (${List.len(m.overlay.attempts).to_str()} attempts). 'replay' closes."
+            } else {
+                "Replay closed."
+            }
+            record_cmd({ ..m, inspect: next_i, replay_ctrl: ctrl, notice: msg }, canon)
+        } else {
+            match U64.from_str(arg1) {
+                Ok(tk) => {
+                    dur = Overlay.duration_ticks(m.overlay)
+                    ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, tk)
+                    shown = Overlay.playhead_tick(ctrl)
+                    msg = if tk > dur {
+                        "Replay tick ${tk.to_str()} clamped to ${shown.to_str()}/${dur.to_str()}."
+                    } else {
+                        "Replay at tick ${shown.to_str()}/${dur.to_str()}."
+                    }
+                    record_cmd({ ..m, inspect: "replay", replay_ctrl: ctrl, notice: msg }, canon)
+                }
+                Err(_) => record_cmd({ ..m, notice: "Usage: replay [tick]" }, canon)
+            }
+        }
+    } else if head == "fast" or head == "slow" {
+        want_mode = if head == "fast" { Fast } else { Slow }
+        dir_ok = arg1 == "" or is_dir_tok(arg1)
+        count_ok = arg2 == "" or is_valid_count(arg2)
+        if arity > 3 or !dir_ok or !count_ok {
+            record_cmd({ ..m, notice: "Usage: ${head} [u|d|l|r] [1-${max_step_repeat.to_str()}]" }, canon)
+        } else if m.phase != "in_progress" and arg1 != "" {
+            record_cmd({ ..m, notice: "Run ${m.phase}: '${head}' alone sets next-run mode; 'next' or 'reset' to play." }, canon)
+        } else if m.drawing {
             # Mode locks once a fuse is lit: otherwise draw fast, flip to
             # slow on the last step, and collect 2x for a 1x-risk line.
-            base = if m.drawing {
-                { ..m, inspect: "", notice: "Draw mode locked (${draw_mode_upper(m.draw_mode)}) until capture or death." }
-            } else {
-                { ..m, inspect: "", draw_mode: Fast, notice: "Draw mode: FAST (10 pts/cell, hazards move 1x while drawing)." }
-            }
+            # A combo move still happens, but the lock refusal is named
+            # in the resulting notice instead of being overwritten.
             if arg1 == "" {
-                record_cmd(base, clean)
+                record_cmd({ ..m, inspect: "", notice: "Draw mode locked (${draw_mode_upper(m.draw_mode)}) until capture or death." }, canon)
             } else {
-                dispatch_move(record_cmd(base, clean), arg1, arg2)
-            }
-        } else if head == "slow" {
-            base = if m.drawing {
-                { ..m, inspect: "", notice: "Draw mode locked (${draw_mode_upper(m.draw_mode)}) until capture or death." }
-            } else {
-                { ..m, inspect: "", draw_mode: Slow, notice: "Draw mode: SLOW (20 pts/cell, 2x bonus, hazards move 2x while drawing)." }
-            }
-            if arg1 == "" {
-                record_cmd(base, clean)
-            } else {
-                dispatch_move(record_cmd(base, clean), arg1, arg2)
-            }
-        } else if head == "draw" {
-            if m.drawing {
-                record_cmd({ ..m, inspect: "", notice: "Draw mode locked (${draw_mode_upper(m.draw_mode)}) until capture or death." }, clean)
-            } else {
-                next_mode = if m.draw_mode == Fast { Slow } else { Fast }
-                record_cmd(
-                    { ..m, inspect: "", draw_mode: next_mode, notice: "Draw mode: ${draw_mode_upper(next_mode)}." },
-                    clean,
-                )
-            }
-        } else if head == "wait" or head == "tick" or head == "." {
-            if m.phase != "in_progress" {
-                record_cmd({ ..m, inspect: "", notice: "Run finished. Type 'reset' or 'seed <n>'." }, clean)
-            } else {
-                f1 = append_frame(m.current_frames, m.attempt_tick + 1, m.px, m.py, m.draw_mode)
-                ticked = { ..m, inspect: "", tick: m.tick + 1, attempt_tick: m.attempt_tick + 1, current_frames: f1, notice: "Tick advanced." }
-                record_cmd(advance_hazards(ticked), clean)
+                moved = dispatch_move(record_cmd({ ..m, inspect: "" }, canon), arg1, arg2)
+                { ..moved, notice: "Mode locked (${draw_mode_upper(m.draw_mode)}); ${moved.notice}" }
             }
         } else {
-            dispatch_move(record_cmd({ ..m, inspect: "" }, clean), head, arg1)
+            already = m.draw_mode == want_mode
+            mode_msg = if m.phase != "in_progress" {
+                "Next-run draw mode: ${draw_mode_upper(want_mode)} (preserved by next/reset)."
+            } else if already {
+                "Already ${draw_mode_upper(want_mode)}."
+            } else if want_mode == Fast {
+                "Draw mode: FAST (10 pts/cell, hazards move 1x while drawing)."
+            } else {
+                "Draw mode: SLOW (20 pts/cell, 2x bonus, hazards move 2x while drawing)."
+            }
+            base = { ..m, inspect: "", draw_mode: want_mode, notice: mode_msg }
+            if arg1 == "" {
+                record_cmd(base, canon)
+            } else {
+                dispatch_move(record_cmd(base, canon), arg1, arg2)
+            }
         }
+    } else if head == "draw" {
+        if arity != 1 {
+            record_cmd({ ..m, notice: "Usage: draw (toggle fast/slow)" }, canon)
+        } else if m.drawing {
+            record_cmd({ ..m, inspect: "", notice: "Draw mode locked (${draw_mode_upper(m.draw_mode)}) until capture or death." }, canon)
+        } else {
+            next_mode = if m.draw_mode == Fast { Slow } else { Fast }
+            msg = if m.phase != "in_progress" {
+                "Next-run draw mode: ${draw_mode_upper(next_mode)} (preserved by next/reset)."
+            } else {
+                "Draw mode: ${draw_mode_upper(next_mode)}."
+            }
+            record_cmd({ ..m, inspect: "", draw_mode: next_mode, notice: msg }, canon)
+        }
+    } else if head == "wait" or head == "tick" or head == "." {
+        if arity > 2 {
+            record_cmd({ ..m, notice: "Usage: wait [1-${max_step_repeat.to_str()}]" }, canon)
+        } else if m.phase != "in_progress" {
+            record_cmd({ ..m, inspect: "", notice: "Run ${m.phase}: nothing to wait for. 'next' escalates, 'reset' retries." }, canon)
+        } else {
+            count_res = if arg1 == "" { Ok(1) } else { parse_step_count(arg1) }
+            match count_res {
+                Err(_) => record_cmd({ ..m, notice: "Usage: wait [1-${max_step_repeat.to_str()}]" }, canon)
+                Ok(count) => {
+                    waited = wait_repeat({ ..m, inspect: "" }, count)
+                    done = if waited.deaths == m.deaths and waited.phase == "in_progress" {
+                        { ..waited, notice: "Waited ${count.to_str()} tick(s); hazards advanced." }
+                    } else {
+                        waited
+                    }
+                    record_cmd(done, canon)
+                }
+            }
+        }
+    } else if arity > 2 {
+        if is_dir_tok(head) {
+            record_cmd({ ..m, inspect: "", notice: "Usage: ${canonical_dir(head)} [1-${max_step_repeat.to_str()}]" }, canon)
+        } else {
+            record_cmd({ ..m, inspect: "", notice: "Unknown command '${head}'. Type 'help' or a Buttons label." }, canon)
+        }
+    } else {
+        dispatch_move(record_cmd({ ..m, inspect: "" }, canon), head, arg1)
     }
 }
 
 dispatch_move : Model, Str, Str -> Model
 dispatch_move = |m, dir_tok, count_tok| {
     if m.phase != "in_progress" {
-        { ..m, notice: "Run ended (${m.phase}). Type 'reset' or 'seed <n>'." }
+        { ..m, notice: "Run ended (${m.phase}). 'next' escalates, 'reset' retries setup." }
     } else {
         match parse_dir(dir_tok) {
-            Err(_) => { ..m, notice: "Unknown command. Move: u/d/l/r [n], fast/slow, wait, replay, help." }
+            Err(_) => { ..m, notice: "Unknown command '${dir_tok}'. Type 'help' or a Buttons label." }
             Ok(d) => {
                 if count_tok == "" {
                     step_player_once(m, d.dx, d.dy)
                 } else {
                     match parse_step_count(count_tok) {
                         Ok(n) => step_player_repeat(m, d.dx, d.dy, n)
-                        Err(_) => { ..m, notice: "Step count must be a positive integer." }
+                        Err(_) => { ..m, notice: "Step count must be 1-${max_step_repeat.to_str()}." }
                     }
                 }
             }
@@ -1285,6 +1609,7 @@ dispatch_move = |m, dir_tok, count_tok| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, cmd| update(m, m.tick + 1, cmd)
+
 
 # ---------------------------------------------------------------------------
 # Escape-Free ASCII Views (<= 78 cols, 0x1B-free)
@@ -1312,15 +1637,15 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 status_header : Model -> Str
 status_header = |m| {
-    cfg = stage_config(m.stage)
+    cfg = cfg_for(m)
     l1 = "=== STIX SLICE ===  Stage ${m.stage.to_str()}/${max_stages.to_str()} (${cfg.title}) | Seed ${m.seed.to_str()}"
-    l2 = "Area ${m.claimed_pct.to_str()}%/75% | Score ${m.score.to_str()} | Lives ${m.lives.to_str()} | ${draw_mode_upper(m.draw_mode)}"
+    l2 = "Area ${m.claimed_pct.to_str()}%/${cfg.target_pct.to_str()}% | Score ${m.score.to_str()} | Lives ${m.lives.to_str()} | ${draw_mode_upper(m.draw_mode)}"
     paused_tag = if m.paused { " PAUSED" } else { "" }
-    l3 = "QixSpd ${cfg.qix_speed.to_str()} | Sparx ${List.len(m.sparx).to_str()} | Ghosts ${List.len(m.overlay.attempts).to_str()} | ${m.phase}${paused_tag} | Grade ${grade_for_phase(m.phase, m.score, m.stage)}"
+    l3 = "Cycle ${m.cycle.to_str()} | QixSpd ${cfg.qix_speed.to_str()} | Sparx ${List.len(m.sparx).to_str()} | Ghosts ${List.len(m.overlay.attempts).to_str()} | ${m.phase}${paused_tag} | Grade ${grade_for_phase(m.phase, m.score, m.stage)}"
     "${l1}\n${l2}\n${l3}"
 }
 
@@ -1378,36 +1703,113 @@ render_cols_loop = |m, markers, ghosts, y, x, acc| {
     }
 }
 
-view_main : Model -> Str
-view_main = |m| {
-    dur = Overlay.duration_ticks(m.overlay)
-    markers = Overlay.failure_markers(m.overlay, dur)
-    grid_lines = render_grid_lines(m, markers, [])
-    hint = "Cmd: u/d/l/r [n] | fast | slow | hint | pause | wait | replay | help"
-    buttons = "[^ u] [v d] [< l] [> r] [Fast fast] [Slow slow]\n[Hint hint] [Pause pause] [Wait wait] [Next next] [Reset reset]"
+## Wrap a notice to <= 76 cols so long feedback (lock + move, hint
+## payoff + charge, refusals) never breaks the 78-col view contract.
+wrap_words : List(Str), U64, Str, List(Str) -> List(Str)
+wrap_words = |words, i, cur, acc| {
+    if i >= List.len(words) {
+        if cur == "" { acc } else { List.append(acc, cur) }
+    } else {
+        word = List.get(words, i) ?? ""
+        if cur == "" {
+            wrap_words(words, i + 1, word, acc)
+        } else if List.len(Str.to_utf8(cur)) + 1 + List.len(Str.to_utf8(word)) <= 74 {
+            wrap_words(words, i + 1, "${cur} ${word}", acc)
+        } else {
+            wrap_words(words, i + 1, word, List.append(acc, cur))
+        }
+    }
+}
+
+notice_lines : Model -> List(Str)
+notice_lines = |m| {
+    wrapped = wrap_words(List.keep_if(Str.split_on(m.notice, " "), |t| t != ""), 0, "", [])
+    lines = if List.len(wrapped) == 0 { [""] } else { wrapped }
+    prefix_notice_lines(lines, 0, [])
+}
+
+prefix_notice_lines : List(Str), U64, List(Str) -> List(Str)
+prefix_notice_lines = |lines, i, acc| {
+    if i >= List.len(lines) {
+        acc
+    } else {
+        line = List.get(lines, i) ?? ""
+        prefix = if i == 0 { "> " } else { "  " }
+        prefix_notice_lines(lines, i + 1, List.append(acc, "${prefix}${line}"))
+    }
+}
+
+goal_line : Model -> Str
+goal_line = |m| {
+    target = target_pct_for_cycle(m.cycle)
+    if m.phase != "in_progress" {
+        if m.cycle >= max_cycle {
+            "GOAL: run ${m.phase} (grade ${grade_for_phase(m.phase, m.score, m.stage)}): next = fresh seed at max cycle, reset retries."
+        } else {
+            "GOAL: run ${m.phase} (grade ${grade_for_phase(m.phase, m.score, m.stage)}): next escalates to cycle ${(m.cycle + 1).to_str()}, reset retries."
+        }
+    } else if m.paused {
+        "GOAL: resume, then claim ${target.to_str()}% of stage ${m.stage.to_str()}/${max_stages.to_str()} (${cells_needed_for_target(m).to_str()} cells to go)."
+    } else {
+        "GOAL: claim ${target.to_str()}% of stage ${m.stage.to_str()}/${max_stages.to_str()} (${cells_needed_for_target(m).to_str()} cells; 85%+ bonus, clear +1 life)."
+    }
+}
+
+danger_line : Model -> Str
+danger_line = |m| {
     qix_fuse_dist = if m.drawing { min_dist_to_cell(m.grid, cell_trail, m.qix.x, m.qix.y) } else { 999 }
     sparx_dist = sparx_min_dist(m.sparx, m.px, m.py)
-    danger = if m.paused {
-        "PAUSED: hazards frozen - Pause resumes, Hint advises, Reset retries."
+    sparx_part = if List.len(m.sparx) == 0 { "no Sparx" } else { "Sparx ${sparx_dist.to_str()} away" }
+    if m.paused {
+        "DANGER: frozen while PAUSED - resume when ready; reset retries setup."
     } else if m.phase != "in_progress" {
-        "Run ${m.phase} (grade ${grade_for_phase(m.phase, m.score, m.stage)}): Next = fresh seed, Reset = retry."
+        "DANGER: none - run ${m.phase}; next escalates, reset retries setup."
     } else if m.drawing and qix_fuse_dist <= 3 {
-        "DANGER: Qix ${qix_fuse_dist.to_str()} from your fuse line - reach # now (Hint)!"
+        "DANGER: Qix ${qix_fuse_dist.to_str()} from your fuse line - reach # now!"
     } else if sparx_dist <= 2 {
         "DANGER: Sparx ${sparx_dist.to_str()} away on the frontier - move or slice!"
     } else if m.drawing {
         "DANGER: fuse line exposed (len ${m.trail_len.to_str()}, Qix ${qix_fuse_dist.to_str()} away) - reach #!"
     } else if m.lives == 1 {
-        "DANGER: last life! ${cells_needed_for_target(m).to_str()} cells to 75%; clear a stage for +1 life."
+        "DANGER: last life! ${cells_needed_for_target(m).to_str()} cells to ${target_pct_for_cycle(m.cycle).to_str()}%; clear a stage for +1 life."
     } else {
-        "Goal: ${cells_needed_for_target(m).to_str()} more cells to 75% (85%+ bonus, stage clear +1 life)."
+        "DANGER: Qix ${manhattan(m.px, m.py, m.qix.x, m.qix.y).to_str()} away, ${sparx_part}; safe on # until you slice."
     }
+}
+
+## Declared controls for the default-controls deck. State-aware: dead
+## buttons are omitted (no fast/slow while a fuse locks the mode, no
+## moves while paused or after the run ends, resume only while paused).
+## Every label between the | separators, typed verbatim into the text
+## box or Quake terminal, is a working command - including "loop 0".
+buttons_lines : Model -> Str
+buttons_lines = |m| {
+    if m.phase != "in_progress" {
+        "Buttons: next | reset | loop 0 | records | replay | help"
+    } else if m.paused {
+        "Buttons: resume | hint | reset | records | legend | help"
+    } else if m.drawing {
+        "Buttons: u | d | l | r | hint | pause | wait\nButtons: replay | records | legend | help"
+    } else {
+        "Buttons: u | d | l | r | fast | slow | draw | hint\nButtons: pause | wait | reset | replay | records | help"
+    }
+}
+
+view_main : Model -> Str
+view_main = |m| {
+    dur = Overlay.duration_ticks(m.overlay)
+    markers = Overlay.failure_markers(m.overlay, dur)
+    grid_lines = render_grid_lines(m, markers, [])
     lines = List.concat(
         [status_header(m)],
-        List.concat(grid_lines, ["> ${m.notice}", danger, buttons, hint]),
+        List.concat(
+            grid_lines,
+            List.concat(notice_lines(m), [goal_line(m), danger_line(m), buttons_lines(m)]),
+        ),
     )
     Str.join_with(lines, "\n")
 }
+
 
 view_replay : Model -> Str
 view_replay = |m| {
@@ -1429,36 +1831,45 @@ view_replay = |m| {
     foot = "Type 'replay <tick>' to scrub, or 'replay' to close."
     lines = List.concat(
         [status_header(m), head],
-        List.concat(grid_lines, List.append(att_lines, foot)),
+        List.concat(
+            grid_lines,
+            List.concat(
+                att_lines,
+                List.concat(notice_lines(m), [foot, goal_line(m), danger_line(m), buttons_lines(m)]),
+            ),
+        ),
     )
     Str.join_with(lines, "\n")
 }
 
 view_help : Model -> Str
 view_help = |m| {
-    Str.join_with([
+    Str.join_with(List.concat([
         status_header(m),
         "--- COMMANDS ---",
         "  u|d|l|r [n]      Move 1..30 steps (also up/down/left/right/w/a/s/e)",
         "  fast [dir] [n]   Fast draw mode (10 pts/cell), optionally move",
         "  slow [dir] [n]   Slow draw mode (20 pts/cell, 2x), optionally move",
         "  draw             Toggle fast/slow draw mode",
-        "  wait | tick | .  Advance Qix and Sparx one tick",
-        "  hint | h         Safest next step + capture payoff (free, no tick)",
-        "  pause | p        Freeze/resume hazards (moves blocked while paused)",
+        "  wait [n]         Advance hazards n ticks (also tick | .)",
+        "  hint | h         Safest step + payoff (100 pts, max 5 per run)",
+        "  pause | resume   Freeze/unfreeze hazards (p toggles)",
         "  replay [tick]    Toggle multi-attempt replay overlay (or scrub tick)",
-        "  seed <n>         Restart with deterministic seed n",
-        "  reset            Restart current seed at Stage 1",
-        "  next             After won/lost, fresh seed+1 run",
+        "  seed <n>         Restart seed n, preserving cycle + draw mode",
+        "  reset            Retry same seed, cycle and draw mode",
+        "  next             After won/lost: seed+1, cycle escalates (max 3)",
+        "  loop <0-3>       Restart at that escalation cycle",
         "  legend | records | help",
-        "Goal: capture >=75% per stage (85%+ = +500, 90%+ = +1000, clear = +1 life).",
+        goal_line(m),
+        danger_line(m),
         "Draw mode locks while a fuse is lit - pick fast/slow before slicing.",
-    ], "\n")
+        buttons_lines(m),
+    ], notice_lines(m)), "\n")
 }
 
 view_legend : Model -> Str
 view_legend = |m| {
-    Str.join_with([
+    Str.join_with(List.concat([
         status_header(m),
         "--- SYMBOLS ---",
         "  @  Player cursor",
@@ -1470,7 +1881,10 @@ view_legend = |m| {
         "  x  Prior failed attempt death marker (replay overlay)",
         "  g  Ghost cursor during replay scrub",
         "Type 'legend' to close.",
-    ], "\n")
+        goal_line(m),
+        danger_line(m),
+        buttons_lines(m),
+    ], notice_lines(m)), "\n")
 }
 
 # ---------------------------------------------------------------------------
@@ -1479,7 +1893,8 @@ view_legend = |m| {
 
 records : Model -> Str
 records = |m| {
-    cfg = stage_config(m.stage)
+    cfg = cfg_for(m)
+    hints_left = if m.hints_used >= max_hints { 0 } else { max_hints - m.hints_used }
     overlay_json = Overlay.encode_json(m.overlay)
     summary = "Stix Slice ${m.phase}, stage ${m.stage.to_str()}/${max_stages.to_str()}, area ${m.claimed_pct.to_str()}%, score ${m.score.to_str()}, lives ${m.lives.to_str()}"
     app_result = Str.join_with([
@@ -1508,6 +1923,10 @@ records = |m| {
         "\"phase\":${JsonText.quote(m.phase)}",
         "\"paused\":${if m.paused { "true" } else { "false" }}",
         "\"grade\":${JsonText.quote(grade_for_phase(m.phase, m.score, m.stage))}",
+        "\"cycle\":${m.cycle.to_str()}",
+        "\"target_pct\":${cfg.target_pct.to_str()}",
+        "\"hints_used\":${m.hints_used.to_str()}",
+        "\"hints_left\":${hints_left.to_str()}",
         "\"replay_overlay\":${overlay_json}",
         "\"app_result\":${app_result}}",
     ], ",")
@@ -1515,6 +1934,12 @@ records = |m| {
 
 # ---------------------------------------------------------------------------
 # Canonical Versioned Snapshot / Restore (SS1:<seed>:<count>:<tape>)
+# Legacy SS1 tapes are preserved: the format is unchanged, commands are
+# logged in one canonical spelling, and setup (cycle/draw mode) rides in
+# the tape as a "loop <n>" / "slow" prefix. Forgery is bounded by
+# CommandLog (count must match, re-snapshot must match), max_command_log,
+# max_command_chars, the cycle cap, and per-command arity/range checks:
+# a forged tape can only name a state reachable by typing those commands.
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
@@ -1541,11 +1966,26 @@ same_model = |a, b| {
         a.lives == b.lives and
         a.deaths == b.deaths and
         a.phase == b.phase and
-        a.paused == b.paused
+        a.paused == b.paused and
+        a.cycle == b.cycle and
+        a.hints_used == b.hints_used
+}
+
+## Test support: box the Qix in a claimed ring at (21,6) with no Sparx, so
+## a scripted vertical cut at x=18 deterministically clears the stage.
+## The ring isolates the Qix, so flood-fill from it reaches only its own
+## cell: every other interior cell is captured, 263 of 264 (99%), of which
+## 255 are newly claimed (the 8 ring cells were already claimed). Used to
+## play a full five-stage win through update commands below.
+box_qix_model : Model -> Model
+box_qix_model = |m| {
+    ring = [(20, 5), (21, 5), (22, 5), (20, 6), (22, 6), (20, 7), (21, 7), (22, 7)]
+    grid = List.fold(ring, m.grid, |acc, (x, y)| set_cell(acc, x, y, cell_claimed))
+    { ..m, sparx: [], qix: { x: 21, y: 6, dx: 1, dy: 1 }, grid }
 }
 
 # ---------------------------------------------------------------------------
-# Expect Tests (35 tests)
+# Expect Tests
 # ---------------------------------------------------------------------------
 
 # 1. Initial grid invariants: 24x14, border claimed, interior unclaimed, 3 lives, stage 1.
@@ -1876,7 +2316,7 @@ expect {
     all_views = [view(s_main), view(s_help), view(s_leg), view(s_rep)]
     no_esc = List.all(all_views, |v| !List.any(Str.to_utf8(v), |b| b == 27))
     within_78 = List.all(all_views, |v| List.all(Str.split_on(v, "\n"), |line| List.len(Str.to_utf8(line)) <= 78))
-    no_esc and within_78 and layout(s_main, 80, 24) == view(s_main) and Str.contains(wants(s_main), "\"v\":1")
+    no_esc and within_78 and layout(s_main, 80, 24) == view(s_main) and Str.starts_with(wants(s_main), "{")
 }
 
 # 36. Slow draw is a real tradeoff: while drawing, hazards advance twice per
@@ -1895,12 +2335,22 @@ expect {
         idle1.sparx == fast1.sparx
 }
 
-# Lane SW: next-after-end, arrow buttons, danger/button row in view.
-expect update({ ..init(0), phase: "won" }, 1, "next") == init(1)
-expect update({ ..init(3), phase: "lost" }, 1, "next") == init(4)
+# Lane SW: next-after-end, arrow moves, danger/button row in view.
+# (Lane XW: next now escalates the cycle instead of a plain fresh seed,
+# and the declared controls are verbatim Buttons: rows.)
+expect {
+    nxt = update({ ..init(0), phase: "won" }, 1, "next")
+    nxt.seed == 1 and nxt.cycle == 1 and nxt.stage == 1 and
+        List.len(nxt.sparx) == 2 and target_pct_for_cycle(nxt.cycle) == 80
+}
+expect {
+    nxt = update({ ..init(3), phase: "lost" }, 1, "next")
+    nxt.seed == 4 and nxt.cycle == 1 and nxt.phase == "in_progress"
+}
 expect update(init(0), 1, "next").phase == "in_progress"
 expect update(init(0), 1, "^").py == update(init(0), 1, "u").py
-expect Str.contains(view(init(0)), "[Next next]") and Str.contains(view({ ..init(0), drawing: Bool.True }), "DANGER: fuse line exposed")
+expect Str.contains(view({ ..init(0), phase: "won" }), "Buttons: next | reset | loop 0") and
+    Str.contains(view({ ..init(0), drawing: Bool.True }), "DANGER: fuse line exposed")
 
 # Lane VL: draw-mode lock, repeat-stop, pause, hint, grade, extra life, danger.
 expect {
@@ -1921,7 +2371,7 @@ expect {
 expect {
     s0 = { ..init(0), qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
     frozen = play(s0, ["pause", "d", "wait"])
-    resumed = play(frozen, ["pause", "d"])
+    resumed = play(frozen, ["resume", "d"])
     frozen.paused and frozen.px == 12 and frozen.py == 0 and frozen.tick == 0 and
         Str.contains(view(frozen), "PAUSED") and
         !resumed.paused and resumed.py == 1 and resumed.drawing and
@@ -1953,7 +2403,171 @@ expect {
     # Hint/Pause for default-controls.
     s0 = { ..init(0), px: 12, py: 2, drawing: Bool.True, trail_len: 2, sparx: [], qix: { x: 13, y: 2, dx: 1, dy: 1 }, grid: set_cell(set_cell(fresh_grid, 12, 1, cell_trail), 12, 2, cell_trail) }
     Str.contains(view(s0), "DANGER: Qix 1 from your fuse") and
-        Str.contains(view(init(0)), "[Hint hint]") and
-        Str.contains(view(init(0)), "[Pause pause]") and
+        Str.contains(view(init(0)), "Buttons: u | d | l | r | fast | slow | draw | hint") and
+        Str.contains(view(init(0)), "Buttons: pause | wait | reset | replay | records | help") and
         cells_needed_for_target(init(0)) == 198
+}
+
+# Lane XW: win played to completion through update commands, all five
+# stages, then next escalates and reset retries the same setup.
+expect {
+    cut = ["r 6", "d 13"]
+    s1 = play(box_qix_model(init(0)), cut)
+    s2 = play(box_qix_model(s1), cut)
+    s3 = play(box_qix_model(s2), cut)
+    s4 = play(box_qix_model(s3), cut)
+    s5 = play(box_qix_model(s4), cut)
+    nxt = update(s5, 1, "next")
+    rst = update(s5, 1, "reset")
+    # Per stage: 255 newly claimed * 10 fast pts + stage*500 + 1000
+    # over-90 bonus (99% claimed), so s1 = 2550+500+1000 and the five
+    # stages total 5*2550 + (500+1000+1500+2000+2500) + 5*1000.
+    s1.stage == 2 and s1.lives == 4 and s1.score == 4050 and
+        s3.stage == 4 and s4.stage == 5 and
+        s5.phase == "won" and s5.stage == 5 and s5.lives == 5 and
+        s5.claimed_pct == 99 and s5.score == 25250 and
+        Str.contains(s5.notice, "VICTORY") and
+        Str.contains(records(s5), "\"grade\":\"S\"") and
+        Str.contains(view(s5), "GOAL:") and Str.contains(view(s5), "DANGER:") and
+        Str.contains(view(s5), "Buttons: next | reset | loop 0") and
+        nxt.seed == 1 and nxt.cycle == 1 and nxt.stage == 1 and
+        List.len(nxt.sparx) == 2 and Str.contains(records(nxt), "\"target_pct\":80") and
+        rst.seed == 0 and rst.cycle == 0 and rst.stage == 1 and rst.phase == "in_progress"
+}
+
+# Lane XW: lose played to completion through update commands.
+expect {
+    s0 = { ..init(0), qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
+    lost = play(s0, ["d", "d", "u", "d", "d", "u", "d", "d", "u"])
+    blocked = update(lost, 1, "r")
+    nxt = update(lost, 1, "next")
+    lost.phase == "lost" and lost.lives == 0 and lost.deaths == 3 and
+        Str.contains(lost.notice, "Game over") and
+        Str.contains(records(lost), "\"grade\":\"F\"") and
+        Str.contains(blocked.notice, "lost") and blocked.px == lost.px and
+        nxt.seed == 1 and nxt.cycle == 1 and nxt.phase == "in_progress" and
+        Str.contains(view(lost), "Buttons: next | reset | loop 0")
+}
+
+# Lane XW: every Buttons label, typed verbatim, works in its state, and
+# dead buttons are omitted per state.
+expect {
+    idle = init(0)
+    idle_labels = ["u", "d", "l", "r", "fast", "slow", "draw", "hint", "pause", "wait", "reset", "replay", "records", "help"]
+    paused = update(idle, 1, "pause")
+    paused_labels = ["resume", "hint", "reset", "records", "legend", "help"]
+    drawing = play({ ..idle, qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }, ["d"])
+    drawing_labels = ["u", "d", "l", "r", "hint", "pause", "wait", "replay", "records", "legend", "help"]
+    won = { ..idle, phase: "won" }
+    won_labels = ["next", "reset", "loop 0", "records", "replay", "help"]
+    works = |m, labels| List.all(labels, |label| {
+        r = update(m, 1, label)
+        r.notice != "" and !Str.contains(r.notice, "Unknown command")
+    })
+    works(idle, idle_labels) and works(paused, paused_labels) and
+        works(drawing, drawing_labels) and works(won, won_labels) and
+        Str.contains(view(paused), "Buttons: resume | hint | reset") and
+        !Str.contains(view(paused), "Buttons: u |") and
+        !Str.contains(view(drawing), "| fast |") and
+        !Str.contains(view(won), "Buttons: u |")
+}
+
+# Lane XW: case-insensitive aliases canonicalise in the snapshot tape,
+# and the canonical tape restores exactly.
+expect {
+    s1 = play(init(0), ["UP", "North", "^", "H"])
+    s2 = play(s1, ["P", "Resume"])
+    s3 = play(init(0), ["DRAW"])
+    s4 = play(init(0), ["r 02"])
+    s1.command_log == ["u", "u", "u", "hint"] and s1.hints_used == 1 and
+        s2.command_log == ["u", "u", "u", "hint", "pause", "resume"] and
+        !s2.paused and same_model(restore(snapshot(s2)), s2) and
+        s3.draw_mode == Slow and s3.command_log == ["slow"] and
+        s4.px == 14 and s4.command_log == ["r 2"] and
+        same_model(restore(snapshot(s4)), s4)
+}
+
+# Lane XW: no silent input - empty, unknown, wrong arity, bad counts and
+# ranges all refuse with a notice and change nothing.
+expect {
+    s0 = play(init(0), ["r 2"])
+    refusals = [
+        "", "bogus", "u;reset", "u 0", "u 31", "u 2 extra", "hint extra",
+        "seed", "seed x", "next extra", "reset extra", "fast bogus",
+        "slow u 99", "wait 0", "wait 31", "loop 9", "loop x",
+        "pause extra", "records extra", "replay x", "draw extra",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ]
+    s0.px == 14 and s0.tick == 2 and
+        List.all(refusals, |cmd| {
+            r = update(s0, 1, cmd)
+            r.px == 14 and r.py == 0 and r.tick == 2 and r.score == 0 and
+                r.draw_mode == Fast and r.notice != "" and r.notice != s0.notice
+        }) and
+        same_model(restore(snapshot(update(s0, 1, "bogus"))), update(s0, 1, "bogus"))
+}
+
+# Lane XW: hint is capped and costly; pause/resume are distinct; wait
+# takes a bounded count; a locked combo move names the lock.
+expect {
+    rich = { ..init(0), score: 1000, qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }
+    hinted = play(rich, ["hint", "hint", "hint", "hint", "hint", "hint"])
+    waited = update(rich, 1, "wait 3")
+    locked_combo = play(rich, ["d", "slow u"])
+    hinted.hints_used == 5 and hinted.score == 500 and
+        Str.contains(hinted.notice, "No hints left") and
+        Str.contains(records(hinted), "\"hints_left\":0") and
+        waited.tick == 3 and Str.contains(waited.notice, "Waited 3") and
+        Str.contains(update(init(0), 1, "resume").notice, "Not paused") and
+        !update(init(0), 1, "resume").paused and
+        Str.contains(play(init(0), ["pause", "pause"]).notice, "Already PAUSED") and
+        play(init(0), ["p", "p"]).command_log == ["pause", "resume"] and
+        Str.contains(locked_combo.notice, "Mode locked") and
+        Str.contains(locked_combo.notice, "Captured") and
+        locked_combo.draw_mode == Fast
+}
+
+# Lane XW: setup-preserving reset/seed/next, loop escalation, snapshot
+# prefix round-trip, and the full-log bound.
+expect {
+    looped = update(init(0), 1, "loop 2")
+    reset = play(looped, ["slow", "r 2", "reset"])
+    seeded = play(init(0), ["loop 1", "slow", "seed 9"])
+    nxt = update({ ..init(0), phase: "won", draw_mode: Slow }, 1, "next")
+    full = { ..init(0), command_log: List.repeat("wait", 400) }
+    looped.cycle == 2 and List.len(looped.sparx) == 3 and
+        Str.contains(records(looped), "\"cycle\":2") and
+        Str.contains(records(looped), "\"target_pct\":85") and
+        same_model(restore(snapshot(looped)), looped) and
+        reset.seed == 0 and reset.cycle == 2 and reset.draw_mode == Slow and
+        reset.command_log == ["loop 2", "slow"] and
+        same_model(restore(snapshot(reset)), reset) and
+        seeded.seed == 9 and seeded.cycle == 1 and seeded.draw_mode == Slow and
+        nxt.seed == 1 and nxt.cycle == 1 and nxt.draw_mode == Slow and
+        nxt.command_log == ["loop 1", "slow"] and
+        same_model(restore(snapshot(nxt)), nxt) and
+        Str.contains(update(full, 1, "u").notice, "Command log full") and
+        update(full, 1, "u").px == 12 and
+        List.len(update(full, 1, "reset").command_log) == 0 and
+        update(full, 1, "seed 7").seed == 7
+}
+
+# Lane XW: GOAL, DANGER and Buttons lines in every non-records view,
+# all within 78 cols.
+expect {
+    idle = init(0)
+    states = [
+        view(idle),
+        view(update(idle, 1, "pause")),
+        view(play({ ..idle, qix: { x: 20, y: 10, dx: 1, dy: 1 }, sparx: [] }, ["d"])),
+        view({ ..idle, phase: "won" }),
+        view(update(idle, 1, "help")),
+        view(update(idle, 1, "legend")),
+        view(update(idle, 1, "replay")),
+    ]
+    List.all(states, |v| {
+        Str.contains(v, "GOAL:") and Str.contains(v, "DANGER:") and
+            Str.contains(v, "Buttons:") and
+            List.all(Str.split_on(v, "\n"), |line| List.len(Str.to_utf8(line)) <= 78)
+    })
 }

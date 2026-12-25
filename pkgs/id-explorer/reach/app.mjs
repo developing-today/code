@@ -362,7 +362,7 @@ function controls() {
     steer({x:(r.x&~63)+cellAt(e.clientX-b.left,b.width),y:(r.y&~63)+cellAt(e.clientY-b.top,b.height)});
   };
   const here=()=>location.hash.slice(1);
-  const clearLink=()=>{ if(!guest) history.replaceState(null,"",location.pathname); };
+  const clearLink=()=>{ if(!guest) history.replaceState(null,"",location.pathname+location.search+"#free"); };
   if(guest) $("cloud").textContent="Cloudflare ↗";
   $("cloud").onclick=()=>{
     if(guest) { window.open(link(),"_blank","noopener,noreferrer"); return; }

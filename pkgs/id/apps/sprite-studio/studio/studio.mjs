@@ -541,7 +541,8 @@ canvas.onlostpointercapture=()=>{drag=null;refresh();say('Editing');};
 document.addEventListener('keydown',e=>{
   if(document.querySelector('dialog[open]') || /INPUT|SELECT/.test(e.target.tagName))return;
   if(e.ctrlKey||e.metaKey){
-    if(['z','y'].includes(e.key)){e.preventDefault();$(e.shiftKey||e.key==='y'?'redo':'undo').click();}
+    const k=e.key.toLowerCase();
+    if(k==='z'||k==='y'){e.preventDefault();$(e.shiftKey||k==='y'?'redo':'undo').click();}
   }else if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();$('play').click();}
 });
 $('shift').oninput=()=>$('degrees').textContent=$('shift').value+'°';

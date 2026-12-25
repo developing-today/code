@@ -947,7 +947,7 @@ function mount(room,embed) {
     }
   }
   function refreshViewer() {
-    for (const row of list.children) syncViewer.get(row)();
+    for (const row of list.children) syncViewer.get(row)?.();
     // Quoted posts can survive an account change, too. Release any
     // previous viewer's nickname before the next profile read.
     for (const badge of panel.querySelectorAll(".source .id-person")) {

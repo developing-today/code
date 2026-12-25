@@ -3459,6 +3459,7 @@ async function start() {
     };
     table=createTable({
       id,surface,current:()=>app,instantiate,send:input,player:()=>player,repaint:()=>{ paint(true); activity?.save(); },
+      restart:()=>($("restart").onclick ? $("restart").onclick() : location.reload()),
       selectPlayer(number) {
         $("seat").value=String(number);
         $("seat").onchange();

@@ -683,7 +683,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_model| "{}"
 
 pose_words : List(Pose) -> List(U64)
 pose_words = |poses| List.fold(poses, [], |acc, p| List.concat(acc, [p.rot, p.flip, p.at.x.a.to_u64_wrap(), p.at.x.b.to_u64_wrap(), p.at.y.a.to_u64_wrap(), p.at.y.b.to_u64_wrap()]))

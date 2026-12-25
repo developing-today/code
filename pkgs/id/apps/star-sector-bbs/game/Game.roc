@@ -1594,7 +1594,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 # --- JSON records ------------------------------------------------------------
 
@@ -2083,7 +2083,7 @@ expect {
 # Oracle 33: layout and wants obey roc-world interface contracts.
 expect {
     m = init(0)
-    layout(m, 80, 24) == view(m) and Str.contains(wants(m), "\"subscribe\":[]")
+    layout(m, 80, 24) == view(m) and (wants(m) == "{}")
 }
 
 # Oracle 34: reset returns to fresh state with same seed and empty snapshot history.

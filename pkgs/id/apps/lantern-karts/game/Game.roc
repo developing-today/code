@@ -841,7 +841,7 @@ wants = |m| {
             { key: "subscribe", value: RocJson.Array(if active { [RocJson.String("time.tick:${ms.to_str()}")] } else { [] }) },
             { key: "requests", value: RocJson.Array([]) },
         ]),
-        "{\"v\":1,\"subscribe\":[],\"requests\":[]}",
+        "{}",
     )
 }
 
