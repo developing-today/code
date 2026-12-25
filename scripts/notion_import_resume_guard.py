@@ -6,6 +6,7 @@ checks that an interrupted import resumes from a checkpoint without
 duplicates, rate limits back off, attachments are complete, and partial
 failure is reported as partial — never as success.
 """
+
 import sys
 
 
@@ -22,29 +23,40 @@ def validate(record):
     expected = attachments.get("expected") or 0
     fetched = attachments.get("fetched") or 0
     if fetched < expected and record.get("reported") == "complete":
-        findings.append(f"reported complete with {fetched}/{expected} "
-                        "attachments fetched")
+        findings.append(
+            f"reported complete with {fetched}/{expected} attachments fetched"
+        )
     if record.get("failed_objects") and record.get("reported") == "complete":
         findings.append("reported complete despite failed objects")
     if record.get("failed_objects") and not record.get("loss_manifest"):
         findings.append("failed objects not recorded in a loss manifest")
     if checkpoint.get("cursor") and not checkpoint.get("source_identity"):
         findings.append("checkpoint cursor not bound to a source identity")
-    if record.get("resumed") and record.get("creates_on_resume") and not \
-            record.get("new_source_objects"):
-        findings.append("resume created objects with no new source objects; "
-                        "repeat import must be 0 creates / 0 updates")
+    if (
+        record.get("resumed")
+        and record.get("creates_on_resume")
+        and not record.get("new_source_objects")
+    ):
+        findings.append(
+            "resume created objects with no new source objects; "
+            "repeat import must be 0 creates / 0 updates"
+        )
     return findings
 
 
 def _self_check():
     good = {
-        "interrupted": True, "resumed": True, "dedupe_on_resume": True,
+        "interrupted": True,
+        "resumed": True,
+        "dedupe_on_resume": True,
         "checkpoint": {"cursor": "page-42", "source_identity": "ws-1"},
-        "rate_limited": True, "backoff": True,
+        "rate_limited": True,
+        "backoff": True,
         "attachments": {"expected": 5, "fetched": 5},
-        "failed_objects": 0, "reported": "complete",
-        "creates_on_resume": 0, "new_source_objects": 0,
+        "failed_objects": 0,
+        "reported": "complete",
+        "creates_on_resume": 0,
+        "new_source_objects": 0,
     }
     assert validate(good) == [], validate(good)
     assert validate(dict(good, reported="complete", failed_objects=2))

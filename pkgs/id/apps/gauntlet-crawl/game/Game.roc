@@ -8,10 +8,19 @@ import kit.Tape
 #
 # Three floors of 24 by 12 cells. Each hero walks one cell a beat with W A S D
 # (player 2 with I J K L), fires one shot at a time the way they face with F
-# (U), and drinks a potion with G (O). Before the first beat, keys 1 to 4 pick
-# the first hero: the Warrior hits hardest, the Valkyrie wears the most armor,
-# the Wizard's potions are strongest and the Elf's shots fly fastest. A second
-# player joins at any time with one of their keys and takes the next hero.
+# (U), and drinks a potion with G (O). Buttons ([Up][Left][Down][Right],
+# [FIRE], [POTION], [1]-[4], [Hint], [Next], [Reset]), words, symbols and
+# capitals all canonicalise to the same single tape keys. H/[Hint] gives a
+# state-aware hint and unknown inputs are answered, neither starting the
+# beat; T/wait passes a beat once running. R/[Reset] retries the same seed
+# and N/[Next] deals seed+1, both keeping the picked hero and player 2's
+# seat via a short setup tape. Blocked presses say why, and the view always
+# carries a Goal line plus a DANGER line when health is critical, a monster
+# is adjacent, or the floor is crowded. Before the first beat, keys 1 to 4
+# pick the first hero: the Warrior hits hardest, the Valkyrie wears the most
+# armor, the Wizard's potions are strongest and the Elf's shots fly fastest.
+# A second player joins at any time with one of their keys and takes the
+# next hero.
 #
 # Generators (G) breed ghosts and grunts on a beat that quickens floor by
 # floor; ghosts walk every beat and burst on a hero for 10 health, grunts walk
@@ -306,26 +315,42 @@ walk = |m, i, dx, dy| {
     turned = with_hero(m, i, h)
     nx = h.x + dx
     ny = h.y + dy
-    if !h.alive or h.moved {
-        turned
-    } else if is_wall(m.floor, nx, ny) or gen_at(m, nx, ny) or foe_at(m.monsters, nx, ny) or hero_at(m.heroes, nx, ny) {
-        turned
+    seat = (i + 1).to_str()
+    if !h.alive {
+        { ..turned, event: "P${seat} has fallen — the other hero must carry on, or press N/[Next] or R/[Reset]." }
+    } else if h.moved {
+        { ..turned, event: "P${seat} already moved this beat — that press only turned them; fire, wait (T), or move next beat." }
+    } else if is_wall(m.floor, nx, ny) {
+        { ..turned, event: "Blocked by a wall — try another way, or press H/[Hint]." }
+    } else if gen_at(m, nx, ny) {
+        { ..turned, event: "Blocked by a generator — face it and fire to destroy it." }
+    } else if foe_at(m.monsters, nx, ny) {
+        { ..turned, event: "Blocked by a monster — fire, step away, or drink a potion if you hold one." }
+    } else if hero_at(m.heroes, nx, ny) {
+        { ..turned, event: "Blocked by the other hero — move around them." }
     } else if door_at(m, nx, ny) {
         if m.keys == 0 {
-            turned
+            { ..turned, event: "Locked door — find a key (k) first; keys are shared by the party." }
         } else {
             opened = { ..turned, keys: m.keys - 1, doors: List.keep_if(m.doors, |d| !(d.x == nx and d.y == ny)), event: "Opened a door." }
             with_hero(opened, i, { ..h, moved: Bool.True })
         }
     } else {
-        descend(pickup(with_hero(turned, i, { ..h, x: nx, y: ny, moved: Bool.True }), i), i)
+        descend(pickup(with_hero({ ..turned, event: "" }, i, { ..h, x: nx, y: ny, moved: Bool.True }), i), i)
     }
 }
 
 fire : Model, U64 -> Model
 fire = |m, i| {
     h = lead(m, i)
-    if !h.alive or h.firing { m } else { with_hero(m, i, { ..h, firing: Bool.True, sx: h.x, sy: h.y, sdx: h.fx, sdy: h.fy }) }
+    seat = (i + 1).to_str()
+    if !h.alive {
+        { ..m, event: "P${seat} has fallen and cannot fire — press N/[Next] or R/[Reset] if the party is done." }
+    } else if h.firing {
+        { ..m, event: "P${seat} already has a shot in flight — wait for it to land before firing again." }
+    } else {
+        with_hero({ ..m, event: "" }, i, { ..h, firing: Bool.True, sx: h.x, sy: h.y, sdx: h.fx, sdy: h.fy })
+    }
 }
 
 Blast : { gain : U64, gens : List(Gen) }
@@ -334,14 +359,18 @@ Blast : { gain : U64, gens : List(Gen) }
 potion : Model, U64 -> Model
 potion = |m, i| {
     h = lead(m, i)
-    if !h.alive or h.potions == 0 {
-        m
+    seat = (i + 1).to_str()
+    if !h.alive {
+        { ..m, event: "P${seat} has fallen and cannot drink a potion." }
+    } else if h.potions == 0 {
+        { ..m, event: "P${seat} holds no potion — find a potion (!) first." }
     } else {
         mag = magic_of(h.cls)
         slain = List.fold(m.monsters, 0, |acc, e| acc + foe_points(e.kind))
         blast = List.fold(m.gens, { gain: slain, gens: [] }, |acc, g|
             if g.hp <= mag { { ..acc, gain: acc.gain + 100 } } else { { ..acc, gens: List.append(acc.gens, { ..g, hp: g.hp - mag }) } })
-        with_hero({ ..m, monsters: [], gens: blast.gens, event: "The potion blasted the room." }, i, { ..h, potions: h.potions - 1, score: h.score + blast.gain })
+        blast_event = if List.len(m.monsters) == 0 { "The potion blasted the room — no monsters were there, but every generator was wounded." } else { "The potion blasted the room." }
+        with_hero({ ..m, monsters: [], gens: blast.gens, event: blast_event }, i, { ..h, potions: h.potions - 1, score: h.score + blast.gain })
     }
 }
 
@@ -461,7 +490,7 @@ drain = |m| {
 
 tick : Model -> Model
 tick = |m| {
-    stepped = { ..m, beat: m.beat + 1, path: "${m.path}.", event: "" }
+    stepped = { ..m, beat: m.beat + 1, path: Str.concat(m.path, "."), event: "" }
     flown = List.fold(RocList.indices(List.len(m.heroes)), stepped, |acc, i| fly(acc, i))
     after = drain(spawn(act(flown)))
     if List.any(after.heroes, |h| h.alive) { after } else { { ..after, phase: "lost", event: "The dungeon claimed the party." } }
@@ -474,7 +503,13 @@ capped : Model -> Model
 capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost", event: "Out of moves." } } else { m }
 
 keyed : Model, Str -> Model
-keyed = |m, key| capped({ ..m, path: "${m.path}${key}" })
+keyed = |m, key| if Str.count_utf8_bytes(m.path) >= max_path { capped(m) } else { capped({ ..m, path: Str.concat(m.path, key) }) }
+
+## The beat starts on the first real action. Hint (h) and unknown (?) presses
+## are taped so snapshots replay them, but they never start the beat or the
+## health drain on their own.
+started : Model -> Bool
+started = |m| List.any(Str.to_utf8(m.path), |b| b != 104 and b != 63)
 
 can_join : Model -> Bool
 can_join = |m| {
@@ -486,19 +521,27 @@ join : Model -> Model
 join = |m| {
     s = home(m.floor, 1)
     cls = (lead(m, 0).cls + 1) % 4
-    { ..m, heroes: List.append(m.heroes, hero(cls, s.x, s.y)), event: "Player 2 joined as the ${name_of(cls)}." }
+    who = name_of(cls)
+    { ..m, heroes: List.append(m.heroes, hero(cls, s.x, s.y)), event: "Player 2 joined as the ${who}." }
 }
 
 pick : Model, U64 -> Model
 pick = |m, cls| {
     h = lead(m, 0)
-    { ..m, heroes: [{ ..h, cls, hp: health_of(cls) }] }
+    who = name_of(cls)
+    { ..m, heroes: [{ ..h, cls, hp: health_of(cls) }], event: "P1 ${who} ready — W A S D walk, F fire, G potion, H hint, N next, R reset." }
 }
 
 seat_two : Model, Str -> Model
 seat_two = |m, key|
     if List.len(m.heroes) < 2 {
-        if can_join(m) { keyed(join(m), key) } else { m }
+        if can_join(m) {
+            keyed(join(m), key)
+        } else {
+            s = home(m.floor, 1)
+            blocked_event = if foe_at(m.monsters, s.x, s.y) { "Player 2 cannot join yet — a monster stands on the join mark; clear it and press I J K L U or O again." } else { "Player 2 cannot join yet — the join mark is blocked; step clear and press I J K L U or O again." }
+            keyed({ ..m, event: blocked_event }, key)
+        }
     } else if key == "i" { keyed(walk(m, 1, 0, -1), key) }
     else if key == "k" { keyed(walk(m, 1, 0, 1), key) }
     else if key == "j" { keyed(walk(m, 1, -1, 0), key) }
@@ -506,39 +549,119 @@ seat_two = |m, key|
     else if key == "u" { keyed(fire(m, 1), key) }
     else { keyed(potion(m, 1), key) }
 
-## Arrow keys / words / buttons normalize to the tape's single keys, so
-## replays and snapshots stay canonical whichever input the player used.
-normalize : Str -> Str
-normalize = |key|
-    if key == "up" or key == "north" { "w" }
-    else if key == "down" or key == "south" { "s" }
-    else if key == "left" or key == "west" { "a" }
-    else if key == "right" or key == "east" { "d" }
-    else if key == "fire" or key == "space" or key == "enter" { "f" }
-    else if key == "potion" { "g" }
-    else { key }
-
-update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
-    key = normalize(raw_key)
-    if key == "reset" { init(m.seed) }
-    else if m.phase != "in_progress" { m }
-    else if RocCap.is_beat(key) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if key == "w" { keyed(walk(m, 0, 0, -1), key) }
-    else if key == "s" { keyed(walk(m, 0, 0, 1), key) }
-    else if key == "a" { keyed(walk(m, 0, -1, 0), key) }
-    else if key == "d" { keyed(walk(m, 0, 1, 0), key) }
-    else if key == "f" { keyed(fire(m, 0), key) }
-    else if key == "g" { keyed(potion(m, 0), key) }
-    else if key == "1" or key == "2" or key == "3" or key == "4" {
-        if m.beat != 0 or List.len(m.heroes) > 1 { m } else { keyed(pick(m, (U64.from_str(key) ?? 1) - 1), key) }
+## A state-aware hint: survival first, then a crowded-floor potion, then
+## keys and doors, then the goal. Taped as h, it never starts the beat.
+hint_text : Model -> Str
+hint_text = |m| {
+    low = List.any(m.heroes, |h| h.alive and h.hp <= 50)
+    held = List.any(m.heroes, |h| h.alive and h.potions > 0)
+    crowded = List.len(m.monsters) >= 8
+    monster_count = List.len(m.monsters).to_str()
+    key_count = m.keys.to_str()
+    floor_no = (m.floor + 1).to_str()
+    key_waiting = List.any(m.items, |t| t.k == 107)
+    if m.phase == "won" {
+        "Hint: dungeon cleared — press N/[Next] for the next seed, or R/[Reset] to retry this seed with the same heroes."
+    } else if m.phase == "lost" {
+        "Hint: the run is over — press R/[Reset] to retry this seed with the same heroes, or N/[Next] for the next seed."
+    } else if low {
+        "Hint: health is critical (50 or less) — find food (%) to heal 100 and head for the exit (>); a potion blasts monsters but does not heal."
+    } else if crowded and held {
+        "Hint: the floor is crowded (${monster_count} monsters) and you hold a potion — drink it with G/[POTION] (P2: O) to clear every monster and wound every generator."
+    } else if List.len(m.monsters) >= 12 {
+        "Hint: ${monster_count} monsters crowd the floor and no potion is held — shoot the generators (G) to stop breeding, find a potion (!), or run for the exit (>)."
+    } else if m.keys == 0 and List.len(m.doors) > 0 and key_waiting {
+        "Hint: you hold no key — grab a key (k) before a door (D); keys are shared by the party."
+    } else if m.keys > 0 and List.len(m.doors) > 0 {
+        "Hint: you hold ${key_count} key(s) — walk into a door (D) to open it, then push toward the exit (>)."
+    } else if List.len(m.gens) > 0 {
+        "Hint: shoot the generators (G) to stop them breeding, grab food (%) and treasure ($), and reach the exit (>) on floor ${floor_no} of 3; health drains 1 per beat."
+    } else {
+        "Hint: no generators remain on floor ${floor_no} — grab food (%) or treasure ($) on the way and reach the exit (>)."
     }
-    else if key == "i" or key == "j" or key == "k" or key == "l" or key == "u" or key == "o" { seat_two(m, key) }
-    else { m }
 }
 
+## Reset and Next keep the picked hero and player 2's seat by replaying a
+## short canonical setup tape (hero digit, plus j when P2 has joined) on the
+## chosen seed, so the fresh run's snapshot restores exactly.
+setup_tape : Model -> Str
+setup_tape = |m| {
+    digit = (lead(m, 0).cls + 1).to_str()
+    join_part = if List.len(m.heroes) > 1 { "j" } else { "" }
+    Str.concat(digit, join_part)
+}
+
+restart : Model, U64 -> Model
+restart = |m, seed| play(start(seed), setup_tape(m))
+
+## Buttons, words, symbols and capitals normalize to the tape's single keys,
+## so replays and snapshots stay canonical whichever input the player used.
+## Anything unrecognised canonicalises to ?, which is taped and answered
+## without starting the beat.
+normalize : Str -> Str
+normalize = |key|
+    if key == "w" or key == "W" or key == "up" or key == "Up" or key == "UP" or key == "[up]" or key == "[Up]" or key == "[UP]" or key == "north" or key == "North" or key == "^" or key == "[^]" or key == "arrowup" or key == "ArrowUp" { "w" }
+    else if key == "s" or key == "S" or key == "down" or key == "Down" or key == "DOWN" or key == "[down]" or key == "[Down]" or key == "[DOWN]" or key == "south" or key == "South" or key == "v" or key == "V" or key == "[v]" or key == "[V]" or key == "arrowdown" or key == "ArrowDown" { "s" }
+    else if key == "a" or key == "A" or key == "left" or key == "Left" or key == "LEFT" or key == "[left]" or key == "[Left]" or key == "[LEFT]" or key == "west" or key == "West" or key == "<" or key == "[<]" or key == "arrowleft" or key == "ArrowLeft" { "a" }
+    else if key == "d" or key == "D" or key == "right" or key == "Right" or key == "RIGHT" or key == "[right]" or key == "[Right]" or key == "[RIGHT]" or key == "east" or key == "East" or key == ">" or key == "[>]" or key == "arrowright" or key == "ArrowRight" { "d" }
+    else if key == "f" or key == "F" or key == "fire" or key == "Fire" or key == "FIRE" or key == "[fire]" or key == "[Fire]" or key == "[FIRE]" or key == "shoot" or key == "Shoot" or key == "SHOOT" or key == "[shoot]" or key == "[Shoot]" or key == "space" or key == "Space" or key == "[space]" or key == "enter" or key == "Enter" { "f" }
+    else if key == "g" or key == "G" or key == "potion" or key == "Potion" or key == "POTION" or key == "[potion]" or key == "[Potion]" or key == "[POTION]" or key == "drink" or key == "Drink" or key == "DRINK" or key == "[drink]" or key == "[Drink]" { "g" }
+    else if key == "h" or key == "H" or key == "hint" or key == "Hint" or key == "HINT" or key == "[hint]" or key == "[Hint]" or key == "[HINT]" or key == "help" or key == "Help" or key == "HELP" or key == "[help]" or key == "[Help]" { "h" }
+    else if key == "n" or key == "N" or key == "next" or key == "Next" or key == "NEXT" or key == "[next]" or key == "[Next]" or key == "[NEXT]" { "n" }
+    else if key == "r" or key == "R" or key == "reset" or key == "Reset" or key == "RESET" or key == "[reset]" or key == "[Reset]" or key == "[RESET]" or key == "retry" or key == "Retry" or key == "RETRY" or key == "[retry]" or key == "[Retry]" or key == "restart" or key == "Restart" or key == "RESTART" or key == "[restart]" or key == "[Restart]" { "r" }
+    else if key == "t" or key == "T" or key == "wait" or key == "Wait" or key == "WAIT" or key == "[wait]" or key == "[Wait]" or key == "pass" or key == "Pass" or key == "[pass]" or key == "." { "t" }
+    else if key == "1" or key == "[1]" { "1" }
+    else if key == "2" or key == "[2]" { "2" }
+    else if key == "3" or key == "[3]" { "3" }
+    else if key == "4" or key == "[4]" { "4" }
+    else if key == "i" or key == "I" or key == "[i]" or key == "[I]" { "i" }
+    else if key == "j" or key == "J" or key == "[j]" or key == "[J]" { "j" }
+    else if key == "k" or key == "K" or key == "[k]" or key == "[K]" { "k" }
+    else if key == "l" or key == "L" or key == "[l]" or key == "[L]" { "l" }
+    else if key == "u" or key == "U" or key == "[u]" or key == "[U]" { "u" }
+    else if key == "o" or key == "O" or key == "[o]" or key == "[O]" { "o" }
+    else { "?" }
+
+update : Model, U64, Str -> Model
+update = |m, _pid, raw_key|
+    if RocCap.is_beat(raw_key) {
+        if m.phase != "in_progress" or !started(m) { m } else { capped(tick(m)) }
+    } else {
+        key = normalize(raw_key)
+        if key == "r" { restart(m, m.seed) }
+        else if key == "n" { restart(m, (m.seed + 1) % seed_count) }
+        else if key == "h" { keyed({ ..m, event: hint_text(m) }, key) }
+        else if key == "?" { keyed({ ..m, event: "Unknown input — press H/[Hint] for help; W A S D move, F fire, G potion, T wait, N next, R reset." }, key) }
+        else if m.phase != "in_progress" {
+            keyed({ ..m, event: "Run over — press N/[Next] for the next dungeon, or R/[Reset] to retry this seed with the same heroes." }, key)
+        } else if key == "t" {
+            if !started(m) {
+                keyed({ ..m, event: "Waiting — the beat starts now; move, fire, or press H/[Hint]." }, key)
+            } else {
+                waited = tick(m)
+                wait_event = if waited.phase == "in_progress" { "Waited a beat — health drained and the monsters moved." } else { waited.event }
+                capped({ ..waited, path: Str.concat(m.path, key), event: wait_event })
+            }
+        } else if key == "w" { keyed(walk(m, 0, 0, -1), key) }
+        else if key == "s" { keyed(walk(m, 0, 0, 1), key) }
+        else if key == "a" { keyed(walk(m, 0, -1, 0), key) }
+        else if key == "d" { keyed(walk(m, 0, 1, 0), key) }
+        else if key == "f" { keyed(fire(m, 0), key) }
+        else if key == "g" { keyed(potion(m, 0), key) }
+        else if key == "1" or key == "2" or key == "3" or key == "4" {
+            if m.beat != 0 {
+                keyed({ ..m, event: "Hero pick is locked once the beat has started — R/[Reset] retries with the same hero, then press 1-4 before the first beat to change." }, key)
+            } else if List.len(m.heroes) > 1 {
+                keyed({ ..m, event: "Hero pick is locked after player 2 joins — R/[Reset] keeps both heroes." }, key)
+            } else {
+                keyed(pick(m, (U64.from_str(key) ?? 1) - 1), key)
+            }
+        } else if key == "i" or key == "j" or key == "k" or key == "l" or key == "u" or key == "o" { seat_two(m, key) }
+        else { keyed({ ..m, event: "Unknown input — press H/[Hint] for help; W A S D move, F fire, G potion, T wait, N next, R reset." }, "?") }
+    }
+
 wants : Model -> Str
-wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 200)
+wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress", 200)
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -575,11 +698,17 @@ board_rows = |m| List.map(RocList.indices(height), |r| Str.join_with(List.map(Ro
 
 hero_line : Hero, U64 -> Str
 hero_line = |h, i| {
-    who = "P${(i + 1).to_str()} ${name_of(h.cls)}"
+    seat_no = (i + 1).to_str()
+    hero_name = name_of(h.cls)
+    who = "P${seat_no} ${hero_name}"
+    hp_no = h.hp.to_str()
+    potion_no = h.potions.to_str()
+    score_no = h.score.to_str()
+    low_part = if h.hp <= 50 { "  LOW — find food (%) or drink a potion!" } else { "" }
     if h.alive {
-        "${who}  Health ${h.hp.to_str()}${if h.hp <= 50 { "  LOW — find food (%) or drink a potion!" } else { "" }}  Potions ${h.potions.to_str()}  Score ${h.score.to_str()}"
+        "${who}  Health ${hp_no}${low_part}  Potions ${potion_no}  Score ${score_no}"
     } else {
-        "${who}  fallen  Score ${h.score.to_str()}"
+        "${who}  fallen  Score ${score_no}"
     }
 }
 
@@ -590,13 +719,32 @@ party_lines = |m| {
     Str.join_with(seats, "\n")
 }
 
+## A DANGER line when health is critical, a monster stands next to a hero,
+## or at least a dozen monsters crowd the floor.
+danger_line : Model -> Str
+danger_line = |m| {
+    low = List.any(m.heroes, |h| h.alive and h.hp <= 50)
+    adjacent = List.any(m.monsters, |e| List.any(m.heroes, |h| h.alive and I64.abs(h.x - e.x) + I64.abs(h.y - e.y) == 1))
+    crowded = List.len(m.monsters) >= 12
+    reasons_a = if low { ["health at or below 50 — find food (%)"] } else { [] }
+    reasons_b = if adjacent { List.append(reasons_a, "monster adjacent — move or fire now") } else { reasons_a }
+    reasons = if crowded { List.append(reasons_b, "12 or more monsters crowd the floor — potion or exit") } else { reasons_b }
+    if List.len(reasons) == 0 {
+        ""
+    } else {
+        joined = Str.join_with(reasons, "; ")
+        "DANGER: ${joined}."
+    }
+}
+
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m|
-    if m.phase == "won" { "The party escaped the dungeon! Reset to play again." }
-    else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Reset to retry." }
-    else if m.phase == "lost" { "The dungeon claimed the party. Reset to retry." }
-    else if m.path == "" { "1-4 pick a hero, W A S D walk, F fires, G drinks a potion. Find the exit on each of 3 floors." }
+    if m.phase != "in_progress" and (Str.contains(m.event, "Hint:") or Str.contains(m.event, "Run over") or Str.contains(m.event, "Unknown input")) { m.event }
+    else if m.phase == "won" { "The party escaped the dungeon! Press N/[Next] for the next dungeon, or R/[Reset] to retry this seed with the same heroes." }
+    else if m.phase == "lost" and m.event == "Out of moves." { "Out of moves. Press N/[Next] for the next dungeon, or R/[Reset] to retry this seed with the same heroes." }
+    else if m.phase == "lost" { "The dungeon claimed the party. Press N/[Next] for the next dungeon, or R/[Reset] to retry this seed with the same heroes." }
+    else if !started(m) and m.event == "" { "1-4 pick a hero, W A S D walk, F fires, G drinks a potion, H hint. The beat starts on the first action; hint and unknown inputs do not start it." }
     else if m.event != "" { m.event }
     else { "Shoot the generators and find food before your health runs out." }
 
@@ -605,29 +753,58 @@ points = |m| List.fold(m.heroes, 0, |acc, h| acc + h.score)
 
 view : Model -> Str
 view = |m| {
-    head = "GAUNTLET CRAWL  Floor ${(m.floor + 1).to_str()} of 3  Beat ${m.beat.to_str()}  Keys ${m.keys.to_str()}  Monsters ${List.len(m.monsters).to_str()}  Score ${points(m).to_str()}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${party_lines(m)}\n${notice(m)}\n[^][<][v][>] / W A S D walk  [FIRE] F  [POTION] G  1-4 hero  [Reset]   P2 I J K L walk  U fire  O potion"
+    floor_no = (m.floor + 1).to_str()
+    beat_no = m.beat.to_str()
+    key_no = m.keys.to_str()
+    monster_no = List.len(m.monsters).to_str()
+    score_no = points(m).to_str()
+    seed_no = m.seed.to_str()
+    head = "GAUNTLET CRAWL  Floor ${floor_no} of 3  Beat ${beat_no}  Keys ${key_no}  Monsters ${monster_no}  Score ${score_no}"
+    goal = "Goal: reach the exit (>) on each of 3 floors and escape — shoot generators (G), grab keys (k), food (%) and potions (!); health drains 1 per beat. Seed ${seed_no}."
+    danger = danger_line(m)
+    danger_part = if danger == "" { "" } else { Str.concat(danger, "\n") }
+    board = Str.join_with(board_rows(m), "\n")
+    party = party_lines(m)
+    message = notice(m)
+    buttons = "[Up][Left][Down][Right] [FIRE][POTION] [1][2][3][4] [Hint][Next][Reset]  W A S D walk  F fire  G potion  T wait  H hint  N next  R reset  P2 I J K L walk  U fire  O potion"
+    "${head}\n${goal}\n${danger_part}${board}\n${party}\n${message}\n${buttons}"
 }
 
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
-
 quoted : Str -> Str
 quoted = |s| "\"${s}\""
 
 hero_json : Hero -> Str
-hero_json = |h| "{\"hero\":\"${name_of(h.cls)}\",\"hp\":${h.hp.to_str()},\"alive\":${if h.alive { "true" } else { "false" }},\"potions\":${h.potions.to_str()},\"score\":${h.score.to_str()}}"
+hero_json = |h| {
+    hero_name = name_of(h.cls)
+    hp_no = h.hp.to_str()
+    alive_text = if h.alive { "true" } else { "false" }
+    potion_no = h.potions.to_str()
+    score_no = h.score.to_str()
+    "{\"hero\":\"${hero_name}\",\"hp\":${hp_no},\"alive\":${alive_text},\"potions\":${potion_no},\"score\":${score_no}}"
+}
 
 records : Model -> Str
 records = |m| {
     pts = points(m).to_str()
-    humans = List.len(m.heroes)
-    seats = Str.join_with(List.map_with_index(m.heroes, |_h, i| quoted("p${(i + 1).to_str()}")), ",")
-    each = Str.join_with(List.map_with_index(m.heroes, |h, i| "\"p${(i + 1).to_str()}\":${h.score.to_str()}"), ",")
-    result = "{\"app_id\":\"gauntlet-crawl\",\"result_kind\":\"completion\",\"players\":[${seats}],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Gauntlet Crawl ${m.phase} on floor ${(m.floor + 1).to_str()} at beat ${m.beat.to_str()}\"}"
+    humans = List.len(m.heroes).to_str()
+    seed_no = m.seed.to_str()
+    floor_no = (m.floor + 1).to_str()
+    beat_no = m.beat.to_str()
+    key_no = m.keys.to_str()
+    monster_no = List.len(m.monsters).to_str()
+    gen_no = List.len(m.gens).to_str()
+    seats = Str.join_with(List.map_with_index(m.heroes, |_h, i| quoted(Str.concat("p", (i + 1).to_str()))), ",")
+    each = Str.join_with(List.map_with_index(m.heroes, |h, i| {
+        seat_no = (i + 1).to_str()
+        seat_score = h.score.to_str()
+        "\"p${seat_no}\":${seat_score}"
+    }), ",")
+    result = "{\"app_id\":\"gauntlet-crawl\",\"result_kind\":\"completion\",\"players\":[${seats}],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Gauntlet Crawl ${m.phase} on floor ${floor_no} at beat ${beat_no}\"}"
     board = Str.join_with(List.map(board_rows(m), quoted), ",")
     party = Str.join_with(List.map(m.heroes, hero_json), ",")
-    "{\"seat\":1,\"humans\":${humans.to_str()},\"cpu\":false,\"score\":${pts},${each},\"floor\":${(m.floor + 1).to_str()},\"beat\":${m.beat.to_str()},\"keys\":${m.keys.to_str()},\"monsters\":${List.len(m.monsters).to_str()},\"generators\":${List.len(m.gens).to_str()},\"party\":[${party}],\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":${humans},\"cpu\":false,\"score\":${pts},${each},\"seed\":${seed_no},\"floor\":${floor_no},\"beat\":${beat_no},\"keys\":${key_no},\"monsters\":${monster_no},\"generators\":${gen_no},\"party\":[${party}],\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
 }
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -640,8 +817,9 @@ play = |m, keys| Tape.play(m, keys, step_key)
 step_key : Model, Str -> Model
 step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
-# The header holds the seed; the tape holds every accepted input, so restore
-# rebuilds the whole run.
+# The header holds the seed; the tape holds every accepted input as a single
+# canonical key (h hint, ? unknown, t wait included), so restore rebuilds
+# the whole run. Legacy GC1 snapshots replay unchanged.
 snapshot : Model -> Str
 snapshot = |m| Tape.write_seed("GC1", m.seed, m.path)
 
@@ -686,16 +864,22 @@ expect {
     and (List.get(board_rows(fresh), 1) ?? "") == "#W.....#.......G.....$.#"
 }
 
-# Keys 1-4 pick the first hero before the first beat only.
+# Keys 1-4 pick the first hero before the first beat only; a late pick is
+# answered and taped, not silently dropped.
 expect {
     wizard = play(init(0), "3")
-    lead(wizard, 0).cls == 2 and lead(wizard, 0).hp == 440 and play(init(0), "3.2") == play(init(0), "3.")
+    late = play(init(0), "3.2")
+    lead(wizard, 0).cls == 2 and lead(wizard, 0).hp == 440 and Str.contains(wizard.event, "Wizard ready")
+    and lead(late, 0).cls == 2 and late.path == "3.2" and Str.contains(late.event, "Hero pick is locked")
 }
 
-# Player 2 joins as the next hero on their mark; the pick keys then do nothing.
+# Player 2 joins as the next hero on their mark; the pick keys then answer
+# that the pick is locked instead of doing nothing silently.
 expect {
     pair = play(init(0), "j")
-    pair.heroes == [hero(0, 1, 1), hero(1, 1, 2)] and pair.event == "Player 2 joined as the Valkyrie." and play(init(0), "j1") == pair
+    locked = play(init(0), "j1")
+    pair.heroes == [hero(0, 1, 1), hero(1, 1, 2)] and pair.event == "Player 2 joined as the Valkyrie."
+    and locked.heroes == pair.heroes and locked.path == "j1" and Str.contains(locked.event, "locked after player 2 joins")
 }
 expect {
     pair = play(init(0), "jlk.u")
@@ -715,7 +899,7 @@ expect {
     opened = update({ ..alone(hero(0, 6, 3)), keys: 1 }, 1, "d")
     shut = update(alone(hero(0, 6, 3)), 1, "d")
     opened.keys == 0 and List.len(opened.doors) == 2 and hero_spots(opened) == [{ x: 6, y: 3 }] and lead(opened, 0).moved and opened.event == "Opened a door."
-    and List.len(shut.doors) == 3 and hero_spots(shut) == [{ x: 6, y: 3 }]
+    and List.len(shut.doors) == 3 and hero_spots(shut) == [{ x: 6, y: 3 }] and Str.contains(shut.event, "Locked door")
 }
 expect {
     down = update(alone(hero(0, 8, 9)), 1, "s")
@@ -749,7 +933,7 @@ expect {
     foes = [{ x: 5, y: 5, hp: 1, kind: 0 }, { x: 9, y: 9, hp: 2, kind: 1 }, { x: 12, y: 2, hp: 1, kind: 0 }]
     blast = update({ ..alone({ ..hero(0, 1, 1), potions: 1 }), monsters: foes }, 1, "g")
     blast.monsters == [] and lead(blast, 0).score == 40 and lead(blast, 0).potions == 0 and List.map(blast.gens, |g| g.hp) == [2, 2, 2, 2]
-    and update(alone(hero(0, 1, 1)), 1, "g") == { ..alone(hero(0, 1, 1)), path: "g" }
+    and update(alone(hero(0, 1, 1)), 1, "g") == { ..alone(hero(0, 1, 1)), path: "g", event: "P1 holds no potion — find a potion (!) first." }
 }
 expect {
     blast = update({ ..alone({ ..hero(2, 1, 1), potions: 1 }), gens: [{ x: 15, y: 1, hp: 3 }, { x: 20, y: 5, hp: 4 }] }, 1, "g")
@@ -763,17 +947,32 @@ expect {
     and bred.monsters == [{ x: 20, y: 4, hp: 2, kind: 1 }, { x: 11, y: 7, hp: 1, kind: 0 }, { x: 17, y: 9, hp: 1, kind: 0 }]
 }
 
+# The won route offers Next and Reset: Reset retries seed 5 keeping the
+# Valkyrie, Next deals seed 6 with her, and beats no longer move the party.
 expect {
     out = play(init(5), route_five)
-    update(out, 1, "d") == out and update(out, 1, "tick") == out and update(out, 1, "reset") == init(5)
+    retried = update(out, 1, "[Reset]")
+    nexted = update(out, 1, "[Next]")
+    blocked = update(out, 1, "d")
+    update(out, 1, "tick") == out and Str.contains(blocked.event, "Run over") and blocked.path == Str.concat(out.path, "d")
+    and retried.seed == 5 and retried.path == "2" and retried.heroes == [hero(1, 1, 1)] and retried.phase == "in_progress" and restore(snapshot(retried)) == retried
+    and nexted.seed == 6 and nexted.path == "2" and nexted.heroes == [hero(1, 1, 1)] and restore(snapshot(nexted)) == nexted
+    and Str.contains(view(out), "[Next]") and Str.contains(view(out), "[Reset]")
 }
 expect restore(snapshot(play(init(7), "dd.s..f.jk."))) == play(init(7), "dd.s..f.jk.")
-expect restore("${snapshot(play(init(0), "s."))}q") == init(0)
+expect {
+    snap = snapshot(play(init(0), "s."))
+    restore(Str.concat(snap, "q")) == init(0)
+}
 expect restore("GC1") == init(0) and restore("GC100s.") == init(0) and restore("bad") == init(0) and restore("GC199") == init(89)
-expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(init(0)), "\"board\":[\"")
+expect Str.contains(records(play(init(5), route_five)), "\"outcome\":\"won\"") and Str.contains(records(play(init(5), route_five)), "\"seed\":5") and Str.contains(records(init(0)), "\"board\":[\"")
 expect Str.contains(records(play(init(0), "j")), "\"players\":[\"p1\",\"p2\"]")
 expect Str.contains(wants(play(init(0), "s")), "time.tick:200") and !Str.contains(wants(init(0)), "time.tick")
-expect update(init(0), 1, "q") == init(0) and update(init(0), 1, "W") == init(0)
+expect {
+    unknown = update(init(0), 1, "q")
+    capped_w = update(init(0), 1, "W")
+    unknown.path == "?" and Str.contains(unknown.event, "Unknown input") and capped_w.path == "w" and Str.contains(capped_w.event, "Blocked by a wall")
+}
 
 # Arrows/words/buttons replay identically to WASD/F/G (lane RG oracle).
 expect {
@@ -782,4 +981,126 @@ expect {
     arrows == keys and restore(snapshot(arrows)) == arrows
         and Str.contains(view(init(0)), "[FIRE]")
         and Str.contains(hero_line({ ..hero(0, 1, 1), hp: 40 }, 0), "LOW")
+}
+
+# Hint and unknown presses are taped and answered, but neither starts the
+# beat, the subscription, or the health drain.
+expect {
+    hinted = update(init(0), 1, "[Hint]")
+    unknown = update(init(0), 1, "q")
+    moved = update(hinted, 1, "d")
+    hinted.path == "h" and Str.contains(hinted.event, "Hint:") and hinted.beat == 0 and lead(hinted, 0).hp == 500
+    and unknown.path == "?" and Str.contains(unknown.event, "Unknown input") and unknown.beat == 0 and lead(unknown, 0).hp == 500
+    and update(hinted, 1, "tick") == hinted and update(unknown, 1, "tick") == unknown
+    and !Str.contains(wants(hinted), "time.tick") and !Str.contains(wants(unknown), "time.tick")
+    and update(init(0), 1, "H") == hinted and update(init(0), 1, "help") == hinted
+    and restore(snapshot(hinted)) == hinted and restore(snapshot(unknown)) == unknown
+    and moved.path == "hd" and Str.contains(wants(moved), "time.tick:200")
+}
+
+# Hints are state-aware: critical health first, then a crowded-floor potion,
+# then keys and doors, then the goal; a finished run points at Next/Reset.
+expect {
+    crowd_foes = List.repeat({ x: 9, y: 9, hp: 1, kind: 0 }, 12)
+    critical = update({ ..alone({ ..hero(0, 1, 1), hp: 40, potions: 1 }), monsters: crowd_foes }, 1, "h")
+    crowded = update({ ..alone({ ..hero(0, 1, 1), potions: 1 }), monsters: crowd_foes }, 1, "h")
+    key_hint = update(init(0), 1, "h")
+    held_key = update({ ..init(0), keys: 1 }, 1, "h")
+    goal_hint = update({ ..init(0), doors: [] }, 1, "h")
+    over_hint = update({ ..init(0), phase: "lost" }, 1, "h")
+    Str.contains(critical.event, "health is critical") and Str.contains(critical.event, "food (%)")
+    and Str.contains(crowded.event, "crowded (12 monsters)") and Str.contains(crowded.event, "[POTION]")
+    and Str.contains(key_hint.event, "grab a key (k)")
+    and Str.contains(held_key.event, "you hold 1 key(s)") and Str.contains(held_key.event, "door (D)")
+    and Str.contains(goal_hint.event, "shoot the generators (G)") and Str.contains(goal_hint.event, "exit (>)")
+    and Str.contains(over_hint.event, "R/[Reset]") and Str.contains(over_hint.event, "N/[Next]") and over_hint.path == "h"
+}
+
+# Every declared button, symbol, word and capital tapes exactly like its
+# single key, for both players; wait tapes as t and passes one beat.
+expect {
+    buttons = List.fold(["[Up]", "[Right]", "[Down]", "[FIRE]", "[POTION]", "[Hint]"], init(0), |m, k| update(m, 1, k))
+    symbols = List.fold(["^", ">", "v", "[FIRE]", "[POTION]", "help"], init(0), |m, k| update(m, 1, k))
+    words = List.fold(["north", "east", "south", "shoot", "drink", "help"], init(0), |m, k| update(m, 1, k))
+    capitals = List.fold(["W", "D", "S", "F", "G", "H"], init(0), |m, k| update(m, 1, k))
+    pair_caps = List.fold(["J", "L", "K", "U"], init(0), |m, k| update(m, 1, k))
+    waited = update(play(init(0), "d"), 1, "wait")
+    buttons == play(init(0), "wdsfgh") and buttons.path == "wdsfgh" and restore(snapshot(buttons)) == buttons
+    and symbols == buttons and words == buttons and capitals == buttons
+    and pair_caps == play(init(0), "jlku") and List.len(pair_caps.heroes) == 2
+    and update(init(0), 1, "[3]") == play(init(0), "3")
+    and waited == update(play(init(0), "d"), 1, "t") and waited.path == "dt" and waited.beat == 1 and Str.contains(waited.event, "Waited a beat")
+    and restore(snapshot(waited)) == waited
+}
+
+# The view always carries the Goal line and the full button row; DANGER
+# appears for critical health, an adjacent monster, or a crowded floor, and
+# finished runs offer Next and Reset.
+expect {
+    fresh_view = view(init(0))
+    low_view = view(alone({ ..hero(0, 1, 1), hp: 50 }))
+    adjacent_view = view({ ..init(0), monsters: [{ x: 2, y: 1, hp: 1, kind: 0 }] })
+    crowd_view = view({ ..init(0), monsters: List.repeat({ x: 9, y: 9, hp: 1, kind: 0 }, 12) })
+    won_view = view({ ..init(0), phase: "won" })
+    lost_view = view({ ..init(0), phase: "lost" })
+    Str.contains(fresh_view, "Goal: reach the exit (>)") and !Str.contains(fresh_view, "DANGER:")
+    and Str.contains(fresh_view, "[Up][Left][Down][Right]") and Str.contains(fresh_view, "[FIRE][POTION]")
+    and Str.contains(fresh_view, "[1][2][3][4]") and Str.contains(fresh_view, "[Hint][Next][Reset]")
+    and Str.contains(low_view, "DANGER: health at or below 50")
+    and Str.contains(adjacent_view, "DANGER: monster adjacent")
+    and Str.contains(crowd_view, "DANGER: 12 or more monsters")
+    and Str.contains(won_view, "Goal:") and Str.contains(won_view, "[Next]") and Str.contains(won_view, "[Reset]")
+    and Str.contains(lost_view, "The dungeon claimed the party.") and Str.contains(lost_view, "[Next]") and Str.contains(lost_view, "[Reset]")
+}
+
+# Blocked presses each say why and stay on the tape; a successful move or
+# shot clears the stale message.
+expect {
+    wall = update(init(0), 1, "W")
+    moved_twice = play(init(0), "ss")
+    fired_twice = play(init(0), "ff")
+    no_potion = update(init(0), 1, "[POTION]")
+    shut_door = update(alone(hero(0, 6, 3)), 1, "d")
+    join_blocked = update(alone(hero(0, 1, 2)), 1, "J")
+    gen_blocked = update(alone(hero(0, 14, 1)), 1, "d")
+    foe_blocked = update({ ..alone(hero(0, 1, 1)), monsters: [{ x: 2, y: 1, hp: 1, kind: 0 }] }, 1, "d")
+    hero_blocked = play(init(0), "js")
+    cleared = update(wall, 1, "d")
+    Str.contains(wall.event, "Blocked by a wall") and wall.path == "w" and restore(snapshot(wall)) == wall
+    and Str.contains(moved_twice.event, "already moved this beat") and restore(snapshot(moved_twice)) == moved_twice
+    and Str.contains(fired_twice.event, "shot in flight") and fired_twice.path == "ff" and restore(snapshot(fired_twice)) == fired_twice
+    and Str.contains(no_potion.event, "holds no potion") and no_potion.path == "g"
+    and Str.contains(shut_door.event, "Locked door")
+    and Str.contains(join_blocked.event, "cannot join yet") and join_blocked.path == "j" and List.len(join_blocked.heroes) == 1
+    and Str.contains(gen_blocked.event, "Blocked by a generator")
+    and Str.contains(foe_blocked.event, "Blocked by a monster")
+    and Str.contains(hero_blocked.event, "Blocked by the other hero")
+    and cleared.event == "" and hero_spots(cleared) == [{ x: 2, y: 1 }] and update(wall, 1, "f").event == ""
+}
+
+# Reset retries the same seed and Next deals seed+1 (wrapping at 90), both
+# keeping the picked hero and player 2's seat on a short setup tape.
+expect {
+    run = play(init(5), "2jd.s")
+    retried = update(run, 1, "[Reset]")
+    nexted = update(run, 1, "N")
+    wrapped = update(init(89), 1, "[Next]")
+    retried.seed == 5 and retried.path == "2j" and retried.beat == 0 and retried.phase == "in_progress"
+    and retried.heroes == [hero(1, 1, 1), hero(2, 1, 2)] and restore(snapshot(retried)) == retried
+    and update(run, 1, "R") == retried and update(run, 1, "retry") == retried and update(run, 1, "restart") == retried
+    and nexted.seed == 6 and nexted.path == "2j" and nexted.heroes == retried.heroes and restore(snapshot(nexted)) == nexted
+    and update(run, 1, "next") == nexted and update(retried, 1, "n") == nexted
+    and wrapped.seed == 0 and wrapped.path == "1" and wrapped.heroes == [hero(0, 1, 1)]
+}
+
+# Losing to completion still offers a way on: Next deals seed 1 fresh and
+# Reset retries seed 0, both with the same hero and exact snapshots.
+expect {
+    idle = play(init(0), "s${dots(200)}")
+    nexted = update(idle, 1, "[Next]")
+    retried = update(idle, 1, "R")
+    idle.phase == "lost" and Str.contains(view(idle), "[Next]") and Str.contains(view(idle), "[Reset]")
+    and nexted.seed == 1 and nexted.path == "1" and nexted.beat == 0 and nexted.phase == "in_progress"
+    and nexted.heroes == [hero(0, 1, 1)] and restore(snapshot(nexted)) == nexted
+    and retried.seed == 0 and retried.path == "1" and retried.heroes == [hero(0, 1, 1)] and restore(snapshot(retried)) == retried
 }

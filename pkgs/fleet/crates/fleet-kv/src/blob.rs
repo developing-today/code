@@ -735,7 +735,8 @@ mod tests {
         let wanted = reference(b"bytes");
         let encoded = String::from_utf8(wanted.encode()).expect("utf8");
         for bad_locator in ["   ", "\t", "r2:objects/../secret", "../escape"] {
-            let tampered = encoded.replace("locator=r2:objects/abc", &format!("locator={bad_locator}"));
+            let tampered =
+                encoded.replace("locator=r2:objects/abc", &format!("locator={bad_locator}"));
             match KvBlobRefV1::decode(tampered.as_bytes()) {
                 Err(BlobError::MalformedRef("locator")) => {}
                 other => panic!("{bad_locator:?}: expected malformed locator, got {other:?}"),

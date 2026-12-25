@@ -418,10 +418,15 @@ html[data-id-theme][data-id-theme] body h2 {
 html[data-id-theme][data-id-theme] body .hero h2 {
   color: #fffdf2;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #106258;
 }
-html[data-id-theme][data-id-theme] body header a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  header
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #f9fff9;
 }
 html[data-id-theme][data-id-theme] body button.primary {

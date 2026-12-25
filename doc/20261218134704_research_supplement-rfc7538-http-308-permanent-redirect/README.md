@@ -31,4 +31,4 @@ RFC 7538 (subsequently incorporated into RFC 9110 Section 15.4.9) closes that ga
   2. Verify `308` without `Cache-Control` is eligible for heuristic caching, whereas `307` without `Cache-Control` is not.
   3. Verify `308` without a `Location` header does not loop or crash the redirect handler (returns the `308` response directly to caller).
   4. Verify `HEAD` requests receiving `308` preserve `HEAD` and expect zero response body bytes.
-- **Primary Source**: J. Reschke, *The Hypertext Transfer Protocol Status Code 308 (Permanent Redirect)*, RFC 7538, April 2015 -- https://www.rfc-editor.org/rfc/rfc7538
+- **Primary Source**: J. Reschke, _The Hypertext Transfer Protocol Status Code 308 (Permanent Redirect)_, RFC 7538, April 2015 -- https://www.rfc-editor.org/rfc/rfc7538

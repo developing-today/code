@@ -3,7 +3,7 @@
 - **Batch**: `21513-b664` (`offset-producer-seat`)
 - **Track / Cells**: Track H (`H877-H879`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9643, *YANG Groupings for TCP Clients and TCP Servers* (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9643/
+- **Primary Source**: IETF RFC 9643, _YANG Groupings for TCP Clients and TCP Servers_ (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9643/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary

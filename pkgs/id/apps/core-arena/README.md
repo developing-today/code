@@ -47,24 +47,58 @@ Relay nodes grant `+1` control point per owned node at the end of every tick.
 Matches run up to `40` ticks or until either side is eliminated or hits `25`
 control points with a lead.
 
+**Goal / ladder:** win a tier to unlock the next (tiers start locked above
+your best clear); `next` after a win advances, after a loss/draw it retries
+the same tier, always keeping your script. Beating Tier 5 starts escalating
+endless rematches: every Tier 5 win adds `+1` HP to each rival bot (capped
+`+10`, kept through `reset`/`rival`, cleared only by `wipe`) and `+50` score
+per endless level. The view shows a `GOAL:` line, score, and `DANGER:`/
+`CLOSE:` feedback (low HP, empty script, rival near `25` control, late and
+behind on control, or you near a control win).
+
 ## Commands
 
+Script edits (`prog clear|add|preset|load`, `preset`) reset the arena for
+the current tier and say so; the tier, unlocks, history, and endless level
+are kept. Extra words are rejected with a usage notice (so `wipe foo` does
+not wipe), as are `step 0` / `step 51+`, empty input, and commands
+containing `|` (the snapshot separator; explained, never logged).
+
 - `prog clear` — clear your bot script
-- `prog add <op>` — append one instruction (e.g. `prog add IF_SEEN FIRE E`)
-- `prog preset <hunter|fortress|hacker|swarmer>` — load a built-in script preset
+- `prog add <op>` — append one instruction (e.g. `prog add IF_SEEN FIRE E`;
+  directions also accept `north|east|south|west|up|right|down|left`)
+- `prog preset [hunter|fortress|hacker|swarmer]` — load a preset; bare cycles
 - `prog load <op1;op2;...>` — import a shareable semicolon-separated script
 - `prog export` — display the shareable plain-text script and graph record label
-- `rival <1-5>` — switch AI rival tier (1–5) and reset the arena
-- `step` / `step <n>` — execute 1 (or `n`, up to 50) simulation ticks
+- `preset [name]` — same as `prog preset`; bare `[Preset]` cycles presets
+- `rival [1-5]` — switch to an unlocked AI rival tier and reset the arena;
+  bare `[Rival]` cycles unlocked tiers (explains itself while Tier 2 is locked)
+- `step` / `step <n>` — execute 1 (or `n`, 1–50) simulation ticks
 - `run` — execute the battle to completion
 - `reset` / `new` — restart the current rival tier keeping script, overlay, and history
+- `next` — after match end: win advances a tier (Tier 5 = escalating endless
+  rematch), loss/draw retries the same tier; mid-match it explains itself.
+  `step`/`run` after match end likewise prompt `[Next]`/`[Reset]`
 - `replay` — toggle the simultaneous multi-bot replay overlay view
 - `replay tick <n>` — seek the overlay playhead to tick `n`
 - `history` — display match ledger summary (win rate, nemesis bot, best clear ticks)
 - `arena` — switch back to the live arena view
-- `records` — (stdio) print full JSON record (`app_result`, `overlay`, `history`)
-- `help` / `?` — show command summary
-- `wipe` — hard reset to `init(seed)`
+- `records` — (stdio) print full JSON record (`app_result`, `overlay`, `history`);
+  elsewhere it explains that it is stdio-only
+- `help` / `?` — show goal + command summary
+- `wipe` — hard reset to `init(seed)` (script, unlocks, history, endless level)
+
+Word aliases: `play|fight|battle|go` = `run`, `turn` = `step`,
+`continue|rematch` = `next`, `restart|retry|again` = `reset`,
+`script|program|bot` = `prog`, `loadout|build` = `preset`,
+`opponent|tier|level|difficulty` = `rival`, `ledger` = `history`,
+`board|map` = `arena`, `playback` = `replay`, `commands|menu` = `help`.
+
+Declared buttons are state-aware and send exactly these commands:
+in-match `[Step] [Run] [Preset] [Reset] [Help]` (plus `[Rival]` once a
+second tier is unlocked), match-over `[Next] [Reset] [Preset] [Replay]
+[History] [Help]` (no dead Step/Run), and replay/history views lead with
+`[Arena]`. Bracketed and bare button words parse identically.
 
 ## Example Bot Scripts
 
@@ -103,7 +137,7 @@ MOVE E;FIRE E;MOVE E;FIRE E;HACK;MOVE N;FIRE E;MOVE S;FIRE E
 ## Verification
 
 ```sh
-# Run the 42 inline `expect` tests in game/Game.roc
+# Run the 50 inline `expect` tests in game/Game.roc
 roc test game/main.roc
 bash web/build.sh
 python3 -I ../../scripts/roc_app_census.py --check --app core-arena
@@ -115,7 +149,7 @@ python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & mode**: `default_surface = "text"`, `line_mode = true`
 - **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns empty subscriptions and requests; graph overlay/record labels are serialized purely in `records`)
-- **Snapshots**: `snapshot` / `restore` serialize and replay pipe-delimited `CA1|<seed>[|<cmd>...]` command logs
+- **Snapshots**: `snapshot` / `restore` serialize and replay pipe-delimited `CA1|<seed>[|<cmd>...]` command logs (unchanged format; aliases/buttons/endless level replay from the raw logged lines; `records` JSON additively gains `endless_level`)
 ## Build and test
 From `pkgs/id/apps/core-arena` inside `nix develop ./pkgs/id`:
 Note: `program/main.roc` and `stdio/main.roc` are present, while only `web/build.sh` is currently checked in (`program/build.sh` and `stdio/build.sh` are not yet present).

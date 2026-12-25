@@ -26,8 +26,9 @@ class TotpGuardTest(unittest.TestCase):
         self.assertTrue(validate(dict(_good(), window_steps=5)))
 
     def test_unbounded_rate_limit_flagged(self):
-        self.assertTrue(validate(
-            dict(_good(), max_attempts_per_account_per_window=None)))
+        self.assertTrue(
+            validate(dict(_good(), max_attempts_per_account_per_window=None))
+        )
 
     def test_attempt_past_limit_flagged(self):
         self.assertTrue(validate(dict(_good(), attempts_in_window=99)))

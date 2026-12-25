@@ -51,10 +51,10 @@ Primary references:
    `File::sync_data()` to avoid unnecessary metadata flushes on each commit.
 3. **Never Ignore `close()` / `sync_all()` Errors**: Check and surface I/O errors
    explicitly rather than relying on `Drop`, which silently discards write/close errors.
-| Primitive | Semantics | Important Caveats |
-| --- | --- | --- |
-| **`File::sync_all()`** | Synchronizes both file data and file metadata to storage (`fsync`) | Use when durability errors must be explicitly detected and handled |
-| **`File::sync_data()`** | Synchronizes file content without necessarily flushing non-essential metadata (`fdatasync`) | Reduces disk operations for append-only WAL writes; some platforms fall back to `sync_all` |
-| **`NamedTempFile::with_prefix_in(prefix, dir)` + `persist(path)`** | Creates a temp file in the target directory and atomically replaces `path` via rename | Cannot persist across different filesystems; **neither file contents nor containing directory are synchronized** by `persist` |
-| **`BufWriter` + `File`** | `std::fs::File` does not buffer reads/writes; wrap in `BufWriter` for many small writes | Always call `flush()` on `BufWriter` *before* `sync_all()` so user-space buffers reach the kernel first |
-   `tmp.as_file().sync_all()?` *before* calling `persist` so the new inode's data
+   | Primitive | Semantics | Important Caveats |
+   | --- | --- | --- |
+   | **`File::sync_all()`** | Synchronizes both file data and file metadata to storage (`fsync`) | Use when durability errors must be explicitly detected and handled |
+   | **`File::sync_data()`** | Synchronizes file content without necessarily flushing non-essential metadata (`fdatasync`) | Reduces disk operations for append-only WAL writes; some platforms fall back to `sync_all` |
+   | **`NamedTempFile::with_prefix_in(prefix, dir)` + `persist(path)`** | Creates a temp file in the target directory and atomically replaces `path` via rename | Cannot persist across different filesystems; **neither file contents nor containing directory are synchronized** by `persist` |
+   | **`BufWriter` + `File`** | `std::fs::File` does not buffer reads/writes; wrap in `BufWriter` for many small writes | Always call `flush()` on `BufWriter` _before_ `sync_all()` so user-space buffers reach the kernel first |
+   `tmp.as_file().sync_all()?` _before_ calling `persist` so the new inode's data

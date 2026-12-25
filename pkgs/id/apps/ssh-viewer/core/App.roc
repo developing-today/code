@@ -1260,10 +1260,7 @@ trim_end_idx = |bytes, end|
     if end == 0 { 0 } else if RocText.byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_ascii_bytes(Str.to_utf8(s)))
-
-lowercase_ascii_bytes : List(U8) -> List(U8)
-lowercase_ascii_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 # --- Unit Expect Tests -----------------------------------------------------
 

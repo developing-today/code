@@ -36,7 +36,15 @@
  * Launchpad user is byte-identical to v4/v5, so the unscoped
  * paths keep their keys.
  */
-import { isCeiling, isLaunchpadUser, MODEL_REV, normalizeCorpora, VEC_TABLE, type Ceiling, type DisclosureContext } from "./space";
+import {
+  isCeiling,
+  isLaunchpadUser,
+  MODEL_REV,
+  normalizeCorpora,
+  VEC_TABLE,
+  type Ceiling,
+  type DisclosureContext,
+} from "./space";
 
 export const KEY_SCHEMA = 4;
 
@@ -85,9 +93,7 @@ export function keyMaterial(parts: KeyParts): string {
     return JSON.stringify({
       v: LAUNCHPAD_KEY_SCHEMA,
       launchpad_user: parts.launchpadUser,
-      ...(parts.tenant === undefined
-        ? {}
-        : { tenant: parts.tenant, policy_epoch: parts.policyEpoch }),
+      ...(parts.tenant === undefined ? {} : { tenant: parts.tenant, policy_epoch: parts.policyEpoch }),
       q: parts.q,
       ceiling: parts.ceiling,
       context: parts.context,

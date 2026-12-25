@@ -27,4 +27,5 @@ Instead of mandating fixed URI layouts, protocol designers should use:
 ## Security Implications (Section 4)
 
 Assuming a hardcoded path segment or query parameter has special security meaning creates **false positives and namespace confusion** on sites that already use those strings for unrelated application functionality (see also RFC 6943). Respecting URI ownership prevents unintended feature activation and deployment collisions.
-- **Primary Source**: M. Nottingham, *RFC 8820: URI Design and Ownership* (Best Current Practice, BCP 190, June 2020; obsoletes RFC 7320; updates RFC 3986): https://www.rfc-editor.org/info/rfc8820/
+
+- **Primary Source**: M. Nottingham, _RFC 8820: URI Design and Ownership_ (Best Current Practice, BCP 190, June 2020; obsoletes RFC 7320; updates RFC 3986): https://www.rfc-editor.org/info/rfc8820/

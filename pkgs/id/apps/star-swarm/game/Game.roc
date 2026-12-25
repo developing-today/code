@@ -6,7 +6,8 @@ import lib.Term
 # Star Swarm — a Galaga-inspired formation shooter in pure Roc.
 #
 # A single pilot defends a 48x22 deep-space sector against escalating waves of
-# Drones (escorts, armored on waves 5+), Wasps (sine/spiral dive-bombers), and
+# Drones (escorts, armored 2 HP on waves 5+, 3 HP on waves 10+), Wasps
+# (sine/spiral dive-bombers), and
 # Flagship Commanders (2-HP leaders that rally escorts and fire Tractor Beams).
 # Getting caught in a Tractor Beam with a reserve ship attaches your ship above
 # the Flagship; destroying that Flagship rescues it into Dual-Fighter mode
@@ -19,13 +20,37 @@ import lib.Term
 #   - Swarm Queen boss waves (every 4th wave: 4, 8, 12, ...):
 #     multi-phase boss with spread/fan volleys and Drone reinforcements.
 #
-# Controls:
-#   Left / Right / A / D   Move ship (1-2 cols per step, clamped in bounds)
-#   Space / Up / J / Z / F Fire laser (twin lasers in Dual-Fighter mode)
-#   X / K / EMP            Overdrive EMP (clears bullets, damages swoopers)
+# Goal: clear the Wave 8 Swarm Queen for CAMPAIGN CLEAR (+2000 campaign
+# bonus), then [Next] continues into endless escalating waves or [Restart]
+# starts a new run keeping best score. Losing the last ship is game over.
+#
+# Controls (keys, typed words, and the on-screen button row all drive the
+# same commands; word commands are case-insensitive and may be bracketed,
+# e.g. "Next", "next", and "[Next]" are identical):
+#   Left / Right / A / D   Move ship (2 cols per step, clamped in bounds)
+#   Space / Up / W / J / Z / F / Shoot
+#                          Fire laser (twin lasers in Dual-Fighter mode)
+#   X / K / S / Down / EMP Overdrive EMP (clears bullets, damages swoopers)
+# Typed words are normalised (case, surrounding spaces/brackets, and one
+# trailing ! or . are ignored: " Left ", "[left]", and "fire!" all work),
+# and unknown words/phrases never misfire as per-char keys. Imminent
+# threats override the status line with a named DANGER warning (tractor
+# beam charging/active, incoming fire, diver inbound, last ship).
 #   P / Pause              Toggle pause (freezes ticks and clock subscription)
 #   H / ? / Help           Toggle full legend and controls overlay
-#   R / Enter / Next       Advance cleared wave or restart keeping best score
+#   I / Hint               State-aware tactical hint (goal, rescue, boss...)
+#   C / Challenge          Arcade-quarter jump to the next challenge/boss
+#                          stage (from a fresh start, a cleared wave, or
+#                          game over; mid-wave it only reports where it is)
+#   R / Enter / N / Next   Advance cleared wave or restart keeping best score
+#   Restart / Resume       New run keeping best score / leave pause or help
+# State-aware button row (second-to-last frame row), e.g. while playing:
+#   [Left] [Fire] [Right] [EMP] [Hint] [Help]
+#   won:    [Next] [Challenge] [Restart] [Help]
+#   lost:   [Restart] [Challenge] [Hint] [Help]
+#   paused: [Resume] [Hint] [Restart] [Help]
+#   help:   [Help] [Hint] [Resume] [Restart] (won/lost swap in [Next]/
+#           [Challenge]; every offered button does something in its state)
 
 Enemy : {
     id : U64,
@@ -422,7 +447,7 @@ make_enemy = |id, kind, hp, x, y, state, dive_dir| {
 
 build_formation_wave : U64 -> List(Enemy)
 build_formation_wave = |wave| {
-    drone_hp = if wave >= 5 { 2 } else { 1 }
+    drone_hp = if wave >= 10 { 3 } else if wave >= 5 { 2 } else { 1 }
     flagships = [
         make_enemy(1, kind_flagship, 2, 18, 2, st_formation, 0),
         make_enemy(2, kind_flagship, 2, 30, 2, st_formation, 1),
@@ -592,26 +617,194 @@ update = |model, _pid, ev| {
 }
 
 input : Model, Str -> Model
-input = |model, ev|
-    if ev == "left" {
+input = |model, ev| {
+    # Word commands first, normalised (see normalize_command), so the
+    # button deck, text box, and Quake-style terminal all drive the same
+    # commands. They must never fall through to per-char key parsing:
+    # typed "Next" used to fire the EMP (x), "Help" paused (p), and
+    # "fire!"/"move left" restarted the run (r) and fired (space/f).
+    cmd = normalize_command(ev)
+    if cmd == "left" or cmd == "arrowleft" or cmd == "moveleft" or cmd == "goleft" {
         apply_key(model, Left)
-    } else if ev == "right" {
+    } else if cmd == "right" or cmd == "arrowright" or cmd == "moveright" or cmd == "goright" {
         apply_key(model, Right)
-    } else if ev == "fire" or ev == "space" {
+    } else if cmd == "fire" or cmd == "shoot" or cmd == "laser" or cmd == "space" or cmd == "arrowup" {
         apply_key(model, Up)
-    } else if ev == "emp" or ev == "bomb" {
+    } else if cmd == "emp" or cmd == "bomb" or cmd == "down" or cmd == "arrowdown" {
         trigger_emp(model)
-    } else if ev == "pause" or ev == "p" or ev == "P" {
+    } else if cmd == "pause" or cmd == "p" {
         toggle_pause(model)
-    } else if ev == "help" or ev == "h" or ev == "H" or ev == "?" {
+    } else if cmd == "resume" {
+        resume_game(model)
+    } else if cmd == "help" or cmd == "h" or cmd == "?" {
         toggle_help(model)
-    } else if ev == "next" or ev == "enter" {
-        advance_after_end(model)
-    } else if ev == "restart" or ev == "reset" {
+    } else if cmd == "hint" or cmd == "tip" {
+        show_hint(model)
+    } else if cmd == "challenge" {
+        challenge_command(model)
+    } else if cmd == "next" or cmd == "enter" or cmd == "continue" {
+        # Mirror the Enter key: from the help overlay mid-wave this
+        # closes the overlay instead of silently doing nothing.
+        if model.show_help and model.phase != "won" and model.phase != "lost" {
+            { ..model, show_help: Bool.False }
+        } else {
+            advance_after_end(model)
+        }
+    } else if cmd == "restart" or cmd == "reset" {
         restart_game(model)
+    } else if cmd == "escape" or cmd == "esc" {
+        if model.show_help {
+            { ..model, show_help: Bool.False }
+        } else {
+            toggle_pause(model)
+        }
+    } else if is_word_command(ev) {
+        # Unknown typed word/phrase: say so instead of misfiring its
+        # letters as keys.
+        {
+            ..model,
+            show_help: Bool.False,
+            banner: "UNKNOWN COMMAND - TRY [Help]",
+            banner_ticks: 18,
+            cues: add_cue(model.cues, "hit"),
+        }
     } else {
         List.fold(Key.parse(ev), model, apply_key)
     }
+}
+
+## Normalise a typed/button command: lowercase, drop spaces/tabs anywhere
+## ("move left" -> "moveleft"), strip one surrounding [] pair ("[Left]"),
+## and drop one trailing ! or . ("fire!"). Single keys pass through
+## unchanged in effect ("a" -> "a", " " -> "" for Key.parse to fire).
+normalize_command : Str -> Str
+normalize_command = |ev| {
+    lowered = List.map(Str.to_utf8(ev), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    trimmed = List.keep_if(lowered, |b| b != 32 and b != 9)
+    unbracketed = if List.len(trimmed) >= 2 and first_byte_is(trimmed, 91) and last_byte_is(trimmed, 93) {
+        List.sublist(trimmed, { start: 1, len: List.len(trimmed) - 2 })
+    } else {
+        trimmed
+    }
+    core = if last_byte_is(unbracketed, 33) or last_byte_is(unbracketed, 46) {
+        List.sublist(unbracketed, { start: 0, len: List.len(unbracketed) - 1 })
+    } else {
+        unbracketed
+    }
+    match Str.from_utf8(core) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}
+
+first_byte_is : List(U8), U8 -> Bool
+first_byte_is = |bytes, want|
+    match List.first(bytes) {
+        Ok(b) => b == want
+        Err(_) => Bool.False
+    }
+
+last_byte_is : List(U8), U8 -> Bool
+last_byte_is = |bytes, want|
+    match List.last(bytes) {
+        Ok(b) => b == want
+        Err(_) => Bool.False
+    }
+
+## True for a multi-char alphabetic input (a typed word/phrase we do not
+## know, punctuation and spaces included), as opposed to a single key or
+## a raw escape sequence (first byte ESC) for Key.parse.
+is_word_command : Str -> Bool
+is_word_command = |ev| {
+    bytes = Str.to_utf8(ev)
+    List.len(bytes) > 1
+    and !first_byte_is(bytes, 27)
+    and List.any(bytes, |b| (b >= 65 and b <= 90) or (b >= 97 and b <= 122))
+}
+
+resume_game : Model -> Model
+resume_game = |model|
+    if model.phase == "paused" {
+        { ..model, paused: Bool.False, phase: "playing", show_help: Bool.False }
+    } else if model.show_help {
+        { ..model, show_help: Bool.False }
+    } else {
+        model
+    }
+
+## Next challenge/boss wave strictly after `wave` (specials at 3,4,6,8,9,12..,
+## so one of wave+1..wave+3 always qualifies; wave is clamped on restore).
+next_special_wave : U64 -> U64
+next_special_wave = |wave|
+    if stage_kind_for_wave(wave + 1) != "formation" {
+        wave + 1
+    } else if stage_kind_for_wave(wave + 2) != "formation" {
+        wave + 2
+    } else {
+        wave + 3
+    }
+
+## [Challenge]: arcade-quarter jump straight to the next challenge/boss
+## stage. Allowed from a fresh start (Wave 1, no score yet), from a cleared
+## wave (keeping score/lives, as a choice against sequential [Next]), and
+## from game over (fresh run into the Wave 3 bonus stage). Mid-wave it
+## never skips the fight; it reports where the challenge stage is instead.
+challenge_command : Model -> Model
+challenge_command = |model|
+    if model.phase == "lost" {
+        start_wave(restart_game(model), 3, add_cue([], "levelup"))
+    } else if model.phase == "won" {
+        start_wave(model, next_special_wave(model.wave), add_cue([], "levelup"))
+    } else if (model.phase == "playing" or model.phase == "paused") and model.wave == 1 and model.score == 0 and model.kills == 0 {
+        start_wave(model, 3, add_cue([], "levelup"))
+    } else {
+        {
+            ..model,
+            show_help: Bool.False,
+            banner: "CHALLENGE AT W${next_special_wave(model.wave).to_str()} - CLEAR THIS WAVE FIRST",
+            banner_ticks: 30,
+            cues: add_cue(model.cues, "hit"),
+        }
+    }
+
+## [Hint]: state-aware tactical hint in the banner. Pure feedback: it never
+## moves the ship, spends a charge, or changes score/lives/enemies.
+show_hint : Model -> Model
+show_hint = |model| {
+    divers = List.len(List.keep_if(model.enemies, |e| e.state == st_dive or e.state == st_beam))
+    text = if model.phase == "won" {
+        if model.wave == 8 {
+            "HINT: [Next] ENDLESS, [Restart] NEW RUN"
+        } else {
+            "HINT: [Next] NEXT WAVE, [Challenge] BONUS/BOSS"
+        }
+    } else if model.phase == "lost" {
+        "HINT: [Restart] RETRY OR [Challenge] BONUS RUN"
+    } else if model.phase == "paused" {
+        "HINT: [Resume] TO FLY, [Help] FOR LEGEND"
+    } else if model.captured_active {
+        "HINT: SHOOT {V} FLAGSHIP TO RESCUE DUAL FIGHTER"
+    } else if model.stage_kind == "challenge" {
+        "HINT: CLEAR ALL 12 FLYERS FOR PERFECT +1000"
+    } else if model.stage_kind == "boss" and model.boss_phase >= 2 {
+        "HINT: [EMP] CLEARS QUEEN FAN - KEEP MOVING"
+    } else if model.stage_kind == "boss" {
+        "HINT: HIT QUEEN <Q^Q>, DODGE SPREAD, SAVE [EMP]"
+    } else if model.lives <= 1 {
+        "HINT: LAST SHIP - DODGE, [EMP] WHEN SWARMED"
+    } else if model.emp_charges > 0 and divers >= 2 {
+        "HINT: DIVERS INBOUND - [EMP] HITS SWOOPERS"
+    } else {
+        "HINT: GOAL CLEAR W8 QUEEN - A/D MOVE, SPACE FIRE"
+    }
+    {
+        ..model,
+        show_help: Bool.False,
+        banner: text,
+        banner_ticks: 36,
+        cues: add_cue(model.cues, "pickup"),
+    }
+}
 
 toggle_pause : Model -> Model
 toggle_pause = |model|
@@ -638,6 +831,9 @@ apply_key = |model, key|
             } else {
                 restart_game(model)
             }
+        Char("c") | Char("C") => challenge_command(model)
+        Char("n") | Char("N") => advance_after_end(model)
+        Char("i") | Char("I") => show_hint(model)
         Enter =>
             if model.phase == "won" or model.phase == "lost" {
                 advance_after_end(model)
@@ -651,8 +847,8 @@ apply_key = |model, key|
                 match key {
                     Left | Char("a") | Char("A") => move_player(model, 0)
                     Right | Char("d") | Char("D") => move_player(model, 1)
-                    Up | Char(" ") | Char("j") | Char("J") | Char("z") | Char("Z") | Char("f") | Char("F") => fire(model)
-                    Char("x") | Char("X") | Char("k") | Char("K") => trigger_emp(model)
+                    Up | Char(" ") | Char("w") | Char("W") | Char("j") | Char("J") | Char("z") | Char("Z") | Char("f") | Char("F") => fire(model)
+                    Char("x") | Char("X") | Char("k") | Char("K") | Char("s") | Char("S") => trigger_emp(model)
                     _ => model
                 }
             } else {
@@ -708,7 +904,13 @@ fire = |model|
         active = count_player_bullets(model.bullets)
         cap = player_bullet_cap(model)
         if active >= cap {
-            model
+            # Feedback instead of a silent dead trigger (never clobber a
+            # live banner such as a capture warning).
+            if model.banner == "" {
+                { ..model, banner: "LASERS RECHARGING...", banner_ticks: 6 }
+            } else {
+                model
+            }
         } else {
             spawn_y = player_row - 1
             shots = if model.dual_fighter and active + 2 <= cap {
@@ -732,8 +934,15 @@ fire = |model|
 
 trigger_emp : Model -> Model
 trigger_emp = |model|
-    if model.phase != "playing" or model.paused or model.show_help or model.emp_charges == 0 {
+    if model.phase != "playing" or model.paused or model.show_help {
         model
+    } else if model.emp_charges == 0 {
+        {
+            ..model,
+            banner: "NO EMP CHARGES - GRAB [E] PICKUP",
+            banner_ticks: 18,
+            cues: add_cue(model.cues, "hit"),
+        }
     } else if model.stage_kind == "challenge" {
         {
             ..model,
@@ -1087,7 +1296,7 @@ apply_player_hit = |model|
                 combo_timer: 0,
                 bullets: kept_bullets,
                 phase: if next_lives == 0 { "lost" } else { model.phase },
-                banner: if next_lives == 0 { "GAME OVER - R TO RESTART" } else { "SHIP HIT! INVULNERABLE" },
+                banner: if next_lives == 0 { "GAME OVER - R TO RESTART" } else if next_lives == 1 { "DANGER: LAST SHIP - DODGE OR [EMP]!" } else { "SHIP HIT! INVULNERABLE" },
                 banner_ticks: if next_lives == 0 { 999 } else { 14 },
                 cues: add_cue(model.cues, "hurt"),
             },
@@ -1310,9 +1519,9 @@ maybe_launch_attack = |model|
         model
     } else {
         rng = xorshift(model.rng)
-        cadence = if model.wave >= 6 { 5 } else if model.wave >= 3 { 6 } else { 8 }
+        cadence = if model.wave >= 12 { 4 } else if model.wave >= 6 { 5 } else if model.wave >= 3 { 6 } else { 8 }
         active_divers = List.len(List.keep_if(model.enemies, |e| e.state == st_dive or e.state == st_beam))
-        max_divers = if model.wave >= 5 { 4 } else { 3 }
+        max_divers = if model.wave >= 9 { 5 } else if model.wave >= 5 { 4 } else { 3 }
         if model.ticks % cadence == 0 and active_divers < max_divers {
             pool = List.keep_if(model.enemies, |e| e.state == st_formation and e.kind != kind_queen)
             if List.is_empty(pool) {
@@ -1367,10 +1576,21 @@ resolve_tractor_beam = |model|
             Err(_) => model
             Ok(captor_id) =>
                 if model.shield_ticks > 0 {
+                    # Cancelling the beam matters: leaving it live let it
+                    # capture anyway once the 10 invuln ticks expired
+                    # (the beam runs 16), shield or no shield.
+                    cancelled = List.map(model.enemies, |e| {
+                        if e.id == captor_id {
+                            { ..e, state: st_return, phase_tick: 0 }
+                        } else {
+                            e
+                        }
+                    })
                     {
                         ..model,
                         shield_ticks: 0,
                         invuln_ticks: 10,
+                        enemies: cancelled,
                         banner: "SHIELD BLOCKED TRACTOR BEAM!",
                         banner_ticks: 14,
                         cues: add_cue(model.cues, "hit"),
@@ -1476,7 +1696,7 @@ check_boss_phase = |model|
                         ..model,
                         boss_phase: 2,
                         enemies: List.concat(model.enemies, extra_drones),
-                        banner: "SWARM QUEEN ENRAGED! PHASE 2",
+                        banner: "DANGER: SWARM QUEEN ENRAGED! PHASE 2",
                         banner_ticks: 22,
                         cues: add_cue(model.cues, "boss"),
                     }
@@ -1491,15 +1711,20 @@ check_wave_end = |model|
     if model.phase != "playing" or !List.is_empty(model.enemies) {
         model
     } else {
+        # Campaign finish line: clearing the Wave 8 Queen pays a one-off
+        # campaign bonus; [Next] then continues into endless waves.
+        campaign = model.stage_kind == "boss" and model.wave == 8
         bonus = if model.stage_kind == "challenge" {
             perfect = if model.wave_total > 0 and model.wave_kills >= model.wave_total { 1000 } else { 0 }
             model.wave_kills * 50 + perfect
         } else {
-            200 * model.wave
+            200 * model.wave + (if campaign { 2000 } else { 0 })
         }
         next_score = model.score + bonus
         next_lives = if model.stage_kind != "challenge" and model.lives < max_lives { model.lives + 1 } else { model.lives }
-        banner = if model.stage_kind == "challenge" and model.wave_total > 0 and model.wave_kills >= model.wave_total {
+        banner = if campaign {
+            "CAMPAIGN CLEAR +${bonus.to_str()}! NEXT=ENDLESS"
+        } else if model.stage_kind == "challenge" and model.wave_total > 0 and model.wave_kills >= model.wave_total {
             "PERFECT CHALLENGE! +${bonus.to_str()} - ENTER NEXT"
         } else if model.stage_kind == "challenge" {
             "CHALLENGE DONE! +${bonus.to_str()} - ENTER NEXT"
@@ -1570,7 +1795,7 @@ frame = |model| {
     hud = "SC ${model.score.to_str()} HI ${model.best_score.to_str()} LV ${model.lives.to_str()} W${model.wave.to_str()} EMP ${model.emp_charges.to_str()} x${max_u64(1, model.combo).to_str()}"
     with_hud = Screen.put_text(flashed, 0, 0, hud, { fg: 231, bg: 0, bold: Bool.True })
     status = build_status_line(model)
-    status_color = if model.stage_kind == "boss" { 196 } else if model.stage_kind == "challenge" { 226 } else { 45 }
+    status_color = if Str.contains(status, "DANGER") { 196 } else if model.stage_kind == "boss" { 196 } else if model.stage_kind == "challenge" { 226 } else { 45 }
     with_status = Screen.put_text(with_hud, 0, 1, status, { fg: status_color, bg: 0, bold: Bool.True })
     with_beams = List.fold(model.enemies, with_status, draw_tractor_beam)
     with_enemies = List.fold(model.enemies, with_beams, |scr, enemy| draw_enemy(scr, enemy, model.boss_phase >= 2))
@@ -1578,8 +1803,9 @@ frame = |model| {
     with_bullets = List.fold(model.bullets, with_pickups, draw_bullet)
     with_sparks = List.fold(model.sparks, with_bullets, |scr, sp| Screen.put_text(scr, sp.x, 2 + sp.y, "*", { fg: sp.color, bg: 0, bold: Bool.True }))
     with_player = draw_player(with_sparks, model)
+    with_buttons = Screen.put_text(with_player, 0, frame_height - 2, button_row(model), { fg: 226, bg: 0, bold: Bool.True })
     legend = "A/D:Move Spc:Fire X:EMP P:Pause H:Help R:Restart"
-    with_legend = Screen.put_text(with_player, 0, frame_height - 1, legend, { fg: 245, bg: 0, bold: Bool.False })
+    with_legend = Screen.put_text(with_buttons, 0, frame_height - 1, legend, { fg: 245, bg: 0, bold: Bool.False })
     if model.show_help {
         draw_help_overlay(with_legend)
     } else if model.phase == "paused" {
@@ -1593,9 +1819,57 @@ frame = |model| {
     }
 }
 
+## Declared, state-aware button row for the default-controls deck. Every
+## label is also a typed command (see `input`), bracketed or not, so the
+## buttons, text box, and Quake-style terminal all drive the same actions.
+button_row : Model -> Str
+button_row = |model|
+    if model.show_help {
+        # Every offered button must work in this state: [Next] is dead
+        # mid-wave, so playing/paused help offers [Resume] (closes the
+        # overlay / unpauses) and only won/lost swap in their advance.
+        if model.phase == "won" {
+            "[Help] [Hint] [Next] [Restart]"
+        } else if model.phase == "lost" {
+            "[Help] [Hint] [Restart] [Challenge]"
+        } else {
+            "[Help] [Hint] [Resume] [Restart]"
+        }
+    } else if model.phase == "won" {
+        "[Next] [Challenge] [Restart] [Help]"
+    } else if model.phase == "lost" {
+        "[Restart] [Challenge] [Hint] [Help]"
+    } else if model.phase == "paused" {
+        "[Resume] [Hint] [Restart] [Help]"
+    } else {
+        "[Left] [Fire] [Right] [EMP] [Hint] [Help]"
+    }
+
+## Named imminent-threat warning for the status line, derived purely
+## from state (no snapshot change). "" when nothing is about to hit.
+danger_warning : Model -> Str
+danger_warning = |model|
+    if model.phase != "playing" or model.paused or model.show_help or model.stage_kind == "challenge" {
+        ""
+    } else if !model.dual_fighter and !model.captured_active and List.any(model.enemies, |e| e.state == st_beam and e.phase_tick < 2) {
+        "DANGER: TRACTOR BEAM CHARGING - MOVE!"
+    } else if !model.dual_fighter and !model.captured_active and List.any(model.enemies, |e| e.state == st_beam and abs_diff(e.x, model.player_x) <= 2) {
+        "DANGER: TRACTOR BEAM - MOVE OFF BEAM!"
+    } else if List.any(model.bullets, |b| b.from_enemy and b.y + 3 >= player_row and b.y <= player_row and hits_player_span(b.x, model.player_x, model.dual_fighter)) {
+        "DANGER: INCOMING FIRE - MOVE!"
+    } else if List.any(model.enemies, |e| e.state == st_dive and e.y + 4 >= player_row and abs_diff(e.x, model.player_x) <= 3) {
+        "DANGER: DIVER INBOUND - MOVE OR [EMP]!"
+    } else if model.lives <= 1 and List.any(model.enemies, |e| e.state == st_dive or e.state == st_beam) {
+        "DANGER: LAST SHIP - DODGE, SAVE [EMP]!"
+    } else {
+        ""
+    }
+
 build_status_line : Model -> Str
 build_status_line = |model|
-    if model.banner != "" {
+    if danger_warning(model) != "" {
+        danger_warning(model)
+    } else if model.banner != "" {
         model.banner
     } else {
         flags = Str.concat(
@@ -1612,6 +1886,8 @@ build_status_line = |model|
             }
         } else if model.stage_kind == "challenge" {
             "CHALLENGE ${model.wave_kills.to_str()}/${model.wave_total.to_str()} (SAFE)"
+        } else if flags == "" {
+            "LEFT ${List.len(model.enemies).to_str()} GOAL:CLEAR W8 QUEEN"
         } else {
             "LEFT ${List.len(model.enemies).to_str()}"
         }
@@ -1719,14 +1995,16 @@ draw_help_overlay = |scr| {
     c = { fg: 231, bg: 0, bold: Bool.False }
     h = { fg: 226, bg: 0, bold: Bool.True }
     b1 = Screen.put_text(b, 5, 6, "Controls: A/D or Arrows = Move Ship", h)
-    b2 = Screen.put_text(b1, 5, 7, "Spc/Up/J/Z/F = Fire | X/K = EMP Bomb", c)
+    b2 = Screen.put_text(b1, 5, 7, "Spc/Up/W/J/Z/F=Fire | X/K/S=EMP", c)
     b3 = Screen.put_text(b2, 5, 8, "P = Pause | H/? = Help | R = Restart", c)
-    b4 = Screen.put_text(b3, 5, 10, "<o> Drone (50) [=] Shield Drone (2HP)", { fg: 46, bg: 0, bold: Bool.False })
+    bg = Screen.put_text(b3, 5, 9, "Goal: clear Wave 8 Swarm Queen", h)
+    b4 = Screen.put_text(bg, 5, 10, "<o> Drone (50) [=] Shield Drone (2HP)", { fg: 46, bg: 0, bold: Bool.False })
     b5 = Screen.put_text(b4, 5, 11, "\\W/ Wasp (80)  {V} Flagship (150)", { fg: 208, bg: 0, bold: Bool.False })
     b6 = Screen.put_text(b5, 5, 12, "<Q^Q> Swarm Queen Boss (Wave 4/8/..)", { fg: 201, bg: 0, bold: Bool.True })
     b7 = Screen.put_text(b6, 5, 13, "|:| Beam captures ship -> kill rescues", { fg: 51, bg: 0, bold: Bool.False })
     b8 = Screen.put_text(b7, 5, 14, "Pickups: [R] Rapid [S] Shield [E] EMP", { fg: 226, bg: 0, bold: Bool.False })
-    Screen.put_text(b8, 5, 16, "Press H or Enter to close this guide", h)
+    bb = Screen.put_text(b8, 5, 15, "C=Challenge I=Hint N=Next (or type)", c)
+    Screen.put_text(bb, 5, 16, "Press H or Enter to close this guide", h)
 }
 
 # --- records, wants, snapshot/restore ----------------------------------------
@@ -2780,4 +3058,282 @@ expect {
     Str.contains(r1, "\"boss_phase\":0")
     and Str.contains(r3, "\"boss_phase\":0")
     and Str.contains(r4, "\"boss_phase\":1")
+}
+
+# Oracle 43: Declared button row is state-aware, and bracketed button labels
+# drive exactly the same commands as the typed words.
+expect {
+    m0 = init(0)
+    won = { ..m0, phase: "won" }
+    lost = { ..m0, phase: "lost", lives: 0 }
+    paused = update(m0, 0, "pause")
+    Str.contains(Str.join_with(Term.text_lines(frame(m0)), "\n"), "[Left] [Fire] [Right] [EMP] [Hint] [Help]")
+    and Str.contains(Str.join_with(Term.text_lines(frame(won)), "\n"), "[Next] [Challenge] [Restart] [Help]")
+    and Str.contains(Str.join_with(Term.text_lines(frame(lost)), "\n"), "[Restart] [Challenge] [Hint] [Help]")
+    and Str.contains(Str.join_with(Term.text_lines(frame(paused)), "\n"), "[Resume] [Hint] [Restart] [Help]")
+    and snapshot(update(won, 0, "[Next]")) == snapshot(update(won, 0, "next"))
+    and snapshot(update(m0, 0, "[Fire]")) == snapshot(update(m0, 0, "fire"))
+    and snapshot(update(paused, 0, "[Resume]")) == snapshot(update(paused, 0, "resume"))
+}
+
+# Oracle 44: [Hint] is state-aware pure feedback (goal / PERFECT / rescue) and
+# adds no snapshot state: an idle snapshot carries no hint/button keys.
+expect {
+    h0 = update(init(0), 0, "Hint")
+    hc = update(start_wave(init(0), 3, []), 0, "[Hint]")
+    cap = update({ ..init(0), captured_active: Bool.True }, 0, "hint")
+    Str.contains(h0.banner, "GOAL CLEAR W8 QUEEN")
+    and h0.score == 0
+    and h0.ticks == 0
+    and List.len(h0.enemies) == 18
+    and Str.contains(hc.banner, "PERFECT +1000")
+    and Str.contains(cap.banner, "FLAGSHIP TO RESCUE")
+    and !Str.contains(snapshot(init(0)), "hint")
+    and !Str.contains(snapshot(init(0)), "[Left]")
+}
+
+# Oracle 45: [Challenge] jumps to the next challenge/boss stage from a fresh
+# start, a cleared wave (keeping score), or game over (fresh bonus run);
+# mid-wave it never skips the fight, it reports where the challenge is.
+expect {
+    fresh = update(init(0), 0, "Challenge")
+    mid = update({ ..init(0), wave: 2, score: 500, kills: 3 }, 0, "challenge")
+    won1 = update({ ..init(0), phase: "won", score: 900 }, 0, "[Challenge]")
+    lost = update({ ..init(0), phase: "lost", lives: 0, score: 900, best_score: 900 }, 0, "challenge")
+    fresh.wave == 3
+    and fresh.stage_kind == "challenge"
+    and List.len(fresh.enemies) == 12
+    and mid.wave == 2
+    and mid.score == 500
+    and Str.contains(mid.banner, "CHALLENGE AT W3")
+    and won1.wave == 3
+    and won1.score == 900
+    and won1.phase == "playing"
+    and lost.wave == 3
+    and lost.score == 0
+    and lost.lives == 3
+    and lost.best_score == 900
+}
+
+# Oracle 46: Typed words never misfire as per-char keys ("Next" must not EMP,
+# "Help" must not pause); unknown words get feedback instead of firing keys.
+expect {
+    m0 = init(0)
+    unknown = update(m0, 0, "xyzzy")
+    next_word = update(m0, 0, "Next")
+    help_word = update(m0, 0, "Help")
+    fire_word = update(m0, 0, "Fire")
+    emp_word = update(m0, 0, "[EMP]")
+    unknown.emp_charges == 1
+    and List.is_empty(unknown.bullets)
+    and Str.contains(unknown.banner, "UNKNOWN COMMAND")
+    and next_word.emp_charges == 1
+    and List.is_empty(next_word.bullets)
+    and next_word.phase == "playing"
+    and help_word.show_help
+    and !help_word.paused
+    and List.len(fire_word.bullets) == 1
+    and emp_word.emp_charges == 0
+    and update(m0, 0, "ArrowLeft").player_x == 22
+}
+
+# Oracle 47: WIN to completion: final shot on the Wave 8 Queen pays kill +
+# boss + campaign bonuses (1000 + 500 + 2000 + 3600 = 7100), [Next] continues
+# endless into Wave 9, [Restart] starts a new run keeping the best score.
+expect {
+    b8 = start_wave({ ..init(0), score: 1000, best_score: 1000 }, 8, [])
+    weak_q = make_enemy(200, kind_queen, 1, 24, player_row - 1, st_formation, 1)
+    cleared = update({ ..b8, player_x: 24, enemies: [weak_q] }, 0, "Fire")
+    endless = update(cleared, 0, "[Next]")
+    new_run = update(cleared, 0, "Restart")
+    cleared.phase == "won"
+    and Str.contains(cleared.banner, "CAMPAIGN CLEAR")
+    and cleared.score == 7100
+    and endless.phase == "playing"
+    and endless.wave == 9
+    and endless.stage_kind == "challenge"
+    and endless.score == 7100
+    and new_run.phase == "playing"
+    and new_run.wave == 1
+    and new_run.score == 0
+    and new_run.lives == 3
+    and new_run.best_score == 7100
+    and Str.contains(build_status_line({ ..init(0), banner: "" }), "GOAL:CLEAR W8 QUEEN")
+}
+
+# Oracle 48: LOSE to completion: last ship taken by an enemy bullet on a tick
+# ends the game with the [Restart]/[Challenge] row; both recover to play.
+expect {
+    doomed = {
+        ..init(0),
+        lives: 1,
+        score: 700,
+        best_score: 700,
+        player_x: 24,
+        invuln_ticks: 0,
+        bullets: [{ x: 24, y: player_row - 1, vx: vx_straight, from_enemy: Bool.True }],
+    }
+    dead = update(doomed, 0, tick_ev)
+    retry = update(dead, 0, "[Restart]")
+    bonus = update(dead, 0, "Challenge")
+    dead.phase == "lost"
+    and dead.lives == 0
+    and Str.contains(records(dead), "\"outcome\":\"game_over\"")
+    and Str.contains(Str.join_with(Term.text_lines(frame(dead)), "\n"), "[Restart] [Challenge] [Hint] [Help]")
+    and retry.phase == "playing"
+    and retry.wave == 1
+    and retry.lives == 3
+    and retry.score == 0
+    and retry.best_score == 700
+    and bonus.phase == "playing"
+    and bonus.wave == 3
+    and bonus.stage_kind == "challenge"
+    and bonus.lives == 3
+}
+
+# Oracle 49: Dead inputs give feedback instead of silence: EMP with no charges
+# and firing at the laser cap both explain themselves, spending nothing.
+expect {
+    no_emp = update({ ..init(0), emp_charges: 0 }, 0, "emp")
+    capped = fire(fire(fire({ ..init(0), banner: "" })))
+    no_emp.emp_charges == 0
+    and Str.contains(no_emp.banner, "NO EMP CHARGES")
+    and List.len(capped.bullets) == 2
+    and Str.contains(capped.banner, "LASERS RECHARGING")
+}
+
+# Oracle 50: Named DANGER warnings override the status line for imminent
+# threats (beam charging, incoming fire, diver inbound), stay silent on a
+# safe field and in the non-lethal challenge stage, and fit the 48 cols.
+expect {
+    beam = { ..make_enemy(1, kind_flagship, 2, 24, beam_row, st_beam, 0), phase_tick: 0 }
+    charging = build_status_line({ ..init(0), player_x: 24, enemies: [beam] })
+    incoming = build_status_line({ ..init(0), player_x: 24, bullets: [{ x: 24, y: player_row - 2, vx: vx_straight, from_enemy: Bool.True }] })
+    diver = make_enemy(50, kind_drone, 1, 26, player_row - 3, st_dive, 0)
+    inbound = build_status_line({ ..init(0), player_x: 24, enemies: [diver] })
+    safe = build_status_line({ ..init(0), banner: "" })
+    bonus = danger_warning({ ..start_wave(init(0), 3, []), bullets: [{ x: 24, y: player_row - 1, vx: vx_straight, from_enemy: Bool.True }] })
+    Str.contains(charging, "DANGER: TRACTOR BEAM CHARGING")
+    and Str.contains(incoming, "DANGER: INCOMING FIRE")
+    and Str.contains(inbound, "DANGER: DIVER INBOUND")
+    and List.len(Str.to_utf8(charging)) <= field_width
+    and List.len(Str.to_utf8(inbound)) <= field_width
+    and !Str.contains(safe, "DANGER")
+    and Str.contains(safe, "GOAL:CLEAR W8 QUEEN")
+    and bonus == ""
+}
+
+# Oracle 51: A shield-blocked Tractor Beam is cancelled, so it cannot
+# capture anyway once the 10 invulnerability ticks expire (beam runs 16).
+expect {
+    flag = { ..make_enemy(1, kind_flagship, 2, 24, beam_row, st_beam, 0), phase_tick: 2 }
+    blocked = resolve_tractor_beam({ ..init(0), lives: 3, player_x: 24, shield_ticks: 10, invuln_ticks: 0, enemies: [flag] })
+    captor = List.first(blocked.enemies)
+    after_invuln = resolve_tractor_beam({ ..blocked, invuln_ticks: 0 })
+    blocked.lives == 3
+    and blocked.shield_ticks == 0
+    and Str.contains(blocked.banner, "SHIELD BLOCKED")
+    and match captor {
+        Ok(e) => e.state == st_return and !e.has_captured
+        Err(_) => Bool.False
+    }
+    and after_invuln.lives == 3
+    and !after_invuln.captured_active
+}
+
+# Oracle 52: Typed commands are normalised and aliased (" Left ", "[left]",
+# "move left", "shoot", "fire!", "help!", W/S, Down) and unknown phrases
+# with punctuation/spaces never misfire as keys (no restart/EMP/fire).
+expect {
+    m0 = init(0)
+    played = { ..init(0), score: 500, wave: 2, kills: 3 }
+    unknown = update(played, 0, "xyzzy!")
+    update(m0, 0, " Left ").player_x == 22
+    and update(m0, 0, "[left]").player_x == 22
+    and update(m0, 0, "move left").player_x == 22
+    and List.len(update(m0, 0, "shoot").bullets) == 1
+    and List.len(update(played, 0, "fire!").bullets) == 1
+    and update(played, 0, "fire!").score == 500
+    and update(played, 0, "fire!").wave == 2
+    and update(m0, 0, "help!").show_help
+    and !update(m0, 0, "help!").paused
+    and snapshot(update(m0, 0, "w")) == snapshot(update(m0, 0, "fire"))
+    and snapshot(update(m0, 0, "s")) == snapshot(update(m0, 0, "emp"))
+    and update(m0, 0, "down").emp_charges == 0
+    and update(m0, 0, "ArrowDown").emp_charges == 0
+    and Str.contains(unknown.banner, "UNKNOWN COMMAND")
+    and unknown.score == 500
+    and unknown.emp_charges == 1
+    and List.is_empty(unknown.bullets)
+}
+
+# Oracle 53: The help-overlay button row offers no dead button: mid-wave
+# it is [Help] [Hint] [Resume] [Restart] and [Resume]/typed next close
+# the overlay; won/lost help swaps in the working [Next]/[Challenge].
+expect {
+    h = update(init(0), 0, "h")
+    won_help = { ..init(0), phase: "won", show_help: Bool.True }
+    lost_help = { ..init(0), phase: "lost", lives: 0, show_help: Bool.True }
+    button_row(h) == "[Help] [Hint] [Resume] [Restart]"
+    and Str.contains(Str.join_with(Term.text_lines(frame(h)), "\n"), "[Help] [Hint] [Resume] [Restart]")
+    and !update(h, 0, "[Resume]").show_help
+    and update(h, 0, "[Resume]").phase == "playing"
+    and !update(h, 0, "next").show_help
+    and update(h, 0, "next").wave == 1
+    and button_row(won_help) == "[Help] [Hint] [Next] [Restart]"
+    and update(won_help, 0, "[Next]").wave == 2
+    and update(won_help, 0, "[Next]").phase == "playing"
+    and button_row(lost_help) == "[Help] [Hint] [Restart] [Challenge]"
+    and update(lost_help, 0, "[Challenge]").wave == 3
+}
+
+# Oracle 54: Endless escalation keeps rising past the campaign: Wave 10+
+# front Drones are 3 HP, Wave 9+ allows 5 simultaneous divers, and the
+# Wave 12 launch cadence (4) launches where the old cadence (5) would not.
+expect {
+    armored10 = List.keep_if(build_formation_wave(10), |e| e.kind == kind_drone and e.hp == 3)
+    divers = [
+        make_enemy(1, kind_drone, 1, 10, 10, st_dive, 0),
+        make_enemy(2, kind_drone, 1, 16, 10, st_dive, 1),
+        make_enemy(3, kind_drone, 1, 22, 10, st_dive, 0),
+        make_enemy(4, kind_drone, 1, 28, 10, st_dive, 1),
+        make_enemy(5, kind_drone, 1, 24, 8, st_formation, 0),
+    ]
+    launched12 = maybe_launch_attack({ ..init(0), wave: 12, ticks: 12, enemies: divers })
+    held8 = maybe_launch_attack({ ..init(0), wave: 8, ticks: 10, enemies: divers })
+    List.len(armored10) == 5
+    and List.len(List.keep_if(launched12.enemies, |e| e.state == st_dive)) == 5
+    and List.len(List.keep_if(held8.enemies, |e| e.state == st_dive)) == 4
+}
+
+# Oracle 55: Button labels alone play to WIN and to LOSE completion:
+# [Fire] clears the Wave 8 Queen (CAMPAIGN CLEAR) and [Next] continues
+# endless; a fatal tick ends the run and [Restart] recovers to Wave 1.
+expect {
+    b8 = start_wave({ ..init(0), score: 1000, best_score: 1000 }, 8, [])
+    weak_q = make_enemy(200, kind_queen, 1, 24, player_row - 1, st_formation, 1)
+    cleared = update({ ..b8, player_x: 24, enemies: [weak_q] }, 0, "[Fire]")
+    endless = update(cleared, 0, "[Next]")
+    doomed = {
+        ..init(0),
+        lives: 1,
+        score: 700,
+        best_score: 700,
+        player_x: 24,
+        invuln_ticks: 0,
+        bullets: [{ x: 24, y: player_row - 1, vx: vx_straight, from_enemy: Bool.True }],
+    }
+    dead = update(doomed, 0, tick_ev)
+    retry = update(dead, 0, "[Restart]")
+    cleared.phase == "won"
+    and Str.contains(cleared.banner, "CAMPAIGN CLEAR")
+    and cleared.score == 7100
+    and endless.phase == "playing"
+    and endless.wave == 9
+    and dead.phase == "lost"
+    and dead.lives == 0
+    and retry.phase == "playing"
+    and retry.wave == 1
+    and retry.lives == 3
+    and retry.best_score == 700
 }

@@ -522,8 +522,7 @@ where
                 .map_err(|e| ServerError::from_core(&e))?
                 .remove(&chunk_id)
                 .unwrap_or_default();
-            let facts =
-                atlas_core::launchpad::CandidateFacts::from_detail(detail, None, owners);
+            let facts = atlas_core::launchpad::CandidateFacts::from_detail(detail, None, owners);
             if !scope.admits(&facts) {
                 return Err(not_found());
             }
@@ -3490,10 +3489,7 @@ mod tests {
             }),
         );
         assert_eq!(created.status, 202, "{}", created.body);
-        assert_eq!(
-            created.body["effective_launchpad_user"],
-            "alice-graph-id"
-        );
+        assert_eq!(created.body["effective_launchpad_user"], "alice-graph-id");
         let job_id = created.body["job_id"].as_str().unwrap().to_string();
         let job_token = created.body["job_token"].as_str().unwrap().to_string();
         let status = wait_done(addr, &job_id, &job_token);
@@ -3512,10 +3508,7 @@ mod tests {
             "unclassifiable content fails closed under a scope: {}",
             page.body
         );
-        assert_eq!(
-            page.body["envelope"]["launchpad"]["user"],
-            "alice-graph-id"
-        );
+        assert_eq!(page.body["envelope"]["launchpad"]["user"], "alice-graph-id");
 
         // The scoped by-id read withholds chunk 1 (readable
         // unscoped at this ceiling) exactly like a missing chunk.

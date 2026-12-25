@@ -980,7 +980,7 @@ chal_exit = |model, how| {
 
 cmd_challenge : Model, Str -> Model
 cmd_challenge = |model, rest| {
-    sub = RocText.text_of(lowercase_bytes(Str.to_utf8(trim_str(Line.sanitize(rest)))))
+    sub = RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(trim_str(Line.sanitize(rest)))))
     c = model.chal
     if sub == "off" {
         if c.active {
@@ -1738,7 +1738,7 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            cmd: RocText.text_of(RocText.lowercase_bytes(cmd_clean)),
             rest: RocText.text_of(rest_bytes),
         }
     }
@@ -1867,9 +1867,6 @@ trim_end_idx = |bytes, end| {
         if b == 32 or b == 9 or b == 10 or b == 13 { trim_end_idx(bytes, end - 1) } else { end }
     }
 }
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 utf8_char_count : List(U8) -> U64
 utf8_char_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)

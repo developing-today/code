@@ -1615,7 +1615,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(RocText.lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -1795,10 +1795,7 @@ trim_end_crlf = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 parse_digits_strict : List(U8) -> Try(U64, [BadNum])
 parse_digits_strict = |bytes| {

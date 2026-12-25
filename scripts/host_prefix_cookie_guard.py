@@ -6,6 +6,7 @@ Path=/, Secure, no Domain attribute, HttpOnly for session cookies, and a
 bounded relative Max-Age lifetime (no absolute Expires), so a sibling
 subdomain cannot toss/overwrite them.
 """
+
 import sys
 
 MAX_MAX_AGE_SECONDS = 30 * 24 * 3600  # 30 days

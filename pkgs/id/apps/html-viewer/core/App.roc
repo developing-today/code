@@ -1242,7 +1242,7 @@ parse_tag = |raw_bytes| {
         attrs = if is_close { [] } else { parse_attrs(trimmed, name_end, tlen, []) }
         {
             is_close: is_close,
-            name: RocText.text_of(lowercase_bytes(name_bytes)),
+            name: RocText.text_of(RocText.lowercase_bytes(name_bytes)),
             attrs: attrs,
         }
     }
@@ -1274,7 +1274,7 @@ parse_attrs = |bytes, idx, len, acc| {
         if k_end == s {
             parse_attrs(bytes, s + 1, len, acc)
         } else {
-            key_s = RocText.text_of(lowercase_bytes(List.sublist(bytes, { start: s, len: k_end - s })))
+            key_s = RocText.text_of(RocText.lowercase_bytes(List.sublist(bytes, { start: s, len: k_end - s })))
             after_k = skip_ws(bytes, k_end, len)
             if after_k < len and RocText.byte_at(bytes, after_k) == 61 {
                 v_start = skip_ws(bytes, after_k + 1, len)
@@ -1417,7 +1417,7 @@ is_safe_url = |raw_url| {
         } else if b0 == 46 and tlen >= 3 and RocText.byte_at(trimmed, 1) == 46 and RocText.byte_at(trimmed, 2) == 47 {
             Bool.True
         } else {
-            low = lowercase_bytes(trimmed)
+            low = RocText.lowercase_bytes(trimmed)
             bytes_starts_with(low, [104, 116, 116, 112, 115, 58, 47, 47])
             or bytes_starts_with(low, [104, 116, 116, 112, 58, 47, 47])
             or bytes_starts_with(low, [105, 100, 58])
@@ -1440,7 +1440,7 @@ has_control_byte = |bytes, idx, len| {
 validate_markup : Str -> ValidationReport
 validate_markup = |raw| {
     bytes = Str.to_utf8(raw)
-    low = lowercase_bytes(bytes)
+    low = RocText.lowercase_bytes(bytes)
     c0 = []
     c1 = if contains_subseq(low, [33, 105, 109, 112, 111, 114, 116, 97, 110, 116]) {
         # "!important"
@@ -1841,7 +1841,7 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            cmd: RocText.text_of(RocText.lowercase_bytes(cmd_clean)),
             rest: RocText.text_of(rest_bytes),
         }
     }
@@ -2003,10 +2003,7 @@ trim_end_idx = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }

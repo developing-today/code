@@ -39,4 +39,4 @@ This supplement synthesizes the official Rust standard library documentation for
 - [Rust Documentation: `primitive::slice` (`chunk_by` / `chunk_by_mut`)](https://doc.rust-lang.org/std/primitive.slice.html)
 - [Rust Documentation: `std::slice::ChunkBy`](https://doc.rust-lang.org/std/slice/struct.ChunkBy.html)
 - [Rust Standard Library Source: `library/core/src/slice/mod.rs`](https://github.com/rust-lang/rust/blob/master/library/core/src/slice/mod.rs)
-- **Only groups *adjacent* elements**: Like `uniq`, `chunk_by(|a, b| a == b)` groups consecutive runs; sort the slice first if global grouping by key is required.
+- **Only groups _adjacent_ elements**: Like `uniq`, `chunk_by(|a, b| a == b)` groups consecutive runs; sort the slice first if global grouping by key is required.

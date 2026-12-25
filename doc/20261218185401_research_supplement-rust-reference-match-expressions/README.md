@@ -31,4 +31,4 @@ A `match` expression evaluates its **scrutinee** in a **place expression context
   2. Verify matching a non-`Copy` local variable with `match s { ref r => ..., }` or `match s { _ => ... }` does NOT move `s` out of scope.
   3. Verify `A(x) | B(y) => ...` (mismatched bindings across or-pattern branches) fails compilation cleanly (`E0408`).
   4. Verify an arm with `if guard` that returns `false` falls through to the next matching arm without moving or dropping the scrutinee prematurely.
-- **Primary Source**: The Rust Reference, *`match` expressions* -- https://doc.rust-lang.org/reference/expressions/match-expr.html
+- **Primary Source**: The Rust Reference, _`match` expressions_ -- https://doc.rust-lang.org/reference/expressions/match-expr.html

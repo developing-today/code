@@ -30,4 +30,5 @@ Memento uses HTTP `Link` headers (RFC 5988 / RFC 8288) with dedicated relation t
 ### 3. Deployment Patterns (Section 4)
 
 RFC 7089 supports multiple deployment topologies: separate `URI-R` and `URI-G` (typical of external web archives), combined `URI-R == URI-G` (versioned wikis/CMSs), fixed resources, and standalone Mementos without a TimeGate.
-- **Primary Source**: H. Van de Sompel, M. Nelson, and R. Sanderson, *RFC 7089: HTTP Framework for Time-Based Access to Resource States -- Memento* (Informational, December 2013): https://www.rfc-editor.org/info/rfc7089/
+
+- **Primary Source**: H. Van de Sompel, M. Nelson, and R. Sanderson, _RFC 7089: HTTP Framework for Time-Based Access to Resource States -- Memento_ (Informational, December 2013): https://www.rfc-editor.org/info/rfc7089/

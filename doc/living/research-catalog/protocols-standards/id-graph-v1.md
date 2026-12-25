@@ -32,26 +32,36 @@ Comparable to RDF/quad stores, Datomic/DataScript, ATProto repositories, and Cer
 - Design Records: `doc/2026-12-19T14-54-47Z_design_bench_scale_sharding/bench_scale_sharding.md`, `doc/2026-12-18T12-50-00Z_design_m2c_graph_scaling/`
 - Contract Tests: `pkgs/id/tests/store_port_boundary.rs`
 - Tracking Issues: `#27667`, `#27690`, `#27692`, `#28444`, `#21508`
+
 ## 5. Repository References
+
 - **Verified Baselines (`#27692`)**: Warm lookup p95 `0.0085 ms`; cold lookup `1.4 ms`; verified 40-byte graph range p95 `11.987 ms`.
 - **Open Gaps (`#27690`, `#28444`)**:
   1. General query planner beyond bounded Datalog / single-pattern live IR (e.g., stratified negation, SQL/PGQ-style path expressions, and SQLite FTS5 BM25 hybrid retrieval).
   2. Cross-shard scatter-gather pagination and freshness-token propagation when a graph query spans multiple D1/DO shards.
+
 ## 4. Measured Performance & Open Gaps
-| Architectural Need | Current `id-graph/v1` State | Proven Pattern to Adopt |
-| :--- | :--- | :--- |
-| **Tenant / Namespace Isolation** | Local SQLite `id-store` + D1/R2/DO | Subspace-prefix partitioning (FoundationDB Record Layer) or per-namespace SQLite Durable Objects |
-| **Incremental Client Sync** | Triple rebuild/verify + BLAKE3 blobs | Monotonic `(incarnation, version)` sync index (FDB Record Layer) or content-defined Prolly/MST roots |
-| **Permission-Safe Graph Reads** | Signed namespace leases | Causal freshness tokens (Zanzibar Zookie / SpiceDB `ZedToken` `at_least_as_fresh`) to avoid stale-ACL reads across replicas |
-| **Global Read Latency** | Single-region D1 primary | D1 Global Read Replication + edge-local DO SQLite read caching |
+
+| Architectural Need               | Current `id-graph/v1` State          | Proven Pattern to Adopt                                                                                                     |
+| :------------------------------- | :----------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| **Tenant / Namespace Isolation** | Local SQLite `id-store` + D1/R2/DO   | Subspace-prefix partitioning (FoundationDB Record Layer) or per-namespace SQLite Durable Objects                            |
+| **Incremental Client Sync**      | Triple rebuild/verify + BLAKE3 blobs | Monotonic `(incarnation, version)` sync index (FDB Record Layer) or content-defined Prolly/MST roots                        |
+| **Permission-Safe Graph Reads**  | Signed namespace leases              | Causal freshness tokens (Zanzibar Zookie / SpiceDB `ZedToken` `at_least_as_fresh`) to avoid stale-ACL reads across replicas |
+| **Global Read Latency**          | Single-region D1 primary             | D1 Global Read Replication + edge-local DO SQLite read caching                                                              |
+
 ## 3. Scaling Blueprint (`100M` -> `1B+` Triples) & External Comparison
+
 - **Port Isolation**: Store ports are strictly separated and contract-tested via `pkgs/id/tests/store_port_boundary.rs`.
 - **Content-Addressed Blobs**: Immutable payloads are keyed by BLAKE3 / `iroh-blobs` digests, with chunked R2 `id.blob/v1` storage supporting HTTP `206 Range` streaming (`>= 1 GiB` streamed within `<= 128 MiB` memory envelopes).
 - **Triple Index & Bounded Queries**: `id-store` maintains a verifiable/rebuildable triple index supporting bounded Datalog evaluation and single-pattern live IR.
 - **Namespace Provenance**: Signed `id.ns.binding/v1` and `id.ns.delegation/v1` leases anchor namespace ownership without a central mutable registry.
+
 ## 2. Implemented Architecture & Store Boundaries
+
 `id-graph/v1` defines the content-addressed object graph, typed triple index, signed namespace lease model (`id.ns.binding/v1`, `id.ns.delegation/v1`), and bounded query layer bridging local SQLite (`id-store`) and Cloudflare edge storage (D1, R2, and SQLite-backed Durable Objects). Measured local baselines already achieve sub-millisecond warm lookups (`0.0085 ms` p95, `1.4 ms` cold) and `11.987 ms` p95 for verified 40-byte graph ranges (`#27692`), while scaling from `100M` to `1B+` edges requires closing two architectural gaps: expressive query planning beyond bounded Datalog/single-pattern IR (`#27690`) and cross-shard fan-out with causal consistency tokens.
+
 ## 1. Executive Summary
+
 - **Status:** `Deep Research Complete`
 - **Category:** `protocol-standard` (Lane 4 — Databases, AuthZ & Infra)
 - **Tracking Issue(s):** `#20785`, `#27667`, `#27690`, `#27692`, `#28444`, `#21508`

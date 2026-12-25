@@ -9,7 +9,9 @@ blocked/parked overwritten unguarded, score mapping bypassed,
 destructive action unconfirmed, priority out of bounds accepted,
 offline retry not idempotent, unauthenticated control accepted.
 """
+
 PRIORITIES = ("critical", "high", "normal", "low")
+
 
 def evaluate(snap):
     f = []
@@ -31,17 +33,29 @@ def evaluate(snap):
         f.append("unauthenticated-control")
     return f
 
+
 def _self_check():
-    ok = {"note_default_visibility": "private", "public_mirror": True,
-          "mirror_explicit": True, "overwrites_blocked_parked": True,
-          "blocked_parked_guard": True, "score_set": True,
-          "score_mapping_applied": True, "destructive": True,
-          "confirmed": True, "priority_set": True, "priority": "high",
-          "offline_retried": True, "idempotency_key": "k1",
-          "control_applied": True, "authenticated": True}
+    ok = {
+        "note_default_visibility": "private",
+        "public_mirror": True,
+        "mirror_explicit": True,
+        "overwrites_blocked_parked": True,
+        "blocked_parked_guard": True,
+        "score_set": True,
+        "score_mapping_applied": True,
+        "destructive": True,
+        "confirmed": True,
+        "priority_set": True,
+        "priority": "high",
+        "offline_retried": True,
+        "idempotency_key": "k1",
+        "control_applied": True,
+        "authenticated": True,
+    }
     assert evaluate(ok) == []
     assert "public-mirror-not-explicit" in evaluate(dict(ok, mirror_explicit=False))
     print("safe_mobile_controls_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

@@ -118,43 +118,28 @@ web/
 crates/id-web/src/
 ├── lib.rs                # Crate root and public module exports
 ├── routes.rs, routes/    # Router construction (Explorer, per-app, program-only) and file CRUD handlers
-├── lib.rs                # Router construction (Explorer, per-app, program-only)
-├── routes.rs, routes/    # Axum route handlers (file CRUD, tags, rename, copy)
 ├── security.rs           # Host allow-list, Origin check, token gate (every route)
-├── collab.rs, collab_steps.rs # WebSocket collaboration server and Rust step validator
 ├── collab.rs, collab/    # WebSocket collaboration server
 ├── collab_steps.rs       # Rust ProseMirror step validator
-├── collab.rs             # WebSocket collaboration server
 ├── tags_ws.rs            # WebSocket tag change broadcast
 ├── world_ws.rs           # World session bridge WebSocket and HTTPS session fallback
-├── world_locks.rs        # World lock and tag HTTP routes (/api/world/{world}/locks*, /tags*)
-├── world_ws.rs           # World session bridge WebSocket + HTTPS fallback
-├── world_locks.rs        # World lock and subject tag HTTP routes
-├── world_ws.rs           # World session bridge WebSocket & HTTP routes
-├── world_locks.rs        # World admission locks & tag routes (#21488)
-├── world_ws.rs           # World session bridge WebSocket
+├── world_ws_profile.rs   # id.postcard.v1 profile negotiation and TLV enforcement for world_ws
+├── world_locks.rs        # World admission locks and subject tag HTTP routes (/api/world/{world}/locks*, /tags*)
 ├── templates.rs          # HTML template rendering
 ├── assets.rs             # rust-embed static serving
 ├── content_mode.rs       # Content type detection
 ├── markdown.rs, markdown/ # Markdown rendering with syntax highlighting
 ├── home.rs               # Home page and feed
-├── default_home/, default_home_routes/ # Default home, hosting console, and app surface routes
-├── default_home/, default_home_routes/ # Default-home app, stream, viewer, and compat routes
-├── default_home/, default_home_routes/ # Default home & app surface routers
+├── default_home/, default_home_routes/ # Default home, hosting console, viewer, and app surface routes
 ├── explore.rs            # Script-free directory explorer (/explore)
-├── registry.rs           # Signed registry read routes (/api/registry/*)
+├── registry.rs           # Signed public registry read routes (/api/registry/*)
 ├── gallery.rs            # Program gallery routes (/api/gallery/*)
-├── registry.rs           # Public registry list routes (/api/registry/*)
-├── login_http.rs         # Optional keyless-custody CBOR login router (not in default router)
-├── gallery.rs            # Program gallery routes
-├── registry.rs           # Public registry endpoint routes (#18467)
 ├── runs.rs               # POST /v1/runs: argv parity, SSE output, app loader
 ├── sessions.rs           # /v1/sessions: event log, input frames, replay, socket
 ├── presentation.rs       # App assets, offline bundles, single-file HTML
 ├── groups.rs             # Groups page
 ├── identity.rs           # Web client identity routes
-├── login_http.rs         # Browser login HTTP surface
-├── login_http.rs         # HTTP login helpers
+├── login_http.rs         # Optional keyless-custody CBOR login router (not in default router)
 ├── admission.rs          # Admission checks
 ├── idempotency.rs        # Idempotency key handling
 ├── problem.rs            # RFC 9457 Problem Details responses
@@ -168,21 +153,17 @@ crates/id-web/src/
 e2e/
 ├── playwright.config.ts        # 3-mode config: local / nix sandbox / VM test
 └── tests/
-    ├── explorer-small-screen.spec.ts  # 1 small-screen explorer layout test
-    ├── file-batch.spec.ts             # 2 bulk file operation tests
-    ├── offline-drafts.spec.ts         # 2 offline draft persistence tests
-    ├── offline-service-worker.spec.ts # 3 service worker offline-shell tests
     ├── autosave.spec.ts               # 7 autosave tests
     ├── basic.spec.ts                  # 20 UI fundamental tests
     ├── editor-features.spec.ts        # 49 editor feature tests (syntax, lines, wrap, search, etc.)
-    ├── explorer-small-screen.spec.ts  # 1 small-screen file explorer test
-    ├── file-batch.spec.ts             # 2 batch file operation tests
+    ├── explorer-small-screen.spec.ts  # 1 small-screen explorer layout test
+    ├── file-batch.spec.ts             # 2 bulk file operation tests
     ├── file-create-ready.spec.ts      # 2 file creation readiness tests
     ├── file-operations.spec.ts        # 20 tag CRUD, rename, copy, delete, search, theme tests
     ├── hosting-persistence.spec.ts    # 1 hosting persistence test
     ├── navigation.spec.ts             # 17 settings, peers, SPA nav, browser history tests
-    ├── offline-drafts.spec.ts         # 2 offline draft tests
-    ├── offline-service-worker.spec.ts # 3 offline service worker tests
+    ├── offline-drafts.spec.ts         # 1 offline draft persistence test
+    ├── offline-service-worker.spec.ts # 3 service worker offline-shell tests
     ├── route-helpers.ts               # Shared Playwright route helpers
     └── websocket.spec.ts              # 22 WS + collaboration tests
 ```

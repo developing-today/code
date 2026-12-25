@@ -35,4 +35,4 @@ The unstable `rustc` flag `-Z location-detail=<list>` controls which source-loca
   2. Verify `-Z location-detail=line` preserves non-zero `line()` while setting `file() == ""` and `column() == 0`.
   3. Verify `-Z location-detail=file,line,column` matches the default output.
   4. Verify invalid argument `-Z location-detail=invalid` or `-Z location-detail=none,file` fails `rustc` CLI validation.
-- **Primary Source**: The Rust Unstable Book, *location-detail* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/location-detail.html
+- **Primary Source**: The Rust Unstable Book, _location-detail_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/location-detail.html

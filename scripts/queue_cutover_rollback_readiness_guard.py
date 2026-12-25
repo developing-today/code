@@ -6,13 +6,15 @@ rollback trigger and owner, the legacy path retained through a soak,
 a fresh rehearsal, and no legacy deletion before green evidence plus
 soak. Deleting the fallback early makes a bad cutover permanent.
 """
+
 from __future__ import annotations
 
 import sys
 
 
-def validate_rollback(plan: dict, min_soak_days: int = 7,
-                      max_rehearsal_age_days: int = 30) -> list[str]:
+def validate_rollback(
+    plan: dict, min_soak_days: int = 7, max_rehearsal_age_days: int = 30
+) -> list[str]:
     errors: list[str] = []
     if not (plan.get("rollback_trigger") or "").strip():
         errors.append("no rollback trigger named")
@@ -27,12 +29,13 @@ def validate_rollback(plan: dict, min_soak_days: int = 7,
     if deleted and retained:
         errors.append("legacy both retained and deleted")
     if not deleted and not retained:
-        errors.append("legacy path neither retained nor deleted: "
-                      "rollback target unaccounted")
+        errors.append(
+            "legacy path neither retained nor deleted: rollback target unaccounted"
+        )
     if deleted and soak < min_soak_days:
         errors.append(
-            f"legacy deleted after {soak}d soak, under "
-            f"{min_soak_days}d floor")
+            f"legacy deleted after {soak}d soak, under {min_soak_days}d floor"
+        )
     if deleted and not plan.get("evidence_green"):
         errors.append("legacy deleted without green cutover evidence")
     if plan.get("cutover_complete"):
@@ -44,7 +47,8 @@ def validate_rollback(plan: dict, min_soak_days: int = 7,
         elif age > max_rehearsal_age_days:
             errors.append(
                 f"rollback rehearsal {age}d old, over "
-                f"{max_rehearsal_age_days}d freshness bound")
+                f"{max_rehearsal_age_days}d freshness bound"
+            )
         if soak < min_soak_days and deleted:
             pass  # already named above; do not double-report
     if plan.get("dual_write_claimed") and not plan.get("dual_write_proven"):
@@ -53,14 +57,19 @@ def validate_rollback(plan: dict, min_soak_days: int = 7,
 
 
 def main() -> int:
-    plan = {"rollback_trigger": "cutover evidence red for 2 runs",
-            "rollback_owner": "felix", "soak_days": 3,
-            "legacy_retained": True, "legacy_deleted": False,
-            "evidence_green": False, "cutover_complete": False,
-            "rollback_rehearsed": True, "rehearsal_age_days": 2}
+    plan = {
+        "rollback_trigger": "cutover evidence red for 2 runs",
+        "rollback_owner": "felix",
+        "soak_days": 3,
+        "legacy_retained": True,
+        "legacy_deleted": False,
+        "evidence_green": False,
+        "cutover_complete": False,
+        "rollback_rehearsed": True,
+        "rehearsal_age_days": 2,
+    }
     errs = validate_rollback(plan)
-    print("queue_cutover_rollback_readiness_guard self-check:",
-          errs or "ok")
+    print("queue_cutover_rollback_readiness_guard self-check:", errs or "ok")
     return 1 if errs else 0
 
 
