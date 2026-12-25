@@ -42,6 +42,23 @@ ParsedUrl : {
 
 Param : { key : Str, value : Str }
 
+## Arcade challenge state. `on` stays true after a win/lose banner until the
+## player leaves with `challenge off` or `lab`, so the final state snapshots.
+ChallengeState : {
+    on : Bool,
+    round : U64,
+    score : I64,
+    streak : U64,
+    attempts : U64,
+    resolved : Bool,
+    over : Bool,
+    won : Bool,
+    hinted : Bool,
+    last_answer : Str,
+}
+
+ChallengeRound : { task : Str, prompt : Str, answer : Str, alt : Str, clue : Str }
+
 ## `command` is the canonical validated command line; `result` is the panel lines
 ## it produced. Workspace fields (`presets`, `pinned`, `ws_rev`, `ws_history`) stay
 ## empty on plain legacy commands so plain snapshots remain byte-identical.
@@ -55,11 +72,28 @@ Model : {
     pinned : Bool,
     ws_rev : U64,
     ws_history : List(Str),
+    game : ChallengeState,
 }
+
+default_game : ChallengeState
+default_game = {
+    on: Bool.False,
+    round: 0,
+    score: 0,
+    streak: 0,
+    attempts: 0,
+    resolved: Bool.False,
+    over: Bool.False,
+    won: Bool.False,
+    hinted: Bool.False,
+    last_answer: "",
+}
+
+button_row = "[Example] [Challenge] [Hint] [Next] [Help] [Reset]"
 
 title = "URL and Percent-Encoding Workbench"
 app_id = "url-codec"
-help = "Enter encode, decode, encode-form, decode-form, parse, param set/del/sort, diff, save, load, presets, unsave, history, pin or unpin. Try encode a b&c"
+help = "Enter encode, decode, encode-form, decode-form, parse, param set/del/sort, diff, save, load, presets, unsave, history, pin or unpin. Try encode a b&c, or challenge for arcade mode (answer/hint/next, lab to exit)."
 
 max_command_bytes : U64
 max_command_bytes = 4096
@@ -80,10 +114,29 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: model.result, message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| Str.concat(Panel.with_help(panel(model), "Try an example"), view_suffix(model))
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| Str.concat(Panel.text(panel(model)), view_suffix(model))
+
+## Button row (50 cols) is always declared; during a challenge the goal /
+## score / round / streak line and the current prompt sit above it, with
+## DANGER flagged when the next answer is the last attempt of the round.
+view_suffix : Model -> Str
+view_suffix = |model| {
+    if model.game.on {
+        danger = if !model.game.resolved and !model.game.over and model.game.attempts == 2 { " DANGER: last attempt!" } else { "" }
+        status = "Goal 300 | Score ${model.game.score.to_str()} | Round ${model.game.round.to_str()}/5 | Streak ${model.game.streak.to_str()} | Tries ${model.game.attempts.to_str()}/3${danger}"
+        prompt_line = if model.game.over {
+            "Challenge over - enter challenge to play again or lab to exit."
+        } else {
+            round_line(model.game.round)
+        }
+        "\n${status}\n${prompt_line}\n${button_row}"
+    } else {
+        "\n${button_row}"
+    }
+}
 
 init : U64 -> Model
 init = |_seed| {
@@ -96,6 +149,7 @@ init = |_seed| {
     pinned: Bool.False,
     ws_rev: 0,
     ws_history: [],
+    game: default_game,
 }
 
 fail : Model, Str -> Model
@@ -595,7 +649,38 @@ apply = |model, words, depth| match Commands.arg(words, 0) {
             bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin")
         }
     }
-    _ => { ..model, ok: Bool.False, message: "Try encode a b&c, decode a%20b%26c or parse https://x.test/p?q=1#f." }
+    "challenge" => {
+        if List.len(words) == 1 {
+            start_challenge(model)
+        } else if List.len(words) == 2 and Commands.arg(words, 1) == "off" {
+            exit_challenge(model)
+        } else {
+            fail(model, "Use challenge to start, challenge off or lab to exit, answer <text>, hint, or next.")
+        }
+    }
+    "answer" => answer_challenge(model, words)
+    "hint" => {
+        if List.len(words) != 1 {
+            fail(model, "Enter hint on its own during a challenge round.")
+        } else {
+            hint_challenge(model)
+        }
+    }
+    "next" => {
+        if List.len(words) != 1 {
+            fail(model, "Enter next on its own after a challenge round is resolved.")
+        } else {
+            next_challenge(model)
+        }
+    }
+    "lab" => {
+        if List.len(words) != 1 {
+            fail(model, "Enter lab on its own to leave challenge mode.")
+        } else {
+            exit_challenge(model)
+        }
+    }
+    _ => { ..model, ok: Bool.False, message: "Try encode a b&c, decode a%20b%26c, parse https://x.test/p?q=1#f, or challenge." }
 }
 
 apply_param : Model, List(Str) -> Model
@@ -648,13 +733,251 @@ apply_param = |model, words| {
     }
 }
 
+## ---- Arcade Challenge -------------------------------------------------------
+##
+## Five rotating rounds, 3 attempts each. Correct on attempt 1/2/3 scores
+## 100/60/30, plus a flat +10 streak bonus when the streak of consecutive
+## correct rounds reaches 2 or more (a failed round resets the streak).
+## `hint` costs 25 once per round. Reaching 300 points wins immediately
+## (grade S >= 320, A >= 310, B >= 301, C = 300); finishing round 5 below
+## 300 loses. Judging is exact-match after trimming (joining the answer
+## words trims and collapses whitespace); the form-encode round accepts
+## both `+` and `%20` for spaces. Challenge play never touches the lab
+## command, presets, or history tape, so exiting restores the prior lab.
+
+challenge_rounds : List(ChallengeRound)
+challenge_rounds = [
+    {
+        task: "Decode this path:",
+        prompt: "/files/my%20report%20%28final%29.pdf",
+        answer: "/files/my report (final).pdf",
+        alt: "",
+        clue: "%20 is a space; %28 and %29 are parentheses.",
+    },
+    {
+        task: "Decode this form query value (+ means space):",
+        prompt: "hello+world%21",
+        answer: "hello world!",
+        alt: "",
+        clue: "In a form query + is a space, and %21 is !.",
+    },
+    {
+        task: "Percent-encode this string:",
+        prompt: "a b&c=d",
+        answer: "a%20b%26c%3Dd",
+        alt: "",
+        clue: "Space, & and = must encode as %20, %26 and %3D.",
+    },
+    {
+        task: "Double-encoded - give the fully decoded form:",
+        prompt: "hello%2520world",
+        answer: "hello world",
+        alt: "",
+        clue: "%25 is % itself, so decode twice: %2520 -> %20 -> space.",
+    },
+    {
+        task: "Encode as a form query value:",
+        prompt: "rock & roll",
+        answer: "rock+%26+roll",
+        alt: "rock%20%26%20roll",
+        clue: "& must be %26; spaces may be + or %20 in a query value.",
+    },
+]
+
+round_at : U64 -> ChallengeRound
+round_at = |n| match List.get(challenge_rounds, if n >= 1 { n - 1 } else { 0 }) {
+    Ok(found) => found
+    Err(_) => { task: "Decode this path:", prompt: "/files/my%20report%20%28final%29.pdf", answer: "/files/my report (final).pdf", alt: "", clue: "%20 is a space." }
+}
+
+round_line : U64 -> Str
+round_line = |n| {
+    current = round_at(n)
+    "Round ${n.to_str()}/5: ${current.task} ${current.prompt}"
+}
+
+is_correct_answer : ChallengeRound, Str -> Bool
+is_correct_answer = |current, given| given == current.answer or (current.alt != "" and given == current.alt)
+
+points_for_attempt : U64 -> I64
+points_for_attempt = |attempt_no| match attempt_no {
+    1 => 100
+    2 => 60
+    _ => 30
+}
+
+grade_for : I64 -> Str
+grade_for = |score| {
+    if score >= 320 {
+        "S"
+    } else if score >= 310 {
+        "A"
+    } else if score >= 301 {
+        "B"
+    } else {
+        "C"
+    }
+}
+
+start_challenge : Model -> Model
+start_challenge = |model| {
+    game = { ..default_game, on: Bool.True, round: 1 }
+    {
+        ..model,
+        game,
+        result: [
+            "CHALLENGE MODE - reach 300 points in 5 rounds!",
+            round_line(1),
+            "Reply answer <text>. 3 attempts (100/60/30), hint -25, streak bonus +10.",
+        ],
+        ok: Bool.True,
+        message: "Challenge started. ${round_line(1)}",
+    }
+}
+
+exit_challenge : Model -> Model
+exit_challenge = |model| {
+    ..model,
+    game: default_game,
+    result: ["Challenge off. Back in the lab."],
+    ok: Bool.True,
+    message: "Back in the lab. Try encode a b&c, or challenge to play again.",
+}
+
+answer_challenge : Model, List(Str) -> Model
+answer_challenge = |model, words| {
+    game = model.game
+    if !game.on {
+        fail(model, "No challenge running. Enter challenge to start a round.")
+    } else if game.over {
+        fail(model, "Challenge over. Enter challenge to play again or lab to exit.")
+    } else if game.resolved {
+        fail(model, "Round already resolved. Enter next to advance.")
+    } else if List.len(words) < 2 {
+        fail(model, "Use answer <text> to answer the challenge round.")
+    } else {
+        given = Str.join_with(List.drop_first(words, 1), " ")
+        current = round_at(game.round)
+        attempt_no = game.attempts + 1
+        if is_correct_answer(current, given) {
+            base_pts = points_for_attempt(attempt_no)
+            new_streak = game.streak + 1
+            bonus = if new_streak >= 2 { 10 } else { 0 }
+            pts = base_pts + bonus
+            new_score = game.score + pts
+            won = new_score >= 300
+            over = won or game.round >= 5
+            banner = if won {
+                "WIN! Goal 300 reached with ${new_score.to_str()} points. Grade ${grade_for(new_score)}"
+            } else if over {
+                "LOSE - ${new_score.to_str()}/300 after 5 rounds. Grade C. Enter challenge to retry."
+            } else {
+                "Round resolved. Enter next for round ${(game.round + 1).to_str()}/5."
+            }
+            {
+                ..model,
+                game: { ..game, score: new_score, streak: new_streak, attempts: attempt_no, resolved: Bool.True, over, won, last_answer: given },
+                result: ["Correct! +${pts.to_str()} points (${base_pts.to_str()} base + ${bonus.to_str()} streak bonus).", banner],
+                ok: Bool.True,
+                message: banner,
+            }
+        } else if attempt_no >= 3 {
+            over = game.round >= 5
+            banner = if over {
+                "LOSE - ${game.score.to_str()}/300 after 5 rounds. Grade C. Enter challenge to retry."
+            } else {
+                "Enter next for round ${(game.round + 1).to_str()}/5."
+            }
+            {
+                ..model,
+                game: { ..game, streak: 0, attempts: attempt_no, resolved: Bool.True, over, won: Bool.False, last_answer: given },
+                result: ["Out of attempts. The answer was: ${current.answer}", banner],
+                ok: Bool.False,
+                message: "Out of attempts. The answer was: ${current.answer} ${banner}",
+            }
+        } else {
+            left = 3 - attempt_no
+            danger = if left == 1 { " DANGER: last attempt!" } else { "" }
+            {
+                ..model,
+                game: { ..game, attempts: attempt_no, last_answer: given },
+                result: ["Not quite. ${left.to_str()} attempt(s) left.${danger}", round_line(game.round)],
+                ok: Bool.False,
+                message: "Wrong answer. ${left.to_str()} attempt(s) left.${danger}",
+            }
+        }
+    }
+}
+
+first_diff_pos : List(U8), List(U8), U64 -> U64
+first_diff_pos = |a, b, i| match (List.get(a, i), List.get(b, i)) {
+    (Ok(x), Ok(y)) => if x == y { first_diff_pos(a, b, i + 1) } else { i + 1 }
+    _ => i + 1
+}
+
+hint_challenge : Model -> Model
+hint_challenge = |model| {
+    game = model.game
+    if !game.on {
+        fail(model, "No challenge running. Enter challenge to start a round.")
+    } else if game.over or game.resolved {
+        fail(model, "No hint available now. Enter next, challenge, or lab.")
+    } else {
+        current = round_at(game.round)
+        diff_note = if game.last_answer == "" {
+            ""
+        } else {
+            pos = first_diff_pos(Str.to_utf8(game.last_answer), Str.to_utf8(current.answer), 0)
+            " Your last answer first differs at character ${pos.to_str()}."
+        }
+        if game.hinted {
+            {
+                ..model,
+                result: ["Hint (already paid): ${current.clue}${diff_note}", round_line(game.round)],
+                ok: Bool.True,
+                message: "Hint: ${current.clue}${diff_note}",
+            }
+        } else {
+            new_score = game.score - 25
+            {
+                ..model,
+                game: { ..game, score: new_score, hinted: Bool.True },
+                result: ["Hint (-25, score ${new_score.to_str()}): ${current.clue}${diff_note}", round_line(game.round)],
+                ok: Bool.True,
+                message: "Hint (-25): ${current.clue}${diff_note}",
+            }
+        }
+    }
+}
+
+next_challenge : Model -> Model
+next_challenge = |model| {
+    game = model.game
+    if !game.on {
+        fail(model, "No challenge running. Enter challenge to start a round.")
+    } else if game.over {
+        fail(model, "Challenge over. Enter challenge to play again or lab to exit.")
+    } else if !game.resolved {
+        fail(model, "Answer the current round first (answer <text>), or hint for a clue.")
+    } else {
+        next_round = game.round + 1
+        {
+            ..model,
+            game: { ..game, round: next_round, attempts: 0, resolved: Bool.False, hinted: Bool.False, last_answer: "" },
+            result: [round_line(next_round), "Reply answer <text>. 3 attempts (100/60/30), hint -25, streak bonus +10."],
+            ok: Bool.True,
+            message: round_line(next_round),
+        }
+    }
+}
+
 lines : Model -> List(Str)
 lines = |model| model.result
 
 ## ---- Records, Graph Plan & Persistence Hint ---------------------------------
 
 effective_rev : Model -> U64
-effective_rev = |model| if model.ws_rev > 0 { model.ws_rev } else if model.command != "" { 1 } else { 0 }
+effective_rev = |model| if model.ws_rev > 0 { model.ws_rev } else if model.command != "" or model.game.on { 1 } else { 0 }
 
 effective_history : Model -> List(Str)
 effective_history = |model| {
@@ -671,7 +994,7 @@ persistence_hint : Model -> Str
 persistence_hint = |model| {
     if model.pinned {
         "pinned_permanent"
-    } else if model.command == "" and List.is_empty(model.presets) and List.is_empty(model.ws_history) {
+    } else if model.command == "" and !model.game.on and List.is_empty(model.presets) and List.is_empty(model.ws_history) {
         "ephemeral"
     } else {
         "auto_saved"
@@ -741,10 +1064,10 @@ restore = |snap_text| {
 
 snapshot_body : Model -> Str
 snapshot_body = |model| {
-    if !has_workspace_state(model) {
+    if !has_workspace_state(model) and !model.game.on {
         model.command
     } else {
-        doc = RocJson.Object([
+        base_fields = [
             { key: "schema", value: RocJson.String("id.workspace/v1") },
             { key: "v", value: RocJson.Number("1") },
             { key: "app_id", value: RocJson.String(app_id) },
@@ -760,7 +1083,37 @@ snapshot_body = |model| {
                 ]))),
             },
             { key: "history", value: RocJson.from_strings(model.ws_history) },
-        ])
+        ]
+        ## Challenge fields are added only while a challenge is on (including
+        ## after a win/lose banner), so lab-only snapshots stay byte-identical
+        ## to the legacy form and legacy snapshots restore with challenge off.
+        ## The panel result/message/ok ride along so a mid-round restore is
+        ## exact, not a replay of the underlying lab command.
+        game_fields = if model.game.on {
+            [
+                {
+                    key: "challenge",
+                    value: RocJson.Object([
+                        { key: "on", value: RocJson.Bool(model.game.on) },
+                        { key: "round", value: RocJson.Number(model.game.round.to_str()) },
+                        { key: "score", value: RocJson.Number(model.game.score.to_str()) },
+                        { key: "streak", value: RocJson.Number(model.game.streak.to_str()) },
+                        { key: "attempts", value: RocJson.Number(model.game.attempts.to_str()) },
+                        { key: "resolved", value: RocJson.Bool(model.game.resolved) },
+                        { key: "over", value: RocJson.Bool(model.game.over) },
+                        { key: "won", value: RocJson.Bool(model.game.won) },
+                        { key: "hinted", value: RocJson.Bool(model.game.hinted) },
+                        { key: "last_answer", value: RocJson.String(model.game.last_answer) },
+                    ]),
+                },
+                { key: "ch_result", value: RocJson.from_strings(model.result) },
+                { key: "ch_message", value: RocJson.String(model.message) },
+                { key: "ch_ok", value: RocJson.Bool(model.ok) },
+            ]
+        } else {
+            []
+        }
+        doc = RocJson.Object(List.concat(base_fields, game_fields))
         match RocJson.encode(doc) {
             Ok(text) => text
             Err(_) => model.command
@@ -798,6 +1151,18 @@ json_u64 = |doc, key| match RocJson.get(doc, key) {
     Err(_) => Err(Bad)
 }
 
+json_i64 : RocJson, Str -> Try(I64, [Bad])
+json_i64 = |doc, key| match RocJson.get(doc, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => match I64.from_str(s) {
+            Ok(n) if n >= -10000 and n <= 10000 => Ok(n)
+            _ => Err(Bad)
+        }
+        Err(_) => Err(Bad)
+    }
+    Err(_) => Err(Bad)
+}
+
 json_array : RocJson, Str -> Try(List(RocJson), [Bad])
 json_array = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => match RocJson.as_array(v) {
@@ -805,6 +1170,45 @@ json_array = |doc, key| match RocJson.get(doc, key) {
         Err(_) => Err(Bad)
     }
     Err(_) => Err(Bad)
+}
+
+clamp_u64 : U64, U64, U64 -> U64
+clamp_u64 = |value, lo, hi| if value < lo { lo } else if value > hi { hi } else { value }
+
+## Legacy snapshots have no `challenge` object and restore with the game off.
+## Present-but-invalid fields are clamped into the reachable state space.
+parse_game : RocJson -> ChallengeState
+parse_game = |doc| match RocJson.get(doc, "challenge") {
+    Err(_) => default_game
+    Ok(ch) => {
+        on = json_bool(ch, "on") ?? Bool.False
+        if !on {
+            default_game
+        } else {
+            round_no = clamp_u64(json_u64(ch, "round") ?? 1, 1, 5)
+            score = json_i64(ch, "score") ?? 0
+            attempts = clamp_u64(json_u64(ch, "attempts") ?? 0, 0, 3)
+            won_raw = json_bool(ch, "won") ?? Bool.False
+            won = won_raw and score >= 300
+            over_raw = json_bool(ch, "over") ?? Bool.False
+            resolved_raw = json_bool(ch, "resolved") ?? Bool.False
+            resolved = resolved_raw or over_raw or won or attempts >= 3
+            over = over_raw or won or (round_no >= 5 and resolved)
+            last_raw = json_str(ch, "last_answer") ?? ""
+            {
+                on: Bool.True,
+                round: round_no,
+                score,
+                streak: clamp_u64(json_u64(ch, "streak") ?? 0, 0, 5),
+                attempts,
+                resolved,
+                over,
+                won,
+                hinted: json_bool(ch, "hinted") ?? Bool.False,
+                last_answer: if Str.count_utf8_bytes(last_raw) <= max_command_bytes { last_raw } else { "" },
+            }
+        }
+    }
 }
 
 restore_json : Str -> Model
@@ -850,7 +1254,26 @@ restore_json = |text| {
                 } else {
                     base.active_url
                 }
-                { ..base, active_url: checked_url, presets, pinned, ws_rev, ws_history }
+                parsed_game = parse_game(doc)
+                restored = { ..base, active_url: checked_url, presets, pinned, ws_rev, ws_history, game: parsed_game }
+                if parsed_game.on {
+                    ch_result = match json_array(doc, "ch_result") {
+                        Ok(items) => List.fold(List.take_first(items, 16), [], |acc, item| match RocJson.as_string(item) {
+                            Ok(s) if Str.count_utf8_bytes(s) <= max_command_bytes => List.append(acc, s)
+                            _ => acc
+                        })
+                        Err(_) => restored.result
+                    }
+                    {
+                        ..restored,
+                        command: cmd,
+                        result: ch_result,
+                        message: json_str(doc, "ch_message") ?? restored.message,
+                        ok: json_bool(doc, "ch_ok") ?? restored.ok,
+                    }
+                } else {
+                    restored
+                }
             }
         }
     }
@@ -974,4 +1397,140 @@ expect {
     m = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"\",\"active_url\":\"\",\"pinned\":false,\"ws_rev\":18446744073709551615,\"presets\":[],\"history\":[]}")
     after = update(m, 1, "pin")
     after.ok and after.pinned
+}
+
+## ---- Arcade Challenge Oracles -----------------------------------------------
+
+# Round start: prompt, status line, and the <=78-col button row in the view.
+expect {
+    m = update(init(0), 1, "challenge")
+    m.ok
+    and m.game.on
+    and m.game.round == 1
+    and m.game.score == 0
+    and List.contains(lines(m), "Round 1/5: Decode this path: /files/my%20report%20%28final%29.pdf")
+    and Str.contains(view(m), "Goal 300 | Score 0 | Round 1/5 | Streak 0 | Tries 0/3")
+    and Str.contains(view(m), button_row)
+    and Str.count_utf8_bytes(button_row) <= 78
+}
+
+# Wrong answers consume attempts; the second wrong flags DANGER (last attempt).
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "answer /files/nope.pdf")
+    m2 = update(m1, 1, "answer /files/still-nope.pdf")
+    !m1.ok
+    and m1.game.attempts == 1
+    and m1.game.score == 0
+    and !m1.game.resolved
+    and m2.game.attempts == 2
+    and Str.contains(m2.message, "DANGER")
+    and Str.contains(view(m2), "DANGER: last attempt!")
+}
+
+# Correct answer scoring: 100 first try (extra whitespace trimmed/collapsed),
+# 30 on the third attempt, and next advances only after resolution.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    blocked = update(m0, 1, "next")
+    m1 = update(m0, 1, "answer   /files/my   report (final).pdf")
+    m2 = update(m1, 1, "next")
+    slow0 = update(update(m0, 1, "answer nope"), 1, "answer nope")
+    slow1 = update(slow0, 1, "answer /files/my report (final).pdf")
+    !blocked.ok
+    and blocked.game.round == 1
+    and m1.ok
+    and m1.game.score == 100
+    and m1.game.streak == 1
+    and m1.game.resolved
+    and m2.game.round == 2
+    and m2.game.attempts == 0
+    and List.contains(lines(m2), "Round 2/5: Decode this form query value (+ means space): hello+world%21")
+    and slow1.game.score == 30
+}
+
+# Hint costs 25 once per round, repeats free, and names the first difference.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    wrong = update(m0, 1, "answer /files/my report (final).pdX")
+    m1 = update(wrong, 1, "hint")
+    m2 = update(m1, 1, "hint")
+    m3 = update(m2, 1, "answer /files/my report (final).pdf")
+    m1.game.score == -25
+    and m1.game.hinted
+    and Str.contains(m1.message, "first differs at character")
+    and m2.game.score == -25
+    and m3.game.score == 35
+}
+
+# Form-encode round accepts both + and %20 for spaces; others are exact.
+expect {
+    is_correct_answer(round_at(5), "rock+%26+roll")
+    and is_correct_answer(round_at(5), "rock%20%26%20roll")
+    and !is_correct_answer(round_at(5), "rock & roll")
+    and is_correct_answer(round_at(4), "hello world")
+    and !is_correct_answer(round_at(4), "hello%20world")
+}
+
+# Win: three first-try rounds with streak bonus reach 320, grade S.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(m0, 1, "answer /files/my report (final).pdf")
+    m2 = update(update(m1, 1, "next"), 1, "answer hello world!")
+    m3 = update(update(m2, 1, "next"), 1, "answer a%20b%26c%3Dd")
+    m2.game.score == 210
+    and m3.game.score == 320
+    and m3.game.over
+    and m3.game.won
+    and Str.contains(m3.message, "WIN!")
+    and Str.contains(m3.message, "Grade S")
+    and restore_body(snapshot_body(m3)) == m3
+}
+
+# Lose: failing all 5 rounds ends below goal with the lose banner.
+expect {
+    fail_round = |m| update(update(update(m, 1, "answer nope"), 1, "answer nope"), 1, "answer nope")
+    m0 = update(init(0), 1, "challenge")
+    m1 = update(fail_round(m0), 1, "next")
+    m2 = update(fail_round(m1), 1, "next")
+    m3 = update(fail_round(m2), 1, "next")
+    m4 = update(fail_round(m3), 1, "next")
+    m5 = fail_round(m4)
+    m4.game.round == 5
+    and m5.game.over
+    and !m5.game.won
+    and m5.game.score == 0
+    and m5.game.streak == 0
+    and Str.contains(m5.message, "LOSE")
+}
+
+# Snapshot round-trip mid-round is exact; legacy snapshots restore game-off.
+expect {
+    m0 = update(example(init(0)), 1, "challenge")
+    m1 = update(m0, 1, "answer nope")
+    m2 = update(m1, 1, "hint")
+    snap = snapshot_body(m2)
+    legacy_plain = restore_body("encode a b&c")
+    legacy_json = restore_body("{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"url-codec\",\"command\":\"encode a b&c\",\"active_url\":\"\",\"pinned\":true,\"ws_rev\":2,\"presets\":[],\"history\":[]}")
+    Str.starts_with(snap, "{")
+    and Str.contains(snap, "\"challenge\"")
+    and restore_body(snap) == m2
+    and snapshot_body(example(init(0))) == "encode a b&c"
+    and !legacy_plain.game.on
+    and legacy_plain == example(init(0))
+    and !legacy_json.game.on
+    and legacy_json.pinned
+}
+
+# Exiting via challenge off and via lab; stray game commands fail in the lab.
+expect {
+    m0 = update(init(0), 1, "challenge")
+    off = update(m0, 1, "challenge off")
+    lab = update(m0, 1, "lab")
+    !off.game.on
+    and off.game == default_game
+    and !lab.game.on
+    and !update(init(0), 1, "answer hello").ok
+    and !update(init(0), 1, "hint").ok
+    and !update(init(0), 1, "next").ok
 }

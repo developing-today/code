@@ -42,7 +42,27 @@ Model : {
     ok : Bool,
     extra_lines : List(Str),
     workspace : Workspace.State,
+    challenge : Challenge,
 }
+
+## Arcade challenge state. Stage 0 means no game; stages 1-6 are the
+## escalating rounds. The scenario for a stage/level pair is fixed (see
+## scenario_for), so this record alone fully determines a game in progress.
+## Level rises when `next` starts a new run after game over.
+Challenge : {
+    stage : U64,
+    score : U64,
+    streak : U64,
+    wins : U64,
+    lives : U64,
+    answered : Bool,
+    hinted : Bool,
+    done : Bool,
+    level : U64,
+}
+
+no_challenge : Challenge
+no_challenge = { stage: 0, score: 0, streak: 0, wins: 0, lives: 0, answered: Bool.False, hinted: Bool.False, done: Bool.False, level: 0 }
 
 Template : {
     name : Str,
@@ -57,7 +77,10 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: display_lines(model), message: model.message, ok: model.ok }
+
+display_lines : Model -> List(Str)
+display_lines = |model| List.concat(lines(model), challenge_lines(model))
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -99,16 +122,21 @@ init = |_seed| {
     ok: Bool.True,
     extra_lines: [],
     workspace: Workspace.initial(Workspace.default_history_cap),
+    challenge: no_challenge,
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Plan a staircase. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
+update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 300, "Plan a staircase. ${help} Challenge: challenge starts 6 rounds; answer with a bare number or answer <n>; hint costs 30 pts; next advances. ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
 example : Model -> Model
 example = |model| apply(model, ["calc", "2600", "13", "250"])
 
 dispatch_submit : Model, List(Str) -> Model
 dispatch_submit = |model, words| match Commands.arg(words, 0) {
+    "challenge" => if List.len(words) == 1 { start_challenge(model, 1) } else { { ..model, ok: Bool.False, extra_lines: [], message: "Use challenge with no arguments." } }
+    "next" => if List.len(words) == 1 { next_round(model) } else { { ..model, ok: Bool.False, extra_lines: [], message: "Use next with no arguments." } }
+    "hint" => if List.len(words) == 1 { use_hint(model) } else { { ..model, ok: Bool.False, extra_lines: [], message: "Use hint with no arguments." } }
+    "answer" => answer_round(model, words)
     "templates" => handle_templates(model, words)
     "template" => handle_template(model, words)
     "preset" => handle_preset(model, words)
@@ -121,7 +149,11 @@ dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "diagram" => handle_diagram(model, words)
     "ascii" => handle_diagram(model, words)
     "export" => handle_export(model, words)
-    _ => apply(model, words)
+    _ => if model.challenge.stage > 0 and List.len(words) == 1 and num(Commands.arg(words, 0)) != Portions.invalid {
+        answer_value(model, num(Commands.arg(words, 0)))
+    } else {
+        apply(model, words)
+    }
 }
 
 parse_calc_words : List(Str) -> Try(Calc, Str)
@@ -150,7 +182,7 @@ apply = |model, words| match parse_calc_words(words) {
 
 commit_calc : Model, Model -> Model
 commit_calc = |prev, next| {
-    input = snapshot_body(next)
+    input = legacy_snapshot(next)
     summary = summary_text(next.calc)
     workspace = Workspace.finish_calculation(prev.workspace, input, { input, summary })
     { ..next, workspace, extra_lines: [] }
@@ -159,11 +191,11 @@ commit_calc = |prev, next| {
 apply_workspace_snapshot : Model, Workspace.State, Str -> Model
 apply_workspace_snapshot = |model, workspace, msg| {
     if workspace.active.input == "" {
-        { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+        { ..init(0), workspace, challenge: model.challenge, ok: Bool.True, extra_lines: [], message: msg }
     } else {
         match parse_calc_words(Str.split_on(workspace.active.input, " ")) {
             Ok(calc) => { ..model, calc, workspace, ok: Bool.True, extra_lines: [], message: msg }
-            Err(_) => { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
+            Err(_) => { ..init(0), workspace, challenge: model.challenge, ok: Bool.True, extra_lines: [], message: msg }
         }
     }
 }
@@ -199,7 +231,7 @@ handle_template = |model, words| {
 }
 
 handle_preset : Model, List(Str) -> Model
-handle_preset = |model, words| WorkspaceCommands.preset(model, words, snapshot_body(model), summary_text(model.calc), apply_workspace_snapshot)
+handle_preset = |model, words| WorkspaceCommands.preset(model, words, legacy_snapshot(model), summary_text(model.calc), apply_workspace_snapshot)
 
 handle_presets : Model, List(Str) -> Model
 handle_presets = |model, words| WorkspaceCommands.presets(model, words)
@@ -231,7 +263,7 @@ handle_pin = |model, words| {
     } else if List.len(words) != 2 or (slot != "a" and slot != "b") {
         { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a, pin b, pin a <seq>, pin b <seq>, or pin clear." }
     } else {
-        current = snapshot_body(model)
+        current = legacy_snapshot(model)
         if current == "" {
             { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
         } else {
@@ -455,6 +487,14 @@ build_step_rows = |idx, total, acc| {
     }
 }
 
+## The calculator-only snapshot, also used as the workspace input so
+## presets/history/pins keep storing a plain calc command in play.
+legacy_snapshot : Model -> Str
+legacy_snapshot = |model| match model.calc {
+    Empty => ""
+    Stair(s) => "calc ${s.total_rise.to_str()} ${s.steps.to_str()} ${s.going.to_str()}"
+}
+
 ## The world host checkpoints only when a restored probe publishes the same
 ## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
@@ -472,18 +512,257 @@ restore = |snap_text| {
 }
 
 snapshot_body : Model -> Str
-snapshot_body = |model| match model.calc {
-    Empty => ""
-    Stair(s) => "calc ${s.total_rise.to_str()} ${s.steps.to_str()} ${s.going.to_str()}"
+snapshot_body = |model| {
+    if model.challenge == no_challenge {
+        legacy_snapshot(model)
+    } else {
+        saved_message = if Str.contains(model.message, "\n") { "" } else { model.message }
+        "ss2\n${encode_challenge(model)}\nmsg\t${saved_message}\n${legacy_snapshot(model)}"
+    }
 }
 
+## Legacy snapshots ("" and "calc ...") restore exactly as before, with
+## no challenge. A challenge wraps that same inner snapshot in an "ss2"
+## envelope carrying the challenge record, the ok flag and the one-line
+## message, so a game survives a round trip exactly.
 restore_body : Str -> Model
 restore_body = |text| {
-    if Str.starts_with(text, "calc ") {
+    if Str.starts_with(text, "ss2\n") {
+        parts = Str.split_on(text, "\n")
+        inner = Str.join_with(List.drop_first(parts, 3), "\n")
+        inner_ok = inner == "" or (Str.starts_with(inner, "calc ") and update(init(0), 1, inner).ok and update(init(0), 1, inner).calc != Empty)
+        match decode_challenge(Commands.arg(parts, 1)) {
+            Ok(saved) => if List.len(parts) >= 3 and inner_ok {
+                base = restore_body(inner)
+                stored = Commands.arg(parts, 2)
+                message = if Str.starts_with(stored, "msg\t") {
+                    Str.from_utf8_lossy(List.drop_first(Str.to_utf8(stored), 4))
+                } else {
+                    ""
+                }
+                { ..base, challenge: saved.challenge, ok: saved.ok, message: if message == "" { challenge_message(saved.challenge) } else { message } }
+            } else {
+                init(0)
+            }
+            Err(_) => init(0)
+        }
+    } else if Str.starts_with(text, "calc ") {
         restored = update(init(0), 1, text)
         if restored.ok and restored.calc != Empty { restored } else { init(0) }
     } else {
         init(0)
+    }
+}
+
+encode_challenge : Model -> Str
+encode_challenge = |model| {
+    c = model.challenge
+    flag = |b| if b { "1" } else { "0" }
+    "ch ${c.stage.to_str()} ${c.score.to_str()} ${c.streak.to_str()} ${c.wins.to_str()} ${c.lives.to_str()} ${flag(c.answered)} ${flag(c.hinted)} ${flag(c.done)} ${c.level.to_str()} ${flag(model.ok)}"
+}
+
+decode_challenge : Str -> Try({ challenge : Challenge, ok : Bool }, [BadState])
+decode_challenge = |text| {
+    words = Str.split_on(text, " ")
+    stage = num(Commands.arg(words, 1))
+    score = num(Commands.arg(words, 2))
+    streak = num(Commands.arg(words, 3))
+    wins = num(Commands.arg(words, 4))
+    lives = num(Commands.arg(words, 5))
+    answered = num(Commands.arg(words, 6))
+    hinted = num(Commands.arg(words, 7))
+    done = num(Commands.arg(words, 8))
+    level = num(Commands.arg(words, 9))
+    ok_flag = num(Commands.arg(words, 10))
+    valid = Commands.arg(words, 0) == "ch" and List.len(words) == 11 and
+        stage >= 1 and stage <= 6 and score != Portions.invalid and
+        streak <= 6 and wins <= 6 and lives <= 3 and
+        answered <= 1 and hinted <= 1 and done <= 1 and
+        level >= 1 and level <= 9 and ok_flag <= 1 and
+        (done == 0 or answered == 1) and (lives > 0 or done == 1) and
+        (stage < 6 or answered == 0 or done == 1)
+    if valid {
+        Ok({
+            challenge: { stage, score, streak, wins, lives, answered: answered == 1, hinted: hinted == 1, done: done == 1, level },
+            ok: ok_flag == 1,
+        })
+    } else {
+        Err(BadState)
+    }
+}
+
+## Challenge mode: six deterministic rounds drawn from the calculator's
+## own math, escalating from riser height to stringer length. Answer
+## with a bare number or answer <n> (exact integer, mm where stated).
+## Correct answers earn points plus a streak bonus; wrong answers cost
+## 50 pts and a life (three lives); a hint costs 30 pts once per round.
+## Finishing with at least four wins is a WIN, anything else a LOSE.
+## `next` after game over starts a harder run at the next level, whose
+## dimensions (and point values) grow; `challenge` retries at level 1.
+
+Scenario : { prompt : Str, answer : U64, hint_text : Str }
+
+scenario_for : U64, U64 -> Scenario
+scenario_for = |stage, level| {
+    d = if level >= 1 { level - 1 } else { 0 }
+    match stage {
+        1 => {
+            total = 2600 + 260 * d
+            { prompt: "Round 1: a stair rises ${total.to_str()} mm over 13 steps. What is each riser height in mm?", answer: total / 13, hint_text: "Riser height = total rise / steps." }
+        }
+        2 => {
+            total = 2700 + 360 * d
+            { prompt: "Round 2: a stair rises ${total.to_str()} mm with 180 mm risers. How many steps (risers) are there?", answer: total / 180, hint_text: "Step count = total rise / riser height." }
+        }
+        3 => {
+            steps = 14 + 2 * d
+            { prompt: "Round 3: a stair has ${steps.to_str()} steps and the top step is the landing. How many treads are there?", answer: steps - 1, hint_text: "Treads = steps - 1, because the landing is the top step." }
+        }
+        4 => {
+            rise = 170 + 5 * d
+            target = 610 + 20 * d
+            { prompt: "Round 4: risers are ${rise.to_str()} mm and comfort 2R+G must equal ${target.to_str()} mm. What going G in mm hits it?", answer: target - 2 * rise, hint_text: "Going = comfort target - 2 * riser height." }
+        }
+        5 => {
+            steps = 13 + d
+            { prompt: "Round 5: ${steps.to_str()} steps with a 250 mm going and the landing on top. What is the total run in mm?", answer: 250 * (steps - 1), hint_text: "Total run = going * (steps - 1)." }
+        }
+        _ => {
+            total = 1800 + 600 * d
+            run = 2400 + 800 * d
+            { prompt: "Round 6: a stringer spans a ${total.to_str()} mm total rise and a ${run.to_str()} mm total run. What is its exact length in mm?", answer: 3000 + 1000 * d, hint_text: "Stringer = sqrt(total rise^2 + total run^2); this one is an exact 3-4-5 triangle." }
+        }
+    }
+}
+
+points_for : U64, U64 -> U64
+points_for = |stage, level| 100 + (stage - 1) * 50 + (if level >= 1 { level - 1 } else { 0 }) * 25
+
+grade_for : U64 -> Str
+grade_for = |wins| match wins {
+    6 => "S"
+    5 => "A"
+    4 => "B"
+    3 => "C"
+    2 => "D"
+    _ => "F"
+}
+
+verdict_for : Challenge -> Str
+verdict_for = |c| if c.wins >= 4 { "WIN" } else { "LOSE" }
+
+challenge_message : Challenge -> Str
+challenge_message = |c| {
+    if c.done {
+        "${verdict_for(c)}! Challenge over at level ${c.level.to_str()}: score ${c.score.to_str()}, wins ${c.wins.to_str()}/6, grade ${grade_for(c.wins)}. Type next for a harder run or challenge to retry."
+    } else {
+        "${scenario_for(c.stage, c.level).prompt} Worth ${points_for(c.stage, c.level).to_str()} pts."
+    }
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    c = model.challenge
+    buttons = "[Challenge] [Hint] [Next] [Help] [Reset]"
+    if c.stage == 0 {
+        ["Goal: challenge = 6 rounds of stair math, exact answers win points!", buttons]
+    } else if c.done {
+        [
+            "Goal: ${verdict_for(c)}! level ${c.level.to_str()} score ${c.score.to_str()} wins ${c.wins.to_str()}/6 grade ${grade_for(c.wins)} - next starts a harder run!",
+            buttons,
+        ]
+    } else {
+        goal = "Goal: level ${c.level.to_str()} round ${c.stage.to_str()}/6 score ${c.score.to_str()} streak ${c.streak.to_str()} lives ${c.lives.to_str()} - answer with a number!"
+        danger = if c.lives == 1 { ["DANGER: one life left!"] } else { [] }
+        List.concat(List.concat([goal], danger), [scenario_for(c.stage, c.level).prompt, buttons])
+    }
+}
+
+start_challenge : Model, U64 -> Model
+start_challenge = |model, level| {
+    fresh = { stage: 1, score: 0, streak: 0, wins: 0, lives: 3, answered: Bool.False, hinted: Bool.False, done: Bool.False, level }
+    warning = if model.challenge.stage > 0 and !model.challenge.done {
+        "Warning: restarting loses your score of ${model.challenge.score.to_str()}. "
+    } else {
+        ""
+    }
+    { ..model, ok: Bool.True, extra_lines: [], challenge: fresh, message: "${warning}${challenge_message(fresh)}" }
+}
+
+next_round : Model -> Model
+next_round = |model| {
+    c = model.challenge
+    if c.stage == 0 {
+        start_challenge(model, 1)
+    } else if c.done {
+        harder = if c.level >= 9 { 9 } else { c.level + 1 }
+        start_challenge(model, harder)
+    } else if !c.answered {
+        { ..model, ok: Bool.False, extra_lines: [], message: "DANGER: answer round ${c.stage.to_str()} first (a bare number or answer <n>) - skipping is not allowed!" }
+    } else {
+        advanced = { ..c, stage: c.stage + 1, answered: Bool.False, hinted: Bool.False }
+        { ..model, ok: Bool.True, extra_lines: [], challenge: advanced, message: "Steps get steeper, stakes rise. ${challenge_message(advanced)}" }
+    }
+}
+
+use_hint : Model -> Model
+use_hint = |model| {
+    c = model.challenge
+    sc = scenario_for(c.stage, c.level)
+    margin = if sc.answer >= 1000 { 250 } else if sc.answer >= 100 { 50 } else { 10 }
+    clue = "${sc.hint_text} The answer is between ${(sc.answer - margin).to_str()} and ${(sc.answer + margin).to_str()}."
+    if c.stage == 0 or c.done {
+        { ..model, ok: Bool.False, extra_lines: [], message: "No round in play. Type challenge to start." }
+    } else if c.answered {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Round ${c.stage.to_str()} is already answered. Type next." }
+    } else if c.hinted {
+        { ..model, ok: Bool.True, extra_lines: [], message: "Hint (already paid): ${clue}" }
+    } else {
+        charged = { ..c, hinted: Bool.True, score: if c.score >= 30 { c.score - 30 } else { 0 } }
+        { ..model, ok: Bool.True, extra_lines: [], challenge: charged, message: "Hint (-30 pts): ${clue} Score ${charged.score.to_str()}." }
+    }
+}
+
+answer_round : Model, List(Str) -> Model
+answer_round = |model, words| {
+    if List.len(words) != 2 or num(Commands.arg(words, 1)) == Portions.invalid {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Answer with a bare number or answer <n>, an exact integer." }
+    } else {
+        answer_value(model, num(Commands.arg(words, 1)))
+    }
+}
+
+answer_value : Model, U64 -> Model
+answer_value = |model, guess| {
+    c = model.challenge
+    sc = scenario_for(c.stage, c.level)
+    if c.stage == 0 or c.done {
+        { ..model, ok: Bool.False, extra_lines: [], message: "No round in play. Type challenge to start." }
+    } else if c.answered {
+        { ..model, ok: Bool.False, extra_lines: [], message: "Round ${c.stage.to_str()} is already answered. Type next." }
+    } else if guess == sc.answer {
+        bonus = c.streak * 25
+        gained = points_for(c.stage, c.level) + bonus
+        won = { ..c, score: c.score + gained, streak: c.streak + 1, wins: c.wins + 1, answered: Bool.True, done: c.stage == 6 }
+        tail = if won.done {
+            "${verdict_for(won)}! Challenge complete: grade ${grade_for(won.wins)}! Type next for a harder run or challenge to retry."
+        } else {
+            "Type next for round ${(c.stage + 1).to_str()}."
+        }
+        { ..model, ok: Bool.True, extra_lines: [], challenge: won, message: "Correct! The answer is ${sc.answer.to_str()}. +${gained.to_str()} pts (streak bonus ${bonus.to_str()}). Score ${won.score.to_str()}. ${tail}" }
+    } else {
+        lives = if c.lives >= 1 { c.lives - 1 } else { 0 }
+        lost = { ..c, score: if c.score >= 50 { c.score - 50 } else { 0 }, streak: 0, lives, answered: Bool.True, done: lives == 0 or c.stage == 6 }
+        tail = if lives == 0 {
+            "${verdict_for(lost)}! Game over: grade ${grade_for(lost.wins)}. Type next for a harder run or challenge to retry."
+        } else if lost.done {
+            "${verdict_for(lost)}! Challenge complete: grade ${grade_for(lost.wins)}. Type next for a harder run or challenge to retry."
+        } else if lives == 1 {
+            "DANGER: one life left! Type next for round ${(c.stage + 1).to_str()}."
+        } else {
+            "Lives left ${lives.to_str()}. Type next for round ${(c.stage + 1).to_str()}."
+        }
+        { ..model, ok: Bool.False, extra_lines: [], challenge: lost, message: "Wrong! The answer is ${sc.answer.to_str()}. -50 pts. Score ${lost.score.to_str()}. ${tail}" }
     }
 }
 
@@ -600,4 +879,103 @@ expect {
         and d2.ok and List.all(lines(d2), ascii_clean_line)
         and List.any(lines(d2), |l| Str.contains(l, "Comfort 2R+G = 640 mm"))
         and !d_empty.ok
+}
+
+## Challenge oracles. Level 1 answers by hand: 2600/13 = 200 mm risers;
+## 2700/180 = 15 steps; 14 steps means 13 treads; 610 - 2*170 = 270 mm
+## going; 250 * (13 - 1) = 3000 mm run; sqrt(1800^2 + 2400^2) = 3000 mm
+## stringer. A perfect run scores 100+150+200+250+300+350 points plus
+## streak bonuses 0+25+50+75+100+125, for 1725.
+expect {
+    m = update(init(0), 1, "challenge")
+    m.ok and m.challenge.stage == 1 and m.challenge.level == 1 and m.challenge.lives == 3
+        and Str.contains(m.message, "Round 1")
+        and Str.contains(view(m), "Goal: level 1 round 1/6 score 0 streak 0 lives 3")
+        and Str.contains(view(m), "[Challenge] [Hint] [Next] [Help] [Reset]")
+        and Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help] [Reset]")
+}
+expect {
+    r1 = update(update(init(0), 1, "challenge"), 1, "200")
+    r2 = update(update(r1, 1, "next"), 1, "answer 15")
+    r3 = update(update(r2, 1, "next"), 1, "13")
+    r4 = update(update(r3, 1, "next"), 1, "answer 270")
+    r5 = update(update(r4, 1, "next"), 1, "3000")
+    r6 = update(update(r5, 1, "next"), 1, "answer 3000")
+    r1.ok and r1.challenge.score == 100 and r1.challenge.streak == 1
+        and r6.challenge.done and r6.challenge.wins == 6 and r6.challenge.lives == 3
+        and r6.challenge.score == 1725 and Str.contains(r6.message, "WIN!")
+        and Str.contains(r6.message, "grade S")
+        and Str.contains(view(r6), "Goal: WIN! level 1 score 1725 wins 6/6 grade S")
+}
+expect {
+    r1 = update(update(init(0), 1, "challenge"), 1, "answer 1")
+    r2 = update(update(r1, 1, "next"), 1, "1")
+    r3 = update(update(r2, 1, "next"), 1, "answer 1")
+    !r1.ok and r1.challenge.lives == 2 and r1.challenge.score == 0
+        and r2.challenge.lives == 1 and Str.contains(r2.message, "DANGER: one life left!")
+        and Str.contains(view(r2), "DANGER: one life left!")
+        and r3.challenge.done and r3.challenge.lives == 0 and r3.challenge.wins == 0
+        and Str.contains(r3.message, "LOSE!") and Str.contains(r3.message, "Game over")
+        and Str.contains(r3.message, "grade F")
+}
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "200")
+    m2 = update(m1, 1, "next")
+    h1 = update(m2, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    h1.ok and h1.challenge.score == 70 and h1.challenge.hinted
+        and Str.contains(h1.message, "Hint (-30 pts)")
+        and Str.contains(h1.message, "Step count = total rise / riser height.")
+        and Str.contains(h1.message, "between 5 and 25")
+        and h2.challenge.score == 70 and Str.contains(h2.message, "already paid")
+}
+expect {
+    m1 = update(init(0), 1, "challenge")
+    blocked = update(m1, 1, "next")
+    m2 = update(m1, 1, "200")
+    m3 = update(m2, 1, "next")
+    lost1 = update(update(init(0), 1, "challenge"), 1, "1")
+    lost2 = update(update(lost1, 1, "next"), 1, "1")
+    lost3 = update(update(lost2, 1, "next"), 1, "1")
+    harder = update(lost3, 1, "next")
+    answered = update(harder, 1, "220")
+    !blocked.ok and blocked.challenge.stage == 1
+        and m3.challenge.stage == 2 and Str.contains(m3.message, "Round 2")
+        and harder.challenge.level == 2 and harder.challenge.stage == 1
+        and harder.challenge.lives == 3 and harder.challenge.score == 0
+        and Str.contains(harder.message, "2860 mm")
+        and answered.ok and answered.challenge.score == 125
+}
+expect {
+    m1 = update(update(init(0), 1, "challenge"), 1, "200")
+    m2 = update(m1, 1, "next")
+    m3 = update(example(init(0)), 1, "challenge")
+    m4 = update(m3, 1, "answer 200")
+    restore_body(snapshot_body(m2)) == m2 and Str.starts_with(snapshot_body(m2), "ss2\n")
+        and restore_body(snapshot_body(m4)) == m4 and lines(restore_body(snapshot_body(m4))) == lines(m4)
+}
+expect snapshot_body(init(0)) == "" and snapshot_body(example(init(0))) == "calc 2600 13 250"
+    and restore_body("").challenge == no_challenge
+    and restore_body("calc 2600 13 250").challenge == no_challenge
+    and restore_body("calc 2600 13 250") == example(init(0))
+expect {
+    r1 = update(update(init(0), 1, "challenge"), 1, "1")
+    r2 = update(update(r1, 1, "next"), 1, "1")
+    r3 = update(update(r2, 1, "next"), 1, "1")
+    after = update(r3, 1, "calc 2600 13 250")
+    during = update(update(init(0), 1, "challenge"), 1, "calc 1800 9 250")
+    answered = update(during, 1, "200")
+    after.ok and after.challenge.done
+        and lines(after) == ["Per-step rise: 200 mm", "Per-step going: 250 mm", "Stringer length: 3970 mm", "Comfort (2R+G): 650 mm", "Within the 600 to 650 mm comfort range."]
+        and during.ok and during.challenge.stage == 1 and !during.challenge.answered
+        and answered.ok and answered.challenge.score == 100
+        and !update(init(0), 1, "200").ok
+}
+expect {
+    m1 = update(init(0), 1, "calc 1800 9 250")
+    m2 = update(m1, 1, "challenge")
+    u1 = update(m2, 1, "undo")
+    r1 = update(u1, 1, "redo")
+    u1.ok and legacy_snapshot(u1) == "" and u1.challenge.stage == 1
+        and r1.ok and legacy_snapshot(r1) == "calc 1800 9 250" and r1.challenge.stage == 1
 }

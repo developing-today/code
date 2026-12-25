@@ -30,6 +30,7 @@ use id_worlds::world_session::{AndroidGestures, TouchInput};
 
 use crate::chat::{ChatLine, ChatLog, chat_frame};
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
+use crate::records::{RecordsPage, records_page};
 use crate::styled::{StyledRun, styled_rows};
 use crate::text_input::{RemoteKey, grid_for_surface, key_frame, resize_frame, text_frame};
 use crate::{
@@ -62,6 +63,9 @@ struct SessionSnapshot {
     /// The world's recent chat, oldest first (#30232); empty until the
     /// join's snapshot or a chat event names some.
     chat: Vec<ChatLine>,
+    /// The last page of records the app asked for (#30665), or `None`
+    /// before the first reply.
+    records: Option<RecordsPage>,
 }
 
 struct SessionControl {
@@ -78,6 +82,10 @@ struct SessionControl {
     /// The session's monotonic clock origin: `Down` and `Up` samples
     /// and the long-press timer are stamped against it.
     started: Instant,
+    /// The records page the app asked for (`nativeRecords`, #30665): a
+    /// key prefix and a page cursor, sent by the worker with the
+    /// in-memory join capability.
+    records_request: Mutex<Option<(Option<String>, Option<String>)>>,
 }
 
 impl SessionControl {
@@ -93,7 +101,9 @@ const TOUCH_UP: jint = 2;
 const TOUCH_CANCEL: jint = 3;
 
 /// The raw touch sample one `nativeTouch` call describes, or `None`
-/// for an unknown action or out-of-range coordinates.
+/// for an unknown action or out-of-range coordinates. `TOUCH_CANCEL`
+/// ignores `x`/`y` so off-screen or synthetic Android cancellations
+/// (`ACTION_CANCEL`) cannot leave a stuck pressed contact.
 fn touch_sample(
     action: jint,
     pointer_id: jint,
@@ -102,6 +112,9 @@ fn touch_sample(
     at_ms: u64,
 ) -> Option<TouchInput> {
     let pointer_id = u32::try_from(pointer_id).ok()?;
+    if action == TOUCH_CANCEL {
+        return Some(TouchInput::Cancel { pointer_id });
+    }
     let (x, y) = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
     match action {
         TOUCH_DOWN => Some(TouchInput::Down {
@@ -117,7 +130,6 @@ fn touch_sample(
             y,
             at_ms,
         }),
-        TOUCH_CANCEL => Some(TouchInput::Cancel { pointer_id }),
         _ => None,
     }
 }
@@ -161,11 +173,13 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             styled: None,
             form: None,
             chat: Vec::new(),
+            records: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
         outgoing: Mutex::new(VecDeque::new()),
         started: Instant::now(),
+        records_request: Mutex::new(None),
     });
     let Ok(mut sessions) = SESSIONS.lock() else {
         return 0;
@@ -210,13 +224,17 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                     // still ends it: joining again would meet the same
                     // answer.
                     let result = loop {
-                        let error =
-                            match drive_session(&mut session, &session_control, &mut cancel_rx)
-                                .await
-                            {
-                                Ok(()) => break Ok(()),
-                                Err(error) => error,
-                            };
+                        let error = match drive_session(
+                            &mut session,
+                            &session_control,
+                            &mut cancel_rx,
+                            capability.as_str(),
+                        )
+                        .await
+                        {
+                            Ok(()) => break Ok(()),
+                            Err(error) => error,
+                        };
                         if !is_session_drop(&error) || *cancel_rx.borrow() {
                             break Err(error);
                         }
@@ -297,6 +315,7 @@ async fn drive_session(
     session: &mut RemoteWorldSession,
     control: &SessionControl,
     cancel_rx: &mut watch::Receiver<bool>,
+    capability: &str,
 ) -> anyhow::Result<()> {
     if *cancel_rx.borrow() {
         return Ok(());
@@ -312,6 +331,8 @@ async fn drive_session(
     let mut forms = FormTracker::default();
     // The join's snapshot seeds the chat; events add to it (#30232).
     let mut chat = ChatLog::default();
+    // The prefix of the records page last asked for (#30665).
+    let mut records_prefix: Option<String> = None;
     for entry in session.recorded_frames() {
         if entry["from"] == "server" {
             chat.fold(&entry["frame"]);
@@ -351,6 +372,25 @@ async fn drive_session(
                     .lock()
                     .map(|mut frames| frames.drain(..).collect())
                     .unwrap_or_default();
+                let asked = control
+                    .records_request
+                    .lock()
+                    .ok()
+                    .and_then(|mut request| request.take());
+                if let Some((prefix, after)) = asked {
+                    match session
+                        .send_records_query(capability, prefix.as_deref(), after.as_deref())
+                        .await
+                    {
+                        Ok(()) => records_prefix = prefix,
+                        Err(error) if is_session_drop(&error) => return Err(error),
+                        Err(error) => {
+                            if let Ok(mut snapshot) = control.snapshot.lock() {
+                                snapshot.notice = Some(format!("records not asked: {error:#}"));
+                            }
+                        }
+                    }
+                }
                 for frame in &typed {
                     if session.send_queued_frame(frame).await? == "form_result"
                         && let Ok(mut snapshot) = control.snapshot.lock()
@@ -368,6 +408,17 @@ async fn drive_session(
                     update(control, "connected", Some(view), None);
                     if let Ok(mut snapshot) = control.snapshot.lock() {
                         snapshot.form = form;
+                    }
+                }
+                RemoteSessionUpdate::Records(frame) => {
+                    let page = records_page(&frame, records_prefix.as_deref());
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        match page {
+                            Ok(page) => snapshot.records = Some(page),
+                            Err(error) => {
+                                snapshot.notice = Some(format!("records unreadable: {error:#}"));
+                            }
+                        }
                     }
                 }
                 RemoteSessionUpdate::Event(frame) => {
@@ -450,6 +501,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 styled: None,
                 form: None,
                 chat: Vec::new(),
+                records: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -681,23 +733,60 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeResize<'lo
     .unwrap_or(0)
 }
 
-/// Answer the form in force with one of its actions (#29878).
-/// `values` is a JSON object of field id to answer; the answer is
-/// checked against the form and the shell contract before it is
-/// queued, and a refused answer shows its reason as the notice.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touch_cancel_accepts_negative_and_out_of_range_coordinates() {
+        assert_eq!(
+            touch_sample(TOUCH_CANCEL, 0, -1, -1, 42),
+            Some(TouchInput::Cancel { pointer_id: 0 })
+        );
+        assert_eq!(
+            touch_sample(TOUCH_CANCEL, 7, i32::MAX, i32::MIN, 99),
+            Some(TouchInput::Cancel { pointer_id: 7 })
+        );
+        assert_eq!(touch_sample(TOUCH_CANCEL, -1, 0, 0, 99), None);
+    }
+
+    #[test]
+    fn touch_down_move_up_still_validate_coordinates_and_action() {
+        assert_eq!(
+            touch_sample(TOUCH_DOWN, 1, 10, 20, 100),
+            Some(TouchInput::Down {
+                pointer_id: 1,
+                x: 10,
+                y: 20,
+                at_ms: 100,
+            })
+        );
+        assert_eq!(touch_sample(TOUCH_DOWN, 1, -1, 20, 100), None);
+        assert_eq!(touch_sample(TOUCH_MOVE, 1, 0, 70_000, 100), None);
+        assert_eq!(touch_sample(TOUCH_UP, -2, 0, 0, 100), None);
+        assert_eq!(touch_sample(99, 0, 0, 0, 100), None);
+    }
+}
+
+/// Ask the joined world for a page of its records (#30665): keys that
+/// start with `prefix`, after the cursor `after` (a reply's
+/// `next_after`); blank means none. The worker sends the query with the
+/// in-memory join capability; the reply lands in the snapshot's
+/// `records`.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeFormResult<'local>(
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeRecords<'local>(
     mut env: JNIEnv<'local>,
     _object: JObject<'local>,
     id: jlong,
-    action: JString<'local>,
-    values: JString<'local>,
+    prefix: JString<'local>,
+    after: JString<'local>,
 ) -> jboolean {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(action) = java_string(&mut env, &action) else {
+        let Some(prefix) = java_string(&mut env, &prefix) else {
             return 0;
         };
-        let Some(values) = java_string(&mut env, &values) else {
+        let Some(after) = java_string(&mut env, &after) else {
             return 0;
         };
         let Some(control) = SESSIONS
@@ -707,51 +796,20 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeFormResult
         else {
             return 0;
         };
-        let form = control
-            .snapshot
-            .lock()
-            .ok()
-            .and_then(|snapshot| snapshot.form.clone());
-        let frame = form
-            .context("no form is waiting for an answer")
-            .and_then(|form| {
-                anyhow::ensure!(
-                    !form.pending,
-                    "the last answer is still waiting for the host"
-                );
-                let values: Map<String, Value> =
-                    serde_json::from_str(&values).context("form values must be a JSON object")?;
-                form_result_frame(&form.form, &action, values)
-            });
-        let queued = queue_outgoing(id, frame);
-        if queued != 0
-            && let Ok(mut snapshot) = control.snapshot.lock()
-            && let Some(form) = snapshot.form.as_mut()
-        {
-            // Until the worker sends it, a second tap must not queue
-            // the same answer again.
-            form.pending = true;
+        // Check the page locally first, so a bad prefix shows its reason
+        // instead of reaching the worker.
+        if let Err(error) = crate::records::records_frame("check", Some(&prefix), Some(&after)) {
+            if let Ok(mut snapshot) = control.snapshot.lock() {
+                snapshot.notice = Some(format!("not sent: {error:#}"));
+            }
+            return 0;
         }
-        queued
-    }))
-    .unwrap_or(0)
-}
-
-/// Send one chat line to the joined world (#30232). A line the world
-/// would refuse (empty, multi-line or oversize) is refused here, and the
-/// notice says why.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeChat<'local>(
-    mut env: JNIEnv<'local>,
-    _object: JObject<'local>,
-    id: jlong,
-    text: JString<'local>,
-) -> jboolean {
-    catch_unwind(AssertUnwindSafe(|| {
-        let Some(text) = java_string(&mut env, &text) else {
+        let blank = |text: String| (!text.trim().is_empty()).then_some(text);
+        let Ok(mut request) = control.records_request.lock() else {
             return 0;
         };
-        queue_outgoing(id, chat_frame(&text))
+        *request = Some((blank(prefix), blank(after)));
+        1
     }))
     .unwrap_or(0)
 }

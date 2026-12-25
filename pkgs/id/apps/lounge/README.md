@@ -34,3 +34,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lounge/stdio/build.sh
 ```
 
 `core/App.roc` includes 17 inline `expect` checks covering presence/capability behavior.
+
+## Host-the-shift game
+
+`play` starts a shift: 10 guests arrive one at a time, each clued to want
+one of `[greet]`, `[serve]`, `[music]`, or `[quiet]`. Matching the want
+pays 100 + streak bonus; a miss costs patience (3 misses end the shift
+early). `hint` (-25) names the want. Score 600+ wins the shift
+(S/A/B/C/D grade); `next` after a shift is a busier 12-guest shift.
+Unknown commands now report an error instead of silently doing nothing.
+Game state is in records/snapshot (legacy snapshots restore with it off).

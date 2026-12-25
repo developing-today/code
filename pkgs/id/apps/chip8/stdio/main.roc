@@ -22,6 +22,8 @@ update = |model, raw_line| {
     line = RocText.trim(raw_line)
     if line == "quit" or line == "exit" {
         { game: model.game, reply: "BYE chip8 pc=${model.game.pc.to_str()} cycles=${model.game.cycles.to_str()}" }
+    } else if line == "help" or line == "?" {
+        { game: model.game, reply: Game.help_text }
     } else if line == "records" or line == "regs" or line == "state" {
         { game: model.game, reply: (Game.program.records)(model.game) }
     } else {

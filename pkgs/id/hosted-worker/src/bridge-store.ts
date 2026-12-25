@@ -253,6 +253,15 @@ function authorTopRecompute(author: string): string {
  * has the same author and position as its replacement, so the top is
  * unchanged. Not migrated: a store without its ready row builds it on
  * the first pull. */
+/** The authors a pull page covers (#31335): from `from` (inclusive) to
+ * `until` (exclusive), either open. The caller's positions are the
+ * whole truth inside it, an author it does not list being pulled from
+ * zero, so it need send only that window's positions. */
+export interface PullWindow {
+  from?: string;
+  until?: string;
+}
+
 /** How many kept tops a pull page reads at a time (#31312). */
 export const AUTHOR_TOPS_CHUNK = 512;
 
@@ -967,15 +976,23 @@ export class BridgeStore {
    * `D1BridgeStore.eventsFrom` serves it. Reads only the authors with
    * something at or past their frontier, by index, instead of the
    * whole sync set. */
-  eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): { events: HeldEvent[]; more: boolean } {
+  eventsFrom(
+    positions: ReadonlyMap<string, number>,
+    maxEvents: number,
+    window: PullWindow = {},
+  ): { events: HeldEvent[]; more: boolean } {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
+    const until = window.until;
     const events: HeldEvent[] = [];
     // #31312: the kept tops are read a chunk at a time, in author
     // order, so a page that fills early reads only the authors it
     // reached, not every author the store holds.
-    const chunks = this.authorTopChunks();
+    const chunks = this.authorTopChunks(AUTHOR_TOPS_CHUNK, window.from);
     for (let next = chunks.next(); !next.done; next = chunks.next()) {
       const { author, top } = next.value;
+      // #31335: past the caller's window its positions are unknown, so
+      // the page ends there and the caller sends the next window.
+      if (until !== undefined && author >= until) return { events, more: true };
       const from = Math.max(0, positions.get(author) ?? 0);
       if (top < from) continue;
       const remaining = maxEvents - events.length;
@@ -1014,6 +1031,7 @@ export class BridgeStore {
       }
       if (events.length === maxEvents) {
         for (let later = chunks.next(); !later.done; later = chunks.next()) {
+          if (until !== undefined && later.value.author >= until) return { events, more: true };
           if (later.value.top >= Math.max(0, positions.get(later.value.author) ?? 0)) return { events, more: true };
         }
         return { events, more: false };
@@ -1031,13 +1049,19 @@ export class BridgeStore {
 
   /** The kept tops in author order, read `chunk` rows at a time
    * (#31312), built from the rows first if this store has none yet. */
-  *authorTopChunks(chunk = AUTHOR_TOPS_CHUNK): Generator<{ author: string; top: number }> {
+  *authorTopChunks(chunk = AUTHOR_TOPS_CHUNK, from?: string): Generator<{ author: string; top: number }> {
     this.ensureAuthorTops();
     let after: string | null = null;
     for (;;) {
       const rows: Record<string, unknown>[] =
         after === null
-          ? this.sql.exec("SELECT author, top FROM bridge_author_tops ORDER BY author LIMIT ?", chunk).toArray()
+          ? this.sql
+              .exec(
+                "SELECT author, top FROM bridge_author_tops WHERE author >= ? ORDER BY author LIMIT ?",
+                from ?? "",
+                chunk,
+              )
+              .toArray()
           : this.sql
               .exec("SELECT author, top FROM bridge_author_tops WHERE author > ? ORDER BY author LIMIT ?", after, chunk)
               .toArray();

@@ -36,29 +36,100 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: panel_lines(model), message: model.message, ok: model.ok }
+
+## Calculator or challenge lines plus the challenge score/goal and button
+## row, so every surface (view, stdio, records) shows them. Challenge lines
+## already carry the score/goal, so only the buttons are added there.
+panel_lines : Model -> List(Str)
+panel_lines = |model|
+    if model.challenge.status != 0 {
+        List.concat(lines(model), [buttons])
+    } else {
+        List.concat(lines(model), [challenge_status_line(model), buttons])
+    }
+
+## Guarantee the score/goal line and button row survive panel rendering.
+ensure_challenge_footer : Model, Str -> Str
+ensure_challenge_footer = |model, text|
+    if Str.contains(text, buttons) and Str.contains(text, "Challenge Score:") {
+        text
+    } else {
+        "${text}\n${challenge_status_line(model)}\n${buttons}"
+    }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| ensure_challenge_footer(model, Panel.with_help(panel(model), "Try challenge, example, or help"))
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| ensure_challenge_footer(model, Panel.text(panel(model)))
 
 records : Model -> Str
-records = |model| Panel.records(panel(model))
+records = |model| ensure_challenge_footer(model, Panel.records(panel(model)))
 
+## Reset and help are matched case-insensitively here (reset keeps the seed);
+## everything else goes through Commands.dispatch exactly as before, with
+## `apply` handling the challenge commands and their aliases.
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "The first gear or pulley drives the second. Teeth are whole numbers; pulley diameters and the centre distance are millimetres. ${help}", { reset: init, example, apply })
+update = |model, _pid, raw| {
+    words = tokenize(raw)
+    head = normalize_head(Commands.arg(words, 0))
+    if List.len(words) == 1 and List.contains(reset_aliases, head) {
+        init(model.seed)
+    } else if List.len(words) == 1 and List.contains(help_aliases, head) {
+        { ..model, ok: Bool.True, message: full_help }
+    } else if List.len(words) > 1 and List.contains(reset_aliases, head) {
+        Commands.fail(model, "Usage: reset")
+    } else if List.len(words) > 1 and List.contains(help_aliases, head) {
+        Commands.fail(model, "Usage: help")
+    } else {
+        Commands.dispatch(model, raw, 160, full_help, { reset: init, example, apply })
+    }
+}
 
-## `lines` holds the last result and `command` the input that made it.
-Model : { lines : List(Str), command : Str, message : Str, ok : Bool }
+## `lines` holds the last calculator result and `command` the input that
+## made it. The seed is reduced so snapshots stay small and exact.
+Model : { lines : List(Str), command : Str, message : Str, ok : Bool, seed : U64, challenge : ChallengeState }
+
+## Arcade challenge state. Status: 0 idle, 1 playing, 2 won, 3 lost.
+## Kind: 0 gear teeth, 1 pulley diameters in millimetres. `prev` is a stack
+## of encoded states (see encode_state) powering challenge undo.
+ChallengeState : {
+    status : U64,
+    round : U64,
+    score : I64,
+    streak : U64,
+    tries : U64,
+    hint_used : Bool,
+    kind : U64,
+    driver : U64,
+    driven : U64,
+    input : U64,
+    answer : U64,
+    goal : U64,
+    last_guess : U64,
+    prev : List(Str),
+}
 
 title = "Gear & Pulley Ratio"
 app_id = "gear-pulley-ratio"
-help = "Enter the driving and driven gear teeth and the input RPM, like gear 12 36 900. For pulleys, enter the driving and driven diameters in millimetres, the input RPM and optionally the centre distance, like pulley 100 300 1500 500"
+help = "Enter the driving and driven gear teeth and the input RPM, like gear 12 36 900. For pulleys, enter the driving and driven diameters in millimetres, the input RPM and optionally the centre distance, like pulley 100 300 1500 500. Or type challenge for arcade rounds."
+challenge_help = "Challenge (arcade): challenge/next/hint/undo/reset/help, case-insensitive (aliases play/skip/clue/back/restart); answer with a plain number. 3 tries/lives, correct +100 plus 10 per streak, hint -25 once per round, goal 300 then +300; next banks your score into a harder round."
+full_help = "The first gear or pulley drives the second. Teeth are whole numbers; pulley diameters and the centre distance are millimetres. ${help} ${challenge_help}"
+buttons = "[Challenge] [Hint] [Next] [Undo] [Reset] [Help]"
+goal_points = 300
+challenge_aliases = ["challenge", "play", "start", "game", "arcade", "quiz"]
+next_aliases = ["next", "skip", "continue"]
+hint_aliases = ["hint", "clue"]
+undo_aliases = ["undo", "back"]
+reset_aliases = ["reset", "restart"]
+help_aliases = ["help", "?", "h", "commands", "menu"]
+
+idle_challenge : ChallengeState
+idle_challenge = { status: 0, round: 0, score: 0, streak: 0, tries: 3, hint_used: Bool.False, kind: 0, driver: 0, driven: 0, input: 0, answer: 0, goal: goal_points, last_guess: 0, prev: [] }
 
 init : U64 -> Model
-init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
+init = |seed| { lines: [], command: "", message: help, ok: Bool.True, seed: seed % 1000003, challenge: idle_challenge }
 
 example : Model -> Model
 example = |model| apply(model, ["gear", "12", "36", "900"])
@@ -66,11 +137,92 @@ example = |model| apply(model, ["gear", "12", "36", "900"])
 within : U64, U64, U64 -> Bool
 within = |value, low, high| value != Portions.invalid and value >= low and value <= high
 
+## Challenge commands, their aliases and plain-number answers are matched
+## case-insensitively; gear/pulley calculator commands keep working at any
+## time, including mid-round, without disturbing the challenge.
 apply : Model, List(Str) -> Model
-apply = |model, words| match Commands.arg(words, 0) {
-    "gear" => gear(model, words)
-    "pulley" => pulley(model, words)
-    _ => Commands.fail(model, help)
+apply = |model, raw_words| {
+    words = normalize_words(raw_words)
+    word = Commands.arg(words, 0)
+    count = List.len(words)
+    if List.contains(challenge_aliases, word) {
+        if count == 1 or (count == 2 and Commands.arg(words, 1) == "start") { start_challenge(model) } else { Commands.fail(model, "Usage: challenge") }
+    } else if List.contains(next_aliases, word) {
+        if count == 1 { next_challenge(model) } else { Commands.fail(model, "Usage: next") }
+    } else if List.contains(hint_aliases, word) {
+        if count == 1 { hint_challenge(model) } else { Commands.fail(model, "Usage: hint") }
+    } else if List.contains(undo_aliases, word) {
+        if count == 1 { undo_challenge(model) } else { Commands.fail(model, "Usage: undo") }
+    } else if List.contains(reset_aliases, word) {
+        if count == 1 { init(model.seed) } else { Commands.fail(model, "Usage: reset") }
+    } else if List.contains(help_aliases, word) {
+        if count == 1 { { ..model, ok: Bool.True, message: full_help } } else { Commands.fail(model, "Usage: help") }
+    } else if word == "example" or word == "demo" {
+        if count == 1 { example(model) } else { Commands.fail(model, "Usage: example") }
+    } else if word == "gear" {
+        gear(model, words)
+    } else if word == "pulley" {
+        pulley(model, words)
+    } else if word == "answer" or word == "guess" {
+        if count == 2 { guess_challenge(model, Commands.arg(words, 1)) } else { Commands.fail(model, "Usage: guess <plain number>") }
+    } else if guess_shape(word) {
+        if count == 1 or (count == 2 and Commands.arg(words, 1) == "rpm") {
+            guess_challenge(model, word)
+        } else {
+            Commands.fail(model, "Answer with a plain number, like 450 or 450 rpm.")
+        }
+    } else if model.challenge.status == 1 {
+        Commands.fail(model, "Answer with a plain number (output RPM), or use hint/next/undo/help. Gear and pulley commands still work.")
+    } else {
+        Commands.fail(model, help)
+    }
+}
+
+tokenize : Str -> List(Str)
+tokenize = |raw| {
+    bytes = List.map(Str.to_utf8(raw), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b })
+    parts = Str.split_on(Str.from_utf8_lossy(bytes), " ")
+    List.fold(parts, [], |acc, part| if Str.is_empty(part) { acc } else { List.append(acc, part) })
+}
+
+lower_ascii : Str -> Str
+lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+## Lowercase a command head and drop button brackets, so [Challenge],
+## CHALLENGE and challenge all mean the same thing.
+normalize_head : Str -> Str
+normalize_head = |word| Str.from_utf8_lossy(List.keep_if(Str.to_utf8(lower_ascii(word)), |b| b != 91 and b != 93))
+
+## Every argument in this app is a number or a keyword, so lowercasing all
+## words is safe and makes GEAR / 450 RPM work too.
+normalize_words : List(Str) -> List(Str)
+normalize_words = |words|
+    if List.is_empty(words) {
+        words
+    } else {
+        List.concat([normalize_head(Commands.arg(words, 0))], List.map(List.drop_first(words, 1), lower_ascii))
+    }
+
+is_number : Str -> Bool
+is_number = |word| word != "" and List.len(Str.to_utf8(word)) <= 9 and List.all(Str.to_utf8(word), |b| b >= 48 and b <= 57)
+
+## A plain-number answer token: digits, an optional leading +, and an
+## optional .0, like 450, +450 or 450.0.
+guess_shape : Str -> Bool
+guess_shape = |token| {
+    plain = if Str.starts_with(token, "+") { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(token), 1)) } else { token }
+    parts = Str.split_on(plain, ".")
+    (List.len(parts) == 1 and is_number(plain))
+    or (List.len(parts) == 2 and is_number(Commands.arg(parts, 0)) and is_number(Commands.arg(parts, 1)))
+}
+
+parse_guess : Str -> { ok : Bool, value : U64 }
+parse_guess = |token| {
+    plain = if Str.starts_with(token, "+") { Str.from_utf8_lossy(List.drop_first(Str.to_utf8(token), 1)) } else { token }
+    parts = Str.split_on(plain, ".")
+    value = Portions.amount(Commands.arg(parts, 0), 0)
+    whole = List.len(parts) == 1 or (List.len(parts) == 2 and Commands.arg(parts, 1) == "0")
+    { ok: whole and value != Portions.invalid and value >= 1 and value <= 999999, value }
 }
 
 gear : Model, List(Str) -> Model
@@ -85,7 +237,7 @@ gear = |model, words| {
     } else if !within(rpm, 1, 99999999) {
         Commands.fail(model, "Use an input speed from 0.01 to 999999.99 RPM.")
     } else {
-        done(words, drive(driver, driven, rpm), "Gears in mesh turn in opposite directions. Torque ignores friction losses.")
+        done(model, words, drive(driver, driven, rpm), "Gears in mesh turn in opposite directions. Torque ignores friction losses.")
     }
 }
 
@@ -108,12 +260,14 @@ pulley = |model, words| {
         Commands.fail(model, "The centre distance must be more than half of the two diameters added together, or the pulleys overlap.")
     } else {
         belt = if count == 5 { ["Belt length about ${scaled(belt_length(driver, driven, centre), 1)} mm"] } else { [] }
-        done(words, List.concat(drive(driver, driven, rpm), belt), "Assumes an open belt that does not slip. Torque ignores friction losses.")
+        done(model, words, List.concat(drive(driver, driven, rpm), belt), "Assumes an open belt that does not slip. Torque ignores friction losses.")
     }
 }
 
-done : List(Str), List(Str), Str -> Model
-done = |words, result, message| { lines: result, command: Str.join_with(words, " "), ok: Bool.True, message }
+## A calculator result replaces the old one but keeps the seed and any
+## challenge in progress, so the two modes never disturb each other.
+done : Model, List(Str), List(Str), Str -> Model
+done = |model, words, result, message| { ..model, lines: result, command: Str.join_with(words, " "), ok: Bool.True, message }
 
 ## Ratio, output speed and torque for a driver turning a driven gear or
 ## pulley; `rpm` is in hundredths.
@@ -179,8 +333,314 @@ scaled = |n, places| {
     }
 }
 
+## Arcade challenge. Rounds are seeded and deterministic: the seed and round
+## pick a reduced ratio p:q, a common factor for the teeth or diameters and
+## a unit speed, so input = q x unit and the exact integer answer is
+## p x unit. Later rounds widen p:q and drop the round-number speeds, so
+## each next round is harder while the banked score carries over.
+capped : U64, U64 -> U64
+capped = |value, cap| if value > cap { cap } else { value }
+
+hash_pick : U64, U64, U64, U64 -> U64
+hash_pick = |seed, round, salt, span| {
+    start = (seed % 1000003 + (round % 100000) * 7919 + salt * 104729) % 1000003
+    once = (start * 1103515245 + 12345) % 2147483648
+    twice = (once * 1103515245 + 12345) % 2147483648
+    twice % span
+}
+
+make_round : U64, U64, I64, U64, U64 -> ChallengeState
+make_round = |seed, round, score, streak, goal| {
+    kind = hash_pick(seed, round, 0, 2)
+    span = 3 + capped(round, 10)
+    p = 1 + hash_pick(seed, round, 1, span)
+    q_raw = 1 + hash_pick(seed, round, 2, span)
+    q = if q_raw == p { (q_raw % span) + 1 } else { q_raw }
+    common =
+        if round == 1 {
+            match hash_pick(seed, round, 3, 3) {
+                0 => 6
+                1 => 10
+                _ => 12
+            }
+        } else if round == 2 {
+            6 + hash_pick(seed, round, 3, 6)
+        } else if round == 3 {
+            5 + hash_pick(seed, round, 3, 6)
+        } else {
+            4 + hash_pick(seed, round, 3, 6)
+        }
+    unit =
+        if round == 1 {
+            50 * (2 + hash_pick(seed, round, 4, 5))
+        } else if round == 2 {
+            25 * (4 + hash_pick(seed, round, 4, 9))
+        } else if round == 3 {
+            10 * (9 + hash_pick(seed, round, 4, 24))
+        } else if round == 4 {
+            5 * (17 + hash_pick(seed, round, 4, 48))
+        } else {
+            53 + hash_pick(seed, round, 4, 248)
+        }
+    scale = if kind == 1 { 5 } else { 1 }
+    { status: 1, round, score, streak, tries: 3, hint_used: Bool.False, kind, driver: p * common * scale, driven: q * common * scale, input: q * unit, answer: p * unit, goal, last_guess: 0, prev: [] }
+}
+
+## Every challenge move first pushes the encoded state it replaces, so undo
+## restores score, streak, tries and the calculator result together.
+with_prev : Model, ChallengeState, Str -> Model
+with_prev = |model, challenge, message| {
+    prev = List.take_first(List.concat([encode_state(model)], model.challenge.prev), 50)
+    { ..model, challenge: { ..challenge, prev }, ok: Bool.True, message }
+}
+
+start_challenge : Model -> Model
+start_challenge = |model|
+    if model.challenge.status == 1 {
+        { ..model, ok: Bool.True, message: "Challenge already running - Round ${model.challenge.round.to_str()}. Answer with a plain number, or type hint/next/undo." }
+    } else {
+        with_prev(model, make_round(model.seed, 1, 0, 0, goal_points), "Challenge started! Round 1, 3 tries/lives, score 0, goal ${goal_points.to_str()}. Answer with a plain number; hint costs 25.")
+    }
+
+next_challenge : Model -> Model
+next_challenge = |model| {
+    state = model.challenge
+    if state.status == 0 {
+        start_challenge(model)
+    } else {
+        streak = if state.status == 2 { state.streak } else { 0 }
+        skipped = if state.status == 1 { "Skipped - output was ${state.answer.to_str()} RPM. " } else { "" }
+        next = make_round(model.seed, state.round + 1, state.score, streak, state.goal)
+        with_prev(model, next, "${skipped}Score banked: ${state.score.to_str()}. Round ${next.round.to_str()} is harder - 3 tries/lives. Answer with a plain number.")
+    }
+}
+
+hint_text : ChallengeState -> Str
+hint_text = |state| {
+    low0 = (state.answer / 100) * 100
+    low = if low0 == state.answer and low0 >= 50 { low0 - 50 } else { low0 }
+    "Hint: output = input x driver / driven; between ${low.to_str()} and ${(low + 100).to_str()} RPM."
+}
+
+hint_challenge : Model -> Model
+hint_challenge = |model| {
+    state = model.challenge
+    if state.status == 0 {
+        Commands.fail(model, "No challenge yet. Type challenge to start, then hint costs 25.")
+    } else if state.status != 1 {
+        Commands.fail(model, "Round over. Type next for a harder round, or challenge to restart.")
+    } else if state.hint_used {
+        { ..model, ok: Bool.True, message: "${hint_text(state)} (already paid for; score ${state.score.to_str()})" }
+    } else {
+        next = { ..state, score: state.score - 25, hint_used: Bool.True }
+        with_prev(model, next, "${hint_text(state)} (-25) Score: ${next.score.to_str()}.")
+    }
+}
+
+win_grade : ChallengeState -> Str
+win_grade = |state|
+    if state.tries == 3 and !state.hint_used {
+        "S"
+    } else if state.tries == 3 {
+        "A"
+    } else if state.tries == 2 {
+        "B"
+    } else {
+        "C"
+    }
+
+bump_goal : I64, U64 -> U64
+bump_goal = |score, goal| if score >= goal.to_i64_wrap() { bump_goal(score, goal + goal_points) } else { goal }
+
+guess_challenge : Model, Str -> Model
+guess_challenge = |model, token| {
+    state = model.challenge
+    guess = parse_guess(token)
+    if state.status == 0 {
+        Commands.fail(model, "No challenge yet. Type challenge to start, or gear 12 36 900.")
+    } else if state.status != 1 {
+        Commands.fail(model, "Round over. Type next for a harder round, or challenge to restart.")
+    } else if !guess.ok {
+        Commands.fail(model, "Answer with a plain whole number above 0, like 450. No try used.")
+    } else if guess.value == state.answer {
+        bonus = state.streak.to_i64_wrap() * 10
+        gain = 100 + bonus
+        score = state.score + gain
+        goal = bump_goal(score, state.goal)
+        reached = if goal != state.goal { " Goal reached! New goal: ${goal.to_str()}." } else { "" }
+        next = { ..state, status: 2, score, streak: state.streak + 1, goal, last_guess: guess.value }
+        with_prev(model, next, "Correct! Output is ${state.answer.to_str()} RPM. +${gain.to_str()} points (100 + streak bonus ${bonus.to_str()}). Grade: ${win_grade(state)}. Score: ${score.to_str()}.${reached} Type next for a harder round.")
+    } else {
+        direction = if guess.value > state.answer { "Too high" } else { "Too low" }
+        tries = state.tries - 1
+        if tries == 0 {
+            next = { ..state, status: 3, streak: 0, tries: 0, last_guess: guess.value }
+            with_prev(model, next, "${direction} - out of tries. You lose. Output was ${state.answer.to_str()} RPM. Grade: F. Score: ${state.score.to_str()}. Type next for a harder round.")
+        } else {
+            danger = if tries == 1 { " DANGER: last try!" } else { "" }
+            next = { ..state, streak: 0, tries, last_guess: guess.value }
+            with_prev(model, next, "${direction}. ${tries.to_str()} tries left.${danger}")
+        }
+    }
+}
+
+undo_challenge : Model -> Model
+undo_challenge = |model|
+    if List.is_empty(model.challenge.prev) {
+        Commands.fail(model, "Nothing to undo. Make a challenge move first.")
+    } else {
+        match decode_state(Commands.arg(model.challenge.prev, 0)) {
+            Ok(restored) => {
+                challenge = { ..restored.challenge, prev: List.drop_first(model.challenge.prev, 1) }
+                { ..restored, challenge, ok: Bool.True, message: "Undone - score and tries restored. Challenge Score: ${challenge.score.to_str()}." }
+            }
+            Err(_) => Commands.fail(model, "Nothing to undo. Make a challenge move first.")
+        }
+    }
+
+challenge_status_line : Model -> Str
+challenge_status_line = |model| {
+    state = model.challenge
+    "Challenge Score: ${state.score.to_str()}  Challenge Goal: ${state.goal.to_str()}  Streak: ${state.streak.to_str()}  Tries: ${state.tries.to_str()}/3"
+}
+
+challenge_lines : Model -> List(Str)
+challenge_lines = |model| {
+    state = model.challenge
+    phase = if state.status == 2 { "Won" } else if state.status == 3 { "Lost" } else { "Playing" }
+    prompt =
+        if state.kind == 1 {
+            "Goal: output RPM - pulley driver ${state.driver.to_str()} mm, driven ${state.driven.to_str()} mm, input ${state.input.to_str()} RPM"
+        } else {
+            "Goal: output RPM - gear driver ${state.driver.to_str()} teeth, driven ${state.driven.to_str()} teeth, input ${state.input.to_str()} RPM"
+        }
+    feedback =
+        if state.status == 2 {
+            ["Won - Grade ${win_grade(state)}. Correct output: ${state.answer.to_str()} RPM. Type next for harder."]
+        } else if state.status == 3 {
+            ["Lost - Grade F. Output was ${state.answer.to_str()} RPM. Type next for harder."]
+        } else if state.last_guess != 0 {
+            direction = if state.last_guess > state.answer { "too high" } else { "too low" }
+            danger = if state.tries == 1 { " DANGER: last try!" } else { "" }
+            ["Last guess ${state.last_guess.to_str()}: ${direction}. Tries left: ${state.tries.to_str()}.${danger}"]
+        } else {
+            ["3 tries/lives. Exact answer banks 100 plus 10 per streak."]
+        }
+    hint_line = if state.hint_used { [hint_text(state)] } else { [] }
+    base = [
+        "Challenge Round ${state.round.to_str()} - ${phase}",
+        challenge_status_line(model),
+        prompt,
+        "Answer with a plain number, or type hint (-25), next, or undo.",
+    ]
+    List.concat(List.concat(base, feedback), hint_line)
+}
+
+## Challenge lines ride above the calculator result, so both stay visible;
+## with no challenge this is exactly the calculator result as before.
 lines : Model -> List(Str)
-lines = |model| model.lines
+lines = |model|
+    if model.challenge.status != 0 {
+        List.concat(challenge_lines(model), model.lines)
+    } else {
+        model.lines
+    }
+
+## Snapshots: a plain calculator session keeps the legacy form (just the
+## gear/pulley command, or empty), so old snapshots restore unchanged. A
+## challenge session encodes the whole state, the calculator command, the
+## message as byte codes and the undo stack.
+encode_state : Model -> Str
+encode_state = |model| {
+    state = model.challenge
+    score_sign = if state.score < 0 { 1 } else { 0 }
+    score_abs = if state.score < 0 { (0 - state.score).to_u64_wrap() } else { state.score.to_u64_wrap() }
+    core = [model.seed, if model.ok { 1 } else { 0 }, state.status, state.round, score_sign, score_abs, state.streak, state.tries, if state.hint_used { 1 } else { 0 }, state.kind, state.driver, state.driven, state.input, state.answer, state.goal, state.last_guess]
+    message = Str.join_with(List.map(Str.to_utf8(model.message), |b| b.to_str()), ",")
+    "${Str.join_with(List.map(core, |n| n.to_str()), ",")};${model.command};${message}"
+}
+
+amount_at : List(Str), U64 -> U64
+amount_at = |parts, idx| Portions.amount(Commands.arg(parts, idx), 0)
+
+decode_message : Str -> Try(Str, [Bad])
+decode_message = |text|
+    if text == "" {
+        Ok("")
+    } else {
+        parts = Str.split_on(text, ",")
+        if List.len(parts) > 1000 or List.any(parts, |part| amount_at([part], 0) == Portions.invalid or amount_at([part], 0) > 255) {
+            Err(Bad)
+        } else {
+            Ok(Str.from_utf8_lossy(List.map(parts, |part| amount_at([part], 0).to_u8_wrap())))
+        }
+    }
+
+calc_lines_for : Str -> Try(List(Str), [Bad])
+calc_lines_for = |command|
+    if command == "" {
+        Ok([])
+    } else if Str.starts_with(command, "gear ") or Str.starts_with(command, "pulley ") {
+        result = apply(init(0), Str.split_on(command, " "))
+        if result.ok { Ok(result.lines) } else { Err(Bad) }
+    } else {
+        Err(Bad)
+    }
+
+decode_state : Str -> Try(Model, [Bad])
+decode_state = |text| {
+    parts = Str.split_on(text, ";")
+    core = Str.split_on(Commands.arg(parts, 0), ",")
+    if List.len(parts) != 3 or List.len(core) != 16 or List.any(core, |part| amount_at([part], 0) == Portions.invalid) {
+        Err(Bad)
+    } else {
+        seed = amount_at(core, 0)
+        ok_num = amount_at(core, 1)
+        status = amount_at(core, 2)
+        round = amount_at(core, 3)
+        score_sign = amount_at(core, 4)
+        score_abs = amount_at(core, 5)
+        streak = amount_at(core, 6)
+        tries = amount_at(core, 7)
+        hint_num = amount_at(core, 8)
+        kind = amount_at(core, 9)
+        driver = amount_at(core, 10)
+        driven = amount_at(core, 11)
+        input = amount_at(core, 12)
+        answer = amount_at(core, 13)
+        goal = amount_at(core, 14)
+        last_guess = amount_at(core, 15)
+        score = if score_sign == 1 { 0 - score_abs.to_i64_wrap() } else { score_abs.to_i64_wrap() }
+        ranges = seed < 1000003 and ok_num <= 1 and status <= 3 and round <= 100000 and score_sign <= 1 and score_abs <= 10000000 and streak <= 100000 and tries <= 3 and hint_num <= 1 and kind <= 1 and driver <= 10000 and driven <= 10000 and input <= 1000000 and answer <= 1000000 and goal >= goal_points and goal <= 10000000 and goal % goal_points == 0 and last_guess <= 999999 and score < goal.to_i64_wrap()
+        consistent =
+            if !ranges {
+                Bool.False
+            } else if status == 0 {
+                round == 0 and score == 0 and streak == 0 and tries == 3 and hint_num == 0 and driver == 0 and driven == 0 and input == 0 and answer == 0 and goal == goal_points and last_guess == 0
+            } else {
+                round >= 1 and driver >= 1 and driven >= 1 and input >= 1 and answer >= 1 and input * driver == answer * driven and ((status == 1 and tries >= 1 and last_guess != answer) or (status == 2 and tries >= 1 and last_guess == answer) or (status == 3 and tries == 0 and last_guess >= 1 and last_guess != answer))
+            }
+        if !consistent {
+            Err(Bad)
+        } else {
+            match decode_message(Commands.arg(parts, 2)) {
+                Err(_) => Err(Bad)
+                Ok(message) =>
+                    match calc_lines_for(Commands.arg(parts, 1)) {
+                        Err(_) => Err(Bad)
+                        Ok(calc_lines) => Ok({
+                            lines: calc_lines,
+                            command: Commands.arg(parts, 1),
+                            message,
+                            ok: ok_num == 1,
+                            seed,
+                            challenge: { status, round, score, streak, tries, hint_used: hint_num == 1, kind, driver, driven, input, answer, goal, last_guess, prev: [] },
+                        })
+                    }
+            }
+        }
+    }
+}
 
 ## The world host checkpoints only when a restored probe publishes the same
 ## records, and the records carry the status line, so the snapshot keeps it.
@@ -199,10 +659,37 @@ restore = |snap_text| {
 }
 
 snapshot_body : Model -> Str
-snapshot_body = |model| model.command
+snapshot_body = |model|
+    if model.challenge.status == 0 and model.seed == 0 and List.is_empty(model.challenge.prev) {
+        model.command
+    } else {
+        "challenge1|${encode_state(model)}|${Str.join_with(model.challenge.prev, "~")}"
+    }
 
 restore_body : Str -> Model
-restore_body = |text| if Str.starts_with(text, "gear ") or Str.starts_with(text, "pulley ") { update(init(0), 1, text) } else { init(0) }
+restore_body = |text|
+    if Str.starts_with(text, "challenge1|") {
+        parts = Str.split_on(text, "|")
+        if List.len(parts) != 3 {
+            init(0)
+        } else {
+            match decode_state(Commands.arg(parts, 1)) {
+                Err(_) => init(0)
+                Ok(model) => {
+                    prev = if Commands.arg(parts, 2) == "" { [] } else { Str.split_on(Commands.arg(parts, 2), "~") }
+                    if List.len(prev) > 50 or List.any(prev, |entry| match decode_state(entry) { Ok(_) => Bool.False Err(_) => Bool.True }) {
+                        init(0)
+                    } else {
+                        { ..model, challenge: { ..model.challenge, prev } }
+                    }
+                }
+            }
+        }
+    } else if Str.starts_with(text, "gear ") or Str.starts_with(text, "pulley ") {
+        update(init(0), 1, text)
+    } else {
+        init(0)
+    }
 
 ## Hand-checked oracles: 12 teeth driving 36 turn 900 RPM into 900 x 12 / 36
 ## = 300 RPM at 3x the torque. A 100 mm pulley driving 300 mm on 500 mm
@@ -240,3 +727,130 @@ expect restore_body(snapshot_body(update(init(0), 1, "pulley 100 300 1500 500"))
 expect restore_body("") == init(0) and restore_body("belt 1") == init(0) and snapshot_body(init(0)) == ""
 expect view(restore_body("gear 36 12 900")) == view(update(init(0), 1, "gear 36 12 900"))
 expect Str.contains(view(example(init(0))), "Gear & Pulley Ratio") and Str.contains(records(example(init(0))), "Ratio 3.00:1 reduction")
+
+## Arcade challenge oracles, hand-checked from the seeded rounds: seed 0
+## round 1 is a 180 mm pulley driving 240 mm at 600 RPM, so the output is
+## 600 x 180 / 240 = 450 RPM. Round 2 is 33 teeth driving 11 at 100 RPM
+## (300 RPM) and round 3 is 45 mm driving 90 mm at 640 RPM (320 RPM).
+expect {
+    start = update(init(0), 1, "challenge")
+    start.ok and start.challenge.status == 1 and start.challenge.round == 1 and start.challenge.tries == 3 and start.challenge.answer == 450
+    and lines(start) == ["Challenge Round 1 - Playing", "Challenge Score: 0  Challenge Goal: 300  Streak: 0  Tries: 3/3", "Goal: output RPM - pulley driver 180 mm, driven 240 mm, input 600 RPM", "Answer with a plain number, or type hint (-25), next, or undo.", "3 tries/lives. Exact answer banks 100 plus 10 per streak."]
+    and List.all(lines(start), |line| Str.count_utf8_bytes(line) <= 78)
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    won = update(start, 1, "450")
+    won.ok and won.challenge.status == 2 and won.challenge.score == 100 and won.challenge.streak == 1
+    and Str.contains(won.message, "Correct!") and Str.contains(won.message, "Grade: S")
+    and Str.contains(Str.join_with(lines(won), "\n"), "Won - Grade S")
+    and !update(won, 1, "450").ok
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    high = update(start, 1, "500")
+    low = update(high, 1, "100")
+    lost = update(low, 1, "999")
+    Str.contains(high.message, "Too high") and high.challenge.tries == 2
+    and Str.contains(low.message, "Too low") and Str.contains(low.message, "DANGER: last try") and low.challenge.tries == 1
+    and lost.challenge.status == 3 and lost.challenge.tries == 0 and lost.challenge.streak == 0 and lost.challenge.score == 0
+    and Str.contains(lost.message, "You lose") and Str.contains(lost.message, "Grade: F") and Str.contains(lost.message, "450 RPM")
+    and Str.contains(Str.join_with(lines(lost), "\n"), "Lost - Grade F")
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    hinted = update(start, 1, "hint")
+    again = update(hinted, 1, "hint")
+    won = update(hinted, 1, "450.0")
+    hinted.challenge.score == -25 and hinted.challenge.hint_used and Str.contains(hinted.message, "between 400 and 500 RPM") and Str.contains(hinted.message, "(-25)")
+    and again.challenge.score == -25 and Str.contains(again.message, "already paid")
+    and won.challenge.score == 75 and Str.contains(won.message, "Grade: A")
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    won = update(start, 1, "450")
+    round2 = update(won, 1, "next")
+    hinted = update(round2, 1, "hint")
+    won2 = update(hinted, 1, "300 rpm")
+    round3 = update(won2, 1, "next")
+    won3 = update(round3, 1, "320")
+    round2.challenge.round == 2 and round2.challenge.score == 100 and round2.challenge.tries == 3 and round2.challenge.answer == 300 and Str.contains(round2.message, "Score banked: 100") and Str.contains(round2.message, "harder")
+    and Commands.arg(lines(round2), 2) == "Goal: output RPM - gear driver 33 teeth, driven 11 teeth, input 100 RPM"
+    and won2.challenge.score == 185 and won2.challenge.streak == 2
+    and round3.challenge.round == 3 and round3.challenge.answer == 320
+    and won3.challenge.score == 305 and won3.challenge.goal == 600 and Str.contains(won3.message, "Goal reached")
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    skipped = update(start, 1, "next")
+    lost = update(update(update(start, 1, "500"), 1, "100"), 1, "999")
+    after_lose = update(lost, 1, "next")
+    skipped.challenge.round == 2 and skipped.challenge.score == 0 and Str.contains(skipped.message, "Skipped")
+    and after_lose.challenge.round == 2 and after_lose.challenge.status == 1 and after_lose.challenge.tries == 3
+    and update(init(0), 1, "next").challenge.round == 1
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    hinted = update(start, 1, "hint")
+    unhinted = update(hinted, 1, "undo")
+    wrong = update(start, 1, "500")
+    unwrong = update(wrong, 1, "undo")
+    unstarted = update(unwrong, 1, "undo")
+    unhinted.challenge.score == 0 and !unhinted.challenge.hint_used and unhinted.challenge.status == 1
+    and unwrong.challenge.tries == 3 and unwrong.challenge.last_guess == 0
+    and unstarted.challenge.status == 0 and lines(unstarted) == []
+    and !update(init(0), 1, "undo").ok and !update(init(0), 1, "hint").ok and !update(init(0), 1, "450").ok
+}
+expect {
+    start = update(init(0), 1, "CHALLENGE")
+    hinted = update(start, 1, "[Hint]")
+    won = update(hinted, 1, "guess 450")
+    round2 = update(won, 1, "NEXT")
+    back = update(round2, 1, "Undo")
+    helped = update(back, 1, "HELP")
+    reset = update(helped, 1, "RESET")
+    start.challenge.status == 1 and hinted.challenge.score == -25 and won.challenge.status == 2
+    and round2.challenge.round == 2 and back.challenge.round == 1 and back.challenge.status == 2
+    and Str.contains(helped.message, "Challenge (arcade)") and helped.challenge.status == 2
+    and reset.challenge.status == 0 and reset.challenge.score == 0 and lines(reset) == []
+    and update(init(0), 1, "Play").challenge.status == 1 and update(start, 1, "clue").challenge.score == -25
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    calc = update(start, 1, "gear 12 36 900")
+    won = update(calc, 1, "450")
+    Commands.arg(lines(calc), 5) == "Ratio 3.00:1 reduction" and Commands.arg(lines(calc), 6) == "Output 300 RPM from 900 RPM"
+    and calc.challenge.status == 1 and calc.challenge.answer == 450
+    and won.challenge.status == 2 and won.challenge.score == 100 and Commands.arg(lines(won), 6) == "Output 300 RPM from 900 RPM"
+    and lines(update(init(0), 1, "GEAR 12 36 900")) == lines(example(init(0)))
+    and lines(update(init(0), 1, "Pulley 100 300 1500 500")) == lines(update(init(0), 1, "pulley 100 300 1500 500"))
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    Str.count_utf8_bytes(buttons) <= 78
+    and Str.contains(view(start), buttons) and Str.contains(view(start), "Challenge Score: 0") and Str.contains(view(start), "Challenge Goal: 300")
+    and Str.contains(records(start), buttons) and Str.contains(records(start), "Challenge Score: 0") and Str.contains(records(start), "Goal: output RPM")
+    and Str.contains(stdio_view(start), buttons)
+    and Str.contains(view(init(0)), buttons) and Str.contains(records(example(init(0))), "Challenge Score: 0") and Str.contains(records(example(init(0))), buttons)
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    invalid = update(start, 1, "abc")
+    decimal = update(start, 1, "12.5")
+    zero = update(start, 1, "0")
+    invalid.challenge.tries == 3 and !invalid.ok and decimal.challenge.tries == 3 and !decimal.ok and zero.challenge.tries == 3 and !zero.ok
+    and update(start, 1, "challenge").challenge.round == 1
+    and update(init(7), 1, "challenge") == update(init(7), 1, "challenge")
+    and update(init(7), 1, "challenge").challenge.answer == 500
+    and update(update(init(7), 1, "challenge"), 1, "500").challenge.score == 100
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    hinted = update(start, 1, "hint")
+    calc = update(hinted, 1, "pulley 100 300 1500 500")
+    restore_body(snapshot_body(start)) == start and restore_body(snapshot_body(hinted)) == hinted and restore_body(snapshot_body(calc)) == calc
+    and view(restore_body(snapshot_body(calc))) == view(calc)
+    and restore_body("challenge1|bogus|") == init(0) and restore_body("challenge1|1,2,3;;|") == init(0)
+    and snapshot_body(example(init(0))) == "gear 12 36 900" and lines(restore_body("gear 12 36 900")) == lines(example(init(0)))
+    and lines(restore_body("pulley 100 300 1500 500")) == lines(update(init(0), 1, "pulley 100 300 1500 500"))
+}

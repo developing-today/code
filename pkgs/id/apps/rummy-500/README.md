@@ -54,3 +54,7 @@ bash apps/rummy-500/program/build.sh
 bash apps/rummy-500/web/build.sh
 bash apps/rummy-500/stdio/build.sh
 ```
+
+## Solo play (2026-12-24)
+
+`cpu` plays the seat on turn (own hand + public info only), `hint` advises the seat on turn privately, `next`/`rematch` starts a new match after the end. A declared button row in the view drives the default-controls deck, text box, and Quake terminal.

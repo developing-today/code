@@ -35,7 +35,32 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: view_lines(model), message: model.message, ok: model.ok }
+
+## Calculator or game lines, then the score HUD and the button row the
+## player controls deck drives. `lines` alone stays the bare result.
+view_lines : Model -> List(Str)
+view_lines = |model| List.concat(List.concat(model.lines, hud_lines(model)), [button_row])
+
+button_row = "[Challenge] [Hint] [Undo] [Next] [Reset] [Help]"
+
+hud_lines : Model -> List(Str)
+hud_lines = |model| {
+    if model.level == 0 {
+        []
+    } else {
+        hud = "Level ${model.level.to_str()} | Score ${model.score.to_str()} | Banked ${model.banked.to_str()} | Moves ${model.moves.to_str()} | Target ${dollars(target_cents(model.level))}/${horizon_years(model.level).to_str()}yr"
+        if model.phase == 1 and model.moves == 1 {
+            [hud, "DANGER: last chance - one move left!"]
+        } else if model.phase == 2 {
+            [hud, "Level cleared - type next for a harder level."]
+        } else if model.phase == 3 {
+            [hud, "Game over - type next to retry, challenge to restart."]
+        } else {
+            [hud]
+        }
+    }
+}
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -50,23 +75,388 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Both loans are fixed-rate with monthly payments of principal and interest; taxes and insurance are left out. ${help}", { reset: init, example, apply })
 
 ## `lines` holds the last result and `command` the input that made it.
-Model : { lines : List(Str), command : Str, message : Str, ok : Bool }
+## Challenge state: `phase` is 0 idle, 1 playing, 2 won, 3 lost;
+## `history` is the canonical commands played, `undo_stack` the joined
+## histories before each of them, so undo and snapshots replay exactly.
+Model : {
+    lines : List(Str),
+    command : Str,
+    message : Str,
+    ok : Bool,
+    level : U64,
+    score : U64,
+    banked : U64,
+    moves : U64,
+    phase : U64,
+    hints : U64,
+    history : List(Str),
+    undo_stack : List(Str),
+}
 
 title = "Mortgage Refinance"
 app_id = "mortgage-refinance"
-help = "Enter refi 300000 7 6 6000 for a $300,000 balance at 7% refinanced to 6% with $6,000 of closing costs. Add the years left on the current loan and the new loan's term, like refi 300000 7 6 6000 25 30; both default to 30 years, and the new term defaults to the years left."
+help = "Enter refi 300000 7 6 6000 for a $300,000 balance at 7% refinanced to 6% with $6,000 of closing costs. Add the years left on the current loan and the new loan's term, like refi 300000 7 6 6000 25 30; both default to 30 years, and the new term defaults to the years left. Or type challenge for the game: pick the offer that beats the savings target before your moves run out; hint costs 15 points, a wrong pick 25, next goes harder, undo takes a move back."
 
 init : U64 -> Model
-init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
+init = |_seed| {
+    lines: [],
+    command: "",
+    message: help,
+    ok: Bool.True,
+    level: 0,
+    score: 0,
+    banked: 0,
+    moves: 0,
+    phase: 0,
+    hints: 0,
+    history: [],
+    undo_stack: [],
+}
 
 example : Model -> Model
 example = |model| apply(model, ["refi", "300000", "7", "6", "6000"])
 
+## Every command is canonicalised (aliases, case, bare pick numbers),
+## recorded in `history`, and pushed onto `undo_stack` so undo and
+## snapshot restore replay the exact same game.
 apply : Model, List(Str) -> Model
-apply = |model, words| match Commands.arg(words, 0) {
-    "refi" => refi(model, words)
-    _ => Commands.fail(model, help)
+apply = |model, words| {
+    canon = canonical_words(words)
+    cmd = Str.join_with(canon, " ")
+    if cmd == "undo" and !(List.is_empty(model.undo_stack)) {
+        undo_cmd(model)
+    } else {
+        result = route(model, canon)
+        {
+            ..result,
+            command: if result.ok { cmd } else { model.command },
+            history: List.append(model.history, cmd),
+            undo_stack: List.append(model.undo_stack, Str.join_with(model.history, ";")),
+        }
+    }
 }
+
+route : Model, List(Str) -> Model
+route = |model, words| match Commands.arg(words, 0) {
+    "refi" => refi(model, words)
+    "challenge" => challenge_cmd(model, words)
+    "pick" => pick_cmd(model, words)
+    "keep" => keep_cmd(model, words)
+    "hint" => hint_cmd(model, words)
+    "next" => next_cmd(model, words)
+    "undo" => undo_fail(model, words)
+    "example" => refi(model, ["refi", "300000", "7", "6", "6000"])
+    _ => Commands.fail(model, "Unknown command. ${help}")
+}
+
+canonical_words : List(Str) -> List(Str)
+canonical_words = |words| {
+    first = lower_word(Commands.arg(words, 0))
+    rest = List.map(tail_words(words), clean_word)
+    if first == "play" or first == "game" or first == "start" or first == "restart" {
+        List.concat(["challenge"], rest)
+    } else if first == "choose" or first == "take" or first == "select" {
+        List.concat(["pick"], rest)
+    } else if first == "stay" {
+        List.concat(["keep"], rest)
+    } else if first == "clue" {
+        List.concat(["hint"], rest)
+    } else if first == "back" {
+        List.concat(["undo"], rest)
+    } else if first == "continue" {
+        List.concat(["next"], rest)
+    } else if first == "refinance" {
+        List.concat(["refi"], rest)
+    } else if first == "1" or first == "a" {
+        List.concat(["pick", "1"], rest)
+    } else if first == "2" or first == "b" {
+        List.concat(["pick", "2"], rest)
+    } else if first == "3" or first == "c" {
+        List.concat(["pick", "3"], rest)
+    } else if first == "4" {
+        List.concat(["pick", "4"], rest)
+    } else {
+        List.concat([first], rest)
+    }
+}
+
+tail_words : List(Str) -> List(Str)
+tail_words = |words| {
+    folded = List.fold(words, { seen: Bool.False, out: [] }, |acc, word| {
+        if acc.seen {
+            { ..acc, out: List.append(acc.out, word) }
+        } else {
+            { ..acc, seen: Bool.True }
+        }
+    })
+    folded.out
+}
+
+lower_word : Str -> Str
+lower_word = |word| {
+    bytes = List.map(Str.to_utf8(word), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+    Str.from_utf8_lossy(bytes)
+}
+
+## Semicolons separate commands in snapshots, so keep them out of history.
+clean_word : Str -> Str
+clean_word = |word| {
+    bytes = List.map(Str.to_utf8(word), |b| if b == 59 { 44 } else { b })
+    Str.from_utf8_lossy(bytes)
+}
+
+undo_cmd : Model -> Model
+undo_cmd = |model| {
+    target = last_or_empty(model.undo_stack)
+    base = replay_history(target)
+    undone = last_or_empty(model.history)
+    message = if base.level == 0 {
+        "Undid '${undone}'. Back at the calculator."
+    } else {
+        "Undid '${undone}'. Level ${base.level.to_str()}, score ${base.score.to_str()}, ${move_word(base.moves)} left."
+    }
+    {
+        ..base,
+        command: "undo",
+        ok: Bool.True,
+        message,
+        history: List.append(model.history, "undo"),
+        undo_stack: base.undo_stack,
+    }
+}
+
+undo_fail : Model, List(Str) -> Model
+undo_fail = |model, words| {
+    if List.len(words) > 1 {
+        Commands.fail(model, "Type undo alone to take back the last command.")
+    } else {
+        Commands.fail(model, "Nothing to undo yet. Type challenge to start a game.")
+    }
+}
+
+last_or_empty : List(Str) -> Str
+last_or_empty = |items| {
+    if List.is_empty(items) {
+        ""
+    } else {
+        List.get(items, List.len(items) - 1) ?? ""
+    }
+}
+
+## Replay canonical commands joined by ";". A leading "v2" segment is
+## the snapshot version marker and is skipped.
+replay_history : Str -> Model
+replay_history = |joined| {
+    if joined == "" {
+        init(0)
+    } else {
+        folded = List.fold(Str.split_on(joined, ";"), { model: init(0), first: Bool.True }, |acc, segment| {
+            if acc.first and segment == "v2" {
+                { ..acc, first: Bool.False }
+            } else {
+                { model: apply(acc.model, Str.split_on(segment, " ")), first: Bool.False }
+            }
+        })
+        folded.model
+    }
+}
+
+challenge_cmd : Model, List(Str) -> Model
+challenge_cmd = |model, words| {
+    if List.len(words) > 1 {
+        Commands.fail(model, "Type challenge alone to start a fresh run at level 1.")
+    } else {
+        start_level(model, 1, 100, "Challenge started with 100 points. Pick the offer that saves at least ${dollars(target_cents(1))} over ${horizon_years(1).to_str()} years, or keep if none can. Hint costs 15 points, a wrong pick 25.")
+    }
+}
+
+next_cmd : Model, List(Str) -> Model
+next_cmd = |model, words| {
+    if List.len(words) > 1 {
+        Commands.fail(model, "Type next alone to move on after a level ends.")
+    } else if model.phase == 2 {
+        level = model.level + 1
+        start_level(model, level, model.score, "Level ${level.to_str()}: save at least ${dollars(target_cents(level))} over ${horizon_years(level).to_str()} years with ${move_word(moves_for(level))}. Your ${model.score.to_str()} points stay banked; traps get trickier.")
+    } else if model.phase == 3 {
+        start_level(model, model.level, model.score, "Retrying level ${model.level.to_str()} with ${model.score.to_str()} points. Save at least ${dollars(target_cents(model.level))} over ${horizon_years(model.level).to_str()} years; hint costs 15, a wrong pick 25.")
+    } else if model.phase == 1 {
+        Commands.fail(model, "Finish level ${model.level.to_str()} first: pick an offer, keep, or take a hint.")
+    } else {
+        Commands.fail(model, "No challenge yet: type challenge to start level 1.")
+    }
+}
+
+start_level : Model, U64, U64, Str -> Model
+start_level = |model, level, score, message| {
+    {
+        ..model,
+        level,
+        score,
+        banked: score,
+        moves: moves_for(level),
+        phase: 1,
+        hints: 0,
+        lines: game_lines(level),
+        ok: Bool.True,
+        message,
+    }
+}
+
+hint_cmd : Model, List(Str) -> Model
+hint_cmd = |model, words| {
+    if List.len(words) > 1 {
+        Commands.fail(model, "Type hint alone; it costs 15 points once per level.")
+    } else if model.phase != 1 {
+        Commands.fail(model, phase_fail(model))
+    } else {
+        best = best_move(model.level)
+        charge = if model.hints == 0 { 15 } else { 0 }
+        price = if charge == 15 { "-15 points" } else { "already paid" }
+        advice = if best == 4 {
+            "no offer beats the ${dollars(target_cents(model.level))} target over ${horizon_years(model.level).to_str()} years. Best move: keep (pick 4)."
+        } else {
+            "judge total cost over ${horizon_years(model.level).to_str()} years, not the monthly payment. Best move: pick ${best.to_str()}, saving ${dollars(net_of(model.level, best).amount)}."
+        }
+        {
+            ..model,
+            score: sub_floor(model.score, charge),
+            hints: model.hints + 1,
+            lines: game_lines(model.level),
+            ok: Bool.True,
+            message: "Hint (${price}): ${advice}",
+        }
+    }
+}
+
+pick_cmd : Model, List(Str) -> Model
+pick_cmd = |model, words| {
+    slot = match Commands.arg(words, 1) {
+        "1" => 1
+        "2" => 2
+        "3" => 3
+        "4" => 4
+        _ => 0
+    }
+    if List.len(words) != 2 or slot == 0 {
+        Commands.fail(model, "Pick 1, 2, 3 or 4, like pick 2. Keeping the current loan is pick 4 or keep.")
+    } else if model.phase != 1 {
+        Commands.fail(model, phase_fail(model))
+    } else {
+        resolve_pick(model, slot)
+    }
+}
+
+keep_cmd : Model, List(Str) -> Model
+keep_cmd = |model, words| {
+    if List.len(words) > 1 {
+        Commands.fail(model, "Type keep alone to stay with the current loan.")
+    } else if model.phase != 1 {
+        Commands.fail(model, phase_fail(model))
+    } else {
+        resolve_pick(model, 4)
+    }
+}
+
+phase_fail : Model -> Str
+phase_fail = |model| {
+    if model.phase == 2 {
+        "Level ${model.level.to_str()} is already cleared: type next for a harder level, or challenge for a fresh run."
+    } else if model.phase == 3 {
+        "Game over on level ${model.level.to_str()}: type next to retry it, or challenge for a fresh run."
+    } else if model.phase == 1 {
+        "Finish level ${model.level.to_str()} first: pick an offer or keep."
+    } else {
+        "No challenge yet: type challenge to start level 1."
+    }
+}
+
+resolve_pick : Model, U64 -> Model
+resolve_pick = |model, slot| {
+    level = model.level
+    moves_after = model.moves - 1
+    target = target_cents(level)
+    horizon = horizon_years(level)
+    net = if slot < 4 { net_of(level, slot) } else { { saves: Bool.False, amount: 0 } }
+    offer_won = slot < 4 and net.saves and net.amount >= target
+    keep_won = slot == 4 and best_move(level) == 4
+    if offer_won or keep_won {
+        tier = if net.amount >= target * 2 {
+            50
+        } else if net.amount * 2 >= target * 3 {
+            25
+        } else {
+            0
+        }
+        award = if keep_won {
+            80 + 50 * (level - 1) + 20 * moves_after
+        } else {
+            100 + 50 * (level - 1) + 20 * moves_after + tier
+        }
+        score = model.score + award
+        verdict = if keep_won {
+            "No offer beat the ${dollars(target)} target over ${horizon.to_str()} years; keeping won."
+        } else {
+            "Pick ${slot.to_str()} saved ${dollars(net.amount)} over ${horizon.to_str()} years (target ${dollars(target)})."
+        }
+        {
+            ..model,
+            score,
+            banked: score,
+            moves: moves_after,
+            phase: 2,
+            lines: [
+                "WINNER! Level ${level.to_str()} cleared.",
+                verdict,
+                "Award +${award.to_str()} points. Score ${score.to_str()}, banked.",
+                "Type next for level ${(level + 1).to_str()}, or challenge for a fresh run.",
+            ],
+            ok: Bool.True,
+            message: "WINNER! ${verdict} Award +${award.to_str()} points; score ${score.to_str()} banked. Type next for level ${(level + 1).to_str()}.",
+        }
+    } else {
+        score = sub_floor(model.score, 25)
+        reason = if slot == 4 {
+            best = best_move(level)
+            "Keeping misses the target: pick ${best.to_str()} saves ${dollars(net_of(level, best).amount)} over ${horizon.to_str()} years."
+        } else if net.saves {
+            "Pick ${slot.to_str()} saves only ${dollars(net.amount)} over ${horizon.to_str()} years, short of the ${dollars(target)} target."
+        } else {
+            "Pick ${slot.to_str()} costs ${dollars(net.amount)} more than keeping over ${horizon.to_str()} years."
+        }
+        if moves_after == 0 {
+            {
+                ..model,
+                score,
+                moves: 0,
+                phase: 3,
+                lines: [
+                    "GAME OVER on level ${level.to_str()}.",
+                    "Best move was ${best_text(level)}.",
+                    "Score ${score.to_str()}. Type next to retry level ${level.to_str()},",
+                    "or challenge for a fresh run at level 1.",
+                ],
+                ok: Bool.True,
+                message: "GAME OVER. ${reason} -25 points; best move was ${best_text(level)}. Type next to retry level ${level.to_str()}.",
+            }
+        } else {
+            danger = if moves_after == 1 { " DANGER: last chance!" } else { "" }
+            {
+                ..model,
+                score,
+                moves: moves_after,
+                lines: game_lines(level),
+                ok: Bool.True,
+                message: "Trap! ${reason} -25 points, ${move_word(moves_after)} left.${danger}",
+            }
+        }
+    }
+}
+
+sub_floor : U64, U64 -> U64
+sub_floor = |score, charge| if score > charge { score - charge } else { 0 }
+
+move_word : U64 -> Str
+move_word = |moves| if moves == 1 { "1 move" } else { "${moves.to_str()} moves" }
 
 ## Rates are thousandths of a percent and money is cents throughout.
 refi : Model, List(Str) -> Model
@@ -90,6 +480,7 @@ refi = |model, words| {
         Commands.fail(model, "Use whole loan terms from 1 to 50 years.")
     } else {
         {
+            ..model,
             lines: compare(balance, old_rate, new_rate, costs, years_left * 12, new_years * 12),
             command: Str.join_with(words, " "),
             ok: Bool.True,
@@ -242,6 +633,145 @@ percent = |rate| {
 years : U64 -> Str
 years = |months| if months == 12 { "1 year" } else { "${(months / 12).to_str()} years" }
 
+## Challenge levels are seeded by level alone: the balance and target
+## grow, the stay horizon shrinks, and the three offers rotate slots.
+## One offer is sound, one hides huge closing costs behind the lowest
+## rate, one restarts the term clock; every fourth level none of them
+## beats the target and keeping the current loan is the winning move.
+## Offers are judged on total cost over the horizon: every payment,
+## the closing costs, and the balance still owed at the end.
+Offer : { rate : U64, years : U64, costs : U64, kind : U64 }
+Net : { saves : Bool, amount : U64 }
+
+capped : U64 -> U64
+capped = |level| if level > 10 { 9 } else { level - 1 }
+
+loan_balance : U64 -> U64
+loan_balance = |level| (240000 + 30000 * capped(level)) * 100
+
+loan_rate : U64 -> U64
+loan_rate = |level| 7000 + 125 * ((level - 1) % 5)
+
+loan_years : U64 -> U64
+loan_years = |level| 25 - 5 * ((level - 1) % 3)
+
+horizon_years : U64 -> U64
+horizon_years = |level| if level < 4 { 5 } else if level < 7 { 4 } else { 3 }
+
+target_cents : U64 -> U64
+target_cents = |level| (6000 + 750 * capped(level)) * 100
+
+moves_for : U64 -> U64
+moves_for = |level| if level == 1 { 3 } else { 2 }
+
+offer : U64, U64 -> Offer
+offer = |level, slot| {
+    kind = (slot - 1 + (level - 1) % 3) % 3
+    rate = loan_rate(level)
+    term = loan_years(level)
+    if kind == 0 and level % 4 == 0 {
+        { rate: rate - 375, years: term, costs: 700000, kind }
+    } else if kind == 0 {
+        { rate: rate - 1250, years: term, costs: 450000, kind }
+    } else if kind == 1 {
+        { rate: rate - 1750, years: term, costs: 1800000, kind }
+    } else {
+        { rate: rate - 500, years: 30, costs: 300000, kind }
+    }
+}
+
+game_lines : U64 -> List(Str)
+game_lines = |level| {
+    balance = loan_balance(level)
+    now = payment(balance, loan_rate(level), loan_years(level) * 12)
+    [
+        "Challenge level ${level.to_str()}: save at least ${dollars(target_cents(level))} over ${horizon_years(level).to_str()} years.",
+        "Goal: beat the target, or keep if no offer can. ${move_word(moves_for(level))}.",
+        "Loan: ${dollars(balance)} at ${percent(loan_rate(level))} with ${loan_years(level).to_str()} years left; now ${dollars(now)}/mo.",
+        offer_line(level, 1),
+        offer_line(level, 2),
+        offer_line(level, 3),
+        "4) Keep current loan (pick 4 or keep)",
+        "Type pick 1, pick 2, pick 3 or keep. Hint costs 15 points.",
+    ]
+}
+
+offer_line : U64, U64 -> Str
+offer_line = |level, slot| {
+    deal = offer(level, slot)
+    pay = payment(loan_balance(level), deal.rate, deal.years * 12)
+    "${slot.to_str()}) ${percent(deal.rate)} for ${deal.years.to_str()} years, costs ${dollars(deal.costs)}, pays ${dollars(pay)}/mo"
+}
+
+## Total cost over the horizon in cents: payments, costs, balance left.
+total_cost : U64, U64, U64, U64, U64 -> U64
+total_cost = |balance, rate, term_years, costs, horizon_months| {
+    pay = payment(balance, rate, term_years * 12)
+    pay * horizon_months + costs + remaining(balance, rate, horizon_months, pay)
+}
+
+## Balance still owed after `months` payments, rounded half up.
+remaining : U64, U64, U64, U64 -> U64
+remaining = |balance, rate, months, pay| {
+    if rate == 0 {
+        if balance > pay * months { balance - pay * months } else { 0 }
+    } else {
+        grown = dec(1200000 + rate)
+        base = 1200000.0
+        growth = List.fold(List.repeat(0, months), 1.0, |acc, _z| acc * grown / base)
+        value = dec(balance) * growth - dec(pay) * (growth - 1.0) * base / dec(rate)
+        if value <= 0.0 { 0 } else { whole(value + 0.5) }
+    }
+}
+
+keep_cost : U64 -> U64
+keep_cost = |level| {
+    total_cost(loan_balance(level), loan_rate(level), loan_years(level), 0, horizon_years(level) * 12)
+}
+
+offer_cost : U64, U64 -> U64
+offer_cost = |level, slot| {
+    deal = offer(level, slot)
+    total_cost(loan_balance(level), deal.rate, deal.years, deal.costs, horizon_years(level) * 12)
+}
+
+net_of : U64, U64 -> Net
+net_of = |level, slot| {
+    keep = keep_cost(level)
+    deal = offer_cost(level, slot)
+    if deal < keep {
+        { saves: Bool.True, amount: keep - deal }
+    } else {
+        { saves: Bool.False, amount: deal - keep }
+    }
+}
+
+offer_wins : U64, U64 -> Bool
+offer_wins = |level, slot| {
+    net = net_of(level, slot)
+    net.saves and net.amount >= target_cents(level)
+}
+
+## The winning slot, or 4 when keeping beats every offer's target.
+best_move : U64 -> U64
+best_move = |level| {
+    if offer_wins(level, 1) {
+        1
+    } else if offer_wins(level, 2) {
+        2
+    } else if offer_wins(level, 3) {
+        3
+    } else {
+        4
+    }
+}
+
+best_text : U64 -> Str
+best_text = |level| {
+    best = best_move(level)
+    if best == 4 { "keep (pick 4)" } else { "pick ${best.to_str()}" }
+}
+
 lines : Model -> List(Str)
 lines = |model| model.lines
 
@@ -261,11 +791,33 @@ restore = |snap_text| {
     }
 }
 
+## A lone calculator command snapshots exactly as before, so legacy
+## snapshots restore unchanged; anything else is versioned history.
 snapshot_body : Model -> Str
-snapshot_body = |model| model.command
+snapshot_body = |model| {
+    joined = Str.join_with(model.history, ";")
+    if List.is_empty(model.history) {
+        ""
+    } else if List.len(model.history) == 1 and Str.starts_with(joined, "refi ") {
+        joined
+    } else {
+        "v2;${joined}"
+    }
+}
 
 restore_body : Str -> Model
-restore_body = |text| if Str.starts_with(text, "refi ") { update(init(0), 1, text) } else { init(0) }
+restore_body = |text| {
+    if Str.starts_with(text, "v2;") {
+        replay_history(text)
+    } else if Str.starts_with(text, "refi ") {
+        update(init(0), 1, text)
+    } else {
+        init(0)
+    }
+}
+
+run_cmds : List(Str) -> Model
+run_cmds = |cmds| List.fold(cmds, init(0), |model, cmd| update(model, 1, cmd))
 
 ## Hand-checked oracle, from exact fractions: $300,000 over 360 months is
 ## $1,995.91 at 7% and $1,798.65 at 6%, $197.26 less a month, and
@@ -319,3 +871,60 @@ expect restore_body(snapshot_body(update(init(0), 1, "refi 300000 7 6 6000 25 30
 expect restore_body("") == init(0) and restore_body("loan 1") == init(0) and snapshot_body(init(0)) == ""
 expect view(restore_body("refi 450000 6.875 5.99 8500 28 30")) == view(update(init(0), 1, "refi 450000 6.875 5.99 8500 28 30"))
 expect Str.contains(view(example(init(0))), "Mortgage Refinance") and Str.contains(records(example(init(0))), "Saves $197.26 a month")
+
+# Challenge mode, hand-traced from the level formulas. Level 1: $240,000
+# at 7% with 25 years left, target $6,000 over 5 years, 3 moves, 100
+# points. Pick 1 (5.75%, $4,500 costs) saves about $10,421 in total cost
+# over the horizon, past 1.5x target, so the award is 100 + 40 + 25.
+expect run_cmds(["challenge"]).level == 1 and run_cmds(["challenge"]).score == 100 and run_cmds(["challenge"]).moves == 3 and run_cmds(["challenge"]).phase == 1
+expect Str.contains(view(run_cmds(["challenge"])), "Challenge level 1") and Str.contains(view(run_cmds(["challenge"])), "Score 100")
+expect Str.contains(view(init(0)), "[Challenge] [Hint] [Undo] [Next] [Reset] [Help]")
+expect Str.contains(view(run_cmds(["challenge"])), "[Challenge] [Hint] [Undo] [Next] [Reset] [Help]")
+expect run_cmds(["challenge", "pick 1"]).phase == 2 and run_cmds(["challenge", "pick 1"]).score == 265 and run_cmds(["challenge", "pick 1"]).banked == 265 and run_cmds(["challenge", "pick 1"]).moves == 2
+expect Str.contains(view(run_cmds(["challenge", "pick 1"])), "WINNER! Level 1 cleared.")
+# Next escalates: level 2 target is $6,750, only 2 moves, score banked.
+# Its winning offer rotates to pick 3 and saves about $12,001, so the
+# award is 150 + 20 + 25 and the score reaches 460.
+expect run_cmds(["challenge", "pick 1", "next"]).level == 2 and run_cmds(["challenge", "pick 1", "next"]).moves == 2 and run_cmds(["challenge", "pick 1", "next"]).score == 265
+expect Str.contains(view(run_cmds(["challenge", "pick 1", "next"])), "$6,750.00")
+expect run_cmds(["challenge", "pick 1", "next", "pick 3"]).phase == 2 and run_cmds(["challenge", "pick 1", "next", "pick 3"]).score == 460
+# Both traps and then keeping burn all 3 moves at -25 each: game over,
+# and next retries the same level with the remaining 25 points.
+expect run_cmds(["challenge", "pick 2"]).score == 75 and run_cmds(["challenge", "pick 2"]).moves == 2 and run_cmds(["challenge", "pick 2"]).phase == 1
+expect run_cmds(["challenge", "pick 2", "pick 3"]).score == 50 and run_cmds(["challenge", "pick 2", "pick 3"]).moves == 1
+expect Str.contains(view(run_cmds(["challenge", "pick 2", "pick 3"])), "DANGER: last chance")
+expect run_cmds(["challenge", "pick 2", "pick 3", "pick 4"]).phase == 3 and run_cmds(["challenge", "pick 2", "pick 3", "pick 4"]).score == 25
+expect Str.contains(view(run_cmds(["challenge", "pick 2", "pick 3", "pick 4"])), "GAME OVER on level 1.")
+expect run_cmds(["challenge", "pick 2", "pick 3", "pick 4", "next"]).phase == 1 and run_cmds(["challenge", "pick 2", "pick 3", "pick 4", "next"]).level == 1 and run_cmds(["challenge", "pick 2", "pick 3", "pick 4", "next"]).score == 25 and run_cmds(["challenge", "pick 2", "pick 3", "pick 4", "next"]).moves == 3
+# A hint costs 15 once per level and names the winning move; winning
+# after it banks 85 + 165.
+expect run_cmds(["challenge", "hint"]).score == 85 and Str.contains(run_cmds(["challenge", "hint"]).message, "pick 1")
+expect run_cmds(["challenge", "hint", "hint"]).score == 85
+expect run_cmds(["challenge", "hint", "pick 1"]).phase == 2 and run_cmds(["challenge", "hint", "pick 1"]).score == 250
+# Undo refunds the trap pick, then the challenge itself.
+expect run_cmds(["challenge", "pick 2", "undo"]).score == 100 and run_cmds(["challenge", "pick 2", "undo"]).moves == 3 and run_cmds(["challenge", "pick 2", "undo"]).phase == 1
+expect run_cmds(["challenge", "pick 2", "undo", "undo"]).level == 0 and run_cmds(["challenge", "pick 2", "undo", "undo"]).score == 0
+expect restore_body(snapshot_body(run_cmds(["challenge", "pick 2", "undo"]))) == run_cmds(["challenge", "pick 2", "undo"])
+# Illegal moves explain themselves and cost nothing.
+expect !run_cmds(["pick 1"]).ok and !run_cmds(["hint"]).ok and !run_cmds(["next"]).ok and !run_cmds(["undo"]).ok
+expect !run_cmds(["challenge", "pick 9"]).ok and run_cmds(["challenge", "pick 9"]).moves == 3 and run_cmds(["challenge", "pick 9"]).score == 100
+expect !run_cmds(["challenge", "next"]).ok and run_cmds(["challenge", "next"]).phase == 1
+expect !run_cmds(["challenge", "pick 1", "pick 2"]).ok and run_cmds(["challenge", "pick 1", "pick 2"]).phase == 2
+# Aliases and button-label case canonicalise to the same game.
+expect run_cmds(["play", "choose 1", "continue"]).level == 2 and run_cmds(["play", "choose 1", "continue"]).score == 265
+expect run_cmds(["Challenge", "Pick 1"]).phase == 2 and run_cmds(["challenge", "clue"]).score == 85
+expect run_cmds(["challenge", "1"]).phase == 2 and run_cmds(["challenge", "a"]).phase == 2
+# Level 4 is a keep-wins level: awards 165, then 195, then level 3's
+# pick 2 saves about $13,162 against a $7,500 target for 245, and
+# keeping on level 4 pays 80 + 150 + 20, reaching 955.
+expect run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep"]).level == 4 and run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep"]).phase == 2 and run_cmds(["challenge", "pick 1", "next", "pick 3", "next", "pick 2", "next", "keep"]).score == 955
+# Game snapshots are versioned history and restore exactly; legacy
+# calculator snapshots still restore and re-snapshot identically.
+expect snapshot_body(run_cmds(["challenge", "pick 1"])) == "v2;challenge;pick 1"
+expect restore_body(snapshot_body(run_cmds(["challenge", "pick 1"]))) == run_cmds(["challenge", "pick 1"])
+expect restore_body(snapshot_body(run_cmds(["challenge", "pick 2", "pick 3", "pick 4"]))) == run_cmds(["challenge", "pick 2", "pick 3", "pick 4"])
+expect snapshot_body(restore_body("refi 300000 7 6 6000 25 30")) == "refi 300000 7 6 6000 25 30"
+expect lines(restore_body("refi 300000 7 6 6000")) == lines(example(init(0)))
+# The calculator still works mid-game without disturbing the score.
+expect lines(run_cmds(["challenge", "refi 300000 7 6 6000"])) == lines(example(init(0)))
+expect run_cmds(["challenge", "refi 300000 7 6 6000"]).score == 100 and run_cmds(["challenge", "refi 300000 7 6 6000"]).level == 1

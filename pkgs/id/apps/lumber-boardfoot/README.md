@@ -10,7 +10,7 @@ From `app.toml`:
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/lumber-boardfoot"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lumber-boardfoot-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (no network or filesystem access; matches `wants = |_model| "{}"` in `core/App.roc`, covered by 35 inline `expect` tests)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (no network or filesystem access; matches `wants = |_model| "{}"` in `core/App.roc`, covered by 39 inline `expect` tests)
 - **Build & test:** `roc test apps/lumber-boardfoot/core/main.roc`, `program/build.sh` (`program/lumber-boardfoot.wasm`), `web/build.sh` (`web/lumber-boardfoot-web.wasm`), `stdio/build.sh` (`stdio/lumber-boardfoot-stdio`), and `node apps/lumber-boardfoot/test-web.mjs`
 
 ## Commands & Input Limits
@@ -22,6 +22,7 @@ Commands are single-line inputs up to **160 UTF-8 bytes** (`Commands.read(raw, 1
 - `example` — runs `board 2 6 8` (`8 board feet per board`).
 - `reset` — resets to the initial empty state (`init(0)`).
 - `help` — displays usage guidance while keeping the current result.
+- Challenge commands (`play`, `answer`, `hint`, `undo`, `next`, `quit`, `+`/`-`) are described under [Challenge Campaign](#challenge-campaign) below.
 
 ## Ranges, Formulas & Rounding
 
@@ -30,7 +31,26 @@ Commands are single-line inputs up to **160 UTF-8 bytes** (`Commands.read(raw, 1
 - **Deck inputs:** length and width `0.01`–`999.99` metres (up to 2 decimals), whole-millimetre board width `1`–`1000` mm, and whole-millimetre gap `0`–`100` mm.
 - **Deck layout & edge outcomes:** Boards run along the deck's length. With `span = width_m × 1000` mm, the board count is `ceil(span / (board_width_mm + gap_mm))` and the actual coverage across the width is `covered = boards × board_width_mm + (boards - 1) × gap_mm`. Depending on `covered` vs `span`, the final line reports an exact fit, a trim off the last board (`covered > span`), or a remaining gap at the edge (`covered < span`, up to `gap_mm`, e.g. `deck 2.5 1.45 140 5` covers `1.445 m` and leaves a `5 mm` edge gap).
 
+## Challenge Campaign
+
+An 8-job arcade campaign over the same lumber math. Every job wants one exact whole-number answer — too low falls short, too high overshoots:
+
+| Job | Prompt | Answer |
+| --- | --- | --- |
+| 1 | One 2x6 board, 8 feet long — board feet? | 8 (2×6×8/12) |
+| 2 | One 2x8 board, 12 feet long — board feet? | 16 (2×8×12/12) |
+| 3 | 10 boards, each 2x6 and 8 feet — total board feet? | 80 (10×8) |
+| 4 | Those 10 boards at $4.50 per board foot — cost in dollars? | 360 (80×4.5) |
+| 5 | Deck 4 m × 3 m, 140 mm boards, 5 mm gaps — how many boards? | 21 (ceil(3000/145)) |
+| 6 | Deck 5 m × 4.35 m, 140 mm boards, 5 mm gaps — total metres of decking? | 150 (30 boards × 5 m) |
+| 7 | 12 boards 4x6, 10 feet, at $3 per board foot — cost in dollars? | 720 (12×20 bf × $3) |
+| 8 | Deck 6 m × 5.9 m, 190 mm boards, 10 mm gaps — total metres of decking? | 180 (ceil(5900/200)=30 boards × 6 m) |
+
+- **Commands:** `play` (aliases `start`, `begin`, `again`) starts a campaign; `next` restarts after a win or loss. `answer <n>` commits an answer, a bare number (`8`) does the same mid-job, and `+`/`-` (aliases `up`/`down`, `right`/`left`, `more`/`less`, `w`/`s`, `d`/`a`) adjust a pick that plain `answer` (aliases `guess`, `submit`, `enter`, `go`) commits. `hint` (alias `clue`) gives up to 3 staged hints per job, `undo` takes back one move (answer, hint, or pick change), `score` reports standing, and `quit` (alias `stop`) leaves the campaign. The button row `[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]` shows during/after a campaign, and Panel actions (Play, Answer, Hint, Next, How to use) drive the same commands.
+- **Scoring:** clearing a job awards `50 + 25×level + 25×unused tries + 10×streak − 15×hints used`; a miss costs 10 points (floored at 0) and one of 3 tries per job. Running out of tries costs one of 3 lives and retries the job with the exact answer revealed; running out of lives ends the campaign. Clearing all 8 jobs wins (a flawless run scores 1980). `DANGER` warnings flag the last try and the last life.
+- **Calculator interplay:** the calculator is paused mid-job (`board`/`deck` fail until you answer, hint, undo, or quit), so a stale result can never answer a job. Using the calculator (or `example`) after a win or loss clears the campaign; while idle, view and records show the calculator rows exactly as before, with game rows appearing only during/after a campaign.
+
 ## Persistence
 
-- `snapshot` emits the last accepted command string (`board ...` or `deck ...`, or `""` before any calculation).
-- `restore` replays only strings prefixed with `board ` or `deck `, falling back to `init(0)` otherwise.
+- `snapshot` emits the last accepted command string (`board ...` or `deck ...`, or `""` before any calculation). During/after a campaign it appends one `game ...` suffix record (level, score, lives, tries, pick, hints, streak, status, plus the one-step undo state), so host saves restore the whole game; legacy snapshots without the suffix restore unchanged.
+- `restore` replays only strings prefixed with `board ` or `deck ` (plus a valid `game ...` suffix when present), falling back to `init(0)` otherwise.

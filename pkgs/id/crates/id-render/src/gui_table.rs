@@ -39,10 +39,6 @@ pub const STATE_SETS: &[(&str, &[&str])] = &[
         "field",
         &["default", "hover", "focus", "active", "disabled", "error"],
     ),
-    (
-        "preference",
-        &["default", "hover", "focus", "active", "disabled"],
-    ),
     ("link", &["default", "hover", "focus", "active", "disabled"]),
     ("tab", &["default", "hover", "focus", "active", "disabled"]),
     (

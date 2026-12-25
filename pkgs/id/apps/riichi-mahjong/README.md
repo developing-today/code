@@ -60,3 +60,7 @@ roc check pkgs/id/apps/riichi-mahjong/web/main.roc
 roc check pkgs/id/apps/riichi-mahjong/stdio/main.roc
 python3 pkgs/id/scripts/roc_app_census.py --check --app riichi-mahjong
 ```
+
+## Solo play (2026-12-24)
+
+`cpu` plays the seat on turn (own hand + public info only), `hint` advises the seat on turn privately, `next`/`rematch` starts a new match after the end. A declared button row in the view drives the default-controls deck, text box, and Quake terminal.

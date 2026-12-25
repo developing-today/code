@@ -6,7 +6,7 @@ Two crates carry the world system as a library: `id-worlds` owns the runtime —
 
 ## id-worlds
 
-Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 570 `.rs` files it is the fourth-largest crate in the workspace by file count, after `id-core` (1,404), `id-sync` (752), and `id-caps` (614). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
+Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 582 `.rs` files it is the fourth-largest crate in the workspace by file count, after `id-core` (1,405), `id-sync` (773), and `id-caps` (620). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
 
 ### Public modules
 
@@ -69,7 +69,7 @@ The modules fall into families:
 
 ### The provider catalog
 
-`world_caps` registers the providers a guest can request through the `wants` protocol: `time.now`, `time.tick`, `random.u64`, `players`, `players.list`, `chat.say`, `chat.history`, `records.read`, `kv.get`, `kv.set`, `kv.delete`, `blob.put`, `blob.get`, `blob.delete`, `http.fetch`, `notify`, `schedule.at`, `schedule.cancel`, `world.info`, `device.info`, `form.present`, `form.result`, `form.cancel`, `loc.position`, `loc.watch`, `net.connect`, `http.request`, and `ws.connect`, each with argument schemas and bounds. The client-provider namespace constant is `CLIENT_PROVIDER_NAMESPACE = "client."` at `crates/id-caps/src/world_caps.rs:314`. Grants and ceilings are enforced host-side: a known but ungranted request returns a refusal event with a stable error code, never silent execution. The error codes are `cap_denied`, `unknown_cap`, `bad_args`, `failed`, `actor_denied`, `outside_ceiling`, and `result_too_large`.
+`world_caps` registers the provider catalog in `crates/id-caps/src/world_caps/catalog.rs` (`PRODUCTION_CATALOG_ENTRIES`: 63 entries — 50 runtime providers across 44 `Request`, 5 `Subscription`, and 1 `Event` entries spanning `time.*`, `random.u64`, `players*`, `chat.*`, `records.read`, `kv.*`, `blob.*`, `http.{fetch,request}`, `notify`, `schedule.*`, `world.info`, `device.info`, `form.*`, `loc.{position,watch}`, `speech.*`, `layout.*`, `embed.slot`, `net.*`, `ws.*`, `exec.python`, `ipc.*`, `portal.send`, `stream.post`, `clipboard.*`, and `fs.sandbox.*`, plus 13 `PlatformModule` entries: `AudioOut`, `Key`, `Screen`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`, `LayoutPure`, `Qr`, and `Pdf`), each with argument schemas and bounds. The client-provider namespace constant is `CLIENT_PROVIDER_NAMESPACE = "client."` at `crates/id-caps/src/world_caps.rs:314`. Grants and ceilings are enforced host-side: a known but ungranted request returns a refusal event with a stable error code, never silent execution. The error codes are `cap_denied`, `unknown_cap`, `bad_args`, `failed`, `actor_denied`, `outside_ceiling`, and `result_too_large`.
 
 `world_limits` holds `RuntimeLimits` and the `SandboxLimits` / `NativeLimits` vocabulary. Serve-side defaults that reach these types are literal: `--world-fuel` defaults to 10000000 units, `--world-memory-mib` to 16, and `--world-message-kib` to 1024 (see [serve and publications](../reference/cli-serve.md)).
 

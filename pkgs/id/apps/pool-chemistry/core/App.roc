@@ -42,7 +42,7 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try: challenge, or dose 30000 10 30")
 
 stdio_view : Model -> Str
 stdio_view = |model| {
@@ -71,12 +71,15 @@ decimal1 : U64 -> Str
 decimal1 = |tenths| "${(tenths / 10).to_str()}.${(tenths % 10).to_str()}"
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "Dose a pool. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
+update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "Dose a pool. ${help} ${challenge_help} ${workspace_help}", { reset: init, example, apply: run_words })
 
 run_words : Model, List(Str) -> Model
-run_words = |model, words| match apply_workspace(model, words) {
-    Handled(next) => next
-    NotWorkspace => apply(model, words)
+run_words = |model, words| match apply_challenge(model, words) {
+    Handled(challenged) => challenged
+    NotChallenge => match apply_workspace(model, words) {
+        Handled(next_model) => next_model
+        NotWorkspace => apply(model, words)
+    }
 }
 
 Model : {
@@ -84,18 +87,106 @@ Model : {
     message : Str,
     ok : Bool,
     workspace : Workspace.State,
+    challenge : Challenge,
 }
+
+## Pool Rescue arcade mode. The calculator state above is untouched:
+## a run lives entirely in this record, and the calculator commands
+## keep working whether or not a run is in progress.
+Phase : [Idle, Playing, Won, Lost]
+
+Challenge : {
+    phase : Phase,
+    seed : U64,
+    level : U64,
+    round_no : U64,
+    lives : U64,
+    tries_left : U64,
+    score : U64,
+    streak : U64,
+    best_streak : U64,
+    cleared : U64,
+    hints_used : U64,
+    hinted : Bool,
+    penalty : U64,
+    feedback : U64,
+    last_guess : U64,
+    last_exact : U64,
+    last_award : U64,
+    best_score : U64,
+}
+
+RoundParams : {
+    litres : U64,
+    current : U64,
+    target : U64,
+    delta : U64,
+    exact : U64,
+    tolerance : U64,
+    shock : Bool,
+}
+
+total_rounds = 10
+goal_cleared = 8
+hint_cost = 40
 
 title = "Pool Chemistry Calculator"
 app_id = "pool-chemistry"
 help = "Enter dose 30000 10 30 for a 30000 litre pool raising free chlorine from 1.0 to 3.0 ppm (tenths)."
+challenge_help = "Pool Rescue game: challenge starts, answer <grams> (or a bare number), hint costs 40 pts, next skips or advances, quit returns to the calculator."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 empty_workspace : Workspace.State
 empty_workspace = Workspace.initial(Workspace.default_history_cap)
 
 init : U64 -> Model
-init = |_seed| { words: [], message: help, ok: Bool.True, workspace: empty_workspace }
+init = |seed| { words: [], message: help, ok: Bool.True, workspace: empty_workspace, challenge: idle_challenge(seed % 1000000) }
+
+idle_challenge : U64 -> Challenge
+idle_challenge = |seed| {
+    phase: Idle,
+    seed,
+    level: 1,
+    round_no: 1,
+    lives: 3,
+    tries_left: 3,
+    score: 0,
+    streak: 0,
+    best_streak: 0,
+    cleared: 0,
+    hints_used: 0,
+    hinted: Bool.False,
+    penalty: 0,
+    feedback: 0,
+    last_guess: 0,
+    last_exact: 0,
+    last_award: 0,
+    best_score: 0,
+}
+
+## A fresh run at the given level, keeping the seed (so rounds stay
+## deterministic) and the best score across runs.
+start_run : Challenge, U64, U64 -> Challenge
+start_run = |ch, level, feedback| {
+    phase: Playing,
+    seed: ch.seed,
+    level,
+    round_no: 1,
+    lives: 3,
+    tries_left: 3,
+    score: 0,
+    streak: 0,
+    best_streak: 0,
+    cleared: 0,
+    hints_used: 0,
+    hinted: Bool.False,
+    penalty: 0,
+    feedback,
+    last_guess: 0,
+    last_exact: 0,
+    last_award: 0,
+    best_score: ch.best_score,
+}
 
 example : Model -> Model
 example = |model| apply(model, ["dose", "30000", "10", "30"])
@@ -105,7 +196,7 @@ apply = |model, words| {
     if Commands.arg(words, 0) != "dose" or List.len(words) != 4 {
         { ..model, ok: Bool.False, message: "Try dose 30000 10 30: litres, current chlorine in tenths of a ppm, target in tenths." }
     } else if num_ok(Commands.arg(words, 1), 100, 1000000) and num_ok(Commands.arg(words, 2), 0, 100) and num_ok(Commands.arg(words, 3), 0, 100) {
-        base = { words, ok: Bool.True, message: "Dose calculated.", workspace: model.workspace }
+        base = { words, ok: Bool.True, message: "Dose calculated.", workspace: model.workspace, challenge: model.challenge }
         input = legacy_snapshot(base)
         summary = calc_summary(base)
         committed = Workspace.commit(model.workspace, { input, summary })
@@ -120,9 +211,22 @@ apply = |model, words| {
 ## milligrams per litre: litres * delta_tenths / 10 gives milligrams.
 ## Calcium hypochlorite is 65 percent available chlorine, so the dose
 ## in grams is the pure milligrams times 100 / 65 / 1000, rounded to
-## the nearest gram.
+## the nearest gram. The calculator and Pool Rescue share this exact
+## formula, so a challenge answer is checked against the same dose
+## the calculator would print.
+dose_grams : U64, U64 -> U64
+dose_grams = |litres, delta| {
+    pure_mg = litres * delta / 10
+    (pure_mg * 100 / 65 + 500) / 1000
+}
+
+## Challenge rows (empty while idle) above the calculator rows, so
+## the idle calculator view is byte-for-byte what it always was.
 lines : Model -> List(Str)
-lines = |model| {
+lines = |model| List.concat(challenge_lines(model.challenge), calc_lines(model))
+
+calc_lines : Model -> List(Str)
+calc_lines = |model| {
     if List.is_empty(model.words) {
         []
     } else {
@@ -138,8 +242,7 @@ lines = |model| {
             ]
         } else {
             delta = target - current
-            pure_mg = litres * delta / 10
-            dose = (pure_mg * 100 / 65 + 500) / 1000
+            dose = dose_grams(litres, delta)
             [
                 "Free chlorine to add: ${decimal1(delta)} ppm",
                 "Calcium hypochlorite (65%): ${dose.to_str()} g",
@@ -163,7 +266,7 @@ calc_label = |m| {
 }
 
 calc_summary : Model -> Str
-calc_summary = |m| Str.join_with(lines(m), " | ")
+calc_summary = |m| Str.join_with(calc_lines(m), " | ")
 
 legacy_snapshot : Model -> Str
 legacy_snapshot = |m| Str.join_with(m.words, " ")
@@ -171,13 +274,13 @@ legacy_snapshot = |m| Str.join_with(m.words, " ")
 apply_domain_only : Model, Str -> Try(Model, [BadState])
 apply_domain_only = |model, text| {
     if text == "" {
-        Ok({ words: [], message: help, ok: Bool.True, workspace: model.workspace })
+        Ok({ words: [], message: help, ok: Bool.True, workspace: model.workspace, challenge: model.challenge })
     } else {
         words = Str.split_on(text, " ")
         if Commands.arg(words, 0) != "dose" or List.len(words) != 4 {
             Err(BadState)
         } else if num_ok(Commands.arg(words, 1), 100, 1000000) and num_ok(Commands.arg(words, 2), 0, 100) and num_ok(Commands.arg(words, 3), 0, 100) {
-            Ok({ words, ok: Bool.True, message: "Dose calculated.", workspace: model.workspace })
+            Ok({ words, ok: Bool.True, message: "Dose calculated.", workspace: model.workspace, challenge: model.challenge })
         } else {
             Err(BadState)
         }
@@ -219,6 +322,363 @@ compare_slots = |model| {
     }
 }
 
+## --- Pool Rescue ---------------------------------------------------
+##
+## Clear 8 of 10 rounds to rescue the pool. Each round shows a pool
+## volume and a chlorine rise; answer with grams of 65% calcium
+## hypochlorite within tolerance. Three tries per round, three lives
+## per run: a failed round or a skipped round costs a life, and a
+## wild overdose (at least twice the exact dose) costs an extra life
+## on the spot. Rounds escalate - bigger pools, tighter tolerance,
+## shock rounds (4, 8 and the 10th) with a much bigger rise - and
+## next after a win or loss starts the next level up. Round values
+## derive arithmetically from seed, level and round number, so a run
+## is fully deterministic and expects can play it to completion.
+
+round_params : Challenge -> RoundParams
+round_params = |ch| {
+    hash = ch.seed * 37 + ch.level * 1013 + ch.round_no * 7919
+    litres = 8000 + ch.round_no * 4000 + ch.level * 2000 + (hash % 9) * 1000
+    current = 5 + (hash / 9) % 10
+    shock = ch.round_no == 4 or ch.round_no == 8 or ch.round_no == 10
+    delta = if shock { 30 + (hash / 90) % 21 } else { 10 + (hash / 90) % 16 }
+    exact = dose_grams(litres, delta)
+    level_penalty = if ch.level > 9 { 8 } else { ch.level - 1 }
+    pct = if 22 > ch.round_no + level_penalty + 6 { 22 - ch.round_no - level_penalty } else { 6 }
+    raw_tol = exact * pct / 100
+    tolerance = if raw_tol < 2 { 2 } else { raw_tol }
+    { litres, current, target: current + delta, delta, exact, tolerance, shock }
+}
+
+next_level : U64 -> U64
+next_level = |level| if level >= 99 { 99 } else { level + 1 }
+
+grade_for : Challenge -> Str
+grade_for = |ch| {
+    if ch.phase == Won and ch.score >= 1150 {
+        "S"
+    } else if ch.score >= 900 {
+        "A"
+    } else if ch.score >= 600 {
+        "B"
+    } else {
+        "C"
+    }
+}
+
+hint_half : RoundParams -> U64
+hint_half = |params| if params.tolerance / 2 < 1 { 1 } else { params.tolerance / 2 }
+
+## Feedback codes: 0 start, 1 correct, 2 too low, 3 too high,
+## 4 wild overdose, 5 round failed, 6 hint, 7 skipped, 8 won,
+## 9 lost, 10 quit, 11 restarted. The message is rebuilt from state
+## alone, which is what lets a snapshot restore mid-run faithfully.
+challenge_message : Challenge -> Str
+challenge_message = |ch| {
+    params = round_params(ch)
+    if ch.phase == Won {
+        "Pool rescued! Score ${ch.score.to_str()}, grade ${grade_for(ch)}. Next starts level ${next_level(ch.level).to_str()}."
+    } else if ch.phase == Lost {
+        "Pool lost. Score ${ch.score.to_str()}, grade ${grade_for(ch)}. Next starts level ${next_level(ch.level).to_str()}."
+    } else if ch.phase == Idle {
+        "Challenge closed. Calculator ready; type challenge to play again."
+    } else if ch.feedback == 1 {
+        "Correct! Exact dose ${ch.last_exact.to_str()} g, +${ch.last_award.to_str()} pts. Next pool incoming."
+    } else if ch.feedback == 2 {
+        if ch.tries_left == 1 {
+            "Too low: ${ch.last_guess.to_str()} g underdoses. DANGER: last try this round!"
+        } else {
+            "Too low: ${ch.last_guess.to_str()} g underdoses. ${ch.tries_left.to_str()} tries left; algae are winning."
+        }
+    } else if ch.feedback == 3 {
+        if ch.tries_left == 1 {
+            "Too high: ${ch.last_guess.to_str()} g overdoses. DANGER: last try this round!"
+        } else {
+            "Too high: ${ch.last_guess.to_str()} g overdoses. ${ch.tries_left.to_str()} tries left; swimmers out!"
+        }
+    } else if ch.feedback == 4 {
+        "DANGER: ${ch.last_guess.to_str()} g is a wild overdose! Extra life lost; ${ch.lives.to_str()} lives left."
+    } else if ch.feedback == 5 {
+        if ch.last_exact > 0 and ch.last_guess >= ch.last_exact * 2 {
+            "DANGER: wild overdose, round failed. Exact dose ${ch.last_exact.to_str()} g; ${ch.lives.to_str()} lives left."
+        } else {
+            "Round failed. Exact dose was ${ch.last_exact.to_str()} g. Life lost; ${ch.lives.to_str()} lives left."
+        }
+    } else if ch.feedback == 6 {
+        "Hint (-40 pts): exact dose is ${(params.exact - hint_half(params)).to_str()} to ${(params.exact + hint_half(params)).to_str()} g."
+    } else if ch.feedback == 7 {
+        "Skipped. Exact dose was ${ch.last_exact.to_str()} g. Life lost; ${ch.lives.to_str()} lives left."
+    } else if ch.feedback == 11 {
+        "Pool Rescue level ${ch.level.to_str()} restarted: clear 8 of 10 rounds. Answer in grams."
+    } else {
+        "Pool Rescue level ${ch.level.to_str()}: clear 8 of 10 rounds. Answer in grams."
+    }
+}
+
+game_model : Model, Challenge -> Model
+game_model = |model, ch| { ..model, challenge: ch, ok: Bool.True, message: challenge_message(ch) }
+
+guidance : Model, Str -> Model
+guidance = |model, message| { ..model, ok: Bool.False, message }
+
+finish_run : Challenge, Phase, U64 -> Challenge
+finish_run = |ch, phase, feedback| {
+    ..ch,
+    phase,
+    feedback,
+    best_score: if ch.score > ch.best_score { ch.score } else { ch.best_score },
+}
+
+## After a round resolves: win at 8 cleared, lose on no lives or on
+## running out of rounds, otherwise move to the next round.
+advance_round : Challenge -> Challenge
+advance_round = |ch| {
+    if ch.cleared >= goal_cleared {
+        finish_run(ch, Won, 8)
+    } else if ch.lives == 0 or ch.round_no >= total_rounds {
+        finish_run(ch, Lost, 9)
+    } else {
+        { ..ch, round_no: ch.round_no + 1, tries_left: 3, hinted: Bool.False }
+    }
+}
+
+answer_guess : Model, U64 -> Model
+answer_guess = |model, guess| {
+    ch = model.challenge
+    params = round_params(ch)
+    diff = if guess >= params.exact { guess - params.exact } else { params.exact - guess }
+    if diff <= params.tolerance {
+        streak_bonus = if ch.streak >= 5 { 50 } else { ch.streak * 10 }
+        shock_bonus = if params.shock { 50 } else { 0 }
+        level_bonus = if ch.level > 11 { 50 } else { (ch.level - 1) * 5 }
+        gross = 100 + (ch.tries_left - 1) * 25 + streak_bonus + shock_bonus + level_bonus
+        award = if gross > ch.penalty { gross - ch.penalty } else { 10 }
+        new_streak = ch.streak + 1
+        updated = {
+            ..ch,
+            score: ch.score + award,
+            streak: new_streak,
+            best_streak: if new_streak > ch.best_streak { new_streak } else { ch.best_streak },
+            cleared: ch.cleared + 1,
+            penalty: 0,
+            feedback: 1,
+            last_guess: guess,
+            last_exact: params.exact,
+            last_award: award,
+        }
+        game_model(model, advance_round(updated))
+    } else {
+        wild = guess >= params.exact * 2
+        tries_after = ch.tries_left - 1
+        lives_after_wild = if wild and ch.lives > 0 { ch.lives - 1 } else { ch.lives }
+        if lives_after_wild == 0 {
+            updated = { ..ch, lives: 0, tries_left: tries_after, streak: 0, feedback: 4, last_guess: guess, last_exact: params.exact, last_award: 0 }
+            game_model(model, finish_run(updated, Lost, 9))
+        } else if tries_after == 0 {
+            updated = { ..ch, lives: lives_after_wild - 1, tries_left: 0, streak: 0, feedback: 5, last_guess: guess, last_exact: params.exact, last_award: 0 }
+            game_model(model, advance_round(updated))
+        } else {
+            feedback = if wild { 4 } else if guess < params.exact { 2 } else { 3 }
+            updated = { ..ch, lives: lives_after_wild, tries_left: tries_after, streak: 0, feedback, last_guess: guess, last_exact: params.exact, last_award: 0 }
+            game_model(model, updated)
+        }
+    }
+}
+
+## A hint narrows the answer to half the tolerance either way and
+## costs 40 points: taken from the score when it can cover it, and
+## otherwise held as a penalty against the next award, so the cost
+## is real even on the first round. One hint per round.
+hint_cmd : Model -> Model
+hint_cmd = |model| {
+    ch = model.challenge
+    if ch.phase != Playing {
+        guidance(model, "No round in play. Type challenge to start, next for a harder run.")
+    } else if ch.hinted {
+        game_model(model, { ..ch, feedback: 6 })
+    } else {
+        paid = if ch.score >= hint_cost { hint_cost } else { ch.score }
+        updated = {
+            ..ch,
+            score: ch.score - paid,
+            penalty: ch.penalty + (hint_cost - paid),
+            hints_used: ch.hints_used + 1,
+            hinted: Bool.True,
+            feedback: 6,
+        }
+        game_model(model, updated)
+    }
+}
+
+start_cmd : Model -> Model
+start_cmd = |model| {
+    ch = model.challenge
+    if ch.phase == Idle {
+        game_model(model, start_run(ch, ch.level, 0))
+    } else {
+        game_model(model, start_run(ch, ch.level, 11))
+    }
+}
+
+next_cmd : Model -> Model
+next_cmd = |model| {
+    ch = model.challenge
+    if ch.phase == Playing {
+        params = round_params(ch)
+        updated = { ..ch, lives: ch.lives - 1, streak: 0, feedback: 7, last_guess: 0, last_exact: params.exact, last_award: 0 }
+        game_model(model, advance_round(updated))
+    } else if ch.phase == Won or ch.phase == Lost {
+        game_model(model, start_run(ch, next_level(ch.level), 0))
+    } else {
+        guidance(model, "No challenge running. Type challenge to start Pool Rescue.")
+    }
+}
+
+quit_cmd : Model -> Model
+quit_cmd = |model| {
+    ch = model.challenge
+    if ch.phase == Idle {
+        { ..model, ok: Bool.True, message: "Calculator ready. Type challenge to start Pool Rescue." }
+    } else {
+        idle = {
+            phase: Idle,
+            seed: ch.seed,
+            level: ch.level,
+            round_no: 1,
+            lives: 3,
+            tries_left: 3,
+            score: 0,
+            streak: 0,
+            best_streak: 0,
+            cleared: 0,
+            hints_used: 0,
+            hinted: Bool.False,
+            penalty: 0,
+            feedback: 10,
+            last_guess: 0,
+            last_exact: 0,
+            last_award: 0,
+            best_score: if ch.score > ch.best_score { ch.score } else { ch.best_score },
+        }
+        game_model(model, idle)
+    }
+}
+
+## Button labels arrive as typed text, so accept the capitalised and
+## shouted forms of each command word as well as the lowercase one.
+is_word : Str, Str, Str, Str -> Bool
+is_word = |word, lower, capital, upper| word == lower or word == capital or word == upper
+
+apply_challenge : Model, List(Str) -> [Handled(Model), NotChallenge]
+apply_challenge = |model, words| {
+    word = Commands.arg(words, 0)
+    count = List.len(words)
+    if is_word(word, "challenge", "Challenge", "CHALLENGE") {
+        if count == 1 {
+            Handled(start_cmd(model))
+        } else {
+            Handled(guidance(model, "Type challenge on its own to start Pool Rescue."))
+        }
+    } else if is_word(word, "answer", "Answer", "ANSWER") {
+        if model.challenge.phase != Playing {
+            Handled(guidance(model, "No round in play. Type challenge to start Pool Rescue."))
+        } else if count == 2 and num_ok(Commands.arg(words, 1), 0, 100000) {
+            Handled(answer_guess(model, num(Commands.arg(words, 1))))
+        } else {
+            Handled(guidance(model, "Answer with whole grams, for example answer 92."))
+        }
+    } else if is_word(word, "hint", "Hint", "HINT") {
+        if count == 1 {
+            Handled(hint_cmd(model))
+        } else {
+            Handled(guidance(model, "Type hint on its own; it costs 40 pts."))
+        }
+    } else if is_word(word, "next", "Next", "NEXT") {
+        if count == 1 {
+            Handled(next_cmd(model))
+        } else {
+            Handled(guidance(model, "Type next on its own to skip a round or advance a level."))
+        }
+    } else if is_word(word, "quit", "Quit", "QUIT") {
+        if count == 1 or (count == 2 and is_word(Commands.arg(words, 1), "challenge", "Challenge", "CHALLENGE")) {
+            Handled(quit_cmd(model))
+        } else {
+            Handled(guidance(model, "Type quit to leave Pool Rescue and return to the calculator."))
+        }
+    } else if is_word(word, "help", "Help", "HELP") and count == 1 {
+        Handled({ ..model, ok: Bool.True, message: "Dose a pool. ${help} ${challenge_help} ${workspace_help}" })
+    } else if model.challenge.phase == Playing and count == 1 and num_ok(word, 0, 100000) {
+        Handled(answer_guess(model, num(word)))
+    } else {
+        NotChallenge
+    }
+}
+
+challenge_lines : Challenge -> List(Str)
+challenge_lines = |ch| {
+    if ch.phase == Playing {
+        params = round_params(ch)
+        pool_row = if params.shock {
+            "SHOCK round: pool ${params.litres.to_str()} L, chlorine ${decimal1(params.current)} -> ${decimal1(params.target)} ppm"
+        } else {
+            "Pool ${params.litres.to_str()} L, chlorine ${decimal1(params.current)} -> ${decimal1(params.target)} ppm (rise ${decimal1(params.delta)})"
+        }
+        base_rows = [
+            "Pool Rescue level ${ch.level.to_str()} - round ${ch.round_no.to_str()}/10 - cleared ${ch.cleared.to_str()}/8",
+            "Score ${ch.score.to_str()} - lives ${ch.lives.to_str()} - streak ${ch.streak.to_str()} - tries ${ch.tries_left.to_str()}",
+            pool_row,
+            "Answer in grams of 65% calcium hypochlorite, within +/-${params.tolerance.to_str()} g.",
+        ]
+        hint_rows = if ch.hinted {
+            ["Hint range: ${(params.exact - hint_half(params)).to_str()} to ${(params.exact + hint_half(params)).to_str()} g (hint used, -40 pts)."]
+        } else {
+            []
+        }
+        penalty_rows = if ch.penalty > 0 {
+            ["Hint debt: ${ch.penalty.to_str()} pts comes off your next award."]
+        } else {
+            []
+        }
+        danger_rows = if ch.lives == 1 and ch.tries_left == 1 {
+            ["DANGER: last life and last try this round!"]
+        } else if ch.lives == 1 {
+            ["DANGER: last life!"]
+        } else if ch.tries_left == 1 {
+            ["DANGER: last try this round!"]
+        } else {
+            []
+        }
+        tail_rows = [
+            "DANGER: answering at least 2x the exact dose costs an extra life.",
+            "Commands: answer <grams>, hint (-40 pts), next (skip, -1 life), quit.",
+            "[Challenge] [Hint] [Next] [Quit] [Help]",
+        ]
+        List.concat(List.concat(List.concat(base_rows, hint_rows), List.concat(penalty_rows, danger_rows)), tail_rows)
+    } else if ch.phase == Won or ch.phase == Lost {
+        headline = if ch.phase == Won {
+            "Pool Rescue level ${ch.level.to_str()} - RESCUED!"
+        } else {
+            "Pool Rescue level ${ch.level.to_str()} - POOL LOST"
+        }
+        base_rows = [
+            headline,
+            "Score ${ch.score.to_str()} - grade ${grade_for(ch)} - best ${ch.best_score.to_str()} - cleared ${ch.cleared.to_str()}/8 - lives ${ch.lives.to_str()}",
+        ]
+        exact_rows = if ch.last_exact > 0 {
+            ["Last exact dose was ${ch.last_exact.to_str()} g. Best streak ${ch.best_streak.to_str()}, hints used ${ch.hints_used.to_str()}."]
+        } else {
+            []
+        }
+        tail_rows = [
+            "Next starts level ${next_level(ch.level).to_str()}. Challenge retries level ${ch.level.to_str()}. Quit exits.",
+            "[Challenge] [Hint] [Next] [Quit] [Help]",
+        ]
+        List.concat(List.concat(base_rows, exact_rows), tail_rows)
+    } else {
+        []
+    }
+}
+
 ## The world host checkpoints only when a restored probe publishes the same
 ## records, and the records carry the status line, so the snapshot keeps it.
 snapshot : Model -> Str
@@ -235,20 +695,156 @@ restore = |snap_text| {
     }
 }
 
+## Snapshots stay additive: the legacy calculator snapshot (empty,
+## a dose command, or a ws1 workspace block) is written exactly as
+## before, and Pool Rescue state rides along as one extra final line
+## only when there is something to remember. Legacy snapshots with
+## no such line restore exactly as they always did.
 snapshot_body : Model -> Str
 snapshot_body = |m| {
     legacy = legacy_snapshot(m)
-    if legacy == "" and Workspace.is_pristine(m.workspace) {
+    base = if legacy == "" and Workspace.is_pristine(m.workspace) {
         ""
     } else if legacy != "" and Workspace.is_single_calculation(m.workspace, legacy) {
         legacy
     } else {
         encode_ws_snapshot(legacy, m.workspace)
     }
+    ch = m.challenge
+    if ch.phase != Idle or ch.level != 1 or ch.best_score != 0 {
+        "${base}\n${encode_challenge(m)}"
+    } else {
+        base
+    }
+}
+
+encode_challenge : Model -> Str
+encode_challenge = |m| {
+    ch = m.challenge
+    phase_word = match ch.phase {
+        Idle => "idle"
+        Playing => "playing"
+        Won => "won"
+        Lost => "lost"
+    }
+    Str.join_with(
+        [
+            "pool-rescue-v1",
+            phase_word,
+            ch.seed.to_str(),
+            ch.level.to_str(),
+            ch.round_no.to_str(),
+            ch.lives.to_str(),
+            ch.tries_left.to_str(),
+            ch.score.to_str(),
+            ch.streak.to_str(),
+            ch.best_streak.to_str(),
+            ch.cleared.to_str(),
+            ch.hints_used.to_str(),
+            if ch.hinted { "1" } else { "0" },
+            ch.penalty.to_str(),
+            ch.feedback.to_str(),
+            ch.last_guess.to_str(),
+            ch.last_exact.to_str(),
+            ch.last_award.to_str(),
+            ch.best_score.to_str(),
+            if m.ok { "1" } else { "0" },
+        ],
+        "\t",
+    )
+}
+
+decode_challenge_line : Str -> Try({ challenge : Challenge, ok_flag : Bool }, [BadChallenge])
+decode_challenge_line = |line| {
+    parts = Str.split_on(line, "\t")
+    phase_word = Commands.arg(parts, 1)
+    phase = if phase_word == "playing" {
+        Playing
+    } else if phase_word == "won" {
+        Won
+    } else if phase_word == "lost" {
+        Lost
+    } else {
+        Idle
+    }
+    fields_ok = List.len(parts) == 20 and
+        Commands.arg(parts, 0) == "pool-rescue-v1" and
+        (phase_word == "idle" or phase_word == "playing" or phase_word == "won" or phase_word == "lost") and
+        num_ok(Commands.arg(parts, 2), 0, 999999) and
+        num_ok(Commands.arg(parts, 3), 1, 99) and
+        num_ok(Commands.arg(parts, 4), 1, 10) and
+        num_ok(Commands.arg(parts, 5), 0, 3) and
+        num_ok(Commands.arg(parts, 6), 0, 3) and
+        num_ok(Commands.arg(parts, 7), 0, 100000) and
+        num_ok(Commands.arg(parts, 8), 0, 10) and
+        num_ok(Commands.arg(parts, 9), 0, 10) and
+        num_ok(Commands.arg(parts, 10), 0, 8) and
+        num_ok(Commands.arg(parts, 11), 0, 10) and
+        (Commands.arg(parts, 12) == "0" or Commands.arg(parts, 12) == "1") and
+        num_ok(Commands.arg(parts, 13), 0, 400) and
+        num_ok(Commands.arg(parts, 14), 0, 11) and
+        num_ok(Commands.arg(parts, 15), 0, 100000) and
+        num_ok(Commands.arg(parts, 16), 0, 100000) and
+        num_ok(Commands.arg(parts, 17), 0, 100000) and
+        num_ok(Commands.arg(parts, 18), 0, 100000) and
+        (Commands.arg(parts, 19) == "0" or Commands.arg(parts, 19) == "1")
+    state_ok = if phase == Playing {
+        num(Commands.arg(parts, 5)) >= 1 and num(Commands.arg(parts, 6)) >= 1 and num(Commands.arg(parts, 10)) < 8
+    } else if phase == Won {
+        num(Commands.arg(parts, 5)) >= 1 and num(Commands.arg(parts, 10)) >= 8
+    } else {
+        Bool.True
+    }
+    if fields_ok and state_ok {
+        Ok({
+            challenge: {
+                phase,
+                seed: num(Commands.arg(parts, 2)),
+                level: num(Commands.arg(parts, 3)),
+                round_no: num(Commands.arg(parts, 4)),
+                lives: num(Commands.arg(parts, 5)),
+                tries_left: num(Commands.arg(parts, 6)),
+                score: num(Commands.arg(parts, 7)),
+                streak: num(Commands.arg(parts, 8)),
+                best_streak: num(Commands.arg(parts, 9)),
+                cleared: num(Commands.arg(parts, 10)),
+                hints_used: num(Commands.arg(parts, 11)),
+                hinted: Commands.arg(parts, 12) == "1",
+                penalty: num(Commands.arg(parts, 13)),
+                feedback: num(Commands.arg(parts, 14)),
+                last_guess: num(Commands.arg(parts, 15)),
+                last_exact: num(Commands.arg(parts, 16)),
+                last_award: num(Commands.arg(parts, 17)),
+                best_score: num(Commands.arg(parts, 18)),
+            },
+            ok_flag: Commands.arg(parts, 19) == "1",
+        })
+    } else {
+        Err(BadChallenge)
+    }
 }
 
 restore_body : Str -> Model
 restore_body = |text| {
+    parts = Str.split_on(text, "\n")
+    match List.last(parts) {
+        Ok(last_line) if Str.starts_with(last_line, "pool-rescue-v1\t") => match decode_challenge_line(last_line) {
+            Ok(saved) => {
+                base = restore_base(Str.join_with(List.drop_last(parts, 1), "\n"))
+                if saved.challenge.phase == Idle {
+                    { ..base, challenge: saved.challenge, ok: saved.ok_flag }
+                } else {
+                    { ..base, challenge: saved.challenge, ok: saved.ok_flag, message: challenge_message(saved.challenge) }
+                }
+            }
+            Err(_) => restore_base(text)
+        }
+        _ => restore_base(text)
+    }
+}
+
+restore_base : Str -> Model
+restore_base = |text| {
     if Str.starts_with(text, "ws1\n") {
         match decode_ws_snapshot(text) {
             Ok(restored) => restored
@@ -461,4 +1057,157 @@ expect {
     esc_text = Str.from_utf8_lossy([27, 91, 51, 49, 109, 112, 111, 111, 108, 195, 169])
     clean = sanitize_ascii(esc_text)
     !List.contains(Str.to_utf8(clean), 27) and List.all(Str.to_utf8(clean), |b| b >= 32 and b <= 126)
+}
+
+## Pool Rescue oracles. Rounds are deterministic from the seed, and
+## the exact dose is recomputed with the same dose_grams formula the
+## calculator prints, so these play whole runs to completion.
+answer_exact : Model -> Model
+answer_exact = |model| update(model, 1, "answer ${round_params(model.challenge).exact.to_str()}")
+
+answer_wild : Model -> Model
+answer_wild = |model| update(model, 1, "answer ${(round_params(model.challenge).exact * 3).to_str()}")
+
+play_correct : Model, U64 -> Model
+play_correct = |model, count| if count == 0 { model } else { play_correct(answer_exact(model), count - 1) }
+
+play_wild : Model, U64 -> Model
+play_wild = |model, count| if count == 0 { model } else { play_wild(answer_wild(model), count - 1) }
+
+expect {
+    m = update(init(0), 1, "Challenge")
+    m.ok and m.challenge.phase == Playing and m.challenge.lives == 3 and
+        m.challenge.tries_left == 3 and m.challenge.round_no == 1 and
+        Str.contains(view(m), "[Challenge] [Hint] [Next] [Quit] [Help]") and
+        Str.contains(view(m), "Score 0") and Str.contains(view(m), "cleared 0/8") and
+        Str.contains(view(m), "DANGER: answering at least 2x") and
+        is_ascii_78(stdio_view(m))
+}
+expect {
+    won = play_correct(update(init(0), 1, "challenge"), 8)
+    won.challenge.phase == Won and won.challenge.cleared == 8 and
+        won.challenge.lives == 3 and won.challenge.score == 1550 and
+        won.challenge.best_score == 1550 and won.challenge.best_streak == 8 and
+        Str.contains(won.message, "Pool rescued!") and Str.contains(won.message, "grade S") and
+        Str.contains(view(won), "RESCUED!") and
+        Str.contains(view(won), "[Challenge] [Hint] [Next] [Quit] [Help]")
+}
+expect {
+    m1 = answer_wild(update(init(0), 1, "challenge"))
+    m2 = answer_wild(m1)
+    m3 = answer_wild(m2)
+    m1.challenge.lives == 2 and m1.challenge.tries_left == 2 and
+        Str.contains(m1.message, "DANGER") and Str.contains(m1.message, "wild overdose") and
+        m2.challenge.lives == 1 and m2.challenge.tries_left == 1 and
+        Str.contains(view(m2), "DANGER: last life and last try") and
+        m3.challenge.phase == Lost and m3.challenge.lives == 0 and
+        Str.contains(m3.message, "Pool lost") and Str.contains(view(m3), "POOL LOST")
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    plain = answer_exact(start)
+    hinted_start = update(start, 1, "Hint")
+    hinted_twice = update(hinted_start, 1, "hint")
+    hinted = answer_exact(hinted_twice)
+    hinted_start.challenge.hinted and hinted_start.challenge.penalty == 40 and
+        Str.contains(hinted_start.message, "Hint (-40 pts)") and
+        hinted_twice.challenge.hints_used == 1 and hinted_twice.challenge.penalty == 40 and
+        hinted.challenge.cleared == 1 and hinted.challenge.score + 40 == plain.challenge.score
+}
+expect {
+    won = play_correct(update(init(0), 1, "challenge"), 8)
+    harder = update(won, 1, "Next")
+    retry = update(won, 1, "challenge")
+    harder.challenge.phase == Playing and harder.challenge.level == 2 and
+        harder.challenge.round_no == 1 and harder.challenge.score == 0 and
+        harder.challenge.lives == 3 and harder.challenge.cleared == 0 and
+        harder.challenge.best_score == 1550 and
+        Str.contains(harder.message, "level 2") and
+        retry.challenge.phase == Playing and retry.challenge.level == 1
+}
+expect {
+    lost = play_wild(update(init(0), 1, "challenge"), 3)
+    harder = update(lost, 1, "next")
+    lost.challenge.phase == Lost and harder.challenge.phase == Playing and
+        harder.challenge.level == 2 and harder.challenge.lives == 3 and
+        harder.challenge.score == 0
+}
+expect {
+    restored = restore_body("dose 30000 10 30")
+    restored == example(init(0)) and restored.challenge.phase == Idle and
+        restore_body("") == init(0) and snapshot_body(example(init(0))) == "dose 30000 10 30"
+}
+expect {
+    with_dose = answer_exact(update(update(init(0), 1, "dose 30000 10 30"), 1, "challenge"))
+    hinted = update(update(init(0), 1, "challenge"), 1, "hint")
+    Str.starts_with(snapshot_body(with_dose), "dose 30000 10 30\npool-rescue-v1\t") and
+        restore_body(snapshot_body(with_dose)) == with_dose and
+        restore_body(snapshot_body(hinted)) == hinted
+}
+expect {
+    quit = update(update(init(0), 1, "challenge"), 1, "quit")
+    dosed = update(quit, 1, "dose 10000 10 20")
+    quit.challenge.phase == Idle and dosed.ok and
+        lines(dosed) == ["Free chlorine to add: 1.0 ppm", "Calcium hypochlorite (65%): 15 g", "Dissolve in a bucket of pool water and spread around the deep end with the pump running.", "Safety: never mix chlorine products; add chemicals to water, never water to chemicals."] and
+        snapshot_body(dosed) == "dose 10000 10 20"
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    bare = update(start, 1, round_params(start.challenge).exact.to_str())
+    idle_bare = update(init(0), 1, "92")
+    bare.challenge.cleared == 1 and bare.challenge.round_no == 2 and
+        !idle_bare.ok and idle_bare.challenge.phase == Idle
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    m1 = update(start, 1, "answer 1")
+    m2 = update(m1, 1, "answer 1")
+    m3 = update(m2, 1, "answer 1")
+    m1.challenge.tries_left == 2 and Str.contains(m1.message, "Too low") and
+        m2.challenge.tries_left == 1 and Str.contains(view(m2), "DANGER: last try") and
+        m3.challenge.round_no == 2 and m3.challenge.lives == 2 and
+        m3.challenge.cleared == 0 and m3.challenge.streak == 0 and
+        Str.contains(m3.message, "Round failed. Exact dose was")
+}
+expect {
+    skipped = update(update(init(0), 1, "challenge"), 1, "next")
+    skipped.challenge.phase == Playing and skipped.challenge.round_no == 2 and
+        skipped.challenge.lives == 2 and skipped.challenge.cleared == 0 and
+        Str.contains(skipped.message, "Skipped. Exact dose was")
+}
+expect {
+    m = play_correct(update(init(0), 1, "challenge"), 3)
+    m.challenge.round_no == 4 and round_params(m.challenge).shock and
+        Str.contains(view(m), "SHOCK round")
+}
+expect {
+    start = update(init(0), 1, "challenge")
+    dosed = update(start, 1, "dose 30000 10 30")
+    answered = answer_exact(dosed)
+    dosed.ok and dosed.challenge.phase == Playing and
+        List.contains(lines(dosed), "Calcium hypochlorite (65%): 92 g") and
+        answered.challenge.cleared == 1
+}
+expect {
+    won = play_correct(update(init(0), 1, "challenge"), 8)
+    quit = update(update(won, 1, "next"), 1, "quit challenge")
+    restored = restore_body(snapshot_body(quit))
+    quit.challenge.phase == Idle and quit.challenge.level == 2 and
+        quit.challenge.best_score == 1550 and restored.challenge == quit.challenge
+}
+expect {
+    playing = update(init(0), 1, "challenge")
+    won = play_correct(playing, 8)
+    lost = play_wild(playing, 3)
+    List.all([playing, won, lost], |m| is_ascii_78(stdio_view(m)))
+}
+expect {
+    m1 = update(example(init(0)), 1, "preset save backyard")
+    m2 = answer_exact(update(m1, 1, "challenge"))
+    restored = restore_body(snapshot_body(m2))
+    Str.starts_with(snapshot_body(m2), "ws1\n") and
+        Str.contains(snapshot_body(m2), "\npool-rescue-v1\t") and
+        restored.challenge == m2.challenge and
+        restored.workspace == m2.workspace and
+        lines(restored) == lines(m2)
 }
