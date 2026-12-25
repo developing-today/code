@@ -3,8 +3,8 @@ id = "snake-arena"
 name = "Snake Arena"
 version = "0.1.0"
 description = "Simultaneous-move 8x8 AI duel snake arena with tail-vacation collisions, 2-ply safe-pellet pathfinding, round progression, and deterministic replay."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "arcade"
+genres = ["arcade", "strategy"]
 
 [program]
 kind = "roc-world"
