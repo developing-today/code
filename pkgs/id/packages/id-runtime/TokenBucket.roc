@@ -14,7 +14,7 @@ TokenBucket := {}.{
     init = |capacity, refill_tokens, refill_period_ms, now_ms| {
         if capacity == 0 {
             Err(InvalidCapacity)
-        } else if refill_tokens == 0 || refill_period_ms == 0 {
+        } else if refill_tokens == 0 or refill_period_ms == 0 {
             Err(InvalidRefill)
         } else {
             Ok({
@@ -133,8 +133,8 @@ expect TokenBucket.try_consume({ capacity: 10, tokens: 10, refill_tokens: 2, ref
 expect TokenBucket.try_consume({ capacity: 10, tokens: 2, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 5, 500) == Err(RateLimited)
 expect TokenBucket.available({ capacity: 10, tokens: 2, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 2500) == 6
 expect TokenBucket.available({ capacity: 10, tokens: 8, refill_tokens: 5, refill_period_ms: 1000, last_refill_ms: 1000 }, 500) == 8
-expect TokenBucket.is_empty({ capacity: 10, tokens: 0, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 999) == Bool.true
-expect TokenBucket.is_full({ capacity: 10, tokens: 6, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 3000) == Bool.true
+expect TokenBucket.is_empty({ capacity: 10, tokens: 0, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 999) == Bool.True
+expect TokenBucket.is_full({ capacity: 10, tokens: 6, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 3000) == Bool.True
 expect TokenBucket.time_until_ready({ capacity: 10, tokens: 2, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 5, 400) == Ok(1600)
 expect TokenBucket.time_until_ready({ capacity: 10, tokens: 6, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 4, 400) == Ok(0)
 expect TokenBucket.fill_bps({ capacity: 10, tokens: 3, refill_tokens: 2, refill_period_ms: 1000, last_refill_ms: 0 }, 1000) == 5_000

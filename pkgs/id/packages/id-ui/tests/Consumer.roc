@@ -1,7 +1,7 @@
 import layout.Layout
 import ui.EmbedSlot
-import layout.FocusRing
-import layout.Viewport
+import ui.FocusRing
+import ui.Viewport
 
 ## Consumer-level examples for the typed embed-slot contract.
 Consumer := {}.{}

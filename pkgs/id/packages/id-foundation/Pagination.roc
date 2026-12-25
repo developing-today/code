@@ -124,8 +124,8 @@ expect Pagination.offset({ page: 1, per_page: 20, total_items: 55 }) == 0
 expect Pagination.offset({ page: 3, per_page: 20, total_items: 55 }) == 40
 expect Pagination.slice_bounds({ page: 3, per_page: 20, total_items: 55 }) == { start: 40, end: 55, count: 15 }
 expect Pagination.slice_bounds({ page: 1, per_page: 10, total_items: 0 }) == { start: 0, end: 0, count: 0 }
-expect Pagination.has_prev({ page: 1, per_page: 10, total_items: 25 }) == Bool.false
-expect Pagination.has_next({ page: 1, per_page: 10, total_items: 25 }) == Bool.true
+expect Pagination.has_prev({ page: 1, per_page: 10, total_items: 25 }) == Bool.False
+expect Pagination.has_next({ page: 1, per_page: 10, total_items: 25 }) == Bool.True
 expect Pagination.next_page({ page: 3, per_page: 10, total_items: 25 }) == { page: 3, per_page: 10, total_items: 25 }
 expect Pagination.prev_page({ page: 2, per_page: 10, total_items: 25 }) == { page: 1, per_page: 10, total_items: 25 }
 expect Pagination.format_summary({ page: 2, per_page: 10, total_items: 42 }) == "Page 2 of 5"

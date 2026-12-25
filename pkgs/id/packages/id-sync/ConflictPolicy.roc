@@ -69,8 +69,8 @@ ConflictPolicy := {}.{
     is_exact_tie : Candidate, Candidate -> Bool
     is_exact_tie = |local, remote| {
         local.revision == remote.revision
-        && local.updated_at_ms == remote.updated_at_ms
-        && local.node_rank == remote.node_rank
+        and local.updated_at_ms == remote.updated_at_ms
+        and local.node_rank == remote.node_rank
     }
 
     ## Canonical machine-readable policy identifier for logs, manifests, and diagnostics.
@@ -94,7 +94,7 @@ expect ConflictPolicy.resolve(HighestRevision, { revision: 8, updated_at_ms: 100
 expect ConflictPolicy.resolve(HighestRevision, { revision: 4, updated_at_ms: 200, node_rank: 1 }, { revision: 4, updated_at_ms: 300, node_rank: 1 }) == TakeRemote
 expect ConflictPolicy.resolve(HighestRevision, { revision: 4, updated_at_ms: 300, node_rank: 5 }, { revision: 4, updated_at_ms: 300, node_rank: 5 }) == Tie
 expect ConflictPolicy.winner(LastWriteWins, { revision: 1, updated_at_ms: 100, node_rank: 1 }, { revision: 2, updated_at_ms: 200, node_rank: 2 }) == { revision: 2, updated_at_ms: 200, node_rank: 2 }
-expect ConflictPolicy.is_exact_tie({ revision: 3, updated_at_ms: 400, node_rank: 2 }, { revision: 3, updated_at_ms: 400, node_rank: 2 }) == Bool.true
-expect ConflictPolicy.is_exact_tie({ revision: 3, updated_at_ms: 400, node_rank: 2 }, { revision: 3, updated_at_ms: 400, node_rank: 3 }) == Bool.false
+expect ConflictPolicy.is_exact_tie({ revision: 3, updated_at_ms: 400, node_rank: 2 }, { revision: 3, updated_at_ms: 400, node_rank: 2 }) == Bool.True
+expect ConflictPolicy.is_exact_tie({ revision: 3, updated_at_ms: 400, node_rank: 2 }, { revision: 3, updated_at_ms: 400, node_rank: 3 }) == Bool.False
 expect ConflictPolicy.policy_name(LastWriteWins) == "last-write-wins"
 expect ConflictPolicy.policy_name(HighestRevision) == "highest-revision"
