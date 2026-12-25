@@ -95,7 +95,12 @@ function isPlainObject(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return false;
   }
-  const proto = Object.getPrototypeOf(value);
+  let proto;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
   return proto === Object.prototype || proto === null;
 }
 
@@ -104,6 +109,15 @@ function readOwn(obj, key) {
     return undefined;
   }
   return obj[key];
+}
+
+function readOpt(obj, key, fallback = undefined) {
+  if (FORBIDDEN_KEYS.has(key)) return fallback;
+  try {
+    return obj && hasOwn(obj, key) ? obj[key] : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 function utf8ByteLength(str) {
@@ -164,6 +178,7 @@ function safeSpriteName(value) {
  */
 export function validateColor(value, fallback = null) {
   if (typeof value !== "string") return fallback;
+  if (value.length !== 4 && value.length !== 7) return fallback;
   if (!HEX_COLOR_RE.test(value)) return fallback;
   const lower = value.toLowerCase();
   if (lower.length === 4) {
@@ -434,10 +449,11 @@ function defaultCanvasFactory(w, h) {
  */
 export function createSpriteAtlas(opts = {}) {
   const safeOpts = isPlainObject(opts) ? opts : {};
-  const maxSprites = clampInt(safeOpts.maxSprites, 1, MAX_ATLAS_SPRITES, MAX_ATLAS_SPRITES);
-  const maxCache = clampInt(safeOpts.maxCache, 1, MAX_BITMAP_CACHE, MAX_BITMAP_CACHE);
+  const maxSprites = clampInt(readOpt(safeOpts, "maxSprites"), 1, MAX_ATLAS_SPRITES, MAX_ATLAS_SPRITES);
+  const maxCache = clampInt(readOpt(safeOpts, "maxCache"), 1, MAX_BITMAP_CACHE, MAX_BITMAP_CACHE);
+  const rawCanvasFactory = readOpt(safeOpts, "canvasFactory");
   const canvasFactory =
-    safeOpts.canvasFactory === null ? null : safeOpts.canvasFactory || defaultCanvasFactory;
+    rawCanvasFactory === null ? null : rawCanvasFactory || defaultCanvasFactory;
 
   const sprites = new Map();
   const cache = new Map();
@@ -485,26 +501,41 @@ export function createSpriteAtlas(opts = {}) {
       let count = 0;
       for (let i = 0; i < limit; i++) {
         if (!hasOwn(manifest, i)) continue;
-        if (register(manifest[i])) count++;
+        try {
+          if (register(manifest[i])) count++;
+        } catch {
+          continue;
+        }
       }
       return count;
     }
-    if (!isPlainObject(manifest) || hasDangerousKeys(manifest)) return 0;
-    const list = readOwn(manifest, "sprites");
-    if (!Array.isArray(list)) return 0;
-    const defaultW = readOwn(manifest, "w") ?? readOwn(manifest, "width");
-    const defaultH = readOwn(manifest, "h") ?? readOwn(manifest, "height");
+    let list;
+    let defaultW;
+    let defaultH;
+    try {
+      if (!isPlainObject(manifest) || hasDangerousKeys(manifest)) return 0;
+      list = readOwn(manifest, "sprites");
+      if (!Array.isArray(list)) return 0;
+      defaultW = readOwn(manifest, "w") ?? readOwn(manifest, "width");
+      defaultH = readOwn(manifest, "h") ?? readOwn(manifest, "height");
+    } catch {
+      return 0;
+    }
     const limit = Math.min(list.length, scanCap);
     let count = 0;
     for (let i = 0; i < limit; i++) {
       if (!hasOwn(list, i)) continue;
-      const entry = list[i];
-      if (!isPlainObject(entry) || hasDangerousKeys(entry)) continue;
-      const merged =
-        readOwn(entry, "width") === undefined && readOwn(entry, "w") === undefined && defaultW
-          ? { ...entry, w: defaultW, h: defaultH }
-          : entry;
-      if (register(merged)) count++;
+      try {
+        const entry = list[i];
+        if (!isPlainObject(entry) || hasDangerousKeys(entry)) continue;
+        const merged =
+          readOwn(entry, "width") === undefined && readOwn(entry, "w") === undefined && defaultW
+            ? { ...entry, w: defaultW, h: defaultH }
+            : entry;
+        if (register(merged)) count++;
+      } catch {
+        continue;
+      }
     }
     return count;
   }
@@ -514,9 +545,10 @@ export function createSpriteAtlas(opts = {}) {
     const safeRenderOpts = isPlainObject(renderOpts) ? renderOpts : {};
     const sprite = sprites.get(name);
     const pal = resolvePalette(palette);
-    const flipX = toBoolFlag(safeRenderOpts.flipX);
-    const flipY = toBoolFlag(safeRenderOpts.flipY);
-    const tint = safeRenderOpts.tint ? validateColor(safeRenderOpts.tint, null) : null;
+    const flipX = toBoolFlag(readOpt(safeRenderOpts, "flipX"));
+    const flipY = toBoolFlag(readOpt(safeRenderOpts, "flipY"));
+    const rawTint = readOpt(safeRenderOpts, "tint");
+    const tint = rawTint ? validateColor(rawTint, null) : null;
     const palKey = pal.join(",");
     const cacheKey = `${name}\0${palKey}\0${tint || ""}\0${flipX ? 1 : 0}\0${flipY ? 1 : 0}`;
     if (cache.has(cacheKey)) return cache.get(cacheKey);
@@ -813,11 +845,18 @@ function normalizeTileLayer(raw, index, sceneW, sceneH, remainingBudget) {
   const rawColors = readOwn(raw, "tileColors") ?? readOwn(raw, "colors");
   if (isPlainObject(rawColors) && !hasDangerousKeys(rawColors)) {
     tileColors = Object.create(null);
-    const keys = Object.keys(rawColors).slice(0, 64);
-    for (const k of keys) {
-      if (FORBIDDEN_KEYS.has(k) || k.length !== 1) continue;
-      const valid = validateColor(rawColors[k], null);
-      if (valid) tileColors[k] = valid;
+    const seenChars = new Set();
+    let matched = 0;
+    for (let i = 0; i < cells.length && matched < 64; i++) {
+      const ch = cells[i];
+      if (typeof ch !== "string" || ch.length !== 1 || seenChars.has(ch)) continue;
+      seenChars.add(ch);
+      if (FORBIDDEN_KEYS.has(ch) || !hasOwn(rawColors, ch)) continue;
+      const valid = validateColor(rawColors[ch], null);
+      if (valid) {
+        tileColors[ch] = valid;
+        matched++;
+      }
     }
   }
 
@@ -900,6 +939,28 @@ function detectFormat(obj) {
     return "ember-quest";
   }
   return "declarative";
+}
+
+function freezeNormalizedScene(norm) {
+  Object.freeze(norm.camera);
+  Object.freeze(norm.palette);
+  Object.freeze(norm.hud);
+  Object.freeze(norm.meta);
+  for (const layer of norm.layers) {
+    Object.freeze(layer.cells);
+    if (layer.tileColors) Object.freeze(layer.tileColors);
+    Object.freeze(layer);
+  }
+  Object.freeze(norm.layers);
+  for (const ent of norm.entities) Object.freeze(ent);
+  Object.freeze(norm.entities);
+  for (const p of norm.projectiles) Object.freeze(p);
+  Object.freeze(norm.projectiles);
+  for (const b of norm.beams) Object.freeze(b);
+  Object.freeze(norm.beams);
+  for (const pt of norm.particles) Object.freeze(pt);
+  Object.freeze(norm.particles);
+  return Object.freeze(norm);
 }
 
 /**
@@ -1009,7 +1070,7 @@ export function normalizeScene(raw) {
       const shield = Boolean(readOwn(obj, "shield"));
       const waveRaw = readOwn(obj, "wave") ?? readOwn(envelope, "wave");
       const waveNum =
-        typeof waveRaw === "number" && Number.isFinite(waveRaw) && waveRaw > 0
+        typeof waveRaw === "number" && Number.isFinite(waveRaw) && waveRaw >= 1
           ? clampInt(waveRaw, 1, 999, 0)
           : 0;
       const queenDefaultMaxHp = waveNum > 0 ? 10 + waveNum * 2 : 18;
@@ -1592,6 +1653,7 @@ export function normalizeScene(raw) {
         droppedCount,
       },
     };
+    freezeNormalizedScene(normalized);
     NORMALIZED_SCENES.add(normalized);
     return normalized;
   } catch {
@@ -1951,18 +2013,19 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
     return emptyRenderResult(!ctx ? "no_context" : "invalid_scene");
   }
 
-  let canvasW = safeOpts.width;
-  let canvasH = safeOpts.height;
+  let canvasW = readOpt(safeOpts, "width");
+  let canvasH = readOpt(safeOpts, "height");
   try {
     if (canvasW === undefined) canvasW = ctx.canvas ? ctx.canvas.width : 320;
     if (canvasH === undefined) canvasH = ctx.canvas ? ctx.canvas.height : 240;
   } catch {
     return emptyRenderResult("ctx_error");
   }
-  const dpr = safeOpts.dpr ?? 1;
-  const tick = clampInt(safeOpts.tick, 0, 1000000, 0);
-  const atlas = safeOpts.atlas || null;
-  const letterbox = validateColor(safeOpts.letterboxColor, DEFAULT_LETTERBOX);
+  const dpr = readOpt(safeOpts, "dpr") ?? 1;
+  const tick = clampInt(readOpt(safeOpts, "tick"), 0, 1000000, 0);
+  const atlas = readOpt(safeOpts, "atlas") || null;
+  const letterbox = validateColor(readOpt(safeOpts, "letterboxColor"), DEFAULT_LETTERBOX);
+  const showHud = readOpt(safeOpts, "showHud") !== false;
   const vp = computeViewport(canvasW, canvasH, scene.w, scene.h, dpr);
   const palette = scene.palette || GROVE_PALETTE;
   const cam = scene.camera || { x: 0, y: 0 };
@@ -2124,7 +2187,7 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
     setAlphaSafe(ctx, 1);
 
     // 8. Top Boss HUD bar
-    if (safeOpts.showHud !== false && scene.hud && scene.hud.bossHp > 0 && scene.hud.bossMaxHp > 0) {
+    if (showHud && scene.hud && scene.hud.bossHp > 0 && scene.hud.bossMaxHp > 0) {
       drawBossHud(ctx, vp, scene.hud, palette);
     }
 
@@ -2143,9 +2206,11 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
   } catch {
     return emptyRenderResult("ctx_error");
   } finally {
-    if (saved && typeof ctx.restore === "function") {
+    if (saved) {
       try {
-        ctx.restore();
+        if (typeof ctx.restore === "function") {
+          ctx.restore();
+        }
       } catch {
         // Ignore broken context restore() during teardown.
       }
@@ -2162,27 +2227,40 @@ export function renderSceneFrame(ctx, sceneOrRaw, opts = {}) {
 export function createSceneRenderer(canvas, opts = {}) {
   const safeOpts = isPlainObject(opts) ? opts : {};
   let target = canvas || null;
-  let ctx = target && typeof target.getContext === "function" ? target.getContext("2d") : null;
+  let ctx = null;
+  if (target) {
+    try {
+      ctx = typeof target.getContext === "function" ? target.getContext("2d") : null;
+    } catch {
+      ctx = null;
+    }
+  }
   let disposed = false;
-  let dpr = clampNumber(
-    safeOpts.dpr ?? (typeof globalThis.devicePixelRatio === "number" ? globalThis.devicePixelRatio : 1),
-    1,
-    MAX_DPR,
-    1
-  );
+  let globalDpr = 1;
+  try {
+    if (typeof globalThis.devicePixelRatio === "number") {
+      globalDpr = globalThis.devicePixelRatio;
+    }
+  } catch {
+    globalDpr = 1;
+  }
+  let dpr = clampNumber(readOpt(safeOpts, "dpr") ?? globalDpr, 1, MAX_DPR, 1);
   let lastStats = null;
 
-  const ownsAtlas = !safeOpts.atlas;
-  const atlas = safeOpts.atlas || createSpriteAtlas(isPlainObject(safeOpts.atlasOpts) ? safeOpts.atlasOpts : {});
-  if (safeOpts.sprites) {
-    atlas.registerManifest(safeOpts.sprites);
+  const optAtlas = readOpt(safeOpts, "atlas");
+  const ownsAtlas = !optAtlas;
+  const optAtlasOpts = readOpt(safeOpts, "atlasOpts");
+  const atlas = optAtlas || createSpriteAtlas(isPlainObject(optAtlasOpts) ? optAtlasOpts : {});
+  const optSprites = readOpt(safeOpts, "sprites");
+  if (optSprites) {
+    atlas.registerManifest(optSprites);
   }
 
   function resize(cssWidth, cssHeight, nextDpr = dpr) {
     if (disposed || !target) return null;
     dpr = clampNumber(nextDpr, 1, MAX_DPR, 1);
-    const rawW = Math.max(1, snapInt(clampNumber(cssWidth, 1, MAX_CANVAS_DIM, 320)) * dpr);
-    const rawH = Math.max(1, snapInt(clampNumber(cssHeight, 1, MAX_CANVAS_DIM, 240)) * dpr);
+    const rawW = Math.max(1, snapInt(clampNumber(cssWidth, 1, 1e9, 320)) * dpr);
+    const rawH = Math.max(1, snapInt(clampNumber(cssHeight, 1, 1e9, 240)) * dpr);
     const clampScale = Math.min(1, MAX_CANVAS_DIM / rawW, MAX_CANVAS_DIM / rawH);
     target.width = Math.max(1, Math.min(MAX_CANVAS_DIM, Math.floor(rawW * clampScale)));
     target.height = Math.max(1, Math.min(MAX_CANVAS_DIM, Math.floor(rawH * clampScale)));
@@ -2194,14 +2272,24 @@ export function createSceneRenderer(canvas, opts = {}) {
       return { rendered: false, disposed, reason: disposed ? "disposed" : "no_context" };
     }
     const safeFrameOpts = isPlainObject(frameOpts) ? frameOpts : {};
+    let width;
+    let height;
+    try {
+      width = readOpt(safeFrameOpts, "width") ?? (target ? target.width : undefined);
+      height = readOpt(safeFrameOpts, "height") ?? (target ? target.height : undefined);
+    } catch {
+      const errStats = emptyRenderResult("ctx_error");
+      lastStats = errStats;
+      return errStats;
+    }
     const stats = renderSceneFrame(ctx, sceneOrRaw, {
-      width: safeFrameOpts.width ?? target.width,
-      height: safeFrameOpts.height ?? target.height,
-      dpr: safeFrameOpts.dpr ?? dpr,
-      tick: safeFrameOpts.tick ?? 0,
+      width,
+      height,
+      dpr: readOpt(safeFrameOpts, "dpr") ?? dpr,
+      tick: readOpt(safeFrameOpts, "tick") ?? 0,
       atlas,
-      letterboxColor: safeFrameOpts.letterboxColor ?? safeOpts.letterboxColor,
-      showHud: safeFrameOpts.showHud ?? safeOpts.showHud,
+      letterboxColor: readOpt(safeFrameOpts, "letterboxColor") ?? readOpt(safeOpts, "letterboxColor"),
+      showHud: readOpt(safeFrameOpts, "showHud") ?? readOpt(safeOpts, "showHud"),
     });
     lastStats = stats;
     return stats;
