@@ -28,6 +28,11 @@ import hash.Sha256
 ## - `list`, `find <text>`
 ## - `verify <id>`: hash the stored text again and compare with its name
 ## - `title <id> <text>`, `delete <id>`: the author's own pastes only
+## - `challenge`: arcade mode, 6 rounds of exact maths from the limits
+##   above; `answer <n>` or a bare number, `hint` (score cost), `next`
+##   after a cleared round / a win (harder level) / a loss (retry),
+##   `challenge off` (or `quit`) leaves. The board is locked mid-run
+##   and preserved untouched.
 
 Paste : {
     hash : Str,
@@ -50,6 +55,15 @@ Model : {
     last_msg : Str,
     pins : List(Str),
     ttls : List(TtlEntry),
+    ch_phase : U64,
+    ch_round : U64,
+    ch_tries : U64,
+    ch_lives : U64,
+    ch_score : U64,
+    ch_streak : U64,
+    ch_level : U64,
+    ch_hints : U64,
+    ch_hint_used : Bool,
 }
 
 max_pastes : U64
@@ -101,16 +115,20 @@ App := {}.{
 }
 
 init : U64 -> Model
-init = |_seed| { pastes: [], drafts: [], selected: "", steps: 0, last_msg: "READY pastebin", pins: [], ttls: [] }
+init = |_seed| { pastes: [], drafts: [], selected: "", steps: 0, last_msg: "READY pastebin", pins: [], ttls: [], ch_phase: 0, ch_round: 0, ch_tries: 0, ch_lives: 0, ch_score: 0, ch_streak: 0, ch_level: 1, ch_hints: 0, ch_hint_used: Bool.False }
 
 ## ---- update ----------------------------------------------------------------
 
 update : Model, U64, Str -> Model
 update = |model, pid, raw_ev| {
     line = Line.format_line(raw_ev)
-    match draft_of(model.drafts, pid) {
-        Ok(d) => draft_line(model, pid, d, line)
-        Err(_) => command(model, pid, Str.trim(line))
+    if ch_locked(model) {
+        command(model, pid, Str.trim(line))
+    } else {
+        match draft_of(model.drafts, pid) {
+            Ok(d) => draft_line(model, pid, d, line)
+            Err(_) => command(model, pid, Str.trim(line))
+        }
     }
 }
 
@@ -122,23 +140,35 @@ command = |model, pid, line| {
     cmd = Line.parse_line(line)
     arg0 = List.get(cmd.args, 0) ?? ""
     arg1 = List.get(cmd.args, 1) ?? ""
-    match cmd.command {
-        "" => model
-        "paste" => start(model, pid, clip_bytes(rest_after(line, 1), max_title))
-        "show" => show(model, arg0)
-        "raw" => raw(model, arg0)
-        "list" => say(model, list_text(model.pastes))
-        "find" => find(model, rest_after(line, 1))
-        "verify" => verify(model, arg0)
-        "title" => retitle(model, pid, arg0, clip_bytes(rest_after(line, 2), max_title))
-        "delete" => delete(model, pid, arg0)
-        "diff" => diff_pastes(model, arg0, arg1)
-        "pin" => pin_paste(model, arg0, Bool.True)
-        "unpin" => pin_paste(model, arg0, Bool.False)
-        "ttl" => set_ttl(model, pid, arg0, arg1)
-        "help" | "usage" => say(model, help_text)
-        "reset" | "clear" => init(0)
-        _ => say(model, "ERROR unknown command ${cmd.command}")
+    if ch_locked(model) and !(ch_allowed(cmd.command)) {
+        say(model, "LOCKED challenge in progress; answer, hint, next, help or challenge off")
+    } else {
+        match cmd.command {
+            "" => model
+            "paste" => start(model, pid, clip_bytes(rest_after(line, 1), max_title))
+            "show" => show(model, arg0)
+            "raw" => raw(model, arg0)
+            "list" => say(model, list_text(model.pastes))
+            "find" => find(model, rest_after(line, 1))
+            "verify" => verify(model, arg0)
+            "title" => retitle(model, pid, arg0, clip_bytes(rest_after(line, 2), max_title))
+            "delete" => delete(model, pid, arg0)
+            "diff" => diff_pastes(model, arg0, arg1)
+            "pin" => pin_paste(model, arg0, Bool.True)
+            "unpin" => pin_paste(model, arg0, Bool.False)
+            "ttl" => set_ttl(model, pid, arg0, arg1)
+            "help" | "usage" => say(model, if model.ch_phase == 0 { help_text } else { ch_help_text })
+            "challenge" => ch_command(model, arg0)
+            "answer" => ch_answer(model, arg0)
+            "hint" => ch_hint(model)
+            "next" => ch_next(model)
+            "quit" => ch_command(model, "off")
+            "reset" | "clear" => init(0)
+            _ => match U64.from_str(line) {
+                Ok(_) if model.ch_phase != 0 => ch_answer(model, line)
+                _ => say(model, "ERROR unknown command ${cmd.command}")
+            }
+        }
     }
 }
 
@@ -400,6 +430,174 @@ diff_lines_loop = |la, lb, ia, ib, acc| {
     }
 }
 
+## ---- arcade challenge -------------------------------------------------------
+## Phases: 0 off, 1 playing a round, 2 round cleared (awaiting next),
+## 3 run won, 4 run lost. 6 rounds, 3 tries per round, 3 lives: running
+## out of tries costs a life and retries the round; out of lives loses.
+## Every answer is computed here from the app's own limits, and each
+## prompt states its inputs, so the exact answer is always derivable.
+
+ch_rounds : U64
+ch_rounds = 6
+
+ch_help_text : Str
+ch_help_text = "Challenge: answer <n> (or a bare number) | hint (costs score) |\nnext | challenge off | help. Board locked mid-run."
+
+ch_locked : Model -> Bool
+ch_locked = |model| model.ch_phase == 1 or model.ch_phase == 2
+
+ch_allowed : Str -> Bool
+ch_allowed = |cmd| match cmd {
+    "challenge" | "answer" | "hint" | "next" | "help" | "usage" | "quit" | "" => Bool.True
+    _ => match U64.from_str(cmd) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+}
+
+## Exact division by repeated subtraction (quotients here are tiny).
+ch_div : U64, U64 -> U64
+ch_div = |n, d| if d == 0 or n < d { 0 } else { 1 + ch_div(n - d, d) }
+
+ch_pow : U64, U64 -> U64
+ch_pow = |base, exp| if exp == 0 { 1 } else { base * ch_pow(base, exp - 1) }
+
+ch_answer_of : U64 -> U64
+ch_answer_of = |round| match round {
+    1 => min_id * 4
+    2 => ch_div(256, 4)
+    3 => ch_div(max_total_bytes, max_paste_bytes)
+    4 => max_pastes * max_paste_lines
+    5 => ch_pow(16, min_id)
+    _ => ch_pow(16, short_len - min_id)
+}
+
+ch_prompt : U64 -> Str
+ch_prompt = |round| match round {
+    1 => "Round 1/6: a paste id needs at least ${min_id.to_str()} hex digits and each hex\ndigit holds 4 bits. How many bits is that?"
+    2 => "Round 2/6: a sha256 name is 256 bits and each hex digit holds 4 bits.\nHow many hex digits in the full name?"
+    3 => "Round 3/6: the board holds ${max_total_bytes.to_str()} bytes of text and one paste\nmay use ${max_paste_bytes.to_str()} bytes. How many full-size pastes fit?"
+    4 => "Round 4/6: ignoring the byte cap, ${max_pastes.to_str()} pastes of ${max_paste_lines.to_str()} lines each\nhold how many lines in all?"
+    5 => "Round 5/6: each hex digit has 16 values. How many different\n${min_id.to_str()}-digit id prefixes are there?"
+    _ => "Round 6/6: how many times larger is the ${short_len.to_str()}-digit short-id space\nthan the ${min_id.to_str()}-digit prefix space?"
+}
+
+ch_hint_text : U64 -> Str
+ch_hint_text = |round| match round {
+    1 => "HINT multiply the digit count by 4"
+    2 => "HINT divide 256 by 4"
+    3 => "HINT divide the board byte cap by the per-paste byte cap"
+    4 => "HINT multiply pastes by lines per paste"
+    5 => "HINT 16 to the power of the prefix length"
+    _ => "HINT 16^(short length - prefix length), i.e. 2^32"
+}
+
+ch_hud : Model -> Str
+ch_hud = |model| {
+    danger = if model.ch_phase == 1 and (model.ch_lives <= 1 or model.ch_tries <= 1) { " DANGER" } else { "" }
+    "CHALLENGE Lv${model.ch_level.to_str()} R${model.ch_round.to_str()}/6 Score ${model.ch_score.to_str()} Lives ${model.ch_lives.to_str()} Tries ${model.ch_tries.to_str()} Streak ${model.ch_streak.to_str()}${danger}"
+}
+
+ch_start : Model, U64 -> Model
+ch_start = |model, level| {
+    next = { ..model, ch_phase: 1, ch_round: 1, ch_tries: 3, ch_lives: 3, ch_score: 0, ch_streak: 0, ch_level: level, ch_hints: 0, ch_hint_used: Bool.False }
+    say(next, "CHALLENGE START level ${level.to_str()}: 6 rounds, 3 tries each, 3 lives\n${ch_prompt(1)}")
+}
+
+ch_command : Model, Str -> Model
+ch_command = |model, arg| {
+    if arg == "off" or arg == "quit" {
+        if model.ch_phase == 0 {
+            say(model, "CHALLENGE already off")
+        } else {
+            off = { ..model, ch_phase: 0, ch_round: 0, ch_tries: 0, ch_lives: 0, ch_score: 0, ch_streak: 0, ch_level: 1, ch_hints: 0, ch_hint_used: Bool.False }
+            say(off, "CHALLENGE OFF board preserved (${List.len(model.pastes).to_str()} pastes)")
+        }
+    } else if arg != "" {
+        say(model, "ERROR usage: challenge, or challenge off")
+    } else if ch_locked(model) {
+        say(model, "CHALLENGE already running; challenge off to leave")
+    } else {
+        ch_start(model, 1)
+    }
+}
+
+ch_grade : Model -> Str
+ch_grade = |model| {
+    if model.ch_score >= 2450 * model.ch_level { "S" }
+    else if model.ch_score >= 1900 * model.ch_level { "A" }
+    else if model.ch_score >= 1300 * model.ch_level { "B" }
+    else { "C" }
+}
+
+ch_answer : Model, Str -> Model
+ch_answer = |model, raw| {
+    if model.ch_phase == 0 {
+        say(model, "ERROR no challenge running; type challenge")
+    } else if model.ch_phase != 1 {
+        say(model, "ERROR no round in play; type next, or challenge off")
+    } else {
+        match U64.from_str(Str.trim(raw)) {
+        Err(_) => say(model, "ERROR usage: answer <number> (no try used)")
+        Ok(guess) => {
+            want = ch_answer_of(model.ch_round)
+            if guess == want {
+                gained = (100 * model.ch_round + 25 * (model.ch_tries - 1) + 10 * model.ch_streak) * model.ch_level
+                scored = { ..model, ch_score: model.ch_score + gained, ch_streak: model.ch_streak + 1 }
+                if model.ch_round >= ch_rounds {
+                    won = { ..scored, ch_phase: 3 }
+                    say(won, "WINNER! +${gained.to_str()} points\nCHALLENGE WON score ${won.ch_score.to_str()} grade ${ch_grade(won)} lives ${won.ch_lives.to_str()} hints ${won.ch_hints.to_str()}\nType next for a harder level, challenge to restart,\nchallenge off to leave")
+                } else {
+                    cleared = { ..scored, ch_phase: 2 }
+                    say(cleared, "CORRECT ${want.to_str()}! +${gained.to_str()} points, streak ${cleared.ch_streak.to_str()}\nRound ${model.ch_round.to_str()}/6 cleared; type next for round ${(model.ch_round + 1).to_str()}")
+                }
+            } else {
+                dir = if guess > want { "TOO HIGH" } else { "TOO LOW" }
+                if model.ch_tries > 1 {
+                    left = { ..model, ch_tries: model.ch_tries - 1, ch_streak: 0 }
+                    danger = if left.ch_tries <= 1 or left.ch_lives <= 1 { " DANGER" } else { "" }
+                    say(left, "${dir} ${guess.to_str()}; ${left.ch_tries.to_str()} tries left${danger}")
+                } else if model.ch_lives > 1 {
+                    retry = { ..model, ch_lives: model.ch_lives - 1, ch_tries: 3, ch_streak: 0 }
+                    danger = if retry.ch_lives <= 1 { " DANGER last life" } else { "" }
+                    say(retry, "${dir} ${guess.to_str()}; out of tries, LIFE LOST, ${retry.ch_lives.to_str()} lives left${danger}\n${ch_prompt(model.ch_round)}")
+                } else {
+                    lost = { ..model, ch_phase: 4, ch_lives: 0, ch_tries: 0, ch_streak: 0 }
+                    say(lost, "${dir} ${guess.to_str()}; out of tries and lives\nGAME OVER round ${model.ch_round.to_str()}/6, the answer was ${want.to_str()}, score ${model.ch_score.to_str()}\nType next to retry, challenge off to leave")
+                }
+            }
+        }
+        }
+    }
+}
+
+ch_hint : Model -> Model
+ch_hint = |model| {
+    if model.ch_phase != 1 {
+        say(model, "ERROR hint needs a round in play")
+    } else if model.ch_hint_used {
+        say(model, "${ch_hint_text(model.ch_round)} (already paid for)")
+    } else {
+        cost = 25 * model.ch_level
+        score = if model.ch_score >= cost { model.ch_score - cost } else { 0 }
+        next = { ..model, ch_score: score, ch_hints: model.ch_hints + 1, ch_hint_used: Bool.True }
+        say(next, "${ch_hint_text(model.ch_round)} (-${cost.to_str()} score, now ${score.to_str()})")
+    }
+}
+
+ch_next : Model -> Model
+ch_next = |model| match model.ch_phase {
+    2 => {
+        round = model.ch_round + 1
+        next = { ..model, ch_phase: 1, ch_round: round, ch_tries: 3, ch_hint_used: Bool.False }
+        say(next, ch_prompt(round))
+    }
+    3 => ch_start(model, model.ch_level + 1)
+    4 => ch_start(model, model.ch_level)
+    1 => say(model, "ERROR finish this round first (answer, hint, or challenge off)")
+    _ => say(model, "ERROR no challenge running; type challenge")
+}
+
 ## ---- lookup ----------------------------------------------------------------
 
 ## A paste by a unique prefix of its hash, `sha256:` optional.
@@ -527,6 +725,7 @@ layout = |model, _w, _h| {
         Err(_) => []
     }
     drafting = List.len(model.drafts)
+    challenge_card = if model.ch_phase == 0 { [] } else { [Ui.card("Challenge", [Ui.text(ch_hud(model)), Ui.text("[Challenge] [Hint] [Next] [Help]")])] }
     root = Ui.document([
         Ui.page("Pastebin", List.concat(
             [
@@ -535,7 +734,7 @@ layout = |model, _w, _h| {
                 Ui.card("Pastes", [Ui.list("unordered", items)]),
             ],
             List.concat(
-                detail,
+                List.concat(challenge_card, detail),
                 [
                     Ui.text(if drafting == 0 { "Nobody is typing a paste." } else { "${drafting.to_str()} paste(s) being typed." }),
                     Ui.text("Status: ${model.last_msg}"),
@@ -548,6 +747,9 @@ layout = |model, _w, _h| {
         Ui.doc("Pastebin", root, [
             Ui.action("list", "list", "List pastes"),
             Ui.action("paste", "paste", "Start a paste"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
             Ui.action("reset", "reset", "Reset board"),
             Ui.action("help", "help", "Show help"),
         ]),
@@ -558,7 +760,8 @@ stdio_view : Model -> Str
 stdio_view = |model| {
     mode = if is_found_draft(draft_of(model.drafts, 1)) { " typing" } else { "" }
     header = "PASTEBIN ${List.len(model.pastes).to_str()}${mode}"
-    Line.format_lines(List.concat([header], Str.split_on(model.last_msg, "\n")))
+    hud = if model.ch_phase == 0 { [] } else { [ch_hud(model)] }
+    Line.format_lines(List.concat(List.concat([header], hud), Str.split_on(model.last_msg, "\n")))
 }
 
 is_found_draft : Try(Draft, Str) -> Bool
@@ -609,7 +812,8 @@ records = |model| {
     history_json = "[${Str.join_with(List.map(List.take_first(model.pastes, 16), |p| Line.json_quote("sha256:${p.hash}")), ",")}]"
     any_pinned = !List.is_empty(model.pins)
     ws_export = "{\"schema\":\"id.workspace/v1\",\"app_id\":\"pastebin\",\"rev\":${model.steps.to_str()},\"pinned\":${json_bool_str(any_pinned)},\"preset_count\":${List.len(model.pins).to_str()},\"history_count\":${List.len(model.pastes).to_str()},\"presets\":${presets_json},\"history\":${history_json}}"
-    "{\"app_id\":\"pastebin\",\"pastes\":${pastes_json},\"pins\":${pins_json},\"ttls\":${ttls_json},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${ws_export},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}}"
+    ch_json = if model.ch_phase == 0 { "" } else { ",\"challenge\":{\"phase\":${model.ch_phase.to_str()},\"round\":${model.ch_round.to_str()},\"score\":${model.ch_score.to_str()},\"lives\":${model.ch_lives.to_str()},\"tries\":${model.ch_tries.to_str()},\"streak\":${model.ch_streak.to_str()},\"level\":${model.ch_level.to_str()},\"hints\":${model.ch_hints.to_str()}}" }
+    "{\"app_id\":\"pastebin\",\"pastes\":${pastes_json},\"pins\":${pins_json},\"ttls\":${ttls_json},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${ws_export},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))}${ch_json}}"
 }
 
 ## Pure app: it asks the host for nothing.
@@ -622,7 +826,8 @@ snapshot = |model| {
     drafts_json = "[${Str.join_with(List.map(model.drafts, |d| "{\"pid\":${d.pid.to_str()},\"title\":${Line.json_quote(d.title)},\"lines\":[${Str.join_with(List.map(d.lines, Line.json_quote), ",")}]}"), ",")}]"
     pins_json = "[${Str.join_with(List.map(model.pins, Line.json_quote), ",")}]"
     ttls_json = "[${Str.join_with(List.map(model.ttls, |t| "{\"hash\":${Line.json_quote(t.hash)},\"secs\":${t.secs.to_str()}}"), ",")}]"
-    "{\"schema\":\"id.workspace/v1\",\"steps\":${model.steps.to_str()},\"selected\":${Line.json_quote(model.selected)},\"pastes\":${pastes_json},\"drafts\":${drafts_json},\"pins\":${pins_json},\"ttls\":${ttls_json}}"
+    ch_json = if model.ch_phase == 0 { "" } else { ",\"challenge\":{\"phase\":${model.ch_phase.to_str()},\"round\":${model.ch_round.to_str()},\"tries\":${model.ch_tries.to_str()},\"lives\":${model.ch_lives.to_str()},\"score\":${model.ch_score.to_str()},\"streak\":${model.ch_streak.to_str()},\"level\":${model.ch_level.to_str()},\"hints\":${model.ch_hints.to_str()},\"hint_used\":${if model.ch_hint_used { "1" } else { "0" }}}" }
+    "{\"schema\":\"id.workspace/v1\",\"steps\":${model.steps.to_str()},\"selected\":${Line.json_quote(model.selected)},\"pastes\":${pastes_json},\"drafts\":${drafts_json},\"pins\":${pins_json},\"ttls\":${ttls_json}${ch_json}}"
 }
 
 ## Restore hashes every paste again and keeps only those whose text still
@@ -680,6 +885,14 @@ restore = |text| match RocJson.decode(text) {
             }
         })
         selected = raw_str_field(doc, "selected")
+        ch = match RocJson.get(doc, "challenge") {
+            Ok(v) => v
+            Err(_) => doc
+        }
+        ch_phase_raw = num_field(ch, "phase")
+        ch_phase = if ch_phase_raw <= 4 { ch_phase_raw } else { 0 }
+        ch_round_raw = num_field(ch, "round")
+        ch_level_raw = num_field(ch, "level")
         {
             pastes,
             drafts,
@@ -688,6 +901,15 @@ restore = |text| match RocJson.decode(text) {
             last_msg: "RESTORED ${List.len(pastes).to_str()} pastes",
             pins,
             ttls,
+            ch_phase,
+            ch_round: if ch_phase == 0 { 0 } else if ch_round_raw >= 1 and ch_round_raw <= ch_rounds { ch_round_raw } else { 1 },
+            ch_tries: if ch_phase == 1 and num_field(ch, "tries") == 0 { 1 } else if num_field(ch, "tries") <= 3 { num_field(ch, "tries") } else { 3 },
+            ch_lives: if num_field(ch, "lives") <= 3 { num_field(ch, "lives") } else { 3 },
+            ch_score: if num_field(ch, "score") <= 1000000 { num_field(ch, "score") } else { 1000000 },
+            ch_streak: if num_field(ch, "streak") <= ch_rounds { num_field(ch, "streak") } else { ch_rounds },
+            ch_level: if ch_level_raw >= 1 and ch_level_raw <= 99 { ch_level_raw } else { 1 },
+            ch_hints: if num_field(ch, "hints") <= 1000 { num_field(ch, "hints") } else { 1000 },
+            ch_hint_used: num_field(ch, "hint_used") == 1,
         }
     }
 }
@@ -877,4 +1099,77 @@ expect {
     and List.len(m_draft_help.pastes) == 1
     and Str.contains(view(init(0)), "\"id\":\"reset\"")
     and Str.contains(view(init(0)), "\"id\":\"help\"")
+}
+
+## Arcade challenge: answers are the app's own limits worked out in code
+## (4*4, 256/4, 262144/32768, 200*400, 16^4, 16^(12-4)).
+expect ch_answer_of(1) == 16 and ch_answer_of(2) == 64 and ch_answer_of(3) == 8
+expect ch_answer_of(4) == 80000 and ch_answer_of(5) == 65536 and ch_answer_of(6) == 4294967296
+
+## Win run: bare numbers and answer <n>, next between rounds, grade S.
+expect {
+    m = run(["challenge", "16", "next", "answer 64", "next", "8", "next", "80000", "next", "65536", "next", "4294967296"])
+    m.ch_phase == 3 and m.ch_score == 2550 and m.ch_streak == 6 and m.ch_lives == 3
+    and Str.contains(m.last_msg, "CHALLENGE WON score 2550 grade S")
+    and Str.contains(stdio_view(m), "CHALLENGE Lv1 R6/6 Score 2550")
+    and Str.contains(view(m), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(records(m), "\"challenge\":{\"phase\":3")
+}
+
+## next after a win starts a harder level; next after a loss retries.
+expect {
+    won = run(["challenge", "16", "next", "64", "next", "8", "next", "80000", "next", "65536", "next", "4294967296", "next"])
+    lost = run(["challenge", "1", "1", "1", "1", "1", "1", "1", "1", "1", "next"])
+    won.ch_level == 2 and won.ch_round == 1 and won.ch_phase == 1
+    and lost.ch_level == 1 and lost.ch_round == 1 and lost.ch_lives == 3 and lost.ch_phase == 1
+}
+
+## Lose run: 3 tries a round, 3 lives, DANGER on the last life, banner.
+expect {
+    m8 = run(["challenge", "1", "1", "1", "1", "1", "1", "1", "1"])
+    m = update(m8, 1, "1")
+    Str.contains(m8.last_msg, "DANGER")
+    and m.ch_phase == 4 and m.ch_lives == 0
+    and Str.contains(m.last_msg, "GAME OVER round 1/6, the answer was 16")
+}
+
+## Too high / too low, and a bad answer costs no try.
+expect {
+    hi = run(["challenge", "99"])
+    lo = run(["challenge", "answer nope", "2"])
+    Str.contains(hi.last_msg, "TOO HIGH 99") and hi.ch_tries == 2
+    and Str.contains(lo.last_msg, "TOO LOW 2") and lo.ch_tries == 2
+}
+
+## Hint costs 25 score once per round; repeating it is free.
+expect {
+    m = run(["challenge", "16", "next", "hint"])
+    again = update(m, 1, "hint")
+    m.ch_score == 125 and m.ch_hints == 1 and Str.contains(m.last_msg, "HINT divide 256 by 4")
+    and again.ch_score == 125 and again.ch_hints == 1
+}
+
+## Board locked mid-run and preserved; challenge off unlocks it.
+expect {
+    m0 = run(["paste a", "hello", "world", ".", "challenge"])
+    locked = update(m0, 1, "list")
+    locked2 = update(m0, 1, "delete ${short(hello_hash)}")
+    off = update(m0, 1, "challenge off")
+    Str.contains(locked.last_msg, "LOCKED") and List.len(locked.pastes) == 1
+    and Str.contains(locked2.last_msg, "LOCKED") and List.len(locked2.pastes) == 1
+    and off.ch_phase == 0 and update(off, 1, "list").last_msg == "LIST 1 pastes\n${short(hello_hash)} 2L a"
+}
+
+## Snapshot round-trip mid-run; legacy snapshot restores with challenge
+## off; idle snapshot/records carry no challenge key.
+expect {
+    m = run(["paste a", "hello", ".", "challenge", "16", "next", "hint", "2"])
+    r = restore(snapshot(m))
+    legacy = restore("{\"schema\":\"id.workspace/v1\",\"steps\":3,\"selected\":\"\",\"pastes\":[],\"drafts\":[],\"pins\":[],\"ttls\":[]}")
+    r.ch_phase == 1 and r.ch_round == 2 and r.ch_tries == 2 and r.ch_score == m.ch_score
+    and r.ch_hint_used and r.pastes == m.pastes
+    and legacy.ch_phase == 0 and legacy.steps == 3
+    and !Str.contains(snapshot(init(0)), "challenge")
+    and !Str.contains(records(init(0)), "\"challenge\"")
+    and Str.contains(view(init(0)), "\"id\":\"challenge\"")
 }

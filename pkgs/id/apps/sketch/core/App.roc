@@ -43,6 +43,16 @@ Model : {
     folded : List(Str),
     outcome : Str,
     stdio_reply : Str,
+    ch_on : Bool,
+    ch_round : U64,
+    ch_score : U64,
+    ch_lives : U64,
+    ch_tries : U64,
+    ch_streak : U64,
+    ch_state : Str,
+    ch_msg : Str,
+    ch_pick : I64,
+    ch_hinted : Bool,
 }
 
 App := {}.{
@@ -77,6 +87,16 @@ init = |_seed| {
     folded: [],
     outcome: "init",
     stdio_reply: "READY sketch shapes=0",
+    ch_on: Bool.False,
+    ch_round: 0,
+    ch_score: 0,
+    ch_lives: 3,
+    ch_tries: 3,
+    ch_streak: 0,
+    ch_state: "off",
+    ch_msg: "",
+    ch_pick: 0,
+    ch_hinted: Bool.False,
 }
 
 stdio_init : U64 -> Model
@@ -88,6 +108,8 @@ update : Model, U64, Str -> Model
 update = |model, pid, ev|
     if pid == 0 {
         model
+    } else if model.ch_state == "playing" {
+        { ..model, outcome: "locked" }
     } else {
         match RocJson.decode(ev) {
             Err(_) => { ..model, outcome: "refused" }
@@ -262,9 +284,23 @@ copy_own_stroke = |model, pid, new_id, src_id, ev_id| {
 stdio_update : Model, Str -> Model
 stdio_update = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
-    match cmd.command {
+    if model.ch_state == "playing" and is_tool_cmd(cmd.command) {
+        { ..model, stdio_reply: "LOCKED mid-round: answer/hint/next/challenge off" }
+    } else match cmd.command {
         "" => model
-        "quit" => { ..model, stdio_reply: "BYE" }
+        "challenge" => ch_challenge_cmd(model, cmd)
+        "answer" => ch_answer_cmd(model, cmd)
+        "hint" => ch_hint_cmd(model)
+        "next" => ch_next_cmd(model)
+        "+" => ch_pick_cmd(model, 10)
+        "-" => ch_pick_cmd(model, -10)
+        "pick" => ch_pick_set_cmd(model, cmd)
+        "quit" =>
+            if model.ch_on {
+                ch_off(model)
+            } else {
+                { ..model, stdio_reply: "BYE" }
+            }
         "rect" => add_stdio_shape(model, "rect", cmd)
         "line" => add_stdio_shape(model, "line", cmd)
         "circle" => add_stdio_shape(model, "circle", cmd)
@@ -290,12 +326,16 @@ stdio_update = |model, raw_line| {
         "clear" => init(0)
         "help" => { ..model, stdio_reply: help_text }
         "usage" => { ..model, stdio_reply: help_text }
-        _ => { ..model, stdio_reply: "ERR: unknown_command" }
+        other =>
+            match I64.from_str(other) {
+                Ok(n) => ch_guess(model, n)
+                Err(_) => { ..model, stdio_reply: "ERR: unknown_command" }
+            }
     }
 }
 
 help_text : Str
-help_text = "COMMANDS: rect|line|circle|text <id> <x> <y> [label] | undo <id> | copy <new> <old> | svg | list | reset | clear | help | usage | quit"
+help_text = "COMMANDS: rect|line|circle|text <id> <x> <y> [label] | undo <id> | copy <new> <old> | svg | list | reset | clear | challenge | answer <n> | hint | next | pick <n> | +/- | challenge off | help | usage | quit"
 
 stdio_view : Model -> Str
 stdio_view = |model| Line.format_line(model.stdio_reply)
@@ -390,13 +430,18 @@ view = |model| {
                 Ui.section("Vector Strokes", [Ui.table("Committed", List.concat([header_row], stroke_rows))]),
                 Ui.section("Tombstones", [Ui.list("unordered", tomb_items)]),
                 Ui.section("SVG Preview", [Ui.note(svg_render(model))]),
+                Ui.section("Challenge", [
+                    Ui.note(ch_hud(model)),
+                    Ui.note(ch_line(model)),
+                    Ui.note("[Challenge] [Hint] [Next] [Help]"),
+                ]),
                 Ui.status_bar_text(
                     "sketch",
                     "visible=${U64.to_str(List.len(vis))} tombstones=${U64.to_str(List.len(tombs))} outcome=${model.outcome}",
                 ),
             ]),
         ]),
-        [Ui.action("confirm", "confirm_stroke", "Confirm"), Ui.action("undo", "undo_own", "Undo")],
+        [Ui.action("confirm", "confirm_stroke", "Confirm"), Ui.action("undo", "undo_own", "Undo"), Ui.action("challenge", "challenge", "Challenge"), Ui.action("hint", "hint", "Hint"), Ui.action("next", "next", "Next"), Ui.action("help", "help", "Help")],
     )
     Ui.render_json(doc)
 }
@@ -415,7 +460,7 @@ records = |model| {
     tombs = List.keep_if(model.strokes, |s| !s.alive)
     vis_j = Str.join_with(List.map(vis, encode_stroke_record), ",")
     tomb_j = Str.join_with(List.map(tombs, |s| Line.json_quote(s.id)), ",")
-    "{\"visible_strokes\":[${vis_j}],\"tombstones\":[${tomb_j}],\"outcome\":${Line.json_quote(model.outcome)}}"
+    "{\"visible_strokes\":[${vis_j}],\"tombstones\":[${tomb_j}],\"outcome\":${Line.json_quote(model.outcome)},\"challenge\":{\"on\":${bool_j(model.ch_on)},\"goal\":\"8 geometry rounds\",\"score\":${U64.to_str(model.ch_score)},\"round\":${U64.to_str(model.ch_round)},\"streak\":${U64.to_str(model.ch_streak)},\"lives\":${U64.to_str(model.ch_lives)},\"tries\":${U64.to_str(model.ch_tries)},\"state\":${Line.json_quote(model.ch_state)}}}"
 }
 
 encode_stroke_record : Stroke -> Str
@@ -431,7 +476,12 @@ snapshot : Model -> Str
 snapshot = |model| {
     strokes_j = Str.join_with(List.map(model.strokes, encode_stroke_snap), ",")
     folded_j = Str.join_with(List.map(model.folded, Line.json_quote), ",")
-    "{\"v\":\"SKT1\",\"outcome\":${Line.json_quote(model.outcome)},\"folded\":[${folded_j}],\"strokes\":[${strokes_j}]}"
+    ch_j = if model.ch_on {
+        ",\"challenge\":{\"round\":${U64.to_str(model.ch_round)},\"score\":${U64.to_str(model.ch_score)},\"lives\":${U64.to_str(model.ch_lives)},\"tries\":${U64.to_str(model.ch_tries)},\"streak\":${U64.to_str(model.ch_streak)},\"state\":${Line.json_quote(model.ch_state)},\"msg\":${Line.json_quote(model.ch_msg)},\"pick\":${I64.to_str(model.ch_pick)},\"hinted\":${bool_j(model.ch_hinted)}}"
+    } else {
+        ""
+    }
+    "{\"v\":\"SKT1\",\"outcome\":${Line.json_quote(model.outcome)},\"folded\":[${folded_j}],\"strokes\":[${strokes_j}]${ch_j}}"
 }
 
 encode_stroke_snap : Stroke -> Str
@@ -451,6 +501,8 @@ restore = |text| match RocJson.decode(text) {
         } else {
             strokes = List.map(RocJson.get_array_or(doc, "strokes", []), decode_stroke)
             folded = List.map(RocJson.get_array_or(doc, "folded", []), as_str_or_empty)
+            ch = RocJson.get_or_null(doc, "challenge")
+            ch_round = RocJson.get_number_u64_or(ch, "round", 0)
             {
                 draft_active: Bool.False,
                 draft_owner: 0,
@@ -459,6 +511,16 @@ restore = |text| match RocJson.decode(text) {
                 folded: folded,
                 outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY sketch",
+                ch_on: ch_round > 0,
+                ch_round: ch_round,
+                ch_score: RocJson.get_number_u64_or(ch, "score", 0),
+                ch_lives: RocJson.get_number_u64_or(ch, "lives", 3),
+                ch_tries: RocJson.get_number_u64_or(ch, "tries", 3),
+                ch_streak: RocJson.get_number_u64_or(ch, "streak", 0),
+                ch_state: if ch_round > 0 { RocJson.get_string_or(ch, "state", "") } else { "off" },
+                ch_msg: RocJson.get_string_or(ch, "msg", ""),
+                ch_pick: i64_field_or(ch, "pick", 0),
+                ch_hinted: RocJson.get_bool_or(ch, "hinted", Bool.False),
             }
         }
 }
@@ -548,6 +610,218 @@ parse_i64_or = |s, fallback| match I64.from_str(s) {
     Err(_) => fallback
 }
 
+
+# --- Arcade challenge: geometry over this app's own shapes -----------------
+# Rects default 40x30 and circles r=15 in the renderers above; rounds scale
+# from small rect/line maths up to those exact defaults, then combine them.
+
+bool_j : Bool -> Str
+bool_j = |b| if b { "true" } else { "false" }
+
+is_tool_cmd : Str -> Bool
+is_tool_cmd = |c|
+    c == "rect" or c == "line" or c == "circle" or c == "text" or c == "svg"
+    or c == "list" or c == "undo" or c == "copy" or c == "reset" or c == "clear"
+
+ch_prompt : U64 -> Str
+ch_prompt = |r| match r {
+    1 => "Rect 12x8: perimeter?"
+    2 => "Rect 12x8: area?"
+    3 => "Line (0,0)-(6,8): length?"
+    4 => "Circle r=15: diameter?"
+    5 => "Circle r=15, pi=3: circumference?"
+    6 => "Default rect 40x30: area?"
+    7 => "Line (0,0)-(30,40): length?"
+    _ => "Rect 40x30 perimeter + circle r=15 diameter?"
+}
+
+ch_hint_text : U64 -> Str
+ch_hint_text = |r| match r {
+    1 => "perimeter = 2*(w+h)"
+    2 => "area = w*h"
+    3 => "3-4-5 triangle, scaled x2"
+    4 => "diameter = 2*r"
+    5 => "circumference = 2*pi*r, pi=3"
+    6 => "area = 40*30"
+    7 => "3-4-5 triangle, scaled x10"
+    _ => "2*(40+30) plus 2*15"
+}
+
+ch_answer : U64 -> I64
+ch_answer = |r| match r {
+    1 => 2 * (12 + 8)
+    2 => 12 * 8
+    3 => 10
+    4 => 2 * 15
+    5 => 2 * 3 * 15
+    6 => 40 * 30
+    7 => 50
+    _ => 2 * (40 + 30) + 2 * 15
+}
+
+ch_grade : U64 -> Str
+ch_grade = |score|
+    if score >= 1800 {
+        "S"
+    } else if score >= 1400 {
+        "A"
+    } else if score >= 900 {
+        "B"
+    } else {
+        "C"
+    }
+
+ch_hud : Model -> Str
+ch_hud = |m|
+    "goal: 8 geometry rounds score=${U64.to_str(m.ch_score)} round=${U64.to_str(m.ch_round)}/8 streak=${U64.to_str(m.ch_streak)} lives=${U64.to_str(m.ch_lives)} tries=${U64.to_str(m.ch_tries)}"
+
+ch_danger : Model -> Str
+ch_danger = |m|
+    if m.ch_state == "playing" and (m.ch_lives == 1 or m.ch_tries == 1) {
+        " DANGER: last ${if m.ch_lives == 1 { "life" } else { "try" }}!"
+    } else {
+        ""
+    }
+
+ch_line : Model -> Str
+ch_line = |m|
+    if !m.ch_on {
+        "Type challenge to play. Tool works as usual."
+    } else if m.ch_state == "playing" {
+        "R${U64.to_str(m.ch_round)}/8 ${ch_prompt(m.ch_round)}${ch_danger(m)}"
+    } else {
+        m.ch_msg
+    }
+
+ch_reply : Model -> Model
+ch_reply = |m| { ..m, stdio_reply: "${ch_hud(m)} | ${ch_line(m)}" }
+
+ch_start : Model -> Model
+ch_start = |m|
+    ch_reply({
+        ..m,
+        ch_on: Bool.True,
+        ch_round: 1,
+        ch_score: 0,
+        ch_lives: 3,
+        ch_tries: 3,
+        ch_streak: 0,
+        ch_state: "playing",
+        ch_msg: "",
+        ch_pick: 0,
+        ch_hinted: Bool.False,
+    })
+
+ch_off : Model -> Model
+ch_off = |m|
+    {
+        ..m,
+        ch_on: Bool.False,
+        ch_round: 0,
+        ch_state: "off",
+        ch_msg: "",
+        stdio_reply: "CHALLENGE OFF score=${U64.to_str(m.ch_score)} tool restored",
+    }
+
+ch_challenge_cmd : Model, _ -> Model
+ch_challenge_cmd = |m, cmd|
+    arg = Line.arg(cmd, 0) ?? ""
+    if arg == "off" or arg == "quit" {
+        ch_off(m)
+    } else {
+        ch_start(m)
+    }
+
+ch_pick_cmd : Model, I64 -> Model
+ch_pick_cmd = |m, delta|
+    if m.ch_state != "playing" {
+        { ..m, stdio_reply: "ERR: no active round (challenge to start)" }
+    } else {
+        p = m.ch_pick + delta
+        { ..m, ch_pick: p, stdio_reply: "PICK ${I64.to_str(p)} (answer to submit)" }
+    }
+
+ch_pick_set_cmd : Model, _ -> Model
+ch_pick_set_cmd = |m, cmd|
+    match I64.from_str(Line.arg(cmd, 0) ?? "") {
+        Ok(n) =>
+            if m.ch_state != "playing" {
+                { ..m, stdio_reply: "ERR: no active round (challenge to start)" }
+            } else {
+                { ..m, ch_pick: n, stdio_reply: "PICK ${I64.to_str(n)} (answer to submit)" }
+            }
+        Err(_) => { ..m, stdio_reply: "ERR: pick <n>" }
+    }
+
+ch_answer_cmd : Model, _ -> Model
+ch_answer_cmd = |m, cmd|
+    arg = Line.arg(cmd, 0) ?? ""
+    if arg == "" {
+        ch_guess(m, m.ch_pick)
+    } else match I64.from_str(arg) {
+        Ok(n) => ch_guess(m, n)
+        Err(_) => { ..m, stdio_reply: "ERR: answer <n>" }
+    }
+
+ch_guess : Model, I64 -> Model
+ch_guess = |m, guess|
+    if m.ch_state != "playing" {
+        { ..m, stdio_reply: "ERR: no active round (challenge/next)" }
+    } else if guess == ch_answer(m.ch_round) {
+        pts = 100 + 25 * (m.ch_round - 1) + 10 * (m.ch_tries - 1) + 20 * m.ch_streak
+        m1 = { ..m, ch_score: m.ch_score + pts, ch_streak: m.ch_streak + 1 }
+        if m.ch_round >= 8 {
+            msg = "*** YOU WIN! score=${U64.to_str(m1.ch_score)} grade ${ch_grade(m1.ch_score)} ***"
+            ch_reply({ ..m1, ch_state: "won", ch_msg: msg })
+        } else {
+            msg = "CORRECT +${U64.to_str(pts)}! next = harder round."
+            ch_reply({ ..m1, ch_state: "won-round", ch_msg: msg })
+        }
+    } else {
+        dir = if guess > ch_answer(m.ch_round) { "too high" } else { "too low" }
+        tries = m.ch_tries - 1
+        if tries > 0 {
+            m1 = { ..m, ch_tries: tries, ch_streak: 0, ch_msg: "WRONG: ${dir}." }
+            ch_reply(m1)
+        } else {
+            lives = m.ch_lives - 1
+            if lives == 0 {
+                msg = "*** GAME OVER round ${U64.to_str(m.ch_round)} score=${U64.to_str(m.ch_score)} grade ${ch_grade(m.ch_score)} ***"
+                ch_reply({ ..m, ch_tries: 0, ch_lives: 0, ch_streak: 0, ch_state: "lost", ch_msg: msg })
+            } else {
+                msg = "OUT OF TRIES (${dir}). next = retry round."
+                m1 = { ..m, ch_tries: 0, ch_lives: lives, ch_streak: 0, ch_state: "lost-round", ch_msg: msg }
+                { ..m1, stdio_reply: "${ch_hud(m1)} | ${msg}${if lives == 1 { " DANGER: last life!" } else { "" }}" }
+            }
+        }
+    }
+
+ch_hint_cmd : Model -> Model
+ch_hint_cmd = |m|
+    if m.ch_state != "playing" {
+        { ..m, stdio_reply: "ERR: no active round (challenge to start)" }
+    } else if m.ch_hinted {
+        { ..m, stdio_reply: "HINT (paid): ${ch_hint_text(m.ch_round)}" }
+    } else {
+        cost = if m.ch_score >= 30 { 30 } else { m.ch_score }
+        m1 = { ..m, ch_score: m.ch_score - cost, ch_hinted: Bool.True }
+        { ..m1, stdio_reply: "HINT -${U64.to_str(cost)}: ${ch_hint_text(m.ch_round)} score=${U64.to_str(m1.ch_score)}" }
+    }
+
+ch_next_cmd : Model -> Model
+ch_next_cmd = |m|
+    if m.ch_state == "won-round" {
+        ch_reply({ ..m, ch_round: m.ch_round + 1, ch_tries: 3, ch_pick: 0, ch_hinted: Bool.False, ch_state: "playing", ch_msg: "" })
+    } else if m.ch_state == "lost-round" {
+        ch_reply({ ..m, ch_tries: 3, ch_pick: 0, ch_hinted: Bool.False, ch_state: "playing", ch_msg: "" })
+    } else if m.ch_state == "won" or m.ch_state == "lost" {
+        ch_start(m)
+    } else if m.ch_state == "playing" {
+        { ..m, stdio_reply: "ERR: finish this round first (answer/hint)" }
+    } else {
+        ch_start(m)
+    }
+
 # --- Expect tests ----------------------------------------------------------
 
 expect {
@@ -605,4 +879,73 @@ expect {
     and stdio_update(m1, "reset") == init(0)
     and stdio_update(m1, "clear") == init(0)
     and Str.starts_with(stdio_view(bad), "ERR:")
+}
+
+# Challenge: full winning run (answers derived from the shapes' own maths).
+expect {
+    a = stdio_update(init(0), "challenge")
+    b = stdio_update(a, "answer 40")
+    c = stdio_update(stdio_update(b, "next"), "answer 96")
+    d = stdio_update(stdio_update(c, "next"), "answer 10")
+    e = stdio_update(stdio_update(d, "next"), "answer 30")
+    f = stdio_update(stdio_update(e, "next"), "answer 90")
+    g = stdio_update(stdio_update(f, "next"), "answer 1200")
+    h = stdio_update(stdio_update(g, "next"), "answer 50")
+    w = stdio_update(stdio_update(h, "next"), "answer 170")
+    a.ch_state == "playing" and b.ch_state == "won-round"
+    and w.ch_state == "won" and w.ch_score == 2220 and w.ch_streak == 8
+    and Str.contains(w.stdio_reply, "YOU WIN") and Str.contains(w.stdio_reply, "grade S")
+    and Str.contains(view(w), "[Challenge] [Hint] [Next] [Help]")
+    and Str.contains(records(w), "\"score\":2220")
+}
+
+# Challenge: losing run burns 3 lives, DANGER on the last, next retries.
+expect {
+    a = stdio_update(init(0), "challenge")
+    b = stdio_update(stdio_update(stdio_update(a, "answer 1"), "answer 2"), "answer 3")
+    c = stdio_update(b, "next")
+    d = stdio_update(stdio_update(stdio_update(c, "answer 1"), "answer 2"), "answer 3")
+    e = stdio_update(d, "next")
+    f = stdio_update(stdio_update(stdio_update(e, "answer 1"), "answer 2"), "answer 3")
+    b.ch_state == "lost-round" and b.ch_lives == 2 and c.ch_round == 1 and c.ch_tries == 3
+    and d.ch_lives == 1 and Str.contains(d.stdio_reply, "DANGER")
+    and f.ch_state == "lost" and Str.contains(f.stdio_reply, "GAME OVER")
+}
+
+# Challenge: hint costs 30 once; next escalates; next mid-round refused.
+expect {
+    a = stdio_update(init(0), "challenge")
+    refused = stdio_update(a, "next")
+    b = stdio_update(a, "answer 40")
+    c = stdio_update(b, "next")
+    h1 = stdio_update(c, "hint")
+    h2 = stdio_update(h1, "hint")
+    refused.ch_round == 1 and c.ch_round == 2
+    and Str.contains(c.stdio_reply, "area")
+    and b.ch_score == 120 and h1.ch_score == 90 and h2.ch_score == 90
+}
+
+# Challenge: too-high/low, bare number, +/- pick, tool locked mid-round.
+expect {
+    a = stdio_update(stdio_update(init(0), "rect r1 10 20"), "challenge")
+    locked = stdio_update(a, "svg")
+    hi = stdio_update(a, "answer 999")
+    lo = stdio_update(hi, "1")
+    p = stdio_update(stdio_update(stdio_update(stdio_update(lo, "+"), "+"), "+"), "+")
+    ok = stdio_update(p, "answer")
+    List.len(locked.strokes) == 1 and Str.contains(locked.stdio_reply, "LOCKED")
+    and Str.contains(hi.stdio_reply, "too high") and Str.contains(lo.stdio_reply, "too low")
+    and p.ch_pick == 40 and ok.ch_state == "won-round"
+    and stdio_update(ok, "challenge off").ch_on == Bool.False
+    and List.len(stdio_update(ok, "quit").strokes) == 1
+}
+
+# Challenge: snapshot round-trip, legacy restore off, idle byte-identical.
+expect {
+    a = stdio_update(stdio_update(init(0), "challenge"), "answer 40")
+    r = restore(snapshot(a))
+    legacy = restore("{\"v\":\"SKT1\",\"outcome\":\"init\",\"folded\":[],\"strokes\":[]}")
+    r.ch_on and r.ch_round == 1 and r.ch_score == 120 and r.ch_state == "won-round"
+    and !legacy.ch_on and legacy.ch_state == "off"
+    and snapshot(init(0)) == "{\"v\":\"SKT1\",\"outcome\":\"init\",\"folded\":[],\"strokes\":[]}"
 }
