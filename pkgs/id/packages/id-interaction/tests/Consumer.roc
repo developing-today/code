@@ -9,6 +9,7 @@ import interaction.Toast
 import interaction.Pagination
 import interaction.ScrollAnchor
 import interaction.StepFlow
+import interaction.SplitPane
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -302,3 +303,6 @@ expect Pagination.new(100, 0, 1) == Err(InvalidPageSize)
 ## ScrollAnchor, StepFlow: one public behaviour each, through the package.
 expect ScrollAnchor.init(0, 500, 0) == Err(InvalidViewport)
 expect StepFlow.init(0) == Err(EmptyFlow)
+
+## SplitPane: one public behaviour each, through the package.
+expect SplitPane.init(5_000, 6_000, 4_000) == Err(InvalidBounds)

@@ -4,6 +4,7 @@ import live.Sequence
 import live.Interpolate
 import live.Seed
 import live.TickLoop
+import live.FrameBudget
 
 Consumer := {}.{}
 
@@ -425,3 +426,6 @@ expect Interpolate.smoothstep(0) == 0 and
     Interpolate.smoothstep(1500) == 1000 and
     Interpolate.smoothstep(250) == 156 and
     Interpolate.smoothstep(750) == 843
+
+## FrameBudget: one public behaviour each, through the package.
+expect FrameBudget.init(0) == Err(InvalidConfig)
