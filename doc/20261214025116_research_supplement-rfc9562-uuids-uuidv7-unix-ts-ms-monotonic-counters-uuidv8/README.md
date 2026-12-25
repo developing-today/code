@@ -44,3 +44,7 @@ This supplement synthesizes the time-ordered UUID formats (`UUIDv6`, `UUIDv7`), 
 ## 5. Sources
 
 - [RFC 9562: Universally Unique IDentifiers (UUIDs) -- RFC Editor](https://www.rfc-editor.org/info/rfc9562/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Predictable ID enumeration in public URLs | Using `+1` increments without trailing random bits in Method 2 | Keep trailing cryptographic randomness in `rand_b` (Method 1) or use random positive increments (Method 2) |
+| Spec-breaking custom epochs encoded as version 7 | Stuffing a custom epoch or logical clock into a `UUIDv7` `unix_ts_ms` field | Use `UUIDv8` (`ver = 1000`) whenever a custom epoch or non-Unix timestamp source is required |

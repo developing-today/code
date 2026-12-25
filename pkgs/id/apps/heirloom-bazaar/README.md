@@ -41,7 +41,7 @@ Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 
 | Command                                 | Effect                                                                               |
 | --------------------------------------- | ------------------------------------------------------------------------------------ |
-| `mint <name> <slot>`                    | Mint/import a new heirloom relic (`weapon\|armor\|helm\|ring\|trinket\|tool`)        |
+| `mint <name> <slot>`                    | Mint/import a new heirloom relic (60% of appraised value import fee to house)        |
 | `appraise <id>`                         | Show integer basis-point valuation with lineage, owner, deed, and demand multipliers |
 | `list <id> <ask> [buyout]`              | List an owned relic on the auction house (2-day window, 2% listing fee)              |
 | `bid <lot> <amt>`                       | Place a bid on an active lot with automatic escrow hold & prior-bidder refund        |
@@ -56,7 +56,7 @@ Conserved `GLD` supply (`1,000,000 GLD` total minted at initialization):
 | `trade cancel`                          | Cancel the active trade session                                                      |
 | `accept`                                | Execute two-phase lock -> confirm -> atomic `Trade.execute` & append provenance      |
 | `provenance <id>`                       | View full heirloom lineage chain, deeds, stats, and appraisal                        |
-| `deed <id> <tag>`                       | Inscribe a verified deed onto an owned relic (increases provenance value)            |
+| `deed <id> <tag>`                       | Inscribe a verified deed onto an owned relic (25g fee; increases provenance value). Season: reach 3000g net worth by day 30; expired lots auto-settle at dawn            |
 | `market`                                | View all auction lots, status, escrow, and daily demand multipliers                  |
 | `inv`                                   | View player relics, `id-rpg-core` bag capacity/weight, and net worth                 |
 | `chat` / `say <msg>`                    | View or post in the `id-social` `Trade` channel (rate limited)                       |

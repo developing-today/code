@@ -48,3 +48,9 @@ RFC 9470 Section 8 emphasizes that the protocol standardizes the _signaling_ cha
 - [RFC 9470: OAuth 2.0 Step Up Authentication Challenge Protocol -- RFC Editor](https://www.rfc-editor.org/info/rfc9470/)
 - [International Government Assurance Profile (iGov) for OAuth 2.0 -- OpenID](https://openid.net/specs/openid-igov-oauth2-1_0-05.html)
 - [Step-Up Authentication for APIs -- Ping Identity Docs](https://docs.pingidentity.com/pingauthorize/11.1/pingauthorize_policy_administration_guide/paz_step_up_auth.html)
+RFC 9470 Section 8 emphasizes that the protocol standardizes the *signaling* channel between resource server and client, but smooth user experience depends on **coordinated policies** between each resource server and authorization server pair (ensuring requested `acr_values` are actually supported and mintable by the AS).
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Infinite step-up redirect loop | Resource server demands an `acr_values` level the authorization server cannot satisfy or does not embed in the new token | Synchronize supported `acr_values` vocabularies between RS and AS, and bound client step-up retry attempts |
+| Confusing authorization refusal with step-up | Returning `401 insufficient_user_authentication` to a user who lacks permission even after MFA | Evaluate access-control policy (`@allow`/`@deny` -> `403`) before emitting `401` step-up challenges |
+| Stale session satisfies `acr_values` without fresh login | Sending only `acr_values` when the user already reached that level hours earlier | Include `max_age` alongside `acr_values` whenever high-risk mutations require recent active authentication |

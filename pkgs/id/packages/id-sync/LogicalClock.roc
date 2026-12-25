@@ -226,6 +226,30 @@ LogicalClock := {}.{
     ## Observe a remote stamp and advance by one, saturating at U64 max instead of failing.
     receive_saturating : Stamp, Stamp -> Stamp
     receive_saturating = |local, remote| advance_saturating(merge(local, remote))
+
+    ## Construct a `Stamp` directly from a tick value and writer ID.
+    from_tick : U64, U64 -> Stamp
+    from_tick = |tick, writer| { tick, writer }
+
+    ## Subtract `delta` from `local.tick`, failing with `Err(Underflow)` if `delta > local.tick`.
+    retreat_by : Stamp, U64 -> Try(Stamp, [Underflow])
+    retreat_by = |local, delta| {
+        if delta > local.tick {
+            Err(Underflow)
+        } else {
+            Ok({ ..local, tick: local.tick - delta })
+        }
+    }
+
+    ## True when the absolute tick distance between `a` and `b` is at most `max_skew`.
+    within_ticks : Stamp, Stamp, U64 -> Bool
+    within_ticks = |a, b, max_skew| tick_delta(a, b) <= max_skew
+
+    ## Count how many stamps in `stamps` were issued by `writer`.
+    count_same_writer : List(Stamp), U64 -> U64
+    count_same_writer = |stamps, writer| {
+        List.fold(stamps, 0.U64, |acc, stamp| if stamp.writer == writer { acc + 1 } else { acc })
+    }
 }
 
 expect {
@@ -391,4 +415,31 @@ expect {
         and !LogicalClock.has_same_tick(a, c)
         and rec_ok.tick == 13 and rec_ok.writer == 9
         and rec_sat.tick == 18446744073709551615 and rec_sat.writer == 9
+}
+
+expect {
+    s1 = LogicalClock.from_tick(10, 3)
+    s2 = LogicalClock.from_tick(14, 7)
+    s3 = LogicalClock.from_tick(2, 3)
+    ret_ok = match LogicalClock.retreat_by(s1, 4) {
+        Ok(r) => r.tick == 6 and r.writer == 3
+        Err(_) => Bool.False
+    }
+    ret_zero = match LogicalClock.retreat_by(s1, 10) {
+        Ok(r) => r.tick == 0 and r.writer == 3
+        Err(_) => Bool.False
+    }
+    ret_err = match LogicalClock.retreat_by(s1, 11) {
+        Err(Underflow) => Bool.True
+        _ => Bool.False
+    }
+    s1.tick == 10
+        and s1.writer == 3
+        and ret_ok
+        and ret_zero
+        and ret_err
+        and LogicalClock.within_ticks(s1, s2, 4)
+        and !LogicalClock.within_ticks(s1, s2, 3)
+        and LogicalClock.count_same_writer([s1, s2, s3], 3) == 2
+        and LogicalClock.count_same_writer([s1, s2, s3], 99) == 0
 }

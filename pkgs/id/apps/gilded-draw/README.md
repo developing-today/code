@@ -32,3 +32,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Word/button controls (`left/right/hold/deal/hint/next`) mirror A/D/Z/X; `hint` holds pairs and jacks-or-better (a made hand stays pat) and `next` starts a fresh run after the fifth hand.

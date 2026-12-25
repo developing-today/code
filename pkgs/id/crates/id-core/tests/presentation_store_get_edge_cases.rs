@@ -18,7 +18,7 @@ fn asset_store_get_and_latest_handle_empty_zero_and_out_of_range_revisions() {
         revision: 0,
     };
     let rev2 = AssetRef {
-        id: hero.clone(),
+        id: hero,
         revision: 2,
     };
     let unknown = AssetRef {

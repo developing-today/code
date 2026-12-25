@@ -119,7 +119,7 @@ fn incomplete_abort_clears_key_and_allows_fresh_ceremony() {
     let mut entropy = Counter(7);
 
     let first =
-        match SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy).unwrap() {
+        match SetupCeremony::begin(custody, publisher, &mut entropy).unwrap() {
             Begin::Fresh(c) => *c,
             other => panic!("expected Fresh, got {other:?}"),
         };

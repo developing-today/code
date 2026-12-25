@@ -44,3 +44,9 @@ This supplement synthesizes [RFC 9068: JSON Web Token (JWT) Profile for OAuth 2.
 
 - [RFC 9068: JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens -- RFC Editor](https://www.rfc-editor.org/info/rfc9068/)
 - [GHSA-p2fr-6hmx-4528: Access Tokens Targeting Unauthorized APIs (RFC 9068 / RFC 8707)](https://github.com/better-auth/better-auth/security/advisories/GHSA-p2fr-6hmx-4528)
+- **Shared JWKS Blast Radius**: Because resource servers generally validate JWT access tokens against any signing key published in the AS's JWKS metadata, compromising *any* published signing key allows forging access tokens unless key usage/rotation is tightly segmented.
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| OIDC ID token accepted as an API access token | Resource server ignores JOSE `typ` header or accepts any signed JWT from the issuer | Require `typ` to match `at+jwt` (or `application/at+jwt`) and verify `aud` equals the API's resource indicator |
+| Cross-API token replay (confused deputy) | Missing or overly broad `aud` claim across multiple resource servers | Bind `aud` per RFC 8707 Resource Indicators and reject tokens whose `aud` does not match this resource server |
+| Forgery via `"alg": "none"` or stale signing keys | Verifier accepts unsigned JWTs or fails to retire compromised JWKS keys | Hard-reject `alg: "none"`, pin expected asymmetric algorithms, and rotate/prune AS JWKS promptly |

@@ -42,3 +42,7 @@ When a Deployment or StatefulSet scales up in a quota-exhausted namespace (or la
 
 - [Resource Quotas -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/policy/resource-quotas/)
 - [Limit Ranges -- Kubernetes Documentation](https://kubernetes.io/docs/concepts/policy/limit-range/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Deployment rollout hangs with zero error on `kubectl apply` | Quota rejection occurs asynchronously at ReplicaSet Pod creation (`FailedCreate`) | Alert on ReplicaSet `FailedCreate` events and namespace quota utilization >= 80% |
+| Low-priority batch jobs starve high-priority services | Single unscoped namespace quota shared across priority tiers | Partition capacity with `ResourceQuota` `scopeSelector` matching `PriorityClass` |

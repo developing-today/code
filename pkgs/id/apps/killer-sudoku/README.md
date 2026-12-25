@@ -48,11 +48,11 @@ unchanged.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `killer-sudoku` on `/killer-sudoku` (`mode = "adapter"`)
-for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/killer-sudoku-web.wasm"`),
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
-`roc-ssh` with `default_surface = "text"`, `line_mode = true`,
-`purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+Declared in `app.toml` (`id = "killer-sudoku"`, `name = "Killer Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`):
+
+- **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/killer-sudoku"` (`wasm_bundle = "web/killer-sudoku-web.wasm"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc`
 
 `snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"won":...}`
 (with `givens` and `cells` as 9-row strings of digits and `.`). `restore`
@@ -79,7 +79,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/stdio/build.sh
 node pkgs/id/apps/killer-sudoku/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc` (which includes 21 inline `expect`
+All game rules live in `game/Game.roc` (which includes 23 inline `expect`
 tests); the three entrypoints only expose it. The build scripts emit
 `program/killer-sudoku.wasm`, `web/killer-sudoku-web.wasm`, and
 `stdio/killer-sudoku-stdio`.
+
+Arcade flow (lane RR): live score (25 per correct non-given digit, -10 per mistake, +500 solved), `[Undo] [Hint] [Next] [Reset]` buttons, `undo`, `hint` places the solution digit in the selected (or first needy) cell as the canonical place move, and `next` after solving deals seed+1 one level harder.

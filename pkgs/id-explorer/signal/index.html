@@ -12,11 +12,17 @@
       content="connect-src 'self'; form-action 'none'"
     />
     <title>Signal Loom · Drift Haven</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23101f30'/%3E%3Crect x='4' y='4' width='24' height='24' rx='5' fill='none' stroke='%237be3f6' stroke-width='2'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-size='18' font-weight='bold' fill='%23edf8ff'%3ES%3C/text%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./style.css" />
     <script type="module" src="./app.mjs"></script>
   </head>
   <body>
-    <main>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+    <main id="main-content" tabindex="-1">
       <header>
         <a id="home" href="/try/haven/">← Drift Haven</a>
         <span id="dock"></span>
@@ -96,9 +102,9 @@
             aria-describedby="keys"
           ></div>
           <div class="tools">
-            <button id="hint">Hint</button>
-            <button id="undo" disabled>Undo</button>
-            <button id="restart">Restart</button>
+            <button type="button" id="hint">Hint</button>
+            <button type="button" id="undo" disabled>Undo</button>
+            <button type="button" id="restart">Restart</button>
           </div>
         </section>
         <div class="info">
@@ -107,16 +113,16 @@
               <h2 id="heading">Find the star</h2>
               <p id="guide"></p>
             </div>
-            <button id="next" hidden>Next board →</button>
+            <button type="button" id="next" hidden>Next board →</button>
           </section>
           <section class="panel" aria-labelledby="challenge">
             <h2 id="challenge">Challenge a friend</h2>
             <p>Share this starting board. Who can light it in fewer turns?</p>
             <div id="relay" hidden>
               <p id="round" role="status"></p>
-              <button id="post-relay" hidden>Post solution to dock</button>
+              <button type="button" id="post-relay" hidden>Post solution to dock</button>
             </div>
-            <button id="share">Copy challenge link</button>
+            <button type="button" id="share">Copy challenge link</button>
             <input id="link" aria-label="Challenge link" readonly hidden />
             <p id="share-note" role="status"></p>
             <div class="jump">
@@ -130,9 +136,9 @@
                 inputmode="numeric"
                 required
               />
-              <button id="go">Go</button>
+              <button type="button" id="go">Go</button>
             </div>
-            <button id="today">Play today’s relay</button>
+            <button type="button" id="today">Play today’s relay</button>
             <small>One puzzle worldwide, refreshed at midnight UTC.</small>
           </section>
           <details class="panel">

@@ -15,7 +15,10 @@ a different contract each time. The highest total wins. Tied leaders draw.
 Before rolling, **U** cycles 1–4 humans and **V** sets CPU difficulty.
 Roll with **X**. Navigate with **A/D** and toggle holds with **Z** to
 preserve dice across rolls. Preview unspent contracts with **W/S**.
-**F** banks the preview, even when it scores zero. A new roll resets
+**F** banks the preview, even when it scores zero. Banking 30 or more
+pays a +5 vault bonus. The bottom button row ([<] [>] [Hold Z]
+[Roll X] [Bank F] [Contract S] [Auto B]) drives nav, hold, roll and
+bank by tap/click, no keyboard needed. A new roll resets
 the preview to the first available contract and preserves holds.
 
 Easy computers bank their first roll. Normal computers keep matching

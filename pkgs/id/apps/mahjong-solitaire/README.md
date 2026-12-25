@@ -89,3 +89,8 @@ node pkgs/id/apps/mahjong-solitaire/test-web.mjs
 The build scripts emit `program/mahjong-solitaire.wasm`,
 `web/mahjong-solitaire-web.wasm`, and `stdio/mahjong-solitaire-stdio`. All
 game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+Score/hint/next (2026-12-24): live score (100 per pair, -25 hint, -50
+shuffle) and open-pair count in the view/records; `hint` selects a free
+matching tile; `next` deals a new turtle after a clear/stuck game.
+Button row: `[Hint] [Undo] [Shuffle] [Next] [Reset]`.

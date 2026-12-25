@@ -653,7 +653,7 @@ mod tests {
         ];
         for err in variants {
             let err_ref: &dyn std::error::Error = &err;
-            assert!(!err_ref.to_string().is_empty());
+            assert_ne!(err_ref.to_string(), "");
         }
     }
 }

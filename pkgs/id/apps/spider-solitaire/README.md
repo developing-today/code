@@ -53,3 +53,8 @@ bash apps/spider-solitaire/stdio/build.sh
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spider-solitaire-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (9 `expect` checks via `roc test pkgs/id/apps/spider-solitaire/core/main.roc`)
+
+Hint/next (2026-12-24): `hint` names a legal move (preferring one that
+turns a card up); `next` deals a fresh seed, escalating 1 -> 2 -> 4 suits
+after a win; the view warns when no moves are open. Button row:
+`[Hint] [Deal] [Next] [Restart]`.

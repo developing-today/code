@@ -33,3 +33,5 @@ bash pkgs/id/apps/lantern-logic/stdio/build.sh
 ```
 
 All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` contains 28 `expect` checks.
+
+`hint` jumps the cursor to the first switch still dark (100 points each), `undo` replays the tape minus its last input (and reopens a won game), and `next` after a solve deals the following seed at the same level. Arrows/words/buttons (`[lantern] [dot] [hint] [undo] [next] [reset]`) canonicalise to the tape keys. The header shows a live score (50 per lantern standing) and a grade on the solve.

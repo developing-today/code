@@ -31,14 +31,19 @@ g replay ghost path        X prior bust marker (id-replay-overlay)
 
 | Command                               | Effect                                                                                                                                              |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `w/a/s/d` / `move <n\|s\|e\|w>`       | Move one cardinal cell (costs 1 trace; uncloaked active `S` costs 3 trace)                                                                          |
-| `pulse`                               | Expand `id-spatial` FOV scan to radius 6 for this turn (+5 score, costs 1 trace)                                                                    |
-| `hack`                                | Interact with adjacent/current target: `V` Core (extract & clear), `I` ICE (disable, +50), `S` Sensor (disable, +25), `R` Relay (+4 net trace, +35) |
-| `cloak`                               | Engage 2-turn stealth (ignores sensors & ICE detection; 2 charges per vault)                                                                        |
+| `w/a/s/d/e` / `move <n\|s\|e\|w>`       | Move one cardinal cell (costs 1 trace; uncloaked active `S` costs 3 trace)                                                                          |
+| `pulse` / `f`                               | Expand `id-spatial` FOV scan to radius 6 for this turn (+5 score, costs 1 trace)                                                                    |
+| `hack` / `x`                                | Interact with adjacent/current target: `V` Core (extract & clear), `I` ICE (disable, +50), `S` Sensor (disable, +25), `R` Relay (+4 net trace, +35) |
+| `cloak` / `z`                               | Engage 2-turn stealth (ignores sensors & ICE detection; 2 charges per vault)                                                                        |
 | `wait` / `.`                          | Wait 1 turn while ICE patrols and trace counts down                                                                                                 |
 | `overlay [on\|off\|<tick>]`           | Toggle multi-replay ghost overlay (`g`) and bust markers (`X`), or seek playhead                                                                    |
 | `retry`                               | Record active/failed attempt to `id-replay-overlay` and restart vault with ghosts visible                                                           |
 | `next` / `vault <1\|2\|3\|4\|custom>` | Advance to next vault or load a specific preset/custom vault                                                                                        |
+
+Footer button rows are tappable/clickable in both modes:
+`[<] [^] [v] [>] [Hack X] [Pulse F] [Cloak Z] [Wait] [Retry] [Next]`
+in Breach, `[Validate] [Publish] [Breach]` in Architect. Button
+clicks record on the snapshot tape as the equivalent typed command.
 
 ### Architect Mode (`mode build`)
 

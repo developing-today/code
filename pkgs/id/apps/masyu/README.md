@@ -18,7 +18,7 @@ The app is pure: it reads no clock and no random source. Each puzzle, and how it
 
 ## What is shown
 
-Views and records carry the pearls, the lines drawn, the tally and the journal, never the loop that hints follow. A snapshot is the seed and the accepted moves; a restore replays them, and a move list that does not replay is refused. The viewer may be `p1`, who draws, or `spectator`, who only watches.
+A live arcade score (100 a pearl met, 25 off a dead end, 50 off a branch, 150 off a hint, 500 for the solve) and a button row show in the view; solving reports the score and a grade by hints taken (S/A/B/C). Views and records carry the pearls, the lines drawn, the tally and the journal, never the loop that hints follow. A snapshot is the seed and the accepted moves; a restore replays them, and a move list that does not replay is refused. The viewer may be `p1`, who draws, or `spectator`, who only watches.
 
 ## Commands
 
@@ -29,6 +29,7 @@ Views and records carry the pearls, the lines drawn, the tally and the journal, 
 | `reset`                                    | Erase every line                             |
 | `check`                                    | Count pearls met, dead ends and branches     |
 | `hint`                                     | Erase one wrong line or draw one right line  |
+| `undo`                                     | Take back the last link, reset or hint       |
 | `next`                                     | Deal the next puzzle once this one is solved |
 | `new <seed>`                               | Start a new match                            |
 | `help`, `quit`                             | Show the commands, or end the session        |

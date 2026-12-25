@@ -1,6 +1,6 @@
 # Roc Mancala world
 
-A two-player Mancala world program for `id`, played by the Kalah rules and
+Mancala against a CPU rival playing O (press `v` before the first move for two-player hotseat; reset after a finished game starts the next round and the CPU minimax deepens 3/5/6 plies) — a Roc world program for `id`, played by the Kalah rules and
 sharing the platform in `../../examples/roc-world`. Each side has six pits of
 four seeds and a store; X's row runs along the bottom and O's along the top.
 The mover sends one of their pits as a digit `1`-`6`, counted in sowing order,
@@ -30,7 +30,7 @@ with seeds still in the pits) restores a new game.
 
 `app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/mancala-web.wasm"`,
-`route = "/mancala"`, `purity = "pure"`, `permissions = []`). `game/Game.roc` contains 47 `expect` tests and `stdio/main.roc` contains 7 `expect` tests (54 total).
+`route = "/mancala"`, `purity = "pure"`, `permissions = []`). `game/Game.roc` contains 49 `expect` tests and `stdio/main.roc` contains 7 `expect` tests (56 total).
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)

@@ -15,7 +15,14 @@ bid. In shared play, pass the device before pressing **X** to see your cup.
    player opens if the loser is out. Last player with dice wins.
 
 **B** plays one decision automatically. **C** advances a CPU in manual
-hosts. Easy makes small raises, normal considers its own dice and the
+hosts. Buttons `[< -1] [> +1] [^ +6] [v -6] [Bid X] [Challenge Z] [Auto B]`
+are declared in the view for the default-controls deck, text box and
+Quake terminal, and word commands (`left`, `right`, `up`, `down`, `bid`,
+`challenge`, `cpu`, `auto`, `humans`, `level`, `next`) work too. The view
+shows live points (100 per die left, +500 for the last cup) and whether
+your cup alone covers the standing bid or the bid cannot be true. After
+the match, **N** / `[Next N]` rematches on the next seed with the same
+humans and difficulty. Easy makes small raises, normal considers its own dice and the
 number of unseen dice, and hard compares support for all six faces.
 Bots receive no information about other cups. **reset** restarts.
 

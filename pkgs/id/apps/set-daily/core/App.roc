@@ -181,22 +181,27 @@ wants = |_model| "{}"
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    result = match cmd.command {
-        "" => model
-        "set" => handle_set(model, cmd.args)
-        "s" => handle_set(model, cmd.args)
-        "hint" => handle_hint(model)
-        "new" => handle_new(model, cmd.args)
-        "restart" => restarted(model)
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE set-daily" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    if cmd.command == "reset" {
+        init(model.seed)
+    } else {
+        result = match cmd.command {
+            "" => model
+            "set" => handle_set(model, cmd.args)
+            "s" => handle_set(model, cmd.args)
+            "hint" => handle_hint(model)
+            "new" => handle_new(model, cmd.args)
+            "restart" => restarted(model)
+            "help" => { ..model, last_msg: help_text }
+            "usage" => { ..model, last_msg: help_text }
+            "quit" => { ..model, last_msg: "BYE set-daily" }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        }
+        if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
     }
-    if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: set <three cards> | hint | new [seed] | restart | quit. Cards are A to L, as in set A C F or s acf."
+help_text = "COMMANDS: set <three cards> | hint | new [seed] | restart | reset | help | usage | quit. Cards are A to L, as in set A C F or s acf."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -340,6 +345,7 @@ layout = |model, width, height| {
         Ui.action("set", "set", "Set"),
         Ui.action("hint", "hint", "Hint"),
         Ui.action("new", "new", "New puzzle"),
+        Ui.action("reset", "reset", "Reset puzzle"),
         Ui.action("help", "help", "Help"),
     ]))
 }
@@ -564,4 +570,20 @@ expect {
     and restore(snapshot({ ..start, found: [[1, 3, 4], [1, 3, 4]] })) == init(0)
     and restore(snapshot({ ..start, seed: 0 })) == init(0)
     and restore("junk") == init(0)
+}
+
+# Interactive help/usage enumerate real commands, reset returns init(seed), invalid command reports error.
+expect {
+    m0 = init(1)
+    m1 = play(m0, ["hint", "set A B C"])
+    helped = update(m1, 1, "help")
+    used = update(m1, 1, "usage")
+    bad = update(m1, 1, "bogus")
+    Str.starts_with(helped.last_msg, "COMMANDS:")
+    and Str.contains(helped.last_msg, "reset")
+    and Str.contains(helped.last_msg, "usage")
+    and used.last_msg == helped.last_msg
+    and update(m1, 1, "reset") == m0
+    and Str.starts_with(bad.last_msg, "ERROR:")
+    and Str.contains(view(m0), "\"reset\"")
 }

@@ -103,19 +103,61 @@ init = |seed| {
     }
 }
 
-reset_run : Model -> Model
-reset_run = |m| {
+level_name : U64 -> Str
+level_name = |difficulty| if difficulty == 1 { "Easy" } else if difficulty == 2 { "Normal" } else { "Hard" }
+
+# Fresh run keeping meta state (ledger, profile, heat). Difficulty is an
+# explicit parameter so reset/retry preserve it instead of dropping to
+# Normal, and `next` can raise it.
+fresh_run : Model, U64, U64, Str -> Model
+fresh_run = |m, seed, difficulty, notice| {
     {
-        seed: m.seed, difficulty: 2, depth: 1, tiles: generate(m.seed, 1), pos: entry,
-        hp: vitality(2), gold: 0, bounty: 0, key: Bool.False, foes: residents(1),
+        seed: seed, difficulty: difficulty, depth: 1, tiles: generate(seed, 1), pos: entry,
+        hp: vitality(difficulty), gold: 0, bounty: 0, key: Bool.False, foes: residents(1),
         tonics: 1, runes: 1, freeze: 0, turns: 0,
-        phase: "in_progress", notice: "Find k to open >. Water costs 1 HP.", path: "",
+        phase: "in_progress", notice: notice, path: "",
         ledger: m.ledger,
         profile: m.profile,
         heat: m.heat,
         inspect: "",
         last_cause: "",
     }
+}
+
+reset_run : Model -> Model
+reset_run = |m| fresh_run(m, m.seed, m.difficulty, "Find k to open >. Water costs 1 HP.")
+
+# After a win or loss: a new deterministic cave one difficulty harder
+# (Hard stays Hard), keeping ledger/profile/heat. The seed step has no
+# fixed point modulo 1000000, so the cave always changes.
+next_run : Model -> Model
+next_run = |m| {
+    seed = (m.seed * 31 + 17) % 1000000
+    difficulty = if m.difficulty < 3 { m.difficulty + 1 } else { 3 }
+    fresh_run(m, seed, difficulty, "New cave on ${level_name(difficulty)}. Find k to open >.")
+}
+
+# Arrow, word and button aliases canonicalise to the single tape keys
+# (w/a/s/d/x/z/f/v) before anything is recorded, so `path`, snapshots and
+# replay are byte-identical however a move was entered. "v" is left as-is:
+# update reads it as the level key before the first turn and as down
+# (the [v] button) afterwards. Multi-word meta commands pass through
+# lowercased and trimmed.
+canonical : Str -> Str
+canonical = |raw| {
+    key = RocText.lowercase(Str.trim(raw))
+    if key == "<" or key == "left" or key == "west" or key == "arrowleft" or key == "←" { "a" }
+    else if key == ">" or key == "right" or key == "east" or key == "e" or key == "arrowright" or key == "→" { "d" }
+    else if key == "^" or key == "up" or key == "north" or key == "n" or key == "arrowup" or key == "↑" { "w" }
+    else if key == "down" or key == "south" or key == "arrowdown" or key == "↓" { "s" }
+    else if key == "wait" or key == "." { "x" }
+    else if key == "tonic" or key == "heal" or key == "drink" { "z" }
+    else if key == "frost" or key == "freeze" { "f" }
+    else if key == "level" or key == "difficulty" { "v" }
+    else if key == "help" or key == "?" { "hint" }
+    else if key == "continue" { "next" }
+    else if key == "restart" { "reset" }
+    else { key }
 }
 
 tile : Model, U64 -> Str
@@ -282,6 +324,12 @@ try_meta_cmd : Model, Str -> Try(Model, [NotMeta])
 try_meta_cmd = |m, key| {
     if key == "retry" {
         Ok(reset_run(m))
+    } else if key == "next" {
+        # Only from a finished run; mid-run it is a no-op so the [Next]
+        # button can never abandon a live cave.
+        if m.phase == "in_progress" { Ok(m) } else { Ok(next_run(m)) }
+    } else if key == "hint" {
+        Ok({ ..m, inspect: if m.inspect == "hint" { "" } else { "hint" } })
     } else if key == "history" {
         Ok({ ..m, inspect: if m.inspect == "history" { "" } else { "history" } })
     } else if key == "graph" {
@@ -318,8 +366,11 @@ try_meta_cmd = |m, key| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw| {
+    key = canonical(raw)
+    # Clean reset of the same seed, but at the difficulty the player
+    # chose, not silently back at Normal.
+    if key == "reset" { { ..init(m.seed), difficulty: m.difficulty, hp: vitality(m.difficulty) } }
     else {
         match try_meta_cmd(m, key) {
             Ok(meta_next) => meta_next
@@ -330,10 +381,12 @@ update = |m, _pid, key|
                     { ..m, difficulty: level, hp: vitality(level), inspect: "" }
                 }
                 else {
-                    step = act(m, key)
-                    if key != "x" and step == m { m }
+                    # Past the first turn "v" is the [v] down button.
+                    step_key = if key == "v" { "s" } else { key }
+                    step = act(m, step_key)
+                    if step_key != "x" and step == m { m }
                     else {
-                        advanced = { ..step, turns: m.turns + 1, path: "${m.path}${key}", inspect: "" }
+                        advanced = { ..step, turns: m.turns + 1, path: "${m.path}${step_key}", inspect: "" }
                         next =
                             if advanced.phase == "won" or advanced.depth != m.depth or advanced.hp == 0 { advanced }
                             else { enemies(advanced) }
@@ -350,6 +403,7 @@ update = |m, _pid, key|
                 }
         }
     }
+}
 
 score : Model -> U64
 score = |m| {
@@ -453,26 +507,58 @@ graph_jsonl = |m| {
     }
 }
 
+# Declared buttons: the host default-controls deck, text box and Quake
+# terminal drive these labels back through update, where canonical()
+# maps them onto the tape keys.
+buttons : Str
+buttons = "[<][^][v][>] [Wait] [Tonic] [Frost] [Next] [Reset] [Hint]"
+
+hint_text : Model -> Str
+hint_text = |m| {
+    light = (120 - m.turns).to_str()
+    if m.phase != "in_progress" {
+        "Hint: [Next] opens a new, harder cave. [Reset] replays this seed at ${level_name(m.difficulty)}. history shows ghosts and unlocks."
+    } else if m.hp <= 4 and m.tonics > 0 {
+        "Hint: HP is low — [Tonic] (Z) restores 6 HP. Lantern: ${light} turns left."
+    } else if m.key {
+        "Hint: you have k — head to the > stairs to ${if m.depth == 1 { "descend" } else { "escape" }}. Lantern: ${light} turns left."
+    } else if m.runes > 0 and List.any(m.foes, |f| distance(f.pos, m.pos) <= 3) {
+        "Hint: foes are close — [Frost] (F) stops them for 5 turns, or bump g/O to strike. Still need k for >."
+    } else {
+        "Hint: find k, then reach > stairs. $ is +25, bump g/O to strike, ~ water costs 1 HP. Lantern: ${light} turns left."
+    }
+}
+
 view : Model -> Str
 view = |m| {
     if m.inspect == "history" {
-        history_view(m)
+        "${history_view(m)}\n${buttons}"
     } else if m.inspect == "graph" {
         graph_jsonl(m)
     } else {
-        level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-        title = "RUNE CAVERNS  ${m.depth.to_str()}/2  ${level}"
-        stats = "HP ${m.hp.to_str()}/${vitality(m.difficulty).to_str()}  Light ${(120 - m.turns).to_str()}  Pts ${score(m).to_str()}"
+        title = "RUNE CAVERNS  ${m.depth.to_str()}/2  ${level_name(m.difficulty)}"
+        light = 120 - m.turns
+        stats = "HP ${m.hp.to_str()}/${vitality(m.difficulty).to_str()}  Light ${light.to_str()}  Score ${score(m).to_str()}"
         key = if m.key { "yes" } else { "no" }
         bag = "k ${key}  ! ${m.tonics.to_str()}  * ${m.runes.to_str()}  Ice ${m.freeze.to_str()}  $ ${m.gold.to_str()}"
+        goal =
+            if m.phase == "won" { "Goal: escaped! [Next] for a new, harder cave." }
+            else if m.phase != "in_progress" { "Goal: [Next] for a new, harder cave, or [Reset] to replay this seed." }
+            else if m.key { "Goal: reach the > stairs${if m.depth == 1 { " to descend" } else { " to escape" }}." }
+            else { "Goal: find k, then reach the > stairs." }
+        lantern =
+            if m.phase == "in_progress" and light <= 20 { "\nLantern low: ${light.to_str()} turns left — hurry to >!" }
+            else if m.phase == "in_progress" and light <= 40 { "\nLantern fading: ${light.to_str()} turns left." }
+            else { "" }
         board = Str.join_with(List.map([0, 1, 2, 3, 4, 5, 6, 7, 8], |y| row(m, y)), "\n")
         ghosts = RunHistory.ghosts_on_floor(m.ledger, m.depth)
         ghost_note = if List.is_empty(ghosts) { "" } else { "\nGhosts on floor: ${List.len(ghosts).to_str()} (history to inspect)" }
         hint =
-            if m.phase != "in_progress" { "${m.phase}  /  retry or reset  /  history  /  graph" }
-            else if m.turns == 0 { "V level   WASD step or hit\nX wait   Z heal   F freeze   history   graph" }
-            else { "WASD step/hit   X wait\nZ heal   F freeze   k opens >   history   graph" }
-        "${title}\n${stats}\n${bag}\n${board}\n${m.notice}${ghost_note}\n${hint}"
+            if m.inspect == "hint" { hint_text(m) }
+            else if m.phase != "in_progress" { "${m.phase}  Score ${score(m).to_str()}  /  next, retry or reset  /  history  /  graph" }
+            else if m.turns == 0 { "V level first (then [v] is down)   WASD/arrows/words step or hit\nX/Wait   Z/Tonic heal   F/Frost freeze   hint   history   graph" }
+            else { "WASD/arrows/words step/hit   X/Wait\nZ/Tonic heal   F/Frost freeze   hint   history   graph" }
+        "${title}\n${stats}\n${bag}\n${goal}${lantern}\n${board}\n${m.notice}${ghost_note}\n${hint}\n${buttons}"
     }
 }
 
@@ -640,4 +726,72 @@ expect {
         Str.contains(rec, "\"ghosts\":[")
 }
 expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+
+# Arcade aliases: words and declared buttons play the whole game to the
+# same win, canonicalised onto the identical tape/path/snapshot.
+expect {
+    words = List.concat(
+        List.concat(List.repeat("right", 10), List.repeat("down", 6)),
+        List.concat(List.repeat("left", 10), List.repeat("down", 6)),
+    )
+    played = List.fold(words, init(0), |m, c| update(m, 1, c))
+    played == escaped and played.path == escaped.path and snapshot(played) == snapshot(escaped)
+}
+expect {
+    labels = List.concat(
+        List.concat(List.repeat(">", 10), List.repeat("v", 6)),
+        List.concat(List.repeat("<", 10), List.repeat("v", 6)),
+    )
+    played = List.fold(labels, init(0), |m, c| update(m, 1, c))
+    played == escaped and restore(snapshot(played)) == played
+}
+expect {
+    alias = List.fold(["Right", "east", ">", "WAIT", "Frost"], init(0), |m, c| update(m, 1, c))
+    alias == play(init(0), "dddxf") and alias.path == "dddxf" and restore(snapshot(alias)) == alias and
+        update({ ..init(0), hp: 9 }, 1, "Tonic").hp == 12 and
+        update(init(0), 1, "level") == play(init(0), "v")
+}
+expect {
+    start = { ..init(0), pos: 24, turns: 1, path: "d" }
+    update(start, 1, "v") == update(start, 1, "s") and update(start, 1, "v").path == "ds" and
+        play(init(0), "v").difficulty == 3
+}
+
+# Reset/retry keep the chosen difficulty; next opens a new harder cave
+# only from a finished run, keeping ledger and profile.
+expect {
+    hard = play(init(0), "v")
+    reset = update(hard, 1, "reset")
+    retried = update({ ..escaped, difficulty: 3 }, 1, "retry")
+    reset.difficulty == 3 and reset.hp == 9 and reset.turns == 0 and reset.seed == 0 and
+        List.len(reset.ledger.attempts) == 0 and update(hard, 1, "restart") == reset and
+        retried.difficulty == 3 and retried.hp == 9 and List.len(retried.ledger.attempts) == 1
+}
+expect {
+    nxt = update(escaped, 1, "next")
+    dark = List.fold(List.repeat("x", 120), init(0), |m, key| update(m, 1, key))
+    after_loss = update(dark, 1, "Next")
+    nxt.phase == "in_progress" and nxt.seed == 17 and nxt.difficulty == 3 and nxt.hp == 9 and
+        nxt.turns == 0 and nxt.path == "" and snapshot(nxt) == "R110000173" and
+        List.len(nxt.ledger.attempts) == 1 and nxt.profile.currency == 70 and
+        update(init(0), 1, "next") == init(0) and
+        update({ ..escaped, difficulty: 3 }, 1, "next").difficulty == 3 and
+        after_loss.phase == "in_progress" and after_loss.seed == 17 and after_loss.difficulty == 3
+}
+
+# Live score, goal, lantern warning, declared buttons and contextual hint.
+expect {
+    start_view = view(init(0))
+    hinted = update(init(0), 1, "hint")
+    Str.contains(start_view, "[<][^][v][>] [Wait] [Tonic] [Frost] [Next] [Reset]") and
+        Str.contains(start_view, "Score 0") and Str.contains(start_view, "Goal: find k") and
+        Str.contains(view(play(init(0), "dd")), "Score 25") and
+        Str.contains(view({ ..init(0), key: Bool.True }), "Goal: reach the > stairs") and
+        Str.contains(view({ ..init(0), turns: 105 }), "Lantern low: 15 turns left") and
+        Str.contains(view(escaped), "[Next] for a new, harder cave") and
+        Str.contains(view(hinted), "Hint: find k") and update(hinted, 1, "hint") == init(0) and
+        update(init(0), 1, "?") == hinted and
+        Str.contains(view(update({ ..init(0), key: Bool.True }, 1, "hint")), "you have k") and
+        Str.contains(view(update({ ..init(0), hp: 3 }, 1, "hint")), "[Tonic] (Z) restores 6 HP")
+}
 

@@ -423,7 +423,17 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if command == "undo" and List.len(args) == 1 {
+        if List.is_empty(model.history) {
+            model
+        } else {
+            List.fold(List.drop_last(model.history, 1), fresh(model.seed, model.level, model.solution, cages_of(model), model.givens), |m, move| apply_move(m, move))
+        }
+    } else if command == "hint" and List.len(args) == 1 {
+        hint_move(model)
+    } else if command == "next" and List.len(args) == 1 {
+        if model.won { deal(model.seed + 1, if model.level < 3 { model.level + 1 } else { 3 }) } else { model }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { fresh(model.seed, model.level, model.solution, cages_of(model), model.givens) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", RocText.lowercase(List.get(args, 2) ?? "easy"))
@@ -435,6 +445,35 @@ update = |model, _player, raw| {
         shorthand(model, command)
     } else {
         apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+    }
+}
+
+## Live arcade score: 25 per correct non-given digit, -10 per mistake
+## (floored at zero), 500 for the solve.
+score : Model -> U64
+score = |model| {
+    correct = List.len(List.keep_if(RocList.range(0, 81), |i| (List.get(model.givens, i) ?? 0) == 0 and (List.get(model.cells, i) ?? 0) != 0 and (List.get(model.cells, i) ?? 0) == (List.get(model.solution, i) ?? 9)))
+    minus(correct * 25 + (if model.won { 500 } else { 0 }), model.mistakes * 10)
+}
+
+## Hint: place the solution digit in the selected cell when it is empty
+## or wrong, else the first such cell. Recorded as the canonical place.
+hint_move : Model -> Model
+hint_move = |model| {
+    if model.won {
+        model
+    } else {
+        needy = |i| (List.get(model.givens, i) ?? 0) == 0 and (List.get(model.cells, i) ?? 0) != (List.get(model.solution, i) ?? 9)
+        target =
+            if model.selected != no_cell and needy(model.selected) {
+                Ok(model.selected)
+            } else {
+                List.find_first(RocList.range(0, 81), needy)
+            }
+        match target {
+            Ok(i) => apply_move(model, "place ${(i / 9 + 1).to_str()} ${(i % 9 + 1).to_str()} ${(List.get(model.solution, i) ?? 0).to_str()}")
+            Err(_) => model
+        }
     }
 }
 
@@ -614,9 +653,9 @@ view = |model| {
     filled = List.len(List.keep_if(model.cells, |v| v != 0))
     status =
         if model.won {
-            "SOLVED in ${List.len(model.history).to_str()} moves with ${model.mistakes.to_str()} mistakes"
+            "SOLVED in ${List.len(model.history).to_str()} moves with ${model.mistakes.to_str()} mistakes - score ${score(model).to_str()} - type next"
         } else {
-            "Filled ${filled.to_str()}/81 - mistakes ${model.mistakes.to_str()} - moves ${List.len(model.history).to_str()}"
+            "Score ${score(model).to_str()} - filled ${filled.to_str()}/81 - mistakes ${model.mistakes.to_str()} - moves ${List.len(model.history).to_str()}"
         }
     selected_line =
         if model.selected == no_cell {
@@ -632,7 +671,7 @@ view = |model| {
             cage_text = "cage ${cage_label(k)} total ${target.to_str()} over ${size.to_str()} cells, ${progress.placed.to_str()} placed, ${minus(target, progress.placed).to_str()} to go in ${progress.open.to_str()} empty"
             "Selected row ${(model.selected / 9 + 1).to_str()} col ${(model.selected % 9 + 1).to_str()}: ${kind}; ${cage_text}"
         }
-    help = "select|clear <row> <col>, place|note <row> <col> <1-9>, 1-9 or 0 or n<1-9> on the selected cell, reset, new <seed> [easy|medium|hard]"
+    help = "[Undo] [Hint] [Next] [Reset] - select|clear <row> <col>, place|note <row> <col> <1-9>, 1-9 or 0 or n<1-9> on the selected cell, undo, hint, next, reset, new <seed> [easy|medium|hard]"
     Str.join_with(List.concat(List.concat(List.concat([title, header], lines), total_lines), [status, selected_line, help]), "\n")
 }
 
@@ -661,6 +700,7 @@ records = |model| RocJson.encode_or(
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "conflicts", value: RocJson.Array(List.map(conflicts(model.cells, cages_of(model)), |i| RocJson.Number(i.to_str()))) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         {
@@ -960,4 +1000,17 @@ expect {
 expect {
     g = deal(0, 1)
     Str.contains(records(play(g, solving_moves(g))), "\"outcome\":\"won\"") and Str.contains(view(g), "KILLER SUDOKU easy seed=0") and Str.contains(view(g), "Cage totals: a=")
+}
+
+## Arcade flow: hint places a correct digit, undo replays one move
+## shorter, next deals a harder puzzle only once solved.
+expect {
+    g = deal(2, 1)
+    hinted = update(g, 0, "hint")
+    List.len(hinted.history) == 1 and score(hinted) == 25 and update(hinted, 0, "undo") == g and update(g, 0, "next") == g and Str.contains(view(g), "[Hint]") and restore(snapshot(hinted)) == hinted
+}
+expect {
+    g = deal(2, 1)
+    done = List.fold(RocList.range(0, 81), g, |m, _i| update(m, 0, "hint"))
+    done.won and update(done, 0, "next").level == 2 and update(done, 0, "next").seed == 3 and !(update(done, 0, "undo").won)
 }

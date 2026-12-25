@@ -33,3 +33,12 @@ The `xml2` contrib extension (installed via `CREATE EXTENSION xml2;`) provides l
 1. **Prefer core SQL/XML (`XMLTABLE` and `xpath()`) for all new schemas**: core `XMLTABLE` handles namespaces, typed columns, and `FOR ORDINALITY` without `text`-based dynamic SQL injection hazards.
 2. **Audit `xml_valid()` callers**: the legacy name misleadingly suggests DTD/schema validation, whereas it only verifies XML syntax well-formedness.
 3. **Isolate XSLT dependencies**: if a legacy system depends solely on `xml2` for XSLT transformations, plan to move XSLT rendering into application/worker services before future PostgreSQL major releases remove `xml2`.
+- **Primary Source**: PostgreSQL Documentation, *Appendix F: `xml2` -- XPath querying and XSLT functionality*, https://www.postgresql.org/docs/current/xml2.html
+| Function Signature | Return Type | Semantics |
+| --- | --- | --- |
+| `xml_valid(document text)` | `boolean` | Alias for core `xml_is_well_formed()`; checks well-formedness only (not DTD/XSD schema validity). |
+| `xpath_string(document text, query text)` | `text` | Evaluates XPath expression and casts result to `text`. |
+| `xpath_number(document text, query text)` | `real` | Evaluates XPath expression and casts result to `real`. |
+| `xpath_bool(document text, query text)` | `boolean` | Evaluates XPath expression and casts result to `boolean`. |
+| `xpath_nodeset(document text, query text [, toptag text] [, itemtag text])` | `text` | Evaluates XPath and optionally wraps each matched node in `itemtag` and the whole set in `toptag` (empty string omits the tag). |
+| `xpath_list(document text, query text [, sep text])` | `text` | Concatenates multiple XPath values separated by `sep` (default `,`). |

@@ -34,8 +34,8 @@ Each seed shifts fault starting positions and quake schedules deterministically 
 - **Chain collapses & bracing**: When a quake fires, the shockwave travels along its vector and branches across orthogonally adjacent fracture veins (`%`), turning unbraced cells into cave-in rubble (`R`, costing 3 air to re-dig). Caught on a collapsing tile? You lose 6 air (fatal if air ≤ 6) and 10 extra structural integrity. Placing a brace (`B`) halts propagation through that tile and blocks downstream collapse. Braces tested by an aftershock lock in and can no longer be undone with `u`.
 - **Air economy**: Solid ground (`:`), miners, and air tanks cost 2 air to excavate; open tunnels (`.`) and waiting cost 1; rubble (`R`) costs 3. Air tanks (`T`) restore 12 air once. Reaching `H` with all 3 miners on your last breath counts.
 - **Structural integrity & medals**: Integrity starts at `100%` and drops `5%` per newly collapsed cell (`+10%` per cave-in hit on the player). Rescued stages earn:
-  - **Gold**: `braces_used ≤ par_braces`, `integrity ≥ 85%`, and `0` cave-ins
-  - **Silver**: `braces_used ≤ par_braces + 1` and `integrity ≥ 60%`
+  - **Gold**: `braces_used ≤ par_braces`, all par braces placed on quake hubs, `blocked_waves ≥ par_braces`, and `0` cave-ins (first-cycle waves fire before any brace can reach them, so integrity loss is unavoidable and no longer gates Gold)
+  - **Silver**: `braces_used ≤ par_braces + 1` and (at least one hub brace or `integrity ≥ 60%`)
   - **Bronze**: any other valid rescue
 - **Scoring**: `100 × saved + 25 × blocked_waves + rescue_bonus (100 + air + integrity) + medal_bonus (Gold 150 / Silver 75 / Bronze 25)`.
 
@@ -76,7 +76,7 @@ Declared in `app.toml`:
 
 Build and test commands (from `pkgs/id/`):
 
-- `roc test apps/faultline/game/main.roc` — runs the 52 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, and F1/F2 round-trips.
+- `roc test apps/faultline/game/main.roc` — runs the 54 inline `expect` tests in `game/Game.roc` covering classic evacuation, cascade determinism, live brace interception, undo locking, campaign progression, medals, responsive layout, and F1/F2 round-trips.
 - `apps/faultline/program/build.sh` — builds the `roc-world` target.
 - `apps/faultline/web/build.sh` — builds `web/faultline-web.wasm`.
 - `apps/faultline/stdio/build.sh` — builds the `roc-stdio` binary.

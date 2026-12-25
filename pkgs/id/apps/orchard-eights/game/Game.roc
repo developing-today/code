@@ -1,10 +1,11 @@
 # Wild eights among the orchard rows. Card = rank * 4 + suit.
 import kit.Tape
+import lib.RocJson
 
 Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
     hand : List(U64), fox : List(U64), stock : List(U64),
-    top : U64, active : U64, turn : U64, phase : Str, reply : Str,
+    top : U64, active : U64, turn : U64, phase : Str, reply : Str, points : U64, streak : U64,
 }
 
 Game := {}.{
@@ -82,11 +83,12 @@ number = |bytes, i| match List.get(bytes, i) {
 }
 
 # Break after eight cards so the terminal view stays compact.
-rack : List(U64), U64, U64 -> Str
-rack = |cards, pos, row| {
-    labels = List.map_with_index(cards, |card, i|
+rack : Model, U64 -> Str
+rack = |m, row| {
+    labels = List.map_with_index(m.hand, |card, i|
         if i / 8 != row { "" }
-        else if i == pos { ">${face(card)}" }
+        else if i == m.pos { ">${face(card)}" }
+        else if fits(m, card) { "*${face(card)}" }
         else { " ${face(card)}" }
     )
     List.fold(labels, "", |acc, label| "${acc}${label}")
@@ -109,7 +111,7 @@ init = |seed| {
         hand: List.map([0, 1, 2, 3, 4], |i| at(cards, i)),
         fox: List.map([5, 6, 7, 8, 9], |i| at(cards, i)),
         stock: List.drop_first(cards, 11), top: top, active: top % 4,
-        turn: 0, phase: "in_progress", reply: "You open",
+        turn: 0, phase: "in_progress", reply: "You open", points: 0, streak: 0,
     }
 }
 
@@ -162,22 +164,25 @@ commit = |m, key| {
         left = remove(m.hand, card)
         pos = if m.pos < List.len(left) { m.pos } else { 0 }
         active = if card / 4 == 8 { m.choice } else { card % 4 }
-        played = { ..next, hand: left, pos: pos, top: card, active: active }
+        streak = m.streak + 1
+        gained = 10 + (if card / 4 == 8 { 15 } else { 0 }) + (if streak >= 3 { 5 } else { 0 })
+        played = { ..next, hand: left, pos: pos, top: card, active: active, points: m.points + gained, streak: streak }
         if List.len(left) == 0 {
             { ..played, phase: "won", reply: "Basket empty" }
         } else { answer(played) }
     } else if key == "z" and blocked(m) {
         if List.len(m.stock) > 0 {
             drawn = List.append(m.hand, at(m.stock, 0))
-            answer({ ..next, hand: drawn, pos: List.len(m.hand), stock: List.drop_first(m.stock, 1) })
-        } else { answer(next) }
+            answer({ ..next, hand: drawn, pos: List.len(m.hand), stock: List.drop_first(m.stock, 1), streak: 0 })
+        } else { answer({ ..next, streak: 0 }) }
     } else { m }
 }
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     n = List.len(m.hand)
-    if key == "reset" { init(m.seed) }
+    if Str.starts_with(key, "{") { button(m, key) }
+    else if key == "reset" { init(m.seed) }
     else if m.phase != "in_progress" { m }
     else if key == "a" { { ..m, pos: (m.pos + n - 1) % n } }
     else if key == "d" { { ..m, pos: (m.pos + 1) % n } }
@@ -185,21 +190,50 @@ update = |m, _pid, key| {
     else { commit(m, key) }
 }
 
+# On-screen buttons: clicking a card selects it; the bottom row maps
+# to the same keys as the keyboard, so button play replays identically.
+button : Model, Str -> Model
+button = |m, raw| {
+    match RocJson.decode(raw) {
+        Ok(doc) => {
+            is_click = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release" and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
+            x = RocJson.get_number_u64_or(doc, "x", 255)
+            y = RocJson.get_number_u64_or(doc, "y", 255)
+            if !is_click {
+                m
+            } else if y >= 3 and y <= 5 {
+                pick = (y - 3) * 8 + x / 3
+                if pick < List.len(m.hand) { position(m, pick, m.choice) } else { m }
+            } else if y == 9 {
+                key = if x < 5 { "a" }
+                    else if x < 10 { "d" }
+                    else if x < 18 { "w" }
+                    else if x < 26 { "x" }
+                    else if x < 34 { "z" }
+                    else if x < 43 { "reset" }
+                    else { "" }
+                if key == "" { m } else { update(m, 1, key) }
+            } else { m }
+        }
+        Err(_) => m
+    }
+}
+
 score : Model -> U64
-score = |m| if m.phase == "won" { 100 + 10 * List.len(m.fox) + List.len(m.stock) } else { 0 }
+score = |m| m.points + (if m.phase == "won" { 100 + 10 * List.len(m.fox) + List.len(m.stock) } else { 0 })
 
 view : Model -> Str
 view = |m| {
-    title = "ORCHARD EIGHTS    Turn ${m.turn.to_str()}"
+    title = "ORCHARD EIGHTS    Turn ${m.turn.to_str()}  ${score(m).to_str()} pts"
     table = "Top ${face(m.top)}  Suit ${suit(m.active)}  Wild ${suit(m.choice)}"
-    stock = "Fox ${List.len(m.fox).to_str()}  Stock ${List.len(m.stock).to_str()}"
-    cards = "${rack(m.hand, m.pos, 0)}\n${rack(m.hand, m.pos, 1)}\n${rack(m.hand, m.pos, 2)}"
+    stock = "Fox ${List.len(m.fox).to_str()}${if List.len(m.fox) == 1 { " (one card!)" } else { "" }}  Stock ${List.len(m.stock).to_str()}  Streak ${m.streak.to_str()}"
+    cards = "${rack(m, 0)}\n${rack(m, 1)}\n${rack(m, 2)}"
     hint =
         if m.phase != "in_progress" { "${m.phase} +${score(m).to_str()}  reset" }
         else if blocked(m) { if List.len(m.stock) == 0 { "z pass" } else { "z draw" } }
         else if fits(m, at(m.hand, m.pos)) { "x play" }
         else { "Match rank/suit" }
-    "${title}\n${table}\n${stock}\n${cards}\n${m.reply}   ${hint}\na/d pick  w call suit for 8\nx play   z draw if blocked"
+    "${title}\n${table}\n${stock}\n${cards}\n${m.reply}   ${hint}\na/d or tap card  w call suit for 8  (* = playable)\nx play   z draw if blocked\n[<]  [>]  [suit]  [play]  [draw]  [reset]"
 }
 
 records : Model -> Str
@@ -253,7 +287,7 @@ expect play(won, "awdxxz") == won and update(won, 1, "reset") == init(0)
 expect restore("${snapshot(won)}xAA") == init(0)
 
 won = play(init(0), "xxxxx")
-expect won.turn == 5 and score(won) == 123 and List.len(won.fox) == 1 and won.hand == []
+expect won.turn == 5 and score(won) == 203 and List.len(won.fox) == 1 and won.hand == []
 expect play(init(0), "z") == init(0)
 expect play(init(0), "dx") == play(init(0), "d")
 expect play(init(0), "x").top == 9
@@ -267,3 +301,15 @@ expect {
     after = play({ ..m, hand: [33, 8], fox: [18, 19] }, "wx")
     after.active == 1 and after.top == 33 and List.len(after.fox) == 3
 }
+
+# Buttons: tapping a card selects it, the bottom row plays/draws/resets
+# exactly like the keys; other clicks do nothing.
+click_at : Str, Str -> Str
+click_at = |x, y| "{\"button\":\"primary\",\"environment\":\"android\",\"event\":\"release\",\"held_duration_ms\":100,\"is_click\":true,\"pointer_id\":0,\"type\":\"pointer\",\"x\":${x},\"y\":${y}}"
+expect update(init(0), 1, click_at("7", "3")).pos == 2
+expect update(init(0), 1, click_at("20", "9")) == play(init(0), "x")
+expect update(play(init(0), "x"), 1, click_at("37", "9")) == init(0)
+expect update(init(0), 1, click_at("7", "0")) == init(0)
+expect Str.contains(view(init(0)), "[play]") and Str.contains(view(init(0)), "pts")
+# Live points: a play scores at once, a wild scores extra, streak pays.
+expect play(init(0), "x").points == 10 and play(init(0), "xxxx").points == 50

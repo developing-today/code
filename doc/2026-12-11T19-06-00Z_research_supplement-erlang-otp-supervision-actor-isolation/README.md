@@ -57,3 +57,11 @@ Rust actor frameworks like `ractor` bring OTP-style typed actors, supervision li
 3. [Erlang/OTP stdlib: supervisor Module](https://www.erlang.org/doc/apps/stdlib/supervisor.html)
 4. [Erlang/OTP stdlib: gen_server Module](https://www.erlang.org/doc/apps/stdlib/gen_server.html)
 5. [slawlor/ractor: Rust Actor Framework](https://github.com/slawlor/ractor)
+- **Clean known-good state**: "Let It Crash" does *not* mean ignoring expected I/O errors; it means refusing to write defensive recovery code for corrupt internal invariants, instead letting the isolated worker exit and letting its supervisor restart it from a clean persisted checkpoint.
+- **`rest_for_one`**: Restart the failed child and all children started *after* it (ideal for ordered pipeline dependencies such as storage -> indexer -> query router).
+- **Restart intensity (`max_restarts` in `max_seconds`)**: If a child crashes faster than the configured budget, the supervisor stops thrashing and escalates failure to *its* parent supervisor.
+| OTP Concept | Purpose | Rust / Tokio Equivalent | Caveat in Rust |
+| --- | --- | --- | --- |
+| Share-nothing process | Isolate corrupt state | Owned task state + channels | Shared `Arc<Mutex<_>>` breaks isolation |
+| `one_for_one` / `rest_for_one` | Scoped restart topology | Supervisor loop + `JoinSet` / `ractor` | Requires explicit restart-intensity budget |
+| `gen_server` mailbox | Serialized state transitions | Bounded `mpsc` actor loop | Must bound queue size (BEAM mailboxes are unbounded by default) |

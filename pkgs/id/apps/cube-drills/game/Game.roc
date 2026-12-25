@@ -165,8 +165,12 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = Str.join_with(List.map(args, RocText.lowercase), " ")
-    if command == "restart" {
+    if command == "restart" or command == "reset" {
         if List.is_empty(model.answers) { model } else { init(model.seed) }
+    } else if command == "undo" or command == "z" {
+        undo_answer(model)
+    } else if command == "next" {
+        if finished(model) { init(model.seed + 1) } else { model }
     } else if List.len(args) == 2 and RocText.lowercase(List.get(args, 0) ?? "") == "new" {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => init(seed)
@@ -210,6 +214,24 @@ answer = |model, choice| {
         }
     }
 }
+
+## Undo replays the drill without its last answer, so score and
+## streaks are recomputed exactly.
+undo_answer : Model -> Model
+undo_answer = |model|
+    if List.is_empty(model.answers) { model }
+    else { List.fold(List.drop_last(model.answers, 1), init(model.seed), answer) }
+
+points : Model -> U64
+points = |model| model.score * 100 + model.best_streak * 25
+
+grade : Model -> Str
+grade = |model|
+    if !finished(model) { "-" }
+    else if model.score >= 10 { "S" }
+    else if model.score == 9 { "A" }
+    else if model.score >= pass_mark { "B" }
+    else { "C" }
 
 ## A primary click on the answer bar (row 0) picks an answer: x = 0 is no
 ## double, 1 is double/take and 2 is double/pass.
@@ -279,6 +301,16 @@ board_row = |label, counts| {
     "${label}${Str.join_with(cells, "")}  pips ${pips(counts).to_str()}"
 }
 
+## Race feedback that never reveals the answer: who leads on pips.
+race_line : Spot -> Str
+race_line = |spot| {
+    me = pips(spot.me)
+    opp = pips(spot.opp)
+    if me < opp { "Race: you lead by ${(opp - me).to_str()} pips - doubling territory, mind the take point." }
+    else if opp < me { "Race: they lead by ${(me - opp).to_str()} pips - a double needs more than the race." }
+    else { "Race: level on pips - the position, not the race, decides the cube." }
+}
+
 review_line : Model -> Str
 review_line = |model| {
     count = List.len(model.answers)
@@ -296,12 +328,12 @@ view : Model -> Str
 view = |model| {
     count = List.len(model.answers)
     total = List.len(model.order)
-    title = "CUBE DRILLS seed=${model.seed.to_str()} - score ${model.score.to_str()}/${count.to_str()} - streak ${model.streak.to_str()} (best ${model.best_streak.to_str()})"
+    title = "CUBE DRILLS seed=${model.seed.to_str()} - score ${model.score.to_str()}/${count.to_str()} - ${points(model).to_str()} pts - streak ${model.streak.to_str()} (best ${model.best_streak.to_str()})"
     bar = "[ nd ] [ dt ] [ dp ]   no double / double, take / double, pass"
     body =
         if finished(model) {
             verdict = if model.score >= pass_mark { "PASSED" } else { "NOT PASSED" }
-            ["DRILL OVER: ${verdict} with ${model.score.to_str()}/${total.to_str()} right (pass mark ${pass_mark.to_str()}), best streak ${model.best_streak.to_str()}"]
+            ["DRILL OVER: ${verdict} grade ${grade(model)} with ${model.score.to_str()}/${total.to_str()} right (pass mark ${pass_mark.to_str()}), best streak ${model.best_streak.to_str()}, ${points(model).to_str()} pts"]
         } else {
             spot = current_spot(model)
             [
@@ -309,9 +341,10 @@ view = |model| {
                 "         6  5  4  3  2  1",
                 board_row("Them:  ", spot.opp),
                 board_row("You:   ", spot.me),
+                race_line(spot),
             ]
         }
-    help = "nd | dt | dp (or: no double, take, pass), restart, new <seed>"
+    help = "[nd] [dt] [dp] answer  [Undo]  [Next] after drill  [Restart]  new <seed>"
     Str.join_with(List.concat(List.concat([bar, title], body), [review_line(model), help]), "\n")
 }
 
@@ -551,4 +584,16 @@ expect {
     m0 = init(6)
     played = update(m0, 0, "nd")
     update(played, 0, "restart") == m0 and update(played, 0, "new 8") == init(8)
+}
+
+# Lane SF: undo/next/points/grade/race/buttons.
+expect {
+    m0 = init(6)
+    played = update(m0, 0, "nd")
+    done = play(m0, right_answers(m0))
+    update(played, 0, "undo") == m0 and update(m0, 0, "undo") == m0
+    and update(done, 0, "next") == init(7) and update(m0, 0, "next") == m0
+    and points(done) == 1250 and grade(done) == "S"
+    and Str.contains(view(m0), "[Undo]") and Str.contains(view(m0), "Race:")
+    and Str.contains(view(done), "grade S")
 }

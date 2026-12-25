@@ -29,3 +29,12 @@ In Rust, the `..` and `..=` operators construct instances of six distinct `std::
 2. **Low Precedence of `..` and `..=`**: Range operators have lower precedence than arithmetic, comparison, and boolean operators, so `a + 1..b + 1` parses as `(a + 1)..(b + 1)`, whereas method calls require parentheses such as `(0..10).contains(&x)`.
 3. **Pattern vs. Expression Context**: In patterns, `a..=b`, `a..b`, `a..`, `..b`, and `..=b` are range patterns rather than `std::ops` structs; `..` alone in struct/tuple/slice patterns is a rest pattern, not `RangeFull`.
 4. **Generic API Design**: Library functions accepting ranges (e.g., query windows, sub-slice spans, BTree range scans) should accept `impl RangeBounds<T>` rather than concrete `Range<T>` so callers can pass any of the six expression forms or explicit `(Bound<T>, Bound<T>)` tuples.
+- **Primary Source**: The Rust Reference, *Range expressions* (`[expr.range]`), https://doc.rust-lang.org/reference/expressions/range-expr.html
+| Grammar Production | Syntax | Standard Library Type | Mathematical Interval |
+| --- | --- | --- | --- |
+| `RangeExpr` | `start..end` | `std::ops::Range<T>` | `start <= x < end` |
+| `RangeFromExpr` | `start..` | `std::ops::RangeFrom<T>` | `start <= x` |
+| `RangeToExpr` | `..end` | `std::ops::RangeTo<T>` | `x < end` |
+| `RangeFullExpr` | `..` | `std::ops::RangeFull` | all `x` (unbounded) |
+| `RangeInclusiveExpr` | `start..=end` | `std::ops::RangeInclusive<T>` | `start <= x <= end` |
+| `RangeToInclusiveExpr` | `..=end` | `std::ops::RangeToInclusive<T>` | `x <= end` |

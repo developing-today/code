@@ -158,17 +158,20 @@ proptest! {
         let copied = opts;
         prop_assert_eq!(opts, copied);
         prop_assert_eq!(opts.kitty_keyboard, kitty_keyboard);
-        prop_assert!(!format!("{opts:?}").is_empty());
+        let opts_debug = format!("{opts:?}");
+        prop_assert!(!opts_debug.is_empty());
 
         let direct = SshTunnelProtocol::with_port(port);
-        prop_assert!(!format!("{direct:?}").is_empty());
+        let direct_debug = format!("{direct:?}");
+        prop_assert!(!direct_debug.is_empty());
 
         let (deferred, cell) = SshTunnelProtocol::deferred();
         prop_assert!(cell.get().is_none());
         prop_assert_eq!(cell.set(port), Ok(()));
         prop_assert_eq!(cell.get().copied(), Some(port));
         prop_assert_eq!(cell.set(other_port), Err(other_port));
-        prop_assert!(!format!("{deferred:?}").is_empty());
+        let deferred_debug = format!("{deferred:?}");
+        prop_assert!(!deferred_debug.is_empty());
     }
 }
 

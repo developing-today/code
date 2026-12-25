@@ -39,3 +39,8 @@ This supplement synthesizes OpenTelemetry Span Events and Span Links semantics, 
 
 - [Traces -- OpenTelemetry Documentation](https://opentelemetry.io/docs/concepts/signals/traces/)
 - [Instrumentation (Span Events & Span Links) -- OpenTelemetry Documentation](https://opentelemetry.io/docs/languages/js/instrumentation/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Broken or arbitrarily single-parented batch consumer traces | Assigning the first message's `SpanContext` as the batch span's parent and dropping all other messages' contexts | Start the batch consumer as a new root span and attach every consumed message's `SpanContext` as a **Span Link** |
+| High-cardinality span explosion from minor milestones | Creating child spans for sub-microsecond in-process events or retries | Record point-in-time milestones and retries as **Span Events** on the enclosing span instead of spawning child spans |
+| Unbounded span memory growth in long-running workers | Attaching thousands of Span Events or Span Links to a single long-lived span | Respect SDK `SpanLimits` (`max_events`, `max_links`) and keep spans scoped to bounded units of work |

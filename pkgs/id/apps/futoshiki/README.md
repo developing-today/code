@@ -21,6 +21,8 @@ A refused command changes nothing and says why, for example `ERROR: given_cell r
 | `clear <row> <col>`          | Empty a cell                                            |
 | `pencil <row> <col> <digit>` | Turn a pencil mark on or off; `p` is short for it       |
 | `hint`                       | Fill the first cell, row by row, that is empty or wrong |
+| `undo`                       | Take back the last set, clear or hint        |
+| `next`                       | Deal the next puzzle once this one is solved |
 | `check`                      | List the cells in conflict, or count the empty ones     |
 | `new [seed]`                 | Start puzzle seed 1 to 1000000, or the next seed        |
 | `restart`                    | Start the same seed again                               |
@@ -30,7 +32,7 @@ Rows and columns are numbered 1 to 5 from the top left.
 
 ## Records and saves
 
-Records carry the puzzle and view numbers, the grid in the notation above, the cells, the givens, the pencil marks, the conflicts, the move and hint counts, the journal and an `app_result` whose outcome is `solved` or `in_progress`. Records never carry the solution.
+A live arcade score (100 a filled cell, 50 off a conflict cell, 150 off a hint, 500 for the solve) and a button row show in the view; solving reports the score and a grade by hints taken (S/A/B/C). Records carry the puzzle and view numbers, the grid in the notation above, the cells, the givens, the pencil marks, the conflicts, the move and hint counts, the journal and an `app_result` whose outcome is `solved` or `in_progress`. Records never carry the solution.
 
 A snapshot holds the seed, the puzzle and view, the cells, the pencil marks, the counts and the journal. A restore rebuilds the puzzle from the bank. It refuses a snapshot with a cell that is not a digit or `.`, a change to a given or a pencil mark outside 1 to 5, and starts seed 1 instead.
 

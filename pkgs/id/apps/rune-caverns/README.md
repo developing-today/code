@@ -6,12 +6,22 @@ lantern burns out. Escape quickly or take a detour for more treasure.
 
 | Control | Action                                                     |
 | ------- | ---------------------------------------------------------- |
-| V       | Choose Easy, Normal or Hard before taking a turn           |
-| WASD    | Walk, pick up an item or strike a neighboring foe          |
-| X       | Wait for enemies to approach                               |
-| Z       | Drink a tonic and recover up to six HP                     |
-| F       | Spend a frost rune to stop enemies for the next five turns |
-| reset   | Restart the same seed at Normal                            |
+| V / level | Choose Easy, Normal or Hard before taking a turn         |
+| WASD, arrows, words | Walk, pick up an item or strike a neighboring foe. `< ^ v >`, `left/up/down/right`, `west/north/south/east` all work (`v` is down once the first turn is taken); case does not matter |
+| X / Wait | Wait for enemies to approach                              |
+| Z / Tonic | Drink a tonic and recover up to six HP                   |
+| F / Frost | Spend a frost rune to stop enemies for the next five turns |
+| hint / ? | Toggle a contextual hint (goal, low HP, nearby foes, lantern) |
+| next    | After a win or loss, open a new cave one difficulty harder (Hard stays Hard), keeping history and unlocks. No-op mid-run |
+| reset   | Restart the same seed at the chosen difficulty             |
+
+The view declares a button row —
+`[<][^][v][>] [Wait] [Tonic] [Frost] [Next] [Reset] [Hint]` — which the
+host controls deck, text box and Quake terminal drive directly. It also
+shows the live Score, the current goal (find **k**, then reach **>**),
+and a lantern warning once 40 or fewer turns remain. Arrow/word/button
+input is canonicalised to the WASD/X/Z/F tape keys before recording, so
+snapshots and replay are identical however a move was entered.
 
 The hero **@** can cross water **~** for one HP. Walls **#** block
 movement. Collect gold **$**, tonics **!**, frost runes **\*** and the
@@ -39,13 +49,16 @@ permissions in `app.toml`.
 
 | Command                            | Action                                                                                                                                                                  |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `retry`                            | Start a fresh run on the same seed while keeping ledger history, ghosts, shards, and unlocks                                                                            |
+| `retry`                            | Start a fresh run on the same seed at the same difficulty while keeping ledger history, ghosts, shards, and unlocks                                                  |
+| `next`                             | After a win or loss, start a new seed one difficulty harder while keeping ledger history, ghosts, shards, and unlocks                                                   |
 | `history`                          | Toggle the run history, death ghosts, meta-currency, heat, and unlocks panel                                                                                            |
 | `graph`                            | Toggle ID-graph JSONL / operation export for attempts, floor ghosts, and profile                                                                                        |
 | `heat <0-20>`                      | Select an unlocked ascension/heat level before taking a turn                                                                                                            |
 | `unlock <class\|relic\|perk> <id>` | Spend shards on catalog unlocks (`relic iron-tonic` 20, `relic gold-compass` 35, `perk lantern-oil` 25, `perk frost-sigil` 30, `class spelunker` 40, `class warden` 60) |
 
-`reset` continues to perform a full clean reset to `init(seed)`.
+`reset` performs a clean reset of the same seed at the chosen difficulty
+(ledger/profile cleared, unlike `retry`/`next`). Legacy snapshots restore
+unchanged: aliases never enter the recorded path.
 `records` preserves all existing fields (including `app_result`) and adds:
 
 - `run_history`: `id.roguelike.ledger/v1` JSON ledger of all attempts.
@@ -60,7 +73,7 @@ permissions in `app.toml`.
 `app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"`,
 `route = "/rune-caverns"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]`
-(`game/Game.roc` contains 26 `expect` tests).
+(`game/Game.roc` contains 33 `expect` tests).
 
 ```sh
 roc test game/main.roc

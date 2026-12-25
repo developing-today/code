@@ -9,7 +9,8 @@ ends; `tick` and `step N` (up to 1000) move the clock without a host.
 Judging uses the tick count only:
 
 - **Perfect:** within one tick of the beat, 300 points.
-- **Good:** within three ticks, 100 points.
+- **Good:** within three ticks, 100 points, reported as **early** or **late** so you can correct your timing.
+- **Stray:** tapping a lane with no note due breaks your combo, so mashing every lane cannot farm hits.
 - **Miss:** a note more than three ticks past the line. A miss resets the combo.
 - **Combo:** each hit in a row adds a tenth to the points of the next, up to four times.
 

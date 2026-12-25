@@ -28,3 +28,6 @@ A `TupleIndexingExpression` accesses a field of a tuple or tuple struct using do
 
 - When designing macro rules that emit tuples from variadic repetitions, always handle the 1-element case with a trailing comma (`($e,)`) so single-element invocations do not silently collapse into grouped expressions.
 - For chained nested tuple indexing (`x.0.1`), note that Rust's lexer tokenizes `0.1` as a float literal; insert whitespace or parentheses (`(x.0).1`) so the parser sees two tuple-index projections.
+  - The Rust Reference, *Tuple expressions*: https://doc.rust-lang.org/reference/expressions/tuple-expr.html
+  - The Rust Reference, *Expressions*: https://doc.rust-lang.org/reference/expressions.html
+  - The Rust Reference, *Syntax Index*: https://doc.rust-lang.org/reference/syntax-index.html

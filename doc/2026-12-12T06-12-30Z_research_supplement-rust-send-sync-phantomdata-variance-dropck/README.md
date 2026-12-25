@@ -58,3 +58,10 @@ the entire future `!Send` and fails to compile under `tokio::spawn`.
    wrapping `NonNull<T>` or FFI handles, pair explicit `Send`/`Sync` bounds with
    the matching `PhantomData` pattern from the Rustonomicon table and document
    the thread-safety invariant in a `// SAFETY:` comment.
+| `PhantomData` Pattern | Variance over `T` / `'a` | Auto-Traits (`Send`/`Sync`) | Typical Use Case |
+| --- | --- | --- | --- |
+| `PhantomData<T>` | Covariant over `T` | Inherited from `T` | Owned logical `T` (also informs `dropck`) |
+| `PhantomData<&'a T>` | Covariant over `'a`, `T` | Inherited from `&'a T` | Shared borrow without direct reference field |
+| `PhantomData<&'a mut T>` | Covariant `'a`, Invariant `T` | Inherited from `&'a mut T` | Mutable borrow wrapper |
+| `PhantomData<fn(T) -> T>` | Invariant over `T` | Always `Send + Sync` | Invariance without owning `T` or altering `Send`/`Sync` |
+| `PhantomData<*const T>` | Covariant over `T` | `!Send` and `!Sync` | Explicitly opting out of `Send`/`Sync` |

@@ -17,6 +17,9 @@ Undo : { from : U64, dir : U64, n : U64 }
 Command : [
     Reset,
     NewPuzzle,
+    NextPuzzle,
+    Hint,
+    Arrow(U64),
     Pick(U64),
     Choose(U64),
     Deselect,
@@ -37,6 +40,7 @@ Model : {
     selected : U64,
     undo : List(Undo),
     moves : U64,
+    hints : U64,
     won : Bool,
     message : Str,
     history : List(Str),
@@ -75,7 +79,7 @@ no_cell : U64
 no_cell = 49
 
 help_line : Str
-help_line = "A1 then A5 (or a click on each) cycles a bridge, bridge A1 A5 2, clear A1 A5, select A1, deselect, undo, new, reset"
+help_line = "A1 then A5 (or a click on each) cycles a bridge, bridge A1 A5 2, clear A1 A5, select A1, arrows/WASD cycle from the selected island, hint (-150), undo, next, new, reset"
 
 intro : Str
 intro = "Join the islands with bridges in rows and columns, at most two between a pair and never crossing, so each island has its number of bridges and every island links up."
@@ -108,6 +112,7 @@ puzzle_model = |seed, puzzle| {
         selected: no_cell,
         undo: [],
         moves: 0,
+        hints: 0,
         won: Bool.False,
         message: intro,
         history: [],
@@ -331,6 +336,36 @@ pieces_of = |model| pieces(islands_of(model), model.right, model.down)
 solved : Model -> Bool
 solved = |model| done_count(model) == island_count(model) and pieces_of(model) == 1
 
+## Islands carrying more bridges than their number.
+over_cells : Model -> List(U64)
+over_cells = |model| {
+    deg = degrees_of(model)
+    List.keep_if(all_cells, |c| at(model.numbers, c) > 0 and at(deg, c) > at(model.numbers, c))
+}
+
+## Live score: a 1000 purse, 100 per island met, 500 for solving, less
+## 5 per bridge change, 150 per hint and 50 per island over its number.
+score : Model -> U64
+score = |model| {
+    bonus = if model.won { 500 } else { 0 }
+    earned = 1000 + done_count(model) * 100 + bonus
+    penalty = model.moves * 5 + model.hints * 150 + List.len(over_cells(model)) * 50
+    if earned > penalty { earned - penalty } else { 0 }
+}
+
+## A warning for the current conflicts, or "" when there are none.
+warning_text : Model -> Str
+warning_text = |model| {
+    over = over_cells(model)
+    if List.len(over) > 0 {
+        "Warning: over count at ${Str.join_with(List.map(over, |c| cell_name(c)), " ")}."
+    } else if !model.won and done_count(model) == island_count(model) and pieces_of(model) > 1 {
+        "Warning: every number met but ${pieces_of(model).to_str()} pieces; bridges must link all islands."
+    } else {
+        ""
+    }
+}
+
 ## The bridge slot joining a and b, read from the lower-numbered one, or to
 ## equal to no_cell when they are not neighbouring islands.
 slot : Model, U64, U64 -> Slot
@@ -371,7 +406,9 @@ set_bridge = |model, s, n| {
         if solved(placed) {
             { ..placed, won: Bool.True, message: "Solved in ${placed.moves.to_str()} moves." }
         } else {
-            { ..placed, message: "${cell_name(s.from)} to ${cell_name(s.to)} now has ${word}." }
+            warn = warning_text(placed)
+            suffix = if warn == "" { "" } else { " ${warn}" }
+            { ..placed, message: "${cell_name(s.from)} to ${cell_name(s.to)} now has ${word}.${suffix}" }
         }
     }
 }
@@ -405,6 +442,32 @@ pick = |model, c| {
     }
 }
 
+HintMove : { from : U64, dir : U64, to : U64, n : U64 }
+
+## The first bridge slot, in reading order, whose count differs from the
+## hidden network and can be set to the network's count right now, or to
+## equal to no_cell when there is none. One always exists while unsolved:
+## removing a wrong bridge never crosses, and any bridge crossing a network
+## bridge is itself a wrong bridge waiting to be removed. Each hint fixes
+## one slot for good, so repeating hint solves the puzzle.
+hint_move : Model -> HintMove
+hint_move = |model| {
+    isl = islands_of(model)
+    List.fold(all_cells, { from: no_cell, dir: 0, to: no_cell, n: 0 }, |found, c|
+        List.fold([0, 1], found, |acc, dir| {
+            answer = if dir == 0 { at(model.answer_right, c) } else { at(model.answer_down, c) }
+            current = if dir == 0 { at(model.right, c) } else { at(model.down, c) }
+            to = next_island(isl, c, dir)
+            if acc.to != no_cell or !is_island(isl, c) or to == no_cell or answer == current {
+                acc
+            } else if set_bridge(model, { from: c, dir: dir, to: to }, answer) == model {
+                acc
+            } else {
+                { from: c, dir: dir, to: to, n: answer }
+            }
+        }))
+}
+
 # --- commands --------------------------------------------------------------------
 
 update : Model, U64, Str -> Model
@@ -428,6 +491,45 @@ apply = |model, command| match command {
         fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
         { ..fresh, message: "New puzzle." }
     }
+    NextPuzzle => {
+        fresh = puzzle_model(model.seed, model.puzzle + 1)
+        { ..fresh, message: "Next puzzle." }
+    }
+    Hint =>
+        if model.won {
+            model
+        } else {
+            mv = hint_move(model)
+            if mv.to == no_cell {
+                model
+            } else {
+                placed = set_bridge(model, { from: mv.from, dir: mv.dir, to: mv.to }, mv.n)
+                if placed == model {
+                    model
+                } else {
+                    word = if mv.n == 0 { "no bridge" } else if mv.n == 1 { "1 bridge" } else { "2 bridges" }
+                    warn = warning_text(placed)
+                    suffix = if placed.won {
+                        " Solved in ${placed.moves.to_str()} moves."
+                    } else if warn == "" {
+                        ""
+                    } else {
+                        " ${warn}"
+                    }
+                    { ..placed, hints: model.hints + 1, message: "Hint (-150): ${cell_name(mv.from)} to ${cell_name(mv.to)} set to ${word}.${suffix}" }
+                }
+            }
+        }
+    Arrow(dir) =>
+        if model.won {
+            model
+        } else if model.selected == no_cell {
+            first = List.fold(all_cells, no_cell, |acc, c| if acc == no_cell and at(model.numbers, c) > 0 { c } else { acc })
+            choose(model, first)
+        } else {
+            s = slot(model, model.selected, next_island(islands_of(model), model.selected, dir))
+            set_bridge(model, s, (bridge_at(model, s) + 1) % 3)
+        }
     Pick(c) => pick(model, c)
     Choose(c) => choose(model, c)
     Deselect => deselect(model)
@@ -457,6 +559,8 @@ apply = |model, command| match command {
 canonical : Model, Command, Model -> Str
 canonical = |before, command, next| match command {
     NewPuzzle => "new"
+    NextPuzzle => "next"
+    Hint => "hint"
     UndoLast => "undo"
     Reset => "reset"
     Invalid => ""
@@ -512,23 +616,37 @@ parse_command = |raw| {
         cell = |i| parse_cell(word(i))
         if Str.starts_with(text, "{") {
             event(raw)
-        } else if text == "reset" {
+        } else if text == "reset" or text == "restart" or text == "r" or text == "[reset]" {
             Reset
-        } else if text == "new" {
+        } else if text == "new" or text == "new puzzle" {
             NewPuzzle
-        } else if text == "undo" {
+        } else if text == "next" or text == "next puzzle" or text == "continue" or text == "n" or text == "[next]" {
+            NextPuzzle
+        } else if text == "hint" or text == "h" or text == "?" or text == "[hint]" {
+            Hint
+        } else if text == "undo" or text == "u" or text == "[undo]" {
             UndoLast
-        } else if text == "deselect" {
+        } else if text == "deselect" or text == "esc" or text == "escape" or text == "cancel" {
             Deselect
+        } else if text == "right" or text == "arrowright" or text == "east" or text == "d" or text == "→" {
+            Arrow(0)
+        } else if text == "down" or text == "arrowdown" or text == "south" or text == "s" or text == "↓" {
+            Arrow(1)
+        } else if text == "left" or text == "arrowleft" or text == "west" or text == "a" or text == "←" {
+            Arrow(2)
+        } else if text == "up" or text == "arrowup" or text == "north" or text == "w" or text == "↑" {
+            Arrow(3)
         } else if count == 1 and cell(0) != no_cell {
             Pick(cell(0))
-        } else if count == 2 and word(0) == "select" and cell(1) != no_cell {
+        } else if count == 2 and (word(0) == "select" or word(0) == "pick" or word(0) == "choose") and cell(1) != no_cell {
             Choose(cell(1))
         } else if count == 2 and cell(0) != no_cell and cell(1) != no_cell {
             Cycle(cell(0), cell(1))
-        } else if count == 3 and word(0) == "clear" and cell(1) != no_cell and cell(2) != no_cell {
+        } else if count == 3 and (word(0) == "toggle" or word(0) == "cycle") and cell(1) != no_cell and cell(2) != no_cell {
+            Cycle(cell(1), cell(2))
+        } else if count == 3 and (word(0) == "clear" or word(0) == "remove" or word(0) == "unlink") and cell(1) != no_cell and cell(2) != no_cell {
             SetBridge(cell(1), cell(2), 0)
-        } else if count == 4 and word(0) == "bridge" and cell(1) != no_cell and cell(2) != no_cell and count_code(word(3)) <= 2 {
+        } else if count == 4 and (word(0) == "bridge" or word(0) == "link" or word(0) == "set") and cell(1) != no_cell and cell(2) != no_cell and count_code(word(3)) <= 2 {
             SetBridge(cell(1), cell(2), count_code(word(3)))
         } else {
             Invalid
@@ -597,7 +715,9 @@ view : Model -> Str
 view = |model| {
     state = if model.won { "solved" } else { "solving" }
     title = "HASHI BRIDGES 7x7  seed=${model.seed.to_str()}  puzzle ${model.puzzle.to_str()}  ${state}"
-    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status_line(model)}\n${model.message}\n${help_line}"
+    warn = warning_text(model)
+    warn_part = if warn == "" { "" } else { "\n${warn}" }
+    "${title}\n${Str.join_with(grid_lines(model), "\n")}\n${status_line(model)}\nScore ${score(model).to_str()} · Hints ${model.hints.to_str()}${warn_part}\n${model.message}\n${help_line}\n[Hint] [Undo] [Next] [Reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -637,6 +757,8 @@ records = |model| {
         { key: "bridge_count", value: RocJson.Number(bridge_count(model).to_str()) },
         { key: "pieces", value: RocJson.Number(pieces_of(model).to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "board", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
@@ -753,4 +875,28 @@ expect {
 expect {
     m = init(0)
     List.all(["", "h1", "a8", "bridge", "bridge a1 a5 3", "bridge a1 a5", "clear a1 a5", "a1 a2", "a1 d3", "a1 a1", "undo", "reset", "fly", "deselect", "select a2", "b3 g3", "a2", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":2,\"y\":1}"], |bad| update(m, 0, bad) == m)
+}
+
+# Each hint fixes one bridge slot toward the hidden network for 150 points,
+# so repeating hint solves seed 0 in its 13 slots; next then deals puzzle+1.
+# Hint and next replay from the snapshot tape exactly.
+expect {
+    m = List.fold(count_to(40), init(0), |acc, _i| update(acc, 0, "hint"))
+    nxt = update(m, 0, "next")
+    m.won and m.hints == 13 and m.moves == 13 and score(m) == 685 and List.all(m.history, |h| h == "hint") and restore(snapshot(m)) == m and !nxt.won and nxt.puzzle == m.puzzle + 1 and nxt.hints == 0 and nxt.moves == 0 and update(m, 0, "[next]") == nxt and update(m, 0, "continue") == nxt and restore(snapshot(nxt)) == nxt
+}
+
+# Aliases normalize to the canonical tape, arrows cycle from the selected
+# island, and undo takes back a hinted bridge without refunding the hint.
+expect {
+    m = play(0, ["h", "u"])
+    a = play(0, ["a1", "right"])
+    m.history == ["hint", "undo"] and m.hints == 1 and bridge_count(m) == 0 and score(m) == 845 and restore(snapshot(m)) == m and a.history == ["select A1", "bridge A1 A5 1"] and play(0, ["select a1", "d"]) == a and restore(snapshot(a)) == a
+}
+
+# Over-count islands warn in the message and view, and the live score and
+# hint count reach the view footer and the public records.
+expect {
+    m = play(0, ["bridge a1 a5 2", "bridge a1 d1 1"])
+    score(m) == 940 and Str.contains(m.message, "Warning: over count at A1.") and Str.contains(view(m), "Score 940") and Str.contains(view(m), "[Hint] [Undo] [Next] [Reset]") and Str.contains(records(m), "\"score\":940") and Str.contains(records(m), "\"hints\":0") and restore(snapshot(m)) == m
 }

@@ -120,9 +120,25 @@ advance = |m| {
     }
 }
 
+# Arrow glyphs / words from on-screen buttons normalize to tape keys.
+normalize : Str -> Str
+normalize = |key|
+    if key == "^" or key == "up" { "w" }
+    else if key == "<" or key == "left" { "a" }
+    else if key == "v" or key == "down" { "s" }
+    else if key == ">" or key == "right" { "d" }
+    else if key == "gate" or key == "toggle" or key == "enter" or key == " " { "x" }
+    else if key == "night" or key == "advance" { "z" }
+    else { key }
+
+score : Model -> U64
+score = |m| 10 * m.night + (if m.phase == "survived" { 100 + total(m.tanks) + m.basin } else { 0 })
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
+update = |m, _pid, raw_key| {
+    key = normalize(raw_key)
     if key == "reset" { init(m.shift) }
+    else if key == "next" and m.phase == "survived" { init(m.shift + 1) }
     else if m.phase != "in_progress" { m }
     else if key == "w" and m.pos >= 2 { { ..m, pos: m.pos - 2 } }
     else if key == "s" and m.pos < 2 { { ..m, pos: m.pos + 2 } }
@@ -134,6 +150,7 @@ update = |m, _pid, key|
     }
     else if key == "z" { advance(m) }
     else { m }
+}
 
 gate : Model, List(U64), U64 -> Str
 gate = |m, flow, p| {
@@ -154,23 +171,27 @@ view : Model -> Str
 view = |m| {
     rain = weather(m)
     flow = if m.phase == "in_progress" { route({ ..m, basin: m.basin + rain }) } else { [0, 0, 0, 0] }
-    title = "CISTERN KEEP   ${m.night.to_str()}/12 nights"
+    title = "CISTERN KEEP   ${m.night.to_str()}/12 nights   SCORE ${score(m).to_str()}"
     header = "Rain +${rain.to_str()}   Basin ${m.basin.to_str()}/2   Spill ${m.spilled.to_str()}"
     row = |p| {
         gates = "${gate(m, flow, p)}    ${gate(m, flow, p + 1)}"
         bars = "${gauge(amount(m.tanks, p))}   ${gauge(amount(m.tanks, p + 1))}"
         "${gates}\n${bars}"
     }
+    danger = List.fold(sites, "", |first, p|
+        if first == "" and amount(m.tanks, p) + amount(flow, p) < need(m, p) { name(p) } else { first }
+    )
     report =
-        if m.phase == "dry" { "${m.dry} went dry!  reset to retry" }
-        else if m.phase == "survived" { "Keep saved!  reset to play again" }
+        if m.phase == "dry" { "${m.dry} went dry!  [reset] to retry" }
+        else if m.phase == "survived" { "Keep saved!  [next] new schedule  [reset] replay" }
+        else if danger != "" { "DANGER: ${danger} goes dry tonight - open its gate!" }
         else if m.night == 11 { "Final night! Pay all four draws." }
         else {
             next = name(busy(m.shift, m.night + 1))
             "Next double draw at ${next}"
         }
     rules = "+in -draw   v open   - shut\nSplit up to 6 evenly. Tanks hold 9.\nStock 5 each for nights 9-12."
-    "${title}\n${header}\n${row(0)}\n${row(2)}\n${report}\n${rules}\nWASD select   X gate   Z next night"
+    "${title}\n${header}\n${row(0)}\n${row(2)}\n${report}\n${rules}\n[^][<][v][>] select   [X gate]   [Z next night]   [reset]"
 }
 
 layout : Model, U64, U64 -> Str
@@ -181,10 +202,9 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 records : Model -> Str
 records = |m| {
-    bonus = if m.phase == "survived" { 100 + total(m.tanks) + m.basin } else { 0 }
-    score = 10 * m.night + bonus
+    pts = score(m)
     summary = "Cistern Keep ${m.phase} after ${m.night.to_str()} nights, ${m.drawn.to_str()} drawn"
-    result = "{\"app_id\":\"cistern-keep\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${score.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"${summary}\"}"
+    result = "{\"app_id\":\"cistern-keep\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${pts.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"${summary}\"}"
     levels = "\"mill\":${amount(m.tanks, 0).to_str()},\"port\":${amount(m.tanks, 1).to_str()},\"hall\":${amount(m.tanks, 2).to_str()},\"farm\":${amount(m.tanks, 3).to_str()}"
     ledger = "\"basin\":${m.basin.to_str()},\"rain\":${m.rain.to_str()},\"spilled\":${m.spilled.to_str()},\"drawn\":${m.drawn.to_str()}"
     "{\"night\":${m.night.to_str()},\"gates\":${m.gates.to_str()},\"dry\":\"${m.dry}\",${levels},${ledger},\"app_result\":${result}}"
@@ -295,6 +315,9 @@ expect {
     restore(snapshot(pending)) == pending and play(restore(snapshot(pending)), "zxdxzxsxzxaxzzzzz") == saved
 }
 expect List.len(Str.to_utf8(snapshot(saved))) == 30 and restore(snapshot(saved)) == saved
+expect play(init(0), ">x") == play(init(0), "dx") and update(init(0), 1, "gate") == play(init(0), "x")
+expect update(saved, 1, "next") == init(1) and Str.contains(view(saved), "[next]")
+expect Str.contains(view({ ..init(0), tanks: [0, 4, 4, 4] }), "DANGER: Mill") and Str.contains(view(saved), "SCORE 224")
 expect restore("C21100") == init(0) and restore("C11400") == init(0) and restore("C11116") == init(0)
 expect restore("C1110") == init(0) and restore("C1110!") == init(0)
 expect restore("${snapshot(saved)}00") == init(0)

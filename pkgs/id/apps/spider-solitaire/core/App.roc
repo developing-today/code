@@ -167,6 +167,8 @@ update = |model, _pid, raw| {
         "deal" => handle_deal(model)
         "new" => handle_new(model, cmd.args)
         "restart" => restarted(model)
+        "hint" => handle_hint(model)
+        "next" => handle_next(model)
         "help" => { ..model, last_msg: help_text }
         "quit" => { ..model, last_msg: "BYE spider-solitaire" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
@@ -175,7 +177,7 @@ update = |model, _pid, raw| {
 }
 
 help_text : Str
-help_text = "COMMANDS: move <from> <to> [count] | deal | new [seed] [suits 1|2|4] | restart | quit. Piles are 1 to 10. Example: move 3 7, move 2 5 4."
+help_text = "COMMANDS: move <from> <to> [count] | deal | hint | next | new [seed] [suits 1|2|4] | restart | quit. Piles are 1 to 10. Example: move 3 7, move 2 5 4."
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
@@ -194,6 +196,51 @@ restarted : Model -> Model
 restarted = |model| {
     fresh = new_game(model.seed, model.suits)
     { ..fresh, last_msg: "RESTART ${fresh.last_msg}" }
+}
+
+## A legal move as "from to count", preferring one that turns a card up,
+## then a same-suit landing, then any landing; "" when none exists.
+hint_move : Model -> Str
+hint_move = |model| {
+    options = List.fold(RocList.indices(pile_count), [], |acc, from| List.fold(RocList.indices(pile_count), acc, |acc2, to| {
+        n = move_count(model, from, to, 0)
+        if from == to or n == 0 or move_refusal(model, from, to, 0) != "" {
+            acc2
+        } else {
+            src = list_at(model.piles, from)
+            reveals = List.len(src) - n == at(model.down, from) and at(model.down, from) > 0
+            base = at(src, List.len(src) - n)
+            target = List.last(list_at(model.piles, to)) ?? no_card
+            same_suit = target != no_card and suit(base) == suit(target)
+            rank_score = if reveals { 3 } else if same_suit { 2 } else if target == no_card { 0 } else { 1 }
+            List.append(acc2, { text: "move ${U64.to_str(from + 1)} ${U64.to_str(to + 1)} ${U64.to_str(n)}", rank_score: rank_score })
+        }
+    }))
+    best = List.fold(options, { text: "", rank_score: 0 }, |acc, o| if acc.text == "" or o.rank_score > acc.rank_score { o } else { acc })
+    best.text
+}
+
+handle_hint : Model -> Model
+handle_hint = |model| {
+    hint = hint_move(model)
+    if won(model) {
+        { ..model, last_msg: "HINT won: next escalates suits" }
+    } else if hint != "" {
+        { ..model, last_msg: "HINT ${hint}" }
+    } else if !List.is_empty(model.stock) and !List.any(model.piles, List.is_empty) {
+        { ..model, last_msg: "HINT deal (no move open)" }
+    } else {
+        { ..model, last_msg: "HINT no moves left: restart or next" }
+    }
+}
+
+## Next game: after a win suits escalate 1 -> 2 -> 4; otherwise a fresh
+## seed at the same suits.
+handle_next : Model -> Model
+handle_next = |model| {
+    suits = if won(model) and model.suits == 1 { 2 } else if won(model) and model.suits == 2 { 4 } else { model.suits }
+    fresh = new_game(norm_seed(model.seed + 1), suits)
+    { ..fresh, steps: model.steps, last_msg: "NEXT ${fresh.last_msg}" }
 }
 
 ## `move 3 7` moves the run from pile 3 that fits on pile 7; `move 2 5 4`
@@ -400,6 +447,8 @@ projection = |model| {
         "stock: ${U64.to_str(deals_left(model))} deals left",
         "finished runs: ${U64.to_str(List.len(model.done))} of 8 (${finished_runs})",
         "score: ${U64.to_str(model.score)}",
+        "goal: 8 runs; win then next escalates 1->2->4 suits${if !won(model) and hint_move(model) == "" { " DANGER no moves open" } else { "" }}",
+        "[Hint] [Deal] [Next] [Restart]",
     ]
     List.concat(head, List.map(RocList.indices(pile_count), |i| "${U64.to_str(i + 1)}: ${pile_text(model, i)}"))
 }
@@ -431,6 +480,8 @@ layout = |model, width, height| {
     ])
     Ui.render_json(Ui.doc("Spider Solitaire", root, [
         Ui.action("deal", "deal", "Deal from the stock"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("next", "next", "Next game"),
         Ui.action("new", "new", "New game"),
         Ui.action("restart", "restart", "Restart game"),
         Ui.action("help", "help", "Help"),
@@ -799,4 +850,20 @@ expect {
     and restore(snapshot({ ..played, down: RocList.replace_at(played.down, 0, 99) })) == init(0)
     and (List.is_empty(played.stock) or restore(snapshot(bent)) == init(0))
     and restore("junk") == init(0)
+}
+
+# Hint/next/buttons (lane SK): hint names a legal move or says none, a win
+# escalates suits on next, buttons are declared in the projection.
+expect {
+    g = init(11)
+    hinted = update(g, 1, "hint")
+    hint = hint_move(g)
+    moved = if hint == "" { g } else { update(g, 1, hint) }
+    won_game = { ..g, done: [0, 0, 0, 0, 0, 0, 0, 0] }
+    nxt = update(won_game, 1, "next")
+    Str.starts_with(hinted.last_msg, "HINT ")
+    and hinted.piles == g.piles
+    and (hint == "" or moved.moves == g.moves + 1)
+    and nxt.suits == 2 and Str.starts_with(nxt.last_msg, "NEXT ")
+    and Str.contains(Str.join_with(projection(g), "\n"), "[Hint] [Deal] [Next]")
 }

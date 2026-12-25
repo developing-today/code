@@ -53,3 +53,8 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Word/button aliases (`left`, `right`, `rope`, `camp`, `sheltered`,
+`glacier`, `ridge`) canonicalise to the tape keys; `next` starts the next
+mountain after a result, the view declares a button row, and two slips
+raise a DANGER warning.

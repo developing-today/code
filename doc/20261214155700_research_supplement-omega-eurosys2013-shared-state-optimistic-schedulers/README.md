@@ -38,3 +38,4 @@ Omega frames large-scale cluster scheduling (mixing short batch jobs with long-r
 
 - [Omega: flexible, scalable schedulers for large compute clusters (EuroSys 2013 PDF)](https://research.google.com/pubs/archive/41684.pdf)
 - [Omega Publication Page (Google Research)](https://research.google/pubs/omega-flexible-scalable-schedulers-for-large-compute-clusters/)
+- **Performance viability criterion**: As the paper states, the viability of shared-state scheduling is ultimately determined by the frequency of transaction conflicts (*conflict fraction*) and the cost of retrying failed transactions.

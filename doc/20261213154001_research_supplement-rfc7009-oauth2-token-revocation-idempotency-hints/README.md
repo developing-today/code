@@ -40,3 +40,8 @@ This supplement synthesizes client-initiated OAuth 2.0 token revocation semantic
 ## 5. Sources
 
 - [RFC 7009: OAuth 2.0 Token Revocation -- RFC Editor](https://www.rfc-editor.org/info/rfc7009/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Token validity oracle on logout endpoint | Returning HTTP 400/404 when a submitted token does not exist or is already revoked | Always return HTTP 200 for unknown, expired, or already-revoked tokens per RFC 7009 Section 2.2 |
+| Orphaned active access tokens after user logout | Revoking only the refresh token while ignoring child access tokens from the same grant | Cascade refresh-token revocation to all active access tokens in the same grant (or keep access-token TTLs short) |
+| Failed revocation due to mismatched `token_type_hint` | Server searches only the hinted table and stops on miss | Always fall back to searching all supported token types when the hint misses |

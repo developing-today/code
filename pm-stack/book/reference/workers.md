@@ -1,18 +1,58 @@
 # The workers
 
-This chapter covers the Cloudflare Workers and doors of the estate as the coverage ledger assigns them. Fourteen are assigned to this book and receive full entries. The estate's other ten ledger rows are named in one table with their covering book and chapter. Every entry follows the same shape: what the worker is, its inputs and shape, its defaults where the survey gives them, its behaviour, and its failure shapes where the survey records them. Census date 2026-11-23; worker sources are wrangler configs and `.github/workflows/` on the laptop clone, `pm-stack/platform/workers.json`, and the coverage ledger.
+## Worker registry on 2026-12-24
+
+The [platform registry](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pm-stack/platform/workers.json) lists **33 Workers**. It marks 31 in service, with 27 released through GitHub Actions and four released manually. The other two are undeployed prototypes. These are recorded release paths and states. Check the service itself for availability.
+
+Use the source directory to find the configuration and entry point for each Worker. The two ID interfaces share one directory but have separate configurations. The mail and Bedside & Away builds generate their deployment manifests. The [registry check](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pm-stack/platform/workers.test.ts) accounts for both generators, ignores the uninstantiated room template and counts the console bootstrap configuration under the same name as the console.
+
+| Worker | Source directory | Release | Purpose and dependencies |
+| --- | --- | --- | --- |
+| `pm-console-edge` | `pm-stack/console/edge` | Actions | Serves the PM console and queues actions for replay when the host is unavailable. |
+| `pm-service` | `pm-stack/pm-service` | Actions | Serves the hosted dashboard and read API behind the console edge. D1 resolves the account, browser session and tenant projections. |
+| `pm-dispatch-hosted` | `pm-stack/dispatch-hosted` | Actions | Reads dispatch jobs through the D1 gateway, records driver leases and cycles, and schedules a wake-up every 15 minutes. |
+| `message-bridge` | `pkgs/message-bridge/worker` | Actions | Accepts messages from the connectors and exposes their delivery history. See the Fleet book’s `concepts/bridge.md`. |
+| `decision-events` | `pm-stack/decision-events-worker` | Actions | Receives decision activity and streams changes to subscribers by decision set. |
+| `pm-notify` | `pm-stack/notify-relay` | Actions | Monitors aggregator heartbeats, sends Web Push on silence and recovery, and accepts producer notifications at `POST /notify`. |
+| `mcpx` | `pkgs/mcpx/worker` | Actions | Checks OAuth access before forwarding MCP calls to the laptop bridge. See the MCPX book’s `worker.md`. |
+| `github-ci` | `pkgs/github-ci/worker` | Actions | Receives GitHub webhooks and persists CI events through the database gateway. |
+| `voice-line` | `pm-stack/voice-line-worker` | Actions | Handles push-to-talk over a WebSocket and records calls in D1 through VoiceLineGateway. |
+| `muse-agent-handoff` | `scripts/muse/handoff/worker` | Actions | Delivers encrypted credentials to a new lane once, within a 15-minute window. |
+| `desktop-commander` | `pkgs/desktop-commander/worker` | Actions | Relays remote MCP requests to Desktop Commander. See the Fleet book’s `concepts/commander.md`. |
+| `fleet-hosted` | `pkgs/fleet/hosted-worker` | Actions | Routes authenticated fleet queries, queue operations, ingestion and sync. See the Fleet book’s `concepts/fleet-hosted.md`. |
+| `fleet-conductor-hosted` | `pkgs/fleet/conductor-hosted` | Actions | Reports conductor health and version, exposes the authenticated driver lease from D1 and runs a scheduled heartbeat. |
+| `agent-inbox` | `pm-stack/agent-inbox/worker` | Manual | Receives agent email, archives messages in R2 and indexes extracted links and codes in Turso for authenticated retrieval. |
+| `webhook-gateway` | `pm-stack/webhook-gateway` | Manual | Verifies GitHub signatures, archives payloads in R2, appends delivery records via `ledger-svc` and retries delivery through a queue and scheduled sweeper. |
+| `webhook-gateway-sink` | `pm-stack/webhook-gateway/sink` | Manual | Receives deliveries through the gateway’s `SINK` binding and records them in KV while the downstream target is being connected. |
+| `ledger-svc` | `pm-stack/webhook-gateway/ledger-svc` | Manual | Appends webhook deliveries to D1 over an internal service binding. It exposes no public HTTP handler. |
+| `drive-door` | `pkgs/fleet/drive-door` | Actions | Lists folders and file metadata and streams file bytes from the configured Google Drive exchange folders. |
+| `atlas-search` | `pkgs/atlas-search/worker` | Actions | Runs queries against the Atlas databases and tracks each query in a Durable Object. See the Atlas book’s `reference/worker-api.md`. |
+| `d1-gateway` | `pkgs/d1-gateway/worker` | Actions | Translates requests from Turso-compatible clients into D1 operations. Check the target database before classifying a client as a Turso reader. |
+| `cold-store-rehydrator` | `pkgs/cold-store-reaper/worker` | Actions | Finds an object by hash in a Drive bundle, verifies it and returns the contents. |
+| `developing-today-backup` | `infra/github-backup/worker` | Actions | Receives GitHub changes and signals the backup mirrors to refresh. |
+| `fleet-git-rehost` | `infra/github-backup/rehost/worker` | Actions | Serves read-only Git clones from R2 when the usual origin and backup host are inaccessible. |
+| `pkarr` | `pkgs/pkarr-worker` | Actions | Publishes and resolves signed identity records over HTTP and DNS-over-HTTPS. |
+| `id-hosted-worker` | `pkgs/id/hosted-worker` | Actions | Stores tenant data in D1, blobs in R2 and state in Durable Objects. The object endpoint fails closed until authentication is configured. |
+| `id-mail` | `nixos/services/id-mail/worker` | Actions | Sends confirmation and sign-in codes by POST. The generated Cloudflare script name is `mail`. See the ID book’s `reference/mail-worker.md`. |
+| `id-worker-poc` | `pkgs/id/worker-poc` | Undeployed | Demonstrates a native ID world running inside a Worker. See the ID book’s `reference/worker-poc.md`. |
+| `id-d1-journal-poc` | `pkgs/id/worker-poc/d1-journal-poc` | Undeployed | Demonstrates persisting the ID journal in D1. See the ID book’s `reference/d1-journal-poc.md`. |
+| `id-explorer` | `pkgs/id-explorer` | Actions | Hosts the ID web interface in a Cloudflare Container. Its release uses `wrangler.jsonc`. |
+| `id-launchpad` | `pkgs/id-explorer` | Actions | Serves community apps with separate assets, graph storage and a Durable Object. Its release uses `wrangler.launchpad.jsonc`. |
+| `lab-ops-hub` | `pkgs/lab-ops-hub` | Actions | Exercises Workers services within the plan’s included allowances. |
+| `cf-container-hello` | `pkgs/cf-container-hello` | Actions | Runs a small example container to diagnose startup failures in the lab hub. |
+| `bedside-and-away-backend` | `pkgs/bedside-and-away` | Actions | Serves signed API requests using Turso and a gateway origin. The build generates the manifest with `external/cf-build.mjs`. |
+
+## A configured Worker outside the registry
+
+The [unified search Worker](https://github.com/developing-today/code/blob/c3c4418a856c801c77f64d586466cfcd57f8702c/pkgs/pm-search/worker/wrangler.toml) declares `pm-search-door` in `pkgs/pm-search/worker`. It has no entry in the 2026-12-24 registry above. Its configuration alone does not establish deployment status.
+
+`POST /search` queries the configured sources. Service bindings connect it to `drive-door` and `atlas-search`. A scheduled refresh updates the Drive listings in KV every ten minutes. Without caller authentication configured, the service returns HTTP 503. This is a separate service from the dashboard’s `/search` page.
 
 ## Count reconciliation (D6, D17, D41)
 
-Three counts exist, and they count three different sets:
+The November 23, 2026 survey counted 22 rows. Adding `cold-store-rehydrator` and `developing-today-backup` brought the historical ledger to 24 rows. Of these, 21 represented Workers. The other three described the exec tunnel, the laptop aggregator and a duplicate dashboard entry. The console took over the retired `queue-transport-alert` probe on 2026-11-27 (#16242).
 
-- **22 — the census count.** The coverage ledger's Table A censuses 22 workers and doors from wrangler configs, workflow files, the `pm-stack/` tree, and the security.cab door configs.
-- **32 — the current platform registry count** (24 at the 2026-11-30 re-derivation under #17276/#17455/#17664, subsequently expanded to 32 on `main`: 30 in service, 2 not deployed; 26 Actions-deployed, 4 deployed by hand, 2 undeployed). `pm-stack/platform/workers.json` lists those 32 workers: pm-console-edge, pm-service, pm-dispatch-hosted, message-bridge, decision-events, pm-notify, mcpx, github-ci, voice-line, muse-agent-handoff, desktop-commander, fleet-hosted, fleet-conductor-hosted, agent-inbox, webhook-gateway, webhook-gateway-sink, ledger-svc, drive-door, atlas-search, d1-gateway, cold-store-rehydrator, developing-today-backup, fleet-git-rehost, pkarr, id-hosted-worker, id-worker-poc, id-d1-journal-poc, id-explorer, id-launchpad, lab-ops-hub, cf-container-hello, bedside-and-away-backend. The count stood at 20 at the census; since then `queue-transport-alert` was retired into the console (2026-11-27, #16242 — the console edge probes the broker itself, and the registry row is removed), and `pm-service` (stood up 2026-11-25), `d1-gateway`, and `fleet-git-rehost` joined the registry: 20 − 1 + 3 = 22. `pm-dispatch-hosted` (#16886) was then found missing from the registry altogether — its wrangler file and release-workflow row existed with no registry entry, failing `workers.test.ts` — and was added on 2026-11-30 (#17455): 22 + 1 = 23. `fleet-conductor-hosted` (#16851) landed the same way later that day — wrangler file and release-workflow row, no registry entry, `workers.test.ts` failing on main — and was added on 2026-11-30 (#17664): 23 + 1 = 24. The 22 that held until #17455 was a coincidence of scope, not the census's 22 — the two sets are still not the same set (D17). Its own test (`workers.test.ts`) holds the JSON to the repo's wrangler files, so the JSON is the live registry list. The console's Platform view is drawn from this file.
-- **18 — the platform README count (stale; corrected 2026-11-30, #17422).** `pm-stack/platform/README.md` stated the repository holds eighteen Cloudflare Workers and that `workers.json` lists all eighteen. D6: the README's figures (eighteen listed, fourteen answered, two Actions-deployed) were stale against the file's own `checked: 2026-11-23` date; the JSON wins. The README now states the registry figures: twenty-four listed, nineteen in service, seventeen Actions-deployed, two deployed by hand (count extended by #17664).
-
-The census and the registry are not nested sets (D17): at the census they shared only **18** names. The census includes four entries the registry does not list: the `mail` worker, the exec door, the pm-stack aggregator worker, and the pm-stack dashboard worker. The registry includes two workers the original census table did not carry as rows: `cold-store-rehydrator` and `developing-today-backup`, censused by lane MISSED-WORKERS (survey `survey/missed-workers.md`) and given full entries in this chapter.
-
-The final arithmetic, stated once and plainly (D41): **the ledger's 24 rows are 21 true Workers plus three rows that are not Workers** — the exec door (a tunnel ingress, not a Worker), the pm-aggregator (a laptop service, not a Worker), and the dashboard row (a duplicate: the dashboard IS the aggregator UI, and its only Worker, `pm-console-edge`, is a separate row in this chapter). The original census's 22 rows are therefore 19 Workers plus those same three non-worker rows; the registry listed 20 at the census, 24 on 2026-11-30 (#17276/#17455/#17664), and lists 32 on `main`; at the census the census and the registry intersected at 18. The three non-worker verdicts are evidenced in survey `survey/worker-evidence.md` (the weak-evidence rows, D18, resolved there); their entries below describe what they actually are.
+The detailed entries and cross-book references below retain that survey’s scope. The dated registry above tracks later additions. For database changes since the survey, see [Data stores: the Turso estate](data-stores.md).
 
 ## `decision-events`
 
@@ -23,9 +63,9 @@ The final arithmetic, stated once and plainly (D41): **the ledger's 24 rows are 
 
 ## `voice-line`
 
-- **What it is:** The PM stack voice line Worker (`pm-stack/voice-line-worker/wrangler.toml`; "in service" in `platform/workers.json`). It owns the `voice-line-ledger` Turso database.
+- **What it is:** The voice Worker (`pm-stack/voice-line-worker/wrangler.toml`) uses VoiceLineGateway to reach the D1 `voice-line-ledger`. The former Turso database was retired under #16852.
 - **Inputs and shape:** Push-to-talk runs over a WebSocket in a Durable Object. Speech-to-text and text-to-speech are Workers AI calls.
-- **Behaviour:** The answer between transcription and speech is template-built from intent plus a Turso queue snapshot — no LLM call. The models are specified in [Model dependencies](models.md).
+- **Behaviour:** The original survey recorded template-based answers from intent and a queue snapshot. See [Model dependencies](models.md) for the speech models.
 - **Failure shapes:** None recorded in the survey.
 
 ## `pm-notify`
@@ -75,9 +115,9 @@ The final arithmetic, stated once and plainly (D41): **the ledger's 24 rows are 
 
 ## `github-ci`
 
-- **What it is:** The GitHub CI helper Worker (`pkgs/github-ci/worker/`; workflow `github-ci-worker-tests.yml`).
-- **Evidence caveat (ledger):** The name is taken from its directory and workflow; no wrangler config exists at the package root in the repo census.
-- **Behaviour:** A CI helper for GitHub workflows.
+- **What it is:** The GitHub webhook receiver for fleet CI events. Its configuration is `pkgs/github-ci/worker/wrangler.toml`.
+- **Inputs:** GitHub webhook deliveries from fleet repositories.
+- **Behaviour:** The December 23 migration record places `ci_events` in D1 `fleet-platform` behind the gateway (#13844, #13504).
 - **Failure shapes:** None recorded in the survey.
 
 ## Exec door (security.cab) — not a Worker
@@ -98,7 +138,7 @@ The final arithmetic, stated once and plainly (D41): **the ledger's 24 rows are 
 
 - **What it is:** Not a separate thing at all. "The dashboard" is the aggregator's other name — the same laptop service as the entry above. The #13844 audit split one laptop application into two Workers that do not exist: its owner list names the aggregator and the dashboard separately, and its §G2 names a "dashboard Worker" reading the ingest families.
 - **Evidence:** `pm-stack/aggregator/README.md` line 3 calls the aggregator UI "the dashboard Drew lives in"; `pm-stack/PORTS.md` names the single 4870 row "pm-aggregator (dashboard HTTP)" — one row, one service, both names; the console's own header states "The dashboard (pm-aggregator) shows the fleet; this service acts on it", and its `dashboardUrl` defaults to `http://127.0.0.1:4870`.
-- **Evidence verdict (D18):** NOT-A-WORKER — a duplicate row (survey `survey/worker-evidence.md` §3). The only Worker anywhere in the dashboard's public surface is `pm-console-edge`, already a separate entry in this chapter. The dashboard row leaves the worker census as a duplicate of the aggregator row, and its documentation gap is the aggregator's gap.
+- **Evidence verdict (D18):** The original dashboard entry duplicated the laptop aggregator. The registry distinguishes `pm-console-edge` from the hosted `pm-service` that supplies the dashboard and read API.
 
 ## `cold-store-rehydrator`
 
@@ -114,7 +154,7 @@ The final arithmetic, stated once and plainly (D41): **the ledger's 24 rows are 
 - **Behaviour:** The GitHub App (`developing-today-backup`, metadata and contents read, push and repository events) sends webhooks to this Worker; the Worker verifies the `X-Hub-Signature-256` HMAC and queues `{id, repo, event, action, ts}` in KV. The laptop drains the queue every five minutes and fetches just those mirrors (per-repo coalescing fifteen minutes), acking an event only when its fetch landed. Events are a freshness signal only: every mirror is also fetched daily regardless, and a weekly reconciliation sweep re-inventories GitHub against the mirror tree — webhooks may be missed; the sweep may not.
 - **Failure shapes:** Fail-closed with no webhook secret configured (500, #6951); `401` on a bad webhook signature or a missing drain bearer; a webhook payload with no repository is answered 202 and queues nothing; a declared or streamed webhook body over 25 MB is refused (413) before it is buffered.
 
-## The estate's other ten workers
+## Cross-book references from the original survey
 
 | Worker                  | Covering book and chapter (per the ledger)                                                                                                                                                                                                                                                                                           |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

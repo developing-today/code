@@ -33,7 +33,7 @@ fn escrow_enforces_consent_models_and_revocation() {
         escrow.proxy_assertion(&no_consent, 1, &assertion, true, 10),
         Err(EscrowError::NoConsentConfigured)
     );
-    assert!(escrow.audit().is_empty());
+    assert_eq!(escrow.audit(), []);
 
     let per_use = EscrowPolicy {
         consent: Some(ConsentModel::PerUse),

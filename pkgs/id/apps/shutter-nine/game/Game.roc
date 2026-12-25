@@ -422,6 +422,18 @@ switch_mode = |m, new_mode| {
     }
 }
 
+# Winning earns a harder board on Next; a blocked round retries the
+# same variant. Double-round is the top rung and replays at a new seed.
+harder_mode : U64 -> U64
+harder_mode = |mode|
+    if mode == mode_9_tile { mode_12_tile }
+    else { mode_double_round }
+
+# Reset replays the same seed/variant but keeps session records and
+# UI toggles, exactly like a mode switch to the current mode.
+reset_game : Model -> Model
+reset_game = |m| switch_mode(m, m.mode)
+
 next_round : Model -> Model
 next_round = |m|
     if m.phase == "round_over" and m.mode == mode_double_round and m.round == 1 {
@@ -440,7 +452,8 @@ next_round = |m|
         })
     } else if m.phase != "in_progress" {
         next_seed = (m.seed + 137) % 6000
-        fresh = init_mode(next_seed, m.mode)
+        next_mode = if m.phase == "won" { harder_mode(m.mode) } else { m.mode }
+        fresh = init_mode(next_seed, next_mode)
         {
             ..fresh,
             best_nine: m.best_nine,
@@ -515,11 +528,62 @@ toggle_tile = |m, tile|
         { ..m, pos: tile, picked: new_picked, undo_stack: new_stack }
     }
 
+# Take back the last shut turn by deterministically replaying the
+# remaining history from the seed (the same replay snapshot restore
+# uses, so an undone state snapshots/restores identically). Session
+# records and UI toggles carry over; dice/rng/shut/turns come from
+# the replay. Only reachable mid-round: a finished round has already
+# been recorded, so undo there stays a no-op via update's phase gate.
+undo_last_turn : Model -> Model
+undo_last_turn = |m|
+    if List.is_empty(m.history) {
+        m
+    } else {
+        kept = List.drop_last(m.history, 1)
+        base_res =
+            if m.mode == mode_double_round and m.round == 2 {
+                match replay_shuts(init_mode(m.seed, m.mode), m.series_history) {
+                    Ok(after_r1) =>
+                        if after_r1.phase == "round_over" {
+                            Ok(next_round(after_r1))
+                        } else {
+                            Err(BadMove)
+                        }
+                    Err(_) => Err(BadMove)
+                }
+            } else {
+                Ok(init_mode(m.seed, m.mode))
+            }
+        replayed_res =
+            match base_res {
+                Err(_) => Err(BadMove)
+                Ok(base) => replay_shuts(base, kept)
+            }
+        match replayed_res {
+            Err(_) => m
+            Ok(replayed) => {
+                ..replayed,
+                best_nine: m.best_nine,
+                best_twelve: m.best_twelve,
+                best_double: m.best_double,
+                rounds_played: m.rounds_played,
+                rounds_won: m.rounds_won,
+                total_score: m.total_score,
+                streak: m.streak,
+                show_hint: m.show_hint,
+                show_help: m.show_help,
+                show_legend: m.show_legend,
+            }
+        }
+    }
+
+# Undo precedence: selection steps first, then a restored pick with
+# no stack, then the last shut turn.
 pop_undo : Model -> Model
 pop_undo = |m|
     match List.last(m.undo_stack) {
         Ok(prev) => { ..m, picked: prev, undo_stack: List.drop_last(m.undo_stack, 1) }
-        Err(_) => m
+        Err(_) => if m.picked != 0 { { ..m, picked: 0 } } else { undo_last_turn(m) }
     }
 
 clear_picks : Model -> Model
@@ -547,17 +611,38 @@ parse_direct_tile = |key, mode|
         Err(_) => 0
     }
 
+# Every alias (arrow/word/button label/capitalised form) folds to one
+# canonical token before dispatch, so equivalent inputs always reach
+# the same transition and snapshot/tape replay (which replays shut
+# masks, never raw keys) stays valid regardless of which alias was used.
+canonical_key : Str -> Str
+canonical_key = |key|
+    if key == "hint" or key == "Hint" or key == "HINT" or key == "[Hint]" or key == "[hint]" or key == "tip" or key == "advice" { "hint" }
+    else if key == "undo" or key == "Undo" or key == "UNDO" or key == "[Undo]" or key == "[undo]" or key == "back" or key == "takeback" or key == "take-back" { "undo" }
+    else if key == "next" or key == "Next" or key == "NEXT" or key == "[Next]" or key == "[next]" or key == "continue" or key == "advance" { "next" }
+    else if key == "reset" or key == "Reset" or key == "RESET" or key == "[Reset]" or key == "[reset]" or key == "restart" or key == "replay" { "reset" }
+    else if key == "left" or key == "Left" or key == "LEFT" or key == "arrowleft" or key == "ArrowLeft" or key == "arrow-left" or key == "west" or key == "up" or key == "ArrowUp" or key == "arrowup" { "a" }
+    else if key == "right" or key == "Right" or key == "RIGHT" or key == "arrowright" or key == "ArrowRight" or key == "arrow-right" or key == "east" or key == "down" or key == "ArrowDown" or key == "arrowdown" { "d" }
+    else if key == "pick" or key == "toggle" or key == "select" or key == "space" or key == " " { "x" }
+    else if key == "shut" or key == "close" or key == "confirm" or key == "enter" or key == "Enter" { "z" }
+    else if key == "clear" or key == "Clear" or key == "[Clear]" { "clear" }
+    else if key == "best" or key == "Best" or key == "[Best]" { "best" }
+    else if key == "legend" or key == "Legend" or key == "[Legend]" { "legend" }
+    else if key == "help" or key == "Help" or key == "[Help]" { "help" }
+    else { key }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init_mode(m.seed, m.mode) }
+update = |m, _pid, raw_key| {
+    key = canonical_key(raw_key)
+    if key == "reset" { reset_game(m) }
     else if key == "m9" or key == "9-tile" or key == "classic" { switch_mode(m, mode_9_tile) }
     else if key == "m12" or key == "12-tile" or key == "twelve" { switch_mode(m, mode_12_tile) }
     else if key == "md" or key == "double-round" or key == "double" { switch_mode(m, mode_double_round) }
     else if key == "help" { { ..m, show_help: !m.show_help } }
     else if key == "l" or key == "legend" { { ..m, show_legend: !m.show_legend } }
+    else if key == "h" or key == "hint" { { ..m, show_hint: !m.show_hint } }
     else if key == "n" or key == "next" { next_round(m) }
     else if m.phase != "in_progress" { m }
-    else if key == "h" or key == "hint" { { ..m, show_hint: !m.show_hint } }
     else if key == "u" or key == "undo" { pop_undo(m) }
     else if key == "c" or key == "clear" or key == "0" { clear_picks(m) }
     else if key == "b" or key == "best" { load_best(m) }
@@ -575,6 +660,7 @@ update = |m, _pid, key|
         direct = parse_direct_tile(key, m.mode)
         if direct > 0 { toggle_tile(m, direct) } else { m }
     }
+}
 
 play : Model, Str -> Model
 play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
@@ -670,10 +756,11 @@ legend_lines = [
 help_lines : List(Str)
 help_lines = [
     frame_sep,
-    frame_line("HELP:  A/D move cursor   X toggle tile   Z shut exact match"),
-    frame_line("1-9 (10-12) direct pick   0/C clear   U/undo last pick"),
+    frame_line("HELP:  A/D or Left/Right move  X/pick toggle  Z/shut exact"),
+    frame_line("1-9 (10-12) direct pick   0/C clear   U/undo pick, then shut"),
     frame_line("H/hint odds   B/best load top move   L/legend symbols"),
-    frame_line("M9 9-tile  M12 12-tile  MD double-round  N next  Reset replay"),
+    frame_line("Buttons: [Hint] [Undo] [Next] [Reset]  N next (win = harder)"),
+    frame_line("M9/M12/MD mode   Reset replay same seed (keeps session best)"),
 ]
 
 status_line : Model -> Str
@@ -684,7 +771,7 @@ status_line = |m| {
         if m.mode == mode_double_round and current_score(m) == 90 {
             "DOUBLE SHUT! Perfect 90/90!  N next  Reset replay"
         } else {
-            "BOX SHUT! ${current_score(m).to_str()}/${max_total_score(m.mode).to_str()}!  N next  Reset replay"
+            "BOX SHUT! ${current_score(m).to_str()}/${max_total_score(m.mode).to_str()}!  N next (harder)  Reset replay"
         }
     } else if m.phase == "round_over" {
         "Round 1 done (${m.round_one_score.to_str()}/45). Press N for Round 2!"
@@ -714,11 +801,14 @@ view = |m| {
     shutters = List.fold(tiles_for(m.mode), "Shutters: ", |s, t| "${s}${tile_cell(m, t)}")
     marks = List.fold(tiles_for(m.mode), "Selected: ", |s, t| "${s}${pick_cell(m, t)}")
     session_row = "Session: Won ${m.rounds_won.to_str()}/${m.rounds_played.to_str()} | Streak ${m.streak.to_str()} | Total ${m.total_score.to_str()} | Undo ${List.len(m.undo_stack).to_str()}"
+    live_pct = current_score(m) * 100 / max_total_score(m.mode)
+    live_row = "Live: ${current_score(m).to_str()}/${max_total_score(m.mode).to_str()} pts (${live_pct.to_str()}%) | Best ${current_best(m).to_str()} | To shut ${rem.to_str()} | Turn ${m.turns.to_str()}"
     base = [
         frame_sep,
         frame_line(top_row),
         frame_sep,
         frame_line(dice_row),
+        frame_line(live_row),
         frame_line(session_row),
         frame_line(""),
         frame_line(shutters),
@@ -730,6 +820,7 @@ view = |m| {
     with_help = if m.show_help { List.concat(with_legend, help_lines) } else { with_legend }
     footer = [
         frame_sep,
+        frame_line("[Hint] [Undo] [Next] [Reset] [Best] [Clear] [Legend] [Help]"),
         frame_line("A/D move  X pick  Z shut  U undo  C clear  H hint  B best"),
         frame_line("1-9 jump  L legend  Help  M9/M12/MD mode  N next  Reset"),
         frame_sep,
@@ -752,7 +843,7 @@ records = |m| {
     one_d = bool_str(one_die_active(m.shut, m.mode))
     summary = "Shutter Nine (${mname}) ${m.phase}, ${points.to_str()} of ${max_pts.to_str()} points"
     result = "{\"app_id\":\"shutter-nine\",\"result_kind\":\"completion\",\"players\":[\"keeper\"],\"score\":${points.to_str()},\"outcome\":\"${m.phase}\",\"mode\":\"${mname}\",\"summary\":\"${summary}\"}"
-    "{\"turns\":${m.turns.to_str()},\"remaining\":${left.to_str()},\"score\":${points.to_str()},\"max_score\":${max_pts.to_str()},\"shut\":${m.shut.to_str()},\"mode\":\"${mname}\",\"round\":${m.round.to_str()},\"best_score\":${current_best(m).to_str()},\"rounds_played\":${m.rounds_played.to_str()},\"rounds_won\":${m.rounds_won.to_str()},\"streak\":${m.streak.to_str()},\"one_die\":${one_d},\"valid_moves\":${valid_n.to_str()},\"app_result\":${result}}"
+    "{\"turns\":${m.turns.to_str()},\"remaining\":${left.to_str()},\"score\":${points.to_str()},\"live_score\":${points.to_str()},\"score_pct\":${(points * 100 / max_pts).to_str()},\"phase\":\"${m.phase}\",\"target\":${(m.left + m.right).to_str()},\"picked_value\":${value_for(m.picked, m.mode).to_str()},\"max_score\":${max_pts.to_str()},\"shut\":${m.shut.to_str()},\"mode\":\"${mname}\",\"round\":${m.round.to_str()},\"best_score\":${current_best(m).to_str()},\"rounds_played\":${m.rounds_played.to_str()},\"rounds_won\":${m.rounds_won.to_str()},\"streak\":${m.streak.to_str()},\"one_die\":${one_d},\"valid_moves\":${valid_n.to_str()},\"app_result\":${result}}"
 }
 
 # --- Text & Strict Parsing Helpers ---
@@ -1056,7 +1147,7 @@ restore = |text|
         init(0)
     }
 
-# --- Authored Expect Test Suite (32 Tests) ---
+# --- Authored Expect Test Suite (40 Tests) ---
 
 # Helper for view invariants: no ANSI escape byte (27) and every line <= 78 cols.
 view_ok : Str -> Bool
@@ -1099,8 +1190,18 @@ expect box.phase == "blocked" and box.turns == 6 and box.left == 3 and box.right
 # 7. Existing: records JSON contains score 44 and app_result completion contract
 expect value(box.shut) == 44 and Str.contains(records(box), "\"score\":44") and Str.contains(records(box), "\"app_result\"") and Str.contains(records(box), "\"result_kind\":\"completion\"")
 
-# 8. Existing: blocked snapshot/restore, post-game no-op, and reset
-expect restore(snapshot(box)) == box and play(box, "daxz") == box and update(box, 1, "reset") == init(0)
+# 8. Blocked snapshot/restore, post-game no-op, and reset (session kept)
+expect {
+    replayed = update(box, 1, "reset")
+    restore(snapshot(box)) == box
+        and play(box, "daxz") == box
+        and replayed.seed == 0
+        and replayed.shut == 0
+        and replayed.phase == "in_progress"
+        and replayed.best_nine == 44
+        and replayed.rounds_played == 1
+        and replayed.total_score == 44
+}
 
 # 9. Existing: malformed legacy S1 snapshots fall back to init(0)
 expect restore("S110001641164") == init(0) and restore("S110010612") == init(0)
@@ -1300,4 +1401,112 @@ expect {
         and parse_u64_strict("") == Err(InvalidNum)
         and parse_u64_strict("01") == Err(InvalidNum)
         and parse_u64_strict("1a") == Err(InvalidNum)
+}
+
+# 33. Arrow/word/button aliases canonicalise to the same transitions
+expect {
+    m0 = init(0)
+    update(m0, 1, "ArrowLeft") == update(m0, 1, "a")
+        and update(m0, 1, "right") == update(m0, 1, "d")
+        and update(m0, 1, "pick") == update(m0, 1, "x")
+        and update(m0, 1, "[Hint]") == update(m0, 1, "hint")
+        and update(m0, 1, "tip").show_hint
+        and canonical_key("takeback") == "undo"
+        and canonical_key("[Next]") == "next"
+        and canonical_key("[Reset]") == "reset"
+        and canonical_key("shut") == "z"
+}
+
+# 34. Button row and live score render in view; records carry live fields
+expect {
+    moved = play(init(0), "aaaxz")
+    txt = view(moved)
+    rec = records(moved)
+    Str.contains(txt, "[Hint] [Undo] [Next] [Reset]")
+        and Str.contains(txt, "Live: 7/45 pts (15%)")
+        and Str.contains(rec, "\"live_score\":7")
+        and Str.contains(rec, "\"score_pct\":15")
+        and Str.contains(rec, "\"phase\":\"in_progress\"")
+        and Str.contains(rec, "\"target\":8")
+        and view_ok(txt)
+}
+
+# 35. Undo takes back a shut turn once selection undo is exhausted
+expect {
+    one_turn = play(init(0), "aaaxz")
+    two_turns = play(one_turn, "aaxz")
+    picked = update(one_turn, 1, "1")
+    update(one_turn, 1, "undo") == init(0)
+        and update(two_turns, 1, "[Undo]").shut == 64
+        and update(two_turns, 1, "undo").turns == 1
+        and restore(snapshot(update(two_turns, 1, "undo"))) == update(two_turns, 1, "undo")
+        and update(picked, 1, "undo").picked == 0
+        and update(picked, 1, "undo").shut == 64
+}
+
+# 36. Next after a win escalates difficulty; after blocked it retries
+expect {
+    start = init(0)
+    won9 = play({ ..start, shut: 510, left: 1, right: 0 }, "xz")
+    harder = update(won9, 1, "[Next]")
+    won12 = play({ ..harder, shut: 4094, left: 1, right: 0 }, "1z")
+    hardest = update(won12, 1, "next")
+    harder.mode == mode_12_tile
+        and harder.seed == 137
+        and harder.best_nine == 45
+        and harder.phase == "in_progress"
+        and won12.phase == "won"
+        and hardest.mode == mode_double_round
+        and hardest.seed == 274
+        and update(box, 1, "next").mode == mode_9_tile
+}
+
+# 37. Reset/restart/[Reset] replay the seed and keep session records
+expect {
+    via_word = update(box, 1, "restart")
+    via_button = update(box, 1, "[Reset]")
+    via_word == via_button
+        and via_word == update(box, 1, "reset")
+        and via_word.best_nine == 44
+        and via_word.rounds_played == 1
+        and restore(snapshot(via_word)) == via_word
+}
+
+# 38. Hint stays available after the round ends; undo there is a no-op
+expect {
+    hinted = update(box, 1, "[Hint]")
+    hinted.show_hint
+        and Str.contains(view(hinted), "HINT:")
+        and update(box, 1, "undo") == box
+        and view_ok(view(hinted))
+}
+
+# Helper: load the best move and shut it, repeatedly, to completion.
+auto_finish : Model, U64 -> Model
+auto_finish = |m, steps|
+    if m.phase != "in_progress" or steps == 0 {
+        m
+    } else {
+        auto_finish(play(m, "bz"), steps - 1)
+    }
+
+# 39. Best-move autoplay plays a full game to completion from seed 0
+expect {
+    final = auto_finish(init(0), 12)
+    (final.phase == "won" or final.phase == "blocked")
+        and final.turns >= 1
+        and final.turns <= 9
+        and current_score(final) == value(final.shut)
+        and final.rounds_played == 1
+        and restore(snapshot(final)) == final
+        and Str.contains(records(final), "\"live_score\":")
+}
+
+# 40. Alias-driven state snapshots/restores identically (tape stays valid)
+expect {
+    aliased = update(update(init(0), 1, "right"), 1, "pick")
+    aliased.pos == 2
+        and aliased.picked == 2
+        and restore(snapshot(aliased)) == aliased
+        and update(aliased, 1, "takeback").picked == 0
 }

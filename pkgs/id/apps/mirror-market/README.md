@@ -4,11 +4,11 @@ A street market has a row of stalls on each side. Every stall hangs a sign showi
 
 A trade mirrors a span of your stalls. The stalls in it swap ends, and every sign in it turns. Trading the same pair twice puts the display back, and picking the same stall for both ends turns just that one sign.
 
-A and D move the cursor. X picks one end of a span, and X again picks the other end and makes the trade. U lets go of a picked end, or else takes back the last trade. The `Match` line marks each stall that already matches with `ok`, so nothing depends on colour.
+A/D or arrow keys move the cursor (wrapping at the ends). X picks one end of a span, and X again picks the other end and makes the trade. U lets go of a picked end, or else takes back the last trade. **H** / `[Hint H]` stages the span whose mirror leaves the most stalls matching (X then makes that trade) for a 50-point hint cost. Buttons `[<] [>] [Trade X] [Hint H] [Undo U]` are declared in the view for the default-controls deck, text box and Quake terminal; word commands (`left`, `right`, `trade`, `hint`, `undo`, `level`, `next`) work too. The `Match` line marks each stall that already matches with `ok`, so nothing depends on colour.
 
 V before play picks the level. The Tutorial is one fixed street of four stalls, two trades from solved. Normal has five stalls and Hard has six. Those are dealt from the seed: the north row is shuffled, and your row starts as its reflection, mixed by random trades. Par is the number of mixing trades, at least three on Normal and five on Hard, and a street that would end one trade from solved gets another. Because the mix is made of trades, every street can be solved.
 
-A solve scores 500, plus 25 for every trade under twice the par. Saves hold the seed, the level and every input, at most 600, and restore replays them.
+The live score is 100 per matching stall, minus 25 per trade over par and 50 per hint, plus the solve bonus of 500 and 25 for every trade under twice the par. A solve is graded S/A/B/C against par. After a win, **N** / `[Next N]` deals the next seed one level harder (capped at Hard). Saves hold the seed, the level and every input, at most 600, and restore replays them.
 
 ## Manifest and platforms
 

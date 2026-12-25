@@ -255,8 +255,26 @@ place = |m, kind, key| {
 }
 
 update : Model, U64, Str -> Model
-update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+update = |m, _pid, raw_key| {
+    key =
+        if raw_key == "up" or raw_key == "^" { "w" }
+        else if raw_key == "down" { "s" }
+        else if raw_key == "left" or raw_key == "<" { "a" }
+        else if raw_key == "right" or raw_key == ">" { "d" }
+        else if raw_key == "run" or raw_key == "pause" { "p" }
+        else if raw_key == "step" { "n" }
+        else if raw_key == "well" { "q" }
+        else if raw_key == "bumper" { "b" }
+        else if raw_key == "aim" { "e" }
+        else if raw_key == "drag" { "r" }
+        else if raw_key == "level" { "v" }
+        else { raw_key }
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "next" {
+        if m.phase == "filled" { start(m.seed + 1, 1 + m.difficulty % 3) }
+        else if m.phase == "empty" { start(m.seed + 1, m.difficulty) }
+        else { m }
+    }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
     else if RocCap.is_beat(key) { if m.running { tick({ ..m, path: "${m.path}." }) } else { m } }
     else if key == "n" { if m.running { m } else { tick({ ..m, path: "${m.path}n" }) } }
@@ -268,6 +286,7 @@ update = |m, _pid, key|
     else if key == "q" { place(m, well, key) }
     else if key == "w" or key == "a" or key == "s" or key == "d" { steer(m, key) }
     else { m }
+}
 
 wants : Model -> Str
 wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)
@@ -326,10 +345,12 @@ view = |m| {
     knobs = "Emitter aims ${heading(m.aim)}  Drag ${m.drag.to_str()}  Wells ${wells.to_str()} of 3  Bumpers ${bumpers.to_str()} of 8"
     status = "Caught ${m.caught.to_str()} of ${needed(m.difficulty).to_str()}  Supply ${m.supply.to_str()}  In flight ${List.len(m.motes).to_str()}"
     hint =
-        if m.phase != "in_progress" { "Reset to try again" }
+        if m.phase != "in_progress" { "Next for a new course (level up after a full cup), Reset to retry" }
         else if m.path == "" { "WASD move  Q well  B bumper  E aim  R drag  P run  N step  V level" }
         else { "WASD move  Q well  B bumper  E aim  R drag  P run  N step" }
-    "PARTICLE PLAYGROUND  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${knobs}\n${board(m)}\n${status}\n${notice(m)}\n${hint}"
+    danger = if m.phase == "in_progress" and m.supply + List.len(m.motes) <= needed(m.difficulty) - m.caught { "DANGER: supply nearly spent - every remaining particle must land!" } else { "Goal: catch ${needed(m.difficulty).to_str()} particles before the emitter runs dry." }
+    buttons = "[^ w] [v s] [< a] [> d] [Well q] [Bumper b] [Aim e] [Drag r]\n[Run p] [Step n] [Next next] [Reset reset]"
+    "PARTICLE PLAYGROUND  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts\n${knobs}\n${board(m)}\n${status}\n${notice(m)}\n${danger}\n${buttons}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -410,3 +431,13 @@ expect {
 }
 expect Str.contains(view(init(0)), "Caught 0 of 25") and Str.contains(view(init(0)), "Emitter aims east")
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":2670")
+
+## Lane SW: reset keeps level, next escalates, aliases canonical, buttons/danger.
+expect update(start(0, 3), 1, "reset").difficulty == 3
+expect {
+    out = play(init(0), route_zero)
+    nxt = update(out, 1, "next")
+    nxt.seed == 1 and nxt.difficulty == 3 and nxt.phase == "in_progress" and nxt.caught == 0
+}
+expect update(init(0), 1, "up") == update(init(0), 1, "w") and update(init(0), 1, "well") == update(init(0), 1, "q")
+expect Str.contains(view(init(0)), "[Next next]") and Str.contains(view({ ..init(0), supply: 5 }), "DANGER: supply nearly spent")

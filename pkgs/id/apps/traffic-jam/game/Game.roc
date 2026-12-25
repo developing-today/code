@@ -225,7 +225,7 @@ canonical : List(Str) -> Try(Str, [Unknown])
 canonical = |args| {
     first = RocText.lowercase(List.get(args, 0) ?? "")
     count = List.len(args)
-    if count == 1 and (first == "undo" or first == "restart") {
+    if count == 1 and (first == "undo" or first == "restart" or first == "hint" or first == "next") {
         Ok(first)
     } else if count == 2 and first == "episode" {
         k = List.get(args, 1) ?? ""
@@ -328,6 +328,15 @@ apply = |model, command| {
             }
             Err(_) => model
         }
+    } else if command == "next" {
+        if model.episode + 1 < episode_count {
+            fresh = board(model, model.episode + 1)
+            { ..fresh, history: List.append(model.history, "next") }
+        } else {
+            model
+        }
+    } else if command == "hint" {
+        { ..model, history: List.append(model.history, "hint") }
     } else if command == "restart" {
         if model.moves == 0 and List.is_empty(model.undo) {
             model
@@ -469,6 +478,29 @@ cell_char = |model, cell| match occupant(model, cell) {
     Err(_) => "."
 }
 
+## Arcade score: clearing pays by par; progress pays per move under par pace.
+score : Model -> U64
+score = |model| {
+    level = level_of(model.episode)
+    if model.won {
+        base = 500 + level.par * 50
+        penalty = if model.moves > level.par { (model.moves - level.par) * 25 } else { 0 }
+        if base > penalty { base - penalty } else { 100 }
+    } else {
+        0
+    }
+}
+
+## Hint names what blocks X's exit row, or says the way is clear.
+hint_text : Model -> Str
+hint_text = |model| {
+    blockers = List.keep_if(model.cars, |car| car.id != 88 and List.any(RocList.range(0, size), |x| covers(car, exit_row * size + x)))
+    match List.first(blockers) {
+        Ok(car) => "Hint: ${byte_str(car.id)} blocks X's exit row - move it first."
+        Err(_) => "Hint: X's exit row is clear - slide X right."
+    }
+}
+
 best_text : U64 -> Str
 best_text = |v| if v == 0 { "-" } else { v.to_str() }
 
@@ -479,7 +511,7 @@ view = |model| {
     lot = List.map_with_index(grid_rows(model), |row, y| if y == exit_row { "|${row} => EXIT" } else { "|${row}|" })
     edge = "+------+"
     chosen = if model.selected == 0 { "" } else { " - selected ${byte_str(model.selected)}" }
-    counts = "Moves ${model.moves.to_str()} - par ${level.par.to_str()}${chosen}"
+    counts = "Score ${score(model).to_str()} - Moves ${model.moves.to_str()} - par ${level.par.to_str()}${chosen}"
     bests = "Best moves: ${Str.join_with(List.map_with_index(model.best, |v, i| "${(i + 1).to_str()}:${best_text(v)}"), " ")}"
     status =
         if model.won {
@@ -492,8 +524,10 @@ view = |model| {
         } else {
             "Slide the red car X out through the gate on the right."
         }
-    help = "<car><u|d|l|r>[cells] like Bl2 or b left 2, select <car>, undo, restart, episode <1-${episode_count.to_str()}>, new <seed>"
-    Str.join_with(List.concat(List.concat([title, edge], lot), [edge, counts, bests, status, help]), "\n")
+    help = "<car><u|d|l|r>[cells] like Bl2 or b left 2, select <car>, hint, undo, restart, next, episode <1-${episode_count.to_str()}>, new <seed>\n[Hint] [Undo] [Restart] [Next]"
+    last = List.last(model.history) ?? ""
+    hint_line = if last == "hint" { [hint_text(model)] } else { [] }
+    Str.join_with(List.concat(List.concat(List.concat([title, edge], lot), [edge, counts, bests, status]), List.concat(hint_line, [help])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -531,6 +565,7 @@ records = |model| {
             { key: "cars", value: RocJson.Array(List.map(model.cars, car_json)) },
             { key: "selected", value: RocJson.String(chosen) },
             { key: "moves", value: RocJson.Number(model.moves.to_str()) },
+            { key: "score", value: RocJson.Number(score(model).to_str()) },
             { key: "best", value: RocJson.Array(List.map(model.best, |v| RocJson.Number(v.to_str()))) },
             { key: "won", value: RocJson.Bool(model.won) },
             {
@@ -754,3 +789,12 @@ expect Str.contains(view(play(start_of(0), moves_of(0))), "X IS OUT in 3 moves. 
 expect Str.contains(records(play(start_of(0), moves_of(0))), "\"outcome\":\"won\"")
 expect Str.contains(records(start_of(0)), "\"rows\":[\".AA.BB\",\"......\",\"XX...C\",\"DDEE.C\",\"FFFGGH\",\".II..H\"]")
 expect Str.contains(records(start_of(0)), "{\"id\":\"X\",\"horizontal\":true,\"length\":2,\"row\":2,\"col\":0}")
+
+expect {
+    g = update(start_of(0), 0, "hint")
+    Str.contains(view(g), "blocks X's exit row") and Str.contains(view(g), "[Hint] [Undo] [Restart] [Next]") and restore(snapshot(g)) == g
+}
+expect {
+    won = play(start_of(0), moves_of(0))
+    score(won) == 650 and update(won, 0, "next").episode == 1 and restore(snapshot(update(won, 0, "next"))) == update(won, 0, "next")
+}

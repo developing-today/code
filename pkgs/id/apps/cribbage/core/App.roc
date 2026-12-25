@@ -34,6 +34,12 @@ import kit.Panel
 ## - Every view is a projection for one viewer, picked with `as`. A seat
 ##   sees only its own hand; the crib stays hidden until the show; a
 ##   spectator sees no hand. Records carry no hidden card.
+## - `solo` seats a deterministic CPU at `p2` (the human is `p1`); `duo`
+##   returns to two-seat play. The view declares its moves as `[Label]`
+##   buttons, the projection previews pegging points and suggests a
+##   discard, and text aliases (`d`, `p`, `cpu`, `restart`, ...) are
+##   canonicalised to the logged command before dispatch, so an alias and
+##   its canonical form produce the identical model and snapshot.
 
 Play : { seat : U64, card : U64 }
 
@@ -103,7 +109,16 @@ max_journal : U64
 max_journal = 200
 
 init : U64 -> Model
-init = |seed| new_match(if seed == 0 { 1 } else { seed % 1000000007 }, "p1")
+init = |seed| new_match(normalize_seed(seed), "p1")
+
+## Seeds live in 1..1000000006, the range restore accepts; a seed that
+## reduces to 0 (1000000007 itself, say) becomes 1 instead of a snapshot
+## restore would refuse.
+normalize_seed : U64 -> U64
+normalize_seed = |seed| {
+    reduced = seed % 1000000007
+    if reduced == 0 { 1 } else { reduced }
+}
 
 new_match : U64, Str -> Model
 new_match = |seed, viewer| {
@@ -207,22 +222,68 @@ deal = |model| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    next = match cmd.command {
-        "" => model
-        "as" => handle_as(model, arg(cmd.args, 0))
-        "discard" => handle_discard(model, arg(cmd.args, 0), arg(cmd.args, 1))
-        "play" => handle_play(model, arg(cmd.args, 0))
-        "go" => { ..model, last_msg: "ERROR: go_is_automatic" }
-        "new" => handle_new(model, arg(cmd.args, 0))
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE cribbage" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+    canon = canonical(model, cmd.command, cmd.args)
+    ready = if model.viewer == "solo" { cpu_drive(model) } else { model }
+    next = match canon.command {
+        "" => ready
+        "as" => handle_as(ready, arg(canon.args, 0))
+        "discard" => handle_discard(ready, arg(canon.args, 0), arg(canon.args, 1))
+        "play" => handle_play(ready, arg(canon.args, 0))
+        "go" => { ..ready, last_msg: "ERROR: go_is_automatic" }
+        "new" => handle_new(ready, arg(canon.args, 0))
+        "solo" => start_solo(ready)
+        "duo" => start_duo(ready)
+        "help" => { ..ready, last_msg: help_text }
+        "quit" => { ..ready, last_msg: "BYE cribbage" }
+        _ => { ..ready, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
     }
-    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
+    driven = if next.viewer == "solo" { cpu_drive(next) } else { next }
+    if cmd.command == "" { driven } else { { ..driven, steps: driven.steps + 1 } }
+}
+
+## Text aliases canonicalise to the logged command before dispatch, so
+## `d AC 2D`, `discard AC 2D` and the `[discard AC 2D]` button all land
+## on the identical model, journal and snapshot. `restart` is exactly
+## `new <current seed>`.
+canonical : Model, Str, List(Str) -> { command : Str, args : List(Str) }
+canonical = |model, command, args| {
+    if command == "d" or command == "lay" or command == "layaway" or command == "crib" {
+        { command: "discard", args: args }
+    } else if command == "p" or command == "peg" or command == "card" {
+        { command: "play", args: args }
+    } else if command == "cpu" or command == "single" or command == "1p" or command == "alone" {
+        { command: "solo", args: args }
+    } else if command == "2p" or command == "hotseat" or command == "versus" or command == "vs" {
+        { command: "duo", args: args }
+    } else if command == "restart" or command == "again" or command == "rematch" {
+        { command: "new", args: if List.is_empty(args) { [U64.to_str(model.seed)] } else { args } }
+    } else if command == "h" or command == "?" {
+        { command: "help", args: args }
+    } else if command == "q" or command == "exit" {
+        { command: "quit", args: args }
+    } else if command == "view" or command == "viewer" {
+        { command: "as", args: args }
+    } else {
+        { command: command, args: args }
+    }
 }
 
 help_text : Str
-help_text = "COMMANDS: as p1|p2|spectator | discard <card> <card> | play <card> | new <seed> | quit. Go is automatic. Cards are rank then suit: AC, 10D or TD, QS, 5H"
+help_text = "COMMANDS: solo (you p1 vs CPU p2) | duo (two seats, as p1|p2|spectator) | discard <card> <card> | play <card> | restart (same seed) | new <seed> | help | quit. Aliases: d, p, cpu, hotseat, again. Buttons in the view send the same commands. First to 121 wins, loser under 91 skunked. Go is automatic. Cards are rank then suit: AC, 10D or TD, QS, 5H"
+
+## A fresh match against the CPU: the human is `p1`, the CPU `p2`. The
+## viewer string carries the mode, so the snapshot format is unchanged.
+start_solo : Model -> Model
+start_solo = |model| {
+    fresh = new_match(model.seed, "solo")
+    { ..fresh, last_msg: "SOLO you are p1 vs CPU p2, first to 121. ${fresh.last_msg}" }
+}
+
+start_duo : Model -> Model
+start_duo = |model| {
+    fresh = new_match(model.seed, "p1")
+    { ..fresh, last_msg: "DUO two seats, switch with as p1 / as p2. ${fresh.last_msg}" }
+}
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -239,13 +300,13 @@ handle_new = |model, text| {
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
-        fresh = new_match(seed % 1000000007, model.viewer)
+        fresh = new_match(normalize_seed(seed), model.viewer)
         { ..fresh, last_msg: "NEW match ${fresh.last_msg}" }
     }
 }
 
 acting_seat : Model -> U64
-acting_seat = |model| seat_index(model.viewer)
+acting_seat = |model| if model.viewer == "solo" { 0 } else { seat_index(model.viewer) }
 
 # --- Laying away ---------------------------------------------------------------
 
@@ -480,21 +541,143 @@ show = |model| {
         { seat: dealer, cards: list_at(model.kept, dealer), crib: Bool.False, label: "hand" },
         { seat: dealer, cards: model.crib, crib: Bool.True, label: "crib" },
     ]
-    counted = List.fold(counts, model, |acc, c| {
-        if acc.phase == "over" {
+    folded = List.fold(counts, { model: model, notes: [] }, |acc, c| {
+        if acc.model.phase == "over" {
             acc
         } else {
             got = score_hand(c.cards, up, c.crib)
-            shown = log(acc, "show ${seat_name(c.seat)} ${c.label} ${deck_text(c.cards)} with ${card_name(up)}: ${got.note} = ${U64.to_str(got.points)}")
-            award(shown, c.seat, got.points, c.label)
+            shown = log(acc.model, "show ${seat_name(c.seat)} ${c.label} ${deck_text(c.cards)} with ${card_name(up)}: ${got.note} = ${U64.to_str(got.points)}")
+            { model: award(shown, c.seat, got.points, c.label), notes: List.append(acc.notes, "${seat_name(c.seat)} ${c.label} +${U64.to_str(got.points)} (${got.note})") }
         }
     })
+    counted = folded.model
+    breakdown = Str.join_with(folded.notes, "; ")
     if counted.phase == "over" {
-        counted
+        { ..counted, last_msg: "SHOW hand ${U64.to_str(model.hand_no)}: ${breakdown}. ${counted.last_msg}" }
     } else {
         revealed = reveal(counted)
         next = deal(revealed)
-        { ..next, last_msg: "SHOW hand ${U64.to_str(model.hand_no)} ${scores_text(counted.scores)}. ${next.last_msg}" }
+        { ..next, last_msg: "SHOW hand ${U64.to_str(model.hand_no)}: ${breakdown}; ${scores_text(counted.scores)}. ${next.last_msg}" }
+    }
+}
+
+# --- CPU seat and guidance -------------------------------------------------------
+
+## Rough crib value of a laid-away pair, in points: a pair, a fifteen or
+## a five (a ten completes it), touching ranks, one suit, a five.
+crib_pair_points : U64, U64 -> U64
+crib_pair_points = |a, b| {
+    ra = crib_rank(a)
+    rb = crib_rank(b)
+    gap = if ra > rb { ra - rb } else { rb - ra }
+    (if ra == rb { 2 } else { 0 })
+    + (if pip(a) + pip(b) == 15 { 2 } else { 0 })
+    + (if pip(a) + pip(b) == 5 { 2 } else { 0 })
+    + (if gap == 1 { 1 } else { 0 })
+    + (if suit(a) == suit(b) { 1 } else { 0 })
+    + (if ra == 5 or rb == 5 { 1 } else { 0 })
+}
+
+## The pair to lay away: the keep with the best average show over every
+## starter the seat has not seen, nudged by the crib pair's value toward
+## the crib's owner and away from the opponent's. Uses only the seat's
+## own six cards, so the CPU and the human tip play fair.
+best_discard : Model, U64 -> { a : U64, b : U64, keep_sum : U64 }
+best_discard = |model, seat| {
+    hand = hand_of(model, seat)
+    start = { a: at(hand, 0), b: at(hand, 1), keep_sum: 0, value: 0 }
+    best = List.fold(RocList.indices(List.len(hand)), start, |acc, i| List.fold(RocList.indices(List.len(hand)), acc, |acc2, j| {
+        if j <= i {
+            acc2
+        } else {
+            a = at(hand, i)
+            b = at(hand, j)
+            keep = List.keep_if(hand, |c| c != a and c != b)
+            keep_sum = List.fold(List.keep_if(RocList.indices(52), |c| !(holds(hand, c))), 0, |sum, up| sum + score_hand(keep, up, Bool.False).points)
+            crib = crib_pair_points(a, b) * 23
+            mine = dealer_of(model.hand_no) == seat
+            value = keep_sum + 500 + (if mine { crib } else { 0 }) - (if mine { 0 } else { crib })
+            if value > acc2.value { { a: a, b: b, keep_sum: keep_sum, value: value } } else { acc2 }
+        }
+    }))
+    { a: best.a, b: best.b, keep_sum: best.keep_sum }
+}
+
+## The CPU's pegging card: take the points on offer, grab a go when the
+## human cannot answer, shed low cards, and avoid leaving 5, 10 or 21
+## (a ten then makes fifteen or thirty-one) or breaking a pair for
+## nothing.
+cpu_card : Model -> U64
+cpu_card = |model| {
+    hand = hand_of(model, 1)
+    start = { card: List.first(legal_cards(model, 1)) ?? 52, value: 0 }
+    List.fold(legal_cards(model, 1), start, |acc, card| {
+        count = model.count + pip(card)
+        got = peg_points(List.append(List.map(model.sequence, |p| p.card), card), count)
+        human_can = List.any(hand_of(model, 0), |c| count + pip(c) <= 31)
+        go_bonus = if human_can { 0 } else { 15 }
+        trap = if count == 5 or count == 10 or count == 21 { 6 } else { 0 }
+        breaks_pair = if got.points == 0 and List.any(hand, |c| c != card and crib_rank(c) == crib_rank(card)) { 4 } else { 0 }
+        value = 1000 + got.points * 20 + go_bonus + (10 - pip(card)) - trap - breaks_pair
+        if value > acc.value { { card: card, value: value } } else { acc }
+    }).card
+}
+
+cpu_pending : Model -> Bool
+cpu_pending = |model| model.viewer == "solo" and model.phase != "over" and ((model.phase == "discard" and List.is_empty(list_at(model.kept, 1))) or (model.phase == "peg" and model.turn == 1))
+
+## One CPU action, through the same checked handlers a seat uses; the
+## discard stays hidden, the pegging card is public as usual.
+cpu_step : Model -> { model : Model, note : Str }
+cpu_step = |model| {
+    if model.phase == "discard" {
+        pair = best_discard(model, 1)
+        moved = handle_discard({ ..model, viewer: "p2" }, card_name(pair.a), card_name(pair.b))
+        note = if Str.starts_with(moved.last_msg, "ERROR") {
+            moved.last_msg
+        } else if moved.phase == "discard" {
+            "CPU p2 lays away two (hidden)"
+        } else {
+            "CPU p2 lays away two (hidden). ${moved.last_msg}"
+        }
+        { model: { ..moved, viewer: "solo" }, note: note }
+    } else {
+        moved = handle_play({ ..model, viewer: "p2" }, card_name(cpu_card(model)))
+        { model: { ..moved, viewer: "solo" }, note: moved.last_msg }
+    }
+}
+
+solo_prompt : Model -> Str
+solo_prompt = |model| {
+    if model.phase == "over" {
+        " | game over: restart for the same seed, new <seed> for a fresh match"
+    } else if model.phase == "discard" {
+        " | your move: discard two cards"
+    } else if model.phase == "peg" and model.turn == 0 {
+        " | your move: play a legal card, count ${U64.to_str(model.count)}"
+    } else {
+        ""
+    }
+}
+
+## Drive the CPU until the human is to act or the game ends, keeping the
+## human's own result and every CPU move in the message, so a show, a
+## deal and the next discard never bury what just scored.
+cpu_drive : Model -> Model
+cpu_drive = |model| {
+    folded = List.fold(RocList.indices(40), { model: model, notes: [], done: Bool.False }, |acc, _| {
+        if acc.done or !(cpu_pending(acc.model)) {
+            acc
+        } else {
+            step = cpu_step(acc.model)
+            { model: step.model, notes: List.append(acc.notes, step.note), done: Str.starts_with(step.note, "ERROR") }
+        }
+    })
+    if List.is_empty(folded.notes) {
+        folded.model
+    } else {
+        parts = if model.last_msg == "" { folded.notes } else { List.concat([model.last_msg], folded.notes) }
+        { ..folded.model, last_msg: "${Str.join_with(parts, " | ")}${solo_prompt(folded.model)}" }
     }
 }
 
@@ -505,13 +688,37 @@ plays_line = |plays| if List.is_empty(plays) { "(none)" } else { Str.join_with(L
 
 ## The lines one viewer may see: only that seat's hand, never the crib
 ## before the show.
+need : U64 -> U64
+need = |score| if score >= game_target { 0 } else { game_target - score }
+
+## The race in one line: distance to 121 for both seats, who leads, the
+## skunk line, and the closing stretch when someone is nearly home.
+goal_line : Model -> Str
+goal_line = |model| {
+    s0 = at(model.scores, 0)
+    s1 = at(model.scores, 1)
+    leader = if s0 == s1 { "; level" } else if s0 > s1 { "; p1 leads by ${U64.to_str(s0 - s1)}" } else { "; p2 leads by ${U64.to_str(s1 - s0)}" }
+    closing = if model.phase != "over" and (need(s0) <= 20 or need(s1) <= 20) { "; closing stretch" } else { "" }
+    "goal: first to ${U64.to_str(game_target)} wins at once, loser under ${U64.to_str(skunk_line)} skunked; p1 needs ${U64.to_str(need(s0))}, p2 needs ${U64.to_str(need(s1))}${leader}${closing}"
+}
+
+## Each legal pegging card with the count it makes and the points it
+## scores right now, so the choice is informed before it is played.
+peg_preview : Model, U64 -> Str
+peg_preview = |model, seat| Str.join_with(List.map(legal_cards(model, seat), |card| {
+    count = model.count + pip(card)
+    got = peg_points(List.append(List.map(model.sequence, |p| p.card), card), count)
+    if got.points > 0 { "${card_name(card)} to ${U64.to_str(count)} (+${U64.to_str(got.points)} ${got.why})" } else { "${card_name(card)} to ${U64.to_str(count)}" }
+}), "; ")
+
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
-    idx = seat_index(viewer)
+    idx = if viewer == "solo" { 0 } else { seat_index(viewer) }
     up = starter(model)
     up_text = if up < 52 { card_name(up) } else { "not cut yet" }
     counts = "cards held: p1=${U64.to_str(List.len(hand_of(model, 0)))} p2=${U64.to_str(List.len(hand_of(model, 1)))} crib=${U64.to_str(List.len(model.crib))}"
     public = [
+        goal_line(model),
         "scores: ${scores_text(model.scores)} (game ${U64.to_str(game_target)})",
         "dealer: ${seat_name(dealer_of(model.hand_no))} (the crib is theirs)",
         "starter: ${up_text}",
@@ -523,10 +730,27 @@ projection = |model, viewer| {
         public
     } else {
         hand = hand_of(model, idx)
-        prompt = if model.phase == "discard" and List.is_empty(list_at(model.kept, idx)) {
-            ["lay away two cards: discard <card> <card>"]
+        prompt = if model.phase == "over" {
+            ["game over: ${seat_name(model.winner)} won ${scores_text(model.scores)}; restart = same seed, new <seed> = fresh match, solo/duo switches seats"]
+        } else if model.phase == "discard" and List.is_empty(list_at(model.kept, idx)) {
+            best = best_discard(model, idx)
+            keep = List.keep_if(hand, |c| c != best.a and c != best.b)
+            tenths = best.keep_sum * 10 / 46
+            crib_text = if dealer_of(model.hand_no) == idx { "the crib is yours: feed it" } else { "the crib is ${seat_name(dealer_of(model.hand_no))}'s: starve it" }
+            [
+                "lay away two cards: discard <card> <card>",
+                "tip: discard ${card_name(best.a)} ${card_name(best.b)} keeps ${deck_text(keep)} (avg hand ${U64.to_str(tenths / 10)}.${U64.to_str(tenths % 10)} over starters, before pegging)",
+                "${crib_text}; or discard any two you like",
+            ]
+        } else if model.phase == "discard" {
+            ["waiting for ${seat_name(1 - idx)} to lay away"]
         } else if model.phase == "peg" and model.turn == idx {
-            ["your turn, legal: ${deck_text(legal_cards(model, idx))}"]
+            [
+                "your turn, legal: ${peg_preview(model, idx)}",
+                "aim for fifteen, thirty-one, pairs and runs; go / last card +1 is automatic",
+            ]
+        } else if model.phase == "peg" {
+            ["waiting for ${seat_name(model.turn)} to play; go is automatic"]
         } else {
             []
         }
@@ -545,14 +769,43 @@ status_line = |model| {
     "CRIBBAGE viewer=${model.viewer} hand=${U64.to_str(model.hand_no)} dealer=${seat_name(dealer_of(model.hand_no))} phase=${model.phase} ${state} ${scores_text(model.scores)}"
 }
 
+## The moves this viewer may make, declared as `[Label]` buttons at the
+## head of the view message; each label is the canonical command itself,
+## so a click and the typed command are the same move. Only the
+## viewer's own cards ever appear here.
+buttons_line : Model -> Str
+buttons_line = |model| {
+    idx = acting_seat(model)
+    action = if model.phase == "over" {
+        ["[restart]", "[new ${U64.to_str(model.seed + 1)}]"]
+    } else if model.phase == "discard" and idx < max_seats and List.is_empty(list_at(model.kept, idx)) {
+        best = best_discard(model, idx)
+        suggested = "[discard ${card_name(best.a)} ${card_name(best.b)}]"
+        if model.viewer == "solo" { [suggested] } else { [suggested, "[as ${seat_name(1 - idx)}]"] }
+    } else if model.phase == "discard" and idx < max_seats and model.viewer != "solo" {
+        ["[as ${seat_name(1 - idx)}]"]
+    } else if model.phase == "peg" and model.turn == idx {
+        List.map(legal_cards(model, idx), |card| "[play ${card_name(card)}]")
+    } else if model.phase == "peg" and idx < max_seats and model.viewer != "solo" {
+        ["[as ${seat_name(model.turn)}]"]
+    } else if idx >= max_seats {
+        ["[as p1]", "[as p2]"]
+    } else {
+        []
+    }
+    mode = if model.viewer == "solo" { "[duo]" } else { "[solo]" }
+    tail = if model.phase == "over" { [mode, "[help]"] } else { [mode, "[help]", "[restart]"] }
+    Str.join_with(List.concat(action, tail), " ")
+}
+
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |model, width, height| Panel.seated_table({ title: "Cribbage", app_id: "cribbage", viewer: model.viewer, message: model.last_msg, table: projection(model, model.viewer), journal: model.journal, status: status_line(model), width, height })
+layout = |model, width, height| Panel.seated_table({ title: "Cribbage", app_id: "cribbage", viewer: model.viewer, message: "${buttons_line(model)} ${model.last_msg}", table: projection(model, model.viewer), journal: model.journal, status: status_line(model), width, height })
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), "${buttons_line(model)} ${model.last_msg}")
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -681,7 +934,7 @@ restore = |raw| match RocJson.decode(raw) {
                         last_player: RocJson.get_u64_or(obj, "last_player", 0) % 2,
                         scores: scores,
                         winner: winner,
-                        viewer: if seat_index(viewer) < max_seats or viewer == "spectator" { viewer } else { "p1" },
+                        viewer: if seat_index(viewer) < max_seats or viewer == "spectator" or viewer == "solo" { viewer } else { "p1" },
                         journal: Panel.journal_read(obj, max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY cribbage")),
@@ -810,6 +1063,23 @@ autopeg = |model, count| List.fold(RocList.indices(count), model, |m, _| {
     if m.phase == "peg" and m.hand_no == model.hand_no {
         card = List.first(legal_cards(m, m.turn)) ?? 52
         run(m, ["as ${seat_name(m.turn)}", "play ${card_name(card)}"])
+    } else {
+        m
+    }
+})
+
+## Play a solo match out: the human lays away the first two cards and
+## pegs the first legal card; the CPU answers inside `update`.
+solo_auto : Model, U64 -> Model
+solo_auto = |model, count| List.fold(RocList.indices(count), model, |m, _| {
+    if m.phase == "over" {
+        m
+    } else if m.phase == "discard" {
+        h = hand_of(m, 0)
+        run(m, ["discard ${card_name(at(h, 0))} ${card_name(at(h, 1))}"])
+    } else if m.phase == "peg" and m.turn == 0 {
+        card = List.first(legal_cards(m, 0)) ?? 52
+        run(m, ["play ${card_name(card)}"])
     } else {
         m
     }
@@ -965,6 +1235,9 @@ expect {
     and List.len(List.keep_if(last.journal, |l| Str.starts_with(l, "show "))) == 3
     and List.any(last.journal, |l| Str.contains(l, "reveal deck ") and Str.contains(l, "commitment ok"))
     and at(last.scores, 0) + at(last.scores, 1) > 0
+    and Str.contains(last.last_msg, "SHOW hand 1:")
+    and Str.contains(last.last_msg, "crib +")
+    and Str.contains(last.last_msg, "DEAL hand 2")
 }
 
 # Snapshot and restore keep the game at every step and play on the same;
@@ -992,9 +1265,105 @@ expect {
 expect {
     m = init(42)
     Str.starts_with(run(m, ["help"]).last_msg, "COMMANDS:")
+    and Str.contains(run(m, ["help"]).last_msg, "solo")
+    and Str.contains(run(m, ["help"]).last_msg, "restart")
     and run(m, ["as p3"]).last_msg == "ERROR: invalid_viewer"
     and run(m, ["go"]).last_msg == "ERROR: go_is_automatic"
     and run(m, ["new 0"]).last_msg == "ERROR: invalid_seed"
     and Str.starts_with(run(m, ["new 5"]).last_msg, "NEW match DEAL hand 1")
     and run(m, ["fly"]).last_msg == "ERROR: unknown_command fly"
+}
+
+# Seeds that reduce to 0 normalise to 1, so their snapshots restore.
+expect {
+    m = run(init(42), ["new 1000000007"])
+    m.seed == 1
+    and init(1000000007).seed == 1
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+# Aliases are canonical: each alias lands on the identical model and
+# snapshot as its logged command, restart included.
+expect {
+    m = init(42)
+    h = hand_of(m, 0)
+    a = card_name(at(h, 0))
+    b = card_name(at(h, 1))
+    peg = lay_away(m)
+    lead = card_name(List.first(legal_cards(peg, peg.turn)) ?? 52)
+    snapshot(run(m, ["d ${a} ${b}"])) == snapshot(run(m, ["discard ${a} ${b}"]))
+    and snapshot(run(peg, ["as p2", "p ${lead}"])) == snapshot(run(peg, ["as p2", "play ${lead}"]))
+    and snapshot(run(m, ["restart"])) == snapshot(run(m, ["new ${U64.to_str(m.seed)}"]))
+    and snapshot(run(m, ["again"])) == snapshot(run(m, ["restart"]))
+    and snapshot(run(m, ["cpu"])) == snapshot(run(m, ["solo"]))
+    and snapshot(run(m, ["hotseat"])) == snapshot(run(m, ["duo"]))
+    and snapshot(run(m, ["h"])) == snapshot(run(m, ["help"]))
+}
+
+# Solo: the CPU lays away at once (hidden), the human keeps six cards,
+# no CPU card leaks into the projection, and the snapshot round-trips
+# with the mode carried in the unchanged viewer field.
+expect {
+    m = run(init(42), ["solo"])
+    text = Str.join_with(projection(m, "solo"), "\n")
+    m.viewer == "solo"
+    and m.phase == "discard"
+    and List.len(hand_of(m, 0)) == 6
+    and List.len(list_at(m.kept, 1)) == 4
+    and List.len(m.crib) == 2
+    and Str.contains(m.last_msg, "CPU p2 lays away two (hidden)")
+    and Str.contains(m.last_msg, "your move: discard two cards")
+    and Str.contains(text, "your hand: ${deck_text(hand_of(m, 0))}")
+    and List.all(list_at(m.dealt, 1), |c| !(Str.contains(text, card_name(c))))
+    and snapshot(restore(snapshot(m))) == snapshot(m)
+}
+
+# Guidance and buttons: the goal race, a discard tip naming the crib
+# owner, pegging previews with points, and [Label] buttons in the view
+# that are exactly the canonical commands.
+expect {
+    m = init(42)
+    text = Str.join_with(projection(m, "p1"), "\n")
+    peg = { ..lay_away(m), hands: [cards("2H"), cards("KD 3S")], count: 5, sequence: [{ seat: 0, card: parse_card("5C") }], turn: 1, scores: [101, 80] }
+    peg_text = Str.join_with(projection(peg, "p2"), "\n")
+    Str.contains(text, "goal: first to 121")
+    and Str.contains(text, "p1 needs 121, p2 needs 121")
+    and Str.contains(text, "tip: discard ")
+    and Str.contains(text, "the crib is yours: feed it")
+    and Str.contains(view(m), "[discard ")
+    and Str.contains(view(m), "[solo]")
+    and Str.contains(peg_text, "KD to 15 (+2 fifteen)")
+    and Str.contains(peg_text, "p1 needs 20, p2 needs 41")
+    and Str.contains(peg_text, "closing stretch")
+    and Str.contains(buttons_line({ ..peg, viewer: "p2" }), "[play KD]")
+}
+
+# CPU choices: it takes fifteen when offered, and the discard evaluator
+# keeps the three fives and the jack rather than breaking them up.
+expect {
+    base = lay_away(init(42))
+    peg = { ..base, viewer: "solo", hands: [cards("2H 9C"), cards("KD 2C")], count: 5, sequence: [{ seat: 0, card: parse_card("5C") }], turn: 1, scores: [0, 0] }
+    rich = { ..init(42), hands: [cards("5C 5D 5S JH 2C 9D"), hand_of(init(42), 1)] }
+    best = best_discard(rich, 0)
+    cpu_card(peg) == parse_card("KD")
+    and ((best.a == parse_card("2C") and best.b == parse_card("9D")) or (best.a == parse_card("9D") and best.b == parse_card("2C")))
+}
+
+# A whole solo match reaches a terminal outcome through the public
+# commands alone, its snapshot replays unchanged, the view offers the
+# restart buttons, and restart deals a fresh solo match.
+expect {
+    done = solo_auto(run(init(42), ["solo"]), 200)
+    fresh = run(done, ["restart"])
+    done.phase == "over"
+    and done.winner < 2
+    and at(done.scores, done.winner) >= 121
+    and Str.contains(done.last_msg, "OVER")
+    and snapshot(restore(snapshot(done))) == snapshot(done)
+    and Str.contains(view(done), "[restart]")
+    and fresh.phase == "discard"
+    and fresh.hand_no == 1
+    and fresh.scores == [0, 0]
+    and fresh.viewer == "solo"
+    and List.len(fresh.crib) == 2
 }

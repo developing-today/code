@@ -59,3 +59,11 @@ refactors when designing plugin or registry traits.
   https://corrode.dev/blog/dyn-compatibility/
 - Ferrous Systems Rust Training -- Dynamic Dispatch & Trait Objects:
   https://rust-training.ferrous-systems.com/latest/slides/dynamic-dispatch
+code bloat. However, only *dyn-compatible* traits (formerly called *object
+safe* prior to Rust 1.84.0) can be turned into `dyn Trait`. Understanding the
+| Requirement | Why the Compiler Enforces It | Disallowed Example |
+| --- | --- | --- |
+| **No `Self: Sized` supertrait** | `dyn Trait` is unsized (`!Sized`), so `dyn Trait` could not implement `Trait` | `trait Foo: Sized` |
+| **No generic type parameters on dispatchable methods** | A vtable has a fixed slot per method and cannot store infinitely many monomorphizations | `fn parse<T>(&self, x: T)` |
+| **No `Self` by value in args or return (except receiver)** | Caller does not know concrete size or layout of `Self` across the vtable boundary | `fn clone_val(&self) -> Self` |
+| **No associated constants or unconstrained GATs** | Vtables do not carry arbitrary constant payloads or generic associated type projections | `const ID: u32;` |

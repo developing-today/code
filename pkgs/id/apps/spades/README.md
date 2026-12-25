@@ -68,3 +68,8 @@ bash apps/spades/stdio/build.sh
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spades-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (13 `expect` checks via `roc test pkgs/id/apps/spades/core/main.roc`)
+
+Solo play (2026-12-24): `cpu` bids/plays the current seat, so one human
+can play against CPU seats; `hint` suggests your bid/card on your turn;
+`next` starts a new match after this one ends. Button row:
+`[Cpu] [Hint] [Next] [Help]`.

@@ -1,23 +1,26 @@
 # Copper Current
 
-Ride the magnetic rail through a fork and reach the bonus route. The rail
-begins on SOUTH polarity; switch to NORTH before the second manual step. A
-switch after the fork is too late and keeps the train on the main route.
+Ride the magnetic rail through alternating forks. Level 1 is the original
+4-segment rail with one NORTH fork; each `next` level adds two segments and
+another fork, alternating NORTH, SOUTH, NORTH... Match the polarity as the
+train crosses each fork — a missed fork latches the main route for the level.
+The view warns `FORK NEXT` with the polarity needed, and score pays 100 per
+fork hit plus 50 per level on arrival.
 
 Press P to switch polarity, then Space or Enter to advance one rail segment.
-U undoes the previous action and R resets. In the browser, tap the labeled
-Switch polarity and Step ahead buttons. The controls and polarity are written
-out as text, so no color cue is needed.
+U undoes, R resets the level, N starts the next level after arrival. In the
+browser, tap the labeled Switch polarity / Step ahead / Next level buttons.
+The controls and polarity are written out as text, so no color cue is needed.
 
-The game advances only on an explicit step input. Its `CC1:` save records the
-bounded position, polarity and route result. The same pure Roc package drives
-the ID-world, browser WASM and line-oriented hosts. A fixed event tape is
-checked at 30 and 144 render frames per second; rendering never advances the
-rail. The authored solution switches before moving and reaches the bonus fork.
+The game advances only on an explicit step input. Its `CC2:` save records
+level, position, polarity and forks hit; legacy `CC1:` saves still restore
+as level 1. The same pure Roc package drives the ID-world, browser WASM and
+line-oriented hosts. A fixed event tape is checked at 30 and 144 render
+frames per second; rendering never advances the rail.
 
 ## Platforms & Capabilities
 
-Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
+Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
 - **Route:** `/copper-current` (`[interfaces.web]`, `mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`

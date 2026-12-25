@@ -25,3 +25,4 @@
 ## 3. Primary Sources
 
 - PostgreSQL Documentation -- `F.16. fuzzystrmatch`: https://www.postgresql.org/docs/current/fuzzystrmatch.html
+   - `difference(text, text) -> int` compares the Soundex codes of two strings and returns the count of matching character positions from `0` (no match) to `4` (exact Soundex match) -- note the name measures *similarity*, not distance.

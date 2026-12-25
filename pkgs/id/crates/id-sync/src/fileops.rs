@@ -186,7 +186,9 @@ async fn free_archive_name(store: &Store, name: &str, ts: u64) -> Result<String>
         if store.tags().get(&candidate).await?.is_none() {
             return Ok(candidate);
         }
-        suffix += 1;
+        suffix = suffix
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("archive timestamp space exhausted for {name:?}"))?;
     }
 }
 
@@ -293,7 +295,7 @@ impl<'a> FileOps<'a> {
 
     /// Whether the blob is complete, waiting up to `blob_wait` for it.
     async fn blob_present(&self, hash: Hash) -> Result<bool> {
-        let deadline = Instant::now() + self.blob_wait;
+        let deadline = Instant::now().checked_add(self.blob_wait);
         loop {
             if self
                 .store
@@ -304,7 +306,7 @@ impl<'a> FileOps<'a> {
             {
                 return Ok(true);
             }
-            if Instant::now() >= deadline {
+            if deadline.is_some_and(|limit| Instant::now() >= limit) {
                 return Ok(false);
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -836,10 +838,10 @@ impl<'a> FileOps<'a> {
                 0
             });
 
-        let mut archives_removed = 0;
+        let mut archives_removed: usize = 0;
         for tag in archives {
             match self.store.tags().delete(&tag).await {
-                Ok(_) => archives_removed += 1,
+                Ok(_) => archives_removed = archives_removed.saturating_add(1),
                 Err(e) => tracing::warn!("failed to delete archive tag {tag}: {e}"),
             }
             // Archives created by rename/copy carry the replaced file's
