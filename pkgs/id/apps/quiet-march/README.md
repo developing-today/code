@@ -37,7 +37,7 @@ node pkgs/id/apps/quiet-march/test-web.mjs   # after bash pkgs/id/apps/quiet-mar
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/quiet-march/app.toml` (`id = "quiet-march"`, `version = "0.1.0"`, `route = "/quiet-march"`)
+- **Manifest:** `pkgs/id/apps/quiet-march/app.toml` (`id = "quiet-march"`, `name = "Quiet March"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at `route = "/quiet-march"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "screen"`, `line_mode = true`, `wasm_bundle = "web/quiet-march-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants = |_m| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (17 `expect` checks via `roc test pkgs/id/apps/quiet-march/game/main.roc`)

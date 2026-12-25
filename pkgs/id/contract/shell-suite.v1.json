@@ -76,12 +76,14 @@
           "provider_request",
           "records",
           "snapshot",
-          "view"
+          "view",
+          "worlds"
         ],
         "providers": ["client.notify"],
         "sends": [
           "blob_put",
           "chat",
+          "directory",
           "document",
           "documents",
           "form_result",
