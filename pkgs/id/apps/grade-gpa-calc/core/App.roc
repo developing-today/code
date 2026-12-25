@@ -49,9 +49,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 400, "Use needed, gpa, cumul or target. ${help} ${workspace_help}", { reset: init, example, apply: dispatch })
 
@@ -81,7 +78,7 @@ example : Model -> Model
 example = |model| apply(model, ["needed", "82", "40", "90"])
 
 dispatch : Model, List(Str) -> Model
-dispatch = |model, words| match arg(words, 0) {
+dispatch = |model, words| match Commands.arg(words, 0) {
     "export" => WorkspaceCommands.export(model, words, app_id)
     "history" => WorkspaceCommands.history(model, words)
     "presets" => WorkspaceCommands.presets(model, words)
@@ -98,13 +95,13 @@ summary_for = |words|
     if List.is_empty(words) {
         ""
     } else {
-        head = arg(words, 0)
+        head = Commands.arg(words, 0)
         idx = if head == "gpa" or head == "cumul" { 2 } else { 0 }
         List.get(calc_lines(words), idx) ?? ""
     }
 
 num_at : List(Str), U64, U64 -> U64
-num_at = |words, i, places| Portions.amount(arg(words, i), places)
+num_at = |words, i, places| Portions.amount(Commands.arg(words, i), places)
 
 bad_num : U64, U64, U64 -> Bool
 bad_num = |v, lo, hi| v == Portions.invalid or v < lo or v > hi
@@ -126,7 +123,7 @@ bad_pairs_msg = "Use grades A+, A, A-, B+, B, B-, C+, C, C-, D+, D, D-, F and wh
 
 validate : List(Str) -> Str
 validate = |words| {
-    head = arg(words, 0)
+    head = Commands.arg(words, 0)
     n = List.len(words)
     if head == "needed" {
         if n != 4 {
@@ -192,7 +189,7 @@ apply = |model, words| {
     } else {
         cmd = Str.join_with(words, " ")
         workspace = Workspace.finish_calculation(model.workspace, cmd, { input: cmd, summary: summary_for(words) })
-        { words, extra_lines: [], workspace, ok: Bool.True, message: ok_message(arg(words, 0)) }
+        { words, extra_lines: [], workspace, ok: Bool.True, message: ok_message(Commands.arg(words, 0)) }
     }
 }
 
@@ -239,7 +236,7 @@ lines = |model|
 
 calc_lines : List(Str) -> List(Str)
 calc_lines = |words| {
-    head = arg(words, 0)
+    head = Commands.arg(words, 0)
     if head == "needed" {
         current = num_at(words, 1, 1)
         weight = num_at(words, 2, 1)
@@ -361,7 +358,7 @@ load_from_command = |cmd, workspace, msg, use_calc_msg|
         if validate(words) != "" {
             { ..init(0), workspace, message: msg, ok: Bool.True }
         } else {
-            { words, extra_lines: [], workspace, ok: Bool.True, message: if use_calc_msg { ok_message(arg(words, 0)) } else { msg } }
+            { words, extra_lines: [], workspace, ok: Bool.True, message: if use_calc_msg { ok_message(Commands.arg(words, 0)) } else { msg } }
         }
     }
 
@@ -435,8 +432,8 @@ expect {
     exp = update(m4, 1, "export graph")
     rec = records(m4)
     List.any(cmp.extra_lines, |l| l == "Comparison: Different inputs")
-        and arg(undone.words, 0) == "gpa"
-        and arg(redone.words, 0) == "cumul"
+        and Commands.arg(undone.words, 0) == "gpa"
+        and Commands.arg(redone.words, 0) == "cumul"
         and exp.ok
         and Str.contains(rec, "\"id.backup/v2\"")
         and Str.contains(rec, "\"workspace_schema\":\"id.workspace/v1\"")

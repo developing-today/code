@@ -27,3 +27,12 @@
 ## 4. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the PostgreSQL documentation URLs resolve.
+  - PostgreSQL Documentation, *pg_prepared_xacts*: <https://www.postgresql.org/docs/current/view-pg-prepared-xacts.html>
+  - PostgreSQL Documentation, *PREPARE TRANSACTION*: <https://www.postgresql.org/docs/current/sql-prepare-transaction.html>
+| Column | Type | Semantics |
+| --- | --- | --- |
+| `transaction` | `xid` | Numeric transaction identifier of the prepared transaction. |
+| `gid` | `text` | Global transaction identifier assigned by `PREPARE TRANSACTION`. |
+| `prepared` | `timestamptz` | Timestamp when the transaction entered the prepared state. |
+| `owner` | `name` | Role (`pg_authid.rolname`) that executed the transaction. |
+| `database` | `name` | Database (`pg_database.datname`) in which the transaction was prepared. |

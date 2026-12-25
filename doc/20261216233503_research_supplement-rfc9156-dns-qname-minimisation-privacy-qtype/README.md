@@ -24,3 +24,8 @@ RFC 9156 (Proposed Standard, November 2021, obsoleting RFC 7816) standardizes DN
 - **Lookup Overhead**: Measurements cited in RFC 9156 (`devries-qnamemin`) indicate QNAME minimisation can increase DNS lookup counts by up to 26% and failed lookups by up to 5% on cold caches, though warm production resolver caches substantially amortize the overhead.
 - **Deep-Label Amplification Defense**: Malicious queries with a large number of labels can trigger query storms against upstream authoritative servers if walked one label at a time; RFC 9156 Section 2.3 requires resolvers to bound minimised iteration depth (e.g., capping iterations or advancing multiple labels at once after a threshold) to dampen amplification.
 - **Ecosystem Integration**: Newer DNS specifications such as RFC 9567 (DNS Error Reporting) explicitly recommend combining error reporting with RFC 9156 QNAME minimisation to reduce metadata leakage.
+| Aspect | RFC 7816 (Obsoleted) | RFC 9156 (Current) |
+|---|---|---|
+| Minimised Query QTYPE | Recommended `NS` to obscure original QTYPE. | Relaxes `NS` requirement; permits any data QTYPE whose authority lies below the zone cut, recommending `A` or `AAAA`. |
+| Excluded QTYPEs | N/A | Must not use `DS`, `NSEC`, `NSEC3`, `OPT`, `TSIG`, `TKEY`, `ANY`, `MAILA`, `MAILB`, `AXFR`, or `IXFR`. |
+| Interoperability | Some broken authoritative servers and middleboxes mishandled `NS` queries. | `A` / `AAAA` queries blend into normal traffic and avoid middlebox failures while reducing extra delegation checks on non-apex records. |

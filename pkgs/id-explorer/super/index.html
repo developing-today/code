@@ -48,6 +48,7 @@
     <link rel="modulepreload" href="./history.mjs" />
     <link rel="modulepreload" href="./wardrobe.mjs" />
     <link rel="modulepreload" href="./boards.mjs" />
+    <link rel="modulepreload" href="./forums.mjs" />
     <link rel="modulepreload" href="./lanterns.mjs" />
     <link rel="modulepreload" href="./rally.mjs" />
     <link rel="modulepreload" href="../player/club/identity.mjs" />
@@ -76,6 +77,15 @@
         </div>
       </div>
       <button id="recover" hidden>Go back online</button>
+      <button
+        id="profile"
+        type="button"
+        aria-label="Profile and linked accounts"
+        hidden
+      >
+        <span class="profile-avatar" aria-hidden="true"></span>
+        <span class="profile-name"></span>
+      </button>
       <button id="talk" aria-label="Chat">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 4h16v12H10l-6 5zM8 8h8m-8 4h5" />

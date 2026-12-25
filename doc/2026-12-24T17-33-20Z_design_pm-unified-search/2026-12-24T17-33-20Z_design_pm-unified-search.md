@@ -14,13 +14,24 @@ as a Worker secret and fans out per source.
 ```
 PM Android app (today.developing.pm)
   └─ POST /search  ──►  pm-search-door Worker (Cloudflare)
-                          ├─ Atlas     → CF AI Search `ask-the-ledger` (CF API token)
-                          ├─ Drive     → drive-door Worker (caller token)
-                          ├─ GitHub    → api.github.com search (vaulted token)
-                          ├─ ID graph  → not_wired (no HTTP query surface)
-                          └─ Fleet     → not_wired (no public search surface)
+                          ├─ Atlas (live)  → atlas-search Worker (gate token)
+                          ├─ Atlas Ledger  → CF AI Search `ask-the-ledger` (CF API token)
+                          ├─ Drive         → drive-door Worker (caller token)
+                          ├─ GitHub        → api.github.com search (vaulted token)
+                          ├─ ID graph      → not_wired (no HTTP query surface)
+                          └─ Fleet         → not_wired (no public search surface)
         ◄── { query, groups: [ { source, status, note, results[] } ] }
 ```
+
+**Two Atlas corpora, two sources of truth** (Drew's correction,
+2026-12-24 12:03 CST): Atlas's own data lives in its Turso embedded
+servers and is searched as **Atlas (live)**; the ops ledger — quota
+registry, subscription tracker, ports registry, idea register,
+runbooks — is a distinct corpus that was built to be asked directly
+and is searched as **Atlas Ledger**. Neither is a copy, subset, or
+fallback of the other, and the app presents them as two labelled
+sources. The full Turso inventory is in
+[`supplements/turso-inventory.md`](supplements/turso-inventory.md).
 
 The app renders one section per source group, labelled with the source
 name and its note (including the Atlas snapshot date — see below), and
@@ -28,17 +39,51 @@ opens the underlying item when the source provides a URL.
 
 ## Source inventory — verified live 2026-12-24
 
-### 1. Atlas via `ask-the-ledger` — WIRED, first-class and complete
+### 1a. Atlas (live) — the Turso embedded servers — WIRED
 
-- Cloudflare AI Search instance `ask-the-ledger`, account
-  `234b866b99ce2b142d7963d8d139cbfa`. Its index is exactly the
-  `atlas-ledger-snapshots` R2 bucket — the whole of Atlas as published:
-  11 items (`_manifest.json` + `ops/provider-quota-registry.md`,
-  `ops/quota-view.md`, `ops/quota-burn-plan-current.md`,
-  `ops/idea-register.md`, `ops/cloud-ideas-log.md`,
-  `ops/stewardship-cycle-log.md`, `ops/subscription-tracker.md`,
-  `ops/provider-auth-renewal.md`, `ops/remote-gui-access-runbook.md`,
-  `ops/pm-ports-registry.md`).
+- Atlas's own store: 32 Turso databases in org `dezren39` — the
+  monolith `atlas` (sessions / messages / chunks + FTS5 + Snowflake
+  embeddings), 28 `atlas-core-internal-*` per-domain shards
+  materialized from it, and 2 `atlas-core-secret-*` databases (the
+  secret tier, excluded by the search ceiling; PM search never
+  touches them). Full inventory:
+  [`supplements/turso-inventory.md`](supplements/turso-inventory.md).
+- The query surface is the fleet's own hosted one: the
+  **`atlas-search` Worker** (`pkgs/atlas-search/worker`, #6788),
+  `POST /v1/search {query, k?}` behind a bearer gate token (vault
+  name `atlas.search-worker-gate-token`). It embeds the query and
+  fans out hybrid FTS + vector over the shard manifest via
+  `fleet serve search`, enforcing the `hosted-per-user` disclosure
+  context and the `personal` ceiling (`max_sensitivity: internal`)
+  in both directions. The backend calls it through a service
+  binding (a plain workers.dev fetch between Workers fails with
+  Cloudflare error 1042 — the drive-door lesson) with the gate
+  token held as the Worker secret `ATLAS_GATE_TOKEN`.
+- Verified live from the seat 2026-12-24: `/health` ok; a
+  `provider quota registry` search returned `status: done`,
+  `backend: turso`, `effective_ceiling: personal`, with ranked
+  chunks carrying `rank_sources: {fts, vector}`.
+- Recency, as measured: the monolith's newest session is
+  2026-10-26 and the shards were materialized 2026-11-04; a
+  continuous ingest into Turso was not verified from this seat.
+  "Live" is the corpus's name — Atlas's production store — not a
+  claim that ingest is current to the hour.
+
+### 1b. Atlas Ledger — the ops ledger via `ask-the-ledger` — WIRED
+
+- A distinct corpus, built to be asked directly: the Atlas ops
+  ledger — quota registry, subscription tracker, ports registry,
+  idea register, stewardship logs, runbooks. Cloudflare AI Search
+  instance `ask-the-ledger`, account
+  `234b866b99ce2b142d7963d8d139cbfa`; its index is exactly the
+  `atlas-ledger-snapshots` R2 bucket: 11 items (`_manifest.json` +
+  `ops/provider-quota-registry.md`, `ops/quota-view.md`,
+  `ops/quota-burn-plan-current.md`, `ops/idea-register.md`,
+  `ops/cloud-ideas-log.md`, `ops/stewardship-cycle-log.md`,
+  `ops/subscription-tracker.md`, `ops/provider-auth-renewal.md`,
+  `ops/remote-gui-access-runbook.md`, `ops/pm-ports-registry.md`).
+  It is **not** an export of the Turso corpus and the Turso corpus
+  does not contain it.
 - **No public endpoint is configured.** The instance answers only
   through the authenticated Cloudflare API:
   `POST /accounts/<acct>/ai-search/instances/ask-the-ledger/search`
@@ -48,14 +93,15 @@ opens the underlying item when the source provides a URL.
   `provider quota registry` query returns ranked chunks with
   `item.key`, `item.timestamp`, `score`, and full chunk text.
 - **Staleness, stated plainly:** the indexed snapshot's
-  `generated_at` is **2026-11-05T16:07:49Z**. The Atlas publisher
-  stopped on 2026-11-05; restoring it is tracked separately (R2
-  migration phase 2, `~/workspace/r2-migration/PHASE2.md` §4 in the
-  hatch workspace). Until then Atlas answers are accurate to
-  2026-11-05. The backend stamps every Atlas group with
-  `note: "Atlas snapshot: 2026-11-05"` and the app shows that label
-  on the Atlas section. This is a data-freshness fact, not a search
-  defect: the index is complete over what was published.
+  `generated_at` is **2026-11-05T16:07:49Z** — the ledger publisher
+  stopped then. That is a defect in the ledger pipeline, being
+  fixed separately (publisher revival; R2 migration phase 2,
+  `~/workspace/r2-migration/PHASE2.md` §4 in the hatch workspace) —
+  not a reason to demote the corpus. Until the revival lands, the
+  backend stamps every Atlas Ledger group with
+  `note: "Ledger snapshot: 2026-11-05 — publisher revival in progress"`
+  and the app shows that label on the Ledger section. The index is
+  complete over what was published.
 
 ### 2. Drive patch exchange via `drive-door` — WIRED (name match)
 
@@ -81,8 +127,8 @@ opens the underlying item when the source provides a URL.
 ### 3. GitHub — WIRED
 
 - `GET api.github.com/search/issues?q=repo:developing-today/code
-  <query> is:issue` and `GET api.github.com/search/code?q=
-  repo:developing-today/code <query>`, merged into one GitHub group
+<query> is:issue` and `GET api.github.com/search/code?q=
+repo:developing-today/code <query>`, merged into one GitHub group
   (issues first). Credential: the vaulted user token by the name
   `github.project-token`, held as Worker secret `GITHUB_TOKEN`.
   Verified from the seat 2026-12-24: code search returns results;
@@ -140,7 +186,8 @@ by vault name at deploy time, fail-closed caller gate.
   (`Promise.allSettled`), 8 s per-source timeout. A failing source
   returns its group with `status: "error"` and the failure in `note`;
   one source's failure never fails the whole search.
-- Secrets (Worker secrets, by vault name): `CF_API_TOKEN`
+- Secrets (Worker secrets, by vault name): `ATLAS_GATE_TOKEN`
+  (`atlas.search-worker-gate-token`), `CF_API_TOKEN`
   (`cloudflare.api-token-account-wide`), `GITHUB_TOKEN`
   (`github.project-token`), `DRIVE_DOOR_TOKEN`
   (`drive-door.caller-token`), `CALLER_TOKEN_SHA256` (table whose
@@ -188,11 +235,17 @@ by vault name at deploy time, fail-closed caller gate.
 
 ## Verification plan (evidence in `supplements/`)
 
+- `supplements/turso-inventory.md` — the Turso estate inventory
+  behind Atlas (live): 46 org databases, the Atlas family's schemas
+  and measured recency, the three query surfaces, and the wiring
+  decision.
 - `supplements/backend-live-responses.md` — recorded live responses
-  from the deployed Worker: one Atlas query, one GitHub query, one
-  Drive query, plus the `/health` source-configuration readback.
+  from the deployed Worker: Atlas Ledger, GitHub, and Drive queries,
+  plus the `/health` source-configuration readback.
+  `supplements/backend-live-responses-turso.md` adds the Atlas
+  (live) group after the two-corpus correction.
 - `supplements/apk-build-record.md` — the Actions run, `apksigner
-  verify --print-certs` and `aapt dump badging` output for the
+verify --print-certs` and `aapt dump badging` output for the
   shipped APK, and the release asset list with digests.
 - Install/run: no Android device route is reachable from this seat
   (the laptop channel is down), so v0.1.0 verification is the signed

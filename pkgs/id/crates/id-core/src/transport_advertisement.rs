@@ -403,7 +403,7 @@ impl AdMinter {
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<MintedAd>> {
         self.current
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn mint_locked(
@@ -691,11 +691,10 @@ impl AdCache {
         let Ok(ad) = signed.verify(pinned_subject) else {
             return false;
         };
-        if let Some(cur) = &self.current {
-            if ad.sequence <= cur.advertisement.sequence {
+        if let Some(cur) = &self.current
+            && ad.sequence <= cur.advertisement.sequence {
                 return false;
             }
-        }
         self.current = Some(signed);
         true
     }
@@ -1106,11 +1105,10 @@ pub fn parse_bootstrap_hints(txt_records: &[String]) -> BootstrapHints {
                 if !host.is_empty() && !hints.well_known_hosts.iter().any(|h| h == host) {
                     hints.well_known_hosts.push(host.to_owned());
                 }
-            } else if let Some(base) = token.strip_prefix("rendezvous=") {
-                if !base.is_empty() && !hints.rendezvous_bases.iter().any(|b| b == base) {
+            } else if let Some(base) = token.strip_prefix("rendezvous=")
+                && !base.is_empty() && !hints.rendezvous_bases.iter().any(|b| b == base) {
                     hints.rendezvous_bases.push(base.to_owned());
                 }
-            }
         }
     }
     hints

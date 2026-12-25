@@ -20,7 +20,7 @@ The table comes from counting, not sampling: the app places dice on faces from t
 
 `app.toml` declares `id = "dice-notation-lab"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/dice-notation-lab` (`mode = "adapter"`):
 
-- **Supported platforms:** `roc-world` (`program/main.roc` -> `program/dice-notation-lab.wasm`), `roc-web-wasm` (`web/main.roc` -> `web/dice-notation-lab-web.wasm`), `roc-stdio` (`stdio/main.roc` -> `stdio/dice-notation-lab-stdio`)
+- **Supported platforms (8):** `roc-world` (`program/main.roc` -> `program/dice-notation-lab.wasm`), `roc-web-wasm` (`web/main.roc` -> `web/dice-notation-lab-web.wasm`), `roc-stdio` (`stdio/main.roc` -> `stdio/dice-notation-lab-stdio`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"`)
 - **Snapshots:** Semicolon-delimited canonical command strings (for example `seed 42; dice 4d6kh3; roll 2`); `restore` replays them and falls back to `init(0)` on invalid input
 

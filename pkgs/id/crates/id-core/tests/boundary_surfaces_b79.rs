@@ -15,9 +15,9 @@ fn surface_enforcement_points_round_trip_via_for_point() {
         Surface::WorldMembershipBlobs,
         Surface::BridgeFederationRelay,
     ] {
-        assert!(!surface.name().is_empty());
-        assert!(!surface.hop_planes().is_empty());
-        assert!(!surface.enforcement_points().is_empty());
+        assert_ne!(surface.name(), "");
+        assert_ne!(surface.hop_planes(), []);
+        assert_ne!(surface.enforcement_points(), []);
         for &pt in surface.enforcement_points() {
             assert_eq!(Surface::for_point(pt), Some(surface));
         }

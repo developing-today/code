@@ -7,6 +7,7 @@ only ever a reversible content-transfer-encoding change; anything
 that cannot be downgraded losslessly bounces -- it is never sent raw
 to a 7-bit peer and never silently stripped.
 """
+
 from __future__ import annotations
 
 import sys
@@ -51,8 +52,12 @@ def validate_message(data: bytes) -> list[str]:
     return errors
 
 
-def decide_relay(data: bytes, body_param: str | None,
-                 peer_extensions, content_type: str = "text/plain") -> str:
+def decide_relay(
+    data: bytes,
+    body_param: str | None,
+    peer_extensions,
+    content_type: str = "text/plain",
+) -> str:
     """Return 'send-8bit', 'send-7bit', 'downgrade', or 'bounce'."""
     is8 = content_is_8bit(data)
     if body_param == "7BIT" and is8:
@@ -86,7 +91,7 @@ def downgrade_quoted_printable(data: bytes) -> bytes:
         line = "".join(encoded).rstrip(" \t")
         # Trailing whitespace must be encoded, not dropped.
         if len(line) < len("".join(encoded)):
-            tail = "".join(encoded)[len(line):]
+            tail = "".join(encoded)[len(line) :]
             line += "".join(f"={ord(c):02X}" for c in tail)
         while len(line) > 75:
             out_lines.append(line[:75] + "=")
@@ -99,8 +104,10 @@ def _self_check() -> None:
     assert parse_body_param("MAIL FROM:<a@b> BODY=8BITMIME") == "8BITMIME"
     assert decide_relay("héllo".encode(), "8BITMIME", {"8BITMIME"}) == "send-8bit"
     assert decide_relay("héllo".encode(), "8BITMIME", set()) == "downgrade"
-    assert decide_relay(b"\xff\x00", "8BITMIME", set(),
-                        "application/octet-stream") == "bounce"
+    assert (
+        decide_relay(b"\xff\x00", "8BITMIME", set(), "application/octet-stream")
+        == "bounce"
+    )
     assert downgrade_quoted_printable("héllo".encode()) == b"h=C3=A9llo"
     print("smtp_8bitmime: ok")
 

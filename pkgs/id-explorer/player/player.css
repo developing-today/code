@@ -673,6 +673,7 @@ main:has(.keypad) #surface .screen-grid {
 /* Midway game library. All covers are fixed-size previews, with no timers. */
 .arcade-library {
   min-height: 100vh;
+  min-height: 100dvh;
   background: radial-gradient(ellipse at 20% 0, #193450, transparent 45rem), #0b111e;
 }
 .game-gallery {
@@ -3069,3 +3070,20 @@ html.narrow-viewport :is(header, .row, #surface, #keys, #line) {
   max-width: 100%;
   min-width: 0;
 }
+
+/* Default button deck (default-controls.mjs): nav + core + declared actions
+   below the playfield by default; body.deck-top moves it above. */
+#keys.default-deck { display:flex; flex-wrap:wrap; gap:6px; align-items:stretch; }
+#keys.default-deck .default-deck-key { min-width:48px; min-height:48px; font-size:1rem; }
+body.deck-top main { display:flex; flex-direction:column; }
+body.deck-top #controls { order:-1; }
+/* Quake-style pop-out terminal: draggable, position remembered. */
+.quake-terminal { position:fixed; z-index:60; width:min(420px,92vw); background:#0b111c; color:#d7e6f5;
+  border:1px solid #378276; border-radius:10px; box-shadow:0 12px 40px rgb(0 0 0 / .55); }
+.quake-terminal[hidden] { display:none; }
+.quake-bar { display:flex; justify-content:space-between; align-items:center; gap:8px;
+  padding:6px 10px; cursor:move; touch-action:none; user-select:none; }
+.quake-log { margin:0; padding:8px 10px; max-height:220px; overflow:auto; white-space:pre-wrap;
+  font:12px/1.45 ui-monospace,monospace; }
+.quake-form { display:flex; gap:6px; padding:8px 10px; }
+.quake-form input { flex:1; min-height:44px; }

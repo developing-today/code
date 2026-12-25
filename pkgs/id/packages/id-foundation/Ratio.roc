@@ -136,6 +136,47 @@ Ratio := {}.{
             }
         }
     }
+
+    ## Construct the exact fraction `n / 1` for a whole number.
+    from_whole : U64 -> Fraction
+    from_whole = |n| { numerator: n, denominator: 1 }
+
+    ## True when the fraction has a nonzero denominator and is already in lowest terms.
+    is_reduced : Fraction -> Try(Bool, [ZeroDenominator])
+    is_reduced = |fraction| {
+        if fraction.denominator == 0 { Err(ZeroDenominator) }
+        else { Ok(gcd(fraction.numerator, fraction.denominator) == 1) }
+    }
+
+    ## Compare two `Fraction` values directly without overflowing cross products.
+    compare_fractions : Fraction, Fraction -> Try([Less, Equal, Greater], [ZeroDenominator])
+    compare_fractions = |left, right| compare(left.numerator, left.denominator, right.numerator, right.denominator)
+
+    ## Compute `floor(numerator * factor / denominator)` without overflowing intermediate products.
+    scale_floor : Fraction, U64 -> Try(U64, [ZeroDenominator, Overflow])
+    scale_floor = |fraction, factor| {
+        if fraction.denominator == 0 {
+            Err(ZeroDenominator)
+        } else {
+            q0 = fraction.numerator / fraction.denominator
+            r0 = fraction.numerator % fraction.denominator
+            if factor > 0 and q0 > 18446744073709551615 / factor {
+                Err(Overflow)
+            } else {
+                base_q = q0 * factor
+                rem_q = mul_div_rem_loop(fraction.denominator, factor, 0, r0, 0, 0)
+                if rem_q > 18446744073709551615 - base_q {
+                    Err(Overflow)
+                } else {
+                    Ok(base_q + rem_q)
+                }
+            }
+        }
+    }
+
+    ## Compute the floor percentage `floor(100 * numerator / denominator)` without intermediate overflow.
+    percent_floor : Fraction -> Try(U64, [ZeroDenominator, Overflow])
+    percent_floor = |fraction| scale_floor(fraction, 100)
 }
 
 gcd : U64, U64 -> U64
@@ -156,6 +197,34 @@ compare_valid = |a, b, c, d| {
         else if x == 0 { Less }
         else if y == 0 { Greater }
         else { compare_valid(d, y, b, x) }
+    }
+}
+
+mul_div_rem_loop : U64, U64, U64, U64, U64, U64 -> U64
+mul_div_rem_loop = |denom, factor, cur_q, cur_r, acc_q, acc_r| {
+    if factor == 0 {
+        acc_q
+    } else {
+        next_acc_r = if factor % 2 == 1 {
+            if cur_r >= denom - acc_r { cur_r - (denom - acc_r) } else { acc_r + cur_r }
+        } else {
+            acc_r
+        }
+        next_acc_q = if factor % 2 == 1 {
+            carry = if cur_r >= denom - acc_r { 1 } else { 0 }
+            acc_q + cur_q + carry
+        } else {
+            acc_q
+        }
+        next_factor = factor / 2
+        if next_factor == 0 {
+            next_acc_q
+        } else {
+            dcarry = if cur_r >= denom - cur_r { 1 } else { 0 }
+            next_cur_r = if cur_r >= denom - cur_r { cur_r - (denom - cur_r) } else { cur_r + cur_r }
+            next_cur_q = cur_q + cur_q + dcarry
+            mul_div_rem_loop(denom, next_factor, next_cur_q, next_cur_r, next_acc_q, next_acc_r)
+        }
     }
 }
 
@@ -233,3 +302,21 @@ expect match Ratio.whole_and_remainder({ numerator: 1, denominator: 0 }) {
     Err(ZeroDenominator) => Bool.True
     Ok(_) => Bool.False
 }
+expect {
+    w = Ratio.from_whole(7)
+    w.numerator == 7 and w.denominator == 1
+}
+expect Ratio.is_reduced({ numerator: 2, denominator: 3 }) == Ok(Bool.True)
+expect Ratio.is_reduced({ numerator: 4, denominator: 6 }) == Ok(Bool.False)
+expect Ratio.is_reduced({ numerator: 0, denominator: 1 }) == Ok(Bool.True)
+expect Ratio.is_reduced({ numerator: 0, denominator: 5 }) == Ok(Bool.False)
+expect Ratio.is_reduced({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.compare_fractions({ numerator: 1, denominator: 3 }, { numerator: 2, denominator: 5 }) == Ok(Less)
+expect Ratio.compare_fractions({ numerator: 2, denominator: 4 }, { numerator: 3, denominator: 6 }) == Ok(Equal)
+expect Ratio.scale_floor({ numerator: 2, denominator: 3 }, 100) == Ok(66)
+expect Ratio.scale_floor({ numerator: 18446744073709551615, denominator: 18446744073709551615 }, 100) == Ok(100)
+expect Ratio.scale_floor({ numerator: 18446744073709551614, denominator: 18446744073709551615 }, 100) == Ok(99)
+expect Ratio.scale_floor({ numerator: 18446744073709551615, denominator: 1 }, 2) == Err(Overflow)
+expect Ratio.scale_floor({ numerator: 1, denominator: 0 }, 10) == Err(ZeroDenominator)
+expect Ratio.percent_floor({ numerator: 3, denominator: 4 }) == Ok(75)
+expect Ratio.percent_floor({ numerator: 1, denominator: 0 }) == Err(ZeroDenominator)

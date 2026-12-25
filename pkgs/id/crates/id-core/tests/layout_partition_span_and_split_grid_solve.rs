@@ -4,7 +4,7 @@ use id_core::layout::{LayoutNode, Rect, SplitDir, partition_span, solve};
 
 #[test]
 fn partition_span_conserves_total_across_edge_cases() {
-    assert!(partition_span(100, &[1, 2], 0).is_empty());
+    assert_eq!(partition_span(100, &[1, 2], 0), [] as [u32; 0]);
     assert_eq!(partition_span(0, &[1, 2], 2), vec![0, 0]);
 
     // All-zero weights fall back to equal distribution.

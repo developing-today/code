@@ -37,3 +37,14 @@ Track A §4.2, §4.5, and §4.6 examine Sun Microsystems' distributed-systems ar
 - **S3:** Apache River (Jini Network Technology) — _Project & Architecture_: <https://river.apache.org/>
 - **S4:** etcd Documentation — _gRPC API & Lease Primitives_: <https://etcd.io/docs/latest/learning/api/>
 - **S5:** _Fallacies of Distributed Computing_ (Sun Microsystems / Peter Deutsch lineage): <https://en.wikipedia.org/wiki/Fallacies_of_distributed_computing>
+- **Eight Fallacies of Distributed Computing (source S5):** Formulated at Sun (Peter Deutsch, James Gosling, et al.) to warn against treating remote calls like local memory references (*the network is reliable, latency is zero, bandwidth is infinite, topology doesn't change, transport cost is zero*).
+| ID Resource Domain | Without Leases (Failure Mode) | With Unified `id-lease` (`IDEA-TA-01`) | Shape A P2P vs. Shape B Hub Behavior |
+| :--- | :--- | :--- | :--- |
+| **Live query subscriptions** | Dead sockets leak fan-out buffers forever | Session lease expires after missed keepalive; view state evicted | Hub reclaims RAM in seconds; P2P peer pauses delta stream |
+| **Delegated capabilities** | Revocation requires global synchronous online check | Short-lived lease bounds exposure across offline partitions | Offline peers honor expiry locally; hubs renew seamlessly |
+| **Presence & locks** | Crashed user stays "online" or holds edit lock indefinitely | Ephemeral presence/lock tied to session `LeaseID` | Automatic clean release on crash or NAT drop |
+- **S1:** IETF RFC 4506 — *XDR: External Data Representation Standard*: <https://datatracker.ietf.org/doc/html/rfc4506>
+- **S2:** IETF RFC 5531 — *RPC: Remote Procedure Call Protocol Specification Version 2*: <https://datatracker.ietf.org/doc/html/rfc5531>
+- **S3:** Apache River (Jini Network Technology) — *Project & Architecture*: <https://river.apache.org/>
+- **S4:** etcd Documentation — *gRPC API & Lease Primitives*: <https://etcd.io/docs/latest/learning/api/>
+- **S5:** *Fallacies of Distributed Computing* (Sun Microsystems / Peter Deutsch lineage): <https://en.wikipedia.org/wiki/Fallacies_of_distributed_computing>

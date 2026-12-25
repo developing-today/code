@@ -5,8 +5,9 @@ name: pm search release
 # Builds the PM Android app (pkgs/pm-search/android), signs it with
 # the PM keystore held in repo secrets (custody: vault names
 # pm-search.signing-*; see pkgs/pm-search/android/RELEASE.md), and —
-# on a pm/v* tag push, or a manual dispatch with publish=true —
-# publishes the GitHub release with the APK, SHA256SUMS, latest.json.
+# on a manual dispatch with publish=true — publishes the GitHub release
+# with the APK, SHA256SUMS, latest.json. Tag-push publication is disabled
+# by .github/ci-policy.md.
 
 on:
   workflow_dispatch:
@@ -15,9 +16,6 @@ on:
         description: "Publish a GitHub release for this build"
         type: boolean
         default: false
-  push:
-    tags:
-      - "pm/v*"
 
 permissions:
   contents: write
@@ -142,7 +140,7 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub release
-        if: github.event_name == 'push' || inputs.publish
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

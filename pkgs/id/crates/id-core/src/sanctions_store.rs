@@ -304,15 +304,14 @@ impl ListVersionStore {
                 version: version.version,
             });
         }
-        if let Some(&highest) = versions.keys().next_back() {
-            if version.version <= highest {
+        if let Some(&highest) = versions.keys().next_back()
+            && version.version <= highest {
                 return Err(ListStoreError::NonMonotoneVersion {
                     id: version.id,
                     version: version.version,
                     highest,
                 });
             }
-        }
         versions.insert(
             version.version,
             StoredListVersion {

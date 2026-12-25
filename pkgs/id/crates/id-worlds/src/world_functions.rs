@@ -1059,7 +1059,10 @@ mod tests {
             let schema = prop_oneof![Just("s-v1".to_owned()), Just("s-v2".to_owned())];
             prop_oneof![
                 schema.clone().prop_map(Op::SetExpectation),
-                (schema.clone(), proptest::collection::vec(any::<u8>(), 1..=8))
+                (
+                    schema.clone(),
+                    proptest::collection::vec(any::<u8>(), 1..=8)
+                )
                     .prop_map(|(schema, bytes)| Op::PublishReady { schema, bytes }),
                 (schema, proptest::collection::vec(any::<u8>(), 1..=8))
                     .prop_map(|(schema, bytes)| Op::PublishTrapped { schema, bytes }),

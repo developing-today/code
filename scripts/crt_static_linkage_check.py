@@ -199,9 +199,7 @@ def check_all(
 
 
 def _self_check() -> int:
-    clean = ArtifactReport(
-        "fleet", "ldd", "\tstatically linked\n"
-    )
+    clean = ArtifactReport("fleet", "ldd", "\tstatically linked\n")
     dirty = ArtifactReport(
         "fleet",
         "ldd",

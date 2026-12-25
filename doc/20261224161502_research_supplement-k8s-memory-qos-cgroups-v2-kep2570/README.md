@@ -2,9 +2,9 @@
 
 - **Batch / Cells**: `21513-b639` (Track F: `F844-F846`)
 - **Primary Sources**:
-  - Kubernetes SIG Node, *KEP-2570: Support Memory QoS with cgroups v2* -- https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/2570-memory-qos/README.md
-  - Kubernetes Blog, *Kubernetes v1.37: Memory QoS Graduates to Beta* (Sep 2026) -- https://kubernetes.io/blog/2026/09/14/kubernetes-v1-37-memory-qos-graduates-to-beta/
-  - Kubernetes Blog, *Kubernetes v1.36: Tiered Memory Protection with Memory QoS* (Apr 2026) -- https://kubernetes.io/blog/2026/04/29/kubernetes-v1-36-memory-qos-tiered-protection/
+  - Kubernetes SIG Node, _KEP-2570: Support Memory QoS with cgroups v2_ -- https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/2570-memory-qos/README.md
+  - Kubernetes Blog, _Kubernetes v1.37: Memory QoS Graduates to Beta_ (Sep 2026) -- https://kubernetes.io/blog/2026/09/14/kubernetes-v1-37-memory-qos-graduates-to-beta/
+  - Kubernetes Blog, _Kubernetes v1.36: Tiered Memory Protection with Memory QoS_ (Apr 2026) -- https://kubernetes.io/blog/2026/04/29/kubernetes-v1-36-memory-qos-tiered-protection/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Motivation and cgroup v2 Memory Knobs

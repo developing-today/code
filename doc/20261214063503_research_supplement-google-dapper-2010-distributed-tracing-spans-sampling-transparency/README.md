@@ -41,3 +41,8 @@ Modern Internet services span thousands of machines and multiple teams/programmi
 
 - [Dapper, a Large-Scale Distributed Systems Tracing Infrastructure -- Google Research](https://research.google/pubs/dapper-a-large-scale-distributed-systems-tracing-infrastructure/)
 - [Dapper Technical Report (`dapper-2010-1.pdf`) -- Google](https://static.googleusercontent.com/media/research.google.com/en//archive/papers/dapper-2010-1.pdf)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Broken distributed traces across microservice hops | Relying on ad-hoc per-service manual context propagation instead of shared RPC/HTTP middleware | Instrument common RPC/HTTP client-server frameworks and async task-spawning libraries once at the platform layer |
+| Service teams disable tracing in production | Unbounded 100% head sampling or heavy synchronous span export adding measurable p99 latency | Enforce low-overhead sampling and asynchronous out-of-band span collection so tracing stays always-on |
+| Unbounded annotation serialization cost on unsampled requests | Eagerly formatting expensive debug strings before checking whether the current trace is sampled | Gate expensive annotation formatting behind an `is_sampled` check before allocating or serializing payloads |

@@ -158,6 +158,15 @@ weather_of = |seed| {
     "${sky} drifts ${tide}; ${tone}"
 }
 
+# Seed sets the oil budget: a clean anthology clear takes ~23 moves, so
+# 40/34/28 oil makes wandering cost something on every seed.
+oil_budget : U64 -> U64
+oil_budget = |seed| match seed % 3 {
+    0 => 40
+    1 => 34
+    _ => 28
+}
+
 init : U64 -> Model
 init = |seed| {
     clean_seed = seed % max_seed
@@ -167,7 +176,7 @@ init = |seed| {
         ep1: Episode.start,
         ep2: Floodgate.start,
         ep3: Harbor.start,
-        oil: max_oil,
+        oil: oil_budget(clean_seed),
         turns: 0,
         disc_mask: 0,
         undo_stack: [],
@@ -328,7 +337,7 @@ normalize_cmd = |raw| {
     # Replace tabs/CR/LF with spaces then collapse runs
     cleaned = List.map(Str.to_utf8(lower), |b| if b == 9 or b == 10 or b == 13 { 32 } else { b })
     spaced = Str.from_utf8_lossy(cleaned)
-    words = List.keep_if(Str.split_on(spaced, " "), |w| w != "")
+    words = List.keep_if(Str.split_on(spaced, " "), |w| w != "" and w != "the" and w != "a" and w != "an")
     Str.join_with(words, " ")
 }
 
@@ -704,7 +713,7 @@ translate_verb = |m, cmd| {
             Ok("read note")
         "take wheel" | "get wheel" | "take valve wheel" | "get valve wheel" | "take valve" | "get valve" =>
             Ok("take wheel")
-        "fit wheel" | "fit valve" | "fit valve wheel" | "attach wheel" | "install wheel" =>
+        "fit wheel" | "fit valve" | "fit valve wheel" | "attach wheel" | "install wheel" | "put wheel on pump" | "fit wheel on pump" | "attach wheel to pump" | "install wheel on pump" | "put valve wheel on pump" =>
             Ok("fit wheel")
         "use wheel" | "use pump" =>
             match m.active_ep {
@@ -719,7 +728,7 @@ translate_verb = |m, cmd| {
             }
         "drain" | "drain water" | "drain race" | "pump" | "pump water" =>
             Ok("drain")
-        "use gate" | "raise" | "raise gate" | "raise floodgate" | "open gate" =>
+        "use gate" | "raise" | "raise gate" | "raise floodgate" | "open gate" | "open floodgate" =>
             Ok("raise gate")
         "use keeper" | "escort" | "escort keeper" | "rescue keeper" =>
             Ok("escort keeper")
@@ -737,11 +746,11 @@ translate_verb = |m, cmd| {
                     }
                 _ => Err(Message("You cannot use that in this episode."))
             }
-        "aim east" | "turn east" | "point east" =>
+        "aim east" | "turn east" | "point east" | "aim beacon east" | "turn beacon east" | "point beacon east" =>
             Ok("aim east")
-        "aim west" | "turn west" | "point west" =>
+        "aim west" | "turn west" | "point west" | "aim beacon west" | "turn beacon west" | "point beacon west" =>
             Ok("aim west")
-        "use line" | "use rope" | "throw" | "throw line" | "throw rope" | "toss line" =>
+        "use line" | "use rope" | "throw" | "throw line" | "throw rope" | "toss line" | "throw line to pilot" | "throw rope to pilot" | "toss line to pilot" | "throw line to boat" =>
             Ok("throw line")
         "read" =>
             match m.active_ep {
@@ -773,7 +782,9 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
         1 => {
             rep = Episode.command(m.ep1, engine_cmd)
             changed = ep1_token(rep.state) != ep1_token(m.ep1)
-            if !changed {
+            if changed and m.oil == 0 {
+                { ..m, last_cmd: raw_cmd, notice: "The lantern is out of oil. Undo a move or reset — the dark wins this run.", inspect: "play" }
+            } else if !changed {
                 { ..m, last_cmd: raw_cmd, notice: rep.text, inspect: "play" }
             } else {
                 next_oil = spend_oil(m.oil)
@@ -806,7 +817,9 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
             new_disc = read_note_hit and !has_bit(m.disc_mask, disc_ep2_note)
             next_mask = if new_disc { add_bit(m.disc_mask, disc_ep2_note) } else { m.disc_mask }
             changed = ep2_token(rep.state) != ep2_token(m.ep2) or new_disc
-            if !changed {
+            if changed and m.oil == 0 {
+                { ..m, last_cmd: raw_cmd, notice: "The lantern is out of oil. Undo a move or reset — the dark wins this run.", inspect: "play" }
+            } else if !changed {
                 { ..m, last_cmd: raw_cmd, notice: rep.text, inspect: "play" }
             } else {
                 next_oil = spend_oil(m.oil)
@@ -841,7 +854,9 @@ run_engine_cmd = |m, raw_cmd, engine_cmd| {
             new_disc = read_log_hit and !has_bit(m.disc_mask, disc_ep3_log)
             next_mask = if new_disc { add_bit(m.disc_mask, disc_ep3_log) } else { m.disc_mask }
             changed = ep3_token(rep.state) != ep3_token(m.ep3) or new_disc
-            if !changed {
+            if changed and m.oil == 0 {
+                { ..m, last_cmd: raw_cmd, notice: "The lantern is out of oil. Undo a move or reset — the dark wins this run.", inspect: "play" }
+            } else if !changed {
                 { ..m, last_cmd: raw_cmd, notice: rep.text, inspect: "play" }
             } else {
                 next_oil = spend_oil(m.oil)
@@ -886,7 +901,7 @@ update = |m, _pid, raw| {
         fresh = init(m.seed)
         { ..fresh, last_cmd: "reset", notice: "Fresh run started (seed ${m.seed.to_str()}). ${current_look(fresh)}" }
     } else if cmd == "records" {
-        { ..m, last_cmd: "records", inspect: "records" }
+        { ..m, last_cmd: "records", inspect: if m.inspect == "records" { "play" } else { "records" } }
     } else if cmd == "help" or cmd == "?" {
         { ..m, last_cmd: cmd, inspect: "help" }
     } else if cmd == "legend" or cmd == "map" {
@@ -943,6 +958,8 @@ update = |m, _pid, raw| {
             Ok(ep) => switch_episode(m, ep, cmd)
             Err(_) => { ..m, last_cmd: cmd, notice: "Choose ep 1 (bell), 2 (floodgate), or 3 (harbor).", inspect: "play" }
         }
+    } else if List.take_first(Str.to_utf8(cmd), 8) == Str.to_utf8("look at ") {
+        do_examine(m, strip_prefix(cmd, "look at "), cmd)
     } else if cmd == "examine" or cmd == "x" or cmd == "inspect" {
         do_examine(m, "", cmd)
     } else if List.take_first(Str.to_utf8(cmd), 8) == Str.to_utf8("examine ") {
@@ -967,7 +984,7 @@ stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
     cmd = normalize_cmd(line)
     if cmd == "records" {
-        { ..m, last_cmd: "records", inspect: "records" }
+        { ..m, last_cmd: "records", inspect: if m.inspect == "records" { "play" } else { "records" } }
     } else {
         update(m, 1, line)
     }
@@ -1087,7 +1104,7 @@ panel_body = |m| match m.inspect {
                 box_line("HELP - Anthology Commands"),
                 box_line("  look / l               Describe current room"),
                 box_line("  go <dir> | n/s/e/w/u/d Move between rooms"),
-                box_line("  take/drop/use/x <item> Interact with objects (x = examine)"),
+                box_line("  take/use/x <item> Interact with objects (x = examine)"),
                 box_line("  inv / i | oil | hint   Pack, lantern oil, and context hint"),
                 box_line("  episode 1|2|3 | next   Switch episode (ep 1|2|3, prev)"),
                 box_line("  undo | reset | seed N  Step back, restart, or set seed"),
@@ -1172,7 +1189,7 @@ view = |m| {
     notice_lines = List.concat([border_line, box_line(prompt_line)], box_wrapped(m.notice))
     footer = [
         border_line,
-        box_line("Cmds: look, go <dir>, take/drop/use/x <item>, inv, ep 1|2|3, hint"),
+        box_line("Cmds: look, go <dir>, take/use/x <item>, inv, ep 1|2|3, hint"),
         box_line("      undo, saves, score, legend, help, records, seed <n>, reset"),
         border_line,
     ]
@@ -1380,7 +1397,7 @@ expect {
     m = init(0)
     m.active_ep == 1 and
         m.seed == 0 and
-        m.oil == max_oil and
+        m.oil == oil_budget(0) and
         m.turns == 0 and
         score_of(m) == 0 and
         episodes_cleared(m) == 0 and
@@ -1406,7 +1423,7 @@ expect {
 # 4. Invalid seed command refused without mutating state
 expect {
     m = play(init(12), ["seed abc", "seed 1000000", "seed -5"])
-    m.seed == 12 and m.turns == 0 and m.oil == max_oil
+    m.seed == 12 and m.turns == 0 and m.oil == oil_budget(12)
 }
 
 # 5. Ep1 dark stair blocks unlit ascent
@@ -1415,7 +1432,7 @@ expect {
     ep1_room_is(m.ep1.room, Episode.Room.Entry) and
         has_substr(m.notice, "too dark") and
         m.turns == 0 and
-        m.oil == max_oil
+        m.oil == oil_budget(0)
 }
 
 # 6. Ep1 full walkthrough win (Signal Bell)
@@ -1425,7 +1442,7 @@ expect {
         episodes_cleared(m) == 1 and
         ep1_score(m.ep1) == 100 and
         m.turns == 7 and
-        m.oil == max_oil - 7 and
+        m.oil == oil_budget(0) - 7 and
         has_substr(m.notice, "EPISODE 1 CLEARED")
 }
 
@@ -1627,16 +1644,19 @@ expect {
     m1.oil == m0.oil and m1.turns == 0
 }
 
-# 28. Oil clamps safely at 0 without underflow or soft-lock
+# 28. Oil is real: at 0 the lantern dies and state-changing moves are
+# refused until undo/reset (no winning in the dark).
 expect {
     m0 = { ..init(0), oil: 1 }
-    m1 = play(m0, ["take lantern", "e", "take oil", "w", "light lantern", "n", "ring bell"])
-    m1.oil == 0 and m1.ep1.won and m1.turns == 7
+    m1 = play(m0, ["take lantern", "e"])
+    m2 = update(m1, 1, "undo")
+    m1.oil == 0 and Str.contains(m1.notice, "out of oil") and !m1.ep1.won and
+        m2.oil == 1
 }
 
 # 29. Canonical snapshot format starts with BL1: and encodes fresh state
 expect {
-    snapshot(init(0)) == "BL1:0:1:E0000:Q00000:P000:60:0:0"
+    snapshot(init(0)) == "BL1:0:1:E0000:Q00000:P000:40:0:0"
 }
 
 # 30. Snapshot/restore exact round-trip across mid-game multi-episode state
@@ -1719,10 +1739,21 @@ expect {
 # 35. Reset clears progress but preserves current seed
 expect {
     m = play(init(55), ["take lantern", "ep 2", "e", "take wheel", "reset"])
-    m.seed == 55 and m.active_ep == 1 and !m.ep1.lantern and !m.ep2.wheel and m.oil == max_oil and m.turns == 0
+    m.seed == 55 and m.active_ep == 1 and !m.ep1.lantern and !m.ep2.wheel and m.oil == oil_budget(55) and m.turns == 0
 }
 
 # 36. wants returns empty valid v1 subscription envelope
 expect {
     wants(init(0)) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+}
+
+# 37. Quarter-test regressions: natural phrasing parses, seed sets oil
+# budget, records toggles back to play.
+expect {
+    m = play(init(0), ["take the lantern", "look at lantern"])
+    m.ep1.lantern and Str.contains(m.notice, "brass")
+}
+expect {
+    init(0).oil == 40 and init(1).oil == 34 and init(2).oil == 28 and
+        play(init(0), ["records", "records"]).inspect == "play"
 }

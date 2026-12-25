@@ -105,6 +105,10 @@ class SelectorTests(unittest.TestCase):
             ["poll", ".."],
             ["kill", "-x"],
             ["poll", ".hidden"],
+            # Unicode alphanumerics and unbounded ids are not plain
+            # ASCII tokens and cannot name a daemon job.
+            ["kill", "\u00e9"],
+            ["poll", "a" * 129],
             ["run", "--timeout=86401", "--", "x"],
             ["poll", "j", "--wait=86401"],
             # Path-like arguments may contain spaces but never
@@ -114,6 +118,13 @@ class SelectorTests(unittest.TestCase):
             ["fetch", "a\x7fb", "b"],
             ["fetch", "a", "b\tc"],
             ["exec-batch", "f\ng"],
+            # Invisible-only path/command arguments pass strip()
+            # (BiDi formatting is not whitespace) yet name nothing.
+            ["exec", "--cwd", "\u202e", "--", "x"],
+            ["exec", "--", "\u2066"],
+            ["fetch", "\u202e", "b"],
+            ["fetch", "a", "\u2066"],
+            ["exec-batch", "\u202e"],
         ]
         for args in invalid:
             with (
@@ -134,6 +145,13 @@ class SelectorTests(unittest.TestCase):
         )
         self.assertEqual(
             selector.validate(["poll", "j", "--wait=2"]), ["poll", "j", "--wait", "2"]
+        )
+        # A "--" separator is accepted by argparse but must not be
+        # forwarded: legacy reads rest[0] verbatim.
+        self.assertEqual(selector.validate(["kill", "--", "j"]), ["kill", "j"])
+        self.assertEqual(
+            selector.validate(["exec-batch", "--", "f.json"]),
+            ["exec-batch", "f.json"],
         )
 
     def test_missing_binary_and_unready_use_legacy_once(self):

@@ -8,6 +8,7 @@ import kit.Tape
 Model : {
     seed : U64, difficulty : U64, pos : U64, tail : List(U64),
     fruit : U64, shed : Bool, turns : U64, phase : Str, path : Str,
+    combo : U64, bonus : U64, last_fruit : U64,
 }
 
 
@@ -41,7 +42,7 @@ level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
-    if key == "reset" { init(m.seed) }
+    if key == "reset" { { ..init(m.seed), difficulty: m.difficulty } }
     else if m.phase != "in_progress" { m }
     else if m.turns > 0 and RocCap.is_beat(key) { coast(m) }
     else if key == "v" and m.path == "" {
@@ -91,6 +92,7 @@ init : U64 -> Model
 init = |seed| {
     seed: seed % 9, difficulty: 2, pos: 12, tail: [0, 11],
     fruit: 0, shed: Bool.False, turns: 0, phase: "in_progress", path: "",
+    combo: 0, bonus: 0, last_fruit: 0,
 }
 
 goal : Model -> U64
@@ -152,6 +154,12 @@ step = |m, key| {
         tail = if cut { [] } else { List.append(kept, m.pos) }
         hit = rock(p) or tangled(tail, p) or beetle(m, p, m.turns) or beetle(m, p, turns)
         fruit = if grow and !hit { m.fruit + 1 } else { m.fruit }
+        # Fruit chained within 8 turns builds a combo: +25, +50, ...
+        combo =
+            if grow and !hit and m.last_fruit > 0 and turns - m.last_fruit <= 8 { m.combo + 1 }
+            else if grow and !hit { 1 }
+            else { m.combo }
+        bonus = m.bonus + (if grow and !hit and combo > 1 { 25 * (combo - 1) } else { 0 })
         phase =
             if hit { "lost" }
             else if fruit == 6 { "won" }
@@ -159,7 +167,8 @@ step = |m, key| {
             else { "in_progress" }
         {
             ..m, pos: p, tail: tail, turns: turns, fruit: fruit, shed: m.shed or cut,
-            phase: phase, path: "${m.path}${key}",
+            phase: phase, path: "${m.path}${key}", combo: combo, bonus: bonus,
+            last_fruit: if grow and !hit { turns } else { m.last_fruit },
         }
     }
 }
@@ -167,7 +176,7 @@ step = |m, key| {
 score : Model -> U64
 score = |m| {
     bonus = if m.phase == "won" { 180 - m.turns + (if m.shed { 0 } else { 30 }) } else { 0 }
-    100 * m.fruit + bonus
+    100 * m.fruit + bonus + m.bonus
 }
 
 tile : Model, U64 -> Str
@@ -192,16 +201,19 @@ view = |m| {
         if m.phase == "won" { "WIN! All six fruits gathered." }
         else if m.phase == "lost" and rock(m.pos) { "Hit a rock. Reset to retry." }
         else if m.phase == "lost" and tangled(m.tail, m.pos) { "Tangled! Reset to retry." }
+        else if m.phase == "lost" and beetle(m, m.pos, m.turns) { "Beetle got you! Reset to retry." }
+        else if m.phase == "lost" and m.turns >= 60 { "Out of time - ${(6 - m.fruit).to_str()} fruit short. Reset to retry." }
         else if m.phase == "lost" { "Run ended. Reset to retry." }
+        else if m.turns >= 50 { "Hurry! Eat * at ${(1 + goal(m) % 11).to_str()},${(1 + goal(m) / 11).to_str()}" }
         else { "Eat * at ${(1 + goal(m) % 11).to_str()},${(1 + goal(m) / 11).to_str()}   Avoid ! and +" }
-    "RIBBON RUSH  ${level(m)}  ${score(m).to_str()} pts\n${board}\nFruit ${m.fruit.to_str()}/6  Time ${(60 - m.turns).to_str()}  Shed ${cut}\n${hint}\nWASD steer  X shed  V skill before play"
+    "RIBBON RUSH  ${level(m)}  ${score(m).to_str()} pts\n${board}\nFruit ${m.fruit.to_str()}/6  Time ${(60 - m.turns).to_str()}  Shed ${cut}${if m.combo > 1 { "  Combo x${m.combo.to_str()}" } else { "" }}\n${hint}\nWASD steer  X shed  V skill before play"
 }
 
 # Route oracle: cross on the right at turn 11 and reenter on
 # the left at turn 25, then sprint toward the center star.
 finish : Model
 finish = play(init(0), "ddddddddssssssaaaaaaaawwwdddd")
-expect finish.phase == "won" and finish.turns == 29 and score(finish) == 781
+expect finish.phase == "won" and finish.turns == 29 and score(finish) == 1156 and finish.combo == 6 and finish.bonus == 375
 expect List.len(finish.tail) == 8 and finish.pos == 49
 expect play(init(0), "dddd").fruit == 1 and List.len(play(init(0), "dddd").tail) == 3
 expect play(init(0), "da").phase == "lost" and play(init(0), "dxa").phase == "in_progress"
@@ -236,5 +248,7 @@ expect restore("RR104") == init(0) and restore("RR152?") == init(0)
 expect restore("RR102vv") == init(0) and restore("bad") == init(0)
 expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WIN")
 expect Str.contains(wants(init(0)), "\"subscribe\":[]")
-expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
+expect Str.contains(records(finish), "\"outcome\":\"won\"")
+expect update(play(init(0), "v"), 1, "reset").difficulty == 3
+expect Str.contains(view(play(init(0), "sssddddddd")), "Beetle got you") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")

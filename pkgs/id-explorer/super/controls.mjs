@@ -13,6 +13,7 @@ export const defaults={
   gamepadAction:0,
   gamepadJump:1,
   gamepadRun:5,
+  chatButton:'bottom',
 }
 const gamepadButtons=[
   [0,'A / Cross'],
@@ -38,6 +39,7 @@ const fields=[
   ['gamepadAction','Gamepad Action',gamepadButtons],
   ['gamepadJump','Gamepad Jump',gamepadButtons],
   ['gamepadRun','Gamepad Run',gamepadButtons],
+  ['chatButton','Chat button',[['bottom','Bottom'],['top','Top']]],
 ]
 export function options(stored){
   const state={...defaults}

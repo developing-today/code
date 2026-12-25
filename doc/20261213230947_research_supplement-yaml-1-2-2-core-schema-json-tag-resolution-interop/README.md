@@ -37,3 +37,8 @@ This supplement synthesizes the YAML 1.2.2 Core Schema, JSON Schema tag alignmen
 ## 5. Sources
 
 - [YAML Ain't Markup Language (YAML) Revision 1.2.2 -- YAML.org](https://yaml.org/spec/1.2.2/)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Silent string-to-boolean coercion (`NO` -> `false`, `on` -> `true`) | Mixing YAML 1.1 parsers with YAML 1.2.2 Core Schema expectations on unquoted scalars | Quote string identifiers explicitly (e.g., `"NO"`, `"on"`, `"1.0"`) and standardize on YAML 1.2 Core Schema parsers |
+| Unexpected octal/sexagesimal parsing across languages | Legacy YAML 1.1 leading-zero octals (`0123`) vs YAML 1.2 `0o123` | Quote numeric-looking strings (ports, versions, zip codes, git SHAs) so they always resolve to `tag:yaml.org,2002:str` |
+| Alias/anchor expansion DoS on untrusted YAML inputs | Parsing untrusted YAML with unbounded anchor/alias expansion | Disable aliases or enforce strict node-count and depth limits in YAML loaders |

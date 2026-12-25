@@ -12,6 +12,7 @@ boolean, byte sequence, date, display string, parameters,
 lists and dictionaries. Anything unrecognized raises ValueError
 (fail closed) rather than being passed through.
 """
+
 import base64
 import re
 
@@ -31,10 +32,10 @@ def parse_bare_item(text):
         if len(text) < 2 or not text.endswith('"'):
             raise ValueError(f"unterminated string {text!r}")
         inner = text[1:-1]
-        if any(ord(c) < 0x20 or ord(c) > 0x7e for c in inner):
+        if any(ord(c) < 0x20 or ord(c) > 0x7E for c in inner):
             raise ValueError("string contains non-printable/obs-text")
         return "string", inner.replace('\\"', '"').replace("\\\\", "\\")
-    if text.startswith("%\""):
+    if text.startswith('%"'):
         if len(text) < 3 or not text.endswith('"'):
             raise ValueError("unterminated display string")
         return "display-string", text[2:-1]
@@ -132,15 +133,16 @@ def check_header_definition(defn):
     if defn.get("type") not in ("list", "dictionary", "item"):
         findings.append(
             "new headers must declare a Structured Fields type "
-            "(list/dictionary/item), not free-form text")
+            "(list/dictionary/item), not free-form text"
+        )
     if not defn.get("fail_closed_parser", False):
         findings.append("parser must fail closed on invalid values")
     types = set(defn.get("value_types") or [])
-    if types & {"date", "display-string"} and \
-            not defn.get("rfc9651_peer_note", False):
+    if types & {"date", "display-string"} and not defn.get("rfc9651_peer_note", False):
         findings.append(
             "Date/Display String are RFC 9651 additions: emitting "
-            "them needs an RFC 8941 interop note / peer capability")
+            "them needs an RFC 8941 interop note / peer capability"
+        )
     return findings
 
 
@@ -153,8 +155,7 @@ def main():
         raise AssertionError("should have failed closed")
     except ValueError:
         pass
-    print("http-structured-fields-rfc9651 ok: strict parse, "
-          "fail closed")
+    print("http-structured-fields-rfc9651 ok: strict parse, fail closed")
 
 
 if __name__ == "__main__":

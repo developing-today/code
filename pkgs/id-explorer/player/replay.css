@@ -245,7 +245,7 @@ main[data-run-viewer] {
 }
 
 .overlay-controls :is(button, select) {
-  min-height: 36px;
+  min-height: 44px;
   padding: 4px 10px;
   border-radius: 6px;
   border: 1px solid var(--border, #314054);

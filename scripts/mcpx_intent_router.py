@@ -81,9 +81,7 @@ def route(
     words = {t for t in tokens if "=" not in t}
     raw_args = dict(t.split("=", 1) for t in tokens if "=" in t)
 
-    scored = [
-        (len(words & set(op.keywords)), op) for op in operations
-    ]
+    scored = [(len(words & set(op.keywords)), op) for op in operations]
     scored = [(score, op) for score, op in scored if score > 0]
     if not scored:
         return Refusal("unknown", "no declared operation matches; not inventing one")
@@ -122,10 +120,16 @@ def route(
 
 def _self_check() -> None:
     ops = [
-        Operation("server.restart", ("restart", "server"),
-                  {"name": "str"}, ("name",), "write"),
-        Operation("server.kill", ("kill", "server", "session"),
-                  {"name": "str"}, ("name",), "destructive"),
+        Operation(
+            "server.restart", ("restart", "server"), {"name": "str"}, ("name",), "write"
+        ),
+        Operation(
+            "server.kill",
+            ("kill", "server", "session"),
+            {"name": "str"},
+            ("name",),
+            "destructive",
+        ),
         Operation("config.get", ("get", "config"), {}, (), "read"),
     ]
     got = route("restart server name=alpha", ops)

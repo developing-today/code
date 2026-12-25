@@ -131,3 +131,19 @@ expect {
         Err(_) => Bool.False
     })
 }
+
+## commit_checked_all / reveal_all (#26103): all-or-nothing table commits.
+expect {
+    salt_a = List.repeat(7.U8, 16)
+    salt_b = List.repeat(8.U8, 16)
+    entries = [{ salt: salt_a, payload: [1, 2] }, { salt: salt_b, payload: [3] }]
+    HiddenView.commit_checked_all([{ salt: [1], payload: [9] }, { salt: salt_b, payload: [3] }], toy_hash) == Err(SaltTooShort)
+    and (match HiddenView.commit_checked_all(entries, toy_hash) {
+        Ok(commitments) =>
+            HiddenView.reveal_all(commitments, [[1, 2], [3]], toy_hash) == Ok([[1, 2], [3]])
+            and HiddenView.reveal_all(commitments, [[1, 2], [4]], toy_hash) == Err(RevealMismatch)
+            and HiddenView.reveal_all(commitments, [[1, 2]], toy_hash) == Err(RevealMismatch)
+            and HiddenView.reveal_all(commitments, [[3], [1, 2]], toy_hash) == Err(RevealMismatch)
+        Err(_) => Bool.False
+    })
+}

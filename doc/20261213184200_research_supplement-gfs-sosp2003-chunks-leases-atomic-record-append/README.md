@@ -38,3 +38,7 @@ This supplement synthesizes the large-chunk architecture, single-master control/
 ## 5. Sources
 
 - [The Google File System (Ghemawat, Gobioff & Leung, SOSP 2003) -- Google Research](https://research.google.com/archive/gfs-sosp2003.pdf)
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Master RAM exhaustion under small-file workloads | Storing millions of tiny files in a single-master in-memory metadata namespace | Pack small objects into larger container files/archives or shard metadata across multiple master cells |
+| Master becoming a bandwidth bottleneck | Routing file data through the metadata server | Keep metadata lookup strictly decoupled from direct client-to-storage data transfers |

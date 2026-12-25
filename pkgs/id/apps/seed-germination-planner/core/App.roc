@@ -106,13 +106,10 @@ lines = |model| if !model.planned {
     ]
 }
 
-reject : Model, Str -> Model
-reject = |model, message| { ..model, ok: Bool.False, message }
-
 update : Model, U64, Str -> Model
 update = |model, _process_id, raw| match Commands.read(raw, 160) {
-    Multiline => reject(model, Commands.multiline_message)
-    TooLong => reject(model, "Use at most 160 UTF-8 bytes.")
+    Multiline => Commands.fail(model, Commands.multiline_message)
+    TooLong => Commands.fail(model, "Use at most 160 UTF-8 bytes.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => example(model)
@@ -125,7 +122,7 @@ example = |model| apply(model, ["plan", "2026-04-15", "8", "7", "65", "50", "85"
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     if Commands.arg(words, 0) != "plan" or List.len(words) != 8 {
-        reject(model, help)
+        Commands.fail(model, help)
     } else {
         frost = parse_date(Commands.arg(words, 1))
         weeks = parse_number(Commands.arg(words, 2))
@@ -135,15 +132,15 @@ apply = |model, words| {
         viability = parse_number(Commands.arg(words, 6))
         age = parse_number(Commands.arg(words, 7))
         if !frost.ok or !weeks.ok or !germination.ok or !maturity.ok or !seeds.ok or !viability.ok or !age.ok {
-            reject(model, "Use a valid YYYY-MM-DD date and whole-number packet values.")
+            Commands.fail(model, "Use a valid YYYY-MM-DD date and whole-number packet values.")
         } else if weeks.value > 52 or germination.value > 180 or maturity.value > 365 or seeds.value == 0 or seeds.value > 100000 or viability.value > 100 or age.value > 50 {
-            reject(model, "Weeks 0–52, germination days 0–180, maturity days 0–365, seeds 1–100000, viability 0–100%, age 0–50 years.")
+            Commands.fail(model, "Weeks 0–52, germination days 0–180, maturity days 0–365, seeds 1–100000, viability 0–100%, age 0–50 years.")
         } else {
             sow = subtract_days(frost.value, weeks.value * 7)
             germ_date = add_days(sow.value, germination.value)
             maturity_date = add_days(frost.value, maturity.value)
             if !sow.ok or !germ_date.ok or !maturity_date.ok {
-                reject(model, "The schedule falls outside the supported calendar range.")
+                Commands.fail(model, "The schedule falls outside the supported calendar range.")
             } else {
                 {
                     planned: Bool.True,

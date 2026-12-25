@@ -9,7 +9,7 @@ import { commandPad } from "../player/commands.mjs";
 import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
-import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
+import { accountDialog, manageIDs, signOut, approveAndroid, approveSameMachineLink, openSameMachineApprovalListener } from "./account.mjs";
 import { GENRE_CATALOG, publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
@@ -53,10 +53,46 @@ function button(label, action, id, cls) {
 }
 function link(label, url) {
   const a = el("a",label);
-  a.href = url.startsWith("?") ? withTarget(community ? url+"&community=1" : url) : url;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
+  const resolved = url.startsWith("?") ? withTarget(community ? url+"&community=1" : url) : url;
+  a.href = resolved;
+  if (resolved && !resolved.startsWith("#")) {
+    try {
+      const parsed = new URL(resolved, location.href);
+      if (parsed.origin !== location.origin) {
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      }
+    } catch {
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
+  }
   return a;
+}
+const MAX_NATIVE_B64_BYTES = 8 * 1024 * 1024;
+async function tryNativeDownload({ url, blob, filename, mime } = {}) {
+  const bridge = typeof window !== "undefined" ? window.idNativeDownload : null;
+  if (!bridge) return false;
+  try {
+    if (url && typeof bridge.downloadUrl === "function") {
+      const abs = new URL(url, location.href);
+      if (abs.origin !== location.origin) return false;
+      return Boolean(await bridge.downloadUrl(abs.href, filename || "", mime || ""));
+    }
+    if (blob && typeof bridge.saveBase64 === "function") {
+      if (blob.size > MAX_NATIVE_B64_BYTES) return false;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      return Boolean(await bridge.saveBase64(btoa(bin), filename || "download", mime || blob.type || "application/octet-stream"));
+    }
+  } catch (err) {
+    console.warn("native download fallback:", err);
+    return false;
+  }
+  return false;
 }
 function report(error) {
   const out = $("#modal").open ? $("#form-error") : $("#player").open ? $("#playing") : $("#notice");
@@ -1699,16 +1735,18 @@ function renderCollectionsChrome() {
       renderCollectionsChrome();
     }
   }, "collection-import-btn");
-  const exportBtn = button("Export saves", () => {
+  const exportBtn = button("Export saves", async () => {
     try {
       const bundle = exportPortableSaves({ collections: readCollections(), recentIds: readRecentPlays() });
       const json = JSON.stringify(bundle, null, 2);
       const blob = new Blob([json], { type: "application/json" });
-      const a = el("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "id-launchpad-saves.json";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      if (!(await tryNativeDownload({ blob, filename: "id-launchpad-saves.json", mime: "application/json" }))) {
+        const a = el("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "id-launchpad-saves.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      }
       collectionStatus = `Exported ${bundle.collections.length} collections and ${bundle.recentIds.length} recent apps.`;
       renderCollectionsChrome();
     } catch (err) {
@@ -1740,12 +1778,12 @@ function browse(prefer = app.snapshot()) {
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
   syncPressedStates(shelfButtons, b => b.dataset.shelf === shelf);
-  $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved for this ID on this device." :
-    !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks use your device ID while signed out." : "Guest bookmarks stay in this browser.") :
+  $("#sync-label").textContent = shelf === "device" ? "Apps with progress cached locally for this ID (synced on Cloudflare)." :
+    !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks sync to your device ID on Cloudflare while signed out." : "Guest bookmarks are cached in this browser.") :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
     shelf === "published" ? "Releases you can update under your ID or a group." :
     shelf === "updates" ? "Saved releases whose version or package changed." :
-    "Bookmarks sync to this ID. Switch IDs to see another library.";
+    "Bookmarks sync to this ID on Cloudflare. Switch IDs to see another library.";
   const banner = $("#publisher");
   banner.hidden = !publisher;
   banner.replaceChildren();
@@ -1902,7 +1940,7 @@ function launchGuide(x) {
   if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
   if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
   if (pad?.keys.length) rows.push(["Controls","Touch buttons or keyboard"]);
-  if (game) rows.push(["Progress","Automatic recovery and three local save slots · A, B and C"]);
+  if (game) rows.push(["Progress","Automatic recovery and three local save slots · A, B and C (cached from Cloudflare)"]);
   else if (portable.has(x.id)) rows.push(["Progress","Automatic recovery · checkpoints, files and private account backups"]);
   else if (offline==="ID-Everyday.html") rows.push(["Progress","Autosaved inputs and comparisons · JSON backup"]);
   else if (offline==="ID-Tables.html") rows.push(["Export","CSV or JSON file"]);
@@ -1938,7 +1976,7 @@ function show() {
   if (!x) {
     let message = "No releases match these filters.";
     if (tab === "saved" && !data.listings.some(onShelf)) {
-      message = shelf === "device" ? "Apps and games with local saves will appear here." :
+      message = shelf === "device" ? "Apps and games with locally cached saves will appear here." :
         shelf === "following" ? "Choose Follow publisher on a listing to see their releases here." :
         shelf === "published" ? "Choose Publish to share your first release." :
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
@@ -2027,6 +2065,13 @@ function show() {
     const collection = el("a","↓ Offline collection","game-download offline-file");
     collection.href = "/try/midway.download";
     collection.download = "ID-Midway.html";
+    collection.addEventListener("click", event => {
+      if (typeof window.idNativeDownload?.downloadUrl !== "function") return;
+      event.preventDefault();
+      tryNativeDownload({ url: collection.href, filename: collection.download, mime: "text/html" }).then(handled => {
+        if (!handled) location.assign(collection.href);
+      });
+    });
     actions.append(collection);
   }
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
@@ -2290,11 +2335,13 @@ async function download(x) {
     if (Array.from(hash,b=>b.toString(16).padStart(2,"0")).join("") !== x.sha256)
       throw new Error("The package changed. Refresh the listing and try again.");
   }
-  const a = el("a");
-  a.href = URL.createObjectURL(file);
-  a.download = x.filename;
-  a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  if (!(await tryNativeDownload({ blob: file, filename: x.filename, mime: file.type || "application/octet-stream" }))) {
+    const a = el("a");
+    a.href = URL.createObjectURL(file);
+    a.download = x.filename;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  }
   await refresh();
 }
 const beginVisit = presenceClient(api);
@@ -2574,7 +2621,18 @@ async function start() {
   });
   platformOptions();
   browse(id ?? (accounts || publisher || data.actor.guest ? undefined : "irc"));
-  if (accounts && /^[a-f0-9]{64}$/.test(params.get("android") || "")) {
+  if (accounts && !data.actor.guest) {
+    openSameMachineApprovalListener(data.actor.id);
+  }
+  const approveLinkTicket = params.get("approve-link") || "";
+  if (accounts && /^[a-f0-9]{64}$/.test(approveLinkTicket)) {
+    if (data.actor.guest) {
+      history.replaceState(null,"",location.pathname+"?approve-link="+approveLinkTicket);
+      accountDialog();
+    } else {
+      approveSameMachineLink(approveLinkTicket,data.actor.id);
+    }
+  } else if (accounts && /^[a-f0-9]{64}$/.test(params.get("android") || "")) {
     if (data.actor.guest) {
       // browse() canonicalizes the URL to a listing. Preserve only this
       // public request ID across the reload following a fresh sign-in.
@@ -2600,9 +2658,15 @@ async function start() {
       accountDialog();
       if (app && params.get("connected")==="1")
         $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
+    } else if (params.get("link")==="1" || params.get("manage")==="1") {
+      manageIDs(data.actor.id);
+    } else if (document.body.hasAttribute("data-people")) {
+      inspectPerson(data.actor.id,data.actor.id);
     } else manageIDs(data.actor.id);
-  } else if (accounts && data.actor.guest && params.get("signin")==="1") {
-    accountDialog();
+  } else if (accounts && params.get("signin")==="1") {
+    if (data.actor.guest) accountDialog();
+    else if (document.body.hasAttribute("data-people")) inspectPerson(data.actor.id,data.actor.id);
+    else manageIDs(data.actor.id);
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q") || (!id && Boolean(initialGenre))) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""),initialGenre);
   }

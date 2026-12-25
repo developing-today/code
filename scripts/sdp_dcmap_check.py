@@ -5,6 +5,7 @@ Separates SDP-negotiated (a=dcmap / a=dcsa) channels from DCEP-opened
 ones, enforces stream-ID parity by DTLS role, and makes offer/answer
 application atomic: any invalid answer line rolls the whole set back.
 """
+
 from __future__ import annotations
 
 import re
@@ -15,8 +16,14 @@ MAX_STREAM_ID = 65534  # 65535 is reserved in SCTP stream negotiation
 _DCMAP = re.compile(r"^a=dcmap:(\d+)(?:\s+(.*))?$")
 _DCSA = re.compile(r"^a=dcsa:(\d+)\s+(\S+)$")
 _PARAM = re.compile(r'^([A-Za-z0-9-]+)=(?:"([^"]*)"|(\S+))$')
-KNOWN_PARAMS = {"label", "subprotocol", "max-message-size", "ordered",
-                "max-retransmits", "max-packet-life-time"}
+KNOWN_PARAMS = {
+    "label",
+    "subprotocol",
+    "max-message-size",
+    "ordered",
+    "max-retransmits",
+    "max-packet-life-time",
+}
 
 
 @dataclass(frozen=True)
@@ -76,8 +83,9 @@ def parity_ok(stream_id: int, dtls_role: str) -> bool:
     raise ValueError(f"unknown DTLS role: {dtls_role!r}")
 
 
-def validate_negotiation(offer_lines, answer_lines, offerer_role: str,
-                         dcep_stream_ids=()) -> list[str]:
+def validate_negotiation(
+    offer_lines, answer_lines, offerer_role: str, dcep_stream_ids=()
+) -> list[str]:
     """Return a list of errors; empty means the negotiation is sound."""
     errors: list[str] = []
     try:
@@ -99,15 +107,18 @@ def validate_negotiation(offer_lines, answer_lines, offerer_role: str,
             seen.add(c.stream_id)
             if name == "offer" and not parity_ok(c.stream_id, offerer_role):
                 errors.append(
-                    f"offer: stream-id {c.stream_id} violates "
-                    f"{offerer_role} parity")
+                    f"offer: stream-id {c.stream_id} violates {offerer_role} parity"
+                )
             if c.stream_id in set(dcep_stream_ids):
                 errors.append(
                     f"{name}: stream-id {c.stream_id} already used by a "
-                    "DCEP-opened channel")
+                    "DCEP-opened channel"
+                )
     # dcsa lines must reference a dcmap channel in the same description.
-    for name, lines, chans in (("offer", offer_lines, offer),
-                               ("answer", answer_lines, answer)):
+    for name, lines, chans in (
+        ("offer", offer_lines, offer),
+        ("answer", answer_lines, answer),
+    ):
         ids = {c.stream_id for c in chans}
         for l in lines:
             if l.startswith("a=dcsa:"):
@@ -129,15 +140,17 @@ def validate_negotiation(offer_lines, answer_lines, offerer_role: str,
     return errors
 
 
-def apply_negotiation(current: dict, offer_lines, answer_lines,
-                      offerer_role: str, dcep_stream_ids=()) -> dict:
+def apply_negotiation(
+    current: dict, offer_lines, answer_lines, offerer_role: str, dcep_stream_ids=()
+) -> dict:
     """Atomically apply an accepted negotiation.
 
     On any error the current channel set is returned unchanged
     (rollback): a partially-valid answer never half-applies.
     """
-    errors = validate_negotiation(offer_lines, answer_lines, offerer_role,
-                                  dcep_stream_ids)
+    errors = validate_negotiation(
+        offer_lines, answer_lines, offerer_role, dcep_stream_ids
+    )
     if errors:
         return dict(current)
     result = dict(current)
@@ -149,7 +162,7 @@ def apply_negotiation(current: dict, offer_lines, answer_lines,
 
 
 def _self_check() -> None:
-    offer = ['a=dcmap:0 label="chat"', 'a=dcsa:0 fmtp:example']
+    offer = ['a=dcmap:0 label="chat"', "a=dcsa:0 fmtp:example"]
     answer = ['a=dcmap:0 label="chat"']
     assert validate_negotiation(offer, answer, "client") == []
     assert validate_negotiation(offer, answer, "server") != []

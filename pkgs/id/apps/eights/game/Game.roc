@@ -661,10 +661,6 @@ parse_cards = |bytes| List.map_with_index(List.repeat("", List.len(bytes) / 2), 
 pile_ok : List(U8) -> Bool
 pile_ok = |bytes| List.len(bytes) % 2 == 0 and List.all(bytes, |b| b >= 48 and b <= 57) and List.all(parse_cards(bytes), |card| card < 52)
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 
 # --- SHA-256 ---------------------------------------------------------------
 

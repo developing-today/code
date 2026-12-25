@@ -51,3 +51,6 @@ Primary references:
 3. **Avoid Reallocating Sensitive `Vec`/`String` Buffers**: Pre-allocate key buffers
    with exact capacity so `Vec::push` never reallocates and abandons an unzeroed copy on
    the heap.
+| Crate | Core Types & Traits | Purpose | Key Caveat |
+| --- | --- | --- | --- |
+| **`subtle`** | `Choice` (wraps `u8` `0`/`1`), `ConstantTimeEq` (`ct_eq`), `ConditionallySelectable`, `CtOption`, `BlackBox` | Best-effort constant-time equality and branchless conditional selection without `bool` branches | Slice `ct_eq` short-circuits if slice lengths differ; software constant-time is best-effort and hardware-dependent |

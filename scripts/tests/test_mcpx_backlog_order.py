@@ -1,4 +1,5 @@
 """mcpx backlog ordering tests (#1900)."""
+
 import importlib.util
 import sys
 import unittest
@@ -10,22 +11,26 @@ mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
+
 class BacklogOrderTest(unittest.TestCase):
     CATS = {"testing", "oauth", "bus"}
 
     def test_order_respects_blockers(self):
-        issues = [mod.BacklogIssue(93, "testing", (91,)),
-                  mod.BacklogIssue(91, "testing")]
+        issues = [
+            mod.BacklogIssue(93, "testing", (91,)),
+            mod.BacklogIssue(91, "testing"),
+        ]
         self.assertEqual(mod.topo_order(issues), [91, 93])
 
     def test_done_satisfies_and_is_omitted(self):
-        issues = [mod.BacklogIssue(52, "testing", done=True),
-                  mod.BacklogIssue(97, "testing", (52,))]
+        issues = [
+            mod.BacklogIssue(52, "testing", done=True),
+            mod.BacklogIssue(97, "testing", (52,)),
+        ]
         self.assertEqual(mod.topo_order(issues), [97])
 
     def test_cycle_is_error_and_raises(self):
-        issues = [mod.BacklogIssue(1, "bus", (2,)),
-                  mod.BacklogIssue(2, "bus", (1,))]
+        issues = [mod.BacklogIssue(1, "bus", (2,)), mod.BacklogIssue(2, "bus", (1,))]
         self.assertFalse(mod.audit(issues, self.CATS).ok)
         with self.assertRaises(ValueError):
             mod.topo_order(issues)
@@ -47,9 +52,11 @@ class BacklogOrderTest(unittest.TestCase):
         self.assertFalse(mod.audit(issues, self.CATS).ok)
 
     def test_category_counts_open_only(self):
-        issues = [mod.BacklogIssue(1, "bus"),
-                  mod.BacklogIssue(2, "bus", done=True),
-                  mod.BacklogIssue(3, "oauth")]
+        issues = [
+            mod.BacklogIssue(1, "bus"),
+            mod.BacklogIssue(2, "bus", done=True),
+            mod.BacklogIssue(3, "oauth"),
+        ]
         self.assertEqual(mod.category_counts(issues), {"bus": 1, "oauth": 1})
 
 

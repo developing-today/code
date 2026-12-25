@@ -35,3 +35,4 @@ This supplement synthesizes [PostgreSQL Documentation: `SAVEPOINT`](https://www.
 ## 6. References
 
 - [PostgreSQL Documentation: `SAVEPOINT`](https://www.postgresql.org/docs/current/sql-savepoint.html)
+- **Stack semantics in PostgreSQL**: PostgreSQL instead **retains** the older identically-named savepoint on an internal stack while making it temporarily inaccessible. Any subsequent `ROLLBACK TO SAVEPOINT` or `RELEASE SAVEPOINT` targets only the *most recently* defined savepoint with that name. Once the newer savepoint is destroyed via `RELEASE SAVEPOINT`, the older savepoint with the same name becomes accessible again.

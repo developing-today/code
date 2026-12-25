@@ -3,16 +3,14 @@
 }
 :root {
   color-scheme: dark;
-  --muted: #a6b9cc;
-  --mint: #80f1c6;
-  --gold: #ffce7f;
-  --line: #314054;
-  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  background: #0b111c;
-  color: #edf4ff;
-  font:
-    16px / 1.5 system-ui,
-    sans-serif;
+  --muted: var(--id-muted, #a6b9cc);
+  --mint: var(--id-accent, #80f1c6);
+  --gold: var(--id-warm, #ffce7f);
+  --line: var(--id-border, #314054);
+  --mono: var(--id-code-font, ui-monospace, "SFMono-Regular", Consolas, monospace);
+  background: var(--id-bg, #0b111c);
+  color: var(--id-text, #edf4ff);
+  font: 16px / 1.5 var(--id-font, system-ui, sans-serif);
 }
 [hidden] {
   display: none !important;
@@ -24,6 +22,12 @@ p,
 dl,
 dd {
   margin: 0;
+}
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
 }
 a {
   color: var(--mint);
@@ -67,7 +71,7 @@ button,
 input,
 select,
 textarea {
-  min-height: 40px;
+  min-height: 44px;
   min-width: 0;
   max-width: 100%;
   padding: 8px 10px;
@@ -150,7 +154,7 @@ header .row {
   font-weight: 800;
   text-decoration: none;
 }
-nav {
+nav:not(.id-shell-nav) {
   flex-wrap: wrap;
   padding: 14px 0;
 }

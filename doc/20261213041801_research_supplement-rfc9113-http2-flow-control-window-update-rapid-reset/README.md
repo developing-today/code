@@ -48,3 +48,9 @@ HTTP/2 multiplexes concurrent streams over a single TCP connection with two inde
 - [MadeYouReset HTTP/2 Vulnerability Advisory (GHSA-mmxm-8w33-wc4h)](https://github.com/jetty/jetty.project/security/advisories/GHSA-mmxm-8w33-wc4h)
 - [MadeYouReset Vulnerability Summary (CVE-2025-55163) -- NCSC](https://vulnerabilities.ncsc.nl/vulnerability.html?id=2025/cve-2025-55163)
 - [Varnish Enterprise Changelog (HTTP/2 Rapid Reset & Window Accounting)](https://docs.varnish-software.com/varnish-enterprise/changelog/)
+`SETTINGS_MAX_CONCURRENT_STREAMS` (commonly ~100) only caps *simultaneously active* streams at the protocol layer -- it does not stop a peer from opening and resetting thousands of streams per second while backend work continues in flight:
+| Hazard | Root Cause | Guardrail |
+| --- | --- | --- |
+| Upload stalls on long-lived HTTP/2 connections | Server drops `DATA` frames on errored streams without charging connection window | Charge **all** received `DATA` frames against the connection-level window before issuing `WINDOW_UPDATE` |
+| Backend saturation via Rapid Reset (`CVE-2023-44487`) | Unbounded client `HEADERS` + immediate `RST_STREAM` cycling | Rate-limit rapid `RST_STREAM` frames per connection and close abusive sessions with `GOAWAY(ENHANCE_YOUR_CALM)` |
+| Server-induced reset bypass (`CVE-2025-55163` MadeYouReset) | Counting only client-sent `RST_STREAM`, ignoring server-emitted `RST_STREAM` | Count **both** client-initiated and server-initiated stream resets/control-frame errors against per-connection abuse budgets |

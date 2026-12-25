@@ -109,11 +109,10 @@ impl MuteList {
             if e.reason.is_empty() || e.reason.len() > MAX_MUTE_REASON_BYTES {
                 return Err(MuteListError::Malformed("bad reason length"));
             }
-            if let Some(exp) = e.exp {
-                if exp <= e.cts {
+            if let Some(exp) = e.exp
+                && exp <= e.cts {
                     return Err(MuteListError::Malformed("expiry not after creation"));
                 }
-            }
         }
         Ok(())
     }
@@ -130,11 +129,10 @@ impl MuteList {
             if e.target != target {
                 continue;
             }
-            if let Some(exp) = e.exp {
-                if exp <= now {
+            if let Some(exp) = e.exp
+                && exp <= now {
                     continue;
                 }
-            }
             best = match best {
                 None => Some(e),
                 Some(b) if e.cts > b.cts => Some(e),

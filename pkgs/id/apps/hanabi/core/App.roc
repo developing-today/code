@@ -124,7 +124,7 @@ seat_index = |name| {
 ## The 50 cards in an order fixed by the seed: each step takes a card at a
 ## pseudo-random position of what is left.
 shuffled : U64 -> List(U64)
-shuffled = |seed| shuffle_from(seq(deck_size), [], Rng.step(seed + 1))
+shuffled = |seed| shuffle_from(RocList.indices(deck_size), [], Rng.step(seed + 1))
 
 shuffle_from : List(U64), List(U64), U64 -> List(U64)
 shuffle_from = |left, acc, rng| {
@@ -143,7 +143,7 @@ new_game : U64, U64 -> Model
 new_game = |seed, n| {
     deck = shuffled(seed)
     size = hand_size(n)
-    hands = List.map(seq(n), |i| List.map(List.sublist(deck, { start: i * size, len: size }), |c| { card: c, color_known: Bool.False, number_known: Bool.False }))
+    hands = List.map(RocList.indices(n), |i| List.map(List.sublist(deck, { start: i * size, len: size }), |c| { card: c, color_known: Bool.False, number_known: Bool.False }))
     {
         hands: hands,
         deck: List.drop_first(deck, n * size),
@@ -513,7 +513,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
         value: RocJson.Object([
             { key: "app_id", value: RocJson.String("hanabi") },
             { key: "result_kind", value: RocJson.String("score") },
-            { key: "players", value: RocJson.Array(List.map(seq(List.len(model.hands)), |i| RocJson.String(seat_name(i)))) },
+            { key: "players", value: RocJson.Array(List.map(RocList.indices(List.len(model.hands)), |i| RocJson.String(seat_name(i)))) },
             { key: "outcome", value: RocJson.String(if model.phase == "over" { U64.to_str(score(model)) } else { "in_progress" }) },
         ]),
     },
@@ -577,7 +577,7 @@ restore = |raw| match RocJson.decode(raw) {
             discards = json_nums(obj, "discards")
             held = List.fold(hands, [], |acc, h| List.concat(acc, List.map(h, |c| c.card)))
             loose = List.concat(List.concat(deck, discards), held)
-            cards_ok = List.all(loose, |c| c < deck_size) and List.all(seq(List.len(loose)), |i| List.count_if(loose, |c| c == (List.get(loose, i) ?? 999)) == 1)
+            cards_ok = List.all(loose, |c| c < deck_size) and List.all(RocList.indices(List.len(loose)), |i| List.count_if(loose, |c| c == (List.get(loose, i) ?? 999)) == 1)
             counted = List.len(loose) + List.fold(stacks, 0, |acc, x| acc + x) == deck_size
             phase = RocJson.get_string_or(obj, "phase", "play")
             turn = json_u64_or(obj, "turn", 0)
@@ -620,10 +620,6 @@ json_as_str = |v| match RocJson.as_string(v) {
 }
 
 # --- Small helpers ---------------------------------------------------------
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -693,7 +689,7 @@ reckless = |model, fuel| {
 expect {
     d = shuffled(0)
     List.len(d) == 50
-    and List.all(seq(50), |c| List.count_if(d, |x| x == c) == 1)
+    and List.all(RocList.indices(50), |c| List.count_if(d, |x| x == c) == 1)
     and shuffled(1) != d
     and List.count_if(d, |c| card_number(c) == 1) == 15
     and List.count_if(d, |c| card_number(c) == 5) == 5

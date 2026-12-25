@@ -448,7 +448,7 @@ export function mountSurf(game,freshGuest) {
       audio.play(s.status==="won"?"complete":s.status==="lost"?"loss":"win");
       recording=log.practice?null:captureReplay(s,prefix);
       keepReplay();
-      window.dispatchEvent(new CustomEvent("wake-result",{detail:result()}));
+      window.dispatchEvent(new CustomEvent("wake-result",{detail:{...result(),replay:recording}}));
       finish();
     } else if(s.frame%60===0||s.events.length) save();
   }

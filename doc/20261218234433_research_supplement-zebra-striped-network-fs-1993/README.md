@@ -26,3 +26,4 @@ Zebra combines **Log-Structured File System (LFS)** write coalescing with **RAID
   2. Verify concurrent writes from two independent clients produce disjoint client stripes with zero parity lock contention or torn parity updates.
   3. Verify a File Manager crash replays uncommitted client deltas idempotently so no acknowledged file write is lost and no partial stripe leaves dangling block pointers.
   4. Verify the stripe cleaner never deletes a fragment until all live blocks within that stripe have been durably rewritten and their metadata deltas committed.
+- **Primary Source**: J. H. Hartman and J. K. Ousterhout, *The Zebra Striped Network File System*, Proceedings of the 14th ACM SOSP, pp. 29-43 (December 1993) -- https://dblp.org/rec/conf/sosp/HartmanO93

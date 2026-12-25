@@ -221,7 +221,7 @@ Rules that apply to every frame:
 | `module_installed`         | A module was installed.                                                                                                                          |
 | `revoked`                  | A capability was revoked.                                                                                                                        |
 | `program_changed`          | The program changed.                                                                                                                             |
-| `error`                    | An error. May carry a stable `code`, for example `actor_denied`.                                                                                 |
+| `error`                    | An error. May carry a stable `code` (for example `actor_denied` or `rate_limited`) and an optional `retryable` boolean (added in revision 30).   |
 | `input_refused`            | An `input` frame was refused.                                                                                                                    |
 | `preflight_manifest`       | Read-only reply to `preflight_query`: canonical `manifest`, `manifest_digest`, `etag`, and optional `agreement_digest` / `parity_card`.          |
 | `selected_records`         | Request-scoped reply to `selected_records`: `requestId`, optional `sequence`, per-ID `selection` statuses, and granted `records`.                |
@@ -265,7 +265,8 @@ The world WebSocket uses version 1 of the [shell contract](https://github.com/de
 - **Revision 25** — lock dry run (#21488): `test_world_lock`, answered by `world_lock_test`.
 - **Revision 26** — request-scoped working-set record queries (`selected_records` client/server frames, see above).
 - **Revision 28** — joined-session content-addressed blob uploads (`blob_put` up to 4096 decoded / 5464 base64 bytes, answered by `blob_stored`).
-- **Revision 29** (current `shell-contract.v1.json`) — pre-connect capability pre-flight (`preflight_query` / `preflight_manifest` and `join.expected_agreement_digest` / `preflight_surface`), idempotent form submission tracking (`attempt_id` and `revision` on `form_result` / `form_result_status`), and signed bundle update discovery/application (`discover_updates` / `updates_discovered`, `apply_update` / `update_applied` / `update_approval_required`).
+- **Revision 29** — pre-connect capability pre-flight (`preflight_query` / `preflight_manifest` and `join.expected_agreement_digest` / `preflight_surface`), idempotent form submission tracking (`attempt_id` and `revision` on `form_result` / `form_result_status`), and signed bundle update discovery/application (`discover_updates` / `updates_discovered`, `apply_update` / `update_applied` / `update_approval_required`).
+- **Revision 30** (current `shell-contract.v1.json`) — optional `retryable` boolean on `error` server frames (`message`, `code?`, `retryable?`, e.g., `code: "rate_limited", retryable: true`), allowing shells to distinguish transient refusals from terminal session errors.
 
 ### Worked example
 

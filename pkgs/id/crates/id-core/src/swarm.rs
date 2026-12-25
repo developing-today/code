@@ -253,7 +253,7 @@ impl Scheduler {
                 (
                     std::cmp::Reverse(self.knows(h, g)),
                     std::cmp::Reverse(self.holders[h].score),
-                    self.holders[h].in_flight + by_holder.get(&h).map_or(0, |v| v.len()),
+                    self.holders[h].in_flight + by_holder.get(&h).map_or(0, std::vec::Vec::len),
                 )
             });
             // Skip deprioritised holders while a better one can serve.
@@ -326,11 +326,10 @@ impl Scheduler {
             }
             SchedEvent::BadGroup { holder, range } => {
                 for g in self.groups_in(range) {
-                    if let GroupState::InFlight(h) = self.state[g as usize] {
-                        if h == holder {
+                    if let GroupState::InFlight(h) = self.state[g as usize]
+                        && h == holder {
                             self.state[g as usize] = GroupState::Wanted;
                         }
-                    }
                 }
                 self.holders[holder].score -= 2;
                 self.recount_in_flight();
@@ -379,11 +378,10 @@ impl Scheduler {
                     }
                 }
                 for g in missing_groups {
-                    if let GroupState::InFlight(h) = self.state[g as usize] {
-                        if h == holder {
+                    if let GroupState::InFlight(h) = self.state[g as usize]
+                        && h == holder {
                             self.state[g as usize] = GroupState::Wanted;
                         }
-                    }
                 }
                 self.recount_in_flight();
             }
@@ -416,12 +414,11 @@ fn coalesce(mut rs: Vec<ByteRange>) -> Vec<ByteRange> {
     rs.sort();
     let mut out: Vec<ByteRange> = Vec::new();
     for r in rs {
-        if let Some(last) = out.last_mut() {
-            if last.end == r.start {
+        if let Some(last) = out.last_mut()
+            && last.end == r.start {
                 last.end = r.end;
                 continue;
             }
-        }
         out.push(r);
     }
     out
@@ -578,7 +575,7 @@ mod tests {
             holder: 0,
             range: ByteRange::new(blob(1), blob(2)),
         });
-        assert!(s.assignments().is_empty());
+        assert_eq!(s.assignments(), [] as [crate::swarm::Assignment; 0]);
         assert_eq!(s.uncovered(), Some(ByteRange::new(0, blob(1))));
         assert!(!s.is_complete());
     }
@@ -611,7 +608,7 @@ mod tests {
             }
         }
         let retry = s.assignments();
-        assert!(!retry.is_empty());
+        assert_ne!(retry, [] as [crate::swarm::Assignment; 0]);
         assert!(retry.iter().all(|a| a.holder == 1));
         assert!(
             s.assignments().is_empty(),
@@ -679,7 +676,7 @@ mod tests {
             );
             s.apply(SchedEvent::Missing { holder, range });
         }
-        assert!(s.assignments().is_empty());
+        assert_eq!(s.assignments(), [] as [crate::swarm::Assignment; 0]);
         assert_eq!(s.uncovered(), Some(range));
     }
 

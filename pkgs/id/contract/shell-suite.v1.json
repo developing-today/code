@@ -68,7 +68,7 @@
       "statement": {
         "presents": ["event", "form_result_status", "module_info", "snapshot", "view"],
         "providers": [],
-        "sends": ["form_result", "info", "input", "join", "paste", "pointer", "resize"],
+        "sends": ["chat", "form_result", "info", "input", "join", "paste", "pointer", "resize"],
         "workflow": ["join", "pointer", "resize", "paste"]
       }
     }

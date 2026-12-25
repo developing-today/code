@@ -60,7 +60,7 @@ Every stage is verified at test time to start 100% structurally supported (groun
 | `stone` / `heavy` / `split`    | Switch shot type (also `ammo <type>` / `shot <type>`)     |
 | `fire` / `f` / `space` / `" "` | Launch projectile through seeded wind                     |
 | `next` / `n`                   | Advance to next stage after clearing current stage        |
-| `retry` / `restart`            | Retry current stage (retains prior replay ghost arcs)     |
+| `retry` / `restart`            | Retry current stage; score/blocks/collapses restore to stage-entry snapshot (no retry farming), replay ghosts retained     |
 | `reset`                        | Restart campaign from Stage 1 with current seed           |
 | `seed <n>`                     | Start a fresh deterministic campaign with seed `n`        |
 | `overlay` / `replays`          | Toggle multi-replay overlay summary view                  |

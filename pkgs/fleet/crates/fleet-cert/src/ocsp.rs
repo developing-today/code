@@ -594,11 +594,12 @@ fn status_der(status: &OcspStatus) -> Vec<u8> {
 pub fn sign_response(req: &OcspSignRequest) -> Result<Vec<u8>> {
     if let OcspStatus::Revoked { reason, .. } = req.status
         && let Some(r) = reason
-            && (r == 7 || r > 10) {
-                return Err(CertError::usage(format!(
-                    "revocation reason {r} is not an assigned CRLReason code"
-                )));
-            }
+        && (r == 7 || r > 10)
+    {
+        return Err(CertError::usage(format!(
+            "revocation reason {r} is not an assigned CRLReason code"
+        )));
+    }
     let signer_cert = req.signer.cert(&req.issuer);
     let signer_key = req.signer.load()?;
     let key_algo = req.signer.key_algorithm(&req.issuer);
@@ -749,9 +750,10 @@ fn parse_basic_response(der: &[u8]) -> Result<OcspResponseInfo> {
     // non-v1 responses; skip it when present.
     let save = t.pos;
     if let Ok((tag, _, _)) = t.read()
-        && tag != 0xa0 {
-            t.pos = save;
-        }
+        && tag != 0xa0
+    {
+        t.pos = save;
+    }
     {
         let (tag, content, _) = t.read()?;
         match tag {

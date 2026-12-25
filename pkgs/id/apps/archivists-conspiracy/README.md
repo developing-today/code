@@ -66,7 +66,7 @@ Single-line JSON object containing:
 ### Canonical Snapshot / Restore
 
 `snapshot` emits `AC1:<seed>:<count>:<semicolon_separated_commands>`.
-`restore` validates the `AC1` header (splitting only the first 3 colons so `load AC1:case:...` commands round-trip losslessly), canonical decimal `seed < 1000000` and `count <= 240`, replays every command from `init(seed)`, and checks `snapshot(replayed) == raw`. Any malformed or tampered input (including raw single-case `AC1:folio:...` tokens) falls back cleanly to `init(0)`.
+`restore` validates the `AC1` header (splitting only the first 3 colons so `load AC1:case:...` commands round-trip losslessly), canonical decimal `seed < 1000000` and `count <= 2000`, replays every command from `init(seed)`, and checks `snapshot(replayed) == raw`. Any malformed or tampered input (including raw single-case `AC1:folio:...` tokens) falls back cleanly to `init(0)`.
 
 ## Verification
 
