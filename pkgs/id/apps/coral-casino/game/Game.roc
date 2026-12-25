@@ -190,8 +190,7 @@ update = |m, _pid, raw|
 
 update_key : Model, Str -> Model
 update_key = |m, key|
-    if Bool.False { m }
-    else if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
+    if m.path == "" and key == "u" { { ..m, humans: m.humans % 4 + 1 } }
     else if m.path == "" and key == "v" { { ..m, difficulty: m.difficulty % 3 + 1 } }
     else if (cpu(m) and key != "c") or (!cpu(m) and key == "c") { m }
     else {
