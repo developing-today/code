@@ -19,8 +19,13 @@ function check(command, expected) {
   app.update(1, command);
   const lines = app.records().lines;
   assert.deepEqual(lines, expected, command);
-  assert.equal(snapshotBody(app.snapshot()), command);
+  // Job set 1 snapshots are the bare command; other seeded sets append
+  // one additive `variant <n>` record.
+  assert.match(snapshotBody(app.snapshot()), new RegExp("^" + command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "( variant [1-3])?$"), command);
+  const snap = app.snapshot();
   app.update(1, "reset");
+  app.restore(snap);
+  assert.deepEqual(app.records().lines, lines, command);
   app.restore(command);
   assert.deepEqual(app.records().lines, lines, command);
   tested++;

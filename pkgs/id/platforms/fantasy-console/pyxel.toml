@@ -1,0 +1,87 @@
+# Pyxel platform declaration — catalogue entry for issue #23132.
+#
+# Written in the provider declaration format family (IDEA-0524):
+# format version 1, host-attested catalogue filing, forward-only
+# version/epoch.
+#
+# IMPORTANT HONESTY NOTE: Pyxel is a Python game engine/package — NOT a
+# fixed bytecode VM. Executing untrusted Pyxel games inside ID requires
+# a strictly sandboxed runtime boundary (no native CPython execution,
+# no host filesystem, no network sockets, no wall clock, no ambient
+# clipboard or subprocess access). Until such a sandboxed runtime passes
+# ID's isolation and license gates, this file is a catalogue declaration
+# only; it does NOT satisfy fantasy-console-minimal (its display ceiling
+# is 256x256 / 16 colors and its default cadence is 30 Hz).
+
+format_version = 1
+kind = "platform"
+name = "pyxel"
+display_name = "Pyxel retro game engine (sandboxed package profile)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+# Companion processes: none declared in the catalogue shape.
+companions = []
+
+[components.display]
+kind = "framebuffer"
+width = 256
+height = 256
+bits_per_pixel = 4
+palette_colors = 16
+frame_rate_hz = 30
+supported_frame_rates_hz = [30, 60]
+
+[components.cartridge]
+kind = "program"
+format = "python-package"
+max_bytes = 2097152
+fixed_bytecode_vm = false
+sandbox_boundary = "no-native-python-no-fs-no-net-no-wall-clock"
+
+[components.memory]
+kind = "sandboxed-heap"
+bytes = 16777216
+
+[components.input]
+kind = "gamepad"
+players = 4
+buttons_per_pad = 10
+button_names = [
+  "dpad-up", "dpad-down", "dpad-left", "dpad-right",
+  "a", "b", "x", "y", "start", "back",
+]
+
+[components.audio]
+kind = "tone"
+channels = 4
+channel_kinds = ["triangle", "square", "pulse", "noise"]
+
+[components.storage]
+kind = "disk"
+bytes = 4096
+
+# Zero ambient authority: a sandboxed Pyxel profile must NEVER expose
+# native Python execution (exec.*), filesystem (fs.*), network (net.*,
+# http.*, ws.*), wall clock (time.*), host RNG (random.*), or clipboard.
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "audio.tone",
+  "storage.disk",
+  "program.cartridge",
+]
+optional = [
+  "input.pointer",
+  "input.keyboard",
+]
+
+[specializations]
+optional = ["input.pointer", "input.keyboard"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 30
+iteration = "full-entity-set-per-frame"

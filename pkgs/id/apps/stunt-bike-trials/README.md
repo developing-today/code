@@ -21,6 +21,13 @@ Declared in `app.toml`:
 
 Inputs are capped at 400 UTF-8 bytes (and may also be JSON host events).
 
+Input is case-insensitive and extra spacing (including tabs) is ignored;
+aliases (`w`/`a`/`s`/`d`, `.`, `p`, `r`, `t`, `n`, `?`, bare `1`-`3`, and
+friends) land on the same canonical commands. Anything else — unknown words,
+extra words, a command that cannot apply right now — changes nothing and
+answers with a `NOTICE:` line saying why. The view's `Buttons:` row lists
+exactly the commands that apply in the current state, spelled as typed.
+
 - `gas`, `coast` and `brake` set the throttle. Gas only drives while the rear
   wheel touches the ground; brake works while either wheel does.
 - `lean back`, `lean forward` and `lean center` rock the frame.
@@ -28,11 +35,23 @@ Inputs are capped at 400 UTF-8 bytes (and may also be JSON host events).
   tick it ten times a second (`tick` advances 1 tick while running) and `pause`
   stops that.
 - `restart` puts the bike back at the last checkpoint flag after a crash, or at
-  any time while riding, and adds a fault. The clock keeps running.
+  any time while riding, and adds a fault. The clock keeps running. After a
+  finish or timeout it reruns clean instead of being a dead button.
 - `retry` starts a new run from the start of the same course and keeps the best
   run, which then rides along as the ghost `g`.
-- `course 1`, `course 2` or `course 3` picks the Meadow, the Quarry or the Ridge
-  and clears the best run. `reset` returns to the Meadow with the seed's course.
+- `hint` gives one contextual tip, at most three per run, at -150 score each;
+  the free `Warning:` line already calls out wheelies, nose dives, low head
+  clearance, steep climbs and low time.
+- `next` (only after finishing) advances Meadow → Quarry → Ridge, then laps
+  back to the Meadow with a tighter clock, a tighter par and a score
+  multiplier. `course 1`, `course 2` or `course 3` picks a course directly
+  and clears the best run. `reset` reruns the same course and lap, keeping
+  the best run and ghost.
+
+The view carries `GOAL:` and `DANGER:` lines, a live score (progress and
+checkpoints earn; time, faults and hints cost; finishing pays a par bonus,
+multiplied by lap) and a finish grade: Gold for a fault-free run well under
+par, Silver under par with at most two faults, otherwise Bronze.
 
 The window follows the bike: `o` are the wheels, `@` is the rider's head (`X`
 after a crash), `P` are checkpoint flags, `F` is the finish and `#` is ground.
@@ -53,26 +72,31 @@ are floor square roots, so every host computes the same ride.
 
 ## State and records
 
-`records()` emits JSON with 21 top-level keys: `app_id`, `seed`, `course`,
+`records()` emits JSON with 32 top-level keys: `app_id`, `seed`, `course`,
 `state`, `time`, `running`, `throttle`, `lean`, `checkpoint`, `faults`,
 `progress`, `rear`, `front`, `head`, `best_time`, `best_faults`, `ghost`,
-`board` (48 by 14), `hash`, `moves`, and `app_result` (`app_id:
+`board` (48 by 14), `hash`, `score`, `lap`, `grade`, `time_left`,
+`distance_to_finish`, `ghost_delta`, `warning`, `buttons`, `next_course`,
+`notice`, `hints`, `moves`, and `app_result` (`app_id:
 "stunt-bike-trials"`, `result_kind: "time_trial"`, `players: ["player"]`,
 `outcome: "in_progress" | "finished" | "crashed" | "timeout"`, `summary`). A
 finished run that is faster than the best, or as fast with fewer faults,
 becomes the new best.
 
-`snapshot()` emits JSON `{"version":1,"seed":...,"history":[...],"time":...,"hash":"..."}`
+`snapshot()` emits JSON `{"version":3,"seed":...,"history":[...],"time":...,"hash":"..."}`
 holding the seed, every accepted command (consecutive steps share one history
-entry), the time, and the hash. `restore()` validates all five fields and
-`version == 1`, replays `history` from `init(seed)` (rebuilding the ghost), and
-falls back to `init(0)` when any command does not apply or the replayed history,
-time, or hash disagrees.
+entry), the time, and the hash. `restore()` validates all five fields, accepts
+versions 1-3 (older histories only use commands that still parse the same way),
+bounds the history (at most 20000 short entries) before replaying it from
+`init(seed)` — rebuilding the ghost and lap — and falls back to `init(0)` when
+any command does not apply or the replayed history, time, or hash disagrees.
+The transient `NOTICE:`/`HINT` line is not stored: a rejected command leaves
+the snapshot byte-identical.
 
 ## Build and test
 
 From the repository root (remote CI is the supported verification path;
-`game/Game.roc` defines 22 inline `expect` tests):
+`game/Game.roc` defines 38 inline `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/stunt-bike-trials/game/main.roc
