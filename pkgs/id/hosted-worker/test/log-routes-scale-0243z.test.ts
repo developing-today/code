@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { CONSUMER_SCHEMA, durableConsumerSql, type LogEntryRef } from "../src/log-consumers.ts";
+import { FailClosed } from "../src/routing.ts";
 import {
   MAX_POLL_WITH_BYTES,
   handleLogRoute,
@@ -30,7 +31,10 @@ function makeSql() {
   });
 }
 
-function makeStore(totalEvents: number, withBatchRange: boolean): LogRouteStore & { rangeCalls: number; pointCalls: number } {
+function makeStore(
+  totalEvents: number,
+  withBatchRange: boolean,
+): LogRouteStore & { rangeCalls: number; pointCalls: number } {
   const entries: LogEntryRef[] = Array.from({ length: totalEvents }, (_, i) => ({
     offset: i + 1,
     author: `author-${i % 4}`,
@@ -43,21 +47,20 @@ function makeStore(totalEvents: number, withBatchRange: boolean): LogRouteStore 
     pointCalls: 0,
     logOffsetsReady: () => true,
     logHead: () => totalEvents,
-    logOffsetsAfter: (after: number, limit = 500) =>
-      entries.filter((e) => e.offset > after).slice(0, limit),
-    eventAt(author: string, seq: number) {
+    logOffsetsAfter: (after: number, limit = 500) => entries.filter((e) => e.offset > after).slice(0, limit),
+    async eventAt(author: string, seq: number) {
       store.pointCalls++;
-      return new TextEncoder().encode(`${author}:${seq}`);
+      return { id: `${author}:${seq}`, bytes: new TextEncoder().encode(`${author}:${seq}`) };
     },
   };
 
   if (withBatchRange) {
-    store.eventsInOffsetRange = (from: number, to: number) => {
+    store.eventsInOffsetRange = async (from: number, to: number) => {
       store.rangeCalls++;
-      const out = new Map<number, Uint8Array>();
+      const out = new Map<number, { id: string; bytes: Uint8Array }>();
       for (const e of entries) {
         if (e.offset >= from && e.offset <= to && e.kind === "event") {
-          out.set(e.offset, new TextEncoder().encode(`batch:${e.offset}`));
+          out.set(e.offset, { id: `batch:${e.offset}`, bytes: new TextEncoder().encode(`batch:${e.offset}`) });
         }
       }
       return out;
@@ -75,7 +78,16 @@ async function callRoute(
 ) {
   const url = new URL(`https://worker.example${path}`);
   const req = new Request(url.toString(), init);
-  return handleLogRoute(req, url, store, sql, () => nowMs);
+  // The route throws FailClosed; the worker renders it as
+  // { error, message } with its status (src/worker.ts).
+  try {
+    return await handleLogRoute(req, url, store, sql, () => nowMs);
+  } catch (e) {
+    if (e instanceof FailClosed) {
+      return new Response(JSON.stringify({ error: e.code, message: e.message }), { status: e.status });
+    }
+    throw e;
+  }
 }
 
 test("non-/v1/log paths return null; group lifecycle, malformed paths, method/size/JSON guards fail closed", async () => {
@@ -135,7 +147,7 @@ test("poll with includeBytes uses eventsInOffsetRange batch path when present an
   const batchStore = makeStore(120, true);
   await callRoute("/v1/log/groups/batch-reader", batchStore, sqlBatch, {
     method: "PUT",
-    body: JSON.stringify({ startAt: 0 }),
+    body: JSON.stringify({ from: 0 }),
   });
 
   const batchPoll = await callRoute("/v1/log/groups/batch-reader/poll", batchStore, sqlBatch, {
@@ -145,7 +157,7 @@ test("poll with includeBytes uses eventsInOffsetRange batch path when present an
   assert.equal(batchPoll?.status, 200);
   const batchJson = (await batchPoll!.json()) as {
     status: string;
-    leaseId: string;
+    lease_id: string;
     to: number;
     entries: Array<{ offset: number; kind: string; bytes?: string }>;
   };
@@ -166,7 +178,7 @@ test("poll with includeBytes uses eventsInOffsetRange batch path when present an
   // Commit the leased range and verify cursor advances cleanly.
   const committed = await callRoute("/v1/log/groups/batch-reader/commit", batchStore, sqlBatch, {
     method: "POST",
-    body: JSON.stringify({ leaseId: batchJson.leaseId, offset: batchJson.to }),
+    body: JSON.stringify({ member: "worker-a", lease_id: batchJson.lease_id, to: batchJson.to }),
   });
   assert.equal(committed?.status, 200);
   assert.deepEqual(await committed!.json(), { status: "committed", committed: MAX_POLL_WITH_BYTES });
@@ -176,7 +188,7 @@ test("poll with includeBytes uses eventsInOffsetRange batch path when present an
   const fallbackStore = makeStore(20, false);
   await callRoute("/v1/log/groups/point-reader", fallbackStore, sqlFallback, {
     method: "PUT",
-    body: JSON.stringify({ startAt: 0 }),
+    body: JSON.stringify({ from: 0 }),
   });
   const pointPoll = await callRoute("/v1/log/groups/point-reader/poll", fallbackStore, sqlFallback, {
     method: "POST",
@@ -201,8 +213,8 @@ test("summarizeLogGroups aggregates 500 consumer groups safely over active, expi
       committed: 100,
       head: 100 + (Number.isFinite(lag) ? lag : 0),
       lag,
-      leaseHolder: leaseUntil === null ? null : `holder-${i}`,
-      leaseUntil,
+      lease_holder: leaseUntil === null ? null : `holder-${i}`,
+      lease_until: leaseUntil,
     });
   }
 
