@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -87,6 +88,8 @@ Model : {
     refused : U64,
     game : Str,
     seed : U64,
+    quest_debt : U64,
+    quest_runs : U64,
 }
 
 Draft : {
@@ -180,6 +183,8 @@ init = |seed| {
     refused: 0,
     game: "",
     seed: seed % 100000,
+    quest_debt: 0,
+    quest_runs: 0,
 }
 
 ## The outstanding `time.now`, `schedule.at` and `schedule.cancel` requests.
@@ -206,7 +211,7 @@ update = |model, _pid, raw_ev| {
     if RocText.byte_at(trim_bytes(raw_bytes), 0) == 123 {
         handle_host_event(model, raw_ev)
     } else if ch_locked(model) and (head == "IMPORT" or head == "ICS") {
-        done({ ..model, last_msg: ch_locked_msg(model) })
+        { ..model, last_msg: ch_locked_msg(model) }
     } else if head == "IMPORT" {
         body = after_first_word(raw_bytes)
         want_now(done(import_ics(model, body)))
@@ -218,13 +223,14 @@ update = |model, _pid, raw_ev| {
         if cmd.command == "" {
             { ..model, last_msg: "ERROR: empty_command | ${ch_buttons(model)}" }
         } else if ch_intercepts(model, cmd.command) {
-            done(ch_handle(model, cmd.command, cmd.args))
+            handled = ch_handle(model, cmd.command, cmd.args)
+            if Str.starts_with(handled.last_msg, "ERROR:") { handled } else { done(handled) }
         } else if ch_locked(model) and List.any(["add", "allday", "repeat", "skip", "remove", "alarm", "zone", "month", "next", "prev", "agenda", "export", "import", "ics"], |c| c == cmd.command) {
-            done({ ..model, last_msg: ch_locked_msg(model) })
+            { ..model, last_msg: ch_locked_msg(model) }
         } else if ch_extra_words(cmd.command, cmd.args) {
-            done({ ..model, last_msg: "ERROR: extra_words ${cmd.command} | ${ch_buttons(model)}" })
+            { ..model, last_msg: "ERROR: extra_words ${cmd.command} | ${ch_buttons(model)}" }
         } else if cmd.command == "answer" or cmd.command == "hint" {
-            done({ ..model, last_msg: "ERROR: date_quest_not_running; type challenge to start | ${ch_buttons(model)}" })
+            { ..model, last_msg: "ERROR: date_quest_not_running; type challenge to start | ${ch_buttons(model)}" }
         } else {
             next = match cmd.command {
                 "" => model
@@ -251,7 +257,7 @@ update = |model, _pid, raw_ev| {
                 "quit" => { ..model, last_msg: "BYE cal-personal" }
                 _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command} | ${ch_buttons(model)}" }
             }
-            if cmd.command == "" {
+            if cmd.command == "" or Str.starts_with(next.last_msg, "ERROR:") {
                 next
             } else if cmd.command == "export" {
                 { ..next, steps: next.steps + 1 }
@@ -265,30 +271,35 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "Buttons: [challenge] [help] | COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit | challenge (Date Quest game; aliases play/quest, guess/ans, clue) | answer <n> | hint (30 points) | Buttons: [challenge] [help]"
+help_text = "Buttons: [challenge] [help] | COMMANDS: add <YYYY-MM-DD> <HH:MM> <minutes> <title> | allday <YYYY-MM-DD> <days> <title> | repeat <uid> daily|weekly|monthly|yearly [every N] [count N] [until YYYY-MM-DD] [on MO,WE] | skip <uid> <YYYY-MM-DD> | alarm <uid> <minutes>|off | zone <uid> <tzid>|utc | remove <uid> | month <YYYY-MM> | next | prev | agenda <YYYY-MM-DD> [days] | import <ics> | ics <content line> | export | quit | challenge (Date Quest game; aliases play/quest, guess/ans, clue) | answer <n> | hint (30 points or debt, max 3/run) | Buttons: [challenge] [help]"
 
 # --- Date Quest challenge mode ---------------------------------------------
 #
 # An additive arcade mode over the calendar: it reads no events and writes
 # none. `model.game` is "" when idle, otherwise the challenge state as
-# "level,round,score,lives,streak,hinted,tries,seed,check" (round 7 = all
-# six rounds survived, lives 0 = lost); a legacy seven-field state without
-# seed/check still restores untouched and is upgraded on its next move.
+# "level,round,score,lives,streak,hinted,tries,seed,hints,run,debt,check"
+# (round 7 = all six rounds survived, lives 0 = lost); legacy seven- and
+# nine-field states still restore untouched and upgrade on their next move.
 # Three tries per round; exhausting them costs one of three lives and
-# reveals the answer. A hint costs 30 points, once per round, and is
-# refused when the score cannot pay, so it is never free. Questions are
+# reveals the answer, and wrong tries cut the round's gain. A hint costs
+# 30 points, once per round and at most three per run; any shortfall
+# becomes debt (mirrored on the model, so it survives quit/restart/restore
+# and is repaid from later gains), so it is never free. Restarting via
+# `challenge` advances the run nonce, so questions change instead of
+# replaying revealed answers, and abandoning a progressed run adds debt.
+# Questions are
 # seeded (init's seed, kept in the snapshot) and escalate with the level;
 # answers are computed with the calendar arithmetic above, so they are
 # exact by construction. While a round is unfinished the calendar tool is
 # locked (commands, grid, agenda and export) so it cannot be used as an
 # oracle; it unlocks the moment the run finishes or exits.
 
-ChState : { level : U64, round : U64, score : U64, lives : U64, streak : U64, hinted : U64, tries : U64, seed : U64 }
+ChState : { level : U64, round : U64, score : U64, lives : U64, streak : U64, hinted : U64, tries : U64, seed : U64, hints : U64, run : U64, debt : U64 }
 
 ChQuestion : { text : Str, answer : U64, hint : Str }
 
 ch_goal : Str
-ch_goal = "GOAL: clear 6 calendar-maths rounds before your 3 lives run out; calendar locked mid-round."
+ch_goal = "GOAL: clear 6 calendar-maths rounds before your 3 lives run out; win raises the level, loss eases it; calendar locked mid-round."
 
 ## State-aware button rows: every label is an exact command the app
 ## accepts right now (no dead buttons), for the default-controls deck.
@@ -304,7 +315,7 @@ ch_buttons : Model -> Str
 ch_buttons = |model| if ch_active(model) { ch_buttons_state(ch_decode(model.game)) } else { "Buttons: [challenge] [help]" }
 
 ch_help : Model -> Str
-ch_help = |model| "DATE QUEST: answer <n> (or a bare number; aliases guess/ans) | hint (alias clue) costs 30, once per round, refused if you cannot pay | 3 tries per round, running out costs a life | next after the finish starts a harder level | challenge restarts, challenge off or quit exits | calendar commands are locked mid-round | ${ch_buttons(model)}"
+ch_help = |model| "DATE QUEST: answer <n> (or a bare number; aliases guess/ans) | hint (alias clue) costs 30 (shortfall is debt repaid from gains), once per round, max 3 per run | 3 tries per round, wrong tries cut the gain, running out costs a life | next after a win starts a harder level, after a loss an easier one | challenge restarts with fresh questions (abandoning progress adds debt), challenge off or quit exits | calendar commands are locked mid-round | ${ch_buttons(model)}"
 
 ## Canonicalise a command word before dispatch (and therefore before any
 ## snapshot): case-insensitive, with play/quest, guess/ans, clue and
@@ -352,8 +363,13 @@ ch_locked_msg = |model| "ERROR: calendar_locked_during_date_quest; finish or cha
 ch_check : ChState -> U64
 ch_check = |s| (s.level * 1000003 + s.round * 100003 + s.score * 101 + s.lives * 1009 + s.streak * 10007 + s.hinted * 13 + s.tries * 17 + s.seed * 31 + 7919) % 999983
 
+## Checksum for the current twelve-field state (the nine-field legacy
+## checksum above is kept so those snapshots still validate as written).
+ch_check2 : ChState -> U64
+ch_check2 = |s| (ch_check(s) * 31 + s.hints * 101 + s.run * 1009 + s.debt * 37 + 17) % 999983
+
 ch_encode : ChState -> Str
-ch_encode = |s| "${U64.to_str(s.level)},${U64.to_str(s.round)},${U64.to_str(s.score)},${U64.to_str(s.lives)},${U64.to_str(s.streak)},${U64.to_str(s.hinted)},${U64.to_str(s.tries)},${U64.to_str(s.seed)},${U64.to_str(ch_check(s))}"
+ch_encode = |s| "${U64.to_str(s.level)},${U64.to_str(s.round)},${U64.to_str(s.score)},${U64.to_str(s.lives)},${U64.to_str(s.streak)},${U64.to_str(s.hinted)},${U64.to_str(s.tries)},${U64.to_str(s.seed)},${U64.to_str(s.hints)},${U64.to_str(s.run)},${U64.to_str(s.debt)},${U64.to_str(ch_check2(s))}"
 
 ch_num_at : List(Str), U64 -> U64
 ch_num_at = |parts, idx| parse_wide_or(arg(parts, idx), 999999)
@@ -362,7 +378,7 @@ ch_valid : Str -> Bool
 ch_valid = |game| {
     parts = Str.split_on(game, ",")
     fields = List.len(parts)
-    if fields != 7 and fields != 9 {
+    if fields != 7 and fields != 9 and fields != 12 {
         Bool.False
     } else {
         state = {
@@ -373,17 +389,36 @@ ch_valid = |game| {
             streak: ch_num_at(parts, 4),
             hinted: ch_num_at(parts, 5),
             tries: ch_num_at(parts, 6),
-            seed: if fields == 9 { ch_num_at(parts, 7) } else { 0 },
+            seed: if fields == 7 { 0 } else { ch_num_at(parts, 7) },
+            hints: if fields == 12 { ch_num_at(parts, 8) } else { ch_num_at(parts, 5) },
+            run: if fields == 12 { ch_num_at(parts, 9) } else { 0 },
+            debt: if fields == 12 { ch_num_at(parts, 10) } else { 0 },
         }
-        # Plausibility: 1125 is a perfect run's score, a streak cannot
-        # outrun the rounds played, lives only fall as rounds complete,
-        # and a finished run always sits at full tries with no hint spent.
+        # Plausibility bounds (a checksum alone is forgeable, so reject
+        # states no run can reach): score cannot beat a perfect streak
+        # through the completed rounds, lives lost cannot outrun the
+        # non-streak completed rounds, a spent try breaks the streak,
+        # tries never store 0, hints are capped, and a finished run sits
+        # at full tries with no hint spent on a live round.
+        done_rounds = if state.round >= 1 { state.round - 1 } else { 0 }
+        max_score = 100 * done_rounds + 35 * done_rounds * (if done_rounds >= 1 { done_rounds - 1 } else { 0 }) / 2
         plausible = state.level >= 1 and state.level <= 50 and state.round >= 1 and state.round <= 7
-            and state.score <= 1125 and state.lives <= 3 and state.streak <= state.round - 1
-            and state.hinted <= 1 and state.tries <= 3 and state.seed <= 99999
+            and state.score <= max_score and state.lives <= 3 and state.streak <= done_rounds
+            and state.hinted <= 1 and state.tries >= 1 and state.tries <= 3 and state.seed <= 99999
+            and state.hints <= 3 and state.hints <= done_rounds + 1 and (state.hinted == 0 or state.hints >= 1)
+            and state.run <= 100000 and state.debt <= 180
             and (state.round >= 4 or state.lives >= 4 - state.round)
+            and (state.streak > done_rounds or 3 - state.lives <= done_rounds - state.streak)
+            and (state.tries == 3 or state.streak == 0)
             and (!ch_finished(state) or (state.tries == 3 and state.hinted == 0))
-        plausible and (fields == 7 or ch_num_at(parts, 8) == ch_check(state))
+        checksum_ok = if fields == 7 {
+            Bool.True
+        } else if fields == 9 {
+            ch_num_at(parts, 8) == ch_check(state)
+        } else {
+            ch_num_at(parts, 11) == ch_check2(state)
+        }
+        plausible and checksum_ok
     }
 }
 
@@ -392,6 +427,7 @@ ch_decode : Str -> ChState
 ch_decode = |game| {
     if ch_valid(game) {
         parts = Str.split_on(game, ",")
+        fields = List.len(parts)
         {
             level: ch_num_at(parts, 0),
             round: ch_num_at(parts, 1),
@@ -400,12 +436,35 @@ ch_decode = |game| {
             streak: ch_num_at(parts, 4),
             hinted: ch_num_at(parts, 5),
             tries: ch_num_at(parts, 6),
-            seed: if List.len(parts) == 9 { ch_num_at(parts, 7) } else { 0 },
+            seed: if fields == 7 { 0 } else { ch_num_at(parts, 7) },
+            hints: if fields == 12 { ch_num_at(parts, 8) } else { ch_num_at(parts, 5) },
+            run: if fields == 12 { ch_num_at(parts, 9) } else { 0 },
+            debt: if fields == 12 { ch_num_at(parts, 10) } else { 0 },
         }
     } else {
-        { level: 1, round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3, seed: 0 }
+        { level: 1, round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3, seed: 0, hints: 0, run: 0, debt: 0 }
     }
 }
+
+## Effective question seed: the run nonce shifts every restart's
+## questions, so revealed answers do not replay verbatim.
+ch_qseed : ChState -> U64
+ch_qseed = |s| s.seed + s.run * 37
+
+## Score that counts for the grade: unpaid hint/forfeit debt is deducted.
+ch_net_score : ChState -> U64
+ch_net_score = |s| if s.score >= s.debt { s.score - s.debt } else { 0 }
+
+## Win escalates (cap 50); loss eases (floor 1).
+ch_next_level : ChState -> U64
+ch_next_level = |s|
+    if s.lives == 0 {
+        if s.level > 1 { s.level - 1 } else { 1 }
+    } else if s.level >= 50 {
+        50
+    } else {
+        s.level + 1
+    }
 
 ch_active : Model -> Bool
 ch_active = |model| model.game != "" and ch_valid(model.game)
@@ -436,8 +495,9 @@ ch_parse_num = |text| {
 ## span of years.
 ch_question : U64, U64, U64 -> ChQuestion
 ch_question = |seed, level, round| match round {
+    # `seed / 1260` terms: seeds past the small moduli cycle still vary.
     1 => {
-        year = 2022 + level + seed % 7
+        year = 2022 + level + seed % 7 + (seed / 1260) % 3
         {
             text: "How many days are in February ${U64.to_str(year)}?",
             answer: days_in_month(year, 2),
@@ -445,7 +505,7 @@ ch_question = |seed, level, round| match round {
         }
     }
     2 => {
-        weeks = 4 + 3 * level + seed % 5
+        weeks = 4 + 3 * level + seed % 5 + (seed / 1260) % 4
         extra = 1 + (level + seed) % 6
         {
             text: "A trip lasts ${U64.to_str(weeks)} weeks and ${U64.to_str(extra)} days. How many days is that in total?",
@@ -455,7 +515,7 @@ ch_question = |seed, level, round| match round {
     }
     3 => {
         today = (level + 2 + seed) % 7
-        jump = 10 + 5 * level + seed % 9
+        jump = 10 + 5 * level + seed % 9 + (seed / 1260) % 5
         name = List.get(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], today) ?? "Monday"
         {
             text: "Weekdays are numbered Monday=0 to Sunday=6. Today is ${name} (${U64.to_str(today)}). What weekday number is ${U64.to_str(jump)} days later?",
@@ -465,7 +525,7 @@ ch_question = |seed, level, round| match round {
     }
     4 => {
         every = 2 + level + seed % 3
-        span = 30 + 10 * level + (seed % 4) * 5
+        span = 30 + 10 * level + (seed % 4) * 5 + ((seed / 1260) % 3) * 5
         {
             text: "An event repeats every ${U64.to_str(every)} days starting on day 1. How many occurrences fall in days 1 to ${U64.to_str(span)} inclusive?",
             answer: (span - 1) / every + 1,
@@ -473,7 +533,7 @@ ch_question = |seed, level, round| match round {
         }
     }
     5 => {
-        year = 2024 + level + seed % 7
+        year = 2024 + level + seed % 7 + (seed / 1260) % 3
         {
             text: "How many days are in February, March and April ${U64.to_str(year)} combined?",
             answer: days_in_month(year, 2) + days_in_month(year, 3) + days_in_month(year, 4),
@@ -482,7 +542,7 @@ ch_question = |seed, level, round| match round {
     }
     _ => {
         year = 2024 + level + seed % 5
-        years = 2 + level + seed % 3
+        years = 2 + level + seed % 3 + (seed / 1260) % 2
         {
             text: "How many days are there from 1 January ${U64.to_str(year)} to 1 January ${U64.to_str(year + years)}?",
             answer: day_number(year + years, 1, 1) - day_number(year, 1, 1),
@@ -511,9 +571,9 @@ ch_grade = |score| {
 ch_hud : ChState -> Str
 ch_hud = |s| {
     if ch_finished(s) {
-        "DATE QUEST level=${U64.to_str(s.level)} finished score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} streak=${U64.to_str(s.streak)} grade=${ch_grade(s.score)}"
+        "DATE QUEST level=${U64.to_str(s.level)} finished SCORE=${U64.to_str(s.score)} DEBT=${U64.to_str(s.debt)} lives=${U64.to_str(s.lives)} streak=${U64.to_str(s.streak)} GRADE=${ch_grade(ch_net_score(s))} score=${U64.to_str(s.score)} grade=${ch_grade(ch_net_score(s))}"
     } else {
-        "DATE QUEST level=${U64.to_str(s.level)} round=${U64.to_str(s.round)}/6 score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} streak=${U64.to_str(s.streak)} tries=${U64.to_str(s.tries)}"
+        "DATE QUEST level=${U64.to_str(s.level)} round=${U64.to_str(s.round)}/6 SCORE=${U64.to_str(s.score)} DEBT=${U64.to_str(s.debt)} lives=${U64.to_str(s.lives)} streak=${U64.to_str(s.streak)} tries=${U64.to_str(s.tries)} hints=${U64.to_str(s.hints)}/3"
     }
 }
 
@@ -521,19 +581,45 @@ ch_hud = |s| {
 ch_prompt : ChState -> Str
 ch_prompt = |s| {
     if s.lives == 0 {
-        "DATE QUEST LOSE! score=${U64.to_str(s.score)} grade=${ch_grade(s.score)} | Type next for level ${U64.to_str(if s.level >= 50 { 50 } else { s.level + 1 })}, challenge to restart, or challenge off to exit. | ${ch_buttons_state(s)}"
+        "DATE QUEST LOSE! SCORE=${U64.to_str(s.score)} DEBT=${U64.to_str(s.debt)} GRADE=${ch_grade(ch_net_score(s))} score=${U64.to_str(s.score)} grade=${ch_grade(ch_net_score(s))} | Type next for the easier level ${U64.to_str(ch_next_level(s))}, challenge to restart, or challenge off to exit. | ${ch_buttons_state(s)}"
     } else if s.round > 6 {
-        "DATE QUEST WIN! score=${U64.to_str(s.score)} lives=${U64.to_str(s.lives)} grade=${ch_grade(s.score)} | Type next for level ${U64.to_str(if s.level >= 50 { 50 } else { s.level + 1 })}, challenge to restart, or challenge off to exit. | ${ch_buttons_state(s)}"
+        "DATE QUEST WIN! SCORE=${U64.to_str(s.score)} DEBT=${U64.to_str(s.debt)} lives=${U64.to_str(s.lives)} GRADE=${ch_grade(ch_net_score(s))} score=${U64.to_str(s.score)} grade=${ch_grade(ch_net_score(s))} | Type next for the harder level ${U64.to_str(ch_next_level(s))}, challenge to restart, or challenge off to exit. | ${ch_buttons_state(s)}"
     } else {
         danger = if s.lives == 1 or s.tries == 1 { " DANGER: last try/life!" } else { "" }
-        "Q${U64.to_str(s.round)}: ${ch_question(s.seed, s.level, s.round).text} (answer <n>)${danger} | ${ch_buttons_state(s)}"
+        "Q${U64.to_str(s.round)}: ${ch_question(ch_qseed(s), s.level, s.round).text} (answer <n>)${danger} | ${ch_buttons_state(s)}"
     }
 }
 
+## Fresh start/restart (`challenge`): advances the run nonce whenever a
+## run has been started before, and abandoning a progressed unfinished
+## run adds 25 debt, so restart is neither a replay nor a free escape.
 ch_start : Model, U64 -> Model
 ch_start = |model, level| {
     capped = if level < 1 { 1 } else if level > 50 { 50 } else { level }
-    state = { level: capped, round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3, seed: model.seed }
+    old = ch_decode(model.game)
+    abandoned = ch_active(model) and !ch_finished(old)
+        and (old.round > 1 or old.tries < 3 or old.hinted == 1 or old.score > 0 or old.lives < 3)
+    base_debt = if ch_active(model) and old.debt > model.quest_debt { old.debt } else { model.quest_debt }
+    debt = if abandoned {
+        if base_debt + 25 > 180 { 180 } else { base_debt + 25 }
+    } else {
+        base_debt
+    }
+    state = { level: capped, round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3, seed: model.seed, hints: 0, run: model.quest_runs, debt: debt }
+    {
+        ..model,
+        game: ch_encode(state),
+        quest_debt: debt,
+        quest_runs: if model.quest_runs >= 100000 { 100000 } else { model.quest_runs + 1 },
+        last_msg: "DATE QUEST START ${ch_hud(state)} | ${ch_goal} | ${ch_prompt(state)}",
+    }
+}
+
+## `next` after a finish: same run nonce (the level change already
+## re-rolls the questions), level escalated on a win, eased on a loss.
+ch_start_next : Model, ChState -> Model
+ch_start_next = |model, old| {
+    state = { level: ch_next_level(old), round: 1, score: 0, lives: 3, streak: 0, hinted: 0, tries: 3, seed: model.seed, hints: 0, run: old.run, debt: if old.debt > model.quest_debt { old.debt } else { model.quest_debt } }
     {
         ..model,
         game: ch_encode(state),
@@ -544,41 +630,60 @@ ch_start = |model, level| {
 ch_exit : Model -> Model
 ch_exit = |model| {
     state = ch_decode(model.game)
+    abandoned = !ch_finished(state)
+        and (state.round > 1 or state.tries < 3 or state.hinted == 1 or state.score > 0 or state.lives < 3)
+    base_debt = if state.debt > model.quest_debt { state.debt } else { model.quest_debt }
+    debt = if abandoned {
+        if base_debt + 25 > 180 { 180 } else { base_debt + 25 }
+    } else {
+        base_debt
+    }
     {
         ..model,
         game: "",
-        last_msg: "DATE QUEST OFF score=${U64.to_str(state.score)} | The calendar continues; type challenge to play again. | Buttons: [challenge] [help]",
+        quest_debt: debt,
+        last_msg: "DATE QUEST OFF SCORE=${U64.to_str(state.score)} DEBT=${U64.to_str(debt)} score=${U64.to_str(state.score)} | The calendar continues; type challenge to play again. | Buttons: [challenge] [help]",
     }
 }
 
 ch_hint : Model, ChState -> Model
 ch_hint = |model, s| {
-    question = ch_question(s.seed, s.level, s.round)
+    question = ch_question(ch_qseed(s), s.level, s.round)
     if ch_finished(s) {
-        { ..model, last_msg: ch_prompt(s) }
+        { ..model, last_msg: "ERROR: date_quest_finished | ${ch_prompt(s)}" }
     } else if s.hinted == 1 {
         { ..model, last_msg: "HINT already used this round: ${question.hint} | ${ch_prompt(s)}" }
-    } else if s.score < 30 {
-        { ..model, last_msg: "ERROR: hint_costs_30 score=${U64.to_str(s.score)}; earn points first, hints are never free | ${ch_prompt(s)}" }
+    } else if s.hints >= 3 {
+        { ..model, last_msg: "ERROR: hint_cap_reached hints=3/3; no more hints this run | ${ch_prompt(s)}" }
     } else {
-        score = s.score - 30
-        next = { ..s, score: score, hinted: 1 }
-        { ..model, game: ch_encode(next), last_msg: "HINT (-30) score=${U64.to_str(score)}: ${question.hint} | ${ch_prompt(next)}" }
+        paid = if s.score >= 30 { 30 } else { s.score }
+        score = s.score - paid
+        base_debt = if s.debt > model.quest_debt { s.debt } else { model.quest_debt }
+        debt = if base_debt + (30 - paid) > 180 { 180 } else { base_debt + (30 - paid) }
+        next = { ..s, score: score, hinted: 1, hints: s.hints + 1, debt: debt }
+        { ..model, game: ch_encode(next), quest_debt: debt, last_msg: "HINT (-30) SCORE=${U64.to_str(score)} DEBT=${U64.to_str(debt)} hints=${U64.to_str(next.hints)}/3: ${question.hint} | ${ch_prompt(next)}" }
     }
 }
 
 ch_answer : Model, ChState, Str -> Model
 ch_answer = |model, s, text| {
     parsed = ch_parse_num(text)
-    question = ch_question(s.seed, s.level, s.round)
+    question = ch_question(ch_qseed(s), s.level, s.round)
     if ch_finished(s) {
-        { ..model, last_msg: ch_prompt(s) }
+        { ..model, last_msg: "ERROR: date_quest_finished | ${ch_prompt(s)}" }
     } else if !parsed.ok {
         { ..model, last_msg: "ERROR: answer_needs_number | ${ch_prompt(s)}" }
     } else if parsed.value == question.answer {
-        gain = 100 + 25 * (s.round - 1) + 10 * s.streak
-        next = { ..s, round: s.round + 1, score: s.score + gain, streak: s.streak + 1, hinted: 0, tries: 3 }
-        { ..model, game: ch_encode(next), last_msg: "CORRECT +${U64.to_str(gain)} score=${U64.to_str(next.score)} streak=${U64.to_str(next.streak)} | ${ch_prompt(next)}" }
+        # Wrong tries already spent cut the gain (20 each) and a sloppy
+        # correct answer does not build the streak; gains repay debt first.
+        gross = 100 + 25 * (s.round - 1) + 10 * s.streak - 20 * (3 - s.tries)
+        base_debt = if s.debt > model.quest_debt { s.debt } else { model.quest_debt }
+        repaid = if gross >= base_debt { base_debt } else { gross }
+        gain = gross - repaid
+        debt = base_debt - repaid
+        streak = if s.tries == 3 { s.streak + 1 } else { 0 }
+        next = { ..s, round: s.round + 1, score: s.score + gain, streak: streak, hinted: 0, tries: 3, debt: debt }
+        { ..model, game: ch_encode(next), quest_debt: debt, last_msg: "CORRECT +${U64.to_str(gain)} SCORE=${U64.to_str(next.score)} DEBT=${U64.to_str(debt)} score=${U64.to_str(next.score)} streak=${U64.to_str(next.streak)} | ${ch_prompt(next)}" }
     } else {
         direction = if parsed.value > question.answer { "TOO HIGH" } else { "TOO LOW" }
         tries_left = if s.tries > 0 { s.tries - 1 } else { 0 }
@@ -599,7 +704,8 @@ ch_answer = |model, s, text| {
 ## idle only `challenge`/`play` are claimed, so every calendar command
 ## (including `next`, `help` and `quit`) keeps its old meaning; while a
 ## run is active `quit`/`help` belong to the game, and `next` is claimed
-## only once the run has finished, as the harder-level button.
+## only once the run has finished, as the next-level button (harder
+## after a win, easier after a loss).
 ch_intercepts : Model, Str -> Bool
 ch_intercepts = |model, command| {
     if command == "challenge" {
@@ -628,7 +734,7 @@ ch_handle = |model, command, args| {
             if ch_active(model) {
                 ch_exit(model)
             } else {
-                { ..model, last_msg: "DATE QUEST is not running; type challenge to start. | ${ch_buttons(model)}" }
+                { ..model, last_msg: "ERROR: date_quest_not_running; type challenge to start | ${ch_buttons(model)}" }
             }
         } else if option == "help" {
             { ..model, last_msg: ch_help(model) }
@@ -641,7 +747,7 @@ ch_handle = |model, command, args| {
             "quit" => if List.is_empty(args) { ch_exit(model) } else { extra }
             "help" => if List.is_empty(args) { { ..model, last_msg: ch_help(model) } } else { extra }
             "hint" => if List.is_empty(args) { ch_hint(model, state) } else { extra }
-            "next" => if List.is_empty(args) { ch_start(model, state.level + 1) } else { extra }
+            "next" => if List.is_empty(args) { ch_start_next(model, state) } else { extra }
             "answer" =>
                 if List.len(args) > 1 {
                     extra
@@ -923,7 +1029,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                     Err(_) => 0
                 }
                 if ok and now > 0 {
-                    reschedule({ ..after, has_now: Bool.True, now_ms: max_u64(now, model.now_ms) })
+                    reschedule({ ..after, has_now: Bool.True, now_ms: RocNum.max_u64(now, model.now_ms) })
                 } else {
                     after
                 }
@@ -948,7 +1054,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                         ..model,
                         scheduled: rest,
                         has_now: Bool.True,
-                        now_ms: max_u64(model.now_ms, alarm.at),
+                        now_ms: RocNum.max_u64(model.now_ms, alarm.at),
                         fired: model.fired + 1,
                         last_msg: alarm_message(model, alarm),
                     }
@@ -2515,7 +2621,6 @@ records = |model| {
     quest_state = ch_decode(model.game)
     quest = if ch_active(model) {
         [
-            { key: "game", value: RocJson.String(model.game) },
             { key: "challenge_hud", value: RocJson.String(ch_hud(quest_state)) },
             { key: "challenge_goal", value: RocJson.String(ch_goal) },
             { key: "challenge_prompt", value: RocJson.String(ch_prompt(quest_state)) },
@@ -2562,8 +2667,14 @@ snapshot = |model| RocJson.encode_or(RocJson.Object(List.concat([
     { key: "fired", value: RocJson.Number(U64.to_str(model.fired)) },
     { key: "refused", value: RocJson.Number(U64.to_str(model.refused)) },
 ], List.concat(
-    if model.game == "" { [] } else { [{ key: "game", value: RocJson.String(model.game) }] },
-    if model.seed == 0 { [] } else { [{ key: "seed", value: RocJson.Number(U64.to_str(model.seed)) }] },
+    List.concat(
+        if model.game == "" { [] } else { [{ key: "game", value: RocJson.String(model.game) }] },
+        if model.seed == 0 { [] } else { [{ key: "seed", value: RocJson.Number(U64.to_str(model.seed)) }] },
+    ),
+    List.concat(
+        if model.quest_debt == 0 { [] } else { [{ key: "quest_debt", value: RocJson.Number(U64.to_str(model.quest_debt)) }] },
+        if model.quest_runs == 0 { [] } else { [{ key: "quest_runs", value: RocJson.Number(U64.to_str(model.quest_runs)) }] },
+    ),
 ))), "{}")
 
 alarm_json : Alarm -> RocJson
@@ -2628,9 +2739,9 @@ restore = |raw| match RocJson.decode(raw) {
             stored_seed = json_u64_or(obj, "seed", 0) % 100000
             {
                 events: imported.events,
-                next_id: max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
+                next_id: RocNum.max_u64(json_u64_or(obj, "next_id", 1), imported.next_id),
                 month: if month < 12 { default_month } else { month },
-                agenda_from: max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
+                agenda_from: RocNum.max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
                 agenda_days: if days == 0 or days > 366 { 7 } else { days },
                 pending: pending,
                 exported: RocJson.get_bool_or(obj, "exported", Bool.False),
@@ -2639,12 +2750,22 @@ restore = |raw| match RocJson.decode(raw) {
                 cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), requests),
                 has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
                 now_ms: json_u64_or(obj, "now_ms", 0),
-                next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                next_sid: RocNum.max_u64(json_u64_or(obj, "next_sid", 1), 1),
                 scheduled: scheduled,
                 fired: json_u64_or(obj, "fired", 0),
                 refused: json_u64_or(obj, "refused", 0),
                 game: game_text,
                 seed: if stored_seed != 0 { stored_seed } else { ch_decode(game_text).seed },
+                quest_debt: {
+                    stored = json_u64_or(obj, "quest_debt", 0)
+                    capped_debt = if stored > 180 { 180 } else { stored }
+                    in_game = ch_decode(game_text).debt
+                    if capped_debt >= in_game { capped_debt } else { in_game }
+                },
+                quest_runs: {
+                    stored_runs = json_u64_or(obj, "quest_runs", 0)
+                    if stored_runs > 100000 { 100000 } else { stored_runs }
+                },
             }
         }
 }
@@ -2750,9 +2871,6 @@ insert_sorted_unique = |list, value| {
         List.concat(List.append(before, value), List.drop_first(list, List.len(before)))
     }
 }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -3437,7 +3555,7 @@ expect {
     and Str.contains(danger.last_msg, "DANGER")
     and Str.contains(lost.last_msg, "DATE QUEST LOSE!")
     and ch_decode(lost.game).lives == 0
-    and ch_decode(update(lost, 1, "next").game).level == 2
+    and ch_decode(update(lost, 1, "next").game).level == 1
 }
 
 # Date Quest: a hint costs 30 once per round, and asking again is free.
@@ -3530,13 +3648,14 @@ expect {
 
 # Date Quest: the calendar tool is locked mid-round (no oracle), in the
 # commands and in every view; events and month survive, and finishing or
-# exiting unlocks it. A hint is refused when the score cannot pay.
+# exiting unlocks it. A hint the score cannot pay becomes debt instead.
 expect {
     setup = update(init(0), 1, "add 2026-12-10 09:00 30 Call")
     mid = update(setup, 1, "challenge")
     broke = update(mid, 1, "hint")
-    ch_decode(broke.game).hinted == 0
-    and Str.contains(broke.last_msg, "hint_costs_30")
+    ch_decode(broke.game).hinted == 1
+    and ch_decode(broke.game).debt == 30
+    and Str.contains(broke.last_msg, "DEBT=30")
     and Str.contains(update(mid, 1, "month 2023-02").last_msg, "calendar_locked")
     and update(mid, 1, "month 2023-02").month == mid.month
     and List.len(update(mid, 1, "add 2023-02-01 09:00 30 Sneak").events) == 1
@@ -3568,4 +3687,74 @@ expect {
     and ch_valid(upgraded.game)
     and ch_decode(ch_start(init(0), 999).game).level == 50
     and Str.contains(stdio_view(danger), "DANGER")
+}
+
+# Date Quest: hint debt survives restore, quit (plus the 25 abandonment
+# debt) and restart; the restart re-rolls questions (run nonce), gains
+# repay debt first, and hints cap at three per run.
+expect {
+    hinted = ch_run(init(0), ["challenge", "hint"])
+    restored = restore(snapshot(hinted))
+    quit = update(restored, 1, "quit")
+    restarted = update(quit, 1, "challenge")
+    answered = update(restarted, 1, "answer 28")
+    capped = ch_run(init(0), ["challenge", "hint", "answer 28", "hint", "answer 51", "hint", "answer 4"])
+    ch_decode(hinted.game).debt == 30
+    and restored.quest_debt == 30
+    and restored.game == hinted.game
+    and Str.contains(snapshot(hinted), "\"quest_debt\":30")
+    and quit.game == ""
+    and quit.quest_debt == 55
+    and ch_decode(restarted.game).run == 1
+    and ch_decode(restarted.game).debt == 55
+    and ch_decode(answered.game).score == 45
+    and ch_decode(answered.game).debt == 0
+    and ch_decode(update(answered, 1, "answer 51").game).tries == 2
+    and ch_decode(update(answered, 1, "answer 66").game).score == 180
+    and ch_decode(capped.game).hints == 3
+    and update(capped, 1, "hint").game == capped.game
+    and Str.contains(update(capped, 1, "hint").last_msg, "hint_cap_reached")
+}
+
+# Date Quest: a win escalates and a loss at level 2 eases back to level 1;
+# wrong tries cut the gain and break the streak; junk/locked commands
+# are ERRORs that change nothing but the message (steps/exported too).
+expect {
+    won = ch_run(init(0), ["challenge", "answer 28", "51", "answer 4", "answer 14", "answer 89", "answer 1095"])
+    lost2 = ch_run(won, ["next", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1"])
+    sloppy = ch_run(init(0), ["challenge", "answer 1", "answer 28"])
+    exported = update(init(0), 1, "export")
+    mid = ch_run(init(0), ["challenge", "answer 28"])
+    Str.contains(lost2.last_msg, "DATE QUEST LOSE!")
+    and Str.contains(lost2.last_msg, "GRADE=")
+    and ch_decode(update(lost2, 1, "next").game).level == 1
+    and ch_decode(sloppy.game).score == 80
+    and ch_decode(sloppy.game).streak == 0
+    and update(exported, 1, "banana junk").steps == exported.steps
+    and update(exported, 1, "banana junk").exported
+    and update(mid, 1, "hint junk").steps == mid.steps
+    and update(mid, 1, "month 2023-02").steps == mid.steps
+    and update(mid, 1, "month 2023-02").game == mid.game
+}
+
+# Date Quest: implausible stored states are rejected even in legacy form
+# (score past the completed rounds' maximum, stored zero tries, a streak
+# surviving a spent try), seeds past the moduli cycle still vary the
+# questions, records carry no raw game state, and every finished-state
+# button label is accepted verbatim.
+expect {
+    won = ch_run(init(0), ["challenge", "answer 28", "51", "answer 4", "answer 14", "answer 89", "answer 1095"])
+    mid = ch_run(init(0), ["challenge", "answer 28"])
+    restore("{\"v\":\"CAL1\",\"ics\":\"\",\"game\":\"1,2,1125,3,1,0,3\"}").game == ""
+    and restore("{\"v\":\"CAL1\",\"ics\":\"\",\"game\":\"1,1,0,3,0,0,0\"}").game == ""
+    and restore("{\"v\":\"CAL1\",\"ics\":\"\",\"game\":\"1,3,235,3,2,0,2\"}").game == ""
+    and ch_decode(ch_run(init(1260), ["challenge", "answer 29"]).game).round == 2
+    and !Str.contains(records(mid), "\"game\":")
+    and Str.contains(stdio_view(won), "Buttons: [next] [challenge] [challenge off] [help]")
+    and ch_decode(update(won, 1, "[next]").game).level == 2
+    and ch_decode(update(won, 1, "[challenge]").game).round == 1
+    and update(won, 1, "[challenge off]").game == ""
+    and Str.contains(update(won, 1, "[help]").last_msg, "Buttons: [next]")
+    and Str.contains(won.last_msg, "SCORE=1125")
+    and Str.contains(won.last_msg, "GRADE=S")
 }

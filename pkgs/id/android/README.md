@@ -198,7 +198,10 @@ the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is
 
 - **Host address:** an Iroh endpoint ID, `node-id@ip:port` for a direct socket,
   or a serialized Iroh `EndpointAddr` for other direct transport addresses.
-- **World:** optional world name; blank uses the host default.
+- **World:** optional world name; blank uses the host default. "Find worlds"
+  lists the host's public world directory (#32081, `directory.rs`): each world
+  with its default mark and whether it is asleep, open or how many are present.
+  A tap fills the name. Listing needs no capability and opens no world.
 - **Join capability:** supplied by the operator for this session; it is not
   saved by the app.
 
@@ -244,6 +247,24 @@ may name a world head and nothing else, at most 30 a minute. An accepted hint
 shows as a notice while the app is open. It never becomes a system
 notification, a background wake or a push, and turning the switch off withdraws
 the offer at once.
+
+The bridge joins with `screen_patches`, so after the first full screen the host
+can send each change as the cells that changed (#31584). The bridge applies the
+patch to the screen it holds, with the same id-core code the host diffs with, and
+the app draws the whole screen as before. A patch that does not fit the held
+screen is never guessed at: the bridge rejoins and gets a full screen. The join
+also offers `screen_msgpack` and `screen_compress` (#32055), so a patch travels
+as a binary MessagePack frame, DEFLATE-compressed when that is smaller still,
+rather than JSON text. The bridge decodes it with id-core's `screen_codec`, and
+a frame that does not decode is handled like a patch that does not fit.
+
+"Put a small file into this world" opens the system file picker and stores the
+chosen file, 4 KiB at most, in the joined world's private blob store (#32029,
+`blobs.rs`). The bridge sends the file's Iroh content hash with its bytes; the
+host checks the hash, applies the world's `blob.put` capability and limits, and
+answers with the hash and size it stored, shown under the button. A larger file
+is refused on the phone, and a world that does not grant `blob.put` refuses
+with a notice while the session goes on.
 
 The native session
 continues while the activity is open and stops when the user disconnects or

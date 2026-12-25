@@ -8,20 +8,20 @@ Commands work the same on every host:
 - `paid semimonthly` changes how often you are paid: weekly (52), biweekly or fortnightly (26), semimonthly or twice-monthly (24), monthly (12), quarterly (4) or annually (1).
 - `withhold 22` sets a combined rate, and `withhold federal 12` or `withhold fica 7.65%` adds or replaces a named one. Up to 8 rates fit, and together they stay at or below 100 percent.
 - `drop fica` removes a rate and `clear` removes them all.
-- `example` loads the worked example, `reset` clears any challenge but keeps your pay setup (`reset all` clears everything), and `help` lists the commands. Command names are case-insensitive.
+- `example` loads the worked example, `reset` clears any finished challenge but keeps your pay setup (`reset all` clears the pay setup too; both keep challenge lineage — tier (with any pending win escalation or loss easing applied), attempt and hint debt — and both are locked while a challenge runs), and `help` lists the commands. Command names are case-insensitive; junk or wrong-arity input is a loud `ERROR:` and changes nothing.
 
 All money is in whole cents. Each cheque rounds half up to the cent, and so does each rate's share of a cheque and of the year, so the app notes when the cheques add up to a little more or less than the yearly figure. Rates are the ones you enter: the app knows no tax tables, and its figures are an estimate, not tax advice. It makes no network requests.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "paycheck-estimator"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/paycheck-estimator"`):
+Declared in `app.toml` (`id = "paycheck-estimator"`, `name = "Paycheck & Withholding Estimator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/paycheck-estimator"`):
 
 - **Supported platforms (8):** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/paycheck-estimator-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"`)
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 67 inline `expect` tests):
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 91 inline `expect` tests):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/paycheck-estimator/core/main.roc
@@ -33,32 +33,46 @@ node pkgs/id/apps/paycheck-estimator/test-web.mjs
 
 ## Challenge mode
 
-`challenge` (or `challenge <seed>`) starts a seeded 9-round arcade quiz:
-level 1 gross pay per cheque from a salary and pay period, level 2 net
-pay after a withholding percentage, level 3 yearly gross from an hourly
-wage. Answer in whole dollars like `answer 2000` (an optional leading
-`$` and commas between digits are accepted; decimals or words are
-rejected with a notice and cost no life). Correct answers pay 50 + 50
-per level plus a streak bonus; the goal is 600 points with 3 lives, and
-a wrong answer costs a life. `hint` costs 25 points once per round and
-needs that many points banked first, `next` forfeits the round and a
-life (so the high-value level-3 rounds cannot be farmed by skipping),
-`quit` forfeits the game, `restart` retries the seed after the game
-ends, and `guess` is an alias for `answer`. Winning and then typing
-`next` (or `challenge`) starts the next seed at a raised goal (+150 per
-tier, hint +5, capped at tier 5); losing keeps the same goal. While a
-challenge runs the estimator commands, `example`, `reset`, `challenge`
-and `restart` are locked and any pay setup entered beforehand is hidden,
-so the estimator cannot leak the answer; the setup returns unchanged
-when the game ends. The view declares a verbatim button row for the
+`challenge` (or `challenge <seed>`; the host seed seeds the first
+game) starts a seeded 9-round arcade quiz: level 1 gross pay per
+cheque from a salary and pay period, level 2 net pay after a
+withholding percentage, level 3 yearly gross from an hourly wage.
+Answer in whole dollars like `answer 1234` (an optional leading `$`
+and commas between digits are accepted; decimals, words or extra
+arguments are an `ERROR:` and cost no life). Correct answers pay
+50 + 50 per level plus a streak bonus; the goal is 600 points with
+3 lives, a wrong answer or `next` costs a life (so the high-value
+level-3 rounds cannot be farmed by skipping), and the view shows
+GOAL/DANGER/SCORE lines throughout and a GRADE (S-F; any loss or
+forfeit is F, hints cap the grade) at the end. `hint` gives the
+level's formula, at most 3 a game, each adding escalating debt
+(25 + 5 per tier + 10 per hint already taken) against your effective
+score; unpaid debt survives `quit`, `reset`, `example` and snapshot
+restore and is settled only when a game finishes naturally (round 9
+or out of lives). `quit` forfeits (grade F, same goal, debt carried);
+winning and then typing `next` (or `challenge`) starts the next seed
+at a raised goal (+150 per tier, capped at tier 5, with wider
+question numbers from tier 2), a natural loss eases the goal one tier
+for the retry, and `restart` retries the seed at the same (or eased)
+goal. Every new game after the first salts the attempt, so answers
+revealed by skipping, quitting or losing cannot be replayed through
+`restart`, `next`, an explicit seed or `reset`; `guess` is an alias
+for `answer`. While a challenge runs the estimator commands,
+`example`, `reset`, `reset all`, `challenge` and `restart` are locked
+and any pay setup entered beforehand is hidden, so the estimator
+cannot leak the answer; the setup returns unchanged when the game
+ends. The view declares a verbatim lowercase button row for the
 default-controls deck, auto text box and Quake terminal —
-`Buttons: [Challenge] [Example] [Help]` when idle,
-`Buttons: [Hint] [Next] [Quit] [Help]` during a challenge, and
-`Buttons: [Next] [Restart] [Help]` after it ends — and every label works
-exactly as typed, in any case. With no challenge running the snapshot
-is exactly the legacy form; a challenge snapshot prefixes its numeric
-state (`challenge-state …`, now including the escalation tier) ahead of
-the same legacy text, legacy and pre-tier challenge snapshots restore
-unchanged, and only states reachable in play validate (no forged
-instant wins or unearned scores; `challenge-state` is not a typed
-command).
+`Buttons: [challenge] [example] [reset] [help]` when idle,
+`Buttons: [next] [quit] [help]` during a challenge (with `[hint]`
+prepended only when a hint can actually be bought or re-read), and
+`Buttons: [next] [restart] [challenge] [example] [reset] [help]`
+after it ends — and every label works exactly as typed. With no
+challenge and no lineage the snapshot is exactly the legacy form; a
+challenge (or idle lineage after reset) prefixes its numeric state
+(`challenge-state …`, including tier and, when nonzero, attempt,
+hints and debt) ahead of the same legacy text, legacy, pre-tier and
+pre-lineage challenge snapshots restore unchanged, and only states
+reachable in play validate (no forged instant wins, unearned scores,
+unreachable streak/lives/hint combinations or unpaid debt after a
+natural finish; `challenge-state` is not a typed command).

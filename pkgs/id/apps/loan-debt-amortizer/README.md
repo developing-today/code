@@ -85,12 +85,12 @@ buttons, each label a verbatim command, for example
 
 ## Manifest and platforms
 
-`app.toml` declares `id = "loan-debt-amortizer"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/loan-debt-amortizer`.
+`app.toml` declares `id = "loan-debt-amortizer"`, `name = "Loan & Debt Snowball-vs-Avalanche Amortizer"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"` (`source = "program/"`), and `[interfaces.web] mode = "adapter"` at route `/loan-debt-amortizer`.
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web bundle:** `web/loan-debt-amortizer-web.wasm`
-- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:78` returns `wants = |_model| "{}"`)
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:99` returns `wants = |_model| "{}"`)
 
 ## Build and test
 
@@ -104,4 +104,21 @@ bash apps/loan-debt-amortizer/stdio/build.sh
 node apps/loan-debt-amortizer/test-web.mjs
 ```
 
-`core/App.roc` contains 77 `expect` checks.
+`core/App.roc` contains 85 `expect` checks.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

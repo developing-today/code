@@ -46,10 +46,15 @@ Sail from lighthouse to lighthouse and keep a chain of perfect crossings. The wo
   chain, and starts a fresh leg of at least 16 cells, so sailing
   beside a light cannot farm short crossings.
 - Use `reset` for a new voyage.
+- `go` sails one step on the shortest course, but only as a capped
+  hint: at most four aid steps per leg, and any aid step forfeits
+  that leg's chain bonus (the delivery still pays its base 100).
+  The aid count is saved in the checkpoint, so reloading cannot
+  refill it; a fifth `go` is a loud `ERROR` and moves nothing.
 
 Each browser, Plaza and terminal instance runs the same pure Roc rules. `records` includes your position, heading (north is zero, then clockwise), sector, destination, route statistics, and the lighthouse index in row order (16 when at sea). Your personal course is independent of the cooperative lights visible in the [shared world](https://id-launchpad.developing-today.workers.dev/try/reach/#free).
 
-The `AR1` checkpoint contains only the current leg, counters and three port IDs. It is bounded to 128 bytes and never includes remote identities or network traffic. Personal scores are for play, with no proof of authorship. The counters saturate at one billion deliveries or steps per leg and 300 billion points.
+The `AR1` checkpoint contains only the current leg, counters, three port IDs and the leg's `go` aid count. It is bounded to 128 bytes and never includes remote identities or network traffic. Older AR1 saves without the aid field still load (aid count zero). Personal scores are for play, with no proof of authorship. The counters saturate at one billion deliveries or steps per leg and 300 billion points.
 
 Run `roc test apps/aurora-reach/core/main.roc` from `pkgs/id` on Fleet. After `bash apps/aurora-reach/web/build.sh`, run `node apps/aurora-reach/test-web.mjs` for generated routes, cross-instance restores, malformed inputs and seam crossings.
 
@@ -64,8 +69,8 @@ Run `roc test apps/aurora-reach/core/main.roc` from `pkgs/id` on Fleet. After `b
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` on Fleet (`27` `expect` checks across `core/App.roc` [17],
-`core/Rescue.roc` [6], and `core/Surf.roc` [4]):
+From `pkgs/id`, inside `nix develop` on Fleet (`30` `expect` checks across `core/App.roc` [18],
+`core/Rescue.roc` [7], and `core/Surf.roc` [5]):
 
 ```sh
 roc test apps/aurora-reach/core/main.roc
@@ -83,12 +88,16 @@ Word and arrow aliases canonicalise to `w a s d` (`north`/`up`/`^`,
 Capitalised words, `[bracketed]` buttons and button labels such
 as `Jump west`, `Upgrade fuel`, `Next lap` and `Free sail` all
 drive the same commands; unknown words are rejected whole with
-a note and never fire a destructive command. In Last Rescue a
+a loud `ERROR` line, change nothing, and never fire a
+destructive command. `help` lists the commands in every mode
+and also changes nothing. In Last Rescue a
 single capital `W A S D` still jumps, while `West` steps. `go`
-sails one step on the shortest wrapped course to the light (a
-normal step — par and the chain still judge it). Each view
-shows its GOAL, a DANGER or Note line, and a button row whose
-labels are exact commands: Free Sail
+sails one step on the shortest wrapped course to the light,
+capped at four aid steps per leg with the chain bonus forfeited
+on an assisted leg, so it cannot solve a crossing for free.
+Each view shows its GOAL, a DANGER or Note line, a grade, and a
+button row whose labels are exact commands live in that state:
+Free Sail
 `Buttons: [w] [a] [s] [d] [go] [reset] [rescue] [help]`, Last
 Rescue `Buttons: [w] [a] [s] [d] [.] [W] [A] [S] [D] [rescue]
 [ocean]` (upgrade and end screens swap in their own rows), and

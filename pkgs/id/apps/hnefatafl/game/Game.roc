@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 
 # Hnefatafl on the 11x11 Fetlar board. The attackers (A) move first; every
@@ -772,12 +773,9 @@ find_cell = |cells, wanted, index|
 all_indices : Str -> List(U64)
 all_indices = |board| List.map_with_index(Str.to_utf8(board), |_cell, i| i)
 
-diff_u64 : U64, U64 -> U64
-diff_u64 = |a, b| if a >= b { a - b } else { b - a }
-
 manhattan : U64, U64 -> U64
 manhattan = |a, b|
-    diff_u64(a // board_size, b // board_size) + diff_u64(a % board_size, b % board_size)
+    RocNum.abs_diff(a // board_size, b // board_size) + RocNum.abs_diff(a % board_size, b % board_size)
 
 ## How far the king has come from the throne toward his nearest corner:
 ## 0 on the throne, 10 in a corner.
@@ -1113,7 +1111,7 @@ restore = |text|
                 ""
             }
             notice_raw = RocJson.get_string_or(doc, "notice", "")
-            notice = if List.len(Str.to_utf8(notice_raw)) <= 240 { notice_raw } else { "" }
+            notice = if List.len(Str.to_utf8(notice_raw)) <= 1024 { notice_raw } else { "" }
             ending = RocJson.get_string_or(doc, "ending", "")
             level_raw = number_field(doc, "level")
             level = if level_raw == 0 { 1 } else { clamp_u64(level_raw, 5) }

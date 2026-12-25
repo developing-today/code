@@ -4,8 +4,9 @@ Slingshot a probe through a course of gates using planetary gravity and a
 handful of thrust pulses (#26102). The seed picks one of four courses, and
 every course can be flown without a single pulse. Winning and taking NEXT
 banks the course score into your total, raises the level and shrinks the
-pulse allowance (3, then 2, then 1); losing and taking NEXT skips to the
-next course at the same level with nothing banked.
+pulse allowance (3, then 2, then 1), and from level 4 the tick limit
+shrinks too (540 down to a 120 floor); losing and taking NEXT skips to
+the next course at the same level with nothing banked.
 
 ## Flying
 
@@ -19,11 +20,12 @@ probe toward its centre, in the course's fixed order. Then the velocity
 moves the probe. Crossing a gate column (`|`) inside its opening clears the
 gate (it turns to `:`); gates must be cleared in order. The flight ends when
 the last gate is cleared, when the probe touches a well or leaves the field,
-or after 600 ticks.
+or after the tick limit (600, shrinking from level 4).
 
 A pulse nudges the probe in one of 8 directions (0 east, 2 north, 4 west,
-6 south; compass aliases like `ne` and `southwest` work too, and a bare
-`pulse` aims at the next gate). You have three per flight at level 1, two
+6 south; compass aliases like `ne` and `southwest` work too). A bare
+`pulse` does not auto-aim — it refuses with a notice and fires nothing;
+choose the direction. You have three per flight at level 1, two
 at level 2 and one from level 3 on.
 
 The view always names the next gate on a `GOAL:` line. In flight a
@@ -33,7 +35,12 @@ wrong-phase or while paused — set a `NOTICE:` line and leave the flight
 untouched instead of failing silently.
 
 Score: 100 per gate, plus 100 and 50 per unused pulse when you clear the
-last gate. The best possible score is 650 at level 1. A hint costs 50 once
+last gate. The best possible score is 650 at level 1 (600 at level 2,
+550 from level 3). Terminal flights are graded S-F: S is a perfect score
+inside par (60/80/85/100 ticks by course), each 50 below the maximum
+drops a band to D, and a crash/loss earns D only with 3 gates cleared,
+else F. `score`/`grade`/`status` reports score, grade and par without
+touching the flight. A hint costs 50 once
 per course attempt (floored at zero): while aiming it sets a known
 pulse-free heading and power; in flight it names the pulse direction
 toward the next gate without firing it.
@@ -48,18 +55,24 @@ toward zero. The square root is an exact integer square root.
 
 ## Commands
 
-Button rows change with the phase — aiming
-`[Hint][LAUNCH][<][>][^][v][Pause][Reset][Help]`, flying
-`[Hint][Pulse][Pause][Reset][Help]`, arrived `[NEXT][Retry][Help]`,
-crashed/lost `[Retry][NEXT][Help]`, paused `[Resume][Reset][Help]` — and
-the bracketed labels work as commands too.
+State-aware `Buttons:` rows change with the phase — aiming
+`Buttons: [hint] [launch] [<] [>] [^] [v] [pause] [reset] [help] [score]`,
+flying `Buttons: [hint] [tick] [pause] [reset] [help] [score]` plus
+`Buttons: [pulse 0]` to `[pulse 7]`, arrived
+`Buttons: [next] [retry] [help] [score]`, crashed/lost
+`Buttons: [retry] [next] [help] [score]`, paused
+`Buttons: [resume] [reset] [help] [score]` — and every bracketed label,
+multi-word ones like `[pulse 7]` included, works verbatim as a typed
+command (case-insensitively), so a whole flight can be played
+button-only.
 
 - `<`/`>` (or `a`/`d`, `left`/`right`) steer, `^`/`v` (or `w`/`s`,
   `up`/`down`) set power; also `aim <0-15>`, `power <1-9>`.
 - `launch`/`l`/`space` flies. `hint`/`h` buys the hint described above.
-- `pulse`, `pulse <0-7>` or `pulse <compass>` (a bare compass word like
-  `se` also fires); `tick` or `tick <n>` (the browser's clock ticks every
-  50 ms during an unpaused flight).
+- `pulse <0-7>` or `pulse <compass>` (a bare compass word like `se` also
+  fires; a bare `pulse` refuses and fires nothing); `tick`/`[tick]` or
+  `tick <n>` (the browser's clock ticks every 50 ms during an unpaused
+  flight).
 - `p`/`pause`/`resume`: pause or resume while aiming or flying.
 - `help`/`?`: toggle controls help.
 - `reset`/`retry`/`r`: refly the same course in any phase, keeping seed,
@@ -78,11 +91,14 @@ clicked cell. Taps that cannot do anything set a notice explaining why.
 `records` gives the course (wells and gates), the probe's position and
 velocity, the gate reached, the pulses left with the tick each was fired,
 the score, and additively the level, banked total, notice, hint and help
-state. A snapshot holds the seed, heading, power, pulses and tick plus
+state, plus `max_score`, `grade`, `par` and `tick_limit`. A snapshot holds the seed, heading, power, pulses and tick plus
 level, total, notice, hint and help state, and `restore` replays the
 flight; it refuses one that does not replay to the same tick and phase or
-whose newer fields are mistyped. Legacy snapshots without the newer fields
-restore at level 1 with total 0.
+whose newer fields are mistyped, or whose banked total is unreachable at
+its level (more than perfect play could have banked: 0 at level 1, 650
+at level 2, 1250 at level 3, 550 more per level after, always a multiple
+of 50). Legacy snapshots without the newer fields restore at level 1
+with total 0. The snapshot format itself is unchanged.
 
 ## Platforms & Manifest
 
@@ -90,15 +106,16 @@ Declared in `app.toml` (`id = "gravity-slalom"`, `version = "0.1.0"`, `primary_g
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/gravity-slalom-web.wasm"`
-- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while `m.phase == "flying"` and emits `{"v":1,"subscribe":[],"requests":[]}` otherwise)
-- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 27 `expect` checks in `game/Game.roc`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while `m.phase == "flying" and !m.paused` and returns `"{}"` otherwise)
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 36 `expect` checks in `game/Game.roc`
 
 ## Tests
 
 - `roc test pkgs/id/apps/gravity-slalom/game/main.roc` checks each course's flight
   and several failed and pulsed flights against a reference model, clicks,
   illegal input, snapshots, and the hint/level/banking progression,
-  crash retry/skip, danger warnings and pulse aliases.
+  crash retry/skip, danger warnings, pulse aliases, button-only win/lose
+  flights, grade bands, tick-limit escalation and forged-total refusal.
 - `node test-web.mjs` flies all 144 launches of every course in the browser
   WASM and in an independent model, requires one to three pulse-free winning
   launches per course, flies the winner by clicks, and compares seeded

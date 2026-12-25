@@ -11,6 +11,7 @@
 IETF RFC 9690 obsoletes RFC 5990 and defines conventions for using the RSA Key Encapsulation Mechanism (RSA-KEM, ISO/IEC 18033-2) both as a standalone KEM (`KeyGen`, `Encapsulate`, `Decapsulate`) and inside CMS `EnvelopedData`, `AuthenticatedData`, and `AuthEnvelopedData` via `KEMRecipientInfo` (RFC 9629).
 
 Unlike RSA PKCS #1 v1.5 key transport, RSA-KEM uses no structured padding:
+
 1. `Encapsulate(pk)` draws a uniform random integer `z` in `[0, n-1]`, computes `c = z^e mod n` (`ct = IntegerToString(c, nLen)`), and derives `SS = KDF(Z, ssLen)`.
 2. In CMS `KEMRecipientInfo`, a key-encryption key `KEK = KDF(SS, kekLength, CMSORIforKEMOtherInfo)` wraps the content key `WK = WRAP(KEK, CEK)`.
 3. Because `z` is unstructured and independent of the content key, RSA-KEM avoids Bleichenbacher chosen-ciphertext padding oracles and achieves a tight security proof in the random oracle model while decoupling key length from RSA modulus size.
@@ -29,4 +30,5 @@ Unlike RSA PKCS #1 v1.5 key transport, RSA-KEM uses no structured padding:
 - **Test Vectors**: Appendix D provides a complete 3072-bit RSA-KEM + `KDF3(SHA-256)` + `AES-128-KEYWRAP` + `AES-128-CBC` CMS `EnvelopedData` test vector (`"Hello, world!"`).
 
 ### Relevance to `developing-today/code`
+
 - Provides a clean, post-padding-oracle hybrid encryption contract (`KEMRecipientInfo` separating `kemct` from `encryptedKey`, mandatory domain-separated `otherInfo` binding KEK algorithm and length, strict key-usage isolation, and full hex test vectors in Appendix D).

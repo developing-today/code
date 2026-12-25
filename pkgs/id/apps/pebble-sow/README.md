@@ -39,6 +39,7 @@ Version `P1` saves in `game/Game.roc` are even-length ASCII strings from 4 to 10
 
 Declared in `app.toml`:
 
+- App: `id = "pebble-sow"`, `name = "Pebble Sow"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"` (`source = "program/"`)
 - Route: `/pebble-sow` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`

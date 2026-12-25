@@ -86,13 +86,7 @@ The rules use no randomness, so the seed and the command list fix every later st
 
 ## State, wants, and records
 
-- **Manifest & wants:** `app.toml` (`id = "wireworld-lab"`, `version = "0.1.0"`,
-  `[program] kind = "roc-world"`, `source = "program/"`) declares `roc-world`,
-  `roc-web-wasm` (`[interfaces.web]` `mode = "adapter"`, route `/wireworld-lab`,
-  bundle `web/wireworld-lab-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`,
-  `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`,
-  `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns
-  `"{}"`.
+- **Manifest & wants:** `app.toml` (`id = "wireworld-lab"`, `name = "Wireworld Lab"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`) declares `roc-world`, `roc-web-wasm` (`[interfaces.web]` `mode = "adapter"`, route `/wireworld-lab`, bundle `web/wireworld-lab-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 - **Snapshot & restore:** `snapshot` emits JSON with `version` (`3`), `seed`,
   `history`, `tick`, `board`, `hash`, `legacy`, and `notice` (a code from the
   fixed notice list, never free text, since a rejected command leaves no

@@ -18,8 +18,9 @@
 // terminal position are remembered in localStorage.
 
 import { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, installHold, setHoldMode } from "./hold.mjs";
+import { getPadStyle, PAD_STYLE_KEY, setPadStyle } from "./virtual-stick.mjs";
 
-export { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, setHoldMode };
+export { DEFAULT_NAV_KEYS, getHoldMode, getPadStyle, HOLD_MODE_KEY, HOLD_MODES, PAD_STYLE_KEY, setHoldMode, setPadStyle };
 
 export const DECK_POSITION_KEY = "id-player-deck-position";
 export const TERMINAL_POSITION_KEY = "id-player-terminal-position";
@@ -74,7 +75,138 @@ export function defaultDeck({ adapted = false, kind = "text", utility = false, t
     ...CORE.map(([key, label, name]) => ({ key, label, name, group: "core", repeat: false })),
     ...declared.map(([key, label]) => ({ key, label, name: label, group: "declared", repeat: false })),
   ];
-  return { keys, declared: declared.map(([key]) => key), textBox: true, terminal: true, holdModeKey: HOLD_MODE_KEY };
+  return {
+    keys,
+    declared: declared.map(([key]) => key),
+    textBox: true,
+    terminal: true,
+    holdModeKey: HOLD_MODE_KEY,
+    padStyleKey: PAD_STYLE_KEY,
+    stickMode: "4way",
+  };
+}
+
+const DIRECTIONAL_DECK_EXCLUSIONS = new Set([
+  "abyss-ledger",
+  "pacifism",
+  "asteroids",
+  "bricks",
+  "paddle-ball",
+  "space-invaders",
+  "trio-drop",
+  "light-trails",
+  "loomdeep",
+  "chip8",
+  "basalt-borough",
+  "rhythm-lanes",
+  "dockyard-dash",
+  "lantern-karts",
+  "crank-castle",
+  "slipstream-sleds",
+]);
+
+/**
+ * Classify a set of button entries `[{ key, label }]` into a directional
+ * joystick/D-pad specification (`4way` or `2way-x`), or `null` when the
+ * pad should keep its flat/split layout.
+ */
+export function classifyDirectionalDeck(
+  entries,
+  { id = "", holdCapable = false, isDefaultDeck = false } = {},
+) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  if (id && DIRECTIONAL_DECK_EXCLUSIONS.has(id)) return null;
+
+  const byKey = new Map();
+  for (const entry of entries) {
+    const key = typeof entry?.key === "string" ? entry.key : "";
+    if (!key || byKey.has(key)) continue;
+    byKey.set(key, String(entry?.label ?? "").trim());
+  }
+
+  if (
+    byKey.has("ArrowUp") &&
+    byKey.has("ArrowLeft") &&
+    byKey.has("ArrowDown") &&
+    byKey.has("ArrowRight")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "ArrowUp", w: "ArrowLeft", s: "ArrowDown", e: "ArrowRight" },
+      dirKeys: ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"],
+    };
+  }
+
+  if (
+    byKey.has("w") &&
+    byKey.has("a") &&
+    byKey.has("s") &&
+    byKey.has("d") &&
+    /^(↑|up|north|tilt up)$/i.test(byKey.get("w")) &&
+    /^(↓|down|south|tilt down)$/i.test(byKey.get("s"))
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "w", w: "a", s: "s", e: "d" },
+      dirKeys: ["w", "a", "s", "d"],
+    };
+  }
+
+  if (
+    byKey.has("u") &&
+    byKey.has("l") &&
+    byKey.has("d") &&
+    byKey.has("r") &&
+    id === "sokoban"
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "u", w: "l", s: "d", e: "r" },
+      dirKeys: ["u", "l", "d", "r"],
+    };
+  }
+
+  if (
+    byKey.has("h") &&
+    byKey.has("j") &&
+    byKey.has("k") &&
+    byKey.has("l")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "k", w: "h", s: "j", e: "l" },
+      dirKeys: ["k", "h", "j", "l"],
+    };
+  }
+
+  if (
+    byKey.has("walk-n") &&
+    byKey.has("walk-w") &&
+    byKey.has("walk-s") &&
+    byKey.has("walk-e")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "w", w: "a", s: "s", e: "d" },
+      dirKeys: ["walk-n", "walk-w", "walk-s", "walk-e"],
+    };
+  }
+
+  if (
+    (holdCapable || isDefaultDeck) &&
+    byKey.has("a") &&
+    byKey.has("d") &&
+    /^(←|left|west|tilt left|lane left|previous)$/i.test(byKey.get("a")) &&
+    /^(→|right|east|tilt right|lane right|next)$/i.test(byKey.get("d"))
+  ) {
+    return {
+      mode: "2way-x",
+      map: { w: "a", e: "d" },
+      dirKeys: ["a", "d"],
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -88,6 +220,25 @@ export function installDefaultHold(pad, send, active = () => true, options = {})
     directSend: options.directSend ?? true,
     keys: options.keys ?? DEFAULT_NAV_KEYS,
   });
+}
+
+/**
+ * Compose a lifecycle cancellation callback for a default-deck pad so game-over,
+ * pause, modal, seat-change, and rebuild paths cancel both `installDefaultHold`
+ * repeats and any paired virtual stick or arcade controls.
+ */
+export function composeDeckCancelHold(cancelDeckHold, virtualStick = null, arcadeControls = null) {
+  const cancel = () => {
+    try { arcadeControls?.cancel?.(); } catch {}
+    try { cancelDeckHold?.(); } catch {}
+    try { virtualStick?.reset?.(); } catch {}
+  };
+  cancel.destroy = () => {
+    try { arcadeControls?.destroy?.(); } catch {}
+    try { cancelDeckHold?.destroy?.(); } catch {}
+    try { virtualStick?.destroy?.(); } catch {}
+  };
+  return cancel;
 }
 
 function buildKeyLabelMap(availableKeys) {
@@ -261,11 +412,12 @@ export function declaredDeckUpdate(current, text, taken = []) {
  * Consecutive identical views collapse; trims are named in the text.
  */
 export function createTranscript(limit = 1000) {
+  const cap = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 1000;
   const entries = [];
   let trimmed = 0;
   const push = entry => {
     entries.push(entry);
-    while (entries.length > limit) { entries.shift(); trimmed++; }
+    while (entries.length > cap) { entries.shift(); trimmed++; }
   };
   return {
     command(text) {
@@ -408,24 +560,56 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
   place(lastPos);
 
   let drag = null;
-  bar.addEventListener("pointerdown", event => {
-    if (event.target.closest?.("button") || event.button > 0) return;
-    const rect = panel.getBoundingClientRect();
-    drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
-    bar.setPointerCapture?.(event.pointerId);
-  });
-  bar.addEventListener("pointermove", event => {
-    if (drag) place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
-  });
-  const drop = () => {
+  const onDragMove = event => {
     if (!drag) return;
-    drag = null;
-    const rect = panel.getBoundingClientRect();
-    const at = place({ x: rect.left, y: rect.top });
-    store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
+    const pid = event.pointerId ?? 0;
+    if (pid !== drag.id) return;
+    place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
   };
-  bar.addEventListener("pointerup", drop);
-  bar.addEventListener("pointercancel", drop);
+  const detachDragListeners = () => {
+    win?.removeEventListener?.("pointermove", onDragMove);
+    win?.removeEventListener?.("pointerup", onDragEnd);
+    win?.removeEventListener?.("pointercancel", onDragEnd);
+    win?.removeEventListener?.("blur", onDragCancel);
+    win?.removeEventListener?.("pagehide", onDragCancel);
+    doc?.removeEventListener?.("visibilitychange", onDragVisibility);
+  };
+  const drop = (persist = true) => {
+    if (!drag) return;
+    const pid = drag.id;
+    drag = null;
+    detachDragListeners();
+    try { bar.releasePointerCapture?.(pid); } catch {}
+    if (persist) {
+      const rect = panel.getBoundingClientRect();
+      const at = place({ x: rect.left, y: rect.top });
+      store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
+    }
+  };
+  const onDragEnd = event => {
+    if (!drag) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== drag.id) return;
+    drop(true);
+  };
+  const onDragCancel = () => drop(true);
+  const onDragVisibility = () => { if (doc?.hidden) drop(true); };
+  bar.addEventListener("pointerdown", event => {
+    if (drag || event.target.closest?.("button") || event.button > 0) return;
+    const rect = panel.getBoundingClientRect();
+    const pid = event.pointerId ?? 0;
+    drag = { id: pid, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+    win?.addEventListener?.("pointermove", onDragMove);
+    win?.addEventListener?.("pointerup", onDragEnd);
+    win?.addEventListener?.("pointercancel", onDragEnd);
+    win?.addEventListener?.("blur", onDragCancel);
+    win?.addEventListener?.("pagehide", onDragCancel);
+    doc?.addEventListener?.("visibilitychange", onDragVisibility);
+    try { bar.setPointerCapture?.(pid); } catch {}
+  });
+  bar.addEventListener("pointermove", onDragMove);
+  bar.addEventListener("pointerup", onDragEnd);
+  bar.addEventListener("pointercancel", onDragEnd);
+  bar.addEventListener("lostpointercapture", onDragEnd);
 
   // Full transcript, not a view tail: commands, whole responses, and
   // every distinct painted view (via note()), copyable and capped.
@@ -499,7 +683,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
       place(parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)) ?? lastPos);
       input.focus?.({ preventScroll: true });
     } else {
-      drag = null;
+      drop(false);
       detachOpenListeners();
       if (wasOpen) {
         const target = opener && opener.isConnected ? opener : lastOpener;
@@ -519,7 +703,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
     panel,
     get open() { return !panel.hidden; },
     destroy() {
-      drag = null;
+      drop(false);
       detachOpenListeners();
       panel.remove();
     },

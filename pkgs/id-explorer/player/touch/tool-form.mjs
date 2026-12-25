@@ -41,7 +41,7 @@ export function fieldType(field) {
     try { large = field.large; } catch { large = false; }
   }
   const text = safeText(start);
-  if (options) return "select";
+  if (Array.isArray(options) && options.length > 0) return "select";
   if (large) return "textarea";
   if (colour) return "color";
   if (/^\d{4}-\d\d-\d\d$/.test(text)) return "date";
@@ -90,13 +90,56 @@ function control(field, value, inputId) {
 function validateJob(job, values) {
   for (let i = 0; i < job.fields.length; i++) {
     const field = job.fields[i];
-    if (field.optional || field.options) continue;
+    if (field.optional || (Array.isArray(field.options) && field.options.length > 0)) continue;
     const raw = safeText(values[i]);
     if (!raw.trim()) {
       return { index: i, message: `Enter ${field.label}.` };
     }
   }
   return null;
+}
+
+/**
+ * Collect 1-tap quick-action buttons across all single-field enum jobs.
+ */
+export function collectQuickActions(jobs, source = "fallback") {
+  if (!Array.isArray(jobs) || jobs.length === 0) return [];
+  const actions = [];
+  const seen = new Set();
+  for (const job of jobs) {
+    if (!job || !Array.isArray(job.fields) || job.fields.length !== 1) continue;
+    const field = job.fields[0];
+    if (!Array.isArray(field?.options) || field.options.length === 0) continue;
+    const isBare =
+      Array.isArray(job.commands) &&
+      job.commands.length === 1 &&
+      Array.isArray(job.commands[0]) &&
+      job.commands[0].length === 1 &&
+      job.commands[0][0] === 0;
+    if (isBare) {
+      if (field.options.length > 8) continue;
+    } else if (source === "fallback") {
+      if (field.options.length > 6) continue;
+    } else {
+      continue;
+    }
+    for (const opt of field.options) {
+      const value = safeText(opt?.value).trim();
+      if (!value) continue;
+      const commands = jobCommands(job, [value]).filter(cmd => safeText(cmd).trim().length > 0);
+      if (!commands.length) continue;
+      const key = commands.join("\n");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rawName = (typeof opt?.name === "string" ? opt.name.trim() : "") || value;
+      const pretty = rawName.replace(/^./, c => c.toUpperCase());
+      const label = !isBare && /^\d+$/.test(rawName) && job.name
+        ? `${job.name}: ${rawName}`
+        : pretty;
+      actions.push({ label, commands, command: commands[0] });
+    }
+  }
+  return actions;
 }
 
 /**
@@ -189,10 +232,12 @@ export function createToolForm(id, send, options = {}) {
       label.htmlFor = inputId;
       name.textContent = field.label + (field.optional ? " (optional)" : "");
       if (field.large) label.className = "wide";
-      node.addEventListener("input", () => {
+      const syncValue = () => {
         filled[index][i] = node.value;
         if (!errorBox.hidden) setError("");
-      });
+      };
+      node.addEventListener("input", syncValue);
+      node.addEventListener("change", syncValue);
       fieldNodes.push(node);
       label.append(name, node);
       return label;
@@ -227,20 +272,8 @@ export function createToolForm(id, send, options = {}) {
     tabs.append(tab);
   });
 
-  form.addEventListener("submit", event => {
-    event.preventDefault();
+  function dispatchCommands(commands) {
     const seq = ++submitSeq;
-    const job = jobs[current];
-    const invalid = validateJob(job, filled[current]);
-    if (invalid) {
-      setError(invalid.message, fieldNodes[invalid.index]);
-      return;
-    }
-    const commands = jobCommands(job, filled[current]).filter(cmd => safeText(cmd).trim().length > 0);
-    if (!commands.length) {
-      setError("Enter a value before submitting.", fieldNodes[0]);
-      return;
-    }
     setError("");
     if (isCoarsePointer()) document.activeElement?.blur?.();
     if (typeof send !== "function") return;
@@ -265,8 +298,45 @@ export function createToolForm(id, send, options = {}) {
     } catch (err) {
       if (seq === submitSeq) setError(safeErrorMessage(err));
     }
+  }
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    fieldNodes.forEach((node, i) => {
+      if (node) filled[current][i] = node.value;
+    });
+    const job = jobs[current];
+    const invalid = validateJob(job, filled[current]);
+    if (invalid) {
+      submitSeq++;
+      setError(invalid.message, fieldNodes[invalid.index]);
+      return;
+    }
+    const commands = jobCommands(job, filled[current]).filter(cmd => safeText(cmd).trim().length > 0);
+    if (!commands.length) {
+      submitSeq++;
+      setError("Enter a value before submitting.", fieldNodes[0]);
+      return;
+    }
+    dispatchCommands(commands);
   });
 
+  const quickActions = collectQuickActions(jobs, source);
+  if (quickActions.length > 0) {
+    const quickBar = document.createElement("div");
+    quickBar.className = "tool-quick-actions";
+    quickBar.setAttribute("role", "group");
+    quickBar.setAttribute("aria-label", "Quick actions");
+    for (const action of quickActions) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = action.label;
+      btn.dataset.quickCommand = action.command;
+      btn.addEventListener("click", () => dispatchCommands(action.commands));
+      quickBar.append(btn);
+    }
+    root.append(quickBar);
+  }
   if (jobs.length > 1) root.append(tabs);
   root.append(form, errorBox, outputBox);
   show(0);

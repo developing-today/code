@@ -38,14 +38,20 @@ import kit.Panel
 ##   deck against the commitment.
 ## - Arcade layer: the view declares one verbatim `Buttons: [...]` row whose
 ##   bracketed texts are exact commands valid in the current state (bid and
-##   legal-play choices on your turn, `cpu`/`as` otherwise, `next` when the
-##   match is over). Commands and aliases are case-insensitive. A hint costs
-##   its team 5 points; `cpu`/`hint` for a team count as assists and
-##   abandoning a match with `new`/`reset` counts against the final grade,
-##   which is also capped by the target tier. `reset` preserves the seed,
-##   target and viewer; `next` rematches on the next seed and raises the
-##   target by 100 when the viewer's team won. Dynamic DANGER lines flag
-##   bag, nil, set-contract and match-point danger.
+##   legal-play choices on your turn, `cpu` while waiting, `next` when the
+##   match is over). Commands and aliases are case-insensitive, extra
+##   arguments are refused, and a refused command changes no game state
+##   (not even the step count). A hint costs its team 5 points. The viewer
+##   has a home seat: looking at another seat's hand (even via spectator)
+##   charges a peek assist to the home team, `cpu` for the home team or a
+##   hint counts as an assist, but `cpu` for the opposing seats is free -
+##   they are the opposition in solo play. Abandoning or replaying a known
+##   deal counts against the final grade, which is also capped by the
+##   target tier. `reset` preserves the seed, target, viewer and home;
+##   `next` rematches on the next seed, raises the target by 100 when the
+##   home team won and eases it by 100 (floor 100) when it lost. GOAL,
+##   SCORE, GRADE and dynamic DANGER lines (projected bags included) are
+##   always in the view.
 
 Play : { seat : U64, card : U64 }
 
@@ -70,6 +76,7 @@ Model : {
     bags : List(U64),
     winner : U64,
     viewer : Str,
+    home : Str,
     journal : List(Str),
     steps : U64,
     last_msg : Str,
@@ -156,6 +163,7 @@ new_match = |seed, target, viewer| {
         bags: [0, 0],
         winner: 2,
         viewer: viewer,
+        home: viewer,
         journal: [],
         steps: 0,
         last_msg: "",
@@ -256,7 +264,19 @@ update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
     command = canonical(lower_text(cmd.command))
     args = List.map(cmd.args, lower_text)
-    next = match command {
+    argc = List.len(args)
+    arity_ok = if command == "as" or command == "bid" or command == "play" {
+        argc == 1
+    } else if command == "new" {
+        argc >= 1 and argc <= 2
+    } else if List.any(["cpu", "hint", "next", "reset", "help", "quit"], |c| c == command) {
+        argc == 0
+    } else {
+        Bool.True
+    }
+    next = if !arity_ok {
+        { ..model, last_msg: "ERROR: extra_arguments - nothing changed; ${command} takes ${if command == "new" { "new <seed> [target]" } else if argc == 0 { "one argument" } else { "no arguments" }}, or use the Buttons row" }
+    } else match command {
         "" => { ..model, last_msg: "NOTICE: empty command - nothing changed; the Buttons row lists commands valid now, or type help" }
         "as" => handle_as(model, arg(args, 0))
         "bid" => handle_bid(model, arg(args, 0))
@@ -270,16 +290,24 @@ update = |model, _pid, raw| {
         "quit" => { ..model, last_msg: "BYE spades - state is kept; reset restarts this setup, next rematches after a finished match" }
         _ => { ..model, last_msg: "ERROR: unknown_command - nothing changed; type help or use the Buttons row (as/bid/play/cpu/hint/next/reset/new/help/quit)" }
     }
-    if command == "" { next } else { { ..next, steps: next.steps + 1 } }
+    if Str.starts_with(next.last_msg, "ERROR:") or Str.starts_with(next.last_msg, "NOTICE:") { { ..next, steps: model.steps } } else { { ..next, steps: next.steps + 1 } }
 }
 
 help_text : Str
-help_text = "COMMANDS: as n|e|s|w|spectator | bid nil|1-13 (b) | play <card> (p) | cpu (auto) | hint (suggest, -5 pts) | next (rematch, after over) | reset (restart, same seed/target) | new <seed> [target] | help | quit. Cards rank+suit: 2C, 10D/TD, QS, AH. Buttons row = exact commands valid now"
+help_text = "COMMANDS: as n|e|s|w|spectator (viewing another seat = peek assist for your home team) | bid nil|1-13 (b) | play <card> (p) | cpu (auto; free for opposing seats) | hint (suggest, -5 pts) | next (rematch, after over; target +100 on a home win, -100 on a loss) | reset (restart, same seed/target) | new <seed> [target] | help | quit. No extra arguments. Cards rank+suit: 2C, 10D/TD, QS, AH. Buttons row = exact commands valid now"
 
+## Viewing another seat's hand is a peek: it charges an assist to the home
+## team, even routed through spectator, so solo play cannot scout the
+## opposing (or partner) hands for free. Returning home or spectating is
+## free, and after the match every hand is revealed anyway.
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
     if List.any(seat_names, |n| n == who) or who == "spectator" {
-        { ..model, viewer: who, last_msg: "VIEWER ${who} - you see only ${who}'s hand; turn is ${seat_name(model.turn)} (${model.phase})" }
+        target = seat_index(who)
+        home_seat = seat_index(model.home)
+        peek = target < 4 and home_seat < 4 and target != home_seat and model.viewer != who and model.phase != "over"
+        charged = if peek { bump_assist(model, home_seat) } else { model }
+        { ..charged, viewer: who, last_msg: "VIEWER ${who} - you see only ${who}'s hand; turn is ${seat_name(model.turn)} (${model.phase})${if peek { " (peek: assist charged to ${team_name(home_seat % 2)}; cpu moves other seats without peeking)" } else { "" }}" }
     } else {
         { ..model, last_msg: "ERROR: invalid_viewer - viewer unchanged (${model.viewer}); use as n, as e, as s, as w or as spectator" }
     }
@@ -299,6 +327,7 @@ carry_over = |old, fresh, abandoned| {
     steps: old.steps,
     assists: old.assists,
     abandons: old.abandons + (if abandoned { 1 } else { 0 }),
+    home: if (old.phase == "over" or !match_started(old)) and acting_seat(old) < 4 { old.viewer } else { old.home },
 }
 
 handle_new : Model, List(Str) -> Model
@@ -310,7 +339,7 @@ handle_new = |model, args| {
     } else if target < 10 or target > 2000 {
         { ..model, last_msg: "ERROR: invalid_target - nothing changed; target must be 10 to 2000 (500 default, low targets cap the grade)" }
     } else {
-        abandoned = model.phase != "over" and match_started(model)
+        abandoned = match_started(model) and (model.phase != "over" or norm_seed(seed) == model.seed)
         fresh = carry_over(model, new_match(norm_seed(seed), target, model.viewer), abandoned)
         logged = log(fresh, if abandoned { "new match started; previous match abandoned" } else { "new match started" })
         { ..logged, last_msg: "NEW match target=${U64.to_str(target)} abandons=${U64.to_str(logged.abandons)} ${fresh.last_msg}" }
@@ -355,12 +384,27 @@ cpu_card = |model, seat| {
     taken = at(model.won, seat) + at(model.won, partner)
     duck = at(model.bids, seat) == 0 or taken >= contract
     winners = List.keep_if(legal, |c| trick_winner(List.append(model.trick, { seat: seat, card: c })).seat == seat)
-    cheap_win = List.fold(winners, 52, |acc, c| if acc == 52 or rank(c) < rank(acc) { c } else { acc })
+    ## Cheapest winner prefers a side-suit winner over spending a trump.
+    cheap_win = List.fold(winners, 52, |acc, c| if acc == 52 or (suit(c) != spade_suit and suit(acc) == spade_suit) or (suit(c) == suit(acc) and rank(c) < rank(acc)) { c } else { acc })
     partner_winning = !List.is_empty(model.trick) and trick_winner(model.trick).seat == partner
-    if duck or partner_winning {
-        low
-    } else if List.is_empty(model.trick) {
-        high
+    ## Ducking (nil, contract made, partner winning) sheds the highest card
+    ## that does not take the trick - never a low trump that steals it and
+    ## fails a nil - and only wins when every legal card wins.
+    non_winners = List.keep_if(legal, |c| !List.is_empty(model.trick) and trick_winner(List.append(model.trick, { seat: seat, card: c })).seat != seat)
+    shed = List.fold(non_winners, 52, |acc, c| if acc == 52 or rank(c) > rank(acc) { c } else { acc })
+    side = List.keep_if(legal, |c| suit(c) != spade_suit)
+    lead_high = List.fold(side, 52, |acc, c| if acc == 52 or rank(c) > rank(acc) { c } else { acc })
+    lead_low = List.fold(side, 52, |acc, c| if acc == 52 or rank(c) < rank(acc) { c } else { acc })
+    if List.is_empty(model.trick) {
+        if duck {
+            if lead_low != 52 { lead_low } else { low }
+        } else if lead_high != 52 {
+            lead_high
+        } else {
+            high
+        }
+    } else if duck or partner_winning {
+        if shed != 52 { shed } else { low }
     } else if cheap_win != 52 {
         cheap_win
     } else {
@@ -369,16 +413,19 @@ cpu_card = |model, seat| {
 }
 
 ## Play the current seat by CPU, so one human can play solo (partner and
-## both opponents via `cpu`). Viewer is restored. The move counts as an
-## assist for that seat's team, so cpu-mashing a team to a win grades low;
-## the journal names only the seat, never a card before it is played.
+## both opponents via `cpu`). Viewer is restored. Cpu for the home team
+## (your seat or partner) counts as an assist, so cpu-mashing your own
+## team to a win grades low; cpu for the opposing seats is free, since
+## they are the opposition. A spectator cpu-mashing charges the acting
+## team. The journal names only the seat, never a card before it is played.
 handle_cpu : Model -> Model
 handle_cpu = |model| {
     if model.phase == "over" {
         { ..model, last_msg: "ERROR: match_over - ${team_name(model.winner)} already won; next rematches on a new seed, reset replays this setup" }
     } else {
         seat = model.turn
-        assisted = bump_assist(model, seat)
+        home_seat = seat_index(model.home)
+        assisted = if acting_seat(model) >= 4 or (home_seat < 4 and seat % 2 == home_seat % 2) { bump_assist(model, seat) } else { model }
         acting = { ..assisted, viewer: seat_name(seat) }
         result = if model.phase == "bid" { handle_bid(acting, U64.to_str(cpu_bid(model, seat))) } else { handle_play(acting, card_name(cpu_card(model, seat))) }
         logged = log(result, "cpu acted for ${seat_name(seat)}")
@@ -399,7 +446,7 @@ handle_hint = |model| {
     } else if seat != model.turn {
         { ..model, last_msg: "ERROR: hint_only_on_your_turn - it is ${seat_name(model.turn)}'s turn; cpu moves that seat, or as ${seat_name(model.turn)} views it (no charge)" }
     } else if Str.starts_with(model.last_msg, "HINT ") {
-        { ..model, last_msg: "${model.last_msg} (already shown; no extra charge)" }
+        if Str.contains(model.last_msg, "already shown") { model } else { { ..model, last_msg: "${model.last_msg} (already shown; no extra charge)" } }
     } else {
         team = seat % 2
         charged = bump_assist({ ..model, scores: RocList.replace_at(model.scores, team, (List.get(model.scores, team) ?? 0) - 5) }, seat)
@@ -412,20 +459,23 @@ handle_hint = |model| {
     }
 }
 
-## Rematch after a finished match: next seed, same viewer, and the target
-## escalates by 100 (to 2000) when the viewer's team won, so a winning run
-## gets harder instead of farming the same short match.
+## Rematch after a finished match: next seed, same viewer/home, and the
+## target escalates by 100 (to 2000) when the home team won and eases by
+## 100 (floor 100) when it lost, so a winning run gets harder instead of
+## farming the same short match and a losing run gets a reachable retry
+## on a fresh deal (never the memorised one).
 handle_next : Model -> Model
 handle_next = |model| {
     if model.phase != "over" {
         { ..model, last_msg: "ERROR: match_in_progress - next is only after a team reaches ${U64.to_str(model.target)} and is ahead (now ${scores_text(model.scores, model.bags)}); reset restarts this setup instead" }
     } else {
-        viewer_seat = acting_seat(model)
-        viewer_won = viewer_seat < 4 and viewer_seat % 2 == model.winner
-        target = if viewer_won and model.target + 100 <= 2000 { model.target + 100 } else { model.target }
+        home_seat = seat_index(model.home)
+        home_won = home_seat < 4 and home_seat % 2 == model.winner
+        home_lost = home_seat < 4 and home_seat % 2 != model.winner
+        target = if home_won and model.target + 100 <= 2000 { model.target + 100 } else if home_lost and model.target > 100 { model.target - 100 } else { model.target }
         fresh = carry_over(model, new_match(norm_seed(model.seed + 1), target, model.viewer), Bool.False)
         logged = log(fresh, "rematch started; target ${U64.to_str(target)}")
-        { ..logged, last_msg: "NEXT match target=${U64.to_str(target)}${if target != model.target { " (escalated: your team won)" } else { "" }} ${fresh.last_msg}" }
+        { ..logged, last_msg: "NEXT match target=${U64.to_str(target)}${if target > model.target { " (escalated: your team won)" } else if target < model.target { " (eased: your team lost, fresh deal)" } else { "" }} ${fresh.last_msg}" }
     }
 }
 
@@ -648,9 +698,9 @@ grade_letter = |score| if score >= 95 { "S" } else if score >= 85 { "A" } else i
 grade_text : Model -> Str
 grade_text = |model| {
     if model.phase == "over" and model.winner < 2 {
-        "grade: ${grade_letter(grade_score(model))} (${U64.to_str(grade_score(model))}/100, ${team_name(model.winner)} margin ${I64.to_str(winner_margin(model))}, assists ns=${U64.to_str(at(model.assists, 0))} ew=${U64.to_str(at(model.assists, 1))}, abandons=${U64.to_str(model.abandons)}, target cap ${U64.to_str(grade_cap(model.target))})"
+        "GRADE: ${grade_letter(grade_score(model))} (${U64.to_str(grade_score(model))}/100, ${team_name(model.winner)} margin ${I64.to_str(winner_margin(model))}, assists ns=${U64.to_str(at(model.assists, 0))} ew=${U64.to_str(at(model.assists, 1))}, abandons=${U64.to_str(model.abandons)}, target cap ${U64.to_str(grade_cap(model.target))})"
     } else {
-        "grade: pending - win by a margin at target ${U64.to_str(model.target)} (cap ${U64.to_str(grade_cap(model.target))}); cpu/hint assists and abandons lower it"
+        "GRADE: pending - win by a margin at target ${U64.to_str(model.target)} (cap ${U64.to_str(grade_cap(model.target))}); cpu/hint assists and abandons lower it"
     }
 }
 
@@ -707,8 +757,12 @@ buttons_line = |model, viewer| {
     } else if idx == model.turn and model.phase == "play" {
         plays = Str.join_with(List.map(legal_cards(model, idx), |c| "[play ${card_name(c)}]"), " ")
         "Buttons: ${plays} [hint] [cpu] [help] [reset]"
-    } else {
+    } else if idx >= 4 {
         "Buttons: [cpu] [as n] [as e] [as s] [as w] [as spectator] [help] [reset]"
+    } else if viewer != model.home {
+        "Buttons: [cpu] [as ${model.home}] [as spectator] [help] [reset]"
+    } else {
+        "Buttons: [cpu] [as spectator] [help] [reset]"
     }
 }
 
@@ -717,7 +771,14 @@ buttons_line = |model, viewer| {
 ## a team at match point. Pressure escalates as hands pile up.
 danger_lines : Model -> List(Str)
 danger_lines = |model| {
-    bag_lines = List.map(List.keep_if([0, 1], |t| at(model.bags, t) >= 8 and at(model.bags, t) < 10), |t| "DANGER ${team_name(t)} bags ${U64.to_str(at(model.bags, t))}/10: ${U64.to_str(10 - at(model.bags, t))} more bag(s) cost 100")
+    projected = |t| {
+        contract = List.fold(List.keep_if([t, t + 2], |s| at(model.bids, s) != 0), 0, |a, s| a + at(model.bids, s))
+        made = List.fold(List.keep_if([t, t + 2], |s| at(model.bids, s) != 0), 0, |a, s| a + at(model.won, s))
+        nil_tricks = List.fold(List.keep_if([t, t + 2], |s| at(model.bids, s) == 0), 0, |a, s| a + at(model.won, s))
+        over = if model.phase == "play" and contract > 0 and made > contract { made - contract } else { 0 }
+        at(model.bags, t) + over + (if model.phase == "play" { nil_tricks } else { 0 })
+    }
+    bag_lines = List.map(List.keep_if([0, 1], |t| projected(t) >= 8), |t| if projected(t) >= 10 { "DANGER ${team_name(t)} bags projected ${U64.to_str(projected(t))}/10: the -100 bag penalty is locked in" } else { "DANGER ${team_name(t)} bags ${U64.to_str(projected(t))}/10: ${U64.to_str(10 - projected(t))} more bag(s) cost 100" })
     nil_lines = List.fold(RocList.indices(4), [], |acc, s| {
         if at(model.bids, s) != 0 or model.phase == "bid" {
             acc
@@ -795,7 +856,7 @@ projection = |model, viewer| {
     }
     public = List.concat(
         List.concat(
-            [buttons_line(model, viewer), "scores: ${scores_text(model.scores, model.bags)}", "goal: first to ${U64.to_str(model.target)} and ahead; every 10 bags -100, nil +/-100, hint -5", grade_text(model), "assists: ns=${U64.to_str(at(model.assists, 0))} ew=${U64.to_str(at(model.assists, 1))} abandons=${U64.to_str(model.abandons)} (cpu/hint for a team lowers its grade)", "bids: ${bids}", "tricks won: ${won}", "cards held: ${counts}", "trick: ${trick}"],
+            [buttons_line(model, viewer), "SCORE: ${scores_text(model.scores, model.bags)}", "GOAL: first to ${U64.to_str(model.target)} and ahead; every 10 bags -100, nil +/-100, hint -5; home ${model.home}", grade_text(model), "assists: ns=${U64.to_str(at(model.assists, 0))} ew=${U64.to_str(at(model.assists, 1))} abandons=${U64.to_str(model.abandons)} (home-team cpu/hint/peeks lower its grade; opposing cpu is free)", "bids: ${bids}", "tricks won: ${won}", "cards held: ${counts}", "trick: ${trick}"],
             danger_lines(model),
         ),
         last,
@@ -850,6 +911,7 @@ records : Model -> Str
 records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("spades") },
     { key: "viewer", value: RocJson.String(model.viewer) },
+    { key: "home", value: RocJson.String(model.home) },
     { key: "hand", value: num(model.hand_no) },
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "turn", value: RocJson.String(seat_name(model.turn)) },
@@ -888,9 +950,10 @@ cards_json = |lists| RocJson.Array(List.map(lists, |cards| RocJson.String(deck_t
 plays_text : List(Play) -> Str
 plays_text = |plays| Str.join_with(List.map(plays, |p| "${seat_name(p.seat)}:${card_name(p.card)}"), " ")
 
-## Assist/abandon keys are written only once they are nonzero, so an idle
-## snapshot is byte-identical to the legacy format and a legacy snapshot
-## (without those keys) restores with zero assists/abandons.
+## Assist/abandon keys are written only once they are nonzero and the home
+## key only when it differs from the viewer, so an idle snapshot is
+## byte-identical to the legacy format and a legacy snapshot (without
+## those keys) restores with zero assists/abandons and home = viewer.
 snapshot : Model -> Str
 snapshot = |model| {
     arcade = if at(model.assists, 0) == 0 and at(model.assists, 1) == 0 and model.abandons == 0 {
@@ -901,6 +964,7 @@ snapshot = |model| {
             { key: "abandons", value: num(model.abandons) },
         ]
     }
+    home_key = if model.home == model.viewer { [] } else { [{ key: "home", value: RocJson.String(model.home) }] }
     RocJson.encode_or(RocJson.Object(List.concat([
     { key: "v", value: RocJson.String("SPADES1") },
     { key: "seed", value: num(model.seed) },
@@ -923,7 +987,7 @@ snapshot = |model| {
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-    ], arcade)), "{}")
+    ], List.concat(arcade, home_key))), "{}")
 }
 
 snapshot_rejected : U64 -> Model
@@ -938,11 +1002,54 @@ play_at = |plays, idx| List.get(plays, idx) ?? { seat: 0, card: 0 }
 plays_consecutive : List(Play) -> Bool
 plays_consecutive = |plays| List.is_empty(plays) or List.all(RocList.indices(List.len(plays)), |i| (play_at(plays, i)).seat == (play_at(plays, 0).seat + i) % 4)
 
+## A trick line at a known position in the match: the journal is a suffix
+## of the whole match (the cap drops the oldest lines), so the trick lines
+## present are the last ones played and each one's hand and trick number
+## follow from how many there are. The line must be exactly the line that
+## trick produced - four consecutive seats, each card dealt to that seat
+## in that hand, the stated winner the trick's winner, no extra text - so
+## a line from a finished hand may name cards that happen to be held again
+## in the current hand without being a leak, while a forged line dressing
+## the current hands up as an old trick fails the dealt-to check for that
+## old hand, and a current-hand line may name no card still held.
+trick_line_ok : Str, U64, U64, U64, List(U64) -> Bool
+trick_line_ok = |line, global_idx, seed, hand_no, held| {
+    trick_hand = global_idx / 13 + 1
+    trick_no = global_idx % 13 + 1
+    parts = Str.split_on(line, " ")
+    token = |i| List.get(parts, i) ?? ""
+    card_token = |i| List.first(Str.split_on(token(i), ",")) ?? ""
+    plays = [
+        { seat: seat_index(token(2)), card: parse_card(card_token(3)) },
+        { seat: seat_index(token(4)), card: parse_card(card_token(5)) },
+        { seat: seat_index(token(6)), card: parse_card(card_token(7)) },
+        { seat: seat_index(token(8)), card: parse_card(List.first(Str.split_on(token(9), ";")) ?? "") },
+    ]
+    stated = RocText.digits_u64_or(List.first(Str.split_on(token(1), ":")) ?? "", 12, 9999)
+    winner = seat_index(token(10))
+    deck = shuffled(seed, trick_hand)
+    first = first_seat(trick_hand)
+    dealt_hands = List.map(RocList.indices(4), |s| List.map(List.keep_if(RocList.indices(52), |k| (first + k) % 4 == s), |k| List.get(deck, k) ?? 0))
+    shown = if List.all(plays, |p| p.seat < 4 and p.card < 52) { Str.join_with(List.map(plays, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ") } else { "" }
+    List.len(parts) == 13
+    and token(0) == "trick"
+    and stated == trick_no
+    and trick_hand <= hand_no
+    and plays_consecutive(plays)
+    and (trick_no != 1 or (play_at(plays, 0)).seat == first)
+    and List.all(plays, |p| p.seat < 4 and p.card < 52 and List.contains(list_at(dealt_hands, p.seat), p.card) and (trick_hand < hand_no or !List.contains(held, p.card)))
+    and distinct(List.map(plays, |p| p.card)) == 4
+    and winner < 4
+    and winner == (trick_winner(plays)).seat
+    and line == "trick ${U64.to_str(trick_no)}: ${shown}; ${seat_name(winner)} takes it"
+}
+
 ## Journal lines a real match can produce. A reveal may only name a hand
 ## that has already ended, so a forged journal cannot publish the current
-## hands through records.
-journal_line_ok : Str, U64, Str -> Bool
-journal_line_ok = |line, hand_no, phase| {
+## hands through records. `global_trick_idx` is the position of this line
+## among all trick lines of the match when it is a trick line.
+journal_line_ok : Str, U64, Str, U64, List(U64), U64 -> Bool
+journal_line_ok = |line, hand_no, phase, seed, held, global_trick_idx| {
     prefixes = ["hand ", "trick ", "n bids ", "e bids ", "s bids ", "w bids ", "cpu acted for ", "hint used by ", "new match", "reset match", "rematch started", "match over"]
     known = List.any(prefixes, |p| Str.starts_with(line, p))
     hand_shape = if Str.starts_with(line, "hand ") {
@@ -950,14 +1057,79 @@ journal_line_ok = |line, hand_no, phase| {
     } else {
         Bool.True
     }
+    ## A reveal must be the exact deal the seed produced for that finished
+    ## hand, so a forged journal cannot publish the current hands dressed
+    ## as an old reveal; any other line naming a card still held (or on
+    ## the table) is likewise a leak, since real lines name only cards
+    ## already played. Trick lines are the exception handled above: they
+    ## are checked exactly against the hand they were played in, whose
+    ## cards may be held again in a later hand.
     reveal_ok = if Str.contains(line, " reveal ") {
         parts = Str.split_on(line, " ")
         reveal_hand = RocText.digits_u64_or(List.get(parts, 1) ?? "", 12, 9999)
-        List.len(parts) >= 4 and (List.get(parts, 0) ?? "") == "hand" and (List.get(parts, 2) ?? "") == "reveal" and (reveal_hand < hand_no or (reveal_hand == hand_no and phase == "over"))
+        if List.len(parts) < 4 or (List.get(parts, 0) ?? "") != "hand" or (List.get(parts, 2) ?? "") != "reveal" or reveal_hand < 1 or !(reveal_hand < hand_no or (reveal_hand == hand_no and phase == "over")) {
+            Bool.False
+        } else if (List.get(parts, 3) ?? "") == "deck" {
+            line == "hand ${U64.to_str(reveal_hand)} reveal deck ${deck_text(shuffled(seed, reveal_hand))} commitment ok"
+        } else {
+            seat = seat_index(List.get(parts, 3) ?? "")
+            deck = shuffled(seed, reveal_hand)
+            first = first_seat(reveal_hand)
+            dealt_hand = sort_cards(List.map(List.keep_if(RocList.indices(52), |k| (first + k) % 4 == seat), |k| List.get(deck, k) ?? 0))
+            seat < 4 and line == "hand ${U64.to_str(reveal_hand)} reveal ${seat_name(seat)} dealt ${deck_text(dealt_hand)}"
+        }
     } else {
         Bool.True
     }
-    known and hand_shape and reveal_ok and List.len(Str.to_utf8(line)) <= 400
+    held_ok = Str.contains(line, " reveal ") or Str.starts_with(line, "trick ") or !List.any(held, |c| Str.contains(line, card_name(c)))
+    trick_ok = if Str.starts_with(line, "trick ") { trick_line_ok(line, global_trick_idx, seed, hand_no, held) } else { Bool.True }
+    known and hand_shape and reveal_ok and held_ok and trick_ok and List.len(Str.to_utf8(line)) <= 400
+}
+
+## The stored message, sanitised: gameplay messages that name no held card
+## survive, a hint survives only if it is exactly the suggestion the CPU
+## would give the seat on turn now, and anything else (errors, forged
+## reveals, arbitrary text) becomes a neutral ready line, so a forged
+## snapshot cannot publish a hand or a fake result through the message.
+## The one message naming a card on the table - the play just made, which
+## is public - survives only when it is exactly that play (or its `cpu`
+## form); a forged PLAYED naming a card still in a hand is sanitised.
+restored_msg : Model, Str -> Str
+restored_msg = |model, msg| {
+    held = List.fold(model.hands, List.map(model.trick, |p| p.card), |acc, h| List.concat(acc, h))
+    played_exact = if List.is_empty(model.trick) {
+        ""
+    } else {
+        last = play_at(model.trick, List.len(model.trick) - 1)
+        "PLAYED ${seat_name(last.seat)} ${card_name(last.card)}"
+    }
+    hint_exact = if model.phase == "bid" {
+        "HINT bid ${U64.to_str(cpu_bid(model, model.turn))} (nil pays 100 only if you take nothing; -5 ${team_name(model.turn % 2)})"
+    } else if model.phase == "play" {
+        "HINT play ${card_name(cpu_card(model, model.turn))} (-5 ${team_name(model.turn % 2)})"
+    } else {
+        ""
+    }
+    prefixes = ["DEAL ", "VIEWER ", "NEW ", "RESET ", "CPU ", "NEXT ", "BID ", "PLAYED ", "TRICK ", "HAND ", "OVER ", "READY ", "ERROR: ", "NOTICE: "]
+    # The help text reveals nothing, so it survives a restore and a world
+    # host's checkpoint probe sees the same records (#32066).
+    if msg == help_text {
+        msg
+    } else if List.len(Str.to_utf8(msg)) > 400 or Str.contains(msg, " reveal ") {
+        "READY spades - restored; type help for commands"
+    } else if Str.starts_with(msg, "HINT ") {
+        if msg == hint_exact or msg == "${hint_exact} (already shown; no extra charge)" {
+            msg
+        } else {
+            "HINT used by ${seat_name(model.turn)} (suggestion hidden after restore)"
+        }
+    } else if played_exact != "" and (msg == played_exact or msg == "CPU ${played_exact}") {
+        msg
+    } else if List.any(prefixes, |p| Str.starts_with(msg, p)) and !List.any(held, |c| Str.contains(msg, card_name(c))) {
+        msg
+    } else {
+        "READY spades - restored; type help for commands"
+    }
 }
 
 ## A restore rebuilds the deal from the seed and hand number, so the deck,
@@ -1000,10 +1172,12 @@ restore = |raw| match RocJson.decode(raw) {
                 assists = if List.is_empty(assists_raw) { [0, 0] } else { assists_raw }
                 abandons = RocJson.get_u64_or(obj, "abandons", 0)
                 journal = Panel.journal_read(obj, max_journal)
+                home_raw = RocJson.get_string_or(obj, "home", "")
+                home = if List.any(seat_names, |n| n == home_raw) { home_raw } else if List.any(seat_names, |n| n == viewer) { viewer } else { "n" }
                 held = List.fold(hands, List.map(trick, |p| p.card), |acc, h| List.concat(acc, h))
                 first = first_seat(hand_no)
                 leader = if tricks == 0 { first } else { last_winner }
-                shape_ok = List.len(hands) == 4 and List.len(bids) == 4 and List.len(won) == 4 and List.len(scores) == 2 and List.len(bags) == 2 and tricks <= 13 and turn < 4 and last_winner < 4 and winner_raw <= 2 and steps_raw <= 10000000 and abandons <= 1000000 and (List.is_empty(assists_raw) or List.len(assists_raw) == 2) and List.all(assists, |a| a <= 1000000) and (List.any(seat_names, |n| n == viewer) or viewer == "spectator")
+                shape_ok = List.len(hands) == 4 and List.len(bids) == 4 and List.len(won) == 4 and List.len(scores) == 2 and List.len(bags) == 2 and tricks <= 13 and turn < 4 and last_winner < 4 and winner_raw <= 2 and steps_raw <= 10000000 and abandons <= 1000000 and (List.is_empty(assists_raw) or List.len(assists_raw) == 2) and List.all(assists, |a| a <= 1000000) and (List.any(seat_names, |n| n == viewer) or viewer == "spectator") and (home_raw == "" or List.any(seat_names, |n| n == home_raw))
                 cards_ok = List.all(held, |c| c < 52) and distinct(held) == List.len(held) and tricks <= 13 and List.len(held) == 52 - tricks * 4
                 subset_ok = List.all(RocList.indices(4), |s| List.all(list_at(hands, s), |c| List.contains(list_at(dealt.dealt, s), c)) and List.all(List.keep_if(trick, |p| p.seat == s), |p| List.contains(list_at(dealt.dealt, s), p.card)) and (phase == "bid" or List.all(List.keep_if(last_trick, |p| p.seat == s), |p| List.contains(list_at(dealt.dealt, s), p.card))))
                 sizes_ok = List.all(RocList.indices(4), |s| List.len(list_at(hands, s)) + tricks + List.len(List.keep_if(trick, |p| p.seat == s)) == 13)
@@ -1024,11 +1198,27 @@ restore = |raw| match RocJson.decode(raw) {
                     tricks == 13 and List.is_empty(trick) and List.len(last_trick) == 4 and (trick_winner(last_trick)).seat == last_winner and broken and winner_raw < 2 and winner_score >= target.to_i64_wrap() and winner_score > loser_score
                 }
                 scores_ok = List.all(scores, |s| s <= hand_no.to_i64_wrap() * 500 and s >= 0 - hand_no.to_i64_wrap() * 500)
-                journal_ok = List.all(journal, |line| journal_line_ok(line, hand_no, phase))
-                if !shape_ok or !cards_ok or !subset_ok or !sizes_ok or !bids_ok or !counts_ok or !trick_ok or !turn_ok or !follow_ok or !broken_ok or !phase_ok or !scores_ok or !journal_ok {
+                ## Before any hand is scored the only score movement is hint
+                ## charges, so a positive (or non-multiple-of-5) score or
+                ## any bags in hand 1 is forged, not a near-win.
+                hand1_ok = hand_no > 1 or (bags == [0, 0] and List.all(scores, |s| s <= 0 and (0 - s) % 5.I64 == 0))
+                ## Trick lines present are a suffix of the match's trick
+                ## lines (complete, or oldest dropped by the journal cap),
+                ## so each one's global position - and with it the hand it
+                ## was played in - follows from the count. More trick
+                ## lines than the match has played is forged.
+                trick_line_count = List.len(List.keep_if(journal, |line| Str.starts_with(line, "trick ")))
+                expected_tricks = 13 * (hand_no - 1) + (if tricks <= 13 { tricks } else { 13 })
+                trick_offset = if expected_tricks >= trick_line_count { expected_tricks - trick_line_count } else { 0 }
+                journal_ok = trick_line_count <= expected_tricks and List.all(RocList.indices(List.len(journal)), |j| {
+                    line = List.get(journal, j) ?? ""
+                    ordinal = List.len(List.keep_if(List.take_first(journal, j), |l| Str.starts_with(l, "trick ")))
+                    journal_line_ok(line, hand_no, phase, seed, held, trick_offset + ordinal)
+                })
+                if !shape_ok or !cards_ok or !subset_ok or !sizes_ok or !bids_ok or !counts_ok or !trick_ok or !turn_ok or !follow_ok or !broken_ok or !phase_ok or !scores_ok or !hand1_ok or !journal_ok {
                     snapshot_rejected(0)
                 } else {
-                    {
+                    candidate = {
                         ..dealt,
                         hands: List.map(hands, sort_cards),
                         bids: bids,
@@ -1044,12 +1234,14 @@ restore = |raw| match RocJson.decode(raw) {
                         bags: bags,
                         winner: winner_raw,
                         viewer: viewer,
+                        home: home,
                         journal: journal,
                         steps: steps_raw,
-                        last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY spades")),
+                        last_msg: "READY spades",
                         assists: assists,
                         abandons: abandons,
                     }
+                    { ..candidate, last_msg: restored_msg(candidate, Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY spades"))) }
                 }
             }
         }
@@ -1359,11 +1551,11 @@ expect {
 # An idle snapshot carries no assist/abandon keys (legacy byte-identical).
 expect {
     m0 = autoplay(bid_all(init(11), "2"), 6)
-    m = { ..m0, scores: [-40, 120], bags: [3, 0] }
+    m = { ..m0, scores: [-40, -5], bags: [0, 0] }
     back = restore(snapshot(m))
     bad = snapshot({ ..m, hands: RocList.replace_at(m.hands, 0, List.append(hand_of(m, 0), List.first(hand_of(m, 1)) ?? 0)) })
     snapshot(back) == snapshot(m)
-    and back.scores == [-40, 120]
+    and back.scores == [-40, -5]
     and Str.starts_with(restore(bad).last_msg, "ERROR: snapshot_rejected")
     and restore(bad).hand_no == 1
     and Str.starts_with(restore("nope").last_msg, "ERROR: snapshot_rejected")
@@ -1384,7 +1576,7 @@ expect {
     and (m.hand_no >= 2 or m.phase == "over")
     and Str.starts_with(hinted.last_msg, "HINT bid ")
     and nxt.seed == 8 and nxt.phase == "bid" and nxt.target == 600
-    and Str.contains(Str.join_with(projection(init(7), "n"), "\n"), "Buttons: [cpu] [as n]")
+    and Str.contains(Str.join_with(projection(init(7), "n"), "\n"), "Buttons: [cpu] [as spectator] [help] [reset]")
     and !Str.contains(Str.join_with(projection(init(7), "n"), "\n"), "[Cpu]")
 }
 
@@ -1397,10 +1589,11 @@ expect {
     bid_row = Str.join_with(projection(bidding, "e"), "\n")
     playing = bid_all(m0, "3")
     play_row = Str.join_with(projection(playing, "e"), "\n")
-    Str.contains(waiting, "Buttons: [cpu] [as n] [as e] [as s] [as w] [as spectator] [help] [reset]")
+    Str.contains(waiting, "Buttons: [cpu] [as spectator] [help] [reset]")
+    and Str.contains(waiting, "GOAL: first to 500") and Str.contains(waiting, "SCORE: ns=0") and Str.contains(waiting, "GRADE: pending")
     and Str.contains(bid_row, "[bid nil]") and Str.contains(bid_row, "[bid 13]") and Str.contains(bid_row, "[hint]")
     and List.all(legal_cards(playing, 1), |c| Str.contains(play_row, "[play ${card_name(c)}]"))
-    and List.all(["cpu", "as n", "as e", "as s", "as w", "as spectator", "help", "reset"], |cmd| !Str.starts_with(run(m0, [cmd]).last_msg, "ERROR:"))
+    and List.all(["cpu", "as spectator", "help", "reset"], |cmd| !Str.starts_with(run(m0, [cmd]).last_msg, "ERROR:"))
     and List.all(["bid nil", "bid 13", "hint", "cpu", "help", "reset"], |cmd| !Str.starts_with(run(bidding, [cmd]).last_msg, "ERROR:"))
     and Str.starts_with(run(m0, ["CPU"]).last_msg, "CPU BID e")
     and Str.starts_with(run(m0, ["HeLp"]).last_msg, "COMMANDS:")
@@ -1418,12 +1611,13 @@ expect {
 # reaches records, the journal, or another viewer's message.
 expect {
     hinted = run(init(7), ["as e", "hint"])
-    hinted.scores == [0, -5] and hinted.assists == [0, 1]
+    hinted.scores == [0, -5] and hinted.assists == [1, 1]
 }
 expect {
     hinted = run(init(7), ["as e", "hint"])
     repeat = run(hinted, ["hint"])
-    repeat.scores == [0, -5] and repeat.assists == [0, 1] and Str.contains(repeat.last_msg, "no extra charge")
+    repeat.scores == [0, -5] and repeat.assists == [1, 1] and Str.contains(repeat.last_msg, "no extra charge")
+    and run(repeat, ["hint"]).last_msg == repeat.last_msg
 }
 expect {
     hinted = run(init(7), ["as e", "hint"])
@@ -1450,12 +1644,12 @@ expect {
     over = { ..init(7), phase: "over", winner: 0, scores: [520, 100] }
     over_reset = run(over, ["reset"])
     reset.seed == 7 and reset.target == 500 and reset.viewer == "n"
-    and reset.abandons == 1 and reset.assists == [0, 1] and reset.steps == 2
+    and reset.abandons == 1 and reset.assists == [0, 0] and reset.steps == 2
     and List.all(reset.bids, |b| b == no_bid)
     and snapshot(restore(snapshot(reset))) == snapshot(reset)
     and idle_reset.abandons == 0
     and fresh.seed == 9 and fresh.target == 100 and fresh.abandons == 1
-    and fresh.assists == [0, 1] and fresh.steps == 2
+    and fresh.assists == [0, 0] and fresh.steps == 2
     and Str.starts_with(run(started, ["new 0 5"]).last_msg, "ERROR: invalid_seed")
     and run(started, ["new 0 5"]).seed == 7
     and over_reset.abandons == 1 and over_reset.target == 500 and over_reset.seed == 7
@@ -1472,7 +1666,7 @@ expect {
     clean = { ..init(7), phase: "over", winner: 0, scores: [600, 100] }
     assisted = { ..clean, assists: [50, 0], abandons: 2 }
     double_bagged = team_result([1, 9, 0, 9], [12, 0, 1, 0], 0, 9)
-    Str.contains(proj, "DANGER ns bags 8/10")
+    Str.contains(proj, "DANGER ns bags 9/10")
     and Str.contains(proj, "DANGER ew bags 9/10")
     and Str.contains(proj, "DANGER n nil failed")
     and Str.contains(proj, "DANGER ns match point")
@@ -1503,7 +1697,10 @@ expect {
 
 # WIN and LOSE played to completion through the final trick: ns takes the
 # match in one, ew takes it from the viewer in the other, both graded, and
-# next escalates only for the winning viewer.
+# next escalates only for the winning viewer. The win grades A, not S:
+# bid_all peeks at e/s/w (3 ns assists) and the run peeks again at e/s/w
+# to play their cards (3 more), and ns ends with 4 bags, so the grade is
+# 100 - 6 assists - 4 bags = 90.
 expect {
     base = bid_all(init(7), "3")
     win_start = { ..base, viewer: "n", phase: "play", turn: 0, trick: [], last_trick: [], last_winner: 0, tricks: 12, broken: Bool.True, bids: [3, 3, 3, 3], won: [6, 3, 3, 0], scores: [480, 200], bags: [0, 0], hands: [[parse_card("AS")], [parse_card("2C")], [parse_card("3C")], [parse_card("4C")]] }
@@ -1511,12 +1708,15 @@ expect {
     lose_start = { ..base, viewer: "n", phase: "play", turn: 1, trick: [], last_trick: [], last_winner: 1, tricks: 12, broken: Bool.True, bids: [3, 3, 3, 3], won: [3, 6, 0, 3], scores: [200, 480], bags: [0, 0], hands: [[parse_card("4C")], [parse_card("AS")], [parse_card("2C")], [parse_card("3C")]] }
     lose = run(lose_start, ["as e", "play AS", "as s", "play 2C", "as w", "play 3C", "as n", "play 4C"])
     win.phase == "over" and win.winner == 0 and win.scores == [544, 140]
-    and Str.contains(win.last_msg, "OVER ns won") and Str.contains(win.last_msg, "grade: S")
+    and Str.contains(win.last_msg, "OVER ns won") and Str.contains(win.last_msg, "GRADE: A (90/100")
     and Str.contains(Str.join_with(projection(win, "n"), "\n"), "Buttons: [next] [reset] [help]")
     and run(win, ["as n", "next"]).target == 600
     and lose.phase == "over" and lose.winner == 1 and lose.scores == [140, 544]
-    and Str.contains(lose.last_msg, "OVER ew won") and Str.contains(lose.last_msg, "grade:")
-    and run(lose, ["next"]).target == 500
+    and Str.contains(lose.last_msg, "OVER ew won") and Str.contains(lose.last_msg, "GRADE:")
+    and run(lose, ["next"]).target == 400
+    and Str.contains(run(lose, ["next"]).last_msg, "eased")
+    and button_run(win_start, 10).ok and button_run(win_start, 10).model.phase == "over" and button_run(win_start, 10).model.winner == 0
+    and button_run(lose_start, 10).ok and button_run(lose_start, 10).model.phase == "over" and button_run(lose_start, 10).model.winner == 1
     and Str.contains(records(win), "grade")
 }
 
@@ -1528,6 +1728,79 @@ expect {
     finished.ok
     and finished.model.phase == "over"
     and finished.model.winner < 2
-    and Str.contains(finished.model.last_msg, "grade:")
+    and Str.contains(finished.model.last_msg, "GRADE:")
     and Str.contains(Str.join_with(projection(finished.model, finished.model.viewer), "\n"), "Buttons: [next] [reset] [help]")
+}
+
+# Junk with extra arguments, and every other refusal, is loud and changes
+# no game state at all - not even the step count.
+expect {
+    m0 = init(7)
+    junk = ["bid 3 4", "cpu now", "as e extra", "new 7 500 9", "hint please", "reset hard", "play AS QS", "frobnicate", "as x", "new 0", "next"]
+    List.all(junk, |cmd| {
+        m = run(m0, [cmd])
+        Str.starts_with(m.last_msg, "ERROR:") and m.steps == m0.steps and m.bids == m0.bids and m.hands == m0.hands and m.scores == m0.scores and m.viewer == m0.viewer and m.seed == m0.seed
+    })
+    and Str.starts_with(run(m0, ["cpu now"]).last_msg, "ERROR: extra_arguments")
+}
+
+# Peeking at another seat charges the home team even via spectator, the
+# waiting Buttons row offers no peek, opposing cpu is free and home-team
+# cpu (partner) counts.
+expect {
+    m0 = init(7)
+    peeked = run(m0, ["as spectator", "as e"])
+    home_again = run(peeked, ["as spectator", "as n"])
+    opp_cpu = run(m0, ["cpu"])
+    partner_cpu = run(m0, ["cpu", "cpu", "cpu", "cpu"])
+    peeked.assists == [1, 0] and Str.contains(peeked.last_msg, "peek: assist charged to ns")
+    and home_again.assists == [1, 0] and home_again.viewer == "n"
+    and opp_cpu.assists == [0, 0]
+    and partner_cpu.assists == [2, 0] and partner_cpu.phase == "play"
+    and !Str.contains(Str.join_with(projection(m0, "n"), "\n"), "[as e]")
+    and Str.contains(Str.join_with(projection(run(m0, ["as spectator"]), "spectator"), "\n"), "[as e]")
+    and snapshot(restore(snapshot(peeked))) == snapshot(peeked)
+}
+
+# Cpu ducking never trumps in over a partner or fails its own nil with a
+# low spade when a side-suit shed exists.
+expect {
+    base = bid_all(init(7), "3")
+    nil_duck = { ..base, bids: [3, 0, 3, 3], trick: [{ seat: 0, card: parse_card("KH") }], turn: 1, hands: RocList.replace_at(base.hands, 1, [parse_card("2S"), parse_card("5C")]) }
+    partner_winning = { ..base, bids: [3, 3, 3, 3], trick: [{ seat: 0, card: parse_card("KH") }, { seat: 1, card: parse_card("2H") }], turn: 2, hands: RocList.replace_at(base.hands, 2, [parse_card("2S"), parse_card("5C")]) }
+    cpu_card(nil_duck, 1) == parse_card("5C")
+    and cpu_card(partner_winning, 2) == parse_card("5C")
+}
+
+# Forged snapshots cannot publish current hands as an old reveal or via
+# the message, and hand 1 cannot start near the target.
+expect {
+    hand2 = autoplay(bid_all(init(7), "3"), 52)
+    forged_reveal = snapshot({ ..hand2, journal: List.append(hand2.journal, "hand 1 reveal n dealt ${deck_text(hand_of(hand2, 0))}") })
+    m0 = init(7)
+    forged_msg = snapshot({ ..m0, last_msg: "DEAL ${deck_text(hand_of(m0, 1))}" })
+    forged_hint = snapshot({ ..m0, viewer: "e", last_msg: "HINT play ${card_name(List.first(hand_of(m0, 0)) ?? 0)} (-5 ew)" })
+    near_win = snapshot({ ..m0, scores: [499, 0] })
+    bagged = snapshot({ ..m0, bags: [9, 0] })
+    Str.starts_with(restore(forged_reveal).last_msg, "ERROR: snapshot_rejected")
+    and Str.starts_with(restore(forged_msg).last_msg, "READY spades")
+    and !Str.contains(restore(forged_msg).last_msg, deck_text(hand_of(m0, 1)))
+    and Str.contains(restore(forged_hint).last_msg, "suggestion hidden after restore")
+    and Str.starts_with(restore(near_win).last_msg, "ERROR: snapshot_rejected")
+    and Str.starts_with(restore(bagged).last_msg, "ERROR: snapshot_rejected")
+    and snapshot(restore(snapshot(hand2))) == snapshot(hand2)
+}
+
+# Replaying a finished deal by naming its seed again counts as an abandon,
+# next eases only for a home loss (floor 100), and a spectator home still
+# escalates/eases by the home team.
+expect {
+    over = { ..init(7), phase: "over", winner: 0, scores: [520, 100] }
+    replay = run(over, ["new 7 500"])
+    fresh_seed = run(over, ["new 8 500"])
+    low_loss = { ..init(7), phase: "over", winner: 1, target: 100, scores: [0, 120] }
+    replay.abandons == 1 and fresh_seed.abandons == 0
+    and run(low_loss, ["next"]).target == 100
+    and run({ ..over, viewer: "spectator" }, ["next"]).target == 600
+    and run({ ..low_loss, target: 500, viewer: "spectator" }, ["next"]).target == 400
 }

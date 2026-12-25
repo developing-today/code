@@ -41,38 +41,54 @@ Every action is one tick: a move, a pump or a wait. Within the tick:
 
 Losing a life puts the digger and the burrowers back where they started; the
 third loss ends the game. Clearing every burrower moves on to the next level,
-and clearing level 3 wins. The view shows a `GOAL:` line, a `DANGER:` line
-when an uninflated burrower is within two open cells or an apple is wobbling
-or falling overhead, and a notice line explaining blocked moves, pump
-whiffs, lost lives, cleared levels and rejected commands. A finished run is
-graded: a win grades on score plus 250 per life left (S at 3500, A 3000,
-B 2500, C 2000), a loss on how deep it got. `next` after the run ends starts
-a harder rematch cycle on the next seed — burrowers chase on more ticks
-(cycle 2 adds `tick % 4 == 3`, cycle 3 and up chase every tick, capped at
-cycle 10) and each pop pays 100 more per cycle — while `reset` replays the
-same seed and cycle.
+and clearing level 3 wins. The view shows `GOAL:`, `SCORE:` (net of debt)
+and `GRADE:` lines, a `DANGER:` line when an uninflated burrower is within
+two open cells, an apple is wobbling or falling overhead, or it is the last
+life, and a notice line explaining blocked moves, pump whiffs, lost lives,
+cleared levels and rejected commands. A finished run is graded S–F: a win
+grades on net score plus 250 per life left (S at 3500, A 3000, B 2500,
+C 2000, D 1500, E 1000), a loss on how deep it got, and a forfeit is F.
+`next` after a win starts a harder rematch cycle on the next seed —
+burrowers chase on more ticks (cycle 2 adds `tick % 4 == 3`, cycle 3 and up
+chase every tick, capped at cycle 10), each pop pays 100 more per cycle,
+and the settled debt clears — while `next` after a loss eases the cycle by
+one and keeps the debt. `reset` and `new <seed>` re-deal an attempt-salted
+layout (never the identical field, so memorised tapes and seed shopping do
+not replay) for 25 more debt; debt survives reset, `new`, `quit` and
+snapshot restore. `quit` forfeits: the run ends as a loss, grade F, plus
+50 debt.
 
 ## Commands
 
-The view declares a verbatim button row — `Buttons: [left] [up] [down]
-[right] [pump] [wait] [hint] [reset]` while playing, `Buttons: [next]
-[reset]` once the run ends — and every label is an exact command. The text
-box and the Quake terminal accept the same commands: bracketed, capitalised
-and whole-word forms alike (`[Pump]`, `PUMP` and `pump` are one command;
-words are never decomposed into letters).
+The view declares a verbatim, state-aware button row — `Buttons: [left]
+[up] [down] [right] [pump] [wait] [hint] [quit] [reset]` at the start of a
+run, with `[undo]` appearing once there is an action to undo and exhausted
+`[hint]`/`[undo]` dropping off the row, and `Buttons: [next] [reset]` once
+the run ends — and every label is an exact command in the current state.
+The text box and the Quake terminal accept the same commands: bracketed,
+capitalised and whole-word forms alike (`[Pump]`, `PUMP` and `pump` are one
+command; words are never decomposed into letters).
 
 - `w`, `a`, `s`, `d` (or `up`, `left`, `down`, `right`, `north`/`west`/
   `south`/`east`, `^`/`<`/`v`/`>`, arrow keys): move and dig.
 - `p`, `pump` or `fire` (or space): pump the way the digger faces.
 - `.` or `wait`: let a tick pass. The host clock does this every 400 ms.
 - `h` or `hint`: name the next step toward the nearest burrower (or `pump`
-  when one is in reach), at the cost of a tick.
-- `?` or `help`: list the keys. `restart`/`reset`/`r`: replay this seed and
-  cycle. `next`/`n`: after the run ends, the harder rematch cycle.
-  `new <seed>`: a fresh cycle-1 game on another seed.
+  when one is in reach), at the cost of a tick plus 50 debt, at most five
+  times per attempt.
+- `u` or `undo`: replay all but the last action, for 50 debt, at most
+  three times per attempt (play only).
+- `q` or `quit`: forfeit the run (loss, grade F, plus 50 debt).
+- `?` or `help`: list the keys. `restart`/`reset`/`r`: re-deal this seed
+  and cycle, attempt-salted, debt carried plus 25. `next`/`n`: after the
+  run ends, the rematch cycle (harder after a win, easier after a loss).
+  `new <seed>`: a cycle-1 game on another seed, attempt-salted, debt
+  carried plus 25.
 
-Unknown commands and bad seeds are rejected with an explanatory notice and
-consume no tick; so do `next` mid-run and moves after the run has ended.
+Junk input — unknown commands, bad seeds, empty input, off-field or
+middle clicks, `next` mid-run, exhausted hint/undo, and moves after the
+run has ended — is rejected with a loud `ERROR: ...` notice, consumes no
+tick, and changes no gameplay state.
 
 A click steps toward the clicked cell along the longer way (a tie goes
 sideways); a click on the digger, or a secondary click, pumps.
@@ -80,26 +96,34 @@ sideways); a click on the digger, or a secondary click, pumps.
 ## Records and snapshots
 
 `records` reports the field row by row, the digger, every burrower and apple,
-score, lives, level, phase, cycle, notice, grade and danger, with an
-`app_result` score. A snapshot holds the seed, cycle, notice and the actions
-so far; restoring replays them and checks the tick and score, so an edited
-snapshot (including one forged to an easier cycle) restores a fresh game
-instead. Legacy version-1 snapshots without the cycle/notice keys still
-restore exactly (both default to 0).
+net score, gross score, debt, hints, undos, attempt, forfeit, lives, level,
+phase, cycle, notice, grade and danger, with an `app_result` net score. A
+snapshot holds the seed, cycle, notice and the actions so far, plus
+debt/hints/undos/attempt/forfeit keys only when nonzero — so a fresh game's
+snapshot is byte-identical to the previous format. Restoring replays the
+actions on the attempt-salted layout and checks the tick (exactly the
+action count, bounded), score and debt consistency (debt at least the
+hint/undo fees claimed; hint/undo/forfeit notices backed by their
+counters), so an edited snapshot (including one forged to an easier cycle
+or a free hint) restores a fresh game instead. Legacy version-1 snapshots
+without the cycle/notice/debt keys still restore exactly (all default
+to 0).
 
 ## Tests
 
 `roc test game/main.roc` checks the layouts, pumping, deflating, an apple
-drop, a death, three full winning runs with grades, a full losing run,
-button/word/capital aliases, hint cost, DANGER and notices, rematch-cycle
-escalation, legacy and forged snapshots, and input. `test-web.mjs`
-runs the web build against an independent model and bot.
+drop, a death, full winning and losing runs with grades, button/word/
+capital aliases, priced and capped hint/undo, debt surviving reset/new/
+quit/restore, attempt-salted re-deals, junk ERROR with zero state change,
+DANGER and notices, rematch-cycle escalation/easing, and legacy and forged
+snapshots. `test-web.mjs` checks the web build over seeded runs, host
+ticks, clicks, text commands and snapshot round trips.
 
 ## Platforms and build
 
 `app.toml` registers `id = "tunnel-digger"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/tunnel-digger"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/tunnel-digger-web.wasm"`.
 
-In `game/Game.roc`, `wants` returns `{"subscribe":["time.tick:400"]}` while `m.phase == "play"` and `{"subscribe":[]}` otherwise (omitting optional `v` and `requests` per `WANTS_PROTOCOL.md`). `game/Game.roc` contains 28 inline `expect` tests.
+In `game/Game.roc`, `wants` returns `{"subscribe":["time.tick:400"]}` while `m.phase == "play"` and `{}` otherwise (omitting optional `v` and `requests` per `WANTS_PROTOCOL.md`). `game/Game.roc` contains 35 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

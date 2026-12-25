@@ -10,7 +10,7 @@ import { notebookEditor, readNotebook } from "./notebook.mjs";
 import { renderCloud } from "./cloud.mjs";
 import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
-import { commandPad, commands, formatControlHint, gamepadEdges } from "./commands.mjs";
+import { commandPad, commands, formatChip8StateSummary, formatControlHint, gamepadEdges, validateChip8RomHex } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
 import { cabinetHistoryRow, mountScorebook } from "./club/scores.mjs";
@@ -50,7 +50,8 @@ import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
-import { createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
+import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
+import { classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -354,6 +355,7 @@ syncNarrowViewport();
 window.visualViewport?.addEventListener?.("resize", syncNarrowViewport);
 addEventListener("resize", syncNarrowViewport);
 let holdMode = getHoldMode();
+let padStyle = getPadStyle();
 function syncRetryEmphasis() {
   const btn = keyPad?.querySelector?.('[data-key="reset"], [data-key="restart"]');
   if (!btn || !app) return;
@@ -438,7 +440,7 @@ let awaitingStart = false;
 const boroughUndo = [];
 let boroughRetryArmed = false, boroughRetryTimer = null;
 const seatLimit = id==="territory" ? 8 : 4;
-let cancelHold = () => {}, caveThrust;
+let cancelHold = () => {}, caveThrust, virtualStick = null;
 let pilot, pilotScreen, arcadeControls, arena, gamepadControls, quakeTerminal;
 let deckState = null, cancelDeckHold = () => {};
 let restoring = false;
@@ -1425,13 +1427,23 @@ function syncDeclaredDeck(view) {
     b.classList.add("default-deck-key");
     if (/^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts", key);
     b.onclick = () => { input(key); surface.focus({preventScroll:true}); };
-    if (anchor) pad.insertBefore(b, anchor); else pad.append(b);
+    const host = anchor?.parentNode ?? pad.querySelector(".virtual-deck-actions") ?? pad;
+    if (anchor) host.insertBefore(b, anchor); else host.append(b);
   }
 }
 
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
+  virtualStick?.destroy();
+  virtualStick = null;
+  if (!pilot) {
+    cancelHold?.destroy?.();
+    cancelHold = () => {};
+  }
+  $("keys").classList.remove("grid-direction-pad", "virtual-deck");
+  delete $("keys").dataset.padStyle;
+  delete $("keys").dataset.deckMode;
   if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
     $("keys").classList.add("grid-direction-pad");
     $("line").hidden=true;
@@ -1446,7 +1458,8 @@ function controls(kind) {
   // screen, command pad, button list, club board) still gets nav + core
   // buttons, plus buttons for actions its own text declares. Buttons send
   // the keyboard's tokens, so keyboard play is unchanged.
-  const adapted = Boolean(pad || Object.hasOwn(buttons,id) || touch || classic || game?.family);
+  const hasClassicCanvas = Boolean(classic && illustrated && surface.querySelector("canvas.atlas-art"));
+  const adapted = Boolean(pad || Object.hasOwn(buttons,id) || touch || table || hasClassicCanvas || game?.family);
   const viewText = (()=>{ try { return app?.view() ?? ""; } catch { return ""; } })();
   const deck = defaultDeck({ adapted, kind, utility: isDedicatedUtility || shouldHideCommandLine(id), text: viewText });
   const deckLabels = new Map((deck?.keys ?? []).map(({key,label,name,group})=>[key,{label,name,group}]));
@@ -1458,6 +1471,91 @@ function controls(kind) {
     $("keys").classList.add("abyss-controls");
     surface.classList.add("abyss-surface");
   }
+  if (id === "chip8" && pad?.layout === "chip8-debugger") {
+    const hoverTip = matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches;
+    const makeChip8Button = ([key, label], isHex = false) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.key = key;
+      b.textContent = label;
+      b.setAttribute("aria-label", isHex ? `Hex key ${label}` : label);
+      const shortcut = key === " " ? "Space" : key;
+      if (/^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts", shortcut);
+      if (hoverTip) b.title = isHex ? `Hex key ${label} (${shortcut})` : label;
+      b.onclick = () => {
+        input(key);
+        surface.focus({preventScroll:true});
+      };
+      return b;
+    };
+    const toolbar = document.createElement("div");
+    toolbar.className = "chip8-toolbar";
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.setAttribute("aria-label", "CHIP-8 debugger controls");
+    toolbar.replaceChildren(...pad.toolbarKeys.map(item => makeChip8Button(item, false)));
+
+    const keypad = document.createElement("div");
+    keypad.className = "chip8-hex-keypad";
+    keypad.setAttribute("role", "group");
+    keypad.setAttribute("aria-label", "CHIP-8 hex keypad");
+    keypad.replaceChildren(...pad.keypadRows.flat().map(item => makeChip8Button(item, true)));
+
+    const stateSummary = document.createElement("p");
+    stateSummary.id = "chip8-state-summary";
+    stateSummary.className = "chip8-state-summary";
+    stateSummary.setAttribute("role", "status");
+    stateSummary.setAttribute("aria-live", "polite");
+    stateSummary.textContent = formatChip8StateSummary((() => { try { return app?.records(); } catch { return {}; } })());
+
+    const romForm = document.createElement("form");
+    romForm.className = "chip8-rom-form";
+    romForm.setAttribute("novalidate", "");
+    romForm.setAttribute("aria-label", "Load CHIP-8 ROM hex");
+    const romLabel = document.createElement("label");
+    romLabel.className = "chip8-rom-label";
+    romLabel.setAttribute("for", "chip8-rom-hex");
+    romLabel.textContent = "ROM hex bytes";
+    const romInput = document.createElement("input");
+    romInput.id = "chip8-rom-hex";
+    romInput.type = "text";
+    romInput.autocomplete = "off";
+    romInput.spellcheck = false;
+    romInput.placeholder = "e.g. 00E06004610EA212D014";
+    romInput.setAttribute("aria-label", "CHIP-8 ROM hex bytes");
+    romInput.setAttribute("aria-describedby", "chip8-rom-help chip8-rom-error");
+    const romSubmit = document.createElement("button");
+    romSubmit.type = "submit";
+    romSubmit.className = "chip8-rom-load primary";
+    romSubmit.textContent = "Load ROM";
+    const romHelp = document.createElement("p");
+    romHelp.id = "chip8-rom-help";
+    romHelp.className = "chip8-rom-help";
+    romHelp.textContent = "Paste even-length hexadecimal bytes (spaces ignored, up to 3,584 bytes). Invalid input leaves the current VM state unchanged.";
+    const romError = document.createElement("p");
+    romError.id = "chip8-rom-error";
+    romError.className = "chip8-rom-error";
+    romError.setAttribute("role", "alert");
+    romError.setAttribute("aria-live", "polite");
+    romForm.onsubmit = event => {
+      event.preventDefault();
+      const check = validateChip8RomHex(romInput.value);
+      if (!check.ok) {
+        romError.textContent = check.error;
+        romInput.setAttribute("aria-invalid", "true");
+        romInput.focus({preventScroll:true});
+        return;
+      }
+      romError.textContent = "";
+      romInput.removeAttribute("aria-invalid");
+      input(check.command);
+      surface.focus({preventScroll:true});
+    };
+    romForm.replaceChildren(romLabel, romInput, romSubmit, romHelp, romError);
+
+    $("keys").classList.add("keypad", "chip8-debugger");
+    $("keys").replaceChildren(toolbar, keypad, stateSummary, romForm);
+  } else {
+  $("keys").classList.remove("chip8-debugger");
   $("keys").replaceChildren(...allKeys.map((key,i)=>{
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
@@ -1548,6 +1646,7 @@ function controls(kind) {
     };
     return b;
   }));
+  }
   $("keys").classList.toggle("lane-pads", id==="rhythm-lanes");
   pilot?.mount();
   quakeTerminal?.destroy(); quakeTerminal = undefined;
@@ -1583,6 +1682,7 @@ function controls(kind) {
     deckState = { declared: [...deck.declared], taken: allKeys.filter(key => !deck.declared.includes(key)), text: viewText };
     // Hold-to-repeat on the nav pad only; Confirm/Action/Back and
     // declared actions stay tap-only. Respects the hold/tap preference.
+    cancelDeckHold?.destroy?.();
     cancelDeckHold();
     cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), () =>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
@@ -1590,17 +1690,73 @@ function controls(kind) {
   } else {
     $("keys").classList.remove("default-deck");
     deckState = null;
+    cancelDeckHold?.destroy?.();
     cancelDeckHold();
     cancelDeckHold = () => {};
+  }
+  const deckEntries = (id === "chip8" && pad?.layout === "chip8-debugger")
+    ? []
+    : [...$("keys").querySelectorAll("button[data-key]")].map(b => ({ key: b.dataset.key, label: b.textContent }));
+  const dirSpec = classifyDirectionalDeck(deckEntries, {
+    id,
+    holdCapable: isHoldCapable(id),
+    isDefaultDeck: Boolean(deck),
+  });
+  if (dirSpec) {
+    $("keys").classList.remove("grid-direction-pad");
+    $("keys").classList.add("virtual-deck");
+    $("keys").dataset.padStyle = padStyle;
+    $("keys").dataset.deckMode = dirSpec.mode;
+    const dirOrder = dirSpec.mode === "2way-x" ? ["w", "e"] : ["n", "w", "s", "e"];
+    const dirLookup = new Map(dirSpec.dirKeys.map((k, idx) => [k, dirOrder[idx]]));
+    const leftWrap = document.createElement("div");
+    leftWrap.className = "virtual-deck-left";
+    const stickSlot = document.createElement("div");
+    stickSlot.className = "virtual-stick-slot";
+    const dpadEl = document.createElement("div");
+    dpadEl.className = "virtual-dpad";
+    dpadEl.dataset.mode = dirSpec.mode;
+    const actionsEl = document.createElement("div");
+    actionsEl.className = "virtual-deck-actions";
+    const children = [...$("keys").children];
+    for (const child of children) {
+      const d = child.dataset?.key ? dirLookup.get(child.dataset.key) : undefined;
+      if (d) {
+        child.dataset.dir = d;
+        dpadEl.append(child);
+      } else {
+        actionsEl.append(child);
+      }
+    }
+    leftWrap.append(stickSlot, dpadEl);
+    $("keys").replaceChildren(...(actionsEl.childNodes.length ? [leftWrap, actionsEl] : [leftWrap]));
+    virtualStick = createVirtualStick({
+      container: stickSlot,
+      mode: dirSpec.mode,
+      labels: dirSpec.mode === "2way-x" ? { w: "◀", e: "▶" } : { n: "▲", w: "◀", s: "▼", e: "▶" },
+      active: () => !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      initialDelayMs: () => dirSpec.mode === "2way-x" ? 210 : 320,
+      repeatMs: () => (holdMode === "hold" && (isHoldCapable(id) || Boolean(deck))) ? (dirSpec.mode === "2way-x" ? 160 : 110) : 0,
+      onStep: sector => {
+        const key = dirSpec.map[sector];
+        if (!key) return;
+        const token = !pad && (screenKeys.includes(key) || (deckLabels.has(key) && !deck.declared.includes(key))) ? encode(key) : key;
+        input(token);
+        surface.focus({ preventScroll: true });
+      },
+    });
   }
   if (id==="cave-copter") {
     caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
       { mode: () => holdMode });
-    cancelHold=caveThrust?.cancel ?? (()=>{});
+    cancelHold=()=>{ caveThrust?.cancel?.(); virtualStick?.reset(); };
   }
   syncRetryEmphasis();
+  document.querySelector(".pad-mode-bar")?.remove();
   document.getElementById("hold-mode-toggle")?.remove();
+  document.getElementById("pad-style-toggle")?.remove();
+  const modeBarButtons = [];
   if ((isHoldCapable(id) || deck) && allKeys.length) {
     const modeBtn = document.createElement("button");
     modeBtn.type = "button";
@@ -1617,7 +1773,33 @@ function controls(kind) {
       syncModeBtn();
       surface.focus({preventScroll:true});
     };
-    $("keys").after(modeBtn);
+    modeBarButtons.push(modeBtn);
+  }
+  if (dirSpec) {
+    const padBtn = document.createElement("button");
+    padBtn.type = "button";
+    padBtn.id = "pad-style-toggle";
+    const syncPadBtn = () => {
+      padBtn.setAttribute("aria-pressed", String(padStyle === "stick"));
+      padBtn.textContent = padStyle === "stick" ? "Pad: Stick" : "Pad: D-pad";
+      $("keys").dataset.padStyle = padStyle;
+    };
+    syncPadBtn();
+    padBtn.onclick = () => {
+      virtualStick?.reset();
+      cancelHold();
+      cancelDeckHold();
+      padStyle = setPadStyle(padStyle === "stick" ? "dpad" : "stick");
+      syncPadBtn();
+      surface.focus({ preventScroll: true });
+    };
+    modeBarButtons.push(padBtn);
+  }
+  if (modeBarButtons.length) {
+    const modeBar = document.createElement("div");
+    modeBar.className = "pad-mode-bar";
+    modeBar.append(...modeBarButtons);
+    $("keys").after(modeBar);
   }
   if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
@@ -1772,7 +1954,23 @@ function controls(kind) {
         else input(key,repeating);
       },
     });
-    if (arcadeControls) cancelHold=arcadeControls.cancel;
+    if (arcadeControls) cancelHold = () => { arcadeControls.cancel(); virtualStick?.reset(); };
+  }
+  if (!deck && !arcadeControls && id !== "asteroids" && id !== "cave-copter") {
+    if (isHoldCapable(id)) {
+      const holdCancel = installHold($("keys"), id, input, () =>
+        !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+        { mode: () => holdMode });
+      const wrappedCancel = () => { holdCancel(); virtualStick?.reset(); };
+      wrappedCancel.destroy = () => { holdCancel.destroy?.(); virtualStick?.destroy(); };
+      cancelHold = wrappedCancel;
+    } else if (virtualStick) {
+      const wrappedCancel = () => { virtualStick?.reset(); };
+      wrappedCancel.destroy = () => { virtualStick?.destroy(); };
+      cancelHold = wrappedCancel;
+    }
+  } else if (deck) {
+    cancelHold = composeDeckCancelHold(cancelDeckHold, virtualStick, arcadeControls);
   }
   if (pad?.keys.length && !game && navigator.getGamepads) {
     // Gamepad parity (#26276): poll the first connected standard pad and
@@ -2475,7 +2673,15 @@ function paint(preserve = false, steering = false) {
   }
   if (id === "chip8") {
     const state = app.records();
-    $("hint").textContent = (state.error || "Cycle "+state.cycles+" · PC 0x"+state.pc.toString(16))+" · "+pad.hint;
+    const summaryEl = document.getElementById("chip8-state-summary");
+    if (summaryEl) summaryEl.textContent = formatChip8StateSummary(state);
+    if (state && typeof state === "object") {
+      const pc = typeof state.pc === "number" && Number.isFinite(state.pc) ? `0x${state.pc.toString(16)}` : "?";
+      const cycles = typeof state.cycles === "number" && Number.isFinite(state.cycles) ? state.cycles : "?";
+      $("hint").textContent = (state.error || `Cycle ${cycles} · PC ${pc}`) + " · " + (pad?.hint || "");
+    } else if (pad?.hint) {
+      $("hint").textContent = pad.hint;
+    }
   }
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
@@ -2659,7 +2865,8 @@ function gameShelf(instantiate) {
     illustrated = !illustrated;
     $("graphics").textContent = illustrated ? "Text" : "Art";
     $("graphics").title = illustrated ? "Show text board" : "Show illustrated board";
-    paint();
+    const kind = paint();
+    if (classic && !pad && !Object.hasOwn(buttons, id) && !table && !touch) controls(kind);
     surface.focus({preventScroll:true});
   };
   const picker = $("games");
@@ -3495,7 +3702,7 @@ async function start() {
   }
   if (id === "chip8") {
     for (const event of commands(id,"sample")) app.update(player,event);
-    $("keys").className = "keypad";
+    $("keys").className = "keypad chip8-debugger";
   }
   if (id === "launchpad") {
     for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
@@ -3636,7 +3843,8 @@ async function start() {
       illustrated = !illustrated;
       $("graphics").textContent = illustrated ? "Text" : "Art";
       $("graphics").title = illustrated ? "Show text board" : "Show illustrated board";
-      paint();
+      const kind = paint();
+      if (classic && !pad && !Object.hasOwn(buttons, id) && !table && !touch) controls(kind);
       surface.focus({preventScroll:true});
     };
   }
@@ -3680,10 +3888,6 @@ async function start() {
     });
     pilot.report(app.records());
     cancelHold=pilot.cancel;
-  } else if ((game || id === "sokoban") && id !== "cave-copter") {
-    cancelHold = installHold($("keys"),id,input,()=>
-      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
-      { mode: () => holdMode });
   }
   if (arena) {
     $("restart").textContent="New run";

@@ -1,7 +1,7 @@
 # Research Supplement: RFC 9674 - Same-Origin Policy for RRDP
 
 - **Batch / Track**: 21513-b670 / Track C (C886-C888)
-- **Primary Source**: IETF RFC 9674, *Same-Origin Policy for the RPKI Repository Delta Protocol (RRDP)*, Proposed Standard, December 2024 (Updates RFC 8182)
+- **Primary Source**: IETF RFC 9674, _Same-Origin Policy for the RPKI Repository Delta Protocol (RRDP)_, Proposed Standard, December 2024 (Updates RFC 8182)
 - **Author / Area**: J. Snijders, SIDR Operations (SIDROPS) WG / Operations and Management Area (OPS)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9674/ (DOI: 10.17487/RFC9674)
 - **References**: Refs #21513, Refs #18437, Refs #20785

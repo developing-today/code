@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocJson
 import lib.Ui
@@ -47,6 +48,8 @@ Model : {
     challenge_hint_used : Bool,
     challenge_hint_debt : U64,
     challenge_seed : U64,
+    challenge_attempt : U64,
+    challenge_finished : Bool,
 }
 
 App := {}.{
@@ -102,6 +105,8 @@ initial = {
     challenge_hint_used: Bool.False,
     challenge_hint_debt: 0,
     challenge_seed: 0,
+    challenge_attempt: 0,
+    challenge_finished: Bool.False,
 }
 
 # --- WASM / World update ---------------------------------------------------
@@ -144,6 +149,12 @@ apply_json_cmd = |model, doc| {
         if model.challenge_state == "playing" { { ..model, outcome: "challenge" } } else { { ..model, outcome: "refused" } }
     } else if kind == "quitchallenge" or kind == "quit_challenge" or kind == "quit" {
         quit_challenge(model)
+    } else if kind == "outline" {
+        if model.challenge_state == "off" { { ..model, outcome: "outline" } } else { { ..model, outcome: "refused" } }
+    } else if kind == "help" or kind == "usage" {
+        { ..model, outcome: "help" }
+    } else if kind == "reset" or kind == "clear" {
+        if model.challenge_state == "off" { reset_model(model) } else { { ..model, outcome: "refused" } }
     } else {
         { ..model, outcome: "refused" }
     }
@@ -248,7 +259,13 @@ find_node = |nodes, id| match List.find_first(nodes, |n| n.id == id) {
 # or restarting can never bank points or replay an easier set for profit.
 # `quit` mid-round or after a loss likewise forfeits the unbanked score but
 # keeps the banked score, round, and hint debt; `quit` after a win banks
-# and advances the round. The seed rotates the question sequence.
+# and advances the round. The seed rotates the question sequence, and
+# every retry (restart, next-after-loss, quit mid-round/after-loss)
+# advances an attempt counter that rotates it again, so eliminated
+# guesses and memorised sequences cannot be farmed on the retry.
+# Winning round 1000 sets a finished flag: the richest round can never
+# be replayed, and reset/clear preserve all progression (see reset_model).
+# Grades run S (>=500) through F (0), all reachable in ordinary play.
 
 goal_for_round : U64 -> U64
 goal_for_round = |round| 3 + round
@@ -281,7 +298,7 @@ grade_for_score = |score|
     } else if score > 0 {
         "D"
     } else {
-        "-"
+        "F"
     }
 
 danger_line : Model -> Str
@@ -289,15 +306,33 @@ danger_line = |model|
     if model.challenge_state == "playing" and model.challenge_lives <= 1 {
         "DANGER: one strike left - the next wrong answer loses the round"
     } else if model.challenge_state == "playing" {
-        "Danger: ${U64.to_str(model.challenge_lives)} strikes left; a wrong answer resets the streak"
+        "DANGER: ${U64.to_str(model.challenge_lives)} strikes left; a wrong answer resets the streak"
     } else if model.challenge_state == "lost" {
-        "Danger: round lost - retry this round with next or restart"
+        "DANGER: round lost - retry this round with next or restart"
     } else {
-        "Danger: 3 strikes lose a round; hints cost points or hint debt"
+        "DANGER: 3 strikes lose a round; hints cost points or hint debt"
     }
 
 goal_line : Model -> Str
-goal_line = |model| "Goal: ${U64.to_str(goal_for_round(model.challenge_round))} correct answers in round ${U64.to_str(model.challenge_round)} (progress ${U64.to_str(model.challenge_progress)}/${U64.to_str(goal_for_round(model.challenge_round))})"
+goal_line = |model| "GOAL: ${U64.to_str(goal_for_round(model.challenge_round))} correct answers in round ${U64.to_str(model.challenge_round)} (progress ${U64.to_str(model.challenge_progress)}/${U64.to_str(goal_for_round(model.challenge_round))})"
+
+score_line : Model -> Str
+score_line = |model| "SCORE: ${U64.to_str(total_score(model))} (banked ${U64.to_str(model.banked_score)} + round ${U64.to_str(model.challenge_score)}) grade ${grade_for_score(total_score(model))}"
+
+# Verbatim, state-aware Buttons row: every entry is a complete command
+# accepted as-is in the text box / terminal in exactly this state (no
+# dead buttons, no capitalised labels, no argument placeholders).
+buttons_line : Model -> Str
+buttons_line = |model|
+    if model.challenge_state == "playing" {
+        "Buttons: hint | restart | check | quit | help"
+    } else if model.challenge_state == "won" or model.challenge_state == "lost" {
+        "Buttons: next | restart | check | quit | help"
+    } else if model.challenge_finished {
+        "Buttons: outline | check | reset | help | quit"
+    } else {
+        "Buttons: challenge | outline | check | reset | help | quit"
+    }
 
 challenge_summary : Model -> Str
 challenge_summary = |model| "challenge state=${model.challenge_state} round=${U64.to_str(model.challenge_round)} goal=${U64.to_str(goal_for_round(model.challenge_round))} progress=${U64.to_str(model.challenge_progress)}/${U64.to_str(goal_for_round(model.challenge_round))} score=${U64.to_str(total_score(model))} banked=${U64.to_str(model.banked_score)} lives=${U64.to_str(model.challenge_lives)} streak=${U64.to_str(model.challenge_streak)} debt=${U64.to_str(model.challenge_hint_debt)} grade=${grade_for_score(total_score(model))}"
@@ -314,6 +349,8 @@ challenge_prompt = |model|
         }
     } else if model.challenge_state == "lost" {
         "round lost; use next or restart to retry this round (unbanked score forfeited), or quit to go back and retry it later"
+    } else if model.challenge_finished {
+        "champion - challenge complete; use outline, check, reset, help, or quit"
     } else {
         "use challenge to start round ${U64.to_str(model.challenge_round)}"
     }
@@ -321,10 +358,15 @@ challenge_prompt = |model|
 seed_offset : Model -> U64
 seed_offset = |model| if model.challenge_seed <= 1 { 0 } else { model.challenge_seed % 6 }
 
+# Wider seed mix for the picked node (bounded, so a huge restored seed
+# cannot overflow); seeds 0/1 keep the legacy picks exactly.
+seed_mix : Model -> U64
+seed_mix = |model| if model.challenge_seed <= 1 { 0 } else { model.challenge_seed % 1009 }
+
 question_kind : Model -> U64
 question_kind = |model| {
     offset = if model.challenge_round > 0 { model.challenge_round - 1 } else { 0 }
-    (model.challenge_progress + offset + seed_offset(model)) % 6
+    (model.challenge_progress + offset + seed_offset(model) + model.challenge_attempt) % 6
 }
 
 picked_node : Model -> Node
@@ -334,7 +376,7 @@ picked_node = |model| {
     if List.is_empty(pool) {
         { id: model.root, name: model.root, parent: "", x: 0, y: 0 }
     } else {
-        idx = (model.challenge_round * 2 + model.challenge_progress + seed_offset(model)) % List.len(pool)
+        idx = (model.challenge_round * 2 + model.challenge_progress + seed_mix(model) + model.challenge_attempt) % List.len(pool)
         List.get(pool, idx) ?? { id: model.root, name: model.root, parent: "", x: 0, y: 0 }
     }
 }
@@ -438,7 +480,7 @@ challenge_hint = |model| {
 # a hint bill. A fresh model starts at round 1 with all of those at zero.
 start_challenge : Model -> Model
 start_challenge = |model|
-    if model.challenge_state == "off" {
+    if model.challenge_state == "off" and !model.challenge_finished {
         {
             ..model,
             challenge_state: "playing",
@@ -529,6 +571,7 @@ next_challenge = |model|
         {
             ..model,
             challenge_state: if model.challenge_round >= 1000 { "off" } else { "playing" },
+            challenge_finished: model.challenge_round >= 1000,
             challenge_round: if model.challenge_round < 1000 { model.challenge_round + 1 } else { model.challenge_round },
             challenge_score: 0,
             banked_score: model.banked_score + model.challenge_score,
@@ -546,6 +589,7 @@ next_challenge = |model|
             challenge_streak: 0,
             challenge_progress: 0,
             challenge_hint_used: Bool.False,
+            challenge_attempt: model.challenge_attempt + 1,
             outcome: "challenge-next",
         }
     } else {
@@ -568,6 +612,7 @@ restart_challenge = |model|
             challenge_streak: 0,
             challenge_progress: 0,
             challenge_hint_used: Bool.False,
+            challenge_attempt: model.challenge_attempt + 1,
             outcome: "challenge-restart",
         }
     }
@@ -590,6 +635,7 @@ quit_challenge = |model|
             challenge_lives: 3,
             challenge_progress: 0,
             challenge_hint_used: Bool.False,
+            challenge_finished: model.challenge_round >= 1000,
             outcome: "challenge-quit",
         }
     } else {
@@ -601,9 +647,26 @@ quit_challenge = |model|
             challenge_streak: 0,
             challenge_progress: 0,
             challenge_hint_used: Bool.False,
+            challenge_attempt: model.challenge_attempt + 1,
             outcome: "challenge-quit",
         }
     }
+
+# Reset/clear restore the initial map but preserve all challenge
+# progression (banked score, round, streak, hint debt, attempt rotation,
+# champion finish, seed): quit-then-reset can never wipe a hint bill,
+# replay an easier round for bank, or resurrect a finished challenge.
+reset_model : Model -> Model
+reset_model = |model| {
+    ..initial,
+    challenge_seed: model.challenge_seed,
+    challenge_round: model.challenge_round,
+    banked_score: model.banked_score,
+    challenge_streak: model.challenge_streak,
+    challenge_hint_debt: model.challenge_hint_debt,
+    challenge_attempt: model.challenge_attempt,
+    challenge_finished: model.challenge_finished,
+}
 
 # --- Stdio update / view ---------------------------------------------------
 
@@ -633,6 +696,8 @@ stdio_update = |model, raw_line| {
                 { ..model, stdio_reply: "ERR: usage challenge" }
             } else if model.challenge_state == "won" or model.challenge_state == "lost" {
                 { ..model, stdio_reply: "ERR: round finished (use next, restart, or quit) ${challenge_summary(model)} ${challenge_prompt(model)}" }
+            } else if model.challenge_finished {
+                { ..model, stdio_reply: "ERR: challenge complete (champion) ${challenge_summary(model)} ${challenge_prompt(model)}" }
             } else {
                 m1 = start_challenge(model)
                 { ..m1, stdio_reply: "CHALLENGE ${challenge_summary(m1)} ${goal_line(m1)} ${challenge_prompt(m1)}" }
@@ -700,7 +765,7 @@ stdio_update = |model, raw_line| {
             if words != 1 {
                 { ..model, stdio_reply: "ERR: usage check" }
             } else {
-                { ..model, stdio_reply: "CHECK ${challenge_summary(model)} ${goal_line(model)} ${danger_line(model)} Grade: ${grade_for_score(total_score(model))} ${challenge_prompt(model)}" }
+                { ..model, stdio_reply: "CHECK ${challenge_summary(model)} ${goal_line(model)} ${danger_line(model)} ${score_line(model)} Grade: ${grade_for_score(total_score(model))} ${challenge_prompt(model)}" }
             }
         "rename" => {
             rest = tail_after_first_space(cmd.raw)
@@ -746,7 +811,7 @@ stdio_update = |model, raw_line| {
         "outline" =>
             if words != 1 {
                 { ..model, stdio_reply: "ERR: usage outline" }
-            } else if model.challenge_state == "playing" {
+            } else if model.challenge_state != "off" {
                 { ..model, stdio_reply: "ERR: outline hidden during challenge (it would give the answers away) ${challenge_summary(model)} ${challenge_prompt(model)}" }
             } else {
                 lines = outline_lines(model.nodes, model.root, 0, 8)
@@ -758,7 +823,7 @@ stdio_update = |model, raw_line| {
             } else if model.challenge_state != "off" {
                 { ..model, stdio_reply: "ERR: reset during challenge (quit or restart first) ${challenge_summary(model)}" }
             } else {
-                { ..initial, challenge_seed: model.challenge_seed }
+                reset_model(model)
             }
         "clear" =>
             if words != 1 {
@@ -766,7 +831,7 @@ stdio_update = |model, raw_line| {
             } else if model.challenge_state != "off" {
                 { ..model, stdio_reply: "ERR: clear during challenge (quit or restart first) ${challenge_summary(model)}" }
             } else {
-                { ..initial, challenge_seed: model.challenge_seed }
+                reset_model(model)
             }
         "help" =>
             if words != 1 {
@@ -807,12 +872,14 @@ outline_lines = |nodes, cur_id, depth, fuel|
 
 # --- Semantic UI view ------------------------------------------------------
 
-# While a round is live the outline, cross-links, and node/link counts are
-# hidden: they are exact answers to most questions. The Buttons row lists
-# verbatim commands that work as-is in the text box / terminal.
+# While a challenge is live or awaiting next/restart/quit the outline,
+# cross-links, and node/link counts are hidden: they are exact answers
+# to most questions, including on a retry. The Buttons row and the UI
+# action deck are state-aware and list only verbatim lowercase commands
+# that work as-is in the text box / terminal in exactly this state.
 view : Model -> Str
 view = |model| {
-    playing = model.challenge_state == "playing"
+    playing = model.challenge_state != "off"
     tree_items = if playing {
         [Ui.item_text("(outline hidden during challenge)")]
     } else {
@@ -830,6 +897,44 @@ view = |model| {
     } else {
         "nodes=${U64.to_str(List.len(model.nodes))} links=${U64.to_str(List.len(model.links))}"
     }
+    actions = if model.challenge_state == "playing" {
+        [
+            Ui.action("hint", "hint", "hint"),
+            Ui.action("restart", "restart", "restart"),
+            Ui.action("check", "check", "check"),
+            Ui.action("quit", "quit", "quit"),
+            Ui.action("help", "help", "help"),
+        ]
+    } else if model.challenge_state == "won" or model.challenge_state == "lost" {
+        [
+            Ui.action("next", "next", "next"),
+            Ui.action("restart", "restart", "restart"),
+            Ui.action("check", "check", "check"),
+            Ui.action("quit", "quit", "quit"),
+            Ui.action("help", "help", "help"),
+        ]
+    } else if model.challenge_finished {
+        [
+            Ui.action("add", "addnode", "add"),
+            Ui.action("link", "addcrosslink", "link"),
+            Ui.action("outline", "outline", "outline"),
+            Ui.action("check", "check", "check"),
+            Ui.action("reset", "reset", "reset"),
+            Ui.action("help", "help", "help"),
+            Ui.action("quit", "quit", "quit"),
+        ]
+    } else {
+        [
+            Ui.action("add", "addnode", "add"),
+            Ui.action("link", "addcrosslink", "link"),
+            Ui.action("challenge", "challenge", "challenge"),
+            Ui.action("outline", "outline", "outline"),
+            Ui.action("check", "check", "check"),
+            Ui.action("reset", "reset", "reset"),
+            Ui.action("help", "help", "help"),
+            Ui.action("quit", "quit", "quit"),
+        ]
+    }
     doc = Ui.doc(
         "Mind Map",
         Ui.document([
@@ -838,9 +943,10 @@ view = |model| {
                 Ui.section("Cross-Links", [Ui.list("unordered", link_items)]),
                 Ui.section("Challenge", [
                     Ui.list("unordered", [
-                        Ui.item_text("Buttons: challenge | hint | next | restart | check | quit | outline | help"),
+                        Ui.item_text(buttons_line(model)),
                         Ui.item_text(goal_line(model)),
                         Ui.item_text(danger_line(model)),
+                        Ui.item_text(score_line(model)),
                         Ui.item_text("Grade: ${grade_for_score(total_score(model))} (score ${U64.to_str(total_score(model))})"),
                         Ui.item_text(challenge_summary(model)),
                         Ui.item_text(challenge_prompt(model)),
@@ -852,20 +958,10 @@ view = |model| {
                 ),
             ]),
         ]),
-        [
-            Ui.action("add", "add_node", "Add Node"),
-            Ui.action("link", "add_link", "Cross-Link"),
-            Ui.action("challenge", "challenge", "Challenge"),
-            Ui.action("hint", "hint", "Hint"),
-            Ui.action("next", "next", "Next"),
-            Ui.action("restart", "restart", "Restart"),
-            Ui.action("check", "check", "Check"),
-            Ui.action("quit", "quit", "Quit"),
-        ],
+        actions,
     )
     Ui.render_json(doc)
 }
-
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
@@ -889,7 +985,9 @@ encode_doc = |model| {
     # Seeds 0/1 are the legacy sequence and encode byte-identically to the
     # previous snapshot format; only a rotating seed adds its segment.
     seed_j = if model.challenge_seed > 1 { ",\"challenge_seed\":${U64.to_str(model.challenge_seed)}" } else { "" }
-    "{\"root\":${Line.json_quote(model.root)},\"nodes\":[${nodes_j}],\"cross_links\":[${links_j}],\"outcome\":${Line.json_quote(model.outcome)},\"challenge_state\":${Line.json_quote(model.challenge_state)},\"challenge_round\":${U64.to_str(model.challenge_round)},\"score\":${U64.to_str(total_score(model))},\"challenge_score\":${U64.to_str(model.challenge_score)},\"banked_score\":${U64.to_str(model.banked_score)},\"lives\":${U64.to_str(model.challenge_lives)},\"streak\":${U64.to_str(model.challenge_streak)},\"challenge_progress\":${U64.to_str(model.challenge_progress)},\"challenge_hint_used\":${hint_used_j},\"challenge_hint_debt\":${U64.to_str(model.challenge_hint_debt)}${seed_j}}"
+    attempt_j = if model.challenge_attempt > 0 { ",\"challenge_attempt\":${U64.to_str(model.challenge_attempt)}" } else { "" }
+    finished_j = if model.challenge_finished { ",\"challenge_finished\":true" } else { "" }
+    "{\"root\":${Line.json_quote(model.root)},\"nodes\":[${nodes_j}],\"cross_links\":[${links_j}],\"outcome\":${Line.json_quote(model.outcome)},\"challenge_state\":${Line.json_quote(model.challenge_state)},\"challenge_round\":${U64.to_str(model.challenge_round)},\"score\":${U64.to_str(total_score(model))},\"challenge_score\":${U64.to_str(model.challenge_score)},\"banked_score\":${U64.to_str(model.banked_score)},\"lives\":${U64.to_str(model.challenge_lives)},\"streak\":${U64.to_str(model.challenge_streak)},\"challenge_progress\":${U64.to_str(model.challenge_progress)},\"challenge_hint_used\":${hint_used_j},\"challenge_hint_debt\":${U64.to_str(model.challenge_hint_debt)}${seed_j}${attempt_j}${finished_j}}"
 }
 
 encode_node : Node -> Str
@@ -924,14 +1022,16 @@ restore = |text| match RocJson.decode(text) {
                 stdio_reply: "READY mind-map",
                 challenge_state: decode_challenge_state(RocJson.get_string_or(doc, "challenge_state", "")),
                 challenge_round: clamp_u64(u64_field_or(doc, "challenge_round", 1), 1, 1000),
-                challenge_score: clamp_u64(u64_field_or(doc, "challenge_score", 0), 0, 1000000),
-                banked_score: clamp_u64(u64_field_or(doc, "banked_score", 0), 0, 1000000),
+                challenge_score: clamp_u64(u64_field_or(doc, "challenge_score", 0), 0, 1000000000000),
+                banked_score: clamp_u64(u64_field_or(doc, "banked_score", 0), 0, 1000000000000),
                 challenge_lives: clamp_u64(u64_field_or(doc, "lives", 3), 0, 1000),
                 challenge_streak: clamp_u64(u64_field_or(doc, "streak", 0), 0, 1000000),
                 challenge_progress: clamp_u64(u64_field_or(doc, "challenge_progress", 0), 0, 1000000),
                 challenge_hint_used: RocJson.get_bool_or(doc, "challenge_hint_used", Bool.False),
                 challenge_hint_debt: clamp_u64(u64_field_or(doc, "challenge_hint_debt", 0), 0, 1000000),
                 challenge_seed: u64_field_or(doc, "challenge_seed", 0),
+                challenge_attempt: clamp_u64(u64_field_or(doc, "challenge_attempt", 0), 0, 1000000),
+                challenge_finished: RocJson.get_bool_or(doc, "challenge_finished", Bool.False),
             })
         }
     }
@@ -949,14 +1049,11 @@ valid_links = |nodes, links|
 
 valid_outcome : Str -> Str
 valid_outcome = |outcome|
-    if outcome == "init" or outcome == "linked" or outcome == "moved" or outcome == "renamed" or outcome == "added" or outcome == "refused" or outcome == "refused-cycle" or outcome == "challenge" or outcome == "challenge-correct" or outcome == "challenge-wrong" or outcome == "challenge-won" or outcome == "challenge-lost" or outcome == "challenge-hint" or outcome == "challenge-next" or outcome == "challenge-restart" or outcome == "challenge-quit" {
+    if outcome == "init" or outcome == "linked" or outcome == "moved" or outcome == "renamed" or outcome == "added" or outcome == "refused" or outcome == "refused-cycle" or outcome == "challenge" or outcome == "challenge-correct" or outcome == "challenge-wrong" or outcome == "challenge-won" or outcome == "challenge-lost" or outcome == "challenge-hint" or outcome == "challenge-next" or outcome == "challenge-restart" or outcome == "challenge-quit" or outcome == "outline" or outcome == "help" {
         outcome
     } else {
         "init"
     }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 # Longest streak earnable by this point: every goal before this round,
 # plus this round's progress.
@@ -968,17 +1065,33 @@ streak_cap = |round, progress|
         progress + 3 * (round - 1) + ((round - 1) * round) / 2
     }
 
-score_cap : U64, U64, U64 -> U64
-score_cap = |round, progress, streak| progress * (10 * round + 5 * streak + 5)
+# Exact maximum round score: the entering streak can be at most every
+# goal before this round, and each correct answer then adds 10*round
+# plus 5 per streak step (hint debt only ever lowers the total).
+max_round_score : U64, U64 -> U64
+max_round_score = |round, progress| {
+    entering = streak_cap(round, 0)
+    triangular = if progress <= 1 { 0 } else { (progress * (progress - 1)) / 2 }
+    progress * 10 * round + 5 * (progress * entering + triangular)
+}
 
-# Banked points come from won rounds before this one; round 1 also allows
-# one won round's worth for legacy snapshots that banked on quit.
-banked_cap : U64, U64 -> U64
-banked_cap = |round, streak|
+# Banked points are exactly the won rounds before this one. Round 1
+# allows one won round's worth only while idle, for legacy snapshots
+# that banked on quit without advancing the round.
+banked_cap : U64, Str -> U64
+banked_cap = |round, state|
     if round <= 1 {
-        score_cap(1, goal_for_round(1), goal_for_round(1))
+        if state == "off" { max_round_score(1, goal_for_round(1)) } else { 0 }
     } else {
-        (round - 1) * goal_for_round(round) * (10 * round + 5 * streak)
+        sum_banked(1, round, 0)
+    }
+
+sum_banked : U64, U64, U64 -> U64
+sum_banked = |round, upto, acc|
+    if round >= upto {
+        acc
+    } else {
+        sum_banked(round + 1, upto, acc + max_round_score(round, goal_for_round(round)))
     }
 
 # Force the challenge fields into a state the game can actually reach:
@@ -990,7 +1103,7 @@ banked_cap = |round, streak|
 normalize_challenge : Model -> Model
 normalize_challenge = |model| {
     goal = goal_for_round(model.challenge_round)
-    progress = min_u64(model.challenge_progress, goal)
+    progress = RocNum.min_u64(model.challenge_progress, goal)
     state = if model.challenge_state == "playing" and progress >= goal {
         "won"
     } else if model.challenge_state == "playing" and model.challenge_lives == 0 {
@@ -1010,7 +1123,7 @@ normalize_challenge = |model| {
     streak = if state == "lost" {
         0
     } else {
-        min_u64(model.challenge_streak, streak_cap(model.challenge_round, kept_progress))
+        RocNum.min_u64(model.challenge_streak, streak_cap(model.challenge_round, kept_progress))
     }
     lives = if state == "lost" {
         0
@@ -1022,13 +1135,14 @@ normalize_challenge = |model| {
     {
         ..model,
         challenge_state: state,
-        challenge_score: if state == "off" { 0 } else { min_u64(model.challenge_score, score_cap(model.challenge_round, kept_progress, streak_cap(model.challenge_round, kept_progress))) },
-        banked_score: min_u64(model.banked_score, banked_cap(model.challenge_round, streak_cap(model.challenge_round, kept_progress))),
+        challenge_score: if state == "off" { 0 } else { RocNum.min_u64(model.challenge_score, max_round_score(model.challenge_round, kept_progress)) },
+        banked_score: RocNum.min_u64(model.banked_score, banked_cap(model.challenge_round, state)),
         challenge_lives: lives,
         challenge_streak: streak,
         challenge_progress: kept_progress,
         challenge_hint_used: if state == "playing" { model.challenge_hint_used } else { Bool.False },
-        challenge_hint_debt: min_u64(model.challenge_hint_debt, hint_cost(model)),
+        challenge_hint_debt: RocNum.min_u64(model.challenge_hint_debt, hint_cost(model)),
+        challenge_finished: model.challenge_finished and state == "off" and model.challenge_round >= 1000,
     }
 }
 
@@ -1328,8 +1442,9 @@ expect {
     and won.challenge_state == "won" and won.challenge_score == 70
     and won.challenge_streak == 4 and won.challenge_lives == 3
     and Str.contains(stdio_view(won), "WIN")
-    and Str.contains(view(won), "Buttons: challenge | hint | next | restart | check | quit | outline | help")
-    and Str.contains(view(won), "Goal: 4 correct answers in round 1")
+    and Str.contains(view(won), "Buttons: next | restart | check | quit | help")
+    and Str.contains(view(won), "GOAL: 4 correct answers in round 1")
+    and Str.contains(view(won), "SCORE: 70")
     and Str.contains(view(won), "Grade: C")
     and Str.contains(view(won), "goal=4")
     and Str.contains(view(won), "score=70")
@@ -1357,10 +1472,10 @@ expect {
     lost = stdio_update(w2, "answer 999")
     after = stdio_update(lost, "answer 4")
     next = stdio_update(lost, "next")
-    r1 = stdio_update(next, "answer 4")
-    r2 = stdio_update(r1, "answer R")
+    r1 = stdio_update(next, "answer R")
+    r2 = stdio_update(r1, "answer 3")
     r3 = stdio_update(r2, "answer 3")
-    retry_won = stdio_update(r3, "answer 3")
+    retry_won = stdio_update(r3, "answer 1")
     early_next.outcome == "refused" and early_next.challenge_state == "playing"
     and w1.challenge_lives == 2 and w1.challenge_streak == 0
     and w2.challenge_lives == 1
@@ -1373,6 +1488,8 @@ expect {
     and next.challenge_score == 0 and next.challenge_progress == 0
     and Str.contains(stdio_view(next), "goal=4")
     and Str.contains(stdio_view(next), "retry same round")
+    and next.challenge_attempt == 1
+    and Str.contains(stdio_view(next), "parent id of node Q")
     and retry_won.challenge_state == "won" and retry_won.challenge_score == 70
 }
 
@@ -1448,7 +1565,7 @@ expect {
 expect {
     hinted = stdio_update(stdio_update(init(1), "challenge"), "hint")
     restarted = stdio_update(hinted, "restart")
-    answered = stdio_update(restarted, "answer 4")
+    answered = stdio_update(restarted, "answer R")
     earned = stdio_update(stdio_update(init(1), "challenge"), "answer 4")
     lost = stdio_update(stdio_update(stdio_update(earned, "answer 999"), "answer 999"), "answer 999")
     retried = stdio_update(lost, "next")
@@ -1509,9 +1626,10 @@ expect {
     and renamed.outcome == "refused" and added.outcome == "refused"
     and linked.outcome == "refused" and reparented.outcome == "refused"
     and List.len(added.nodes) == 4 and List.len(linked.links) == 0
-    and Str.contains(view(started), "Buttons: challenge")
-    and Str.contains(view(started), "Goal:")
-    and Str.contains(view(started), "Danger:")
+    and Str.contains(view(started), "Buttons: hint | restart | check | quit | help")
+    and Str.contains(view(started), "GOAL:")
+    and Str.contains(view(started), "DANGER:")
+    and Str.contains(view(started), "SCORE: 0")
     and Str.contains(view(started), "Grade:")
     and !Str.contains(view(started), "Q:Projects")
     and !Str.contains(view(started), "nodes=4")
@@ -1541,11 +1659,11 @@ expect {
     score_only = restore("{\"root\":\"R\",\"nodes\":[{\"id\":\"R\",\"name\":\"Root\",\"parent\":null,\"position\":[1,0]}],\"score\":999999,\"challenge_state\":\"playing\",\"challenge_score\":0,\"banked_score\":0}")
     restored.challenge_state == "won" and restored.challenge_progress == 4
     and restored.challenge_lives == 1 and restored.challenge_streak == 4
-    and restored.challenge_score == 140 and restored.banked_score == 140
+    and restored.challenge_score == 70 and restored.banked_score == 0
     and restored.challenge_hint_debt == 5 and restored.outcome == "init"
     and List.len(restored.links) == 1
     and dead.challenge_state == "lost" and dead.challenge_lives == 0
-    and dead.challenge_streak == 0 and dead.challenge_score == 20
+    and dead.challenge_streak == 0 and dead.challenge_score == 10
     and dead.challenge_hint_debt == 5
     and total_score(score_only) == 0 and score_only.challenge_state == "playing"
 }
@@ -1566,3 +1684,130 @@ expect {
 }
 
 expect restore(snapshot(init(1766560007919))).challenge_seed == 1766560007919
+
+# Buttons are verbatim and state-aware (no dead or capitalised entries),
+# junk is a loud ERR with zero game-state change, and the deck kinds
+# outline/help/reset work through JSON exactly as in the terminal.
+expect {
+    off = init(1)
+    playing = stdio_update(off, "challenge")
+    won = stdio_update(stdio_update(stdio_update(stdio_update(off, "challenge"), "answer 4"), "answer R"), "answer 3")
+    won_done = stdio_update(won, "answer 3")
+    lost = stdio_update(stdio_update(stdio_update(playing, "answer 999"), "answer 999"), "answer 999")
+    junk = stdio_update(playing, "frobnicate")
+    json_junk = update(playing, 1, "{\"kind\":\"Frobnicate\"}")
+    json_outline_off = update(off, 1, "{\"kind\":\"Outline\"}")
+    json_outline_live = update(playing, 1, "{\"kind\":\"Outline\"}")
+    json_help = update(playing, 1, "{\"kind\":\"Help\"}")
+    grown = update(off, 1, "{\"kind\":\"AddNode\",\"id\":\"X\",\"name\":\"Branch\",\"parent\":\"R\",\"x\":4,\"y\":2}")
+    json_reset = update(grown, 1, "{\"kind\":\"Reset\"}")
+    Str.contains(view(off), "Buttons: challenge | outline | check | reset | help | quit")
+    and Str.contains(view(playing), "Buttons: hint | restart | check | quit | help")
+    and Str.contains(view(won_done), "Buttons: next | restart | check | quit | help")
+    and Str.contains(view(lost), "Buttons: next | restart | check | quit | help")
+    and Str.starts_with(stdio_view(junk), "ERR:")
+    and junk.challenge_state == "playing" and junk.challenge_score == 0
+    and junk.challenge_progress == 0 and junk.challenge_lives == 3
+    and List.len(junk.nodes) == 4
+    and json_junk.outcome == "refused" and json_junk.challenge_state == "playing"
+    and json_outline_off.outcome == "outline" and json_outline_live.outcome == "refused"
+    and json_help.outcome == "help" and json_help.challenge_state == "playing"
+    and List.len(grown.nodes) == 5 and List.len(json_reset.nodes) == 4
+}
+
+# Won/lost states are not an oracle either: the outline and exact counts
+# stay hidden until quit/next/restart, so a retry cannot be pre-read.
+expect {
+    won = stdio_update(stdio_update(stdio_update(stdio_update(init(1), "challenge"), "answer 4"), "answer R"), "answer 3")
+    won_done = stdio_update(won, "answer 3")
+    lost = stdio_update(stdio_update(stdio_update(stdio_update(init(1), "challenge"), "answer 999"), "answer 999"), "answer 999")
+    Str.starts_with(stdio_view(stdio_update(won_done, "outline")), "ERR:")
+    and Str.starts_with(stdio_view(stdio_update(lost, "outline")), "ERR:")
+    and !Str.contains(view(won_done), "Q:Projects")
+    and !Str.contains(view(lost), "Q:Projects")
+    and !Str.contains(view(won_done), "nodes=4")
+    and Str.contains(view(lost), "nodes=?")
+    and update(won_done, 1, "{\"kind\":\"Outline\"}").outcome == "refused"
+}
+
+# Quit-then-reset cannot wipe hint debt or banked progression: reset
+# restores the map only, and the rotated retry still pays the debt.
+expect {
+    hinted = stdio_update(stdio_update(init(1), "challenge"), "hint")
+    quit = stdio_update(hinted, "quit")
+    reset = stdio_update(quit, "reset")
+    replay = stdio_update(reset, "challenge")
+    answered = stdio_update(replay, "answer R")
+    won = stdio_update(stdio_update(stdio_update(stdio_update(init(1), "challenge"), "answer 4"), "answer R"), "answer 3")
+    banked = stdio_update(stdio_update(won, "answer 3"), "quit")
+    reset_banked = stdio_update(banked, "reset")
+    round2 = stdio_update(reset_banked, "challenge")
+    round2_answered = stdio_update(round2, "answer R")
+    reset.challenge_state == "off" and List.len(reset.nodes) == 4
+    and reset.challenge_hint_debt == 5 and reset.challenge_attempt == 1
+    and reset.challenge_round == 1 and reset.banked_score == 0
+    and Str.contains(stdio_view(replay), "parent id of node Q")
+    and answered.challenge_score == 5 and answered.challenge_hint_debt == 0
+    and reset_banked.banked_score == 70 and reset_banked.challenge_round == 2
+    and reset_banked.challenge_streak == 4
+    and round2.challenge_round == 2 and round2_answered.challenge_score == 40
+}
+
+# Winning round 1000 finishes the challenge for good: next/quit bank it,
+# challenge/reset/snapshot-restore cannot resurrect the richest round,
+# and a forged finished flag below round 1000 is normalized away.
+expect {
+    champion = { ..initial, challenge_state: "won", challenge_round: 1000, challenge_progress: 1003, challenge_score: 12345, banked_score: 999, challenge_streak: 50 }
+    finished = next_challenge(champion)
+    quit_finished = quit_challenge(champion)
+    refused = stdio_update(finished, "challenge")
+    reset = stdio_update(finished, "reset")
+    restored = restore(snapshot(finished))
+    forged = restore(snapshot({ ..initial, challenge_finished: Bool.True }))
+    finished.challenge_state == "off" and finished.challenge_finished
+    and finished.banked_score == 13344 and finished.challenge_score == 0
+    and quit_finished.challenge_finished and quit_finished.banked_score == 13344
+    and Str.starts_with(stdio_view(refused), "ERR:")
+    and refused.challenge_state == "off"
+    and Str.contains(view(finished), "Buttons: outline | check | reset | help | quit")
+    and reset.challenge_finished and reset.banked_score == 13344
+    and reset.challenge_round == 1000
+    and Str.contains(snapshot(finished), "challenge_finished")
+    and restored.challenge_finished and restored.banked_score == 13344
+    and !forged.challenge_finished
+}
+
+# Every grade S-F is reachable, and S is earned in real play: round 1's
+# 70 is banked by `next` into round 2, round 2 adds 250 unbanked (so
+# banked is still 70 at the win), and `next` banks it for 320; then
+# round 3 (goal 6, entering streak 9) scores
+# 75+80+85+90+95+100 = 525 for a total of 845.
+expect {
+    r1 = stdio_update(stdio_update(stdio_update(stdio_update(stdio_update(init(1), "challenge"), "answer 4"), "answer R"), "answer 3"), "answer 3")
+    r2_start = stdio_update(r1, "next")
+    r2 = stdio_update(stdio_update(stdio_update(stdio_update(stdio_update(r2_start, "answer R"), "answer 3"), "answer 3"), "answer 1"), "answer 0")
+    r3_start = stdio_update(r2, "next")
+    r3 = stdio_update(stdio_update(stdio_update(stdio_update(stdio_update(stdio_update(r3_start, "answer 3"), "answer 3"), "answer 1"), "answer 0"), "answer 4"), "answer R")
+    grade_for_score(0) == "F" and grade_for_score(1) == "D"
+    and grade_for_score(70) == "C" and grade_for_score(150) == "B"
+    and grade_for_score(300) == "A" and grade_for_score(500) == "S"
+    and r2.banked_score == 70 and r2.challenge_score == 250
+    and r3_start.banked_score == 320 and r3_start.challenge_round == 3
+    and r3.challenge_state == "won" and r3.challenge_score == 525
+    and total_score(r3) == 845 and grade_for_score(total_score(r3)) == "S"
+    and Str.contains(view(r3), "SCORE: 845")
+}
+
+# The attempt rotation persists additively in snapshots (legacy/idle
+# snapshots stay byte-identical) and a forged attempt is clamped.
+expect {
+    quit = stdio_update(stdio_update(stdio_update(init(1), "challenge"), "hint"), "quit")
+    restored = restore(snapshot(quit))
+    forged = restore(snapshot({ ..initial, challenge_attempt: 999999999 }))
+    Str.contains(snapshot(quit), "\"challenge_attempt\":1")
+    and !Str.contains(snapshot(init(1)), "challenge_attempt")
+    and !Str.contains(snapshot(init(1)), "challenge_finished")
+    and restored.challenge_attempt == 1 and restored.challenge_hint_debt == 5
+    and restored.challenge_state == "off" and restored.banked_score == 0
+    and forged.challenge_attempt == 1000000
+}

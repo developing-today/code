@@ -37,7 +37,13 @@ Snippet : { hash : Str, text : List(Str), lang : Str, at : U64, ttl : U64 }
 ## accepted commands, which are the snapshot. The arcade challenge overlays
 ## the tool: `game` is 0 off, 1 playing, 2 won and 3 lost; `round` is 1 to 5
 ## while playing, `level` rises on `next` after a win, and `hinted` records
-## whether this round's paid hint was bought.
+## whether this round's paid hint was bought. `seed_off` (from the init seed),
+## `runs` and `variant` rotate each fresh run's numbers and answer positions
+## so a restart/quit/reset cannot replay a memorised or oracle-eliminated
+## question; `faults` counts this run's wrong guesses plus bought hints for
+## the S-F grade, `start_score` is the score the run began with, and
+## `pending`/`has_pending` carry a snapshot-encoded variant into `restore`
+## only (never set by a typed command).
 Model : {
     clock : U64,
     draft : List(Str),
@@ -55,6 +61,13 @@ Model : {
     level : U64,
     wrong : U64,
     hinted : Bool,
+    seed_off : U64,
+    runs : U64,
+    variant : U64,
+    faults : U64,
+    start_score : U64,
+    pending : U64,
+    has_pending : Bool,
 }
 
 title = "Pastebin & Snippet Share"
@@ -87,15 +100,15 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 init : U64 -> Model
-init = |_seed| { clock: 0, draft: [], snippets: [], mode: 0, a: "", b: "", log: [], message: help, ok: Bool.True, game: 0, round: 0, score: 0, lives: 0, level: 0, wrong: 0, hinted: Bool.False }
+init = |seed| { clock: 0, draft: [], snippets: [], mode: 0, a: "", b: "", log: [], message: help, ok: Bool.True, game: 0, round: 0, score: 0, lives: 0, level: 0, wrong: 0, hinted: Bool.False, seed_off: seed % 89, runs: 0, variant: 0, faults: 0, start_score: 0, pending: 0, has_pending: Bool.False }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, 200) {
     TooLong => { ..model, ok: Bool.False, message: "Use at most 200 UTF-8 bytes. Enter help for an example." }
     Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
     Help => { ..model, ok: Bool.True, message: "${more} ${help}" }
-    Reset => init(0)
-    Example => if model.game != 0 { Commands.fail(model, "The pastebin is locked during the challenge. Enter quit to leave it first; reset abandons the run.") } else { example(model) }
+    Reset => { ..init(0), seed_off: model.seed_off, runs: model.runs, variant: model.variant }
+    Example => if model.game != 0 { Commands.fail(model, "ERROR: The pastebin is locked during the challenge. Enter quit to leave it first; reset abandons the run.") } else { example(model) }
     Submit(words) => apply(model, words, raw)
 }
 
@@ -103,7 +116,7 @@ example_commands : List(Str)
 example_commands = ["line fn main() {", "line     println!(\"hello\");", "line }", "paste lang rust ttl 60"]
 
 example : Model -> Model
-example = |_model| List.fold(example_commands, init(0), |m, command| update(m, 1, command))
+example = |model| List.fold(example_commands, { ..init(0), seed_off: model.seed_off, runs: model.runs, variant: model.variant }, |m, command| update(m, 1, command))
 
 # --- text helpers --------------------------------------------------------------------
 
@@ -370,7 +383,7 @@ lines = |model| if model.game != 0 { challenge_lines(model) } else match model.m
         }
     }
     _ => [
-        "Arcade challenge: Lease Runner. Recover 5 snippets over 5 escalating rounds; wrong guesses cost integrity.",
+        "Arcade challenge: Lease Runner. GOAL: recover 5 snippets over 5 escalating rounds. DANGER: wrong guesses cost score and integrity; 3 wrong ends the run.",
         "Buttons: challenge | example | help",
     ]
 }
@@ -384,16 +397,41 @@ lines = |model| if model.game != 0 { challenge_lines(model) } else match model.m
 ## guess pays the round's points, a wrong guess costs 25 score and 1 of 3
 ## integrity, and losing all integrity loses the run. One hint per round
 ## costs score and is refused when the score cannot pay it. Restart resets
-## the score, so there is nothing to farm; `next` after a win carries the
-## score into a harder level with shifted numbers. Every accepted move is
-## logged, so a snapshot can only replay moves actually made: a forged
-## snapshot cannot inject score, and any refused move in it restores the
-## empty pastebin (see `restore`).
+## the score and rotates the question variant (seeded at init, advanced on
+## every restart and re-entry, preserved across reset/example), so neither
+## score nor an eliminated/memorised answer can be farmed; `next` after a
+## win carries the score into a harder level (bigger points, hint cost and
+## wrong-guess penalty). Faults (wrong guesses + hints) set an S-C win
+## grade; a loss grades D/E/F by the round reached. Every accepted move is
+## logged, fresh starts with a non-zero variant as `challenge#N` /
+## `restart#N` / `next#N`, so a snapshot can only replay moves actually
+## made: a forged snapshot cannot inject score (a forged variant is a
+## reachable seeded/restarted state and still has to be played), legacy
+## plain entries replay their original variant, and any refused move in a
+## snapshot restores the empty pastebin (see `restore`).
 
 Question : { prompt : List(Str), options : List(Str), answer : U64, hint : Str, points : U64 }
 
 hint_cost : Model -> U64
-hint_cost = |model| 25 + 5 * (if model.level == 0 { 1 } else if model.level > 5 { 5 } else { model.level })
+hint_cost = |model| 25 + 5 * (if model.level == 0 { 1 } else { model.level })
+
+wrong_cost : Model -> U64
+wrong_cost = |model| 20 + 5 * (if model.level == 0 { 1 } else { model.level })
+
+## S-C for a win by faults, D-F for a loss by round reached; while playing
+## this is the win grade still on pace.
+grade : Model -> Str
+grade = |model| if model.game == 3 {
+    if model.round >= 4 { "D" } else if model.round >= 2 { "E" } else { "F" }
+} else if model.faults == 0 {
+    "S"
+} else if model.faults <= 1 {
+    "A"
+} else if model.faults <= 2 {
+    "B"
+} else {
+    "C"
+}
 
 make_question : List(Str), List(Str), Str, U64, U64 -> Question
 make_question = |prompt, base, hint, points, shift| {
@@ -409,13 +447,13 @@ numbers = |values| List.map(values, |n| n.to_str())
 
 question : Model -> Question
 question = |model| {
-    v = if model.level == 0 { 0 } else { (model.level - 1) % 4 }
+    v = ((if model.level == 0 { 0 } else { model.level - 1 }) + model.variant) % 4
     bonus = if model.level <= 1 { 0 } else { (model.level - 1) * 25 }
-    shift = model.round + v
+    shift = model.round + v + model.variant
     match model.round {
         1 => {
             stored = 5 + v * 3
-            elapsed = 31 + v * 6
+            elapsed = 31 + (v * 6 + model.variant) % 20
             remaining = 60 - elapsed
             prompt = [
                 "A snippet was stored at minute ${stored.to_str()} with a 60-minute lease. It is now minute ${(stored + elapsed).to_str()}.",
@@ -424,8 +462,8 @@ question = |model| {
             make_question(prompt, numbers([remaining, elapsed, 60]), "The lease ends at stored minute + 60; subtract the current minute.", 100 + bonus, shift)
         }
         2 => {
-            filler = Str.repeat("x", 4 + v)
-            bytes = 10 + v
+            bytes = 10 + (v + model.variant) % 9
+            filler = Str.repeat("x", bytes - 6)
             prompt = [
                 "Snippet lines:",
                 "  paste",
@@ -435,8 +473,8 @@ question = |model| {
             make_question(prompt, numbers([bytes, bytes + 1, bytes - 1, bytes + 4]), "Count both lines, then add exactly one byte for the joining newline.", 150 + bonus, shift)
         }
         3 => {
-            total = 5 + v
-            added = 2 + v
+            total = 5 + (v + model.variant) % 6
+            added = 2 + (v + model.variant) % 4
             answer = total - 2 + added
             rows = List.concat(
                 List.concat(
@@ -454,7 +492,7 @@ question = |model| {
         4 => {
             names = ["alpha", "bravo", "charlie", "delta"]
             stored_at = [12, 4, 30, 0]
-            leases = [48, 51, 31, 70]
+            leases = [48 + model.variant % 5, 51, 31 + model.variant % 3, 70]
             rows = List.map_with_index(names, |name, i| {
                 at = (List.get(stored_at, i) ?? 0) + v * 2
                 ttl = List.get(leases, i) ?? 0
@@ -464,8 +502,8 @@ question = |model| {
             make_question(prompt, ["bravo", "alpha", "charlie", "delta"], "Add stored minute + lease for each snippet and take the smallest end minute.", 250 + bonus, shift)
         }
         _ => {
-            wait = 8 + v * 3
-            room = 3 + v
+            wait = 8 + (v * 3 + model.variant) % 10
+            room = 1 + wait / 3
             offsets = Str.join_with(numbers(List.map(seq(5), |i| 3 + i * 3)), ", ")
             prompt = [
                 "DANGER: the pastebin holds 19 live snippets and the cap is 20.",
@@ -482,14 +520,16 @@ challenge_lines = |model| {
     if model.game == 2 {
         [
             "ARCADE CHALLENGE - Lease Runner, level ${model.level.to_str()}: YOU WIN",
-            "Goal complete: all 5 snippets recovered. Final score ${model.score.to_str()}, integrity ${model.lives.to_str()}/3.",
-            "Buttons: next | restart | quit",
-            "Text commands work the same: next for a harder level (score carries), restart to replay this level from 50, quit to unlock the pastebin.",
+            "GOAL complete: all 5 snippets recovered. Final score ${model.score.to_str()} (run started at ${model.start_score.to_str()}), integrity ${model.lives.to_str()}/3, faults ${model.faults.to_str()}. Grade: ${grade(model)}",
+            "DANGER: cleared for this level; next raises points, hint cost and the wrong-guess penalty.",
+            if model.level >= 20 { "Buttons: restart | quit" } else { "Buttons: next | restart | quit" },
+            if model.level >= 20 { "Text commands work the same: restart to replay this level from 50, quit to unlock the pastebin." } else { "Text commands work the same: next for a harder level (score carries), restart to replay this level from 50, quit to unlock the pastebin." },
         ]
     } else if model.game == 3 {
         [
             "ARCADE CHALLENGE - Lease Runner, level ${model.level.to_str()}: GAME OVER",
-            "Integrity ran out in round ${model.round.to_str()}/5. Final score ${model.score.to_str()}. The answer stays sealed.",
+            "GOAL failed: integrity ran out in round ${model.round.to_str()}/5. Final score ${model.score.to_str()}, faults ${model.faults.to_str()}. Grade: ${grade(model)}. The answer stays sealed.",
+            "DANGER: integrity 0/3 - restart rotates to fresh numbers, so eliminated options do not carry over.",
             "Buttons: restart | quit",
             "Text commands work the same: restart to replay this level from 50, quit to unlock the pastebin.",
         ]
@@ -500,16 +540,17 @@ challenge_lines = |model| {
         } else if model.round == 5 {
             "DANGER: final round - the last lease is about to end."
         } else {
-            "Lease stable. Wrong guess: -25 score, -1 integrity."
+            "DANGER: wrong guess costs ${wrong_cost(model).to_str()} score and 1 integrity; hint costs ${hint_cost(model).to_str()}."
         }
         head = [
             "ARCADE CHALLENGE - Lease Runner, level ${model.level.to_str()}",
-            "Goal: recover all 5 snippets by answering each round before integrity runs out.",
-            "Round ${model.round.to_str()}/5  Score ${model.score.to_str()}  Integrity ${model.lives.to_str()}/3  Hint cost ${hint_cost(model).to_str()}",
+            "GOAL: recover all 5 snippets by answering each round before integrity runs out.",
+            "Round ${model.round.to_str()}/5  Score ${model.score.to_str()}  Integrity ${model.lives.to_str()}/3  Hint cost ${hint_cost(model).to_str()}  Faults ${model.faults.to_str()}  Grade pace ${grade(model)}",
             danger,
         ]
         options = List.map_with_index(q.options, |option, i| "${(i + 1).to_str()}) ${option}")
-        buttons = Str.join_with(List.concat(List.map(seq(List.len(q.options)), |i| "guess ${(i + 1).to_str()}"), ["hint", "restart", "quit"]), " | ")
+        extras = if model.hinted or model.score < hint_cost(model) { ["restart", "quit"] } else { ["hint", "restart", "quit"] }
+        buttons = Str.join_with(List.concat(List.map(seq(List.len(q.options)), |i| "guess ${(i + 1).to_str()}"), extras), " | ")
         tail = List.concat(
             if model.hinted { ["Hint bought: ${q.hint}"] } else { [] },
             ["Buttons: ${buttons}", "Text: guess <number> takes the same path as the buttons."],
@@ -524,9 +565,10 @@ is_game_command = |word| word == "challenge" or word == "guess" or word == "hint
 is_tool_command : Str -> Bool
 is_tool_command = |word| word == "line" or word == "draft" or word == "clear" or word == "paste" or word == "get" or word == "raw" or word == "diff" or word == "list" or word == "wait"
 
-fresh_run : Model, U64, U64, Str, Str -> Model
-fresh_run = |model, level, score, entry, message| {
-    { ..model, game: 1, round: 1, score, lives: 3, level, wrong: 0, hinted: Bool.False, log: logged(model, entry), ok: Bool.True, message }
+fresh_run : Model, U64, U64, Str, U64, Str -> Model
+fresh_run = |model, level, score, base, variant, message| {
+    entry = if variant == 0 { base } else { "${base}#${variant.to_str()}" }
+    { ..model, game: 1, round: 1, score, lives: 3, level, wrong: 0, hinted: Bool.False, runs: model.runs + 1, variant, faults: 0, start_score: score, pending: 0, has_pending: Bool.False, log: logged(model, entry), ok: Bool.True, message }
 }
 
 challenge_apply : Model, Str, List(Str) -> Model
@@ -535,17 +577,17 @@ challenge_apply = |model, command, words| {
     level = if model.level == 0 { 1 } else { model.level }
     if command == "challenge" {
         if count != 1 {
-            Commands.fail(model, "Use challenge on its own to start Lease Runner.")
+            Commands.fail(model, "ERROR: Use challenge on its own to start Lease Runner.")
         } else if model.game != 0 {
-            Commands.fail(model, "A run is already live. Use guess <number>, hint, restart or quit.")
+            Commands.fail(model, "ERROR: A run is already live. Use guess <number>, hint, restart or quit.")
         } else {
-            fresh_run(model, level, 50, "challenge", "Lease Runner level ${level.to_str()}: recover all 5 snippets. Round 1 of 5 - guess the option number.")
+            fresh_run(model, level, 50, "challenge", if model.has_pending { model.pending } else if model.runs == 0 { model.seed_off } else { model.variant + 1 }, "Lease Runner level ${level.to_str()}: recover all 5 snippets. Round 1 of 5 - guess the option number.")
         }
     } else if command == "guess" {
         if model.game == 0 {
-            Commands.fail(model, "No run is live. Enter challenge to start Lease Runner.")
+            Commands.fail(model, "ERROR: No run is live. Enter challenge to start Lease Runner.")
         } else if model.game != 1 {
-            Commands.fail(model, "The run is over. Use next (after a win), restart or quit.")
+            Commands.fail(model, "ERROR: The run is over. Use next (after a win), restart or quit.")
         } else {
             q = question(model)
             pick = if count == 2 {
@@ -557,11 +599,11 @@ challenge_apply = |model, command, words| {
                 0
             }
             if pick < 1 or pick > List.len(q.options) {
-                Commands.fail(model, "Invalid guess: give a whole option number from 1 to ${List.len(q.options).to_str()}, e.g. guess 1. No integrity lost.")
+                Commands.fail(model, "ERROR: Invalid guess: give a whole option number from 1 to ${List.len(q.options).to_str()}, e.g. guess 1. No integrity lost.")
             } else if pick == q.answer {
                 won = model.round >= 5
                 message = if won {
-                    "Correct (+${q.points.to_str()}). All 5 snippets recovered - YOU WIN with ${(model.score + q.points).to_str()}. Enter next, restart or quit."
+                    "Correct (+${q.points.to_str()}). All 5 snippets recovered - YOU WIN with ${(model.score + q.points).to_str()}, grade ${grade({ ..model, game: 2 })}. Enter next, restart or quit."
                 } else {
                     "Correct (+${q.points.to_str()}). Snippet recovered; round ${(model.round + 1).to_str()} of 5."
                 }
@@ -578,13 +620,14 @@ challenge_apply = |model, command, words| {
                 }
             } else {
                 lives = if model.lives == 0 { 0 } else { model.lives - 1 }
-                score = if model.score >= 25 { model.score - 25 } else { 0 }
+                penalty = wrong_cost(model)
+                score = if model.score >= penalty { model.score - penalty } else { 0 }
                 message = if lives == 0 {
-                    "Wrong (-25, integrity 0/3). GAME OVER in round ${model.round.to_str()}; the answer stays sealed. Enter restart or quit."
+                    "Wrong (-${penalty.to_str()}, integrity 0/3). GAME OVER in round ${model.round.to_str()}, grade ${grade({ ..model, game: 3 })}; the answer stays sealed. Enter restart or quit."
                 } else if lives == 1 {
-                    "Wrong (-25, integrity 1/3). DANGER: one more wrong guess loses the run."
+                    "Wrong (-${penalty.to_str()}, integrity 1/3). DANGER: one more wrong guess loses the run."
                 } else {
-                    "Wrong (-25, integrity ${lives.to_str()}/3). The lease ticks on - guess again, or buy a hint."
+                    "Wrong (-${penalty.to_str()}, integrity ${lives.to_str()}/3). The lease ticks on - guess again, or buy a hint."
                 }
                 {
                     ..model,
@@ -592,6 +635,7 @@ challenge_apply = |model, command, words| {
                     score,
                     lives,
                     wrong: model.wrong + 1,
+                    faults: model.faults + 1,
                     log: logged(model, "guess ${pick.to_str()}"),
                     ok: Bool.True,
                     message,
@@ -600,16 +644,17 @@ challenge_apply = |model, command, words| {
         }
     } else if command == "hint" {
         if model.game != 1 or count != 1 {
-            Commands.fail(model, "Use hint on its own during a live round; it costs score.")
+            Commands.fail(model, "ERROR: Use hint on its own during a live round; it costs score.")
         } else if model.hinted {
-            Commands.fail(model, "This round's hint is already bought and shown. One hint per round.")
+            Commands.fail(model, "ERROR: This round's hint is already bought and shown. One hint per round.")
         } else if model.score < hint_cost(model) {
-            Commands.fail(model, "A hint costs ${hint_cost(model).to_str()} but your score is ${model.score.to_str()}; hints are never free. Earn score with a correct guess first.")
+            Commands.fail(model, "ERROR: A hint costs ${hint_cost(model).to_str()} but your score is ${model.score.to_str()}; hints are never free. Earn score with a correct guess first.")
         } else {
             q = question(model)
             {
                 ..model,
                 score: model.score - hint_cost(model),
+                faults: model.faults + 1,
                 hinted: Bool.True,
                 log: logged(model, "hint"),
                 ok: Bool.True,
@@ -618,27 +663,27 @@ challenge_apply = |model, command, words| {
         }
     } else if command == "next" {
         if count != 1 {
-            Commands.fail(model, "Use next on its own after a win.")
+            Commands.fail(model, "ERROR: Use next on its own after a win.")
         } else if model.game != 2 {
-            Commands.fail(model, "next is only for after a win. Finish the run, or use restart or quit.")
+            Commands.fail(model, "ERROR: next is only for after a win. Finish the run, or use restart or quit.")
         } else if level >= 20 {
-            Commands.fail(model, "Level 20 is the top of Lease Runner. Use restart or quit.")
+            Commands.fail(model, "ERROR: Level 20 is the top of Lease Runner. Use restart or quit.")
         } else {
-            fresh_run(model, level + 1, model.score, "next", "Lease Runner level ${(level + 1).to_str()}: score ${model.score.to_str()} carries over, numbers shift, hints cost more. Round 1 of 5.")
+            fresh_run(model, level + 1, model.score, "next", if model.has_pending { model.pending } else { model.variant }, "Lease Runner level ${(level + 1).to_str()}: score ${model.score.to_str()} carries over, numbers shift, hints cost more. Round 1 of 5.")
         }
     } else if command == "restart" {
         if count != 1 {
-            Commands.fail(model, "Use restart on its own to replay this level from 50.")
+            Commands.fail(model, "ERROR: Use restart on its own to replay this level from 50.")
         } else if model.game == 0 {
-            Commands.fail(model, "No run to restart. Enter challenge to start, or reset for the tool.")
+            Commands.fail(model, "ERROR: No run to restart. Enter challenge to start, or reset for the tool.")
         } else {
-            fresh_run(model, level, 50, "restart", "Lease Runner level ${level.to_str()} restarted from 50; the old score is gone. Round 1 of 5.")
+            fresh_run(model, level, 50, "restart", if model.has_pending { model.pending } else { model.variant + 1 }, "Lease Runner level ${level.to_str()} restarted from 50 with fresh numbers; the old score is gone. Round 1 of 5.")
         }
     } else if command == "quit" {
         if count != 1 {
-            Commands.fail(model, "Use quit on its own to leave the challenge.")
+            Commands.fail(model, "ERROR: Use quit on its own to leave the challenge.")
         } else if model.game == 0 {
-            Commands.fail(model, "You are not in the challenge; the pastebin is already unlocked.")
+            Commands.fail(model, "ERROR: You are not in the challenge; the pastebin is already unlocked.")
         } else {
             {
                 ..model,
@@ -653,9 +698,9 @@ challenge_apply = |model, command, words| {
             }
         }
     } else if is_tool_command(command) {
-        Commands.fail(model, "The pastebin is locked during the challenge, so ${command} cannot check an answer. Enter quit to unlock it; your snippets and draft are kept.")
+        Commands.fail(model, "ERROR: The pastebin is locked during the challenge, so ${command} cannot check an answer. Enter quit to unlock it; your snippets and draft are kept.")
     } else {
-        Commands.fail(model, "Unknown challenge command. Use guess <number>, hint, next, restart or quit.")
+        Commands.fail(model, "ERROR: Unknown challenge command. Use guess <number>, hint, next, restart or quit.")
     }
 }
 
@@ -826,7 +871,7 @@ apply = |model, words, raw| {
             { ..later, message: "Minute ${later.clock.to_str()}: ${plural(alive, "live snippet")}, ${dead.to_str()} gone." }
         }
     } else {
-        Commands.fail(model, more)
+        Commands.fail(model, "ERROR: ${more}")
     }
 }
 
@@ -837,17 +882,40 @@ known_word : Str -> Bool
 known_word = |word| is_view(word) or is_game_command(word) or word == "line" or word == "paste" or word == "wait" or word == "clear"
 
 ## Replays the logged commands; any refused or unknown command restores the
-## empty pastebin.
+## empty pastebin. A fresh-start entry may carry its variant as
+## `challenge#N` / `restart#N` / `next#N` (N capped, and only on those
+## commands); a legacy plain entry replays the variant it originally had,
+## so old snapshots restore to the same questions. Typed commands never
+## accept the `#N` form - it exists only in snapshots, and a forged N is
+## just a reachable seeded/restarted variant that still has to be played.
 restore : Str -> Model
 restore = |text| {
     if text == "" {
         init(0)
     } else {
         replayed = List.fold(Str.split_on(text, "\n"), { model: init(0), good: Bool.True }, |st, entry| {
-            if !st.good or !known_word(first_word(entry)) {
+            parts = Str.split_on(entry, "#")
+            base = List.first(parts) ?? ""
+            word = first_word(base)
+            fresh = word == "challenge" or word == "restart" or word == "next"
+            fresh_entry = fresh and (entry == word or (List.len(parts) == 2 and base == word))
+            encoded = if !fresh_entry {
+                { ok: Bool.True, variant: 0 }
+            } else if List.len(parts) == 1 {
+                { ok: Bool.True, variant: if word == "challenge" and st.model.runs == 0 { 0 } else { st.model.variant } }
+            } else if List.len(parts) == 2 {
+                match parse_count(List.get(parts, 1) ?? "") {
+                    Count(n) => { ok: n <= 1000000, variant: n }
+                    NotCount => { ok: Bool.False, variant: 0 }
+                }
+            } else {
+                { ok: Bool.False, variant: 0 }
+            }
+            if !st.good or !encoded.ok or !known_word(word) {
                 { model: st.model, good: Bool.False }
             } else {
-                next = update(st.model, 1, entry)
+                seeded = if fresh_entry { { ..st.model, seed_off: if word == "challenge" and st.model.runs == 0 { encoded.variant } else { st.model.seed_off }, pending: encoded.variant, has_pending: Bool.True } } else { st.model }
+                next = update(seeded, 1, base)
                 { model: next, good: next.ok }
             }
         })
@@ -951,7 +1019,7 @@ expect {
 expect {
     start = run(["challenge"])
     final = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1"])
-    Str.contains(view(start), "Goal: recover all 5 snippets")
+    Str.contains(view(start), "GOAL: recover all 5 snippets")
         and Str.contains(view(start), "Round 1/5  Score 50  Integrity 3/3")
         and Str.contains(view(start), "Buttons: guess 1 | guess 2 | guess 3 | hint | restart | quit")
         and final.round == 5 and Str.contains(view(final), "guess 5") and Str.contains(view(final), "DANGER: final round")
@@ -980,4 +1048,72 @@ expect {
         and restore("guess 3") == init(0) and restore("challenge\nhint\nhint") == init(0)
         and restore("challenge\nnext") == init(0) and restore("challenge\nguess 9") == init(0)
         and restore("challenge\nguess 3").round == 2
+}
+
+# Second pass: grades S-F are all reachable (win S/A/B/C by faults; loss
+# D/E/F by round reached), and shown in the view.
+expect {
+    perfect = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1"])
+    hinted_win = run(["challenge", "hint", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1"])
+    scrappy = run(["challenge", "hint", "guess 1", "guess 1", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1"])
+    two_faults = run(["challenge", "guess 1", "guess 1", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1"])
+    grade(perfect) == "S" and Str.contains(view(perfect), "Grade: S")
+        and grade(hinted_win) == "A" and hinted_win.score == 1120
+        and grade(two_faults) == "B" and two_faults.game == 2
+        and grade(scrappy) == "C" and scrappy.game == 2 and scrappy.score == 1100 and scrappy.lives == 1
+}
+expect {
+    deep = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 2", "guess 2", "guess 2"])
+    mid = run(["challenge", "guess 3", "guess 1", "guess 1", "guess 1"])
+    early = run(["challenge", "guess 1", "guess 1", "guess 1"])
+    deep.game == 3 and grade(deep) == "D" and deep.score == 425
+        and grade(mid) == "E" and grade(early) == "F" and Str.contains(view(early), "Grade: F")
+}
+# Restart/quit/reset rotate the variant: the eliminated/memorised answer
+# (option 3 in round 1) is wrong after a restart, option 1 is right.
+expect {
+    rotated = run(["challenge", "guess 1", "restart", "guess 3", "guess 1"])
+    reentered = run(["challenge", "quit", "challenge", "guess 1"])
+    reset_run = run(["challenge", "reset", "challenge", "guess 1"])
+    rotated.round == 2 and rotated.lives == 2 and rotated.score == 125 and rotated.variant == 1
+        and reentered.round == 2 and reentered.variant == 1
+        and reset_run.round == 2 and reset_run.variant == 1
+        and restore(snapshot(rotated)) == rotated
+}
+# The init seed shifts the first run (seed 7: round 1 answer is option 2),
+# and the snapshot encodes it so restore replays the same questions.
+expect {
+    seeded = update(update(init(7), 1, "challenge"), 1, "guess 2")
+    seeded.round == 2 and seeded.log == ["challenge#7", "guess 2"] and restore(snapshot(seeded)) == seeded
+        and !update(init(0), 1, "challenge#7").ok and update(init(0), 1, "challenge#7").game == 0
+}
+# Legacy plain snapshots replay their original variant; forged variants are
+# capped, only on fresh-start entries, and still have to be played. A `#`
+# inside snippet text is not an encoding.
+expect {
+    restore("challenge\nguess 3\nguess 3\nguess 2\nguess 1\nguess 1").score == 1150
+        and restore("challenge\nrestart\nguess 3").round == 2
+        and restore("challenge#7\nguess 2").round == 2
+        and restore("challenge#x") == init(0) and restore("guess#1") == init(0)
+        and restore("challenge#1000001") == init(0)
+        and List.len(restore("line a#b\npaste").snippets) == 1
+}
+# Junk and extra arguments are loud ERRORs with zero state change, in the
+# game and in the tool; the Buttons row drops hint once it cannot be bought.
+expect {
+    start = run(["challenge"])
+    tool = run(["line a"])
+    !update(start, 1, "guess 1 extra").ok and Str.starts_with(update(start, 1, "guess 1 extra").message, "ERROR:")
+        and update(start, 1, "hint extra").log == start.log and update(start, 1, "restart extra").score == 50
+        and update(start, 1, "bogus").lives == 3 and update(start, 1, "bogus").round == 1
+        and !update(init(0), 1, "challenge extra").ok
+        and Str.starts_with(update(tool, 1, "list extra").message, "ERROR:") and update(tool, 1, "list extra").draft == ["a"]
+        and Str.starts_with(update(tool, 1, "draft x").message, "ERROR:")
+        and Str.contains(view(run(["challenge", "hint"])), "Buttons: guess 1 | guess 2 | guess 3 | restart | quit")
+}
+# Level 2 escalates: hint costs 35 and a wrong guess costs 30 (was 30/25).
+expect {
+    level2 = run(["challenge", "guess 3", "guess 3", "guess 2", "guess 1", "guess 1", "next"])
+    update(level2, 1, "hint").score == 1115 and update(level2, 1, "guess 1").score == 1120
+        and update(level2, 1, "guess 1").faults == 1
 }

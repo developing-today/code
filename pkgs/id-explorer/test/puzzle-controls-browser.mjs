@@ -9,7 +9,7 @@ try {
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   await page.route("**/*",route=>route.request().method()==="GET" ? route.continue() : route.abort());
-  for(const path of ["player.mjs","player.css","boards.css","club/grid-canvas.mjs","graph-sync.mjs","club/flight.mjs","commands.mjs"]){
+  for(const path of ["player.mjs","player.css","boards.css","hold.mjs","default-controls.mjs","virtual-stick.mjs","club/grid-canvas.mjs","club/cli-sprites.mjs","graph-sync.mjs","club/flight.mjs","commands.mjs"]){
     await page.route(origin+"/try/player/"+path,route=>route.fulfill({
       path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
   }

@@ -163,12 +163,14 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   GitHub comments carry the claim when the queue backend is down —
   is performed as a service under `/v1/queue/fallback/*` over the
   GitHub comment surface, with the native CLI's marker format and
-  result shapes unchanged. Not ported: the claim-flow composite
-  (a client-side composite of claim+lane+bind), the sweep /
-  quarantine-recheck background verbs (dep-recheck is ported),
-  and the creation-outbox write, signal-count and coverage verbs
-  of other stacks. The merge-intent stack family is ported
-  (#18276).
+  result shapes unchanged. Ported background and stack verbs
+  include `dep-recheck`,
+  `quarantine-recheck`, `time-recheck`, `signal-count`, the
+  `actions-exec-*` seat verbs, and the merge-intent stack family
+  (#18276) (see `HOSTED_DOORS` in `src/capabilities.ts`). Not
+  ported: the claim-flow composite (a client-side composite of
+  claim+lane+bind), the background `sweep` verb, and the
+  creation-outbox write and coverage verbs of other stacks.
 - **Ingestion door** (`src/routes/ingestion.ts`, `src/ingestion.ts`,
   #12590; design §7.3, #9060 §16): the hosted half of dual ingestion
   — the native ingestion of #9076 remains a peer, and both editions
@@ -240,9 +242,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `compiled_capabilities` / `domains` fields, native registry values —
   with hosted additions (`domains[].hosted` disposition from design
   §2, `filling_issue`, and a `doors` list). A domain reports
-  available only when its filling issue landed: so far the
-  hosted-transformed `gh` domain, via the stamping and query doors,
-  and the `queue` domain, via the queue door.
+  available only when its filling issue landed: currently `queue`
+  (#12589), `secrets` (#17180), `gh` (#12585, via the stamping and
+  query doors), and `bridge` (#14373) report `available: true` in
+  `NATIVE_DOMAINS` (`src/capabilities.ts`).
 - **Kv door** (#13316, `src/kv-door.ts`, `src/routes/kv.ts`):
   `POST /v1/kv/v2/pipeline` is the `fleet kv` central plane. A host
   posts the Hrana transaction its client crate builds; the door
@@ -352,9 +355,10 @@ by #12591 — whose routes previously authenticated, then answered
 `501 not_implemented`. They are implemented now; the smoke suite
 exercises both end to end.
 
-Stamp signing (#12586) is a separate slice, deliberately not
-absorbed here. The session registry (#12584) is real, above — it is
-a §4.2 service surface rather than one of the five §3.1 front doors,
+Stamp signing (#12586, `src/stamp-sig.ts`) is implemented and wired
+into the stamping and query paths above. The session registry
+(#12584) is real, above — it is a §4.2 service surface rather than
+one of the twelve `HOSTED_DOORS` entries in `src/capabilities.ts`,
 so it does not appear in the capabilities `doors` list.
 
 ## Seams left for later slices

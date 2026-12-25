@@ -1,5 +1,6 @@
 # Four-seat sealed-bid cargo auction. Players spend the same 13 ranks.
 # Only completed rounds become public. A tied high bid carries the prize.
+import lib.RocNum
 import lib.RocText
 import rng.Rng
 import kit.Tape
@@ -96,9 +97,6 @@ position = |m, code|
     if m.done or cpu(m) or code <= 10 or code > 23 or code > 23 - rounds(m) { m }
     else { { ..m, cursor: code - 10 } }
 
-distance : U64, U64 -> U64
-distance = |a, b| if a > b { a - b } else { b - a }
-
 # No access to sealed bids. Different seat offsets keep bot strategies
 # from colliding on every bid when the four hands start out identical.
 policy : Model -> U64
@@ -118,7 +116,7 @@ policy = |m| {
             else if pot(m) <= 4 { 1 + variation }
             else { pot(m) + variation }
         List.fold(cards, (List.get(cards, 0) ?? 0), |best, rank|
-            if distance(rank, target) < distance(best, target) { rank } else { best })
+            if RocNum.abs_diff(rank, target) < RocNum.abs_diff(best, target) { rank } else { best })
     }
 }
 
@@ -211,11 +209,13 @@ is_bid_token = |key|
 # Transient feedback. Notices are not part of the snapshot, so a restore
 # shows the canonical notice for the replayed position; every other
 # field round-trips exactly as before.
+# Refusals are labelled ERROR and change nothing but the notice:
+# path, spent, scores, cursor and setup all stay exactly as they were.
 reject : Model, Str -> Model
-reject = |m, msg| { ..m, notice: msg }
+reject = |m, msg| { ..m, notice: "ERROR: ${msg}" }
 
 help_text : Str
-help_text = "GOAL: most cargo after 13 rounds. Left/Right or a rank (7/T/K) choose, Bid seals it for good, Hint suggests, Auto bids for you, Advance runs CPUs, Humans/Level set up before round 1, Reset replays, Next deals again after the finish."
+help_text = "GOAL: most cargo after 13 rounds. Left/Right or a rank (7/T/K) choose, Bid seals it for good, Hint suggests, Auto bids for you, Advance runs CPUs, Humans/Level set up before round 1, Reset replays, Next deals again a level harder (max Hard) after the finish."
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key| step(m, normalize(key))
@@ -247,11 +247,13 @@ leader_line = |m| {
 step : Model, Str -> Model
 step = |m, key|
     if key == "reset" { prepare({ ..init(m.seed), humans: m.humans, difficulty: m.difficulty }) }
-    else if key == "help" { reject(m, help_text) }
+    else if key == "help" { { ..m, notice: help_text } }
     else if m.done {
         if key == "n" {
             fresh = init(m.seed + 1)
-            prepare({ ..fresh, humans: m.humans, difficulty: m.difficulty })
+            # Next is not flat: same seats, fresh deal, one level harder
+            # (capped at Hard), so a won auction escalates the rematch.
+            prepare({ ..fresh, humans: m.humans, difficulty: if m.difficulty < 3 { m.difficulty + 1 } else { 3 } })
         } else { reject(m, "Auction over — Next deals a new auction, Reset replays this one.") }
     }
     else if cpu(m) {
@@ -310,10 +312,13 @@ choose_rank = |m, rank, seal| {
              notice: "Selected rank ${rank.to_str()} — Bid seals it, spent for good." } }
 }
 
+# Full S-F scale: 38+ is a rout, under 14 means the harbor kept
+# almost everything you bid for.
 grade : U64 -> Str
 grade = |score|
     if score >= 38 { "S" } else if score >= 32 { "A" }
-    else if score >= 26 { "B" } else if score >= 20 { "C" } else { "D" }
+    else if score >= 26 { "B" } else if score >= 20 { "C" }
+    else if score >= 14 { "D" } else { "F" }
 
 banner : Model -> Str
 banner = |m| {
@@ -321,12 +326,12 @@ banner = |m| {
     leaders = List.keep_if(seats, |p| (List.get(m.scores, p - 1) ?? 0) == best)
     winner = (List.get(leaders, 0) ?? 0)
     mine = (List.get(m.scores, 0) ?? 0)
-    if List.len(leaders) > 1 { "DRAW — joint leaders at ${best.to_str()} cargo" }
+    if List.len(leaders) > 1 { "DRAW — joint leaders at ${best.to_str()} cargo, grade ${grade(best)}" }
     else if m.humans == 1 and winner == 1 {
         "YOU WIN — ${mine.to_str()} cargo, grade ${grade(mine)}"
     } else if m.humans == 1 {
         "GAME OVER — P${winner.to_str()} wins with ${best.to_str()}; you scored ${mine.to_str()}, grade ${grade(mine)}"
-    } else { "P${winner.to_str()} WINS — ${best.to_str()} cargo" }
+    } else { "P${winner.to_str()} WINS — ${best.to_str()} cargo, grade ${grade(best)}" }
 }
 
 # Only live controls are advertised: the deck parses this row verbatim
@@ -359,7 +364,7 @@ view = |m| {
             "Hand  ${Str.join_with(labels, " ")}"
         }
     hint =
-        if m.done { "Next: new auction, same seats/level.  Reset: replay this deal." }
+        if m.done { "Next: new auction, same seats, level up (max Hard).  Reset: replay this deal." }
         else if cpu(m) { "Bids stay sealed — Advance runs every CPU seat." }
         else if m.cursor == 0 { "Pass to P${m.seat.to_str()}   Reveal when ready" }
         else { "Left/Right or rank choose  Bid seals  Hint suggests  Auto bids" }
@@ -392,7 +397,7 @@ standings = |m| Str.join_with(List.map(seats, |p| {
 settings : Model -> Str
 settings = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    if m.done { "${outcome(m)}  /  Next keeps ${m.humans.to_str()} human(s), ${level}  /  Reset replays" }
+    if m.done { "${outcome(m)}  /  Next keeps ${m.humans.to_str()} human(s), level up from ${level} (max Hard)  /  Reset replays" }
     else if cpu(m) { "P${m.seat.to_str()} CPU  /  C advance  /  Advance runs all CPU seats" }
     else if m.path == "" { "U humans ${m.humans.to_str()}  V ${level}  B auto" }
     else { "P${m.seat.to_str()} to play  /  B auto" }
@@ -625,3 +630,49 @@ expect Str.contains(view({ ..init(5), done: Bool.True, scores: [40, 20, 20, 11] 
     and Str.contains(view({ ..init(5), done: Bool.True, humans: 4, scores: [30, 30, 20, 11] }), "DRAW")
     and Str.contains(view({ ..init(5), scores: [50, 10, 0, 0] }), "CLINCHED")
     and Str.contains(view(init(5)), "Opening")
+
+# Lane ZB: solo auctions played to completion with button labels only
+# (Auto for P1, Advance for the CPU seats, exactly as advertised).
+# Seed 1 is a rout for the policy bid; seed 0 buries it. The final
+# notice is the canonical round result, so restore reproduces both.
+expect {
+    won = List.fold(List.repeat("", 26), init(1), |m, _v|
+        update(m, 1, if cpu(m) { "Advance" } else { "Auto" }))
+    won.done and won.scores == [44, 3, 25, 2] and won.carry == 17
+        and outcome(won) == "p1" and Str.contains(view(won), "YOU WIN")
+        and Str.contains(view(won), "grade S")
+        and Str.contains(view(won), "Buttons: [Next] [Reset] [Help]")
+        and restore(snapshot(won)) == won
+}
+expect {
+    lost = List.fold(List.repeat("", 26), init(0), |m, _v|
+        update(m, 1, if cpu(m) { "Advance" } else { "Auto" }))
+    lost.done and lost.scores == [5, 15, 45, 17] and lost.carry == 9
+        and outcome(lost) == "p3" and Str.contains(view(lost), "GAME OVER")
+        and Str.contains(view(lost), "grade F")
+        and restore(snapshot(lost)) == lost
+}
+
+# Lane ZB: refusals are labelled ERROR and change no game state;
+# the grade scale runs S-F and multiplayer finishes are graded too.
+expect {
+    refused = update(init(5), 1, "bogus")
+    Str.starts_with(refused.notice, "ERROR: Unknown command")
+        and refused.path == "" and refused.spent == [] and refused.scores == [0, 0, 0, 0]
+        and refused.cursor == init(5).cursor and refused.humans == 1
+        and grade(38) == "S" and grade(14) == "D" and grade(13) == "F" and grade(0) == "F"
+        and Str.contains(view({ ..init(5), done: Bool.True, humans: 4, scores: [40, 20, 20, 11] }), "P1 WINS — 40 cargo, grade S")
+        and Str.contains(view({ ..init(5), done: Bool.True, humans: 4, scores: [30, 30, 20, 11] }), "grade B")
+}
+
+# Lane ZB: Next escalates one level (capped at Hard) keeping seats,
+# while Reset still replays the same deal at the same setup.
+expect {
+    easy_done = { ..init(5), done: Bool.True, humans: 2, difficulty: 1 }
+    hard_done = { ..init(5), done: Bool.True, humans: 2, difficulty: 3 }
+    stepped = update(easy_done, 1, "Next")
+    capped = update(hard_done, 1, "Next")
+    stepped.seed == 6 and stepped.humans == 2 and stepped.difficulty == 2
+        and capped.seed == 6 and capped.humans == 2 and capped.difficulty == 3
+        and Str.contains(view(easy_done), "level up")
+}

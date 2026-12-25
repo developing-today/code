@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use anyhow::Context as _;
 use jni::JNIEnv;
-use jni::objects::{JObject, JString};
+use jni::objects::{JByteArray, JObject, JString};
 use jni::sys::{jboolean, jdouble, jint, jlong, jstring};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -28,6 +28,7 @@ use zeroize::{Zeroize, Zeroizing};
 use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
+use crate::blobs::{BlobReceipt, blob_put_frame};
 use crate::chat::{ChatLine, ChatLog, chat_frame};
 use crate::documents::{DocumentText, DocumentsPage, document_text, documents_page};
 use crate::form::{ActiveForm, FormTracker, form_result_frame};
@@ -44,6 +45,28 @@ use crate::{
 static NEXT_SESSION_ID: AtomicI64 = AtomicI64::new(1);
 static SESSIONS: LazyLock<Mutex<HashMap<jlong, Arc<SessionControl>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Host directory reads the app started (`nativeDirectory`, #32081), by
+/// id, until the app takes the result.
+static DIRECTORIES: LazyLock<Mutex<HashMap<jlong, DirectoryRead>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Most directory reads kept at once; a new read past it is refused.
+const MAX_DIRECTORY_READS: usize = 8;
+
+/// Where one host directory read stands, as `nativeDirectoryResult`
+/// reports it.
+#[derive(Clone, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum DirectoryRead {
+    Reading,
+    Done {
+        directory: crate::directory::HostDirectory,
+    },
+    Error {
+        error: String,
+    },
+}
 
 #[derive(Clone, Debug, Serialize)]
 struct SessionSnapshot {
@@ -74,6 +97,9 @@ struct SessionSnapshot {
     /// The document the app last opened (#30953), or `None` before the
     /// first reply.
     document: Option<DocumentText>,
+    /// The last blob the world stored for the app (#32029), or `None`
+    /// before the first receipt.
+    blob: Option<BlobReceipt>,
 }
 
 struct SessionControl {
@@ -192,6 +218,7 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
             records: None,
             documents: None,
             document: None,
+            blob: None,
         }),
         cancel,
         touches: Mutex::new(AndroidInputQueue::default()),
@@ -526,6 +553,12 @@ async fn drive_session(
                         snapshot.form = form;
                     }
                 }
+                RemoteSessionUpdate::BlobStored(receipt) => {
+                    if let Ok(mut snapshot) = control.snapshot.lock() {
+                        snapshot.notice = Some(format!("file put into the world ({} bytes)", receipt.size));
+                        snapshot.blob = Some(receipt);
+                    }
+                }
                 RemoteSessionUpdate::Records(frame) => {
                     let page = records_page(&frame, records_prefix.as_deref());
                     if let Ok(mut snapshot) = control.snapshot.lock() {
@@ -593,6 +626,7 @@ async fn drive_session(
                         snapshot.notice = Some(match refusal.event.as_str() {
                             "documents" => format!("documents not listed: {}", refusal.reason),
                             "document" => format!("document not opened: {}", refusal.reason),
+                            "blob_put" => format!("file not put: {}", refusal.reason),
                             _ => refusal.to_string(),
                         });
                     }
@@ -660,6 +694,7 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 records: None,
                 documents: None,
                 document: None,
+                blob: None,
             });
         let json = serde_json::to_string(&snapshot).unwrap_or_else(|_| {
             "{\"status\":\"error\",\"view\":null,\"error\":\"snapshot serialization failed\"}"
@@ -828,6 +863,123 @@ fn queue_outgoing(id: jlong, frame: anyhow::Result<Value>) -> jboolean {
     }
     outgoing.push_back(frame);
     1
+}
+
+/// Read the public world directory of the host at `address` (#32081):
+/// world names, whether each is open and how many are present. It needs
+/// no capability and opens no world. Returns the read's id for
+/// `nativeDirectoryResult`, or 0 when it could not start.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeDirectory<'local>(
+    mut env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    address: JString<'local>,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(address) = java_string(&mut env, &address) else {
+            return 0;
+        };
+        let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
+        if id <= 0 {
+            return 0;
+        }
+        let Ok(mut reads) = DIRECTORIES.lock() else {
+            return 0;
+        };
+        if reads.len() >= MAX_DIRECTORY_READS {
+            return 0;
+        }
+        reads.insert(id, DirectoryRead::Reading);
+        drop(reads);
+        let spawned = thread::Builder::new()
+            .name("id-android-remote-directory".to_owned())
+            .spawn(move || {
+                let outcome = catch_unwind(AssertUnwindSafe(|| {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?;
+                    runtime.block_on(async move {
+                        let endpoint = bind_public_client_endpoint().await?;
+                        let addr = parse_endpoint_addr(&address)?;
+                        let read = crate::directory::read_host_directory(&endpoint, addr).await;
+                        endpoint.close().await;
+                        read
+                    })
+                }));
+                let result = match outcome {
+                    Ok(Ok(directory)) => DirectoryRead::Done { directory },
+                    Ok(Err(error)) => DirectoryRead::Error {
+                        error: format!("{error:#}"),
+                    },
+                    Err(_) => DirectoryRead::Error {
+                        error: "the directory read stopped unexpectedly".to_owned(),
+                    },
+                };
+                if let Ok(mut reads) = DIRECTORIES.lock() {
+                    reads.insert(id, result);
+                }
+            });
+        if spawned.is_err() {
+            if let Ok(mut reads) = DIRECTORIES.lock() {
+                reads.remove(&id);
+            }
+            return 0;
+        }
+        id
+    }))
+    .unwrap_or(0)
+}
+
+/// Where the directory read `id` stands, as JSON: `{"status":"reading"}`,
+/// `{"status":"done","directory":{…}}` or `{"status":"error","error":…}`.
+/// A finished read is handed over once and then forgotten.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeDirectoryResult<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let read = DIRECTORIES
+            .lock()
+            .ok()
+            .and_then(|mut reads| match reads.get(&id) {
+                Some(DirectoryRead::Reading) => Some(DirectoryRead::Reading),
+                Some(_) => reads.remove(&id),
+                None => None,
+            });
+        let read = read.unwrap_or(DirectoryRead::Error {
+            error: "no such directory read".to_owned(),
+        });
+        let json = serde_json::to_string(&read).unwrap_or_else(|_| {
+            "{\"status\":\"error\",\"error\":\"directory serialization failed\"}".to_owned()
+        });
+        env.new_string(json)
+            .map(|value| value.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Put a small file the user picked into the joined world's blob store
+/// (#32029): at most 4096 bytes, hashed and sent as one `blob_put`. The
+/// receipt lands in the snapshot's `blob`; a refusal, local or the host's,
+/// in its `notice`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativePutBlob<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    id: jlong,
+    bytes: JByteArray<'local>,
+) -> jboolean {
+    catch_unwind(AssertUnwindSafe(|| {
+        let frame = env
+            .convert_byte_array(&bytes)
+            .context("read the picked file")
+            .and_then(|bytes| blob_put_frame(&bytes));
+        queue_outgoing(id, frame)
+    }))
+    .unwrap_or(0)
 }
 
 /// Send typed text to the live app as one `paste` frame (#29615).

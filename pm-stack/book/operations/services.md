@@ -25,14 +25,14 @@ The repo carries these unit files:
 - `pm-console`
 - `pm-dispatch`
 - `pm-tunnel`
-- `pm-host-health` (service and timer) — the host-health collector, on a 5-minute timer.
-- `pm-invariant-sweeper` (service and timer) — the invariant sweep across the Kaneo-synced repos.
-- `pm-kaneo-sync-guard` (service and timer) — the sync guard, hourly.
+- `pm-host-health` (service and timer) — the host-health collector, on a 5-minute timer (`OnCalendar=*-*-* *:00/5:00`).
+- `pm-invariant-sweeper` (service and timer) — the invariant sweep across the Kaneo-synced repos (`OnCalendar=*-*-* 05:47:00`).
+- `pm-kaneo-sync-guard` (service and timer) — the sync guard, hourly (`OnCalendar=hourly`).
 - `pm-plan-reconcile` (service and timer) — daily plan reconciliation diff (`OnCalendar=*-*-* 06:15:00`, `RandomizedDelaySec=10min`, `TimeoutStartSec=120`; repo-shipped, tracked in `doc/fleet-schedule-registry.md`).
-- `pm-quota-watchdog` (service and timer)
-- `pm-console-expose` (service and timer)
-- `pm-console-redeploy` (service and timer)
-- `pm-console-android-release` (service and timer) — builds and releases the console Android APK; the console itself serves the APK.
+- `pm-quota-watchdog` (service and timer) — every 15 minutes (`OnCalendar=*:3/15`, `RandomizedDelaySec=20`).
+- `pm-console-expose` (service and timer) — every 15 minutes after boot (`OnBootSec=5min`, `OnUnitActiveSec=15min`, `RandomizedDelaySec=60`).
+- `pm-console-redeploy` (service and timer) — every minute after boot (`OnBootSec=2min`, `OnUnitActiveSec=1min`).
+- `pm-console-android-release` (service and timer) — builds and releases the console Android APK (`OnBootSec=6min`, `OnUnitActiveSec=10min`, `RandomizedDelaySec=30`); the console itself serves the APK.
 
 Units also live beside their components: `aggregator/systemd/` for the aggregator's units, `ready-for-agent/systemd/` for its unit, and `pm-stack/external-comms/` for the external-comms pusher service and timer.
 
@@ -53,24 +53,24 @@ Since #8171, pm-git-sync never restarts PM services. Deploy is by merge, then `n
 
 The coverage ledger assigns 12 Workers to this book. Their deployment state, as surveyed:
 
-| Worker                     | Config                                                                  | State as surveyed                                                                                                                                                 |
-| -------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `decision-events`          | `pm-stack/decision-events-worker/wrangler.toml`                         | In service; deployed from GitHub Actions (`decision-events-worker-deploy.yml`)                                                                                    |
-| `voice-line`               | `pm-stack/voice-line-worker/wrangler.toml`                              | In service                                                                                                                                                        |
-| `pm-notify` (notify-relay) | `pm-stack/notify-relay/wrangler.toml`                                   | In service; deployed by hand 2026-11-26 (#14950) at `https://pm-notify.developing-today.workers.dev` (D5 resolved)                                                |
-| `pm-console-edge`          | `pm-stack/console/edge/wrangler.jsonc`, plus `edge/init/wrangler.jsonc` | Deployed from Actions; its route is attached by the host script `scripts/expose.py` after a health check                                                          |
-| `pkarr`                    | `pkgs/pkarr-worker/wrangler.jsonc`                                      | Pkarr relay Worker, with its Durable Object store and rate limiters                                                                                               |
-| `lab-ops-hub`              | `pkgs/lab-ops-hub/wrangler.jsonc`                                       | Worker with LiveRoom and CrawlerContainer Durable Objects, D1 `labops-db`, R2 `labops-files`                                                                      |
-| `cf-container-hello`       | `pkgs/cf-container-hello/wrangler.jsonc`                                | Containers probe Worker                                                                                                                                           |
-| `muse-agent-handoff`       | `scripts/muse/handoff/worker/wrangler.jsonc`                            | Handoff Worker, Handoff Durable Object                                                                                                                            |
-| `github-ci`                | `pkgs/github-ci/worker/`                                                | CI helper Worker; the name comes from its directory and workflow — no wrangler config sits at the package root                                                    |
-| exec door (security.cab)   | —                                                                       | No wrangler config found in the repo census; documented in home config and the #13404 / #13657 / #13774 issue family                                              |
-| pm-stack aggregator worker | —                                                                       | Named by the #13844 audit as a Cloudflare Worker writing `fleet-platform`; no wrangler config exists in `pm-stack/aggregator/`, and its deploy path is UNVERIFIED |
-| pm-stack dashboard worker  | —                                                                       | Named by the audit as a reader and writer of `fleet-platform` ingest families; no wrangler config found in the census                                             |
+| Worker                     | Config                                                                  | State as surveyed                                                                                                                                                                   |
+| -------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `decision-events`          | `pm-stack/decision-events-worker/wrangler.toml`                         | In service; deployed from GitHub Actions (`decision-events-worker-deploy.yml`)                                                                                                      |
+| `voice-line`               | `pm-stack/voice-line-worker/wrangler.toml`                              | In service                                                                                                                                                                          |
+| `pm-notify` (notify-relay) | `pm-stack/notify-relay/wrangler.toml`                                   | In service; deployed from GitHub Actions (`pm-notify-deploy.yml`, #14950; originally deployed by hand 2026-11-26) at `https://pm-notify.developing-today.workers.dev` (D5 resolved) |
+| `pm-console-edge`          | `pm-stack/console/edge/wrangler.jsonc`, plus `edge/init/wrangler.jsonc` | Deployed from Actions; its route is attached by the host script `scripts/expose.py` after a health check                                                                            |
+| `pkarr`                    | `pkgs/pkarr-worker/wrangler.jsonc`                                      | Pkarr relay Worker, with its Durable Object store and rate limiters                                                                                                                 |
+| `lab-ops-hub`              | `pkgs/lab-ops-hub/wrangler.jsonc`                                       | Worker with LiveRoom and CrawlerContainer Durable Objects, D1 `labops-db`, R2 `labops-files`                                                                                        |
+| `cf-container-hello`       | `pkgs/cf-container-hello/wrangler.jsonc`                                | Containers probe Worker                                                                                                                                                             |
+| `muse-agent-handoff`       | `scripts/muse/handoff/worker/wrangler.jsonc`                            | Handoff Worker, Handoff Durable Object                                                                                                                                              |
+| `github-ci`                | `pkgs/github-ci/worker/wrangler.toml`                                   | GitHub webhook receiver Worker for fleet CI events (writing to Turso, #5693); config lives at `pkgs/github-ci/worker/wrangler.toml`                                                 |
+| exec door (security.cab)   | —                                                                       | No wrangler config found in the repo census; documented in home config and the #13404 / #13657 / #13774 issue family                                                                |
+| pm-stack aggregator worker | —                                                                       | Named by the #13844 audit as a Cloudflare Worker writing `fleet-platform`; no wrangler config exists in `pm-stack/aggregator/`, and its deploy path is UNVERIFIED                   |
+| pm-stack dashboard worker  | —                                                                       | Named by the audit as a reader and writer of `fleet-platform` ingest families; no wrangler config found in the census                                                               |
 
-The platform registry itself, `pm-stack/platform/workers.json`, lists 24 Workers across the estate (D6). The console's Platform screen at `#more/platform` is drawn from that file.
+The platform registry itself, `pm-stack/platform/workers.json`, lists 34 Workers across the estate (32 in service — 28 deployed through GitHub Actions, 4 deployed by hand — and 2 not deployed, D6). The console's Platform screen at `#more/platform` is drawn from that file.
 
-The D5 caveat is resolved: the relay was deployed by hand on 2026-11-26 (#14950), its heartbeat target, `stack.silent` push, and answer-intake routes exist in production, and `GET /status` on the relay is live. What remains is the laptop-side wiring (the aggregator's `PM_AGG_NOTIFY_RELAY_URL`) and the real-device dead-man's-switch drill, both #14950 — until that wiring lands, procedures in this book that involve phone answers still route them to the laptop aggregator. See [Health checks and the heal stack](health-and-healing.md) for the detection layer that does run.
+The D5 caveat is resolved: the relay is in service (originally deployed by hand on 2026-11-26 and now deployed from GitHub Actions via `pm-notify-deploy.yml`, #14950), its heartbeat target, `stack.silent` push, and answer-intake routes exist in production, and `GET /status` on the relay is live. What remains is the laptop-side wiring (the aggregator's `PM_AGG_NOTIFY_RELAY_URL`) and the real-device dead-man's-switch drill, both #14950 — until that wiring lands, procedures in this book that involve phone answers still route them to the laptop aggregator. See [Health checks and the heal stack](health-and-healing.md) for the detection layer that does run.
 
 ## Operating the services from the console
 

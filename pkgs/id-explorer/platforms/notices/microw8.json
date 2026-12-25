@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "microw8",
+  "component": "clean-room-microw8-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://exoticorn.github.io/microw8/docs/",
+  "revision": "original",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MicroW8 host runtime with strict WASM/UW8 validation (pkgs/id-explorer/platforms/adapters/microw8.mjs) and original Zig 0.16.0 fixtures (pkgs/id-explorer/platforms/fixtures/microw8/) implemented from the public MicroW8 specification with zero vendored third-party code.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

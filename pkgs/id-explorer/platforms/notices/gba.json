@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "gba",
+  "component": "clean-room-gba-arm7tdmi-wasm-core-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/mgba-emu/mgba",
+  "revision": "85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MIT Zig 0.16.0 wasm32-freestanding implementation matching repo NOTICE with firmware-free HLE boot and HLE SWI (zero Nintendo BIOS); documents M0 audit of mgba-emu/mgba @ 85da8d5b88a2dbb3dc8b49f6c4011942e7d8427b (MPL-2.0 permits commercial use and linking with file-level Corresponding Source disclosure per §3.2; optional licensing@mgba.io dual-license email does not restrict compliant MPL-2.0 use; built-in src/gba/bios.c HLE BIOS noted; discord-rpc/Qt/ffmpeg/libedit excluded). Because this adapter is clean-room MIT with zero mGBA code linked or vendored, spdx is \"MIT\" and copyleftFamily is \"none\".",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

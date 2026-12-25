@@ -1,3 +1,4 @@
+import lib.RocNum
 import econ.Currency
 import econ.Auction
 import econ.Trade
@@ -576,12 +577,6 @@ distinct_owner_count = |r| {
     List.len(final_owners)
 }
 
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-max_u64 : U64, U64 -> U64
-max_u64 = |a, b| if a > b { a } else { b }
-
 mul_bps_safe : U64, U64 -> U64
 mul_bps_safe = |amount, bps| {
     if bps <= 10000 {
@@ -601,9 +596,9 @@ appraise_relic = |r, curve| {
     owners = distinct_owner_count(r)
     deed_count = List.len(r.deeds)
     extra_owners = if owners > 1 { owners - 1 } else { 0 }
-    lineage_bonus = min_u64(hop_count * 1500, 15000) + min_u64(extra_owners * 1000, 5000)
+    lineage_bonus = RocNum.min_u64(hop_count * 1500, 15000) + RocNum.min_u64(extra_owners * 1000, 5000)
     lineage_bps = 10000 + lineage_bonus
-    deed_bps = 10000 + min_u64(deed_count * 2500, 12500)
+    deed_bps = 10000 + RocNum.min_u64(deed_count * 2500, 12500)
     demand_bps = slot_demand_bps(curve, item_slot_of(r.def))
     raw = r.base_value + stat_bonus
     after_lineage = mul_bps_safe(raw, lineage_bps)
@@ -619,7 +614,7 @@ appraise_relic = |r, curve| {
         lineage_bps,
         deed_bps,
         demand_bps,
-        total_value: max_u64(10, total),
+        total_value: RocNum.max_u64(10, total),
     }
 }
 
@@ -802,8 +797,8 @@ list_relic_internal = |m, seller, relic_id, ask, buyout| {
             if r.owner != seller or r.in_escrow or ask == 0 {
                 m
             } else {
-                min_inc = max_u64(5, ask / 10)
-                bo = if buyout == 0 { ask * 2 } else { max_u64(buyout, ask) }
+                min_inc = RocNum.max_u64(5, ask / 10)
+                bo = if buyout == 0 { ask * 2 } else { RocNum.max_u64(buyout, ask) }
                 params : Auction.CreateParams
                 params = {
                     seller,
@@ -1136,7 +1131,7 @@ cmd_list = |m, raw_id, ask_str, bo_str| {
                                     if bo < ask {
                                         { ..m, notice: "Buyout (${bo.to_str()}g) must be >= ask (${ask.to_str()}g)." }
                                     } else {
-                                        min_inc = max_u64(5, ask / 10)
+                                        min_inc = RocNum.max_u64(5, ask / 10)
                                         params : Auction.CreateParams
                                         params = {
                                             seller: player_acct,
@@ -1736,15 +1731,15 @@ hint_list_or_day : Model -> Str
 hint_list_or_day = |m| {
     listable = List.first(List.keep_if(m.relics, |r| {
         ap = appraise_relic(r, m.demand)
-        ask = max_u64(10, mul_bps_safe(ap.total_value, 9000))
-        fee = max_u64(1, mul_bps_safe(ask, listing_fee_bps))
+        ask = RocNum.max_u64(10, mul_bps_safe(ap.total_value, 9000))
+        fee = RocNum.max_u64(1, mul_bps_safe(ask, listing_fee_bps))
         r.owner == player_acct and !r.in_escrow and player_gold(m) >= fee and (ap.demand_bps >= 11000 or player_gold(m) < deed_fee)
     }))
     match listable {
         Ok(r) => {
             value = appraise_relic(r, m.demand).total_value
-            ask = max_u64(10, mul_bps_safe(value, 9000))
-            bo = max_u64(ask + 10, mul_bps_safe(value, 13000))
+            ask = RocNum.max_u64(10, mul_bps_safe(value, 9000))
+            bo = RocNum.max_u64(ask + 10, mul_bps_safe(value, 13000))
             "Hint: list ${r.id} ${ask.to_str()} ${bo.to_str()} (appraised ~${value.to_str()}g; sell into demand)."
         }
         Err(_) =>
@@ -1835,8 +1830,8 @@ ensure_merchant_listings = |m| {
             Err(_) => m
             Ok(r) => {
                 ap = appraise_relic(r, m.demand)
-                ask = max_u64(40, mul_bps_safe(ap.total_value, 7500))
-                bo = max_u64(ask + 40, mul_bps_safe(ap.total_value, 13000))
+                ask = RocNum.max_u64(40, mul_bps_safe(ap.total_value, 7500))
+                bo = RocNum.max_u64(ask + 40, mul_bps_safe(ap.total_value, 13000))
                 list_relic_internal(m, r.owner, r.id, ask, bo)
             }
         }
@@ -2204,7 +2199,7 @@ graph_triples = |m| {
 }
 
 score_of : Model -> U64
-score_of = |m| player_net_worth(m) + m.lots_settled * 50 + m.trades_executed * 40 + min_u64(total_provenance_links(m.relics), 60) * 10
+score_of = |m| player_net_worth(m) + m.lots_settled * 50 + m.trades_executed * 40 + RocNum.min_u64(total_provenance_links(m.relics), 60) * 10
 
 records : Model -> Str
 records = |m| {

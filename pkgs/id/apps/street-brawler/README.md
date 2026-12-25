@@ -24,12 +24,12 @@ replays via `id-roguelike` (`RunHistory`) and `id-replay-overlay` (`Overlay`).
 | `char kira\|brutus\|vex` (or bare name)    | Select fighter (preserves best score & history)                            |
 | `mode arcade\|duel`         | Switch between 3-stage Arcade and Best-of-3 Arena Duel                     |
 | `seed <0..999999>`          | Switch deterministic seed (preserves best score & history)                 |
-| `hint`                      | Free contextual advice (telegraphs, guard, gear, meter, goal)              |
-| `reset` / `restart`         | Restart current seed/mode/fighter (preserves best score & history)         |
-| `next`                      | After a run ends, start the next seed (mid-run it explains itself)         |
+| `hint`                      | Contextual advice (telegraphs, guard, gear, meter, goal); first 3 per run free, then +25 debt each |
+| `reset` / `restart`         | Restart current seed/mode/fighter; abandoning a started run adds +150 debt, retrying after a loss grants capped assist, after a win it escalates the cycle |
+| `next`                      | After a run ends, start the next seed: a win escalates the cycle (+10% foe HP, +1 ATK, bell 5 ticks sooner per cycle), a loss eases it (mid-run it is an ERROR, no turn taken) |
 | `help` / `legend`           | Show command reference or symbol legend                                    |
 
-The view declares its controls as `Buttons: [Left] [Up] [Down] [Right] [Jab] [Heavy] [Special] [Parry]` / `[Roll] [Throw] [Gear] [Wait] [Hint] [Help] [Reset]` rows (swapping to `[Next] [Reset] [Hint] [Help]` once a run ends); every label works typed as-is, any case. A `GOAL:` line states the win/lose terms and a `DANGER:` line names telegraphing foes, critical HP, or the approaching bell. Clearing the last foe on the final tick wins instead of timing out; out-of-range seeds are refused with usage text rather than wrapping.
+The view declares one state-aware `Buttons: [a] [w] [s] [d] ...` row whose labels are exact lowercase commands (sent verbatim by the default-controls deck, text box, and terminal alike) and only lists commands that do something right now — no `[e]` with nothing underfoot, no `[u]` without meter and a target, no edge moves, no tired `[k]`/`[b]`/`[r]`/`[t]`; it swaps to `[next] [reset] [hint] [help] [legend]` once a run ends. Typed aliases (`Left`, `Jab`, `Gear`, any case) still work. A `GOAL:` line states the win/lose terms, a `DANGER:` line names telegraphing foes, critical HP, or the approaching bell, and the score line shows an S–F `GRADE` (effective score is score minus anti-farm debt; assist caps at B, deep debt at D), the escalation `CYCLE`, and `DEBT`. Guard costs stamina and parry/wait rewards diminish, so holding one button cannot farm score or meter; unfinished score never banks into best score, and debt/cycle/assist survive reset, seed/char/mode switches, and snapshot restore. Junk commands are a loud `ERROR:` with no turn taken. Clearing the last foe on the final tick wins instead of timing out; out-of-range seeds are refused with usage text rather than wrapping. The seed rolls stage-1 archetypes, lane rotation, and pickup cells, so a memorised line does not port between seeds.
 
 ## Fighters
 
@@ -64,25 +64,15 @@ The view declares its controls as `Buttons: [Left] [Up] [Down] [Right] [Jab] [He
 | 2. **Subway Platform** | Iron Knuckle | 95 HP / 3 phases (P2 Iron Plate, P3 Overdrive)      | _Rail Charge_           | Break his P2 DEF bonus with Slugger Bat + Chain Hook         |
 | 3. **Rooftop Dojo**    | Shogun Kuro  | 120 HP / 3 phases (P2 Blade Stance, P3 Dragon Soul) | _Crimson Tempest_ (AoE) | Roll `r` through telegraphs or counter `b` into finisher `u` |
 
-## Verified Seed-0 Run
+## Snapshots
 
-Input: `d`, `d`, `d`, `e`, `j`, `j`, `k` (via `stdio/street-brawler-stdio`), followed by `records`:
-
-```text
-STREET BRAWLER  STAGE 1/3 W1  Neon Alley  [in_progress]
-Kira HP 85/90  STM 60  MTR 55/100  WEP Iron Pipe(5/8)
-SCORE 380 (BEST 0)  COMBO 2  RANK C  TICK 7/220
-  +------------------------------------------+
-L0| .  .  .  .  .  .  $  .  .  .  .  .  .  . |
-L1| .  .  .  .  . >K>[s] .  .  .  .  .  .  . |
-L2| .  .  .  .  .  .  .  .  .  .  .  .  .  . |
-  +------------------------------------------+
-FOES: s:34/34[ ]
-Heavy Hook hit Knife Striker for 24 KO!
-STANCE Heavy Hook  |  WASD move  J jab  K hook  U spec  B parry  R roll  T throw  E gear
-```
-
-Snapshot: `SB1:0:A:K:d,d,d,e,j,j,k` (strictly validated on `restore`; malformed or tampered strings reset cleanly to `init(0)`).
+Snapshots are replay strings. With default meta they keep the legacy
+`SB1:<seed>:<mode>:<char>:<cmds>` form byte-identically; once cycle, debt,
+hints, assist, view, or best score are non-default they use a checksummed
+`SB2:` form carrying that meta, so quitting cannot shed debt or escalation.
+Restore bounds-checks every field, requires canonical numbers, caps length
+and command count, verifies the checksum, and requires the replay to
+re-encode to the exact input; anything tampered resets cleanly to `init(0)`.
 
 `records` emits valid JSON containing `app_result`, `graph_records`, `run_history` (`id.roguelike.stats/v1` + `id.roguelike.ledger/v1`), and `replay_trace` (`id.replay-overlay/v1`, compatible with `replay-overlay.mjs`).
 
@@ -91,7 +81,7 @@ Snapshot: `SB1:0:A:K:d,d,d,e,j,j,k` (strictly validated on `restore`; malformed 
 From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
 
 ```sh
-roc test pkgs/id/apps/street-brawler/game/main.roc   # 45 inline expect checks in game/Game.roc
+roc test pkgs/id/apps/street-brawler/game/main.roc   # 53 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
 ```
 

@@ -1,16 +1,19 @@
+import lib.RocNum
 import lib.RocText
 import lib.RocJson
 import rng.Rng
 
 # Anagram Arena: a seeded rack of seven letters and a bundled word list for
 # that rack. Each submission of letters from the rack uses one turn;
-# dictionary words score by length, other buildable words are misses. Round 1
-# allows 20 turns and is won with at least 24 points; later rounds escalate
-# (higher target, fewer turns, both capped so every rack stays winnable).
+# dictionary words score by length, other buildable words are misses. Level 1
+# allows 20 turns and is won with at least 24 net points; winning escalates
+# the level (higher target, fewer turns, both capped so every rack stays
+# winnable) and losing eases it back down. Hints and resets accrue debt that
+# is deducted from the score and survives reset, so neither can be farmed.
 # The round ends when the turns run out, every word is found or the player
 # gives up; reaching the target early can be banked straight into the next
 # round. The word list stays hidden until the round is over. Every rejected
-# input explains itself in the notice line instead of failing silently.
+# input explains itself (ERROR:/NOTICE:) and consumes nothing.
 
 Rack : { base : Str, words : List(Str) }
 
@@ -26,6 +29,9 @@ Model : {
     score : U64,
     over : Bool,
     round : U64,
+    level : U64,
+    debt : U64,
+    shift : U64,
     total : U64,
     streak : U64,
     history : List(Str),
@@ -68,17 +74,28 @@ shuffle_cap = 8
 hint_cap : U64
 hint_cap = 3
 
-help_line : Str
-help_line = "Type a word made from the rack, hint, shuffle, giveup, next, reset, or help (aliases h/s/n/r/q)\n[Hint] [Shuffle] [GiveUp] [Next] [Reset]"
+## Debt: each hint adds 2 and each redeal adds 1, deducted from the gross
+## score to give the net score that must reach the target. Debt and the
+## per-round hint count survive reset (only banking a round clears them),
+## capped so a round always stays winnable.
+debt_cap : U64
+debt_cap = 12
 
-## Escalation on Next: +4 target per round capped at 40, -1 turn per round
+hint_debt : U64
+hint_debt = 2
+
+help_line : Str
+help_line = "Type a word made from the rack, or a Buttons command exactly as labelled (aliases h/s/n/r/q; brackets and case are ignored)."
+
+## Escalation by level: +4 target per level capped at 40, -1 turn per level
 ## floored at 12. The caps keep every rack winnable: even the thinnest rack
-## (CHAPTER) has 43 points in its twelve best words.
+## (CHAPTER) has 43 points in its twelve best words. Winning raises the
+## level, losing lowers it (floor 1), so Next never just gets harder.
 target_for : U64 -> U64
-target_for = |round| if round <= 1 { target_score } else if round >= 5 { 40 } else { target_score + 4 * (round - 1) }
+target_for = |level| if level <= 1 { target_score } else if level >= 5 { 40 } else { target_score + 4 * (level - 1) }
 
 limit_for : U64 -> U64
-limit_for = |round| if round <= 1 { turn_limit } else if round >= 9 { 12 } else { turn_limit + 1 - round }
+limit_for = |level| if level <= 1 { turn_limit } else if level >= 9 { 12 } else { turn_limit + 1 - level }
 
 ## Each rack's base word uses all seven letters and is the best word.
 racks : List(Rack)
@@ -151,12 +168,15 @@ init : U64 -> Model
 init = |seed| deal(seed)
 
 deal : U64 -> Model
-deal = |seed| deal_round(seed, 1, 0, 0, [])
+deal = |seed| deal_round(seed, 1, 1, 0, 0, 0, 0, [])
 
-deal_round : U64, U64, U64, U64, List(Str) -> Model
-deal_round = |seed, round, total, streak, history| {
-    rack = (seed % List.len(racks) + (round - 1) % List.len(racks)) % List.len(racks)
-    order = shuffle_letters(Str.to_utf8(rack_of_index(rack).base), U64.bitwise_xor(seed + round * 2654435761, 6364136223846793005))
+## The rack rotates with the round and with every redeal (shift), so a reset
+## after the answers were revealed never replays the same rack. Shift 0 keeps
+## the legacy seed deal exactly (seed 0 is rack 0).
+deal_round : U64, U64, U64, U64, U64, U64, U64, List(Str) -> Model
+deal_round = |seed, round, level, total, streak, debt, shift, history| {
+    rack = (seed % List.len(racks) + (round - 1) % List.len(racks) + shift % List.len(racks)) % List.len(racks)
+    order = shuffle_letters(Str.to_utf8(rack_of_index(rack).base), U64.bitwise_xor(seed + round * 2654435761 + shift * 40503, 6364136223846793005))
     {
         seed: seed,
         rack: rack,
@@ -167,12 +187,24 @@ deal_round = |seed, round, total, streak, history| {
         score: 0,
         over: Bool.False,
         round: round,
+        level: level,
+        debt: debt,
+        shift: shift,
         total: total,
         streak: streak,
         history: history,
         notice: "",
     }
 }
+
+## Net score: gross points minus hint/reset debt (saturating). The target,
+## grade and banked total all use the net score.
+
+net : Model -> U64
+net = |model| RocNum.sub_floor(model.score, model.debt)
+
+add_debt : U64, U64 -> U64
+add_debt = |debt, amount| if debt + amount >= debt_cap { debt_cap } else { debt + amount }
 
 update : Model, U64, Str -> Model
 update = |model, _player, raw| match parse_command(raw) {
@@ -181,23 +213,24 @@ update = |model, _player, raw| match parse_command(raw) {
     GiveUp => give_up(model)
     Hint => hint(model)
     Next => next_round(model)
-    Help => { ..model, notice: "Commands: a word or guess WORD, hint/clue (1 turn, max ${hint_cap.to_str()}/round), shuffle/mix (free, max ${shuffle_cap.to_str()}/round), giveup/quit, next (bank target or advance), reset/retry (keep round/total/streak). Aliases: h s n r q." }
+    Help => { ..model, notice: "Commands: a word or guess WORD; hint/clue (1 turn + ${hint_debt.to_str()} debt, max ${hint_cap.to_str()}/round, debt survives reset); shuffle/mix (free, max ${shuffle_cap.to_str()}/round); giveup/quit; next (bank a reached target, or advance: win raises the level, loss eases it); reset/retry (fresh rack, +1 debt, keeps round/level/total/streak/hint debt). Aliases: h s n r q. Button labels are exact commands." }
     Guess(word) => guess(model, word)
-    Invalid(reason) => { ..model, notice: reason }
+    Invalid(reason) => { ..model, notice: "ERROR: ${reason}" }
 }
 
-## Reset redeals the *same* round setup: round, banked total and streak are
-## kept, only the current attempt (score/turns/found/misses) is discarded.
-## The reset is recorded so snapshot replay reproduces it; resetting an
-## already-fresh rack is a notice-only no-op and records nothing.
+## Reset redeals the same round/level on the *next* rack in the cycle (never
+## the rack whose answers may just have been revealed), keeping banked total
+## and streak, discarding only the current attempt — and it is not free: it
+## adds 1 debt, and hint debt plus the hints already used carry over, so
+## hint/reset farming cannot wipe the cost. Recorded for replay; resetting
+## an already-fresh rack is a NOTICE-only no-op that records and costs
+## nothing (so the rack cannot be cycled for free either).
 reset_round : Model -> Model
-reset_round = |model| {
-    fresh = deal_round(model.seed, model.round, model.total, model.streak, List.append(model.history, "reset"))
-    if model.turns == 0 and model.score == 0 and !model.over and List.is_empty(model.found) and List.is_empty(model.misses) and model.order == fresh.order {
-        { ..model, notice: "Already at a fresh rack for round ${model.round.to_str()} — nothing to reset." }
-    } else {
-        { ..fresh, notice: "Round ${model.round.to_str()} redealt: total ${model.total.to_str()} and streak ${model.streak.to_str()} kept, this attempt discarded." }
-    }
+reset_round = |model| if model.turns == 0 and model.score == 0 and !model.over and List.is_empty(model.found) and List.is_empty(model.misses) {
+    { ..model, notice: "NOTICE: already at a fresh rack for round ${model.round.to_str()} — nothing to reset, nothing charged." }
+} else {
+    fresh = deal_round(model.seed, model.round, model.level, model.total, model.streak, add_debt(model.debt, 1), model.shift + 1, List.append(model.history, "reset"))
+    { ..fresh, notice: "Round ${model.round.to_str()} redealt on a fresh rack (+1 debt, debt now ${fresh.debt.to_str()}): level, total ${model.total.to_str()}, streak ${model.streak.to_str()} and hints used kept, this attempt discarded." }
 }
 
 give_up : Model -> Model
@@ -208,34 +241,55 @@ give_up = |model| if model.over {
         ..model,
         over: Bool.True,
         history: List.append(model.history, "giveup"),
-        notice: if model.score >= target_for(model.round) { "Target already reached, so giving up banks the win." } else { "Gave up round ${model.round.to_str()}." },
+        notice: if net(model) >= target_for(model.level) { "Target already reached, so giving up banks the win." } else { "Gave up round ${model.round.to_str()}." },
     }
 }
 
 ## Next advances after the round ends, or banks the win immediately once the
-## target is reached — no burning the remaining turns on hints/misses.
-## The next round escalates: target_for/limit_for of the new round.
+## net target is reached — no burning the remaining turns on hints/misses.
+## A win raises the level (harder), a loss eases it (floor 1) on a fresh
+## rack; banking clears the debt because it was already deducted from the
+## net score added to the total.
+next_level : Model -> U64
+next_level = |model| if net(model) >= target_for(model.level) { model.level + 1 } else if model.level > 1 { model.level - 1 } else { 1 }
+
 next_round : Model -> Model
-next_round = |model| if model.over or model.score >= target_for(model.round) {
+next_round = |model| if model.over or net(model) >= target_for(model.level) {
     round = model.round + 1
-    dealt = deal_round(model.seed, round, model.total + model.score, if model.score >= target_for(model.round) { model.streak + 1 } else { 0 }, List.append(model.history, "next"))
-    { ..dealt, notice: "Round ${round.to_str()}: reach ${target_for(round).to_str()} points in ${limit_for(round).to_str()} turns." }
+    level = next_level(model)
+    dealt = deal_round(model.seed, round, level, model.total + net(model), if net(model) >= target_for(model.level) { model.streak + 1 } else { 0 }, 0, model.shift, List.append(model.history, "next"))
+    { ..dealt, notice: "Round ${round.to_str()} at level ${level.to_str()}: reach ${target_for(level).to_str()} net points in ${limit_for(level).to_str()} turns." }
 } else {
-    { ..model, notice: "Next unlocks when the round ends or you reach ${target_for(model.round).to_str()} points (${needed(model).to_str()} to go) — giveup or reset if you are stuck." }
+    { ..model, notice: "NOTICE: next unlocks when the round ends or you reach ${target_for(model.level).to_str()} net points (${needed(model).to_str()} to go) — giveup or reset if you are stuck." }
 }
 
 over_notice : Model -> Str
-over_notice = |model| "Round ${model.round.to_str()} is over — press Next for round ${(model.round + 1).to_str()} or Reset to retry this round."
+over_notice = |model| "NOTICE: round ${model.round.to_str()} is over — type next for round ${(model.round + 1).to_str()} or reset to retry this round on a fresh rack."
 
 ## A bare word, `guess WORD` (also play/submit/try), and the command words
-## with their aliases, in either case; trailing . ! ? punctuation is ignored.
+## with their aliases, canonicalised: either case, surrounding brackets or
+## quotes (so a copied Buttons label like [hint] works verbatim), underscores
+## as spaces, and trailing . ! ? punctuation are all ignored.
+strip_lead : List(U8) -> List(U8)
+strip_lead = |bytes| match List.first(bytes) {
+    Ok(b) => if List.contains([91, 40, 123, 34, 39], b) { strip_lead(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => bytes
+}
+
+strip_trail : List(U8) -> List(U8)
+strip_trail = |bytes| match List.get(bytes, if List.len(bytes) > 0 { List.len(bytes) - 1 } else { 0 }) {
+    Ok(b) => if List.len(bytes) > 0 and List.contains([93, 41, 125, 34, 39, 46, 33, 63], b) { strip_trail(List.take_first(bytes, List.len(bytes) - 1)) } else { bytes }
+    Err(_) => bytes
+}
+
 parse_command : Str -> Command
 parse_command = |raw| {
     if Str.count_utf8_bytes(raw) > 32 {
         Invalid("Too long — commands are at most 32 characters. Type help for the list.")
     } else {
         trimmed = upper_ascii(Str.trim(raw))
-        text = if trimmed == "?" { trimmed } else { bytes_to_str(List.keep_if(Str.to_utf8(trimmed), |b| b != 46 and b != 33 and b != 63), "") }
+        spaced = bytes_to_str(List.map(Str.to_utf8(trimmed), |b| if b == 95 { 32 } else { b }), "")
+        text = if spaced == "?" { spaced } else { Str.trim(bytes_to_str(strip_trail(strip_lead(Str.to_utf8(spaced))), "")) }
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
         first = List.get(args, 0) ?? ""
         if text == "" {
@@ -283,15 +337,15 @@ guess = |model, word| {
     if model.over {
         { ..model, notice: over_notice(model) }
     } else if List.contains(model.found, word) or List.contains(model.misses, word) {
-        { ..model, notice: "Already tried ${word} this round — no turn used." }
+        { ..model, notice: "ERROR: already tried ${word} this round — no turn used." }
     } else if !buildable(rack.base, word) {
-        { ..model, notice: "${word} cannot be built from this rack (each letter at most as often as the rack holds it) — no turn used." }
+        { ..model, notice: "ERROR: ${word} cannot be built from this rack (each letter at most as often as the rack holds it) — no turn used." }
     } else {
         hit = List.contains(rack.words, word)
         found = if hit { List.append(model.found, word) } else { model.found }
         turns = model.turns + 1
         score = if hit { model.score + points(word) } else { model.score }
-        over = turns >= limit_for(model.round) or List.len(found) == List.len(rack.words)
+        over = turns >= limit_for(model.level) or List.len(found) == List.len(rack.words)
         base_notice = if hit { "${word} scores ${points(word).to_str()}." } else { "${word} is not in the word list." }
         {
             ..model,
@@ -301,8 +355,8 @@ guess = |model, word| {
             score: score,
             over: over,
             history: List.append(model.history, "guess ${word}"),
-            notice: if hit and !over and score >= target_for(model.round) and model.score < target_for(model.round) {
-                "${base_notice} Target reached — Next banks the win, or keep playing for a better grade."
+            notice: if hit and !over and RocNum.sub_floor(score, model.debt) >= target_for(model.level) and net(model) < target_for(model.level) {
+                "${base_notice} Target reached — next banks the win, or keep playing for a better grade."
             } else {
                 base_notice
             },
@@ -311,33 +365,36 @@ guess = |model, word| {
 }
 
 ## Hint: length and opening letters of the longest unfound word. Costs a
-## turn, reveals one more letter per hint this round (never the whole word),
-## and stops at hint_cap per round so it cannot be farmed or used to burn
+## turn plus hint_debt debt, reveals one more letter per hint this round
+## (never the whole word), and stops at hint_cap per round — the count and
+## the debt both survive reset, so hints cannot be farmed or used to burn
 ## turns; recorded for replay. Rejected hints cost nothing.
 hint : Model -> Model
 hint = |model| {
     rack = rack_of(model)
     unfound = List.keep_if(rack.words, |w| !List.contains(model.found, w))
     longest = List.fold(unfound, "", |best, w| if Str.count_utf8_bytes(w) > Str.count_utf8_bytes(best) { w } else { best })
-    used = steps_this_round(model, "hint")
+    used = steps_this_round(model, "hint", Bool.False)
     if model.over {
         { ..model, notice: over_notice(model) }
     } else if longest == "" {
-        { ..model, notice: "Every word is already found — no hint to give." }
+        { ..model, notice: "NOTICE: every word is already found — no hint to give." }
     } else if used >= hint_cap {
-        { ..model, notice: "No hints left this round (${hint_cap.to_str()} max) — no turn used." }
+        { ..model, notice: "NOTICE: no hints left this round (${hint_cap.to_str()} max, reset does not restore them) — no turn used." }
     } else {
         turns = model.turns + 1
         len = Str.count_utf8_bytes(longest)
         reveal = if used + 1 < len { used + 1 } else { len - 1 }
         shown = bytes_to_str(List.take_first(Str.to_utf8(longest), reveal), "?")
         blanks = Str.join_with(List.repeat("_", len - reveal), "")
+        debt = add_debt(model.debt, hint_debt)
         {
             ..model,
             turns: turns,
-            over: turns >= limit_for(model.round),
+            debt: debt,
+            over: turns >= limit_for(model.level),
             history: List.append(model.history, "hint"),
-            notice: "Hint ${(used + 1).to_str()}/${hint_cap.to_str()}: a ${len.to_str()}-letter word starts ${shown}${blanks} (cost 1 turn).",
+            notice: "Hint ${(used + 1).to_str()}/${hint_cap.to_str()}: a ${len.to_str()}-letter word starts ${shown}${blanks} (cost 1 turn + ${hint_debt.to_str()} debt; debt now ${debt.to_str()}, net score ${RocNum.sub_floor(model.score, debt).to_str()}).",
         }
     }
 }
@@ -346,11 +403,11 @@ hint = |model| {
 ## shuffling cannot deal the answer face-up or grow history without limit.
 shuffle : Model -> Model
 shuffle = |model| {
-    used = steps_this_round(model, "shuffle")
+    used = steps_this_round(model, "shuffle", Bool.True)
     if model.over {
         { ..model, notice: over_notice(model) }
     } else if used >= shuffle_cap {
-        { ..model, notice: "No shuffles left this round (${shuffle_cap.to_str()} max)." }
+        { ..model, notice: "NOTICE: no shuffles left this round (${shuffle_cap.to_str()} max) — reset redeals instead." }
     } else {
         count = List.count_if(model.history, |step| step == "shuffle") + 1
         rng = U64.bitwise_xor(model.seed, U64.shl_wrap(count, 32))
@@ -366,10 +423,11 @@ shuffle = |model| {
     }
 }
 
-## Accepted steps of one kind since the current round began (the counter
-## restarts at each recorded next/reset).
-steps_this_round : Model, Str -> U64
-steps_this_round = |model, kind| List.fold(model.history, 0, |count, step| if step == "next" or step == "reset" { 0 } else if step == kind { count + 1 } else { count })
+## Accepted steps of one kind since the current round began. The counter
+## restarts at each recorded next; shuffles also restart at reset, but hints
+## do not — resetting must not restore spent hints.
+steps_this_round : Model, Str, Bool -> U64
+steps_this_round = |model, kind, clear_on_reset| List.fold(model.history, 0, |count, step| if step == "next" or (clear_on_reset and step == "reset") { 0 } else if step == kind { count + 1 } else { count })
 
 points : Str -> U64
 points = |word| {
@@ -378,25 +436,26 @@ points = |word| {
 }
 
 won : Model -> Bool
-won = |model| model.over and model.score >= target_for(model.round)
+won = |model| model.over and net(model) >= target_for(model.level)
 
-## Points still needed for the target (0 once reached; never underflows).
+## Net points still needed for the target (0 once reached; never underflows).
 needed : Model -> U64
-needed = |model| if model.score >= target_for(model.round) { 0 } else { target_for(model.round) - model.score }
+needed = |model| if net(model) >= target_for(model.level) { 0 } else { target_for(model.level) - net(model) }
 
 ## Turns left this round (saturating, so records stay sane for any model).
 turns_left : Model -> U64
-turns_left = |model| if model.turns >= limit_for(model.round) { 0 } else { limit_for(model.round) - model.turns }
+turns_left = |model| if model.turns >= limit_for(model.level) { 0 } else { limit_for(model.level) - model.turns }
 
 ## Best points still on the table: the longest unfound word's value.
 best_unfound_points : Model -> U64
 best_unfound_points = |model| List.fold(rack_of(model).words, 0, |best, w| if !List.contains(model.found, w) and points(w) > best { points(w) } else { best })
 
-## End-of-round grade against this round's target.
+## End-of-round grade of the net score against this level's target.
 grade : Model -> Str
 grade = |model| {
-    target = target_for(model.round)
-    if model.score >= target + 16 { "S" } else if model.score >= target + 8 { "A" } else if model.score >= target { "B" } else if model.score * 4 >= target * 3 { "C" } else if model.score * 2 >= target { "D" } else { "F" }
+    target = target_for(model.level)
+    score = net(model)
+    if score >= target + 16 { "S" } else if score >= target + 8 { "A" } else if score >= target { "B" } else if score * 4 >= target * 3 { "C" } else if score * 2 >= target { "D" } else { "F" }
 }
 
 ## The goal line: what is needed, whether it is still reachable, and the
@@ -405,14 +464,14 @@ goal_line : Model -> Str
 goal_line = |model| {
     left = turns_left(model)
     best = best_unfound_points(model)
-    if model.score >= target_for(model.round) {
-        "Goal reached with ${left.to_str()} turns to spare — Next banks the win and the streak, or chase grade A at ${(target_for(model.round) + 8).to_str()} / S at ${(target_for(model.round) + 16).to_str()}."
+    if net(model) >= target_for(model.level) {
+        "GOAL REACHED with ${left.to_str()} turns to spare — next banks the win and the streak, or chase grade A at ${(target_for(model.level) + 8).to_str()} / S at ${(target_for(model.level) + 16).to_str()} net."
     } else if needed(model) > left * best {
-        "DANGER: target out of reach — need ${needed(model).to_str()} points but at most ${(left * best).to_str()} are possible in ${left.to_str()} turns. GiveUp then Next, or Reset to retry this round."
+        "DANGER: target out of reach — need ${needed(model).to_str()} net points but at most ${(left * best).to_str()} are possible in ${left.to_str()} turns. Type giveup then next (level eases), or reset to retry this round on a fresh rack."
     } else if left <= 3 {
-        "DANGER: need ${needed(model).to_str()} points in ${left.to_str()} turns — the best unfound word is worth ${best.to_str()}."
+        "DANGER: need ${needed(model).to_str()} net points in ${left.to_str()} turns — the best unfound word is worth ${best.to_str()}."
     } else {
-        "Goal: need ${needed(model).to_str()} more points in ${left.to_str()} turns (best unfound word worth ${best.to_str()})."
+        "GOAL: need ${needed(model).to_str()} more net points in ${left.to_str()} turns (best unfound word worth ${best.to_str()})."
     }
 }
 
@@ -450,16 +509,37 @@ ending = |model| {
     missed = List.keep_if(rack.words, |w| !List.contains(model.found, w))
     result = if won(model) { "WON" } else { "LOST" }
     next_round_number = model.round + 1
-    "Round over: ${result} with ${model.score.to_str()}/${target_for(model.round).to_str()} points — grade ${grade(model)}. Best word: ${rack.base}. Missed ${List.len(missed).to_str()}: ${Str.join_with(List.take_first(missed, 12), ", ")}. Press Next for round ${next_round_number.to_str()} (target ${target_for(next_round_number).to_str()} in ${limit_for(next_round_number).to_str()} turns) or Reset to retry this round."
+    level = next_level(model)
+    direction = if won(model) { "escalated" } else { "eased" }
+    "Round over: ${result} with ${net(model).to_str()}/${target_for(model.level).to_str()} net points (gross ${model.score.to_str()}, debt ${model.debt.to_str()}) — grade ${grade(model)}. Best word: ${rack.base}. Missed ${List.len(missed).to_str()}: ${Str.join_with(List.take_first(missed, 12), ", ")}. Type next for round ${next_round_number.to_str()} at level ${level.to_str()} (${direction}: target ${target_for(level).to_str()} in ${limit_for(level).to_str()} turns) or reset to retry this round on a fresh rack."
+}
+
+## State-aware Buttons row: every label is exactly a typed command, and only
+## commands that would currently be accepted are offered (no dead buttons:
+## next appears only once bankable or over, hint/shuffle vanish when spent).
+buttons : Model -> Str
+buttons = |model| {
+    labels = if model.over {
+        ["next", "reset", "help"]
+    } else {
+        List.concat(
+            if steps_this_round(model, "hint", Bool.False) < hint_cap { ["hint"] } else { [] },
+            List.concat(
+                if steps_this_round(model, "shuffle", Bool.True) < shuffle_cap { ["shuffle"] } else { [] },
+                List.concat(["giveup"], List.concat(if net(model) >= target_for(model.level) { ["next"] } else { [] }, ["reset", "help"])),
+            ),
+        )
+    }
+    "Buttons: ${Str.join_with(List.map(labels, |label| "[${label}]"), " ")}"
 }
 
 view : Model -> Str
 view = |model| {
     rack = rack_of(model)
     letters = Str.join_with(List.map(model.order, letter_str), " ")
-    status = "Round ${model.round.to_str()} · Total ${(model.total + model.score).to_str()} · Streak ${model.streak.to_str()} · Score ${model.score.to_str()}/${target_for(model.round).to_str()} · Turn ${model.turns.to_str()}/${limit_for(model.round).to_str()} · Found ${List.len(model.found).to_str()}/${List.len(rack.words).to_str()}"
+    status = "Round ${model.round.to_str()} · Level ${model.level.to_str()} · Total ${(model.total + net(model)).to_str()} · Streak ${model.streak.to_str()} · Score ${model.score.to_str()} - Debt ${model.debt.to_str()} = Net ${net(model).to_str()}/${target_for(model.level).to_str()} · Turn ${model.turns.to_str()}/${limit_for(model.level).to_str()} · Found ${List.len(model.found).to_str()}/${List.len(rack.words).to_str()}"
     progress = if model.over { ending(model) } else { goal_line(model) }
-    "ANAGRAM ARENA  seed=${model.seed.to_str()}\nRack: ${letters}\nFound: ${Str.join_with(model.found, ", ")}\n${status}\n${progress}\n${model.notice}\n${help_line}"
+    "ANAGRAM ARENA  seed=${model.seed.to_str()}\nRack: ${letters}\nFound: ${Str.join_with(model.found, ", ")}\n${status}\n${progress}\n${model.notice}\n${buttons(model)}\n${help_line}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -483,16 +563,19 @@ records = |model| {
         { key: "found", value: RocJson.from_strings(model.found) },
         { key: "misses", value: RocJson.from_strings(model.misses) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
-        { key: "target", value: RocJson.Number(target_for(model.round).to_str()) },
+        { key: "target", value: RocJson.Number(target_for(model.level).to_str()) },
         { key: "turns_used", value: RocJson.Number(model.turns.to_str()) },
-        { key: "turn_limit", value: RocJson.Number(limit_for(model.round).to_str()) },
+        { key: "turn_limit", value: RocJson.Number(limit_for(model.level).to_str()) },
         { key: "round", value: RocJson.Number(model.round.to_str()) },
-        { key: "total", value: RocJson.Number((model.total + model.score).to_str()) },
+        { key: "level", value: RocJson.Number(model.level.to_str()) },
+        { key: "debt", value: RocJson.Number(model.debt.to_str()) },
+        { key: "net_score", value: RocJson.Number(net(model).to_str()) },
+        { key: "total", value: RocJson.Number((model.total + net(model)).to_str()) },
         { key: "streak", value: RocJson.Number(model.streak.to_str()) },
         { key: "turns_left", value: RocJson.Number(turns_left(model).to_str()) },
         { key: "grade", value: RocJson.String(if model.over { grade(model) } else { "" }) },
-        { key: "hints_used", value: RocJson.Number(steps_this_round(model, "hint").to_str()) },
-        { key: "shuffles_used", value: RocJson.Number(steps_this_round(model, "shuffle").to_str()) },
+        { key: "hints_used", value: RocJson.Number(steps_this_round(model, "hint", Bool.False).to_str()) },
+        { key: "shuffles_used", value: RocJson.Number(steps_this_round(model, "shuffle", Bool.True).to_str()) },
         { key: "words_total", value: RocJson.Number(List.len(rack.words).to_str()) },
         { key: "over", value: RocJson.Bool(model.over) },
         { key: "won", value: RocJson.Bool(won(model)) },
@@ -503,19 +586,22 @@ records = |model| {
             { key: "result_kind", value: RocJson.String("score") },
             { key: "players", value: RocJson.Array([RocJson.String("player")]) },
             { key: "outcome", value: RocJson.String(outcome) },
-            { key: "summary", value: RocJson.String("${model.score.to_str()} points, ${List.len(model.found).to_str()} words in ${model.turns.to_str()} turns") },
+            { key: "summary", value: RocJson.String("${net(model).to_str()} net points, ${List.len(model.found).to_str()} words in ${model.turns.to_str()} turns") },
         ]) },
     ]), "{}")
 }
 
 ## Canonical complete state: the seed and every accepted move. The other
-## fields are stored too and must agree with a replay of the moves. The
-## notice is stored as well (rejected inputs set it without entering the
-## history); legacy snapshots without round/total/streak/notice still
-## restore, with the notice rebuilt from the replay. A snapshot whose stored
-## fields disagree with the replay — including a pre-escalation snapshot
-## whose later rounds relied on the old flat target/turns or on reset
-## dropping progress — fails closed to a fresh seed-zero deal.
+## fields are stored too and must agree with a replay of the moves, so a
+## forged score/debt/level/shift or an unreachable history fails closed to a
+## fresh seed-zero deal. The notice is stored as well (rejected inputs set
+## it without entering the history) but only honoured when it is the replay
+## notice or an ERROR:/NOTICE:/Commands: refusal. Legacy snapshots without
+## round/total/streak/notice/level/debt/shift still restore when their
+## history is reachable under current rules, with the missing fields derived
+## from the replay (a legacy reset now rotates the rack and adds debt, and a
+## legacy loss now eases the level, so histories that farmed hint/reset or
+## relied on the old flat escalation fail closed).
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
@@ -527,6 +613,9 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "turns", value: RocJson.Number(model.turns.to_str()) },
     { key: "over", value: RocJson.Bool(model.over) },
     { key: "round", value: RocJson.Number(model.round.to_str()) },
+    { key: "level", value: RocJson.Number(model.level.to_str()) },
+    { key: "debt", value: RocJson.Number(model.debt.to_str()) },
+    { key: "shift", value: RocJson.Number(model.shift.to_str()) },
     { key: "total", value: RocJson.Number(model.total.to_str()) },
     { key: "streak", value: RocJson.Number(model.streak.to_str()) },
     { key: "notice", value: RocJson.String(model.notice) },
@@ -537,7 +626,7 @@ restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
         fields_valid = List.all(["version", "seed", "history", "found", "misses", "score", "turns", "over"], |key| has_field(doc, key))
         numbers_valid = List.all(["version", "seed", "score", "turns"], |key| RocJson.has_number_u64(doc, key))
-        optional_numbers_valid = List.all(["round", "total", "streak"], |key| !has_field(doc, key) or RocJson.has_number_u64(doc, key))
+        optional_numbers_valid = List.all(["round", "total", "streak", "level", "debt", "shift"], |key| !has_field(doc, key) or RocJson.has_number_u64(doc, key))
         notice_valid = !has_field(doc, "notice") or has_string_field(doc, "notice")
         history = RocJson.get_strings_or(doc, "history", [])
         replay = List.fold(history, { model: deal(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, step| {
@@ -545,9 +634,10 @@ restore = |text| match RocJson.decode(text) {
             { model: next, ok: acc.ok and next != acc.model }
         })
         rebuilt = replay.model
-        valid = fields_valid and numbers_valid and optional_numbers_valid and notice_valid and has_array_field(doc, "history") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.found == RocJson.get_strings_or(doc, "found", []) and rebuilt.misses == RocJson.get_strings_or(doc, "misses", []) and rebuilt.score == RocJson.get_number_u64_or(doc, "score", 0) and rebuilt.turns == RocJson.get_number_u64_or(doc, "turns", 0) and rebuilt.over == RocJson.get_bool_or(doc, "over", Bool.False) and rebuilt.round == RocJson.get_number_u64_or(doc, "round", 1) and rebuilt.total == RocJson.get_number_u64_or(doc, "total", 0) and rebuilt.streak == RocJson.get_number_u64_or(doc, "streak", 0)
+        valid = fields_valid and numbers_valid and optional_numbers_valid and notice_valid and has_array_field(doc, "history") and has_array_field(doc, "found") and has_array_field(doc, "misses") and RocJson.get_number_u64_or(doc, "version", 0) == 1 and replay.ok and rebuilt.history == history and rebuilt.found == RocJson.get_strings_or(doc, "found", []) and rebuilt.misses == RocJson.get_strings_or(doc, "misses", []) and rebuilt.score == RocJson.get_number_u64_or(doc, "score", 0) and rebuilt.turns == RocJson.get_number_u64_or(doc, "turns", 0) and rebuilt.over == RocJson.get_bool_or(doc, "over", Bool.False) and rebuilt.round == RocJson.get_number_u64_or(doc, "round", 1) and rebuilt.total == RocJson.get_number_u64_or(doc, "total", 0) and rebuilt.streak == RocJson.get_number_u64_or(doc, "streak", 0) and (!has_field(doc, "level") or rebuilt.level == RocJson.get_number_u64_or(doc, "level", 0)) and (!has_field(doc, "debt") or rebuilt.debt == RocJson.get_number_u64_or(doc, "debt", 0)) and (!has_field(doc, "shift") or rebuilt.shift == RocJson.get_number_u64_or(doc, "shift", 0))
         stored_notice = string_field(doc, "notice")
-        notice = if stored_notice != "" and Str.count_utf8_bytes(stored_notice) <= 240 { stored_notice } else { rebuilt.notice }
+        notice_prefix = bytes_to_str(List.take_first(Str.to_utf8(stored_notice), 9), "")
+        notice = if stored_notice != "" and Str.count_utf8_bytes(stored_notice) <= 480 and (stored_notice == rebuilt.notice or Str.contains(notice_prefix, "ERROR:") or Str.contains(notice_prefix, "NOTICE:") or Str.contains(notice_prefix, "Commands:")) { stored_notice } else { rebuilt.notice }
         if valid { { ..rebuilt, notice: notice } } else { init(0) }
     }
     Err(_) => init(0)
@@ -640,20 +730,24 @@ expect {
     repeat_hit = update(two, 0, "GNAT")
     repeat_miss = update(three, 0, miss_word)
     one.score == 8 and one.turns == 1 and one.found == ["STRANGE"] and two.score == 10 and
-        repeat_hit.turns == two.turns and Str.contains(repeat_hit.notice, "Already tried GNAT") and
+        repeat_hit.turns == two.turns and Str.contains(repeat_hit.notice, "ERROR: already tried GNAT") and
         three.misses == [miss_word] and three.turns == 3 and three.score == 10 and
-        repeat_miss.turns == three.turns and Str.contains(repeat_miss.notice, "Already tried") and !three.over
+        repeat_miss.turns == three.turns and Str.contains(repeat_miss.notice, "ERROR: already tried") and !three.over
 }
 
-# Shuffling reorders the rack without using a turn; reset redeals the same
-# round setup (recorded for replay) instead of dropping back to a fresh deal.
+# Shuffling reorders the rack without using a turn. Resetting a fresh (or
+# only shuffled) rack is a free NOTICE no-op; resetting after a real attempt
+# redeals the same round/level on the next rack for +1 debt (recorded).
 expect {
     shuffled = update(fixture, 0, "shuffle")
-    reset = update(shuffled, 0, "reset")
+    noop = update(shuffled, 0, "reset")
+    played = update(fixture, 0, "gnat")
+    reset = update(played, 0, "reset")
     shuffled.order != fixture.order and shuffled.turns == 0 and buildable(bytes_to_str(shuffled.order, ""), "STRANGE") and
-        reset.order == fixture.order and reset.round == 1 and reset.turns == 0 and reset.score == 0 and
-        reset.history == ["shuffle", "reset"] and restore(snapshot(reset)) == reset and
-        update(fixture, 0, "reset").history == fixture.history
+        noop.history == ["shuffle"] and noop.debt == 0 and Str.contains(noop.notice, "NOTICE:") and
+        reset.rack != fixture.rack and reset.round == 1 and reset.level == 1 and reset.turns == 0 and
+        reset.score == 0 and reset.debt == 1 and reset.history == ["guess GNAT", "reset"] and
+        restore(snapshot(reset)) == reset and update(fixture, 0, "reset").history == fixture.history
 }
 
 # Lose to completion: twenty misses end the round lost with grade F; the
@@ -676,7 +770,7 @@ expect {
     best = List.take_first(fixture_words, 6)
     done = play(fixture, best)
     finished = play(done, List.take_first(non_words(fixture), 14))
-    done.score >= target_score and !done.over and Str.contains(view(done), "Goal reached") and
+    done.score >= target_score and !done.over and Str.contains(view(done), "GOAL REACHED") and
         finished.over and won(finished) and finished.turns == 20 and
         Str.contains(view(finished), "WON") and Str.contains(view(finished), "grade A") and
         grade(finished) == "A" and Str.contains(records(finished), "\"outcome\":\"won\"")
@@ -726,15 +820,16 @@ expect {
 expect {
     hinted = update(fixture, 0, "hint")
     hinted.turns == 1 and Str.contains(view(hinted), "Hint 1/3: a 7-letter word starts G______") and
-        !Str.contains(view(hinted), "GARNETS") and !Str.contains(view(hinted), "STRANGE") and
-        Str.contains(view(fixture), "[Hint]") and Str.contains(view(fixture), "Goal: need 24 more points in 20 turns")
+        !Str.contains(view(hinted), "GARNETS") and !Str.contains(view(hinted), "STRANGE") and hinted.debt == 2 and
+        Str.contains(view(fixture), "Buttons: [hint] [shuffle] [giveup] [reset] [help]") and
+        Str.contains(view(fixture), "GOAL: need 24 more net points in 20 turns")
 }
 expect {
     done = play(fixture, List.take_first(fixture_words, 6))
     finished = play(done, List.take_first(non_words(fixture), 14))
     nxt = update(finished, 0, "next")
     early = update(fixture, 0, "next")
-    early.round == 1 and Str.contains(early.notice, "Next unlocks") and
+    early.round == 1 and Str.contains(early.notice, "NOTICE: next unlocks") and
         nxt.round == 2 and nxt.turns == 0 and nxt.total == finished.score and nxt.streak == 1 and
         restore(snapshot(nxt)) == nxt
 }
@@ -747,7 +842,7 @@ expect {
         update(fixture, 0, "play GNAT.").found == ["GNAT"] and update(fixture, 0, "give up").over and
         update(fixture, 0, "q").over and Str.contains(update(fixture, 0, "help").notice, "Commands:") and
         Str.contains(update(fixture, 0, "?").notice, "Commands:") and
-        Str.contains(update(fixture, 0, "n").notice, "Next unlocks") and
+        Str.contains(update(fixture, 0, "n").notice, "NOTICE: next unlocks") and
         Str.contains(update(fixture, 0, "retry").notice, "fresh rack")
 }
 
@@ -760,9 +855,9 @@ expect {
     shuffled = play(fixture, List.repeat("shuffle", 8))
     ninth = update(shuffled, 0, "shuffle")
     hinted.turns == 3 and Str.contains(hinted.notice, "Hint 3/3") and Str.contains(hinted.notice, "GAR____") and
-        fourth.turns == 3 and Str.contains(fourth.notice, "No hints left") and
+        fourth.turns == 3 and Str.contains(fourth.notice, "NOTICE: no hints left") and hinted.debt == 6 and
         shuffled.turns == 0 and bytes_to_str(shuffled.order, "") != "STRANGE" and
-        ninth.order == shuffled.order and Str.contains(ninth.notice, "No shuffles left") and
+        ninth.order == shuffled.order and Str.contains(ninth.notice, "NOTICE: no shuffles left") and
         restore(snapshot(shuffled)) == shuffled
 }
 
@@ -779,10 +874,11 @@ expect {
     played = update(banked, 0, "hint")
     reset = update(played, 0, "reset")
     !done.over and banked.round == 2 and banked.streak == 1 and banked.total == done.score and
-        Str.contains(view(banked), "Score 0/28") and Str.contains(view(banked), "Turn 0/19") and
+        Str.contains(view(banked), "Score 0 - Debt 0 = Net 0/28") and Str.contains(view(banked), "Turn 0/19") and
         Str.contains(records(banked), "\"target\":28") and Str.contains(records(banked), "\"turn_limit\":19") and
-        reset.round == 2 and reset.total == banked.total and reset.streak == 1 and
-        reset.turns == 0 and reset.score == 0 and restore(snapshot(reset)) == reset
+        banked.level == 2 and reset.round == 2 and reset.level == 2 and reset.total == banked.total and
+        reset.streak == 1 and reset.debt == 3 and reset.turns == 0 and reset.score == 0 and
+        restore(snapshot(reset)) == reset
 }
 
 # Lane VO: losing then advancing resets the streak, giving up after reaching
@@ -793,7 +889,7 @@ expect {
     advanced = update(lost, 0, "next")
     done = play(fixture, List.take_first(fixture_words, 6))
     banked_by_giveup = update(done, 0, "giveup")
-    advanced.round == 2 and advanced.streak == 0 and advanced.total == 0 and
+    advanced.round == 2 and advanced.level == 1 and advanced.streak == 0 and advanced.total == 0 and
         banked_by_giveup.over and won(banked_by_giveup) and
         Str.contains(records({ ..fixture, turns: 99 }), "\"turns_left\":0") and
         needed(fixture) == 24 and needed(done) == 0 and turns_left(fixture) == 20
@@ -802,4 +898,81 @@ expect {
 expect {
     helped = update(init(1766560007919), 0, "help")
     restore(snapshot(helped)).notice == helped.notice
+}
+
+# Lane YV/HR: Buttons labels are verbatim typed commands and state-aware —
+# next is offered only when bankable/over, hint vanishes once spent — and a
+# copied label like [hint] parses as that command.
+expect {
+    done = play(fixture, List.take_first(fixture_words, 6))
+    gave = update(fixture, 0, "giveup")
+    hints_spent = play(fixture, ["hint", "hint", "hint"])
+    Str.contains(view(fixture), "Buttons: [hint] [shuffle] [giveup] [reset] [help]") and
+        !Str.contains(view(fixture), "[next]") and Str.contains(view(done), "[next]") and
+        Str.contains(view(gave), "Buttons: [next] [reset] [help]") and
+        !Str.contains(view(hints_spent), "[hint]") and
+        update(fixture, 0, "[hint]").turns == 1 and update(fixture, 0, "[shuffle]").history == ["shuffle"]
+}
+
+# Lane YV/HR: canonicalisation (brackets, underscores, case) reaches the same
+# commands; ERROR:/NOTICE: refusals consume no turn, history or round.
+expect {
+    err = update(fixture, 0, "QQQ")
+    locked = update(fixture, 0, "next")
+    update(fixture, 0, "[guess gnat]").found == ["GNAT"] and
+        update(fixture, 0, "guess_gnat").found == ["GNAT"] and
+        update(fixture, 0, "(gnat)").found == ["GNAT"] and
+        Str.contains(err.notice, "ERROR:") and err.turns == 0 and err.history == [] and
+        Str.contains(locked.notice, "NOTICE:") and locked.round == 1 and locked.turns == 0
+}
+
+# Lane YV/HR: hint debt and the spent hint count survive reset (which also
+# rotates the rack and adds its own debt), and debt is deducted from the
+# banked total — hints cannot be farmed by resetting.
+expect {
+    hinted = play(fixture, ["hint", "hint", "hint"])
+    reset = update(hinted, 0, "reset")
+    refused = update(reset, 0, "hint")
+    word = List.first(rack_of(reset).words) ?? ""
+    scored = update(reset, 0, word)
+    hinted_done = play(hinted, List.take_first(fixture_words, 6))
+    banked = update(hinted_done, 0, "next")
+    hinted.debt == 6 and reset.debt == 7 and reset.rack != fixture.rack and reset.turns == 0 and
+        Str.contains(records(reset), "\"hints_used\":3") and Str.contains(records(reset), "\"debt\":7") and
+        refused.turns == 0 and Str.contains(refused.notice, "NOTICE: no hints left") and
+        scored.score == points(word) and net(scored) == RocNum.sub_floor(points(word), 7) and
+        restore(snapshot(scored)) == scored and
+        net(hinted_done) == 30 and banked.total == 30 and banked.debt == 0 and banked.level == 2
+}
+
+# Lane YV/HR: winning escalates the level, losing eases it back (fresh rack,
+# lower target) instead of next always getting harder.
+expect {
+    done = play(fixture, List.take_first(fixture_words, 6))
+    banked = update(done, 0, "next")
+    gave = update(banked, 0, "giveup")
+    eased = update(gave, 0, "next")
+    banked.level == 2 and Str.contains(view(gave), "eased") and
+        eased.round == 3 and eased.level == 1 and eased.total == banked.total and
+        Str.contains(records(eased), "\"target\":24") and Str.contains(view(eased), "Net 0/24") and
+        restore(snapshot(eased)) == eased
+}
+
+# Lane YV/HR: reset after the answers were revealed rotates to a fresh rack
+# (no replaying the revealed list) and the new rack hides its best word.
+expect {
+    gave = update(fixture, 0, "giveup")
+    reset = update(gave, 0, "reset")
+    reset.rack != fixture.rack and !reset.over and reset.debt == 1 and reset.round == 1 and
+        Str.contains(records(reset), "\"best_word\":\"\"") and restore(snapshot(reset)) == reset
+}
+
+# Lane YV/HR: forged debt/level or mistyped fields fail closed; a legacy
+# snapshot without level/debt/shift derives them from the replay.
+expect {
+    legacy = restore("{\"version\":1,\"seed\":2,\"history\":[\"hint\"],\"found\":[],\"misses\":[],\"score\":0,\"turns\":1,\"over\":false}")
+    legacy.debt == 2 and legacy.level == 1 and legacy.shift == 0 and
+        restore("{\"version\":1,\"seed\":2,\"history\":[\"hint\"],\"found\":[],\"misses\":[],\"score\":0,\"turns\":1,\"over\":false,\"round\":1,\"level\":1,\"debt\":0,\"shift\":0,\"total\":0,\"streak\":0}") == init(0) and
+        restore("{\"version\":1,\"seed\":2,\"history\":[],\"found\":[],\"misses\":[],\"score\":0,\"turns\":0,\"over\":false,\"level\":9}") == init(0) and
+        restore("{\"version\":1,\"seed\":2,\"history\":[],\"found\":\"STRANGE\",\"misses\":[],\"score\":0,\"turns\":0,\"over\":false}") == init(0)
 }

@@ -303,6 +303,112 @@ details pre {
   gap: 5px;
   max-width: 32rem;
 }
+#keys.keypad.chip8-debugger {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 32rem;
+  min-width: 0;
+}
+#keys.keypad.chip8-debugger,
+#keys.keypad.chip8-debugger :is(button, input) {
+  box-sizing: border-box;
+}
+#keys.keypad.chip8-debugger .chip8-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#keys.keypad.chip8-debugger .chip8-toolbar button {
+  min-width: 44px;
+  min-height: 44px;
+  flex: 1 1 auto;
+}
+#keys.keypad.chip8-debugger .chip8-hex-keypad {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(44px, 1fr));
+  gap: 6px;
+  width: 100%;
+  max-width: 24rem;
+}
+#keys.keypad.chip8-debugger .chip8-hex-keypad button {
+  min-width: 44px;
+  min-height: 44px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+#keys.keypad.chip8-debugger :is(button, input):focus-visible {
+  outline: 2px solid var(--accent, #7dd3fc);
+  outline-offset: 2px;
+}
+#keys.keypad.chip8-debugger .chip8-state-summary {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--fg, inherit);
+  overflow-wrap: anywhere;
+}
+#keys.keypad.chip8-debugger .chip8-rom-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: end;
+  width: 100%;
+  min-width: 0;
+}
+#keys.keypad.chip8-debugger .chip8-rom-label {
+  grid-column: 1 / -1;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+#keys.keypad.chip8-debugger .chip8-rom-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 16px;
+}
+#keys.keypad.chip8-debugger .chip8-rom-form input[aria-invalid="true"] {
+  border-color: #ef4444;
+}
+#keys.keypad.chip8-debugger .chip8-rom-load {
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  white-space: nowrap;
+}
+#keys.keypad.chip8-debugger .chip8-rom-help,
+#keys.keypad.chip8-debugger .chip8-rom-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+#keys.keypad.chip8-debugger .chip8-rom-help {
+  color: var(--muted, #94a3b8);
+}
+#keys.keypad.chip8-debugger .chip8-rom-error {
+  color: #fca5a5;
+}
+#keys.keypad.chip8-debugger .chip8-rom-error:empty {
+  display: none;
+}
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-toolbar button,
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-hex-keypad button {
+  min-width: 44px;
+  min-height: 44px;
+}
+body[data-cabinet="play"] #controls #keys.keypad.chip8-debugger .chip8-rom-load {
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 8px 12px;
+}
 #keys.keypad [data-key="sample"] {
   grid-column: span 2;
 }
@@ -1968,7 +2074,7 @@ body:has(#game-dialog[open]) {
 [data-midway="bricks"] #keys {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-[data-midway="paddle-ball"] #keys button:nth-child(n + 3) {
+[data-midway="paddle-ball"] #keys button:nth-of-type(n + 3) {
   color: #ffbfa5;
   border-color: #8d514b;
 }
@@ -2319,8 +2425,8 @@ body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
 body[data-cabinet="play"][data-state="ready"]
   main:not(.bc)
   > :not(header, .tool-form, #surface, #controls, #audio-caption),
-body[data-cabinet="play"] #controls > :not(#keys, #hold-mode-toggle, #line),
-body[data-cabinet="play"][data-midway]:not([data-midway="loomdeep"]) #controls:has(#keys > button) #line,
+body[data-cabinet="play"] #controls > :not(#keys, .pad-mode-bar, #hold-mode-toggle, #pad-style-toggle, #line),
+body[data-cabinet="play"][data-midway]:not([data-midway="loomdeep"]) #controls:has(#keys button) #line,
 body[data-cabinet="play"][data-midway="pacifism"] #keys > :not(.flight-deck),
 body[data-cabinet="play"] #keys button::before {
   display: none;
@@ -3283,4 +3389,206 @@ body.deck-top #controls {
   left: 8px;
   z-index: 10000;
   padding: 10px 14px;
+}
+
+/* Shared virtual joystick primitive & directional deck (F17 / F18). */
+.virtual-stick {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%, 132px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid var(--border, #3c5370);
+  background: radial-gradient(circle at center, rgba(128, 241, 198, 0.14) 0%, rgba(16, 28, 44, 0.92) 72%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  box-sizing: border-box;
+  flex: none;
+}
+.virtual-stick[data-held] {
+  border-color: var(--accent, #80f1c6);
+  box-shadow: 0 0 0 2px rgba(128, 241, 198, 0.28);
+}
+.virtual-stick--2way-x {
+  width: min(100%, 152px);
+  height: 56px;
+  aspect-ratio: auto;
+  border-radius: 999px;
+}
+.virtual-stick--2way-y {
+  width: 56px;
+  height: 132px;
+  aspect-ratio: auto;
+  border-radius: 999px;
+}
+.virtual-stick-knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #b7fce0, var(--accent, #5ec9a8) 70%, #2b6f60 100%);
+  border: 2px solid rgba(9, 25, 34, 0.72);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.36);
+  pointer-events: none;
+  transition: none;
+}
+.virtual-stick--2way-x .virtual-stick-knob,
+.virtual-stick--2way-y .virtual-stick-knob {
+  width: 44px;
+  height: 44px;
+}
+.virtual-stick-mark {
+  position: absolute;
+  font-size: 12px;
+  line-height: 1;
+  color: rgba(237, 244, 255, 0.62);
+  pointer-events: none;
+}
+.virtual-stick-mark[data-mark="n"] {
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.virtual-stick-mark[data-mark="s"] {
+  bottom: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.virtual-stick-mark[data-mark="w"] {
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.virtual-stick-mark[data-mark="e"] {
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.virtual-stick-label {
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+#keys.virtual-deck,
+[data-midway] #keys.virtual-deck,
+#keys.default-deck.virtual-deck {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.virtual-deck-left {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+.virtual-stick-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#keys.virtual-deck[data-pad-style="stick"] .virtual-dpad {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+#keys.virtual-deck[data-pad-style="dpad"] .virtual-stick-slot {
+  display: none;
+}
+.virtual-dpad[data-mode="4way"] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(44px, 1fr));
+  grid-template-areas:
+    ". n ."
+    "w . e"
+    ". s .";
+  gap: 4px;
+  align-items: center;
+  justify-items: stretch;
+}
+.virtual-dpad[data-mode="4way"] [data-dir="n"] {
+  grid-area: n;
+}
+.virtual-dpad[data-mode="4way"] [data-dir="w"] {
+  grid-area: w;
+}
+.virtual-dpad[data-mode="4way"] [data-dir="e"] {
+  grid-area: e;
+}
+.virtual-dpad[data-mode="4way"] [data-dir="s"] {
+  grid-area: s;
+}
+.virtual-dpad[data-mode="4way"] button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.virtual-dpad[data-mode="2way-x"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(48px, 1fr));
+  gap: 6px;
+}
+.virtual-dpad[data-mode="2way-x"] button {
+  min-width: 48px;
+  min-height: 48px;
+}
+.virtual-deck-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-content: center;
+  min-width: 0;
+}
+.virtual-deck-actions button {
+  min-width: 44px;
+  min-height: 44px;
+  flex: 1 1 auto;
+}
+.arcade-stick-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 0;
+}
+.pad-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+#pad-style-toggle {
+  justify-self: start;
+  min-height: 44px;
+  min-inline-size: 44px;
+  font-size: 0.82rem;
+  padding: 4px 10px;
+}
+body[data-cabinet="play"] .virtual-stick {
+  width: min(100%, 108px);
+}
+body[data-cabinet="play"] .virtual-stick--2way-x {
+  width: min(100%, 138px);
+  height: 50px;
+}
+body[data-cabinet="play"] .virtual-stick--2way-y {
+  width: 50px;
+  height: 108px;
+}
+body[data-cabinet="play"] .virtual-stick-knob {
+  width: 40px;
+  height: 40px;
 }

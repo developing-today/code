@@ -3,12 +3,10 @@
 The platform (`platform.roc` + the freestanding Zig host adapter) that turns a
 pure Roc program into an `id` world module, alongside its capability-free
 sibling (`platform-pure.roc`, omitting `RocCap`/`wants`/`plaza_wants`), the
-platform-agnostic shared module package (`package.roc`, exposing 10 modules
-including `Viewer`), the negative-test fixture (`platform-no-caps.roc`), and
-native host build support (`build-native.sh`). Roc world apps reference this
-directory:
-pure Roc program into a `id` world module. Roc world apps reference this one
-copy:
+platform-agnostic shared module package (`package.roc`, exposing all 14 shared
+modules — adding `RocList`, `RocNum`, `RocApart`, `Viewer`, and `Pointer`), the
+negative-test fixture (`platform-no-caps.roc`), and native host build support
+(`build-native.sh`). Roc world apps reference this directory:
 
 ```
 examples/roc-world/       platform + host adapter (this directory)
@@ -87,8 +85,8 @@ for the wire contract and catalog (`time.now`, `time.tick`, `random.u64`,
 `players`, `players.list`, `chat.say`, `chat.history`, `records.read`,
 `schedule.at`, `schedule.cancel`, `world.info`, plus the nine exposed platform
 modules `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`,
-`Ui`, and `Line`; the sibling pure `package.roc` exposes all 13 shared modules
-by adding `RocList`, `RocApart`, `Viewer`, and `Pointer`).
+`Ui`, and `Line`; the sibling pure `package.roc` exposes all 14 shared modules
+by adding `RocList`, `RocNum`, `RocApart`, `Viewer`, and `Pointer`).
 
 `schedule.at` asks for one fire of a named schedule at a unix-millisecond time
 (a time already past fires on the next wakeup; one more than 30 days ahead is refused).
@@ -243,14 +241,13 @@ the ownership rule that symbol carries, instead of a bare linker or loader
 error later. Update the host function, or the `HostCalls` entry for an
 entrypoint, to match. `host/abi-diagnostics-test.sh` proves the check by
 mis-signing `roc_dbg` and `roc_init` in a copy of the host.
-`world.info`, plus the wider 65-entry `id_caps::world_caps` catalog — 50 runtime
-host providers, 13 `PlatformModule` entries, and 2 client providers — and the
-nine modules exposed by `platform.roc`: `Screen`, `Key`, `RocJson`, `RocGrid`,
-`RocCap`, `RocText`, `Term`, `Ui`, and `Line`).
-answered with `cap_denied` — never silently. See [ABI v1](ABI.md) and `id_caps::world_caps` (`PRODUCTION_CATALOG_ENTRIES` and
-`CLIENT_CATALOG_ENTRIES`) for the full catalog of 50 host providers and 2 client
-providers (`client.file.read`, `client.notify`) — including core capabilities
-such as `time.now`, `time.tick`, `random.u64`, `players`, `players.list`,
+See [ABI v1](ABI.md) and `id_caps::world_caps` (`PRODUCTION_CATALOG_ENTRIES` and
+`CLIENT_CATALOG_ENTRIES`) for the full 77-entry catalog — 75 production entries
+(62 runtime host providers across 56 `Request`, 5 `Subscription`, and 1 `Event`
+entries, plus 13 `PlatformModule` entries) and 2 client providers
+(`client.file.read`, `client.notify`) — including core capabilities such as
+`time.now`, `time.tick`, `random.u64`, `players`, `players.list`,
 and `world.info`. `platform.roc` exposes 9 platform modules (`Screen`, `Key`,
 `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`), and
-`package.roc` exposes all 10 shared modules (adding `Viewer`).
+`package.roc` exposes all 14 shared modules (adding `RocList`, `RocNum`,
+`RocApart`, `Viewer`, and `Pointer`).

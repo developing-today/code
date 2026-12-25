@@ -1,7 +1,7 @@
 //! Contract tests for `id_caps::world_caps` against `WANTS_PROTOCOL.md` (§1–§4).
 //!
 //! Covers:
-//! - Production catalog layout (`PRODUCTION_CATALOG_ENTRIES`: 63 entries, 50 runtime
+//! - Production catalog layout (`PRODUCTION_CATALOG_ENTRIES`: 75 entries, 62 runtime
 //!   providers + 13 `PlatformModule`s at slice indices `28..=40`), `RequiredScope`
 //!   assignments, and the 5-capability sensor set (`is_sensor_cap`).
 //! - Client-side catalog (`CLIENT_CATALOG_ENTRIES`) and `ProviderManifest::side_contract_violation`.
@@ -30,9 +30,9 @@ use id_caps::world_caps::{
 
 #[test]
 fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String> {
-    if PRODUCTION_CATALOG_ENTRIES.len() != 63 {
+    if PRODUCTION_CATALOG_ENTRIES.len() != 75 {
         return Err(format!(
-            "expected 63 PRODUCTION_CATALOG_ENTRIES, got {}",
+            "expected 75 PRODUCTION_CATALOG_ENTRIES, got {}",
             PRODUCTION_CATALOG_ENTRIES.len()
         ));
     }
@@ -88,8 +88,10 @@ fn production_catalog_layout_counts_scopes_and_sensor_set() -> Result<(), String
         }
     }
 
-    if runtime_count != 50 {
-        return Err(format!("expected 50 runtime providers, got {runtime_count}"));
+    if runtime_count != 62 {
+        return Err(format!(
+            "expected 62 runtime providers, got {runtime_count}"
+        ));
     }
     let expected_pm_indices: Vec<usize> = (28..=40).collect();
     if platform_indices != expected_pm_indices {
@@ -203,7 +205,9 @@ fn client_catalog_and_side_contract_invariants() -> Result<(), String> {
         class: cap_class::CLASS_NONE,
     };
     if client_included_default.side_contract_violation().is_none() {
-        return Err("client manifest with DefaultCeiling::Included must fail side contract".to_owned());
+        return Err(
+            "client manifest with DefaultCeiling::Included must fail side contract".to_owned(),
+        );
     }
 
     let host_squatting_client = ProviderManifest {
@@ -234,7 +238,9 @@ fn provider_registry_lookup_and_default_ceiling_subset() -> Result<(), String> {
         ));
     }
     if PROVIDER_REGISTRY.entries().len() != CATALOG_ENTRIES.len() {
-        return Err("PROVIDER_REGISTRY.entries() length must equal CATALOG_ENTRIES.len()".to_owned());
+        return Err(
+            "PROVIDER_REGISTRY.entries() length must equal CATALOG_ENTRIES.len()".to_owned(),
+        );
     }
 
     let mut seen = BTreeSet::new();
@@ -243,13 +249,22 @@ fn provider_registry_lookup_and_default_ceiling_subset() -> Result<(), String> {
             return Err(format!("duplicate catalog entry name: {:?}", entry.name));
         }
         if !is_known(entry.name) {
-            return Err(format!("catalog entry {:?} must satisfy is_known", entry.name));
+            return Err(format!(
+                "catalog entry {:?} must satisfy is_known",
+                entry.name
+            ));
         }
         let Some(found) = PROVIDER_REGISTRY.get(entry.name) else {
-            return Err(format!("PROVIDER_REGISTRY.get({:?}) returned None", entry.name));
+            return Err(format!(
+                "PROVIDER_REGISTRY.get({:?}) returned None",
+                entry.name
+            ));
         };
         if found.name != entry.name || found.kind != entry.kind {
-            return Err(format!("PROVIDER_REGISTRY.get({:?}) returned mismatched entry", entry.name));
+            return Err(format!(
+                "PROVIDER_REGISTRY.get({:?}) returned mismatched entry",
+                entry.name
+            ));
         }
     }
 
@@ -263,7 +278,9 @@ fn provider_registry_lookup_and_default_ceiling_subset() -> Result<(), String> {
         return Err("default_ceiling_names() must be a subset of catalog_names()".to_owned());
     }
     if defaults.len() >= all_names.len() {
-        return Err("default_ceiling_names() must be strictly smaller than catalog_names()".to_owned());
+        return Err(
+            "default_ceiling_names() must be strictly smaller than catalog_names()".to_owned(),
+        );
     }
 
     for must_exclude in [
@@ -328,9 +345,7 @@ fn purity_lattice_laws_and_fail_closed_classification() -> Result<(), String> {
             ));
         }
         if level.is_certified() != expected_certified {
-            return Err(format!(
-                "{level:?} is_certified() != {expected_certified}"
-            ));
+            return Err(format!("{level:?} is_certified() != {expected_certified}"));
         }
         if level.join(PurityLevel::L1Pure) != level || PurityLevel::L1Pure.join(level) != level {
             return Err(format!("L1Pure must be join identity for {level:?}"));
@@ -391,7 +406,10 @@ fn wants_document_schema_limits_and_subscription_parsing() -> Result<(), String>
             parsed.subscribe
         ));
     }
-    if parsed.requests.len() != 1 || parsed.requests[0].id != "r1" || parsed.requests[0].cap != "time.now" {
+    if parsed.requests.len() != 1
+        || parsed.requests[0].id != "r1"
+        || parsed.requests[0].cap != "time.now"
+    {
         return Err(format!("unexpected parsed requests: {:?}", parsed.requests));
     }
 
@@ -445,7 +463,10 @@ fn response_event_envelopes_and_cap_error_codes() -> Result<(), String> {
 
     for (err, expected_code, expected_reason) in cases {
         if err.code() != expected_code {
-            return Err(format!("expected code {expected_code:?}, got {:?}", err.code()));
+            return Err(format!(
+                "expected code {expected_code:?}, got {:?}",
+                err.code()
+            ));
         }
         let actual_reason = err.reason().map(String::as_str);
         if actual_reason != expected_reason {
@@ -456,15 +477,15 @@ fn response_event_envelopes_and_cap_error_codes() -> Result<(), String> {
     }
 
     let ok_raw = result_event("r1", Ok(serde_json::json!({"now": 1_700_000_000u64})));
-    let ok_val: serde_json::Value =
-        serde_json::from_str(&ok_raw).map_err(|err| format!("invalid ok result_event JSON: {err}"))?;
+    let ok_val: serde_json::Value = serde_json::from_str(&ok_raw)
+        .map_err(|err| format!("invalid ok result_event JSON: {err}"))?;
     if ok_val["cap"] != "result" || ok_val["id"] != "r1" || ok_val["ok"] != true {
         return Err(format!("unexpected ok result_event shape: {ok_val}"));
     }
 
     let err_raw = result_event("r2", Err(CapError::consent_required()));
-    let err_val: serde_json::Value =
-        serde_json::from_str(&err_raw).map_err(|err| format!("invalid err result_event JSON: {err}"))?;
+    let err_val: serde_json::Value = serde_json::from_str(&err_raw)
+        .map_err(|err| format!("invalid err result_event JSON: {err}"))?;
     if err_val["cap"] != "result"
         || err_val["id"] != "r2"
         || err_val["ok"] != false
@@ -475,15 +496,17 @@ fn response_event_envelopes_and_cap_error_codes() -> Result<(), String> {
     }
 
     let sub_raw = subscription_refused_event("loc.watch:5000", &CapError::precision_ceiling());
-    let sub_val: serde_json::Value =
-        serde_json::from_str(&sub_raw).map_err(|err| format!("invalid subscription_refused_event JSON: {err}"))?;
+    let sub_val: serde_json::Value = serde_json::from_str(&sub_raw)
+        .map_err(|err| format!("invalid subscription_refused_event JSON: {err}"))?;
     if sub_val["cap"] != "subscription"
         || sub_val["spec"] != "loc.watch:5000"
         || sub_val["ok"] != false
         || sub_val["error"] != "outside_ceiling"
         || sub_val["reason"] != "precision_ceiling"
     {
-        return Err(format!("unexpected subscription_refused_event shape: {sub_val}"));
+        return Err(format!(
+            "unexpected subscription_refused_event shape: {sub_val}"
+        ));
     }
 
     Ok(())

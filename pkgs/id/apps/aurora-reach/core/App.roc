@@ -122,12 +122,33 @@ details = |m| match m {
 checkpoint : Play -> Str
 checkpoint = |m| match m {
     Free(v) => snapshot(v)
-    Mission(v) => Rescue.snapshot(v)
-    Arcade(v) => Surf.snapshot(v)
+    Mission(v) => with_note(Rescue.snapshot(v), v.note)
+    Arcade(v) => with_note(Surf.snapshot(v), v.note)
 }
 
+## A mission's or a run's note line rides along after the snapshot body, so
+## a world host that restores the snapshot publishes the same records
+## (#32066). Older snapshots without it restore as before.
+with_note : Str, Str -> Str
+with_note = |body, note| if note == "" { body } else { "${body}\n${note}" }
+
 reopen : Str -> Play
-reopen = |s| if Str.starts_with(s, "WR1 ") { Arcade(Surf.restore(s)) }
+reopen = |s| {
+    parts = Str.split_on(s, "\n")
+    body = List.first(parts) ?? s
+    note = Str.join_with(List.drop_first(parts, 1), "\n")
+    plain = reopen_body(body)
+    kept = match plain {
+        Mission(v) => Mission({ ..v, note })
+        Arcade(v) => Arcade({ ..v, note })
+        Free(v) => Free(v)
+    }
+    # A refused snapshot restores the fresh game as it is.
+    if note != "" and checkpoint(kept) == s { kept } else { plain }
+}
+
+reopen_body : Str -> Play
+reopen_body = |s| if Str.starts_with(s, "WR1 ") { Arcade(Surf.restore(s)) }
     else if Str.starts_with(s, "LR1 ") { Mission(Rescue.restore(s)) } else { Free(restore(s)) }
 
 screen : Play, U64, U64 -> Str
@@ -136,36 +157,66 @@ screen = |m, w, h| match m {
     Arcade(v) => {
         body = List.map(Surf.lines(v), |line| Ui.text(line))
         root = Ui.document([Ui.page("Wake Rush", body)])
-        Ui.render_json(Ui.doc("Wake Rush", root, [
-            Ui.action("dash", "dash", "Dash"),
-            Ui.action("turbo", "turbo", "Upgrade turbo"),
-            Ui.action("armor", "armor", "Upgrade hull"),
-            Ui.action("magnet", "magnet", "Upgrade magnet"),
-            Ui.action("again", "again", "Next lap"),
-            Ui.action("rescue", "rescue", "Last Rescue"),
-            Ui.action("free", "ocean", "Free sail"),
-        ]))
+        # Verbatim state-aware actions: only commands live in this
+        # state, matching the Buttons row in Surf.lines.
+        actions = if v.hull == 0 or v.clock == 0 or v.safe == 3 {
+            if v.safe == 3 and v.stage < 3 and v.hull > 0 and v.clock > 0 {
+                [
+                    Ui.action("turbo", "turbo", "Upgrade turbo"),
+                    Ui.action("armor", "armor", "Upgrade hull"),
+                    Ui.action("magnet", "magnet", "Upgrade magnet"),
+                    Ui.action("restart", "restart", "Restart"),
+                    Ui.action("free", "ocean", "Free sail"),
+                ]
+            } else {
+                [
+                    Ui.action("again", "again", "Next lap"),
+                    Ui.action("restart", "restart", "Restart"),
+                    Ui.action("free", "ocean", "Free sail"),
+                ]
+            }
+        } else {
+            [
+                Ui.action("dash", "dash", "Dash"),
+                Ui.action("restart", "restart", "Restart"),
+                Ui.action("free", "ocean", "Free sail"),
+            ]
+        }
+        Ui.render_json(Ui.doc("Wake Rush", root, actions))
     }
     Mission(v) => {
         name = "Last Rescue"
         body = List.map(Rescue.lines(v), |line| Ui.text(line))
         root = Ui.document([Ui.page(name, body)])
-        Ui.render_json(Ui.doc(name, root, [
-            Ui.action("north", "w", "North"),
-            Ui.action("west", "a", "West"),
-            Ui.action("south", "s", "South"),
-            Ui.action("east", "d", "East"),
-            Ui.action("wait", ".", "Wait"),
-            Ui.action("leap-n", "W", "Jump north"),
-            Ui.action("leap-w", "A", "Jump west"),
-            Ui.action("leap-s", "S", "Jump south"),
-            Ui.action("leap-e", "D", "Jump east"),
-            Ui.action("fuel", "tank", "Upgrade fuel"),
-            Ui.action("repair", "armor", "Upgrade hull"),
-            Ui.action("boost", "jets", "Upgrade jets"),
-            Ui.action("restart", "rescue", "Restart rescue"),
-            Ui.action("free", "ocean", "Free sail"),
-        ]))
+        actions = if v.status == "upgrade" {
+            [
+                Ui.action("fuel", "tank", "Upgrade fuel"),
+                Ui.action("repair", "armor", "Upgrade hull"),
+                Ui.action("boost", "jets", "Upgrade jets"),
+                Ui.action("restart", "rescue", "Restart rescue"),
+                Ui.action("free", "ocean", "Free sail"),
+            ]
+        } else if v.status == "playing" {
+            [
+                Ui.action("north", "w", "North"),
+                Ui.action("west", "a", "West"),
+                Ui.action("south", "s", "South"),
+                Ui.action("east", "d", "East"),
+                Ui.action("wait", ".", "Wait"),
+                Ui.action("leap-n", "W", "Jump north"),
+                Ui.action("leap-w", "A", "Jump west"),
+                Ui.action("leap-s", "S", "Jump south"),
+                Ui.action("leap-e", "D", "Jump east"),
+                Ui.action("restart", "rescue", "Restart rescue"),
+                Ui.action("free", "ocean", "Free sail"),
+            ]
+        } else {
+            [
+                Ui.action("restart", "rescue", "Restart rescue"),
+                Ui.action("free", "ocean", "Free sail"),
+            ]
+        }
+        Ui.render_json(Ui.doc(name, root, actions))
     }
 }
 
@@ -176,7 +227,7 @@ expect {
 
 expect {
     run = command(command(command(begin(0), 1, "rescue 0"), 1, "a"), 1, "A")
-    checkpoint(run) == "LR1 0 a A" and details(reopen(checkpoint(run))) == details(run)
+    (List.first(Str.split_on(checkpoint(run), "\n")) ?? "") == "LR1 0 a A" and details(reopen(checkpoint(run))) == details(run)
     and Str.contains(screen(run, 80, 24), "Last Rescue")
     and checkpoint(command(run, 1, "ocean")) == snapshot(init(0))
 }
@@ -214,14 +265,14 @@ title = "Aurora Reach"
 Model : {
     x : U64, y : U64, h : U64, tx : U64, ty : U64,
     visits : U64, score : U64, steps : U64, par : U64, streak : U64,
-    last : U64, second : U64, third : U64, ok : Bool, show_help : Bool,
+    last : U64, second : U64, third : U64, aids : U64, ok : Bool, show_help : Bool,
 }
 
 init : U64 -> Model
 init = |_seed| {
     x: 4, y: 8, h: 1, tx: 8, ty: 8,
     visits: 0, score: 0, steps: 0, par: 4, streak: 0,
-    last: 0, second: 0, third: 0, ok: Bool.True, show_help: Bool.False,
+    last: 0, second: 0, third: 0, aids: 0, ok: Bool.True, show_help: Bool.False,
 }
 
 sector : U64, U64 -> U64
@@ -254,7 +305,9 @@ port_text = |p|
 ## after the tutorial runs due east. A long leg skips one lighthouse.
 arrival : Model -> Model
 arrival = |m| {
-    chain = if m.steps > m.par { 0 } else if m.streak < 4 { m.streak + 1 } else { 4 }
+    # An assisted leg (any go step) forfeits the chain bonus: go is
+    # a capped hint, never a free perfect-chain solver.
+    chain = if m.steps > m.par or m.aids > 0 { 0 } else if m.streak < 4 { m.streak + 1 } else { 4 }
     visits = if m.visits < 1000000000 { m.visits + 1 } else { m.visits }
     prize = 100 + chain * 25 + (if visits % 8 == 0 { 100 } else { 0 })
     next_score = m.score + prize
@@ -267,7 +320,7 @@ arrival = |m| {
         else if direction > 4 { 4096 - stride } else { 0 }
     next = {
         ..m, tx: (m.x + dx) % 4096, ty: (m.y + dy) % 4096,
-        visits: visits, steps: 0, streak: chain,
+        visits: visits, steps: 0, streak: chain, aids: 0,
         score: if next_score > 300000000000 { 300000000000 } else { next_score },
         last: port(m.x, m.y), second: m.last, third: m.second,
     }
@@ -292,7 +345,7 @@ relocate : Model, U64, U64 -> Model
 relocate = |m, x, y| {
     target = {
         ..m, x: x, y: y, tx: (x / 16) * 16 + 8, ty: (y / 16) * 16 + 8,
-        steps: 0, streak: 0, ok: Bool.True, show_help: Bool.False,
+        steps: 0, streak: 0, aids: 0, ok: Bool.True, show_help: Bool.False,
     }
     next = push(target)
     { ..next, par: distance(next) }
@@ -305,18 +358,22 @@ arg : List(Str), U64 -> Str
 arg = |words, i| List.get(words, i) ?? ""
 
 help_text : Str
-help_text = "COMMANDS: w a s d / north south east west / up down left right | go | sail <x> <y> | reset | rescue [seed] | surf <level> <seed> | ocean | help (capitals and [brackets] ok)"
+help_text = "COMMANDS: w a s d / north south east west / up down left right | go (max 4 aid steps per leg, assisted leg earns no chain bonus) | sail <x> <y> | reset | rescue [seed] | surf <level> <seed> | ocean | help (capitals and [brackets] ok)"
 
 # One step on the shortest wrapped course to the light, longer axis
-# first. It spends a normal step, so par and the chain still judge it.
+# first. Capped at 4 aid steps per leg (a hint, not a solver for a
+# 16-to-64-cell leg) and any aid forfeits the chain bonus on arrival.
+# The aid count is in the snapshot, so restore cannot refill it.
+# A spent aid is a loud zero-change ERROR.
 go : Model -> Model
 go = |m| {
     ew = axis_distance(m.x, m.tx)
     ns = axis_distance(m.y, m.ty)
-    if ew >= ns and ew > 0 {
-        advance(m, if (m.x + ew) % 4096 == m.tx { 1 } else { 3 })
+    if m.aids >= 4 { { ..m, ok: Bool.False, show_help: Bool.False } }
+    else if ew >= ns and ew > 0 {
+        advance({ ..m, aids: m.aids + 1 }, if (m.x + ew) % 4096 == m.tx { 1 } else { 3 })
     } else if ns > 0 {
-        advance(m, if (m.y + ns) % 4096 == m.ty { 2 } else { 0 })
+        advance({ ..m, aids: m.aids + 1 }, if (m.y + ns) % 4096 == m.ty { 2 } else { 0 })
     } else { m }
 }
 
@@ -357,7 +414,9 @@ cue = |a, b, positive, negative| {
 notice : Model -> Str
 notice = |m|
     if m.show_help { help_text }
-    else if !m.ok { "Use w a s d, reset, help, or sail X Y with whole coordinates 0 to 4095." }
+    else if !m.ok and m.aids >= 4 { "ERROR: go aid spent (4 per leg); sail w a s d yourself. No move made." }
+    else if !m.ok { "ERROR: use w a s d, reset, help, or sail X Y with whole coordinates 0 to 4095. No move made." }
+    else if m.aids > 0 { "Assisted leg: go aid used, so this delivery earns no chain bonus." }
     else if m.steps + distance(m) > m.par { "Detour! Finish this run for 100 points and start a new chain." }
     else if m.streak == 4 { "Full sail! Keep matching par for a 100 point bonus." }
     else if m.streak > 0 { "Light reached! Match par to build your chain." }
@@ -370,11 +429,11 @@ lines = |m| {
     [
         "Ship ${m.x.to_str()}, ${m.y.to_str()} ${heading(m.h)}   Sector ${sector(m.x, m.y).to_str()}",
         "Light ${m.tx.to_str()}, ${m.ty.to_str()}   Course${ew}${ns}",
-        "Leg ${m.steps.to_str()} steps   Par ${m.par.to_str()}   Chain ${m.streak.to_str()}/4",
+        "Leg ${m.steps.to_str()} steps   Par ${m.par.to_str()}   Chain ${m.streak.to_str()}/4   Go aid ${m.aids.to_str()}/4",
         "Score ${m.score.to_str()}   Lights ${m.visits.to_str()}   Bonus in ${(8 - m.visits % 8).to_str()}",
         "Recent ports   ${port_text(m.last)}   ${port_text(m.second)}   ${port_text(m.third)}",
         notice(m),
-        "GOAL: reach the light in par ${m.par.to_str()}   Distance ${distance(m).to_str()}   Grade ${if m.streak >= 4 { "S" } else if m.streak >= 2 { "A" } else if m.visits > 0 { "B" } else { "-" }}",
+        "GOAL: reach the light in par ${m.par.to_str()}   Distance ${distance(m).to_str()}   Grade ${if m.aids > 0 { "C (assisted)" } else if m.streak >= 4 { "S" } else if m.streak >= 2 { "A" } else if m.visits > 0 { "B" } else { "-" }}",
         "Buttons: [w] [a] [s] [d] [go] [reset] [rescue] [help]",
     ]
 }
@@ -395,6 +454,7 @@ records = |m| match RocJson.encode(RocJson.Object([
     { key: "steps", value: RocJson.Number(m.steps.to_str()) },
     { key: "par", value: RocJson.Number(m.par.to_str()) },
     { key: "streak", value: RocJson.Number(m.streak.to_str()) },
+    { key: "aids", value: RocJson.Number(m.aids.to_str()) },
     { key: "distance", value: RocJson.Number(distance(m).to_str()) },
     { key: "z", value: RocJson.Number(sector(m.x, m.y).to_str()) },
     { key: "bit", value: RocJson.Number(bit(m.x, m.y).to_str()) },
@@ -404,7 +464,7 @@ records = |m| match RocJson.encode(RocJson.Object([
 }
 
 snapshot : Model -> Str
-snapshot = |m| "AR1 ${m.x.to_str()} ${m.y.to_str()} ${m.h.to_str()} ${m.tx.to_str()} ${m.ty.to_str()} ${m.visits.to_str()} ${m.score.to_str()} ${m.steps.to_str()} ${m.par.to_str()} ${m.streak.to_str()} ${m.last.to_str()} ${m.second.to_str()} ${m.third.to_str()}"
+snapshot = |m| "AR1 ${m.x.to_str()} ${m.y.to_str()} ${m.h.to_str()} ${m.tx.to_str()} ${m.ty.to_str()} ${m.visits.to_str()} ${m.score.to_str()} ${m.steps.to_str()} ${m.par.to_str()} ${m.streak.to_str()} ${m.last.to_str()} ${m.second.to_str()} ${m.third.to_str()} ${m.aids.to_str()}"
 
 number : List(Str), U64 -> U64
 number = |words, i| match U64.from_str(arg(words, i)) {
@@ -419,17 +479,21 @@ number = |words, i| match U64.from_str(arg(words, i)) {
 ## best, 0 at worst), plus 100 on every eighth delivery.
 valid : Model -> Bool
 valid = |m| {
-    chain_best = if m.visits < 4 { m.visits * (m.visits + 1) / 2 }
-        else { 10 + 4 * (m.visits - 4) }
-    score_lo = m.visits * 100 + (m.visits / 8) * 100
-    score_hi = score_lo + chain_best * 25
+    # Bounds first: forged counters near U64 max must be rejected,
+    # not overflow the score-band arithmetic below.
     if m.x > 4095 or m.y > 4095 or m.h > 3 or m.tx > 4095 or m.ty > 4095 { Bool.False }
     else if m.visits > 1000000000 or m.steps > 1000000000 { Bool.False }
-    else if m.par < 4 or (m.par > 32 and m.par != 64) { Bool.False }
+    else if m.aids > 4 or m.aids > m.steps { Bool.False }
+    else if m.par != 4 and (m.par < 16 or m.par > 32) and m.par != 64 { Bool.False }
     else if m.streak > 4 or m.streak > m.visits or bit(m.tx, m.ty) == 16 { Bool.False }
     else if m.last > 65536 or m.second > 65536 or m.third > 65536 { Bool.False }
     else {
+        chain_best = if m.visits < 4 { m.visits * (m.visits + 1) / 2 }
+            else { 10 + 4 * (m.visits - 4) }
+        score_lo = m.visits * 100 + (m.visits / 8) * 100
+        score_hi = score_lo + chain_best * 25
         (m.last == 0) == (m.visits == 0) and (m.second == 0) == (m.visits < 2) and (m.third == 0) == (m.visits < 3)
+        and (m.visits < 2 or m.last != m.second) and (m.visits < 3 or m.second != m.third)
         and m.score >= score_lo and m.score <= score_hi and m.score % 25 == 0
         and distance(m) > 0 and distance(m) + m.steps >= m.par and distance(m) <= m.par + m.steps
     }
@@ -445,9 +509,13 @@ restore = |text| {
             tx: number(fields, 4), ty: number(fields, 5), visits: number(fields, 6),
             score: number(fields, 7), steps: number(fields, 8), par: number(fields, 9),
             streak: number(fields, 10), last: number(fields, 11),
-            second: number(fields, 12), third: number(fields, 13), ok: Bool.True, show_help: Bool.False,
+            second: number(fields, 12), third: number(fields, 13),
+            # Legacy AR1 saves have no aid field; they load with 0.
+            aids: if List.len(fields) == 15 { number(fields, 14) } else { 0 },
+            ok: Bool.True, show_help: Bool.False,
         }
-        if valid(m) and snapshot(m) == text { m } else { init(0) }
+        if valid(m) and (snapshot(m) == text
+            or (List.len(fields) == 14 and snapshot(m) == "${text} 0")) { m } else { init(0) }
     }
 }
 
@@ -517,7 +585,7 @@ expect {
     and !cleared.show_help
     and !bad.ok
     and !bad.show_help
-    and Str.contains(notice(bad), "Use w a s d")
+    and Str.contains(notice(bad), "ERROR: use w a s d")
     and update(helped, 1, "reset") == init(0)
     and Str.contains(view(init(0)), "\"help\"")
 }
@@ -529,7 +597,7 @@ expect {
     update(start, 1, "east") == update(start, 1, "d")
     and update(start, 1, "W") == update(start, 1, "w")
     and update(start, 1, ">") == update(start, 1, "d")
-    and delivered.visits == 1 and delivered.score == 125
+    and delivered.visits == 1 and delivered.score == 100 and delivered.streak == 0
     and Str.contains(stdio_view(start), "Buttons: [w]")
     and Str.contains(stdio_view(start), "GOAL: reach the light")
     and restore(snapshot(delivered)) == delivered
@@ -565,7 +633,29 @@ expect {
     near.tx == 24 and near.ty == 8 and near.par == 20
     and east.tx == 40 and east.par == 24
     and restore(snapshot(near)) == near and restore(snapshot(east)) == east
-    and restore("AR1 4 8 1 8 8 8 2400 0 4 4 1 1 1") == init(0)
-    and restore("AR1 4 8 1 8 8 8 800 0 4 4 1 1 1") == init(0)
-    and restore("AR1 4 8 1 8 8 8 1550 0 4 4 1 1 1").score == 1550
+    and restore("AR1 4 8 1 8 8 8 2400 0 4 4 3 2 1") == init(0)
+    and restore("AR1 4 8 1 8 8 8 800 0 4 4 3 2 1") == init(0)
+    and restore("AR1 4 8 1 8 8 8 1550 0 4 4 3 2 1").score == 1550
+}
+
+# Go aid is capped per leg, forfeits the chain, survives restore,
+# and a spent aid is a loud zero-change ERROR. Legacy AR1 (no aid
+# field) still loads; forged huge counters are rejected, not overflow.
+expect {
+    start = init(0)
+    aided = List.fold(List.repeat("go", 4), start, |m, k| update(m, 1, k))
+    leg = List.fold(List.repeat("go", 4), aided, |m, k| update(m, 1, k))
+    spent = update(leg, 1, "go")
+    done = List.fold(List.repeat("d", 12), leg, |m, k| update(m, 1, k))
+    manual = List.fold(List.repeat("d", 4), start, |m, k| update(m, 1, k))
+    aided.score == 100 and aided.streak == 0 and manual.score == 125
+    and leg.aids == 4 and leg.steps == 4 and !spent.ok
+    and snapshot(spent) == snapshot(leg)
+    and Str.contains(notice(spent), "ERROR: go aid spent")
+    and restore(snapshot(leg)) == leg
+    and done.visits == 2 and done.score == 200 and done.aids == 0
+    and restore("AR1 4 8 1 8 8 0 0 0 4 0 0 0 0") == start
+    and restore("AR1 4 8 1 8 8 18446744073709551615 0 0 4 0 0 0 0 0") == start
+    and restore("AR1 4 8 1 8 8 0 0 0 4 0 0 0 0 5") == start
+    and restore("AR1 4 8 1 8 8 0 0 0 8 0 0 0 0 0") == start
 }

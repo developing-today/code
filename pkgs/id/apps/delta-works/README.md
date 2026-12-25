@@ -1,6 +1,6 @@
 # Delta Works
 
-A turn-based irrigation puzzle for one engineer or a group sharing the same cursor. Fill both ponds before the turn limit without flooding the village. Winning unlocks the next valley at a harder level; losing lets you retry the same valley at the same level.
+A turn-based irrigation puzzle for one engineer or a group sharing the same cursor. Fill both ponds before the turn limit without flooding the village. Winning unlocks the next valley at a harder level; losing lets you retry the same valley at the same level, or ease into an easier retry for less score.
 
 ## Play
 
@@ -13,16 +13,17 @@ A turn-based irrigation puzzle for one engineer or a group sharing the same curs
 | `reset`                                    | Start again with the same valley **at the same level**.                                       |
 | `^ < v >`                                  | Button move (same as `w a s d`); `work` = `x`, `wait` = `z`.                                  |
 | `next`                                     | After irrigating, survey the next valley one level harder. Locked until you win.              |
+| `ease`                                     | After a loss only: retry one level easier, or at level 1 with +1 job and +1 turn (max +2, −150 score each, grade capped below S). |
 
-Word aliases work everywhere the keys do — in the text box and the terminal as well as on the button deck: `north`/`west`/`south`/`east` (also `up`/`left`/`down`/`right`), `dig`/`bank`/`build` for `work`, `pass`/`hold` for `wait`, `retry`/`restart` for `reset`, `rematch`/`continue` for `next`, and `?` for `help`. Capitals and surrounding spaces are accepted.
+Word aliases work everywhere the keys do — in the text box and the terminal as well as on the button deck: `north`/`west`/`south`/`east` (also `up`/`left`/`down`/`right`), `dig`/`bank`/`build` for `work`, `pass`/`hold` for `wait`, `retry`/`restart` for `reset`, `rematch`/`continue` for `next`, `easier` for `ease`, and `?` for `help`. There is no `quit` or `hint` command: unknown input is an `ERROR:` and changes nothing. Capitals (including all-caps words), surrounding spaces, and the bracketed deck tokens verbatim (`[work]`, `[^]`, `[next]`, …) are accepted, so the button deck, the text box and the terminal all drive the same commands.
 
-The bracketed row under the map is the declared button deck, and it is state-aware: in play it offers `[^] [<] [v] [>] [work] [wait] [help] [reset]`, after a win `[next] [reset] [help]`, and after a loss `[reset] [help]` — never a dead control. Every refused order explains itself in the status line (rock, standing water, no jobs left, the edge of the survey, a locked `next`, an unknown command, or a run that is already over) and costs nothing.
+The `Buttons:` row under the map is the declared button deck, and it is state-aware down to the tile: every bracketed token is a command accepted verbatim, and only live commands are offered — no move off the edge of the survey, no `[work]` on rock/water or with no jobs left, no `[next]` before a win, no `[ease]` before a loss or past its cap. In play it offers up to `[^] [<] [v] [>] [work] [wait] [help] [reset]`, after a win `[next] [reset] [help]`, and after a loss `[reset] [ease] [help]` (or `[reset] [help]` at maximum ease). Every refused or unknown order is an `ERROR:` in the status line (rock, standing water, no jobs left, the edge of the survey, a locked `next`/`ease`, an unknown command, or a run that is already over) and changes no gameplay state. Below the map, `GOAL:`, `DANGER:`, `SCORE:`, `GRADE:` and `FEEDBACK:` (last paid order) lines are always shown; `help` and `reset` never add score.
 
 The survey cursor `@` covers one tile. The line below the map shows what is underneath and what you can do there. Rock `#` is permanent. Soil `:` and banks `=` hold back water until dug into dry channels `.`. Only dry ground can be changed.
 
-The dam `S` breaks **on turn three**, after that turn's order. Every turn from then on, water `~` travels one square north, south, east and west along every open route. It stays in place once it arrives. Cutting a channel beside standing water fills the new channel on that same turn. A filled pond `*` continues to pass water downstream. The status line warns `DANGER` the turn before the dam breaks, when water reaches the village gate, and when three or fewer turns remain; it also calls out when no water is moving and when water is about to fill a pond.
+The dam `S` breaks **on turn three** (turn two at level 5, turn one at level 6), after that turn's order. Every turn from then on, water `~` travels one square north, south, east and west along every open route. It stays in place once it arrives. Cutting a channel beside standing water fills the new channel on that same turn. A filled pond `*` continues to pass water downstream. The status line warns `DANGER` the turn before the dam breaks, when water reaches the village gate, and when three or fewer turns remain; it also calls out when no water is moving and when water is about to fill a pond.
 
-Reach both ponds `O` by the turn limit. Water reaching the village `V` ends the run immediately, even if both ponds fill on that turn. Running out of turns is a drought, and so is spending your last job with no water moving — that dead position is called at once instead of making you wait out the clock. Each pond earns 100 points. Saving the valley earns another 500, plus 250 per level above the first, 25 per unused job and 10 per turn remaining.
+Reach both ponds `O` by the turn limit. Water reaching the village `V` ends the run immediately, even if both ponds fill on that turn. Running out of turns is a drought, and so is spending your last job with no water moving — that dead position is called at once instead of making you wait out the clock. Each pond earns 100 points. Saving the valley earns another 500, plus 250 per level above the first, 25 per unused job and 10 per turn remaining. The end-of-run status also grades the run (S/A/B/C for a win, by slack kept and level reached, with assist wins capped at A; D for a loss with a pond filled, F otherwise).
 
 ## Levels
 
@@ -32,30 +33,22 @@ Reach both ponds `O` by the turn limit. Water reaching the village `V` ends the 
 | 2     | 5    | 17    | 750       |
 | 3     | 4    | 16    | 1000      |
 | 4     | 4    | 15    | 1250      |
+| 5     | 4    | 14    | 1500      |
+| 6     | 4    | 13    | 1750      |
 
-`next` after a win moves to the next mirrored valley and up one level (level 4 is peak pressure; further wins survey new valleys at level 4). The known winning route needs four jobs and fifteen turns, so even level 4 stays winnable in every valley orientation — with no slack at all.
-
-**Opening tip** — Follow the main channel from the dam toward the village. A bank just beyond the two useful branches can keep the village dry while both branches fill.
+`next` after a win moves to the next mirrored valley and up one level. Levels 5 and 6 cannot spare another job or turn, so instead the dam breaks a turn earlier each time and the turn limit follows the water in — the planning window before the flood shrinks to nothing. Level 6 is peak pressure; further wins survey new valleys at level 6. Every level stays winnable and losable in every valley orientation. After a loss, `ease` drops one level, or at level 1 adds bounded slack (+1 job and +1 turn, up to +2) at a score penalty; winning with assist clears it on `next`, and `reset` keeps the current level and assist.
 
 ## Replay
 
-The low two seed bits mirror the valley east to west and north to south. Seed zero has a dam on the left. Send each character below as a separate input.
-
-| Through turn | Inputs for this stretch | Result                                             |
-| ------------ | ----------------------- | -------------------------------------------------- |
-| 1            | `x`                     | Open the upper branch.                             |
-| 2            | `sssdx`                 | Close the main channel before the village spur.    |
-| 3            | `aassx`                 | Open the lower branch as the dam breaks.           |
-| 4            | `ddddsx`                | Cut the last gap before the lower pond.            |
-| 15           | `zzzzzzzzzzz`           | Both ponds fill. The village stays dry. Score 780. |
+The low two seed bits mirror the valley east to west and north to south. Seed zero has a dam on the left. Send each command as a separate input; free cursor moves may be interleaved anywhere.
 
 All players act as one engineer in host input order. No clock, platform services or pointer are required. The program publishes turn, jobs spent, ponds filled, level, job and turn limits and a stable state hash alongside a completion result. Outcomes are `in_progress`, `irrigated`, `flooded` and `drought`.
 
 ## Simulation and persistence
 
-Each pulse visits the previous front and inspects four neighbours per active tile. New arrivals mark tiles immediately to prevent double counting. They propagate on the next pulse. Excavating beside an old pool wakes its adjacent wet tiles even if the previous front is empty. The test oracle scans all 117 tiles against the previous map and compares every pulse on the winning route, a late reopening and an unattended flood in every orientation.
+Each pulse visits the previous front and inspects four neighbours per active tile. New arrivals mark tiles immediately to prevent double counting. They propagate on the next pulse. Excavating beside an old pool wakes its adjacent wet tiles even if the previous front is empty. The test reference scans all 117 tiles against the previous map and compares every pulse across several tapes in every orientation.
 
-A `D1` snapshot stores the valley, current cursor and up to eighteen three-byte orders with their coordinates. The maximum is 59 bytes regardless of free cursor movement. Levels above 1 append an additive `L<level>` suffix — unambiguous, since the second-to-last byte of a legacy save is a cursor coordinate, never `L` — so every legacy level-1 snapshot still restores exactly as before. Loading replays the orders at the saved level and requires an exact re-encoding. Invalid saves start a new valley-zero run. The refusal/help notice is transient feedback and is not saved; restoring clears it. The state hash covers the map, orientation, cursor, turn, job count, pond count and outcome, plus the level above level 1 (level 1 keeps its legacy hash). It excludes the input history and traversal order.
+A `D1` snapshot stores the valley, current cursor and each paid order with its coordinates. The maximum is 69 bytes regardless of free cursor movement or junk input. Levels above 1 append an additive `L<level>` suffix and level-1 assist appends `L1A<assist>` — unambiguous, since no legacy byte is ever `L` or `A` — so every legacy snapshot, plain or `L`-suffixed, still restores exactly as before. Loading replays the orders at the saved level/assist and requires an exact re-encoding; forged suffixes (assist above level 1, assist over the cap, a redundant `L1`) do not restore. Invalid saves start a new valley-zero run. The refusal/help notice is transient feedback and is not saved; restoring clears it. The state hash covers the map, orientation, cursor, turn, job count, pond count and outcome, plus the level above level 1 and any assist (plain level 1 keeps its legacy hash). It excludes the input history and traversal order. The program also publishes the assist count alongside turn, jobs, ponds, level and limits.
 
 ## Hosts and checks
 
@@ -64,7 +57,7 @@ Supports the eight platforms declared in `app.toml` at route `/delta-works`: `ro
 From `pkgs/id/apps/delta-works` inside the pinned ID build environment on a Fleet runner:
 
 ```sh
-roc test game/main.roc        # 25 expect checks in game/Game.roc
+roc test game/main.roc        # 35 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

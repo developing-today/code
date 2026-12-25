@@ -59,7 +59,7 @@ Declared in `app.toml` (`id = "crank-castle"`, `name = "Crank Castle"`, `version
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-# Run the 84 inline `expect` tests in game/Game.roc
+# Run the 85 inline `expect` tests in game/Game.roc
 roc test game/main.roc
 bash program/build.sh
 bash web/build.sh

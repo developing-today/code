@@ -307,7 +307,11 @@ fn state_lifecycle_across_detach_patch_minor_and_major_upgrades() -> Result<(), 
         registry.get_state("ent-1", "blake3:lib-alpha"),
         Some(b"state-v1".as_slice())
     );
-    assert!(registry.inert_entries("ent-1", "blake3:lib-alpha", 1).is_empty());
+    assert!(
+        registry
+            .inert_entries("ent-1", "blake3:lib-alpha", 1)
+            .is_empty()
+    );
 
     // Minor upgrade WITH declared migration (1.0.1 -> 1.1.0) carries state live.
     registry
@@ -442,7 +446,11 @@ fn major_upgrade_parking_adopt_drop_and_all_state_decision_refusals() -> Result<
         .drop_inert("owner-1", "ent-1", "blake3:lib-alpha", 1)
         .map_err(|err| err.to_string())?;
     assert_eq!(dropped, 1);
-    assert!(registry.inert_entries("ent-1", "blake3:lib-alpha", 1).is_empty());
+    assert!(
+        registry
+            .inert_entries("ent-1", "blake3:lib-alpha", 1)
+            .is_empty()
+    );
     assert_eq!(
         registry.get_state("ent-1", "blake3:lib-alpha"),
         Some(b"live-v2".as_slice())

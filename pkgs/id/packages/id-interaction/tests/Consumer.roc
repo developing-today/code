@@ -3,6 +3,12 @@ import interaction.Validate
 import interaction.Focus
 import interaction.Selection
 import interaction.Page
+import interaction.Shortcut
+import interaction.Filter
+import interaction.Toast
+import interaction.Pagination
+import interaction.ScrollAnchor
+import interaction.StepFlow
 
 ## Verify externally imported interaction APIs with data-only inputs.
 Consumer := {}.{}
@@ -282,3 +288,17 @@ expect {
         and Form.unexpected_fields(batch, ["name", "role"]) == ["avatar", "extra"]
         and Form.failure_count(batch, ["name", "role", "avatar", "missing"]) == 3
 }
+
+## Shortcut: key names normalize, and a chord needs a key.
+expect Shortcut.normalize_key("esc") == "Escape" and Shortcut.chord("", Shortcut.none) == Err(EmptyKey)
+
+## Filter matches prefixes without case; a Toast queue needs room for one item.
+expect Filter.starts_with_ci("RocPlatform", "roc") and !Filter.starts_with_ci("Roc", "RocPlatform")
+expect Toast.init(0) == Err(InvalidCapacity)
+
+## Pagination: one public behaviour each, through the package.
+expect Pagination.new(100, 0, 1) == Err(InvalidPageSize)
+
+## ScrollAnchor, StepFlow: one public behaviour each, through the package.
+expect ScrollAnchor.init(0, 500, 0) == Err(InvalidViewport)
+expect StepFlow.init(0) == Err(EmptyFlow)
