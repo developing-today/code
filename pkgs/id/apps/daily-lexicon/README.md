@@ -29,6 +29,9 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 - **Daily & Sprint selectors**: `day <n>` loads UTC daily puzzle `#n` verified by `Daily.replay`; `seed <n>` deterministically re-initializes the session; `sprint [n]` / `next` cycles through the 96-word curated pool.
 - **Trivia clues (`clue`)**: Each word carries a category, difficulty, hidden trivia clue, and post-round fact; solving without revealing the clue earns a `+100` bonus.
 - **Hard mode (`hard [on|off]`)**: Locks every revealed `G` position and enforces minimum revealed letter counts (`G` + `Y`) including duplicate requirements, earning a `+150` win bonus.
+- **Quarter goal & levels**: Win 5 rounds to clear a quarter (`QUARTER CLEARED`, then chase the next). Level rises every 2 wins (`+25`/level past 1, capped `+100`) and escalates `sprint`/`next`: Level 2 draws med/hard words only, Level 3+ hard only (explicit `sprint <n>` still picks any index). Every view header shows goal progress, level, live win-next potential points, undos left, and the button row `[Hint] [Undo] [Give Up] [Next] [Stats] [Help] [Reset]`.
+- **Undo & forfeit**: `undo` takes back the last guess once per round (`-50` win points, Daily state rebuilt via `Daily.replay`); `giveup` ends the round as a loss with the answer revealed. Abandoning a started round via `next`/`day`/`sprint` is likewise a forfeit (streak lost), not a free skip; switching before any guess is free. Losses/forfeits bank consolation points (best row `10`/G + `5`/Y, capped `+50`).
+- **Exploit guards**: Hard mode must be switched on before the first guess (no late `+150`), duplicate guesses are rejected without using a turn, and `clue` after the round ends is not charged. Guess feedback reports progress % and warns at 2/1 guesses left.
 - **Streaks & distribution (`stats`)**: Tracks games played/won/lost, current & best streak, clues used, and a 1–6 guess histogram.
 - **Replay overlay (`replay`)**: Archives completed and abandoned rounds as `Overlay.Attempt` timelines (`x` = convergence `%`, `y` = exact `G` count, `state` = `<word>:<marks>`), supporting simultaneous sampling, failure markers, filters (`all`, `wins`, `fails`, `last<n>`), seek/step, speed (`25..1600`), and looping.
 
@@ -37,20 +40,24 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 | Command                                           | Effect                                                                                  |
 | ------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `<word>` / `guess <word>`                         | Submit a 5-letter ASCII guess (case-insensitive; use `guess <word>` for reserved verbs) |
-| `clue` / `hint`                                   | Reveal the curated trivia clue (forfeits the `+100` no-clue bonus)                      |
+| `clue` / `hint` / `[Hint]`                        | Reveal the curated trivia clue (forfeits the `+100` no-clue bonus)                      |
+| `undo` / `back` / `[Undo]`                        | Take back last guess (1 per round, `-50` win points)                                   |
+| `giveup` / `give up` / `quit` / `[Give Up]`       | Forfeit round: reveal answer, bank consolation points, streak lost                     |
 | `hard [on\|off]`                                  | Toggle hard mode (`+150` win bonus; enforces revealed `G`/`Y` constraints)              |
 | `day <n>`                                         | Switch to UTC daily puzzle `#n` (`Daily.solution(n)`)                                   |
 | `seed <n>`                                        | Deterministically re-initialize session from nonnegative integer seed                   |
-| `sprint [n]` / `next`                             | Start a round from the 96-word curated pool                                             |
+| `sprint [n]` / `next` / `skip` / `[Next]`         | Start a round from the 96-word pool (level-narrowed; started round = forfeit)           |
 | `replay` / `overlay` / `ghosts`                   | Toggle the `id-replay-overlay` multi-attempt ghost view                                 |
 | `replay play\|pause\|toggle\|next\|prev`          | Control replay playback state and playhead                                              |
 | `replay seek <t>` / `replay step <d>`             | Jump or step playhead tick (`0..duration`)                                              |
 | `replay speed <25..1600>` / `replay loop on\|off` | Set playback speed (`x100`) and loop mode                                               |
 | `replay filter all\|wins\|fails\|last<n>`         | Filter overlaid attempts                                                                |
-| `stats` / `dist`                                  | Toggle streak & guess distribution histogram                                            |
-| `legend` / `help` / `?`                           | Toggle scoring legend or command help                                                   |
+| `stats` / `dist` / `score` / `[Stats]`            | Toggle streak & guess distribution histogram                                            |
+| `legend` / `rules`, `help` / `menu` / `[Help]`, `?` | Toggle scoring legend or command help                                                 |
 | `records`                                         | Toggle raw JSON export (`stdio_program` and `view`)                                     |
-| `reset`                                           | Reset session for the current seed                                                      |
+| `reset` / `restart` / `[Reset]`                   | Reset session for the current seed                                                      |
+
+Plain aliases and `[Button]` labels canonicalise to tape tokens (`hint`→`clue`, `give up`/`quit`/`forfeit`/`surrender`→`giveup`, `back`/`takeback`→`undo`, `skip`/`continue`/`play`→`next`, `restart`→`reset`, `score(s)`→`stats`, `rules`→`legend`, `menu`→`help`, `hardmode`→`hard`) before dispatch/recording, so host button decks, text input, and snapshot tapes all share one vocabulary. Reserved 5-letter verbs can still be guessed via `guess <word>`.
 
 ## Scoring
 
@@ -58,6 +65,10 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 - **Hard mode**: `+150`
 - **No clue**: `+100`
 - **Streak**: `+25` per streak step beyond 1 (capped at `+125`)
+- **Level**: `+25` per level past 1 (capped at `+100`; level up every 2 wins)
+- **Undo**: `-50` if the round's undo was used
+- **Loss/forfeit consolation**: best row `10` per G + `5` per Y, capped at `+50`
+- **Live potential**: header/`records.potential_score` shows points banked if the next guess wins
 
 ## Export & Save Schemas
 
@@ -72,13 +83,13 @@ Single compact JSON object containing:
 - `status`: `"playing" | "won" | "lost"`
 - `answer`: `null` while playing, revealed string once won/lost
 - `streak`, `max_streak`, `games_played`, `games_won`, `games_lost`, `clues_used`
-- `round_score`, `score`, `daily_verified`, `guesses`, `distribution`, `overlay_attempts`
+- `round_score`, `score`, `level`, `goal_progress`, `quarters_cleared`, `potential_score`, `undos_used`, `daily_verified`, `guesses`, `distribution`, `overlay_attempts`
 - `replay_overlay`: canonical `id.replay-overlay/v1` JSON from `Overlay.encode_json`
 - `app_result`: standard completion block (`app_id`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome`, `summary`)
 
 ### Canonical Snapshot / Restore
 
-`snapshot` produces `DL1:<seed>:<count>:<tape>` where `<tape>` is semicolon-separated normalized commands. `restore` strictly validates the `DL1` prefix, canonical decimal `seed` (`< 1000000`) and `count`, replays every command from `init(seed)`, and verifies `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+`snapshot` produces `DL1:<seed>:<count>:<tape>` where `<tape>` is semicolon-separated canonical commands (aliases/`[Button]` labels are canonicalised before recording). `restore` strictly validates the `DL1` prefix, canonical decimal `seed` (`< 1000000`) and `count`, replays every command from `init(seed)`, and verifies the replayed snapshot equals the raw tape or its canonicalised form — so legacy tapes holding an alias spelling (e.g. `hint`, `give up`) still restore. Any malformed or tampered input falls back cleanly to `init(0)`.
 
 ## Verification
 

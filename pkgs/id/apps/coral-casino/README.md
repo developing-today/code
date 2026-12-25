@@ -35,3 +35,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Buttons/words (`[deal] [hit] [stand] [double] [auto]`) canonicalise to the tape keys; soft totals, bust/21 and the leader show live; `next` after six hands starts a new match keeping humans/difficulty, reset keeps them too.

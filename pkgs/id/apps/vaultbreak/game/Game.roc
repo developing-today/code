@@ -6,6 +6,8 @@ import spatial.Fog
 import path.GridPath
 import json.JsonText
 import lib.RocText
+import lib.Pointer
+import lib.RocJson
 import midway.CommandLog
 
 ## Vaultbreak — Dual-phase cyber-heist & counter-hack over deterministic security vault graphs.
@@ -781,9 +783,45 @@ advance_breach_turn = |m, trace_cost, fov_radius, frame_state, base_notice| {
 # Command Execution
 # ---------------------------------------------------------------------------
 
+## On-screen buttons (breach/build footer rows) mapped to the same
+## commands the keyboard sends, so nav/hack/pulse/cloak need no typing.
+button_cmd : Model, U64, U64 -> Str
+button_cmd = |m, x, y| match m.mode {
+    Breach => {
+        button_y = if m.overlay_on { 14 } else { 13 }
+        if y != button_y and y != button_y + 1 { "" }
+        else if x < 4 { "a" }
+        else if x < 8 { "w" }
+        else if x < 12 { "s" }
+        else if x < 16 { "d" }
+        else if x < 25 { "hack" }
+        else if x < 35 { "pulse" }
+        else if x < 45 { "cloak" }
+        else if x < 52 { "wait" }
+        else if x < 60 { "retry" }
+        else if x < 67 { "next" }
+        else { "" }
+    }
+    Build =>
+        if y != 14 and y != 15 { "" }
+        else if x < 12 { "validate" }
+        else if x < 22 { "publish" }
+        else if x < 31 { "mode breach" }
+        else { "" }
+}
+
+pointer_cmd : Model, Str -> Str
+pointer_cmd = |m, raw| match RocJson.decode(raw) {
+    Ok(doc) => {
+        tap = Pointer.read(doc)
+        if tap.release and tap.is_click and tap.button == "primary" { button_cmd(m, tap.x, tap.y) } else { "" }
+    }
+    Err(_) => ""
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = RocText.lowercase(Str.trim(raw))
+    cmd = if Str.contains(raw, "{") { pointer_cmd(m, raw) } else { RocText.lowercase(Str.trim(raw)) }
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -841,32 +879,23 @@ dispatch = |m, cmd| {
             "build" => cmd_mode(base, "build")
             "breach" => cmd_mode(base, "breach")
             "w" => cmd_move(base, 0, -1)
-            "arrowup" => cmd_move(base, 0, -1)
-            "k" => cmd_move(base, 0, -1)
             "up" => cmd_move(base, 0, -1)
             "n" => cmd_move(base, 0, -1)
             "s" => cmd_move(base, 0, 1)
-            "arrowdown" => cmd_move(base, 0, 1)
-            "j" => cmd_move(base, 0, 1)
             "down" => cmd_move(base, 0, 1)
             "a" => cmd_move(base, -1, 0)
-            "arrowleft" => cmd_move(base, -1, 0)
-            "h" => cmd_move(base, -1, 0)
             "left" => cmd_move(base, -1, 0)
             "d" => cmd_move(base, 1, 0)
-            "arrowright" => cmd_move(base, 1, 0)
-            "l" => cmd_move(base, 1, 0)
+            "e" => cmd_move(base, 1, 0)
             "right" => cmd_move(base, 1, 0)
             "move" => cmd_move_dir(base, arg1)
             "pulse" => cmd_pulse(base)
-            "scan" => cmd_pulse(base)
+            "f" => cmd_pulse(base)
             "hack" => cmd_hack(base)
-            "interact" => cmd_hack(base)
-            "f" => cmd_hack(base)
+            "x" => cmd_hack(base)
             "cloak" => cmd_cloak(base)
-            "stealth" => cmd_cloak(base)
+            "z" => cmd_cloak(base)
             "wait" => cmd_wait(base)
-            "rest" => cmd_wait(base)
             "." => cmd_wait(base)
             "overlay" => cmd_overlay(base, arg1)
             "retry" => cmd_retry(base)
@@ -1496,7 +1525,7 @@ status_header = |m| {
     }
     [
         "=== VAULTBREAK === [${mode_lbl}] Seed:${m.seed.to_str()} | ${m.vault_name}",
-        "Trace:${m.trace_left.to_str()}/${m.max_trace.to_str()}${if m.run_state == Active and m.trace_left <= 5 " LOW TRACE!" else ""} | Cleared:${m.vaults_cleared.to_str()}/4 | Cloak:${m.cloak_turns.to_str()}(${m.cloak_charges.to_str()}) | ${state_lbl}",
+        "Trace:${m.trace_left.to_str()}/${m.max_trace.to_str()} | Cleared:${m.vaults_cleared.to_str()}/4 | Cloak:${m.cloak_turns.to_str()}(${m.cloak_charges.to_str()}) | ${state_lbl}",
         "Score:${m.score.to_str()} | FOV:${m.visible_count.to_str()} Exp:${m.explored_count.to_str()} | Valid:${if m.valid_vault { "YES" } else { "NO" }} | Busts:${m.busts.to_str()}",
     ]
 }
@@ -1588,8 +1617,8 @@ view_breach = |m| {
     }
     footer = [
         "Msg: ${m.notice}",
-        "[^][<][v][>] move  [Hack] [Pulse] [Cloak] [Wait]",
-        "Type 'hack', 'pulse', 'cloak' or 'wait'  (arrows/hjkl/wasd move, help)",
+        "Keys: w/a/s/d/e move  x hack  f pulse  z cloak  wait overlay retry next help",
+        "[<] [^] [v] [>] [Hack X] [Pulse F] [Cloak Z] [Wait] [Retry] [Next]",
     ]
     clamp_lines(List.concat(List.concat(status_header(m), grid_lines), List.concat(overlay_line, footer)))
 }
@@ -1616,6 +1645,7 @@ view_build = |m| {
         "Check: ${m.valid_reason} | Published:${m.vaults_published.to_str()}",
         "Msg: ${m.notice}",
         "Cmds: set <x> <y> <tile> | validate | publish | preset <1-4> | breach",
+        "[Validate] [Publish] [Breach]",
     ]
     clamp_lines(List.concat(List.concat(status_header(m), grid_lines), footer))
 }
@@ -1624,8 +1654,8 @@ view_help : Model -> Str
 view_help = |m| {
     clamp_lines(List.concat(status_header(m), [
         "--- VAULTBREAK COMMANDS ---",
-        "Breach: arrows/hjkl/w/a/s/d | move <n|s|e|w> | wait | pulse (FOV r=6)",
-        "        hack (V core / I ice / S sensor / R relay) | cloak (2 turns)",
+        "Breach: w/a/s/d/e | move <n|s|e|w> | wait | f pulse (FOV r=6)",
+        "        x hack (V core / I ice / S sensor / R relay) | z cloak (2 turns)",
         "        overlay [on|off|<tick>] | retry | next | vault <1-4|custom>",
         "Build:  mode build | set <x> <y> <wall|floor|sensor|ice|relay|core|e>",
         "        validate | publish | preset <1-4> | mode breach | custom",
@@ -2104,14 +2134,15 @@ expect {
         same_model(restore(snapshot(full)), restore(snapshot(refused)))
 }
 
-# Lane RA: arrow/vim/button-word aliases move and act like wasd/words.
+# Lane QY oracles: single-key aliases and footer buttons drive the
+# same commands as typing them; button clicks record canonically.
 expect {
-    s1 = play(init(0), ["arrowright", "l", "arrowdown", "arrowup", "arrowleft"])
-    s1.player_x == 2 and s1.player_y == 1 and s1.turn == 5
+    east = update(init(0), 1, "e")
+    dee = update(init(0), 1, "d")
+    east.player_x == dee.player_x and east.player_y == dee.player_y and east.trace_left == dee.trace_left and east.notice == dee.notice
 }
-expect {
-    s1 = play(init(0), ["d", "d", "s", "interact"])
-    is_node_disabled(s1.disabled_nodes, 4, 2) and s1.score == 25
-}
-expect Str.contains(view(init(0)), "[Hack]") and Str.contains(view({ ..init(0), trace_left: 3 }), "LOW TRACE")
-expect same_model(restore(snapshot(play(init(0), ["arrowright", "scan"]))), play(init(0), ["arrowright", "scan"]))
+expect update(init(0), 1, "x").notice == update(init(0), 1, "hack").notice and update(init(0), 1, "x").score == update(init(0), 1, "hack").score
+expect update(init(0), 1, "z").cloak_charges == update(init(0), 1, "cloak").cloak_charges and update(init(0), 1, "z").cloak_turns == update(init(0), 1, "cloak").cloak_turns
+expect same_model(update(init(0), 1, Pointer.click("primary", 18, 13)), update(init(0), 1, "hack"))
+expect same_model(update(init(0), 1, Pointer.click("primary", 1, 13)), update(init(0), 1, "a"))
+expect Str.contains(view(init(0)), "[Hack X]") and same_model(restore(snapshot(update(init(0), 1, Pointer.click("primary", 18, 13)))), update(init(0), 1, "hack"))

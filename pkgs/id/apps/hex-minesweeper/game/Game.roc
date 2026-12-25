@@ -204,7 +204,17 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if command == "reset" and List.len(args) == 1 {
+    if command == "hint" and List.len(args) == 1 {
+        hint_move(model)
+    } else if command == "next" and List.len(args) == 1 {
+        if model.status == "won" {
+            board(model.seed + 1, if model.radius < 5 { model.radius + 1 } else { 5 })
+        } else if model.status == "lost" {
+            board(model.seed + 1, model.radius)
+        } else {
+            model
+        }
+    } else if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { board(model.seed, model.radius) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "")
@@ -214,6 +224,34 @@ update = |model, _player, raw| {
         update_pointer(model, raw)
     } else {
         apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
+    }
+}
+
+## Safe cells revealed so far.
+revealed_safe : Model -> U64
+revealed_safe = |model| List.len(List.keep_if(RocList.range(0, List.len(model.cells)), |i| (List.get(model.revealed, i) ?? Bool.False) and !(is_mine(model, i))))
+
+## Live arcade score: 10 per safe cell opened, 500 clear bonus.
+score : Model -> U64
+score = |model| revealed_safe(model) * 10 + (if model.status == "won" { 500 } else { 0 })
+
+## Hint: reveal the first hidden, unflagged safe cell (before the first
+## reveal that is simply a safe opener, since mines arm around it).
+## Recorded as the canonical reveal, so snapshots replay it.
+hint_move : Model -> Model
+hint_move = |model| {
+    if model.status != "playing" {
+        model
+    } else {
+        spot_of = |i| {
+            cell = List.get(model.cells, i) ?? { a: 0, b: 0 }
+            "${(cell.b + 1).to_str()} ${(cell.a - row_start(model.radius, cell.b) + 1).to_str()}"
+        }
+        target = List.find_first(RocList.range(0, List.len(model.cells)), |i| !(List.get(model.revealed, i) ?? Bool.False) and !(List.get(model.flagged, i) ?? Bool.False) and !(is_mine(model, i)))
+        match target {
+            Ok(i) => apply_move(model, "reveal ${spot_of(i)}")
+            Err(_) => model
+        }
     }
 }
 
@@ -358,13 +396,18 @@ board_rows = |model| List.map(row_chars(model), |chars| Str.join_with(chars, "")
 status_line : Model -> Str
 status_line = |model| {
     flags = List.len(List.keep_if(model.flagged, |f| f))
+    mines = mine_count(model.radius)
+    left = if flags >= mines { 0 } else { mines - flags }
+    safe_left = List.len(model.cells) - mines - revealed_safe(model)
     moves = List.len(model.history).to_str()
     if model.status == "won" {
-        "CLEARED in ${moves} moves"
+        "CLEARED in ${moves} moves - score ${score(model).to_str()} - type next for a bigger board"
     } else if model.status == "lost" {
-        "BOOM: a mine went off after ${moves} moves"
+        "BOOM: a mine went off after ${moves} moves - score ${score(model).to_str()} - type next to retry"
+    } else if flags > mines {
+        "Score ${score(model).to_str()} - mines left 0 (over-flagged by ${(flags - mines).to_str()}) - safe left ${safe_left.to_str()} - moves ${moves}"
     } else {
-        "Mines ${mine_count(model.radius).to_str()} - flags ${flags.to_str()} - moves ${moves}"
+        "Score ${score(model).to_str()} - mines left ${left.to_str()} - safe left ${safe_left.to_str()} - flags ${flags.to_str()} - moves ${moves}"
     }
 }
 
@@ -375,7 +418,7 @@ view = |model| {
         "${RocText.pad_left((b + 1).to_str(), 2)} ${indent}${Str.join_with(chars, " ")}"
     })
     title = "HEX MINESWEEPER radius=${model.radius.to_str()} seed=${model.seed.to_str()}"
-    help = "reveal|flag|chord <row> <place>, reset, new <seed> [3|4|5]"
+    help = "[Hint] [Next] [Reset] - reveal|flag|chord <row> <place>, hint, next, reset, new <seed> [3|4|5]"
     Str.join_with(List.concat(List.concat([title], lines), [status_line(model), help]), "\n")
 }
 
@@ -397,6 +440,7 @@ records = |model| RocJson.encode_or(
         { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "revealed", value: RocJson.Number(List.len(List.keep_if(model.revealed, |r| r)).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
         { key: "status", value: RocJson.String(model.status) },
         {
             key: "app_result",
@@ -601,3 +645,22 @@ expect {
     Str.contains(records(unarmed), "\"revealed\":0") and !(Str.contains(records(g), "mines\":["))
 }
 expect Str.contains(view(board(0, 3)), "HEX MINESWEEPER radius=3 seed=0")
+
+## Arcade flow: hint opens a safe cell, next only after the end, and a
+## win escalates the radius.
+expect {
+    g = board(4, 3)
+    hinted = update(g, 0, "hint")
+    hinted.status == "playing" and revealed_safe(hinted) > 0 and score(hinted) == revealed_safe(hinted) * 10 and update(g, 0, "next") == g and Str.contains(view(g), "[Hint]") and restore(snapshot(hinted)) == hinted
+}
+expect {
+    g = board(4, 3)
+    opened = update(g, 0, "hint")
+    safe = List.keep_if(RocList.range(0, List.len(opened.cells)), |i| !(is_mine(opened, i)) and !(List.get(opened.revealed, i) ?? Bool.False))
+    spot = |i| {
+        cell = List.get(opened.cells, i) ?? { a: 0, b: 0 }
+        "reveal ${(cell.b + 1).to_str()} ${(cell.a - row_start(3, cell.b) + 1).to_str()}"
+    }
+    done = play(opened, List.map(safe, spot))
+    done.status == "won" and update(done, 0, "next").radius == 4 and update(done, 0, "next").seed == 5
+}

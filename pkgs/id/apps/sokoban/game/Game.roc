@@ -196,8 +196,12 @@ update = |model, _player, raw| {
             Ok(seed) => init(seed)
             Err(_) => model
         }
-    } else if List.len(args) == 1 and (command == "up" or command == "down" or command == "left" or command == "right") {
-        apply(model, if command == "up" { "u" } else if command == "down" { "d" } else if command == "left" { "l" } else { "r" })
+    } else if List.len(args) == 1 and (command == "next" or command == "x") and model.won and model.episode + 1 < episode_count {
+        apply(model, "episode ${(model.episode + 2).to_str()}")
+    } else if List.len(args) == 1 and (command == "up" or command == "down" or command == "left" or command == "right" or command == "w" or command == "a" or command == "s") {
+        apply(model, if command == "up" or command == "w" { "u" } else if command == "down" or command == "s" { "d" } else if command == "left" or command == "a" { "l" } else { "r" })
+    } else if raw == "\u(1b)[A" or raw == "\u(1b)[B" or raw == "\u(1b)[C" or raw == "\u(1b)[D" {
+        apply(model, if raw == "\u(1b)[A" { "u" } else if raw == "\u(1b)[B" { "d" } else if raw == "\u(1b)[D" { "l" } else { "r" })
     } else if List.len(args) == 1 and is_run(command) {
         apply(model, command)
     } else {
@@ -491,7 +495,7 @@ view = |model| {
         status =
             if model.won {
                 if model.episode + 1 < episode_count {
-                    "EPISODE CLEARED in ${model.moves.to_str()} moves. Type episode ${(model.episode + 2).to_str()} for the next one."
+                    "EPISODE CLEARED in ${model.moves.to_str()} moves! [Next episode] (next) or restart to beat your best."
                 } else {
                     "EPISODE CLEARED in ${model.moves.to_str()} moves. That was the last episode."
                 }
@@ -500,7 +504,7 @@ view = |model| {
             } else {
                 "Push every crate ($) onto a goal (.)"
             }
-        help = "u|d|l|r or a run like uurd, undo, restart, episode <1-${episode_count.to_str()}>, trace, graph, new <seed>"
+        help = "Buttons: [^] [<] [v] [>] [Undo] [Restart] [Next]. Keys WASD/arrows/u-d-l-r, click adjacent cell; text: run like uurd, episode <1-${episode_count.to_str()}>, trace, graph, new <seed> (~ terminal)"
         Str.join_with(List.concat(List.concat([title], grid_rows(model)), [counts, bests, status, help]), "\n")
     }
 }
@@ -792,3 +796,14 @@ expect {
     }
 }
 
+
+## WASD/arrows are first-class buttons, and next advances after a clear.
+expect {
+    g = start_of(0)
+    cleared = update(g, 0, "lll")
+    update(g, 0, "a") == update(g, 0, "l")
+    and update(g, 0, "\u(1b)[D") == update(g, 0, "l")
+    and cleared.won
+    and update(cleared, 0, "next").episode == 1
+    and !(update(cleared, 0, "next").won)
+}

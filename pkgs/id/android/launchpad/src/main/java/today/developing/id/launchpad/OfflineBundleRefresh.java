@@ -6,12 +6,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /** Pure Java 8 remote catalog digest parsing and differential refresh orchestration. */
 final class OfflineBundleRefresh {
     static final String CATALOG_URL = CatalogRouting.ORIGIN + "/" + OfflineAssets.PATH + "catalog.json";
     static final int MAX_CATALOG_BYTES = 4 * 1024 * 1024;
-    private static final int MAX_JSON_DEPTH = 64;
+    static final int MAX_JSON_DEPTH = 64;
 
     private OfflineBundleRefresh() {}
 
@@ -85,6 +86,78 @@ final class OfflineBundleRefresh {
             return Collections.emptyList();
         }
         return store.refresh(filtered, fetcher);
+    }
+
+    /**
+     * Computes the differential {@link OfflineBundleDiff.RefreshPlan} for installed, allowlisted
+     * offline modules without performing any network fetches. Fails closed to an empty plan on
+     * null or empty inputs.
+     */
+    static OfflineBundleDiff.RefreshPlan planInstalledRefresh(
+            OfflineBundleStore store,
+            Map<String, String> remoteDigests,
+            Set<String> allowedIds) {
+        if (store == null || remoteDigests == null || allowedIds == null) {
+            return OfflineBundleDiff.plan(
+                    Collections.<String, String>emptyMap(),
+                    Collections.<String, String>emptyMap());
+        }
+        Set<String> installedIds = store.installedIds();
+        if (installedIds.isEmpty()) {
+            return OfflineBundleDiff.plan(
+                    Collections.<String, String>emptyMap(),
+                    Collections.<String, String>emptyMap());
+        }
+        Map<String, String> filtered = filterInstalledDigests(remoteDigests, installedIds, allowedIds);
+        if (filtered.isEmpty()) {
+            return OfflineBundleDiff.plan(
+                    Collections.<String, String>emptyMap(),
+                    Collections.<String, String>emptyMap());
+        }
+        return store.planRefresh(filtered);
+    }
+
+    /** Returns true if any outcome failed to refresh ({@code STALE} or {@code MISSING}). */
+    static boolean hasFailures(List<OfflineBundleDiff.RefreshOutcome> outcomes) {
+        if (outcomes == null || outcomes.isEmpty()) return false;
+        for (OfflineBundleDiff.RefreshOutcome outcome : outcomes) {
+            if (outcome != null
+                    && (outcome.state == OfflineBundleDiff.ModuleState.STALE
+                            || outcome.state == OfflineBundleDiff.ModuleState.MISSING)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Counts non-null refresh outcomes matching {@code state}. */
+    static int countByState(
+            List<OfflineBundleDiff.RefreshOutcome> outcomes,
+            OfflineBundleDiff.ModuleState state) {
+        if (outcomes == null || outcomes.isEmpty() || state == null) return 0;
+        int count = 0;
+        for (OfflineBundleDiff.RefreshOutcome outcome : outcomes) {
+            if (outcome != null && outcome.state == state) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** Returns an unmodifiable sorted set of module IDs whose refresh outcome matches {@code state}. */
+    static Set<String> idsByState(
+            List<OfflineBundleDiff.RefreshOutcome> outcomes,
+            OfflineBundleDiff.ModuleState state) {
+        if (outcomes == null || outcomes.isEmpty() || state == null) {
+            return Collections.emptySet();
+        }
+        Set<String> ids = new TreeSet<String>();
+        for (OfflineBundleDiff.RefreshOutcome outcome : outcomes) {
+            if (outcome != null && outcome.state == state && outcome.id != null) {
+                ids.add(outcome.id);
+            }
+        }
+        return ids.isEmpty() ? Collections.<String>emptySet() : Collections.unmodifiableSet(ids);
     }
 
     private static final class ParseFailure extends Exception {

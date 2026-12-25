@@ -100,3 +100,7 @@ dl.dl.xl.aj.sm.
 dl.x.aj.aj.aj.m.
 aj.aj.xj.dl.d.m.
 ```
+
+Solo play: `solo` (or `cpu`) toggles a cooperative CPU Blue who queues an order whenever Amber does — hook/coil when the floor lands under Blue's ring, otherwise wind toward the open ring. Amber also accepts `left`/`right`/`brake`/`hook`/`coil` and `<>v^`, and the view declares a button row. Solo saves use `CC3` (adds the solo flag); `CC2`/`CC1` saves still restore.
+
+Lane SF: `next` climbs to the harder tower after a win (retries after timeout, solo preserved), DANGER warning at 5 beats left.

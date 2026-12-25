@@ -88,3 +88,5 @@ ROC=/path/to/roc ZIG=zig ./build.sh
 # Or build and stage space-invaders via the multi-app browser builder (omit the app ID to build all apps):
 bash ../../examples/roc-web-wasm/build-apps.sh space-invaders
 ```
+
+Buttons [<] [>] [FIRE] [PAUSE] [NEXT] / text left/right/fire/pause/next work; tick is 500ms. ~ pops out the terminal.

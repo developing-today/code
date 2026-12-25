@@ -2,7 +2,7 @@
 id = "mancala"
 name = "Mancala"
 version = "0.1.0"
-description = "A two-player Roc world Mancala (Kalah) game."
+description = "Mancala (Kalah) against a minimax CPU that deepens every round, or two-player hotseat."
 primary_genre = "board"
 genres = ["board", "strategy"]
 

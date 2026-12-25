@@ -19,6 +19,7 @@ import {
   isQuotaExceededError,
   parseDraft,
   restoreOfflineDraftState,
+  showDraftQuotaNotice,
   type RecordStorePort,
 } from "./draft-store";
 
@@ -240,6 +241,22 @@ describe("DraftStore quota eviction (#26291)", () => {
     expect(await store.loadDraft("first.md")).toBeNull();
     expect(await store.loadDraft("second.md")).toBeNull();
     expect(notices).toEqual([["first.md", "second.md"]]);
+  });
+
+  it("announces removals even if the latest draft cannot be saved", async () => {
+    const port = new QuotaPort(JSON.stringify({ name: "old.md", baseHash: "h", doc: DOC, updatedAt: 1 }).length + 10);
+    const callback = vi.fn((names: string[], saved: boolean) => showDraftQuotaNotice(document, names.length, saved));
+    const store = new DraftStore(port, { onQuotaEviction: callback });
+    await store.saveDraft("old.md", "h", DOC, 1);
+    await expect(store.saveDraft("new.md", "h", BIG_DOC, 2)).rejects.toMatchObject({ name: "QuotaExceededError" });
+    expect(callback).toHaveBeenCalledExactlyOnceWith(["old.md"], false);
+    const notice = document.querySelector("[data-id-draft-quota-notice]");
+    expect(notice?.getAttribute("role")).toBe("status");
+    expect(notice?.textContent).toBe("This browser removed 1 older local draft. Your latest draft could not be saved on this device.");
+    showDraftQuotaNotice(document, 2, true);
+    expect(document.querySelectorAll("[data-id-draft-quota-notice]")).toHaveLength(1);
+    expect(notice?.textContent).toBe("This browser removed 2 older local drafts. Your latest draft was saved on this device.");
+    notice?.remove();
   });
 
   it("recognises quota errors by name, legacy code, and message", () => {

@@ -130,7 +130,7 @@ public final class OfflineBundleStore2223zTest {
         assertTrue(store.isInstalled("kept"));
         assertEquals(OfflineBundleDiff.ModuleState.MISSING, byId.get("missing-new").state);
         assertNull(byId.get("missing-new").retainedDigest);
-        assertEquals(hNew, byId.get("missing-new").remoteDigest);
+        assertEquals(hNew, byId.get("missing-new").expectedDigest);
 
         store.writeDigests(Collections.<String, String>emptyMap());
         assertTrue(store.readDigests().isEmpty());

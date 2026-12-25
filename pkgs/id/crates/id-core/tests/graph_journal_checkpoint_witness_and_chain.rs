@@ -87,7 +87,7 @@ fn checkpoint_witness_attestations_and_chain_verification() {
     ];
     let opened_cp2 = cp2.sign(graph, "ctx", "writer", &writer).unwrap();
 
-    assert!(verify_checkpoint_chain(&[opened_cp1.clone(), opened_cp2.clone()], &genesis).is_ok());
+    assert!(verify_checkpoint_chain(&[opened_cp1, opened_cp2.clone()], &genesis).is_ok());
     // Passing cp2 without cp1 breaks prev_checkpoint_id chain.
     assert!(matches!(
         verify_checkpoint_chain(&[opened_cp2], &genesis),

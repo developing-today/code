@@ -1,6 +1,6 @@
 # Data stores and schemas
 
-Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/event_types.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-events/src/event_store/mod.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/tags.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-sync/src/fileops.rs, https://github.com/developing-today/code/blob/main/pkgs/id/test-vectors/schema.json, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0002_identity_link.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0003_d1_database_id.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0004_event_log_residency.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0005_tenant_worker_activation.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/identity-link.ts
+Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/event_types.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-events/src/event_store/mod.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/tags.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-sync/src/fileops.rs, https://github.com/developing-today/code/blob/main/pkgs/id/test-vectors/schema.json, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0002_identity_link.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0003_d1_database_id.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0004_event_log_residency.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0005_tenant_worker_activation.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/identity-link.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0001_hosted_accounts.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0002_legacy_hosted_accounts.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/migrations/0003_migration_leases.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/persistent-account-directory.ts, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/instance_persistence/store.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-core/src/idbundle_v2.rs
 
 This chapter is the inventory of named, versioned formats a reader, operator or implementer will meet on disk or on the wire: about 35 of them. Paths are relative to the data directory unless stated; the data directory itself is covered in [Configuration and environment](configuration.md).
 
@@ -31,11 +31,12 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 
 ## The graph index
 
-| Item         | Value                                                      |
-| ------------ | ---------------------------------------------------------- |
-| Backing      | redb.                                                      |
-| Tables       | `graph_spo`, `graph_pos`, `graph_osp`, `graph_index_meta`. |
-| Sort profile | `address-asc/v1`.                                          |
+| Item           | Value                                                                                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing        | redb (`crates/id-store/src/graph_index/`).                                                                                                                                                               |
+| Schema version | `INDEX_SCHEMA = 2` (stored under `schema` in `graph_index_meta`; schema `1` is rejected with `IndexError::UnsupportedSchema(1)`).                                                                        |
+| Tables: 8      | Primary triple indexes: `graph_spo`, `graph_pos`, `graph_osp`; secondary covering indexes: `graph_type_time`, `graph_author_seq`, `graph_willow_3d`; incremental tombstones: `graph_retractions`; metadata: `graph_index_meta` (11 meta keys covering schema plus per-family counts and BLAKE3 digests). |
+| Sort profile   | `address-asc/v1` (big-endian `u64` key encoding across secondary indexes; `Null` vs `Int(u32)` assertion/whole-record retraction keys; O(log N) zig-zag seek on `graph_willow_3d`).                      |
 
 ## The blob object and migration store (`id-store::blob_object_store`)
 
@@ -56,6 +57,16 @@ Other named hash domains in `id-store`: `id.name-candidate/v1`, `id.name-curatio
 | Schema marker          | `JOURNAL_STORE_SCHEMA_VERSION = 1`, stored under key `"schema_version"` in `gj_meta_v1`.                                                                                                                                                                                                                                                                                                                         |
 | Core tables (6)        | `gj_meta_v1`, `gj_genesis_v1`, `gj_entries_v1`, `gj_by_writer_prev_v1`, `gj_checkpoints_v1`, `gj_high_water_v1`.                                                                                                                                                                                                                                                                                                 |
 | Maintenance tables (6) | Additive Pass 4 `id-store::graph_journal_maintenance` tables (v1-compatible, 12 tables total): `gj_handovers_v1` (`id.gj-handover-record/v1`), `gj_prune_tombstones_v1` (`id.gj-prune-tombstone/v1`), `gj_retention_pins_v1` (`id.gj-retention-pin/v1`), `gj_writer_fences_v1` (`id.gj-writer-fence/v1`), `gj_fork_resolutions_v1` (`id.gj-fork-resolution/v1`), `gj_fork_archive_v1` (`id.gj-fork-archive/v1`). |
+
+## The game/utility instance persistence store (`id-store::instance_persistence`)
+
+| Item           | Value                                                                                                                                                                                                                                   |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backing        | `redb` (`crates/id-store/src/instance_persistence/store.rs`, #22304, #18437).                                                                                                                                                            |
+| File           | `.game-persistence.redb` (`DEFAULT_GAME_PERSISTENCE_FILE_NAME`) in the data directory.                                                                                                                                                  |
+| Schema marker  | `GAME_PERSISTENCE_SCHEMA_VERSION = 1`, persisted in `gp_meta_v1`.                                                                                                                                                                       |
+| Tables (8)     | `gp_meta_v1`, `gp_instances_v1`, `gp_policy_history_v1`, `gp_autosaves_v1`, `gp_replay_headers_v1`, `gp_replay_frames_v1`, `gp_replay_segments_v1`, `gp_blobs_v1`.                                                                      |
+| CLI & backup   | Managed by `id instance {list, policy, autosave, replay}` and compacted in place by `id compact --redb` (`crates/id-cli/src/cli/backup.rs`); staged and verified online by `id backup create` (`id-store::node_backup`, #22035).        |
 
 ## Sidecar snapshots
 
@@ -303,6 +314,16 @@ Migrations `0003` through `0005` extend `tenant_db` additively (preserving the n
 | `0004_event_log_residency.sql` (#15538)      | `event_log TEXT NOT NULL DEFAULT 'do' CHECK (event_log IN ('do', 'd1'))`, `event_log_rehomed_at TEXT` | Tracks whether a tenant's event log is Durable Object-resident (`do`) or D1-resident (`d1`) and when a verified rehome flipped residency. |
 | `0005_tenant_worker_activation.sql` (#20353) | `tenant_worker_activation TEXT`                                                                       | Records the verified target activation proof required before front-door dispatch switches to a Workers for Platforms `UserDO`.            |
 
+## The hosted account directory D1 schema
+
+Separate from the `TenantOpsDO` tenancy migrations above, `pkgs/id/hosted-worker/migrations/` defines three append-only D1 SQL migrations backed by `pkgs/id/hosted-worker/src/persistent-account-directory.ts`. Like the tenancy database, these tables hold jurisdiction-aware routing and migration coordination metadata only — never user content:
+
+| Migration | Table | Columns & invariants |
+| --- | --- | --- |
+| `0001_hosted_accounts.sql` | `hosted_accounts` | `subject_key` (PK), 32-hex `binding_id` (UNIQUE), `jurisdiction` (`'us'`, `'eu'`, or `'fedramp'`), nullable `jurisdiction_pending`, `migration_id`, `phase`, `routing_epoch` (`>= 0`). |
+| `0002_legacy_hosted_accounts.sql` (#3399) | `legacy_hosted_accounts` | `subject_key` (PK), 32-hex `binding_id` (UNIQUE), `classification` constrained to `'legacy-unrestricted'`. Intentionally carries no `jurisdiction` column so pre-existing accounts cannot be relabelled outside the migration procedure. |
+| `0003_migration_leases.sql` (#3404) | `migration_leases` | `subject_key` (PK), `owner`, monotonic fencing `token` (`>= 1`), `expires_ms` (`>= 0`); guards per-account migration steps so a coordinator that lost its lease cannot advance `hosted_accounts`. |
+
 ## Program bundles and world formats
 
 | Format                         | Magic / version                                                      |
@@ -338,6 +359,7 @@ Migrations `0003` through `0005` extend `tenant_db` additively (preserving the n
 | Journal handover domains (`id-core::graph::journal_handover`)                        | NUL-terminated domains `id.journal-handover.{outgoing-auth,incoming-ack,prune-tombstone,handover-id,tombstone-id,policy-digest,anchor-digest}.v1`.                                                                                                               |
 | Journal reconciliation domains (`id-core::graph::journal_reconcile`)                 | NUL-terminated domains `id.journal-reconcile.{fork-proof-digest,branch-digest,report-digest,scope-digest,archived-receipt-digest,reintegration-plan-digest,resolution,resolution-id}.v1`.                                                                        |
 | Pre-flight synthesis media type & domains (`id-caps::session_synth`)                 | HTTP/Gemini JSON media type `application/vnd.id.preflight+json; version=1`, plus 5 NUL-terminated digest/signing domains.                                                                                                                                        |
+| Whole-node backup archive (`id-core::idbundle_v2`, `id-store::node_backup`, #22035) | Streaming `IDBUNDLE/2` (`.idb2`), media type `application/vnd.id.bundle.v2`, manifest entry `manifest.json` (`NODE_BACKUP_SCHEMA_V2 = "id.backup/v2"`), NUL-terminated digest domain `developing-today/id/node-backup-manifest/v2`, 64 KiB chunks (`IDBUNDLE_V2_CHUNK_BYTES`), 16 GiB default archive ceiling (`DEFAULT_MAX_ARCHIVE_BYTES`), and optional `BagIt` v1.0 companion (`bagit.txt`, `manifest-blake3.txt`, `tagmanifest-blake3.txt`). |
 
 ## Distributed lease conformance
 

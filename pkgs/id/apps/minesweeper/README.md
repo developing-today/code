@@ -27,3 +27,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Lane RQ: cursor wraps around every edge; arrows/`hjkl`/`left`/`right`/`up`/`down`, `open`/`dig`, `flag`/`mark` aliases; `reset` keeps the chosen level and `next` deals the next seed at the same level; too-many-flags warning.

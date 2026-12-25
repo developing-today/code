@@ -36,3 +36,8 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Word/button aliases (`north`/`south`/`west`/`east`, `surge`, `difficulty`)
+canonicalise to the tape keys; `reset` keeps the chosen difficulty,
+`next` starts a new voyage after a result, and the view shows a merge
+hint, a low-slides DANGER warning, and a declared button row.

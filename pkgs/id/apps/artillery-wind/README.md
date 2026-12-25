@@ -23,3 +23,5 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/program/build.s
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/stdio/build.sh
 ```
+
+Buttons/words (`[angle-][angle+] [power-][power+] [FIRE]`, `fire`, `power+5`) canonicalise to the tape keys; miss distance and win prize show live; `next` after a result deals a new field, reset keeps the level.
