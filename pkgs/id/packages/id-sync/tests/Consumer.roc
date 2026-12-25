@@ -17,6 +17,7 @@ import sync.BatchCursor
 import sync.CheckpointWindow
 import sync.CompactionPlan
 import sync.QuorumVote
+import sync.EpochFence
 
 Consumer := {}.{}
 
@@ -464,3 +465,5 @@ expect CheckpointWindow.init(0) == Err(InvalidMaxLag)
 expect CompactionPlan.init(10, 10_001) == Err(InvalidPolicy)
 
 expect QuorumVote.init(3, 4) == Err(InvalidQuorum)
+
+expect EpochFence.accept(EpochFence.init(5), 4) == Err(StaleEpoch)
