@@ -318,6 +318,47 @@ Semver := {}.{
             }
         }
     }
+
+    ListFailure := [EmptyList, TooManyVersions, InvalidVersionAt(U64)].{}
+
+    ## The highest-precedence version among 1 to 256 candidates. Ties keep the
+    ## earliest candidate, and an invalid entry reports its index.
+    highest : List(Str) -> Try(Str, ListFailure)
+    highest = |versions| select_extreme(versions, Newer)
+
+    ## The lowest-precedence version among 1 to 256 candidates. Ties keep the
+    ## earliest candidate, and an invalid entry reports its index.
+    lowest : List(Str) -> Try(Str, ListFailure)
+    lowest = |versions| select_extreme(versions, Older)
+
+    select_extreme : List(Str), Precedence -> Try(Str, ListFailure)
+    select_extreme = |versions, preferred|
+        if List.is_empty(versions) {
+            Err(ListFailure.EmptyList)
+        } else if List.len(versions) > 256 {
+            Err(ListFailure.TooManyVersions)
+        } else {
+            picked = List.fold_with_index(versions, Ok(NoBest), |acc, text, index| match acc {
+                Err(reason) => Err(reason)
+                Ok(current) => match parse(text) {
+                    Err(_) => Err(ListFailure.InvalidVersionAt(index))
+                    Ok(parsed) => match current {
+                        NoBest => Ok(Best(text, parsed))
+                        Best(best_text, best_version) =>
+                            if compare_parsed(parsed, best_version) == preferred {
+                                Ok(Best(text, parsed))
+                            } else {
+                                Ok(Best(best_text, best_version))
+                            }
+                    }
+                }
+            })
+            match picked {
+                Err(reason) => Err(reason)
+                Ok(Best(best_text, _)) => Ok(best_text)
+                Ok(NoBest) => Err(ListFailure.EmptyList)
+            }
+        }
 }
 
 format_core : Version -> Str

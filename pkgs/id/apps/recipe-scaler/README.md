@@ -25,9 +25,13 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 
 Plain legacy snapshots (starting with `servings `) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header.
 
+## Banquet Rush challenge mode
+
+Type `challenge` to start Banquet Rush, an arcade scaling game that leaves your recipe untouched underneath. Each round shows an ingredient amount for a base serving count and asks for the amount at a new serving count — early rounds use tidy halves, later rounds use awkward multipliers like 3→5 or 7→13 servings. Answer with `answer <value>` (or just a bare number while a run is on screen); answers within 2% count. You get 3 tries per round and 3 lives per run: running out of tries costs a life and repeats the order. Clear all 8 rounds to win. Correct answers score points (more for later rounds, streaks, and first-try answers), and the final grade is S/A/B/C. `hint` shows the multiplier and a range for 30 points, once per round. After a win or loss, `next` starts a harder, longer run (9, then 10 rounds, with tighter tolerance from run 3); `quit challenge` returns to the calculator. Rounds are deterministic for a given seed, and challenge state snapshots as one additive `game1` line ahead of the unchanged calculator snapshot, so legacy snapshots still restore exactly.
+
 ## Hosts and checks
 
-Use `help` for command syntax, `example` to try a sample on an empty recipe, and `reset` to start over. From `app.toml` (`id = "recipe-scaler"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `core/App.roc` (16 inline `expect` checks):
+Use `help` for command syntax, `example` to try a sample on an empty recipe, and `reset` to start over. From `app.toml` (`id = "recipe-scaler"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`) and `core/App.roc` (24 inline `expect` checks):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and bundle**: `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web]` `mode = "adapter"`, `route = "/recipe-scaler"`, `wasm_bundle = "web/recipe-scaler-web.wasm"`

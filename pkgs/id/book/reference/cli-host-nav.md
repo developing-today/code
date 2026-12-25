@@ -195,6 +195,40 @@ id host inspect <ROOT> <WORLD> [--json]
 
 Show one world's record without opening it: lifecycle state and every recorded transition, journal entries, version and torn tail, module count, storage bytes, and what the last restart replay found. Writes nothing.
 
+### `id host migrate`
+
+Migrate a hosted world atomically between data roots or across hosts (#20627): quiesce/drain the source and write a signed export archive, verify and atomically import on the target, then archive the source on commit or roll back on failure.
+
+```
+id host migrate run <FROM_ROOT> <WORLD> <TO_ROOT> [--bundle <FILE>] [--keep-bundle] [--start-target] [--resume] [--actor <ACTOR>] [--json]
+id host migrate prepare <ROOT> <WORLD> <FILE> [--receipt <FILE>] [--actor <ACTOR>] [--json]
+id host migrate apply <ROOT> <FILE> --receipt <FILE> [--start] [--resume] [--actor <ACTOR>] [--json]
+id host migrate commit <ROOT> <WORLD> --receipt <FILE> [--actor <ACTOR>] [--json]
+id host migrate rollback <ROOT> <WORLD> --receipt <FILE> [--actor <ACTOR>] [--json]
+```
+
+- `run` — execute the complete 3-phase atomic migration between two local data roots (`<FROM_ROOT>` to `<TO_ROOT>`): prepare (quiesce/drain + signed export), apply on target (verify + atomic import + optional `--start-target`), and commit (archive source) or automatic rollback on failure. `--bundle` overrides the export archive path (defaults to `<from_root>/.migrations/<world>-<id>.idexport`); `--keep-bundle` retains the archive after commit; `--resume` idempotently resumes an interrupted migration recorded in `<from_root>/.migrations/<world>.json`; `--actor` defaults to `operator`.
+- `prepare` — Phase 1 (source host): quiesce/drain `<WORLD>`, write its pinned signed export archive to `<FILE>` (which must not exist), and save the JSON handoff receipt (`--receipt`, defaults to `<file>.receipt.json`). `--actor` defaults to `operator`.
+- `apply` — Phase 2 (target host): verify `<FILE>` against `--receipt`, enforce `collision=REJECT` and tombstone refusal, atomically import and adopt as an unpinned world, and optionally `--start` it on the running target host. `--resume` succeeds idempotently if that exact migration ID already landed on `<ROOT>`; `--actor` defaults to `operator`.
+- `commit` — Phase 3a (source host): after verified target apply, archive the drained source world using `--receipt` so it cannot restart into split-brain. `--actor` defaults to `operator`.
+- `rollback` — Phase 3b (source host): after target failure, restore the source world's prior wake mode using `--receipt` and restart it live if it was live before Phase 1 (refused once committed/archived). `--actor` defaults to `operator`.
+
+### `id host replica`
+
+Manage hosted read-only world replicas under `<root>/.replicas` (#20628). Replicas are structurally read-only (`is_replica: true`, `promotion_policy: "never_promote"`) and never promoted in place.
+
+```
+id host replica place <ROOT> <FILE> --source <HEX> [--name <NAME>] [--refresh] [--json]
+id host replica status <ROOT> <NAME> [--writer-root <DIR> | --writer-entries <N> [--writer-sequence <N>]] [--json]
+id host replica list <ROOT> [--json]
+id host replica remove <ROOT> <NAME> [--json]
+```
+
+- `place` — place or atomically refresh (`--refresh`, preserving prior valid state on error) a hosted read-only replica from a signed `id-world-export/1` archive `<FILE>`, verifying against the 64-hex Ed25519 key `--source` (alias `--source-key`). `--name` sets the local placement name (defaults to the export's verified world ID). Refuses collisions with writable, tombstoned, or migrating worlds in the same data root.
+- `status` — inspect a placement's verified `ReplicaCursor`, `is_replica: true`, `promotion_policy: "never_promote"`, and optional lag against a writer head via `--writer-root <DIR>` (local writer root) or `--writer-entries <N>` (optionally paired with `--writer-sequence <N>`, both conflicting with `--writer-root`).
+- `list` — list every hosted read-only replica placed in `<ROOT>`.
+- `remove` — remove the named hosted read-only replica placement from `<ROOT>`.
+
 ### `id host lan`
 
 Host, discover, and inspect LAN games with signed Shape 2 tickets and validated encrypted custom relays (#23029):

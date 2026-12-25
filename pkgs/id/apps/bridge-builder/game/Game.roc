@@ -290,7 +290,11 @@ canon = |key|
     else if key == "L" or key == "member-up-left" { "l" }
     else if key == "X" or key == "send" or key == "truck" { "x" }
     else if key == "V" or key == "level" { "v" }
+    else if key == "[help]" { "help" }
     else { key }
+
+help_text : Str
+help_text = "Help (?/help): WASD/arrows move cursor | H/U/R/L cycle right/up/up-right/up-left member (beam cost 3 holds 24, cable cost 2 holds 16) | X/send launch truck | V/level cycle difficulty before building | undo | next (after end) | reset"
 
 ## Undo one build input by replaying the tape without its last byte.
 undo : Model -> Model
@@ -306,6 +310,7 @@ update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     key = canon(raw)
     if key == "reset" { start(m.seed, m.difficulty) }
+    else if key == "help" or key == "?" { m }
     else if key == "next" and m.phase != "in_progress" { start(m.seed + 1, m.difficulty) }
     else if key == "undo" { undo(m) }
     else if m.phase != "in_progress" or Str.count_utf8_bytes(m.path) >= max_path { m }
@@ -410,15 +415,15 @@ view = |m| {
     gone = List.count_if(m.members, |kind| kind == broken)
     status = "Budget ${spent.to_str()} of ${budget(m.difficulty).to_str()}  Truck ${truck_weight(m.difficulty).to_str()} at ${m.truck.to_str()} of ${span(m.difficulty).to_str()}  Broken ${gone.to_str()}"
     hint =
-        if m.phase != "in_progress" { "[next] new gap  [reset] retry" }
-        else if m.running { "Watch the truck" }
-        else if m.path == "" { "[<][^][v][>] move  [member-right][member-up][member-up-right][member-up-left]  [send] truck  [undo]  WASD/HURL/X  V level" }
-        else { "[<][^][v][>] move  [member-right][member-up][member-up-right][member-up-left]  [send] truck  [undo]  WASD/HURL/X" }
+        if m.phase != "in_progress" { "[next] new gap  [reset] retry  [help]" }
+        else if m.running { "Watch the truck  [help]" }
+        else if m.path == "" { "[<][^][v][>] move  [member-right][member-up][member-up-right][member-up-left]  [send] truck  [undo]  [help]  WASD/HURL/X  V level" }
+        else { "[<][^][v][>] move  [member-right][member-up][member-up-right][member-up-left]  [send] truck  [undo]  [help]  WASD/HURL/X" }
     forecast_breaks = List.count_if(RocList.indices(List.len(m.members)), |i|
         live(kind_of(m, i)) and List.any(RocList.indices(span(m.difficulty)), |j|
             (List.get(solve({ ..m, truck: j }).stress, i) ?? 0) > holds(kind_of(m, i))))
     warn = if !m.running and m.phase == "in_progress" and forecast_breaks > 0 { "  WARNING ${forecast_breaks.to_str()} members break under the truck!" } else { "" }
-    "BRIDGE BUILDER  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${warn}\n${status}\n${lattice(m)}\n${notice(m)}\n${hint}"
+    "BRIDGE BUILDER  ${level(m)}  tick ${m.clock.to_str()}  ${points(m).to_str()} pts${warn}\n${status}\n${lattice(m)}\n${notice(m)}\n${hint}\n${help_text}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -509,3 +514,25 @@ expect {
     nxt.phase == "in_progress" and nxt.seed == 1 and update(init(0), 1, "next") == init(0) and update(play(start(0, 3), "l"), 1, "reset").difficulty == 3
 }
 expect Str.contains(view(init(0)), "break under the truck") and Str.contains(view(init(0)), "[send]")
+
+# Oracle: help, ?, and [help] are non-mutating across building, running, and
+# finished states (never touching path/undo/snapshot) and show rules in view.
+expect {
+    m0 = init(0)
+    building = play(m0, "ll")
+    running = play(m0, "${build_zero}x")
+    done = play(m0, route_zero)
+    v = view(m0)
+    update(m0, 1, "help") == m0
+    and update(m0, 1, "?") == m0
+    and update(m0, 1, "[help]") == m0
+    and update(building, 1, "help") == building
+    and update(running, 1, "?") == running
+    and update(done, 1, "help") == done
+    and snapshot(update(building, 1, "help")) == snapshot(building)
+    and update(building, 1, "help").path == "ll"
+    and Str.contains(v, "[help]")
+    and Str.contains(v, "Help (?/help):")
+    and Str.contains(v, "beam cost 3 holds 24")
+    and Str.contains(v, "cable cost 2 holds 16")
+}

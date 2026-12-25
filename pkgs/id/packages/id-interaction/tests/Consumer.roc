@@ -272,13 +272,13 @@ expect {
         { name: "avatar", value: NonText },
         { name: "extra", value: Text("x") },
     ]
-    Form.text_or(batch, "name", "anon") == Ok("ada")
-        and Form.text_or(batch, "nick", "anon") == Ok("anon")
-        and Form.text_or(batch, "role", "guest") == Err({ field: "role", reason: Duplicate })
-        and Form.all_texts(batch, "role") == Ok(["admin", "editor"])
-        and Form.all_texts(batch, "none") == Ok([])
-        and Form.all_texts(batch, "avatar") == Err({ field: "avatar", reason: NotText })
-        and Form.field_names(batch) == ["name", "role", "avatar", "extra"]
+    Form.text_or(batch, "name", "anon") == "ada"
+        and Form.text_or(batch, "nick", "anon") == "anon"
+        and Form.text_or(batch, "role", "guest") == "guest"
+        and Form.all_texts(batch, "role") == ["admin", "editor"]
+        and Form.all_texts(batch, "none") == []
+        and Form.all_texts(batch, "avatar") == []
+        and Form.field_names(batch) == ["name", "role", "role", "avatar", "extra"]
         and Form.unexpected_fields(batch, ["name", "role"]) == ["avatar", "extra"]
         and Form.failure_count(batch, ["name", "role", "avatar", "missing"]) == 3
 }

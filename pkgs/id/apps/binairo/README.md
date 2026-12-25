@@ -19,7 +19,7 @@ Solving scores 500, plus 10 for every mark under twice the number of blanks (`pa
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "binairo"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/binairo`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`):
+Declared in `app.toml` (`id = "binairo"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/binairo"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; 18 inline `expect` checks in `game/Game.roc`):
 
 | Platform       | Entrypoint         | Build script            | Output                 |
 | -------------- | ------------------ | ----------------------- | ---------------------- |

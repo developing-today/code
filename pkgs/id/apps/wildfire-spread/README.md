@@ -42,3 +42,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/stdio/build.sh
 ```
 
 Buttons/arrows steer like WASD (`[^][<][v][>] [X break] [N step] [G burn] [Reset]`). Score is live (10/saved − 5/burnt); a win adds 1000 + 25 per unspent break. `reset` keeps the difficulty; `next` after a win deals a new forest.
+
+Second pass (lane UB): word/button aliases (`break/step/burn/level/hint`)
+drive like X/N/G/V; `hint` parks the cursor on the legal break square
+nearest the flames; `next` deals a new forest after a loss as well as a
+win; win/lose notices carry a grade and a DANGER warning fires when saved
+squares near the target.

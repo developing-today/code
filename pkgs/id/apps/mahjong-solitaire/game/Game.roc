@@ -476,7 +476,7 @@ score : Model -> I64
 score = |model| {
     removed = tile_count - List.len(List.keep_if(model.faces, |f| f != gone))
     bonus = if model.won { 500 } else { 0 }
-    (removed / 2 * 100).to_i64() - (model.shuffles * 50).to_i64() - (hints_used(model) * 150).to_i64() + bonus
+    (removed / 2 * 100).to_i64_wrap() - (model.shuffles * 50).to_i64_wrap() - (hints_used(model) * 150).to_i64_wrap() + bonus
 }
 
 grade : Model -> Str

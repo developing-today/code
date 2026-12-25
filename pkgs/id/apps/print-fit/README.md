@@ -10,6 +10,10 @@ Both layouts preserve the original aspect ratio. Crop percentages express the to
 
 The web, world and line hosts share the same pure Roc logic. Use `example` to load the sample or `reset` to clear it. A snapshot stores the last valid command in normalized form. Rejected inputs retain that save.
 
+## Challenge mode
+
+Type `challenge` (or tap `[Challenge] [Hint] [Next] [Help] [Reset]`) for six escalating rounds of print math: fit resolution, fitted height, crop loss, fill resolution, pixels needed for a target ppi, and a hard fill resolution. Answer with a whole number (`answer 360` or just `360`); fitted heights and crop losses are answered in hundredths (6.67 in = `667`, 16.67% = `1667`). Correct answers earn 100–350 points plus a streak bonus; wrong answers cost 50 points and one of three lives, with a DANGER warning on the last life. `hint` costs 30 points once per round and gives the formula and a range. `next` advances after answering, and after game over it starts a harder run with bigger numbers. Four or more wins is a win, graded S/A/B/C/D/F. The calculator and workspace commands keep working during a game, and snapshots preserve a game in progress.
+
 ## Workspace commands
 
 - `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets` — manage named presets.
@@ -20,7 +24,7 @@ The web, world and line hosts share the same pure Roc logic. Use `example` to lo
 
 ## Platforms and build
 
-`app.toml` (`id = "print-fit"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/print-fit`) declares all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, and `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 14 inline `expect` checks).
+`app.toml` (`id = "print-fit"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/print-fit`) declares all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, and `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 24 inline `expect` checks).
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
