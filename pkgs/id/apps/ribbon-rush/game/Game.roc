@@ -199,11 +199,12 @@ push_cue = |cues, name|
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
     key = normalize_key(raw_key)
-    if key == "reset" or (key == "r" and (m.phase == "won" or m.phase == "lost")) {
+    if key == "reset" or (key == "r" and (m.phase == "won" or m.phase == "lost" or m.paused)) {
         init(m.seed)
     } else if m.show_help {
         if key == "h" or key == "?" or key == "help" or key == "escape" or key == "enter" or key == "space" {
-            { ..m, show_help: Bool.False, cues: ["resume"] }
+            close_cues = if m.paused or m.phase != "in_progress" or (m.turns == 0 and m.path == "") { [] } else { ["resume"] }
+            { ..m, show_help: Bool.False, cues: close_cues }
         } else {
             m
         }
@@ -420,7 +421,8 @@ dash = |m|
             turns = m.turns + 1
             next_stalker = stalker_next_pos(m)
             kept = List.drop_first(m.tail, 2)
-            tail = List.append(kept, mid)
+            prev_tile = if dest == mid { m.pos } else { mid }
+            tail = List.append(kept, prev_tile)
             grow = dest == goal(m)
             got_bonus = dest == m.bonus_pos and m.bonus_ttl > 0
             hit_hazard = m.invuln == 0 and (any_hazard(m, dest, turns) or (m.stage >= 3 and dest == next_stalker))
@@ -918,13 +920,18 @@ restore_json = |text| {
                 difficulty = clamp(json_u64(doc, "difficulty", 2), 1, 3)
                 stage = clamp(json_u64(doc, "stage", 1), 1, max_stage)
                 lives = clamp(json_u64(doc, "lives", 1), 0, 3)
+                fruit = clamp(json_u64(doc, "fruit", 0), 0, fruit_target(stage))
+                turns = clamp(json_u64(doc, "turns", 0), 0, turn_limit(stage))
                 raw_phase = json_str(doc, "phase", "in_progress")
                 phase_ok =
                     if raw_phase == "won" or raw_phase == "lost" or raw_phase == "paused" { raw_phase }
                     else { "in_progress" }
                 paused_flag = json_bool(doc, "paused", Bool.False) or phase_ok == "paused"
+                active = phase_ok == "in_progress" or phase_ok == "paused"
                 phase =
-                    if lives == 0 and (phase_ok == "in_progress" or phase_ok == "paused") { "lost" }
+                    if active and lives == 0 { "lost" }
+                    else if active and fruit >= fruit_target(stage) { "won" }
+                    else if active and turns >= turn_limit(stage) { "lost" }
                     else if paused_flag and phase_ok == "in_progress" { "paused" }
                     else { phase_ok }
                 paused = phase == "paused"
@@ -936,10 +943,10 @@ restore_json = |text| {
                     stage: stage,
                     pos: clamp(json_u64(doc, "pos", 12), 0, 98),
                     tail: decode_tail(doc),
-                    fruit: clamp(json_u64(doc, "fruit", 0), 0, fruit_target(stage)),
+                    fruit: fruit,
                     shed: json_bool(doc, "shed", Bool.False),
                     lives: lives,
-                    turns: clamp(json_u64(doc, "turns", 0), 0, turn_limit(stage)),
+                    turns: turns,
                     combo: clamp(json_u64(doc, "combo", 0), 0, 6),
                     last_fruit_turn: clamp(json_u64(doc, "last_ft", 0), 0, turn_limit(stage)),
                     bonus_pos: clamp(json_u64(doc, "bonus_pos", no_bonus), 0, no_bonus),
@@ -1268,4 +1275,53 @@ expect {
     m_tick = update(play(init(0), "dx"), 0, "{\"cap\":\"time.tick\",\"interval\":420,\"now\":1}")
     m_manual = update(play(init(0), "dx"), 1, "d")
     snapshot(m_tick) == snapshot(m_manual) and Str.contains(wants(m_tick), "time.tick:420")
+}
+
+# Oracle 10: Dash 1 tile from a right wall (pos=20) or rock (pos=26, rock=28) survives without self-tangle.
+expect {
+    wall_pre = { ..init(0), pos: 20, tail: [17, 18, 19], heading_dir: "d", turns: 8, lives: 1 }
+    wall_post = update(wall_pre, 1, "e")
+    rock_pre = { ..init(0), pos: 26, tail: [23, 24, 25], heading_dir: "d", turns: 4, lives: 1 }
+    rock_post = update(rock_pre, 1, "e")
+    wall_post.phase == "in_progress"
+    and wall_post.pos == 21
+    and wall_post.lives == 1
+    and !tangled(wall_post.tail, wall_post.pos)
+    and rock_post.phase == "in_progress"
+    and rock_post.pos == 27
+    and rock_post.lives == 1
+    and !tangled(rock_post.tail, rock_post.pos)
+}
+
+# Oracle 11: R resets cleanly while paused, and closing Help when not resuming gameplay omits "resume" cue.
+expect {
+    paused = update(play(init(0), "d"), 1, "p")
+    reset_m = update(paused, 1, "r")
+    help_paused = update(paused, 1, "?")
+    closed_paused = update(help_paused, 1, "Escape")
+    closed_title = update(update(init(0), 1, "?"), 1, "Escape")
+    closed_won = update(update(finish, 1, "?"), 1, "Escape")
+    reset_m == init(0)
+    and !reset_m.paused
+    and reset_m.phase == "in_progress"
+    and closed_paused.paused
+    and !List.contains(closed_paused.cues, "resume")
+    and !List.contains(closed_title.cues, "resume")
+    and !List.contains(closed_won.cues, "resume")
+}
+
+# Oracle 12: RR2 restore coerces turns >= turn_limit and fruit >= fruit_target to terminal states without active clock.
+expect {
+    expired = restore("RR2{\"v\":2,\"stage\":1,\"turns\":60,\"lives\":1,\"phase\":\"in_progress\"}")
+    expired_paused = restore("RR2{\"v\":2,\"stage\":1,\"turns\":60,\"lives\":1,\"paused\":true,\"phase\":\"in_progress\"}")
+    full_fruit = restore("RR2{\"v\":2,\"stage\":1,\"fruit\":6,\"turns\":10,\"lives\":1,\"phase\":\"in_progress\"}")
+    full_fruit_paused = restore("RR2{\"v\":2,\"stage\":1,\"fruit\":6,\"turns\":10,\"lives\":1,\"paused\":true,\"phase\":\"in_progress\"}")
+    expired.phase == "lost"
+    and Str.contains(wants(expired), "\"subscribe\":[]")
+    and expired_paused.phase == "lost"
+    and !expired_paused.paused
+    and full_fruit.phase == "won"
+    and Str.contains(wants(full_fruit), "\"subscribe\":[]")
+    and full_fruit_paused.phase == "won"
+    and !full_fruit_paused.paused
 }

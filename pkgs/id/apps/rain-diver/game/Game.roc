@@ -417,11 +417,12 @@ clock = |key|
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
     key = normalize_key(raw_key)
-    if key == "reset" or (key == "r" and m.phase != "in_progress" and !m.paused) {
+    if key == "reset" or (key == "r" and (m.phase != "in_progress" or m.paused)) {
         init(m.shift)
     } else if m.show_help {
         if key == "h" or key == "?" or key == "help" or key == "escape" or key == "enter" or key == "space" {
-            { ..m, show_help: Bool.False, cues: ["resume"] }
+            close_cues = if m.paused or m.phase != "in_progress" or (m.ticks == 0 and m.pending == "") { [] } else { ["resume"] }
+            { ..m, show_help: Bool.False, cues: close_cues }
         } else {
             m
         }
@@ -534,7 +535,19 @@ scene_json = |m| {
     pickup_ents = List.fold(List.map_with_index(List.repeat(0, 9), |_z, i| top + i), [], |acc, d|
         List.fold(List.map_with_index(List.repeat(0, 9), |_v, x| x), acc, |inner, x| {
             ch = shaft_stage(m.stage, m.shift, x, d)
-            if ch == "^" {
+            if is_pendulum(m, x, d, m.ticks) {
+                List.append(
+                    inner,
+                    RocJson.Object([
+                        { key: "kind", value: RocJson.String("hazard") },
+                        { key: "role", value: RocJson.String("hazard") },
+                        { key: "x", value: RocJson.Number(x.to_str()) },
+                        { key: "y", value: RocJson.Number((d - top).to_str()) },
+                        { key: "tint", value: RocJson.String("#ff8f62") },
+                        { key: "telegraph", value: RocJson.Number("1") },
+                    ]),
+                )
+            } else if ch == "^" {
                 List.append(
                     inner,
                     RocJson.Object([
@@ -554,18 +567,6 @@ scene_json = |m| {
                         { key: "x", value: RocJson.Number(x.to_str()) },
                         { key: "y", value: RocJson.Number((d - top).to_str()) },
                         { key: "tint", value: RocJson.String("#ffc854") },
-                    ]),
-                )
-            } else if is_pendulum(m, x, d, m.ticks) {
-                List.append(
-                    inner,
-                    RocJson.Object([
-                        { key: "kind", value: RocJson.String("hazard") },
-                        { key: "role", value: RocJson.String("hazard") },
-                        { key: "x", value: RocJson.Number(x.to_str()) },
-                        { key: "y", value: RocJson.Number((d - top).to_str()) },
-                        { key: "tint", value: RocJson.String("#ff8f62") },
-                        { key: "telegraph", value: RocJson.Number("1") },
                     ]),
                 )
             } else {
@@ -719,10 +720,18 @@ hint = |m|
     else if m.phase == "grounded" and m.stage < max_stage { "Rough landing! N for next stage or R to retry" }
     else if m.phase == "grounded" { "Rough landing! A gust would soften it. R to retry" }
     else if m.ticks == 0 { "Gather ^ and land with one gust" }
-    else if m.gusts == 0 { "Find ^ before the exit!" }
     else if m.stage >= 3 and lightning_telegraph(m, m.x, m.ticks) { "WARNING: Lightning in your lane next beat!" }
+    else if m.gusts == 0 { "Find ^ before the exit!" }
     else if m.depth + 5 >= stage_depth(m.stage) { "Save a gust for landing at =" }
-    else if m.depth >= 20 and m.depth < 24 { "Final grate at 24: opening left of centre, gust cushions #" }
+    else if m.stage >= 3 and m.depth >= 32 and m.depth < 36 { "Final grate at 36: opening far right, gust cushions #" }
+    else if m.stage >= 2 and m.depth >= 26 and m.depth < 30 {
+        if m.stage == 2 { "Final grate at 30: opening far left, gust cushions #" }
+        else { "Grate at 30: opening far left" }
+    }
+    else if m.depth >= 20 and m.depth < 24 {
+        if m.stage == 1 { "Final grate at 24: opening left of centre, gust cushions #" }
+        else { "Grate at 24: opening left of centre" }
+    }
     else if m.depth >= 12 and m.depth < 16 { "Grate at 16: opening right of centre" }
     else if m.depth >= 4 and m.depth < 8 { "Grate at 8: opening left of centre" }
     else { "X blasts through # for 3 rows" }
@@ -895,10 +904,13 @@ restore_json = |text| {
                     } else {
                         "in_progress"
                     }
+                gusts = clamp(json_u64(doc, "gusts", 0), 0, 3)
                 paused_flag = json_bool(doc, "paused", Bool.False) or phase_ok == "paused"
+                active = phase_ok == "in_progress" or phase_ok == "paused"
                 phase =
-                    if paused_flag and phase_ok == "in_progress" { "paused" }
-                    else if (phase_ok == "in_progress" or phase_ok == "paused") and ticks >= flood_at { "flooded" }
+                    if active and ticks >= flood_at { "flooded" }
+                    else if active and depth >= target { if gusts > 0 { "landed" } else { "grounded" } }
+                    else if paused_flag and phase_ok == "in_progress" { "paused" }
                     else { phase_ok }
                 paused = phase == "paused"
                 {
@@ -907,7 +919,7 @@ restore_json = |text| {
                     stage: stage,
                     x: clamp(json_u64(doc, "x", 4), 0, 8),
                     depth: depth,
-                    gusts: clamp(json_u64(doc, "gusts", 0), 0, 3),
+                    gusts: gusts,
                     caught: clamp(json_u64(doc, "caught", 0), 0, 32),
                     ticks: ticks,
                     combo: clamp(json_u64(doc, "combo", 0), 0, 6),
@@ -1131,9 +1143,15 @@ expect {
     bad_huge = restore("R3{\"v\":3,\"stage\":99,\"depth\":999,\"ticks\":99999999999999999999,\"gusts\":99,\"phase\":\"in_progress\",\"tape\":\"sa<script>\"}")
     bad_neg = restore("R3{\"v\":3,\"stage\":-1,\"difficulty\":-3,\"x\":-5,\"gusts\":-2,\"phase\":\"paused\"}")
     bad_flood = restore("R3{\"v\":3,\"stage\":1,\"ticks\":24,\"phase\":\"in_progress\"}")
-    bad_huge.stage == 3 and bad_huge.depth == 42 and bad_huge.gusts == 3 and bad_huge.tape == "sas"
+    bad_flood_paused = restore("R3{\"v\":3,\"stage\":1,\"ticks\":24,\"paused\":true,\"phase\":\"in_progress\"}")
+    bad_landed = restore("R3{\"v\":3,\"stage\":1,\"depth\":30,\"gusts\":1,\"ticks\":14,\"paused\":true,\"phase\":\"in_progress\"}")
+    bad_grounded = restore("R3{\"v\":3,\"stage\":1,\"depth\":30,\"gusts\":0,\"ticks\":14,\"phase\":\"in_progress\"}")
+    bad_huge.stage == 3 and bad_huge.depth == 42 and bad_huge.ticks == 0 and bad_huge.gusts == 3 and bad_huge.tape == "sas" and bad_huge.phase == "landed"
     and bad_neg.stage == 1 and bad_neg.difficulty == 2 and bad_neg.phase == "paused"
     and bad_flood.phase == "flooded"
+    and bad_flood_paused.phase == "flooded" and !bad_flood_paused.paused and wants(bad_flood_paused) == "{}"
+    and bad_landed.phase == "landed" and !bad_landed.paused and wants(bad_landed) == "{}"
+    and bad_grounded.phase == "grounded" and wants(bad_grounded) == "{}"
 }
 
 # Oracle 5: Records emit valid arcade MML, JSON-escaped cues, waves, and declarative scene.
@@ -1157,4 +1175,43 @@ expect {
     s2 = { ..init_stage(0, 2, 2, 0), x: 6, depth: 15, wisp_x: 1, wisp_y: 12 }
     next_w = step_wisp(s2, 2)
     next_w.x == 2 and next_w.y == 13
+}
+
+# Oracle 8: R resets cleanly while paused, and closing Help when not resuming gameplay omits "resume" cue.
+expect {
+    paused = update(play(init(0), "s"), 1, "p")
+    reset_m = update(paused, 1, "r")
+    help_paused = update(paused, 1, "?")
+    closed_paused = update(help_paused, 1, "Escape")
+    closed_title = update(update(init(0), 1, "?"), 1, "Escape")
+    closed_won = update(update(finish, 1, "?"), 1, "Escape")
+    reset_m == init(0)
+    and !reset_m.paused
+    and reset_m.phase == "in_progress"
+    and closed_paused.paused
+    and !List.contains(closed_paused.cues, "resume")
+    and !List.contains(closed_title.cues, "resume")
+    and !List.contains(closed_won.cues, "resume")
+}
+
+# Oracle 9: Stage 3 pendulum at (1, 28) on tick 9 takes precedence over Bell in scene_json (matching row()).
+expect {
+    s3 = { ..init_stage(0, 2, 3, 0), ticks: 9, depth: 24, x: 4 }
+    rec = records(s3)
+    Str.contains(row(s3, 28), "P")
+    and Str.contains(rec, "\"kind\":\"hazard\",\"role\":\"hazard\",\"x\":1,\"y\":4")
+    and !Str.contains(rec, "\"kind\":\"bell\",\"role\":\"pickup\",\"x\":1,\"y\":4")
+}
+
+# Oracle 10: Stage 3 lightning warning is not shadowed by gusts == 0, and grate hints match S2/S3 depths.
+expect {
+    bolt_warn = { ..init_stage(0, 2, 3, 0), ticks: 2, x: 1, depth: 6, gusts: 0 }
+    s2_22 = { ..init_stage(0, 2, 2, 0), ticks: 8, x: 4, depth: 22, gusts: 1 }
+    s2_28 = { ..init_stage(0, 2, 2, 0), ticks: 10, x: 4, depth: 28, gusts: 1 }
+    s3_34 = { ..init_stage(0, 2, 3, 0), ticks: 12, x: 4, depth: 34, gusts: 1 }
+    Str.contains(hint(bolt_warn), "Lightning")
+    and !Str.contains(hint(s2_22), "Final grate")
+    and Str.contains(hint(s2_22), "Grate at 24")
+    and Str.contains(hint(s2_28), "Final grate at 30")
+    and Str.contains(hint(s3_34), "Final grate at 36")
 }
