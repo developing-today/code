@@ -4,7 +4,8 @@ name: github-ci worker tests
 #
 # Test verification for pkgs/github-ci/worker (#7674).
 #
-# The github-ci Worker's vitest suite — pkgs/github-ci/worker/test/
+# The github-ci Worker's Python retention contract and vitest suite —
+# pkgs/github-ci/worker/test/
 # (policy, turso, sink, worker; 22 tests pinning the #6949 envelope
 # and #6925 broker-route fixes) — was run by no workflow, and the
 # package shipped no package-lock.json, so `npm ci` could not run
@@ -47,11 +48,12 @@ jobs:
       - name: Run the github-ci worker vitest suite
         working-directory: pkgs/github-ci/worker
         run: |
-          for f in package.json package-lock.json test/policy.test.ts test/turso.test.ts test/sink.test.ts test/worker.test.ts; do
+          for f in package.json package-lock.json test/policy.test.ts test/turso.test.ts test/sink.test.ts test/worker.test.ts test/test_prune_ci_events.py; do
             if [ ! -f "$f" ]; then
               echo "::error::pkgs/github-ci/worker/$f is missing — the vitest suite was not run."
               exit 1
             fi
           done
+          python3 -m unittest test.test_prune_ci_events
           npm ci
           npm test

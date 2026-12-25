@@ -70,6 +70,10 @@ def scalar(result):
     return result["rows"][0][0]["value"]
 
 
+def retention_where_clause(days):
+    return f"datetime(received_at) < datetime('now', '-{days} days')"
+
+
 MAX_DAYS = 3650  # 10 years: past this, SQLite datetime() overflows to
 # NULL for huge values and the prune silently deletes nothing (#23770).
 
@@ -104,7 +108,7 @@ def main():
     token = get_token()
     # Normalize ISO-8601 values (including their `T` separator and offset)
     # before comparison. The Worker cron uses the same SQLite expression.
-    where = f"datetime(received_at) < datetime('now', '-{args.days} days')"
+    where = retention_where_clause(args.days)
     total = scalar(execute(token, "SELECT count(*) FROM ci_events"))
     stale = scalar(execute(token, f"SELECT count(*) FROM ci_events WHERE {where}"))
     print(f"ci_events total={total} past-{args.days}d={stale}")
