@@ -2,7 +2,7 @@
 # harbor charters. Any two remaining dice score their sum as cargo.
 # Features three charter modes (Harbor, Channel, Tempest), deterministic rival
 # convoy AI, Helm Tack (+1 die nudge), Sonar Scout (peek next 5 draws),
-# Auto-Lock, Undo, Intel Hints, Wind conditions, Streak/Efficiency/Rating
+# Auto-Lock, Undo, paid Intel Hints, Wind conditions, Streak/Efficiency/Rating
 # scoring, Ship Status Panel, and backward-compatible F1/F2 save snapshots.
 import lib.RocText
 import kit.Tape
@@ -31,6 +31,7 @@ ModeConfig : {
     quota : U64,
     tacks : U64,
     scouts : U64,
+    hints : U64,
     rival_name : Str,
 }
 
@@ -52,6 +53,7 @@ Model : {
     high_cargo : U64,
     tacks : U64,
     scouts : U64,
+    hints : U64,
     intel : Str,
     panel : Str,
     phase : Str,
@@ -121,11 +123,11 @@ sub_floor = |a, b| if a >= b { a - b } else { 0 }
 mode_config : U64 -> ModeConfig
 mode_config = |mode|
     if mode == 1 {
-        { id: 1, slug: "channel", label: "CHANNEL", voyages: 4, quota: 22, tacks: 2, scouts: 2, rival_name: "Gale Brig" }
+        { id: 1, slug: "channel", label: "CHANNEL", voyages: 4, quota: 22, tacks: 2, scouts: 2, hints: 2, rival_name: "Gale Brig" }
     } else if mode == 2 {
-        { id: 2, slug: "tempest", label: "TEMPEST", voyages: 5, quota: 30, tacks: 3, scouts: 2, rival_name: "Iron Frigate" }
+        { id: 2, slug: "tempest", label: "TEMPEST", voyages: 5, quota: 30, tacks: 3, scouts: 2, hints: 3, rival_name: "Iron Frigate" }
     } else {
-        { id: 0, slug: "harbor", label: "HARBOR", voyages: 3, quota: 14, tacks: 2, scouts: 2, rival_name: "Harbor Sloop" }
+        { id: 0, slug: "harbor", label: "HARBOR", voyages: 3, quota: 14, tacks: 2, scouts: 2, hints: 2, rival_name: "Harbor Sloop" }
     }
 
 ship_name : U64 -> Str
@@ -227,6 +229,7 @@ init_mode = |seed, mode| {
         high_cargo: 0,
         tacks: cfg.tacks,
         scouts: cfg.scouts,
+        hints: cfg.hints,
         intel: "",
         panel: "board",
         phase: "in_progress",
@@ -554,19 +557,43 @@ apply_action_code = |m, code|
         } else {
             m
         }
+    } else if code == 500 {
+        # Paid hint: encoded in the path so snapshot/restore cannot refund it.
+        if m.phase == "in_progress" and m.hints > 0 {
+            {
+                ..m,
+                hints: m.hints - 1,
+                panel: "hint",
+                last: "Hint paid (${(m.hints - 1).to_str()} left). Press hint again to close.",
+                path: "${m.path}500",
+            }
+        } else {
+            m
+        }
     } else {
         m
     }
+
+notice : Model, Str -> Model
+notice = |m, msg| { ..m, panel: "board", last: msg }
 
 undo_last : Model -> Model
 undo_last = |m| {
     bytes = Str.to_utf8(m.path)
     n = List.len(bytes)
     if n < 3 or n % 3 != 0 {
-        m
+        notice(m, "Notice: nothing to undo yet.")
     } else {
-        prev_bytes = List.sublist(bytes, { start: 0, len: n - 3 })
-        replay_codes(init_mode(m.seed, m.mode), prev_bytes, 0, n - 3)
+        last_code = number(bytes, n - 3, 3)
+        if last_code == 400 {
+            # The sonar peek was seen; undo must not refund the scout token.
+            notice(m, "Notice: undo cannot refund a scout peek already seen.")
+        } else if last_code == 500 {
+            notice(m, "Notice: undo cannot refund a paid hint already read.")
+        } else {
+            prev_bytes = List.sublist(bytes, { start: 0, len: n - 3 })
+            replay_codes(init_mode(m.seed, m.mode), prev_bytes, 0, n - 3)
+        }
     }
 }
 
@@ -578,26 +605,31 @@ toggle_panel = |m, target|
 
 # Aliases normalize to canonical keys before dispatch, so path encoding,
 # F1/F2 snapshots, restore, and replay are unchanged by alias use.
+lower_str : Str -> Str
+lower_str = |text|
+    RocText.text_of(List.fold(Str.to_utf8(text), [], |acc, b| List.append(acc, if b >= 65 and b <= 90 { b + 32 } else { b })))
+
+# Every capitalisation canonicalises here, before dispatch and before any
+# path/tape recording, so aliases never change snapshots or replay.
 normalize_key : Str -> Str
-normalize_key = |key|
-    if key == "A" or key == "left" or key == "Left" or key == "LEFT" or key == "<" or key == "arrowleft" or key == "ArrowLeft" { "a" }
-    else if key == "D" or key == "right" or key == "Right" or key == "RIGHT" or key == ">" or key == "arrowright" or key == "ArrowRight" { "d" }
-    else if key == "X" or key == "hold" or key == "Hold" or key == "HOLD" or key == "release" or key == "Release" or key == "RELEASE" { "x" }
-    else if key == "Z" or key == "roll" or key == "Roll" or key == "ROLL" or key == "reroll" or key == "Reroll" or key == "REROLL" { "z" }
-    else if key == "B" or key == "bank" or key == "Bank" or key == "BANK" { "b" }
-    else if key == "next" or key == "Next" or key == "NEXT" { "next" }
-    else if key == "new" or key == "New" or key == "NEW" { "new" }
-    else if key == "reset" or key == "Reset" or key == "RESET" { "reset" }
-    else if key == "M" { "m" }
-    else if key == "H" or key == "help" or key == "Help" or key == "HELP" { "h" }
-    else if key == "L" or key == "legend" or key == "Legend" or key == "LEGEND" { "l" }
-    else if key == "I" or key == "hint" or key == "Hint" or key == "HINT" { "i" }
-    else if key == "U" or key == "undo" or key == "Undo" or key == "UNDO" { "u" }
-    else if key == "R" or key == "lock" or key == "Lock" or key == "LOCK" { "r" }
-    else if key == "C" or key == "clear" or key == "Clear" or key == "CLEAR" { "c" }
-    else if key == "T" or key == "tack" or key == "Tack" or key == "TACK" { "t" }
-    else if key == "S" or key == "scout" or key == "Scout" or key == "SCOUT" { "s" }
+normalize_key = |raw_key| {
+    key = lower_str(raw_key)
+    if key == "left" or key == "<" or key == "arrowleft" { "a" }
+    else if key == "right" or key == ">" or key == "arrowright" { "d" }
+    else if key == "hold" or key == "release" { "x" }
+    else if key == "roll" or key == "reroll" { "z" }
+    else if key == "bank" { "b" }
+    else if key == "help" { "h" }
+    else if key == "legend" { "l" }
+    else if key == "hint" { "i" }
+    else if key == "undo" { "u" }
+    else if key == "lock" { "r" }
+    else if key == "clear" { "c" }
+    else if key == "tack" { "t" }
+    else if key == "scout" { "s" }
+    else if key == "mode" { "m" }
     else { key }
+}
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw_key| {
@@ -605,40 +637,60 @@ update = |m, _pid, raw_key| {
     if key == "reset" { init_mode(m.seed, m.mode) }
     else if key == "new" or key == "next" { init_mode((m.seed + 1) % 6000, m.mode) }
     else if key == "m" { init_mode(m.seed, (m.mode + 1) % 3) }
-    else if key == "mode:harbor" { init_mode(m.seed, 0) }
-    else if key == "mode:channel" { init_mode(m.seed, 1) }
-    else if key == "mode:tempest" { init_mode(m.seed, 2) }
-    else if key == "h" or key == "help" { toggle_panel(m, "help") }
-    else if key == "l" or key == "legend" { toggle_panel(m, "legend") }
-    else if key == "i" or key == "hint" { toggle_panel(m, "hint") }
-    else if m.phase != "in_progress" { m }
-    else if key == "u" or key == "undo" { undo_last(m) }
-    else if key == "a" or key == "left" { { ..m, pos: (m.pos + 4) % 5, panel: "board" } }
-    else if key == "d" or key == "right" { { ..m, pos: (m.pos + 1) % 5, panel: "board" } }
-    else if key == "x" or key == " " or key == "hold" {
+    else if key == "mode:harbor" or key == "harbor" { init_mode(m.seed, 0) }
+    else if key == "mode:channel" or key == "channel" { init_mode(m.seed, 1) }
+    else if key == "mode:tempest" or key == "tempest" { init_mode(m.seed, 2) }
+    else if key == "h" { toggle_panel(m, "help") }
+    else if key == "l" { toggle_panel(m, "legend") }
+    else if key == "i" {
+        if m.panel == "hint" { { ..m, panel: "board" } }
+        else if m.phase != "in_progress" { toggle_panel(m, "hint") }
+        else if m.hints == 0 { notice(m, "Notice: no paid hints left this run.") }
+        else { apply_action_code(m, 500) }
+    }
+    else if m.phase != "in_progress" {
+        notice(m, "Notice: run finished (${m.phase}) - press next, reset, or mode.")
+    }
+    else if key == "u" { undo_last(m) }
+    else if key == "a" { { ..m, pos: (m.pos + 4) % 5, panel: "board" } }
+    else if key == "d" { { ..m, pos: (m.pos + 1) % 5, panel: "board" } }
+    else if key == "x" or key == " " {
         flag = bit(m.pos)
         mask = if held(m.held, m.pos) { m.held - flag } else { m.held + flag }
         { ..m, held: mask, panel: "board" }
     }
-    else if key == "r" or key == "lock" {
-        { ..m, held: auto_lock_mask(m.dice), panel: "board" }
+    else if key == "r" {
+        mask = auto_lock_mask(m.dice)
+        if mask == m.held { notice(m, "Notice: auto-lock already holds the best roles.") }
+        else { { ..m, held: mask, panel: "board" } }
     }
-    else if key == "c" or key == "clear" {
-        { ..m, held: 0, panel: "board" }
+    else if key == "c" {
+        if m.held == 0 { notice(m, "Notice: no dice are held to clear.") }
+        else { { ..m, held: 0, panel: "board" } }
     }
-    else if key == "t" or key == "tack" {
-        apply_action_code(m, 300 + m.pos)
+    else if key == "t" {
+        if m.tacks == 0 { notice(m, "Notice: no Helm Tacks left this run.") }
+        else if die_at(m.dice, m.pos) >= 6 { notice(m, "Notice: cannot tack a 6 any higher.") }
+        else { apply_action_code(m, 300 + m.pos) }
     }
-    else if key == "s" or key == "scout" {
-        apply_action_code(m, 400)
+    else if key == "s" {
+        if m.scouts == 0 { notice(m, "Notice: no Sonar Scouts left this run.") }
+        else { apply_action_code(m, 400) }
     }
-    else if (key == "b" or key == "bank") and cargo(m) > 0 {
-        apply_action_code(m, 200)
+    else if key == "b" {
+        if cargo(m) > 0 { apply_action_code(m, 200) }
+        else { notice(m, "Notice: cannot bank yet - missing ${missing_roles_text(m.dice)}.") }
     }
-    else if (key == "z" or key == "roll") and m.held < 31 {
-        apply_action_code(m, 100 + m.held)
+    else if key == "z" {
+        if m.held < 31 { apply_action_code(m, 100 + m.held) }
+        else { notice(m, "Notice: all dice held - release one or bank.") }
     }
-    else { m }
+    else {
+        bytes = Str.to_utf8(key)
+        safe = List.len(bytes) >= 1 and List.len(bytes) <= 12 and !List.any(bytes, |b| b < 32 or b > 126)
+        if safe { notice(m, "Notice: unknown command '${key}' - press help.") }
+        else { notice(m, "Notice: unknown command - press help.") }
+    }
 }
 
 # ---- Escape-free ASCII UI (<= 78 cols) -------------------------------------
@@ -727,6 +779,12 @@ join_lines : List(Str) -> Str
 join_lines = |lines|
     List.fold(lines, "", |acc, line| if acc == "" { line } else { "${acc}\n${line}" })
 
+buttons_row_1 : Str
+buttons_row_1 = "Buttons: [left] [right] [hold] [roll] [bank] [hint] [next] [reset]"
+
+buttons_row_2 : Str
+buttons_row_2 = "Buttons: [tack] [scout] [lock] [clear] [undo] [help] [legend] [mode]"
+
 view_help : Model -> Str
 view_help = |m| {
     cfg = mode_config(m.mode)
@@ -746,12 +804,13 @@ view_help = |m| {
         box_line("S / scout           : Sonar peek at next 5 draws (0 RNG used)"),
         box_line("R / lock            : Auto-lock needed 6/5/4 (+ high cargo)"),
         box_line("C / clear           : Release all held dice"),
-        box_line("U / undo            : Revert last roll/bank/tack/scout action"),
-        box_line("I / hint            : Tactical advisor for the current hand"),
+        box_line("U / undo            : Revert roll/bank/tack (never scout/hint)"),
+        box_line("I / hint            : Paid tactical advisor (costs 1 Hint token)"),
         box_line("L / legend          : Symbols, modes, winds and rank ladder"),
-        box_line("M                   : Cycle Harbor -> Channel -> Tempest"),
+        box_line("M / mode            : Cycle charter (restarts run, same seed)"),
         box_line("RESET / NEW / NEXT  : Replay same seed / advance to seed + 1"),
-        box_line("[< left][> right][Hold x][Roll z][Bank b][Next next]"),
+        box_line(buttons_row_1),
+        box_line(buttons_row_2),
         box_border,
     ])
 }
@@ -766,9 +825,9 @@ view_legend = |m| {
         box_line("Board Symbols: [|n|] cursor   HOLD locked   [+] role/ship landed"),
         box_line("               [>] current voyage   [-] missed   [ ] pending"),
         box_border,
-        box_line("Charters:  Harbor  = 3 voyages, quota 14, 2 Tack, Harbor Sloop"),
-        box_line("           Channel = 4 voyages, quota 22, 2 Tack, Gale Brig"),
-        box_line("           Tempest = 5 voyages, quota 30, 3 Tack, Iron Frigate"),
+        box_line("Charters:  Harbor  = 3 voyages, quota 14, 2 Tack, 2 Hint, Sloop"),
+        box_line("           Channel = 4 voyages, quota 22, 2 Tack, 2 Hint, Brig"),
+        box_line("           Tempest = 5 voyages, quota 30, 3 Tack, 3 Hint, Frigate"),
         box_border,
         box_line("Winds:     Calm (standard) | Tailwind (+1 bonus on landed ship)"),
         box_line("           Headwind (+2 if <=2 rolls) | Fogbank (use S sonar)"),
@@ -794,7 +853,7 @@ view_hint = |m| {
         box_line("Hand: ${hand_str(m.dice)}   Cargo: ${cargo(m).to_str()}   Missing: ${missing}"),
         box_line("Advice: ${tip}"),
         box_line(sonar_line),
-        box_line("Tokens: Tack ${m.tacks.to_str()} (+1 die) | Scout ${m.scouts.to_str()} (peek 5 draws)"),
+        box_line("Tokens: Tack ${m.tacks.to_str()} | Scout ${m.scouts.to_str()} | Hint ${m.hints.to_str()} left (paid)"),
         box_line("Early bank bonus: Roll 1 = +2 | Roll 2 = +1 | Perfect fleet = +3"),
         box_border,
     ])
@@ -812,7 +871,7 @@ view_board = |m| {
     marker = |die| if aboard(m, die) { "+" } else { "-" }
     pts = cargo(m)
     header = "FLEET FIVE [${cfg.label}] Seed ${m.seed.to_str()}  Cargo ${m.score.to_str()}/${cfg.quota.to_str()}  Rating ${rating.to_str()} (${rank})"
-    sub1 = "Voy ${current.to_str()}/${cfg.voyages.to_str()} ${pad_right(ship_name(cur_idx), 9)} Roll ${m.rolls.to_str()}/3  Wind:${pad_right(wind, 8)} | Tack:${m.tacks.to_str()} Scout:${m.scouts.to_str()} Str:${m.streak.to_str()}"
+    sub1 = "Voy ${current.to_str()}/${cfg.voyages.to_str()} ${pad_right(ship_name(cur_idx), 9)} Roll ${m.rolls.to_str()}/3  Wind:${pad_right(wind, 8)} | Tack:${m.tacks.to_str()} Scout:${m.scouts.to_str()} Hint:${m.hints.to_str()} Str:${m.streak.to_str()}"
     sub2 = "Rival ${pad_right(cfg.rival_name, 12)} ${pad_right(rival.total.to_str(), 2)} (${rival.ships.to_str()} ships) | Best:${m.best_streak.to_str()} High:${m.high_cargo.to_str()} Eff:${fmt_x10(efficiency_x10(m))}"
     left_labels = " D1     D2     D3     D4     D5  "
     mid_head = "ROLES      "
@@ -823,7 +882,11 @@ view_board = |m| {
     r4 = "${pad_right("'---'  '---'  '---'  '---'  '---'", 36)} | [${marker(4)}] Crew  4  | ${fleet_row(m, 2)}"
     r5 = "${pad_right(flags_row(m), 36)} | Cargo: ${pad_right(pts.to_str(), 5)} | ${fleet_row(m, 3)}"
     r6 = "${pad_right(cursor_row(m), 36)} | Hold:  ${count_held(m.held).to_str()}/5  | ${fleet_row(m, 4)}"
+    goal_line = "Goal: ${cfg.quota.to_str()} cargo in ${cfg.voyages.to_str()} voyages - land 6/5/4 each voyage, bank spare dice."
     need = sub_floor(cfg.quota, m.score)
+    voyages_left = sub_floor(cfg.voyages, m.voyages)
+    pace = if voyages_left == 0 or need == 0 { 0 } else { (need + voyages_left - 1) / voyages_left }
+    max_future = voyages_left * 12
     rolls_left = if m.phase == "in_progress" { sub_floor(3, m.rolls) } else { 0 }
     missing = missing_roles_text(m.dice)
     projected = m.score + pts
@@ -833,18 +896,26 @@ view_board = |m| {
         if m.phase == "delivered" { "*** DELIVERED *** Cargo ${m.score.to_str()}/${cfg.quota.to_str()} quota met! Press next for seed ${next_seed.to_str()}." }
         else if m.phase == "short" { "*** SHORT *** Cargo ${m.score.to_str()}/${cfg.quota.to_str()} - need ${need.to_str()} more. Press next for seed ${next_seed.to_str()}." }
         else if need == 0 { "Quota met (${m.score.to_str()}/${cfg.quota.to_str()}) | Rolls left: ${rolls_left.to_str()} | Missing: ${missing}" }
-        else { "Need ${need.to_str()} more cargo | Rolls left: ${rolls_left.to_str()} | Missing: ${missing}" }
+        else { "Need ${need.to_str()} more cargo (${pace.to_str()}/voyage) | Rolls left: ${rolls_left.to_str()} | Missing: ${missing}" }
     bank_line =
         if m.phase != "in_progress" { "Bank preview: none (run finished) - next=new seed, reset=replay" }
         else if pts > 0 { "Bank preview: +${pts.to_str()} -> ${projected.to_str()}/${cfg.quota.to_str()} (need ${need_after_bank.to_str()} more after bank)" }
         else { "Bank preview: none - missing ${missing} (need 6/5/4)" }
+    danger_line =
+        if m.phase != "in_progress" { "DANGER: none - run finished; next/reset/mode starts again." }
+        else if need > max_future { "DANGER: quota out of reach (max ${max_future.to_str()} left); play for rating/rival." }
+        else if m.rolls == 2 and missing != "none" { "DANGER: last roll - missing ${missing}; hold found roles or tack." }
+        else if m.rolls == 2 and pts > 0 { "DANGER: last roll - bank ${pts.to_str()} now or risk the ship." }
+        else if m.held == 31 { "DANGER: all dice held - roll blocked; bank cargo or release a die." }
+        else if pace >= 9 { "DANGER: behind pace - need ${pace.to_str()}/voyage; use tack/scout/hint." }
+        else { "DANGER: none yet - unheld 6/5/4 roles can be lost on a reroll." }
     advice =
-        if m.phase == "delivered" { "Cargo delivered! Beats ${cfg.quota.to_str()} quota. Press next/reset/M" }
-        else if m.phase == "short" { "Short delivery (${m.score.to_str()}/${cfg.quota.to_str()}). Press next/reset/M to retry" }
+        if m.phase == "delivered" { "Cargo delivered! Beats ${cfg.quota.to_str()} quota. Press next/reset/mode" }
+        else if m.phase == "short" { "Short delivery (${m.score.to_str()}/${cfg.quota.to_str()}). Press next/reset/mode to retry" }
         else if pts > 0 and m.held == 31 { "All held. Bank ${pts.to_str()} or release a die." }
         else if pts > 0 { "Bank ${pts.to_str()} cargo or risk a roll." }
         else if m.held == 31 { "Release a die to roll again." }
-        else { compute_hint(m) }
+        else { "Hint: press [hint] (paid, ${m.hints.to_str()} left) for tactical advice." }
     status_line = if m.intel != "" { "${m.last} | ${m.intel}" } else { m.last }
     join_lines([
         box_border,
@@ -862,12 +933,14 @@ view_board = |m| {
         box_border,
         box_line(status_line),
         box_line("Advice: ${advice}"),
+        box_line(goal_line),
         box_line(feedback),
         box_line(bank_line),
+        box_line(danger_line),
         box_border,
-        box_line("[< left][> right][Hold x][Roll z][Bank b][Next next]"),
-        box_line("A/D move X hold Z roll B bank T tack S scout R lock C clear U undo"),
-        box_line("I hint H help L legend M mode RESET replay NEW/NEXT next seed"),
+        box_line(buttons_row_1),
+        box_line(buttons_row_2),
+        box_line("Keys: A/D X Z B T S R C U I H L M also work; mode/reset restart run"),
         box_border,
     ])
 }
@@ -889,7 +962,7 @@ records = |m| {
     rival = simulate_rival(m.seed, m.mode, m.voyages)
     summary = "Fleet Five [${cfg.slug}] ${m.phase}, ${m.score.to_str()} cargo (rating ${rating.to_str()}) from ${m.ships.to_str()} ships"
     result = "{\"app_id\":\"fleet-five\",\"result_kind\":\"completion\",\"players\":[\"skipper\"],\"score\":${m.score.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"${summary}\"}"
-    "{\"voyages\":${m.voyages.to_str()},\"ships\":${m.ships.to_str()},\"score\":${m.score.to_str()},\"bonus\":${m.bonus.to_str()},\"rating\":${rating.to_str()},\"rank\":\"${rank}\",\"cargo\":${cargo(m).to_str()},\"roll\":${m.rolls.to_str()},\"total_rolls\":${m.total_rolls.to_str()},\"mode\":\"${cfg.slug}\",\"quota\":${cfg.quota.to_str()},\"streak\":${m.streak.to_str()},\"best_streak\":${m.best_streak.to_str()},\"high_cargo\":${m.high_cargo.to_str()},\"tacks_left\":${m.tacks.to_str()},\"scouts_left\":${m.scouts.to_str()},\"rival_score\":${rival.total.to_str()},\"efficiency_x10\":${efficiency_x10(m).to_str()},\"app_result\":${result}}"
+    "{\"voyages\":${m.voyages.to_str()},\"ships\":${m.ships.to_str()},\"score\":${m.score.to_str()},\"bonus\":${m.bonus.to_str()},\"rating\":${rating.to_str()},\"rank\":\"${rank}\",\"cargo\":${cargo(m).to_str()},\"roll\":${m.rolls.to_str()},\"total_rolls\":${m.total_rolls.to_str()},\"mode\":\"${cfg.slug}\",\"quota\":${cfg.quota.to_str()},\"streak\":${m.streak.to_str()},\"best_streak\":${m.best_streak.to_str()},\"high_cargo\":${m.high_cargo.to_str()},\"tacks_left\":${m.tacks.to_str()},\"scouts_left\":${m.scouts.to_str()},\"hints_left\":${m.hints.to_str()},\"rival_score\":${rival.total.to_str()},\"efficiency_x10\":${efficiency_x10(m).to_str()},\"app_result\":${result}}"
 }
 
 # ---- Parsing, playback & canonical F1/F2 snapshots -------------------------
@@ -924,7 +997,7 @@ has_extended_code = |bytes, idx, end|
     }
 
 # Emit backward-compatible F1 for classic Harbor states without Tack/Scout.
-# Emit F2 for Channel/Tempest modes or any run containing Tack (3xx) / Scout (400).
+# Emit F2 for Channel/Tempest modes or any run containing Tack (3xx), Scout (400), or paid Hint (500).
 snapshot : Model -> Str
 snapshot = |m| {
     pbytes = Str.to_utf8(m.path)
@@ -1014,15 +1087,22 @@ view_ok = |m| {
     is_escape_free_ascii(rendered) and max_line_len(rendered) <= 78 and str_len(rendered) > 0
 }
 
-# ---- Authored tests (38 expects) -------------------------------------------
+# ---- Authored tests (44 expects) -------------------------------------------
 
-# 1. Original init & unknown/invalid input guard (oracle: baseline spec)
-expect init(0).dice == [2, 5, 3, 5, 5] and play(init(0), "b?") == init(0)
+# 1. Init & invalid input gives a notice without touching game state
+expect {
+    bad = play(init(0), "b?")
+    init(0).dice == [2, 5, 3, 5, 5] and bad.dice == init(0).dice and bad.path == ""
+        and bad.score == 0 and Str.contains(bad.last, "Notice:")
+}
 
 # 2. Original lock-all guard & F1 snapshot round-trip (oracle: baseline spec)
 expect {
     locked = play(init(0), "xdxdxdxdx")
-    locked.held == 31 and play(locked, "z") == locked and restore(snapshot(locked)) == locked
+    blocked = play(locked, "z")
+    locked.held == 31 and blocked.held == 31 and blocked.path == locked.path
+        and Str.contains(blocked.last, "Notice: all dice held")
+        and restore(snapshot(locked)) == locked
 }
 
 # 3. Original seed-zero voyage 1 hand (oracle: baseline spec)
@@ -1042,8 +1122,13 @@ expect {
 flotilla = play(init(0), "dxzbdxdxzzddxdxzdxz")
 expect flotilla.phase == "delivered" and flotilla.score == 15 and flotilla.ships == 3 and flotilla.voyages == 3
 
-# 6. Original completed round-trip & post-finish lock (oracle: baseline spec)
-expect restore(snapshot(flotilla)) == flotilla and play(flotilla, "dxzb") == flotilla
+# 6. Completed round-trip & post-finish keys notice, never mutate the result
+expect {
+    after = play(flotilla, "dxzb")
+    restore(snapshot(flotilla)) == flotilla and after.phase == "delivered"
+        and after.score == 15 and after.path == flotilla.path
+        and Str.contains(after.last, "Notice: run finished")
+}
 
 # 7. Original records score & reset (oracle: baseline spec)
 expect Str.contains(records(flotilla), "\"score\":15") and update(flotilla, 1, "reset") == init(0)
@@ -1093,7 +1178,10 @@ expect {
 expect {
     on_six = { ..init(0), dice: [6, 5, 4, 3, 2], pos: 0, tacks: 2 }
     no_tack = { ..init(0), tacks: 0 }
-    update(on_six, 1, "t") == on_six and update(no_tack, 1, "t") == no_tack
+    Str.contains(update(on_six, 1, "t").last, "Notice: cannot tack")
+        and update(on_six, 1, "t").tacks == 2 and update(on_six, 1, "t").dice == on_six.dice
+        and Str.contains(update(no_tack, 1, "t").last, "Notice: no Helm Tacks")
+        and update(no_tack, 1, "t").dice == no_tack.dice
 }
 
 # 16. Scout consumes 1 token, keeps rng unchanged, guards at 0 (oracle: zero-draw peek)
@@ -1103,7 +1191,8 @@ expect {
     s2 = update(s1, 1, "s")
     s3 = update(s2, 1, "s")
     s1.rng == s0.rng and s1.scouts == 1 and Str.contains(s1.intel, "Sonar next 5:")
-        and s2.scouts == 0 and s3 == s2
+        and s2.scouts == 0 and s3.scouts == 0 and s3.path == s2.path
+        and Str.contains(s3.last, "Notice: no Sonar Scouts")
 }
 
 # 17. Scout prediction matches exact next 5 rolled dice (oracle: RNG lookahead)
@@ -1121,17 +1210,17 @@ expect {
     Str.contains(snap, "F201000") and restore(snap) == s
 }
 
-# 19. Undo reverses roll, tack, scout, and bank; empty path undo is no-op (oracle: inverse)
+# 19. Undo reverses roll, tack, and bank; scout peek is never refunded
 expect {
     s0 = init(0)
     tacked = play(s0, "ddt")
     scouted = play(s0, "s")
     rolled = play(s0, "dxz")
     banked = play(s0, "dxzb")
-    update(s0, 1, "u") == s0
+    update(s0, 1, "u").path == "" and Str.contains(update(s0, 1, "u").last, "Notice: nothing to undo")
         and update(tacked, 1, "u").dice == s0.dice
         and update(tacked, 1, "u").tacks == 2
-        and update(scouted, 1, "u").scouts == 2
+        and update(scouted, 1, "u").scouts == 1 and update(scouted, 1, "u").path == scouted.path
         and update(rolled, 1, "u").rolls == 1
         and update(banked, 1, "u").voyages == 0
         and restore(snapshot(update(rolled, 1, "u"))) == update(rolled, 1, "u")
@@ -1231,7 +1320,7 @@ expect {
     mi = update(m0, 1, "i")
     mh.panel == "help" and update(mh, 1, "h").panel == "board"
         and ml.panel == "legend" and update(ml, 1, "l").panel == "board"
-        and mi.panel == "hint" and update(mi, 1, "a").panel == "board"
+        and mi.panel == "hint" and mi.hints == 1 and update(mi, 1, "a").panel == "board"
 }
 
 # 30. Records JSON contains required app_result fields & new metrics (oracle: schema)
@@ -1300,7 +1389,10 @@ expect {
 expect {
     board = view(init(0))
     ready_board = view(play(init(0), "dxz"))
-    Str.contains(board, "[< left][> right][Hold x][Roll z][Bank b][Next next]")
+    Str.contains(board, "Buttons: [left] [right] [hold] [roll] [bank] [hint] [next] [reset]")
+        and Str.contains(board, "Buttons: [tack] [scout] [lock] [clear] [undo] [help] [legend] [mode]")
+        and Str.contains(board, "Goal: 14 cargo in 3 voyages")
+        and Str.contains(board, "DANGER:")
         and Str.contains(board, "Need 14 more cargo")
         and Str.contains(board, "Rolls left: 2")
         and Str.contains(board, "Missing: Ship(6) Crew(4)")
@@ -1330,4 +1422,86 @@ expect {
         and Str.contains(view(route), "Press next for seed 1")
         and Str.contains(view(play(init(0), "dxzb")), "Need 11 more cargo")
         and view_ok(route)
+}
+
+# 39. Every declared Buttons label works verbatim (oracle: button deck contract)
+expect {
+    ready = play(init(0), "dxz")
+    update(init(0), 1, "left") == update(init(0), 1, "a")
+        and update(init(0), 1, "right") == update(init(0), 1, "d")
+        and update(init(0), 1, "hold") == update(init(0), 1, "x")
+        and update(init(0), 1, "roll") == update(init(0), 1, "z")
+        and update(ready, 1, "bank") == update(ready, 1, "b")
+        and update(init(0), 1, "hint").panel == "hint"
+        and update(flotilla, 1, "next") == init(1)
+        and update(flotilla, 1, "reset") == init(0)
+        and update(init(0), 1, "tack").tacks == 1
+        and update(init(0), 1, "scout").scouts == 1
+        and update(init(0), 1, "lock").held == 2
+        and update(update(init(0), 1, "lock"), 1, "clear").held == 0
+        and update(update(init(0), 1, "roll"), 1, "undo").rolls == 1
+        and update(init(0), 1, "help").panel == "help"
+        and update(init(0), 1, "legend").panel == "legend"
+        and update(init(0), 1, "mode").mode == 1
+}
+
+# 40. Hint is paid, encoded in F2 snapshot, and undo cannot refund it;
+# the board itself no longer leaks the tactical advice for free
+expect {
+    h1 = update(init(0), 1, "hint")
+    closed = update(h1, 1, "hint")
+    h2 = update(closed, 1, "hint")
+    denied = update(update(h2, 1, "hint"), 1, "hint")
+    h1.hints == 1 and h1.panel == "hint" and closed.hints == 1 and closed.panel == "board"
+        and h2.hints == 0 and denied.hints == 0 and denied.panel == "board"
+        and Str.contains(denied.last, "Notice: no paid hints")
+        and update(h1, 1, "undo").hints == 1 and update(h1, 1, "undo").path == h1.path
+        and Str.contains(snapshot(h1), "F2") and restore(snapshot(h1)) == h1
+        and Str.contains(view(init(0)), "paid") and !Str.contains(view(init(0)), "Press R to lock")
+        and Str.contains(records(h1), "\"hints_left\":1")
+}
+
+# 41. Win and lose both play to completion through update (oracle: seed 0
+# route delivers 15; blind rerolls zzzzzz settle 0+5+0=5, short of 14)
+expect {
+    won = play(init(0), "dxzbdxdxzzddxdxzdxz")
+    lost = play(init(0), "zzzzzz")
+    won.phase == "delivered" and won.score == 15
+        and lost.phase == "short" and lost.score == 5 and lost.voyages == 3
+        and Str.contains(view(lost), "*** SHORT ***")
+        and update(lost, 1, "next") == init(1) and update(lost, 1, "reset") == init(0)
+        and restore(snapshot(lost)) == lost and view_ok(lost)
+}
+
+# 42. Invalid commands notice; DANGER fires on last roll and dead quota
+expect {
+    last_roll = { ..init(0), rolls: 2 }
+    dead = { ..init(0), voyages: 2, score: 0 }
+    Str.contains(update(init(0), 1, "bank").last, "Notice: cannot bank yet - missing Ship(6) Crew(4)")
+        and Str.contains(update(init(0), 1, "warp").last, "Notice: unknown command 'warp'")
+        and update(init(0), 1, "warp").path == ""
+        and Str.contains(view(last_roll), "DANGER: last roll - missing Ship(6) Crew(4)")
+        and Str.contains(view(dead), "DANGER: quota out of reach")
+        and view_ok(last_roll) and view_ok(dead)
+}
+
+# 43. Mixed-case aliases canonicalise before recording (oracle: lower-casing)
+expect {
+    ready = play(init(0), "dxz")
+    update(ready, 1, "BaNk") == update(ready, 1, "b")
+        and snapshot(update(ready, 1, "BaNk")) == snapshot(update(ready, 1, "b"))
+        and update(init(0), 1, "LeFt") == update(init(0), 1, "a")
+        and update(init(0), 1, "MoDe:TeMpEsT").mode == 2
+        and update(init(0), 1, "CHANNEL").mode == 1
+        and update(init(0), 1, "HiNt").hints == 1
+}
+
+# 44. Goal line is mode-aware; next/reset after a finish preserve charter
+expect {
+    done = land({ ..init_mode(0, 1), voyages: 3, score: 22 })
+    Str.contains(view(init_mode(0, 1)), "Goal: 22 cargo in 4 voyages")
+        and done.phase == "delivered"
+        and update(done, 1, "next") == init_mode(1, 1)
+        and update(done, 1, "reset") == init_mode(0, 1)
+        and view_ok(done)
 }

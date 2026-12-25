@@ -5,7 +5,7 @@ Model : {
     seed : U64, pos : U64, choice : U64, journal : Str,
     hand : List(U64), rival : List(U64), lead : U64, turn : U64,
     score : U64, mine : U64, theirs : U64, result : Str, phase : Str,
-    points : U64, streak : U64,
+    points : U64, streak : U64, level : U64, hints : U64, notice : Str,
 }
 
 Game := {}.{
@@ -67,6 +67,13 @@ face = |card| {
     if card == 0 { "--" } else { "${rank}${suit(card)}" }
 }
 
+face_lower : U64 -> Str
+face_lower = |card| {
+    rank = char_at(Str.to_utf8("-a23456789tjqka"), card / 4)
+    lower_suit = char_at(Str.to_utf8("hdcs"), card % 4)
+    if card == 0 { "--" } else { "${rank}${lower_suit}" }
+}
+
 symbol : U64 -> Str
 symbol = |i| char_at(Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"), i)
 
@@ -96,18 +103,36 @@ rack = |cards, pos, row| {
 remove : List(U64), U64 -> List(U64)
 remove = |cards, card| List.keep_if(cards, |c| c != card)
 
+# Rematch level 0 needs five tricks; a won match escalates the next
+# deal to level 1+, which needs six and faces a trump-saving rival.
+target : Model -> U64
+target = |m| if m.level == 0 { 5 } else { 6 }
 
-init : U64 -> Model
-init = |seed| {
+grade : Model -> Str
+grade = |m|
+    if m.phase == "in_progress" { "-" }
+    else if m.score == 8 and m.hints == 0 { "S" }
+    else if m.score >= 7 { "A" }
+    else if m.phase == "won" { "B" }
+    else if m.phase == "draw" { "C" }
+    else if m.score >= 3 { "D" }
+    else { "F" }
+
+start : U64, U64 -> Model
+start = |seed, level| {
     deal = seed % 64
     cards = shuffle([56, 54, 51, 57, 48, 53, 59, 46, 52, 58, 47, 49, 44, 45, 55, 50], deal)
     {
         seed: deal, pos: 0, choice: 0, journal: "",
         hand: List.map([0, 1, 2, 3, 4, 5, 6, 7], |i| at(cards, i)),
         rival: List.drop_first(cards, 8), lead: 0, turn: 0,
-        score: 0, mine: 0, theirs: 0, result: "First trick", phase: "in_progress", points: 0, streak: 0,
+        score: 0, mine: 0, theirs: 0, result: "First trick", phase: "in_progress",
+        points: 0, streak: 0, level: level, hints: 0, notice: "",
     }
 }
+
+init : U64 -> Model
+init = |seed| start(seed, 0)
 
 position : Model, U64, U64 -> Model
 position = |m, pos, choice|
@@ -132,11 +157,24 @@ cheapest = |cards|
     List.fold(cards, at(cards, 0), |best, card|
         if cost(card) < cost(best) { card } else { best })
 
-answer : List(U64), U64 -> U64
-answer = |cards, lead| {
+# The rival replies with its cheapest winning legal card, or sheds its
+# cheapest legal card. From level 1 it will not spend a trump to beat a
+# jack or queen lead when it has a plain card to shed instead.
+answer : List(U64), U64, U64 -> U64
+answer = |cards, lead, level| {
     options = List.keep_if(cards, |c| legal(cards, lead, c))
     wins = List.keep_if(options, |c| beats(c, lead))
-    if List.len(wins) > 0 { cheapest(wins) } else { cheapest(options) }
+    if List.len(wins) > 0 {
+        reply = cheapest(wins)
+        shed = List.keep_if(options, |c| c % 4 != 0)
+        if level >= 1 and reply % 4 == 0 and lead % 4 != 0 and lead / 4 <= 12 and List.len(shed) > 0 {
+            cheapest(shed)
+        } else {
+            reply
+        }
+    } else {
+        cheapest(options)
+    }
 }
 
 cpu_lead : List(U64) -> U64
@@ -153,22 +191,23 @@ trick : Model -> Model
 trick = |m| {
     mine = at(m.hand, m.pos)
     if !legal(m.hand, m.lead, mine) {
-        m
+        { ..m, notice: "Rejected: ${face(mine)} does not follow ${suit(m.lead)} - play a ${suit(m.lead)} card." }
     } else {
-        theirs = if m.lead == 0 { answer(m.rival, mine) } else { m.lead }
+        theirs = if m.lead == 0 { answer(m.rival, mine, m.level) } else { m.lead }
         took = if m.lead == 0 { !beats(theirs, mine) } else { beats(mine, theirs) }
         turn = m.turn + 1
         score = if took { m.score + 1 } else { m.score }
         streak = if took { m.streak + 1 } else { 0 }
-        points = if took { m.points + 10 + 5 * m.streak } else { m.points }
+        phase = if turn < 8 { "in_progress" } else if score >= target(m) { "won" } else if score == target(m) - 1 { "draw" } else { "lost" }
+        bonus = if phase == "won" { 25 * m.level } else { 0 }
+        points = (if took { m.points + 10 + 5 * m.streak } else { m.points }) + bonus
         hand = remove(m.hand, mine)
         rival = remove(m.rival, theirs)
-        phase = if turn < 8 { "in_progress" } else if score > 4 { "won" } else if score == 4 { "draw" } else { "lost" }
         {
             ..m, turn: turn, score: score, hand: hand, rival: rival,
             pos: if m.pos < List.len(hand) { m.pos } else { 0 },
             lead: if took or List.len(rival) == 0 { 0 } else { cpu_lead(rival) },
-            mine: mine, theirs: theirs, points: points, streak: streak,
+            mine: mine, theirs: theirs, points: points, streak: streak, notice: "",
             result: if took { "Your trick: ${face(mine)} takes ${face(theirs)}" }
                 else { "CPU trick: ${face(theirs)} takes ${face(mine)}" },
             phase: phase, journal: "${m.journal}x${symbol(m.pos)}A",
@@ -176,35 +215,155 @@ trick = |m| {
     }
 }
 
+# Rollout policy for hints: lead the dearest card; reply with the
+# cheapest winning card, else shed the cheapest legal card.
+policy_pos : Model -> U64
+policy_pos = |m| {
+    indices = List.map_with_index(m.hand, |_card, i| i)
+    List.fold(indices, 8, |best, i| {
+        cand = at(m.hand, i)
+        held = at(m.hand, best)
+        better = legal(m.hand, m.lead, cand)
+            and (best >= List.len(m.hand)
+                or (m.lead == 0 and cost(cand) > cost(held))
+                or (m.lead != 0 and beats(cand, m.lead) and !beats(held, m.lead))
+                or (m.lead != 0 and beats(cand, m.lead) == beats(held, m.lead) and cost(cand) < cost(held)))
+        if better { i } else { best }
+    })
+}
+
+rollout : Model -> Model
+rollout = |m|
+    List.fold([0, 1, 2, 3, 4, 5, 6, 7], m, |state, _step|
+        if state.phase != "in_progress" { state }
+        else { trick({ ..state, pos: policy_pos(state) }) })
+
+# A hint tries every legal card, rolls the match out under the policy
+# above, and selects the card with the best simulated finish (cheapest
+# on ties). Three hints per match, so it cannot simply play for you.
+hint_step : Model -> Model
+hint_step = |m|
+    if m.hints >= 3 {
+        { ..m, notice: "Rejected: no hints left (3 per match)." }
+    } else {
+        indices = List.map_with_index(m.hand, |_card, i| i)
+        choice = List.fold(indices, { pos: 8, final: 0 }, |best, i| {
+            cand = at(m.hand, i)
+            if !legal(m.hand, m.lead, cand) {
+                best
+            } else {
+                final = rollout(trick({ ..m, pos: i })).score
+                if best.pos >= List.len(m.hand) or final > best.final
+                    or (final == best.final and cost(cand) < cost(at(m.hand, best.pos))) {
+                    { pos: i, final: final }
+                } else {
+                    best
+                }
+            }
+        })
+        {
+            ..m, pos: choice.pos, hints: m.hints + 1,
+            notice: "Hint: play ${face(at(m.hand, choice.pos))} - rollout ${choice.final.to_str()}-${(8 - choice.final).to_str()}, ${(2 - m.hints).to_str()} hint(s) left.",
+        }
+    }
+
+help_text : Str
+help_text = "A/D move, X play, H hint, type AH to select, N next, R reset"
+
+# Buttons, the text box and the terminal all send the same text, so the
+# parser accepts the exact button labels plus case/word aliases.
+normalize : Str -> Str
+normalize = |key|
+    if key == "a" or key == "A" or key == "left" or key == "Left" or key == "LEFT" or key == "[Left]" or key == "[left]" or key == "<" { "a" }
+    else if key == "d" or key == "D" or key == "right" or key == "Right" or key == "RIGHT" or key == "[Right]" or key == "[right]" or key == ">" { "d" }
+    else if key == "x" or key == "X" or key == "play" or key == "Play" or key == "PLAY" or key == "[Play]" or key == "[play]" or key == "p" or key == "P" or key == "enter" or key == "Enter" { "x" }
+    else if key == "h" or key == "H" or key == "hint" or key == "Hint" or key == "HINT" or key == "[Hint]" or key == "[hint]" { "h" }
+    else if key == "help" or key == "Help" or key == "HELP" or key == "[Help]" or key == "[help]" or key == "?" { "help" }
+    else if key == "next" or key == "Next" or key == "NEXT" or key == "[Next]" or key == "[next]" or key == "n" or key == "N" or key == "rematch" or key == "Rematch" or key == "REMATCH" or key == "[Rematch]" { "next" }
+    else if key == "reset" or key == "Reset" or key == "RESET" or key == "[Reset]" or key == "[reset]" or key == "r" or key == "R" or key == "restart" or key == "Restart" { "reset" }
+    else { key }
+
+# Typing a card face (AH or ah) selects that card directly.
+find_card : Model, Str -> U64
+find_card = |m, key| {
+    indices = List.map_with_index(m.hand, |_card, i| i)
+    List.fold(indices, 8, |best, i|
+        if key == face(at(m.hand, i)) or key == face_lower(at(m.hand, i)) { i } else { best })
+}
+
+is_face_key : Str -> Bool
+is_face_key = |key| {
+    bytes = Str.to_utf8(key)
+    List.len(bytes) == 2
+        and Str.contains("JQKAjqka", char_at(bytes, 0))
+        and Str.contains("HDCShdcs", char_at(bytes, 1))
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     n = List.len(m.hand)
-    if key == "reset" { init(m.seed) }
-    else if m.phase != "in_progress" { m }
-    else if key == "a" { { ..m, pos: (m.pos + n - 1) % n } }
-    else if key == "d" { { ..m, pos: (m.pos + 1) % n } }
-    else if key == "x" { trick(m) }
-    else { m }
+    cmd = normalize(key)
+    selected = find_card(m, key)
+    if cmd == "reset" { start(m.seed, m.level) }
+    else if cmd == "help" { { ..m, notice: help_text } }
+    else if cmd == "next" {
+        if m.phase == "in_progress" {
+            { ..m, notice: "Rejected: finish this match before [Next]." }
+        } else {
+            # A win escalates; a draw or loss retries the level on a new deal.
+            start((m.seed + 1) % 64, if m.phase == "won" and m.level < 9 { m.level + 1 } else { m.level })
+        }
+    }
+    else if m.phase != "in_progress" {
+        { ..m, notice: "Match over (${m.phase}, grade ${grade(m)}). [Next] new deal, [Reset] replay." }
+    }
+    else if cmd == "a" { { ..m, pos: (m.pos + n - 1) % n, notice: "" } }
+    else if cmd == "d" { { ..m, pos: (m.pos + 1) % n, notice: "" } }
+    else if cmd == "x" { trick(m) }
+    else if cmd == "h" { hint_step(m) }
+    else if selected < n { { ..m, pos: selected, notice: "" } }
+    else if is_face_key(key) { { ..m, notice: "Rejected: you do not hold that card." } }
+    else { { ..m, notice: "Rejected: unknown command - try [Play] [Hint] [Help]." } }
 }
 
 view : Model -> Str
 view = |m| {
     rival = m.turn - m.score
-    title = "CREST TRICKS   You ${m.score.to_str()}  CPU ${rival.to_str()}   ${m.points.to_str()} pts  streak x${m.streak.to_str()}"
+    goal_target = target(m)
+    remaining = 8 - m.turn
+    needed = if m.score >= goal_target { 0 } else { goal_target - m.score }
+    title = "CREST TRICKS L${m.level.to_str()}   You ${m.score.to_str()}  CPU ${rival.to_str()}   ${m.points.to_str()} pts  streak x${m.streak.to_str()}"
+    goal =
+        if m.phase != "in_progress" { "GOAL ${goal_target.to_str()} tricks - final ${m.score.to_str()}-${rival.to_str()}, grade ${grade(m)}" }
+        else if needed == 0 { "GOAL ${goal_target.to_str()} tricks reached - play out for points and grade" }
+        else if m.score + remaining < goal_target { "GOAL ${goal_target.to_str()} tricks out of reach - play for the draw and grade" }
+        else { "GOAL win ${goal_target.to_str()} of 8 tricks - need ${needed.to_str()} more, CPU needs ${(remaining - needed + 1).to_str()} to stop you" }
+    danger =
+        if m.phase == "in_progress" and needed > 0 and needed == remaining {
+            "\nDANGER: must win every remaining trick (${remaining.to_str()} left) or the target is gone"
+        } else if m.phase == "in_progress" and m.score + remaining < goal_target {
+            "\nDANGER: target out of reach - best finish ${(m.score + remaining).to_str()}-${rival.to_str()}"
+        } else if m.phase == "in_progress" and m.lead != 0 and m.lead % 4 == 0 {
+            "\nDANGER: CPU led trump ${face(m.lead)} - only a higher heart beats it"
+        } else {
+            ""
+        }
     previous = "Last  You ${face(m.mine)}  CPU ${face(m.theirs)}"
-    table = "Lead ${face(m.lead)}  Trump H"
-    hint =
-        if m.phase != "in_progress" { "${m.phase}  reset" }
-        else if m.lead == 0 { "Your lead" }
-        else if legal(m.hand, m.lead, at(m.hand, m.pos)) { "x reply" }
+    hearts = List.count_if(m.rival, |c| c % 4 == 0)
+    table = "Lead ${face(m.lead)}  Trump H  CPU ${List.len(m.rival).to_str()} cards (${hearts.to_str()} hearts)"
+    status =
+        if m.phase != "in_progress" { "${m.phase}, grade ${grade(m)} - [Next] new deal or [Reset] replay" }
+        else if m.lead == 0 { "Your lead - [Play] ${face(at(m.hand, m.pos))}" }
+        else if legal(m.hand, m.lead, at(m.hand, m.pos)) { "[Play] reply with ${face(at(m.hand, m.pos))}" }
         else { "Must follow ${suit(m.lead)} - ${face(at(m.hand, m.pos))} is illegal" }
-    "${title}\n${previous}\n${table}\n${rack(m.hand, m.pos, 0)}\n${m.result}   ${hint}\nA K Q J high to low. H trumps.\na/d choose  x play  follow suit"
+    notice_line = if m.notice == "" { "" } else { "\n${m.notice}" }
+    "${title}\n${goal}${danger}\n${previous}\n${table}\n${rack(m.hand, m.pos, 0)}\n${m.result}   ${status}${notice_line}\nA K Q J high to low. H trumps. Follow suit if you can.\n[Left] [Right] [Play] [Hint] [Next] [Reset] [Help]"
 }
 
 records : Model -> Str
 records = |m| {
     rival = m.turn - m.score
-    "{\"turn\":${m.turn.to_str()},\"score\":${m.points.to_str()},\"tricks\":${m.score.to_str()},\"rival\":${rival.to_str()},\"app_result\":{\"app_id\":\"crest-tricks\",\"result_kind\":\"match\",\"players\":[\"herald\",\"cpu\"],\"score\":${m.points.to_str()},\"outcome\":\"${m.phase}\",\"summary\":\"Crest Tricks ${m.score.to_str()} to ${rival.to_str()}\"}}"
+    "{\"turn\":${m.turn.to_str()},\"score\":${m.points.to_str()},\"tricks\":${m.score.to_str()},\"rival\":${rival.to_str()},\"level\":${m.level.to_str()},\"hints\":${m.hints.to_str()},\"app_result\":{\"app_id\":\"crest-tricks\",\"result_kind\":\"match\",\"players\":[\"herald\",\"cpu\"],\"score\":${m.points.to_str()},\"outcome\":\"${m.phase}\",\"grade\":\"${grade(m)}\",\"summary\":\"Crest Tricks ${m.score.to_str()} to ${rival.to_str()}\"}}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -213,55 +372,162 @@ layout = |m, _width, _height| view(m)
 wants : Model -> Str
 wants = |_m| "{}"
 
-# Two-byte version, one byte each for deal, cursor and choice. Each
-# journal entry stores the legal input and the pre-action selection.
+encode_notice : Str -> Str
+encode_notice = |notice|
+    List.fold(Str.to_utf8(notice), "", |acc, b|
+        "${acc}${symbol(b.to_u64() / 64)}${symbol(b.to_u64() % 64)}")
+
+decode_notice : List(U8), U64, U64 -> Str
+decode_notice = |bytes, base, count| {
+    indices = List.keep_if(List.map_with_index(bytes, |_b, i| i), |i| i < count)
+    decoded = List.map(indices, |i|
+        (number(bytes, base + 2 * i) * 64 + number(bytes, base + 2 * i + 1)).to_u8_wrap())
+    match Str.from_utf8(decoded) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
+
+# C3 snapshot: version, then one symbol each for deal, cursor, choice,
+# level, hints, points (two symbols) and notice length, the 3-byte
+# journal entries (x<pos>A per played trick), then the notice encoded
+# as two symbols per byte. Every notice above is at most 63 bytes.
 snapshot : Model -> Str
-snapshot = |m| "C2${symbol(m.seed)}${symbol(m.pos)}${symbol(m.choice)}${m.journal}"
+snapshot = |m|
+    "C3${symbol(m.seed)}${symbol(m.pos)}${symbol(m.choice)}${symbol(m.level)}${symbol(m.hints)}${symbol(m.points / 64)}${symbol(m.points % 64)}${symbol(List.len(Str.to_utf8(m.notice)))}${m.journal}${encode_notice(m.notice)}"
+
+# The pre-C3 format, kept only so legacy snapshots still restore.
+legacy_snapshot : Model -> Str
+legacy_snapshot = |m| "C2${symbol(m.seed)}${symbol(m.pos)}${symbol(m.choice)}${m.journal}"
 
 restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    if n < 5 or n > 29 or n % 3 != 2 {
-        init(0)
-    } else {
-        steps = List.map_with_index(bytes, |_b, i| i)
-        replay = List.fold(steps, init(number(bytes, 2)), |m, i|
-            if i >= 5 and i % 3 == 2 {
-                prior = position(m, number(bytes, i + 1), number(bytes, i + 2))
-                update(prior, 1, char_at(bytes, i))
-            } else {
-                m
+    if char_at(bytes, 0) == "C" and char_at(bytes, 1) == "2" {
+        if n < 5 or n > 29 or n % 3 != 2 {
+            init(0)
+        } else {
+            steps = List.map_with_index(bytes, |_b, i| i)
+            replay = List.fold(steps, init(number(bytes, 2)), |m, i|
+                if i >= 5 and i % 3 == 2 {
+                    prior = position(m, number(bytes, i + 1), number(bytes, i + 2))
+                    update(prior, 1, char_at(bytes, i))
+                } else {
+                    m
+                }
+            )
+            candidate = position(replay, number(bytes, 3), number(bytes, 4))
+            if legacy_snapshot(candidate) == text { candidate } else { init(0) }
+        }
+    } else if char_at(bytes, 0) == "C" and char_at(bytes, 1) == "3" and n >= 10 {
+        seed = number(bytes, 2)
+        saved_pos = number(bytes, 3)
+        saved_choice = number(bytes, 4)
+        level = number(bytes, 5)
+        hints = number(bytes, 6)
+        points = number(bytes, 7) * 64 + number(bytes, 8)
+        notice_len = number(bytes, 9)
+        journal_len = if n >= 10 + 2 * notice_len { n - 10 - 2 * notice_len } else { 999 }
+        valid = seed < 64 and saved_pos < 8 and saved_choice == 0 and level <= 9
+            and hints <= 3 and points <= 445 and notice_len <= 63
+            and journal_len <= 24 and journal_len % 3 == 0
+        if !valid {
+            init(0)
+        } else {
+            steps = List.map_with_index(bytes, |_b, i| i)
+            replay = List.fold(steps, start(seed, level), |m, i|
+                if i >= 10 and i < 10 + journal_len and (i - 10) % 3 == 0 {
+                    prior = position(m, number(bytes, i + 1), number(bytes, i + 2))
+                    update(prior, 1, char_at(bytes, i))
+                } else {
+                    m
+                }
+            )
+            candidate = {
+                ..replay,
+                pos: if replay.phase == "in_progress" and saved_pos < List.len(replay.hand) { saved_pos } else { 0 },
+                hints: hints, points: points,
+                notice: decode_notice(bytes, 10 + journal_len, notice_len),
             }
-        )
-        candidate = position(replay, number(bytes, 3), number(bytes, 4))
-        if snapshot(candidate) == text { candidate } else { init(0) }
+            if snapshot(candidate) == text { candidate } else { init(0) }
+        }
+    } else {
+        init(0)
     }
 }
 
 play : Model, Str -> Model
-play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
+play = |start_model, tape| Tape.play(start_model, tape, |m, key| update(m, 1, key))
 
-expect update(init(5), 1, "?") == init(5) and play(init(0), "da") == init(0)
+expect Str.contains(update(init(0), 1, "?").notice, "hint") and play(init(0), "da") == init(0)
 expect update(init(39), 1, "reset") == init(39) and restore("wrong") == init(0)
-expect restore("C2???") == init(0) and restore("C2ABA?xx?") == init(0)
+expect restore("C2???") == init(0) and restore("C2ABA?xx?") == init(0) and restore("C3???") == init(0)
 expect List.all([0, 1, 13, 31, 63], |seed| {
     mid = play(init(seed), "dxwda")
     restore(snapshot(mid)) == mid
 })
 expect won.phase == "won" and restore(snapshot(won)) == won
-expect play(won, "awdxxz") == won and update(won, 1, "reset") == init(0)
+expect restore("C2AAA${won.journal}") == won and restore("C2BAA") == init(1)
+expect {
+    over = play(won, "awdxxz")
+    over.phase == "won" and over.score == won.score and over.hand == []
+        and Str.contains(over.notice, "Match over") and update(won, 1, "reset") == init(0)
+}
 expect restore("${snapshot(won)}xAA") == init(0)
 
 won = play(init(0), "xddxxddxdddxxxx")
 expect won.turn == 8 and won.score == 6 and won.rival == [] and won.hand == []
-expect won.points == 95 and won.phase == "won"
-expect answer([59, 47, 55], 54) == 47 and cpu_lead([52, 47, 55]) == 55
+expect won.points == 95 and won.phase == "won" and grade(won) == "B"
+expect Str.contains(view(won), "grade B") and Str.contains(view(won), "[Next]")
+    and Str.contains(records(won), "\"grade\":\"B\"")
+expect answer([59, 47, 55], 54, 0) == 47 and cpu_lead([52, 47, 55]) == 55
 expect beats(44, 59) and !beats(59, 44) and !beats(59, 46)
-expect answer([44, 47], 59) == 47
+expect answer([44, 47], 59, 0) == 47
+expect answer([44, 46], 51, 0) == 44 and answer([44, 46], 51, 1) == 46
 expect {
     following = play(init(0), "xx")
     illegal = update(following, 1, "d")
-    following.lead == 55 and following.score == 1 and update(illegal, 1, "x") == illegal
+    rejected = update(illegal, 1, "x")
+    following.lead == 55 and following.score == 1 and rejected.turn == following.turn
+        and rejected.hand == illegal.hand and Str.contains(rejected.notice, "Rejected")
 }
-expect List.len(Str.to_utf8(snapshot(won))) == 29
+expect List.len(Str.to_utf8(snapshot(won))) == 34
+
+lost = play(init(2), "ddddxddddxdddddxdxxxxx")
+expect lost.turn == 8 and lost.score == 3 and lost.phase == "lost" and lost.points == 30
+expect grade(lost) == "D" and restore(snapshot(lost)) == lost
+    and Str.contains(view(lost), "grade D")
+expect {
+    drawn = play(init(0), "dddddddxdxxddxddxdxdxx")
+    drawn.phase == "draw" and drawn.score == 4 and grade(drawn) == "C"
+}
+expect Str.contains(view(init(0)), "GOAL win 5 of 8 tricks")
+    and Str.contains(view(init(0)), "[Left] [Right] [Play] [Hint] [Next] [Reset] [Help]")
+expect Str.contains(view(play(init(2), "ddddxddddxdddddxdx")), "DANGER: must win every remaining trick")
+expect update(init(0), 1, "[Right]") == update(init(0), 1, "d")
+    and update(init(0), 1, "D") == update(init(0), 1, "right")
+    and update(init(0), 1, "[Play]") == update(init(0), 1, "x")
+    and update(init(0), 1, "X") == update(init(0), 1, "play")
+expect update(init(0), 1, "kd").pos == 5 and update(init(0), 1, "KD").pos == 5
+    and Str.contains(update(init(0), 1, "KH").notice, "do not hold")
+    and Str.contains(update(init(0), 1, "zebra").notice, "unknown command")
+expect {
+    hinted = update(init(0), 1, "[Hint]")
+    hinted.pos == 5 and hinted.hints == 1 and Str.contains(hinted.notice, "KD")
+        and restore(snapshot(hinted)) == hinted
+}
+expect {
+    spent = update(update(update(update(init(0), 1, "hint"), 1, "hint"), 1, "hint"), 1, "hint")
+    spent.hints == 3 and Str.contains(spent.notice, "no hints left")
+        and restore(snapshot(spent)) == spent
+}
+expect {
+    nxt = update(won, 1, "[Next]")
+    nxt.seed == 1 and nxt.level == 1 and nxt.phase == "in_progress"
+        and Str.contains(view(nxt), "GOAL win 6 of 8 tricks")
+        and update(play(nxt, "d"), 1, "reset") == nxt
+        and restore(snapshot(play(nxt, "dx"))) == play(nxt, "dx")
+}
+expect Str.contains(update(init(0), 1, "next").notice, "Rejected")
+    and update(lost, 1, "next").seed == 3 and update(lost, 1, "next").level == 0
