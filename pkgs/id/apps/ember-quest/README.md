@@ -57,7 +57,7 @@ A top-down action-adventure written in pure Roc (`roc-world` + `roc-web-wasm` + 
 ## Audio & Sprite Metadata
 
 - **`records.audio_cues`** — Per-tick SFX cues (`slash`, `hit`, `block`, `bomb`, `fire`, `secret`, `key`, `door`, `pickup`, `hurt`, `boss_roar`, `victory`, `game_over`), cleared on the next update.
-- **`records.mml`** & **`records.music`** — Four distinct valid MML tracks (`overworld`, `dungeon`, `boss`, `victory`), theme `"rpg"`, adaptive `intensity`, and `boss` flag.
+- **`records.mml`** & **`records.music`** — Four distinct valid MML tracks (`overworld`, `dungeon`, `boss`, `victory`), valid `MUSIC_THEMES` values (`"retro8bit"`, `"cavern"`, `"boss"`, `"harbor"`), adaptive `intensity`, and `boss` flag.
 - **Embedded sprites** — `Game.palette` (33-color Grove palette), `Game.sprites` (14 crisp 8×8 indexed pixel-matrix frames), and `Game.sprite_manifest_json`. No dependency on gitignored `id-sprites/Gallery.roc`.
 
 ## Verification

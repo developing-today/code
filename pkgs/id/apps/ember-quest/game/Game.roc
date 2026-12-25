@@ -11,7 +11,7 @@ import rng.Rng
 #
 # Controls:
 #   Move:      WASD / Arrow keys
-#   Sword:     Space / J / Enter  (slashes facing tile, knockback + hitstun, cuts bushes)
+#   Sword:     Space / J / Z / Enter  (slashes facing tile, knockback + hitstun, cuts bushes)
 #   Shield:    F / X              (raises shield 4 ticks; blocks frontal pebbles & embers)
 #   Boomerang: B / K              (5-tile arc; stuns enemies/boss & fetches pickups)
 #   Bomb:      E / C              (3-tick fuse, 3x3 blast; breaks '%' walls & boss armor)
@@ -627,7 +627,7 @@ apply_key = |m, key|
     match key {
         Char("p") | Char("P") =>
             if m.phase == "playing" { { ..m, phase: "paused", help_open: 0 } }
-            else if m.phase == "paused" { { ..m, phase: "playing" } }
+            else if m.phase == "paused" { { ..m, phase: "playing", help_open: 0 } }
             else { m }
 
         Char("?") | Char("h") | Char("H") =>
@@ -635,7 +635,9 @@ apply_key = |m, key|
             else { { ..m, help_open: 1 } }
 
         Char("r") | Char("R") =>
-            if m.phase == "won" {
+            if m.help_open == 1 {
+                m
+            } else if m.phase == "won" {
                 fresh_quest(Rng.step(m.rng), m.quest + 1, m.score, m.best_score, m.max_hp)
             } else {
                 fresh_quest(Rng.step(m.rng), 1, 0, m.best_score, 6)
@@ -647,11 +649,13 @@ apply_key = |m, key|
             else { m }
 
         Enter =>
-            if m.phase == "won" {
+            if m.help_open == 1 {
+                m
+            } else if m.phase == "won" {
                 fresh_quest(Rng.step(m.rng), m.quest + 1, m.score, m.best_score, m.max_hp)
             } else if m.phase == "lost" {
                 fresh_quest(Rng.step(m.rng), 1, 0, m.best_score, 6)
-            } else if m.phase == "playing" and m.help_open == 0 {
+            } else if m.phase == "playing" {
                 do_slash(m)
             } else {
                 m
@@ -858,12 +862,17 @@ spawn_drop = |m, kind, x, y, value|
     }
 
 hit_enemies_at : Model, I64, I64, I64, I64, Bool -> Model
-hit_enemies_at = |m, tx, ty, base_dmg, push_dir, from_bomb| {
-    res = List.fold(m.enemies, { model: m, list: [], hit_any: Bool.False }, |acc, e| {
-        if e.x == tx and e.y == ty {
+hit_enemies_at = |m, tx, ty, base_dmg, push_dir, from_bomb|
+    (hit_enemies_at_ex(m, tx, ty, base_dmg, push_dir, from_bomb, [])).model
+
+hit_enemies_at_ex : Model, I64, I64, I64, I64, Bool, List(I64) -> { model : Model, hit_ids : List(I64) }
+hit_enemies_at_ex = |m, tx, ty, base_dmg, push_dir, from_bomb, skip_ids| {
+    res = List.fold(m.enemies, { model: m, list: [], hit_any: Bool.False, hit_ids: skip_ids }, |acc, e| {
+        if e.x == tx and e.y == ty and Bool.not(list_has(acc.hit_ids, e.id)) {
             dmg = compute_damage(e, base_dmg, push_dir, from_bomb)
             nhp = e.hp - dmg
             m_hit = acc.model
+            next_ids = List.append(acc.hit_ids, e.id)
             if nhp <= 0 {
                 # Enemy defeated!
                 pts = enemy_points(e.kind)
@@ -887,7 +896,7 @@ hit_enemies_at = |m, tx, ty, base_dmg, push_dir, from_bomb| {
                     else if r1 % 3 == 1 { spawn_drop(m_d, 1, e.x, e.y, 2) }
                     else { m_d }
                 }
-                { model: m_fin, list: acc.list, hit_any: Bool.True }
+                { model: m_fin, list: acc.list, hit_any: Bool.True, hit_ids: next_ids }
             } else {
                 # Knockback 1 tile if walkable
                 kx = e.x + dir_dx(push_dir)
@@ -903,14 +912,14 @@ hit_enemies_at = |m, tx, ty, base_dmg, push_dir, from_bomb| {
                 } else {
                     m_hit
                 }
-                { model: m_boss, list: List.append(acc.list, e2), hit_any: Bool.True }
+                { model: m_boss, list: List.append(acc.list, e2), hit_any: Bool.True, hit_ids: next_ids }
             }
         } else {
-            { model: acc.model, list: List.append(acc.list, e), hit_any: acc.hit_any }
+            { model: acc.model, list: List.append(acc.list, e), hit_any: acc.hit_any, hit_ids: acc.hit_ids }
         }
     })
     m_out = { ..res.model, enemies: res.list }
-    if res.hit_any { add_cue(m_out, "hit") } else { m_out }
+    { model: if res.hit_any { add_cue(m_out, "hit") } else { m_out }, hit_ids: res.hit_ids }
 }
 
 compute_damage : Enemy, I64, I64, Bool -> I64
@@ -1058,34 +1067,41 @@ detonate_bomb = |m| {
     bx = m.bomb.x
     by = m.bomb.y
     same_room = m.bomb.room == m.room
-    m0 = add_cue({ ..m, bomb: { on: 0, room: -1, x: 0, y: 0, fuse: 0 }, blast_t: 2, blast_x: bx, blast_y: by }, "bomb")
+    m_clear = { ..m, bomb: { on: 0, room: -1, x: 0, y: 0, fuse: 0 } }
     if Bool.not(same_room) {
-        m0
+        m_clear
     } else {
+        m0 = add_cue({ ..m_clear, blast_t: 2, blast_x: bx, blast_y: by }, "bomb")
         offsets = [
             { dx: -1, dy: -1 }, { dx: 0, dy: -1 }, { dx: 1, dy: -1 },
             { dx: -1, dy: 0 }, { dx: 0, dy: 0 }, { dx: 1, dy: 0 },
             { dx: -1, dy: 1 }, { dx: 0, dy: 1 }, { dx: 1, dy: 1 },
         ]
-        List.fold(offsets, m0, |acc, off| {
+        res = List.fold(offsets, { model: m0, hit_ids: [] }, |acc, off| {
             tx = bx + off.dx
             ty = by + off.dy
-            t = tile_at(acc, tx, ty)
+            t = tile_at(acc.model, tx, ty)
             m_wall = if t == 37 { # cracked secret wall '%'
                 m_sec = {
-                    ..acc,
-                    cracked_open: add_unique(acc.cracked_open, acc.room),
-                    secrets: acc.secrets + 1,
-                    score: acc.score + 100,
+                    ..acc.model,
+                    cracked_open: add_unique(acc.model.cracked_open, acc.model.room),
+                    secrets: acc.model.secrets + 1,
+                    score: acc.model.score + 100,
                 }
                 add_cue(update_best(set_banner(m_sec, "SECRET REVEALED!", 6)), "secret")
             } else if t == 116 { # bush
-                cut_bush(acc, tx, ty)
+                cut_bush(acc.model, tx, ty)
             } else {
-                acc
+                acc.model
             }
-            hit_enemies_at(m_wall, tx, ty, 4, m_wall.dir, Bool.True)
+            push_dir = if off.dx > 0 { 1 }
+                else if off.dx < 0 { 3 }
+                else if off.dy > 0 { 2 }
+                else if off.dy < 0 { 0 }
+                else { m_wall.dir }
+            hit_enemies_at_ex(m_wall, tx, ty, 4, push_dir, Bool.True, acc.hit_ids)
         })
+        res.model
     }
 }
 
@@ -1560,6 +1576,13 @@ active_track_name = |m|
     else if m.room >= 4 { "dungeon" }
     else { "overworld" }
 
+active_music_theme : Model -> Str
+active_music_theme = |m|
+    if m.phase == "won" { "harbor" }
+    else if m.room == 7 and m.boss_defeated == 0 { "boss" }
+    else if m.room >= 4 { "cavern" }
+    else { "retro8bit" }
+
 result_outcome : Model -> Str
 result_outcome = |m|
     if m.phase == "won" { "victory" }
@@ -1591,11 +1614,12 @@ records = |m| {
         else if m.room >= 4 { "0.55" }
         else { "0.35" }
     mml = active_mml(m)
+    theme = active_music_theme(m)
     cues = join_strs(List.map(m.audio_cues, |c| "\"${c}\""))
     sc = scene_json_str(m)
     rname = room_name(m.room)
     outcome = result_outcome(m)
-    "{\"phase\":\"${m.phase}\",\"quest\":${i64_str(m.quest)},\"room\":${i64_str(m.room)},\"room_name\":\"${rname}\",\"hp\":${i64_str(m.hp)},\"max_hp\":${i64_str(m.max_hp)},\"rupees\":${i64_str(m.rupees)},\"keys\":${i64_str(m.keys)},\"bombs\":${i64_str(m.bombs)},\"score\":${i64_str(m.score)},\"best_score\":${i64_str(m.best_score)},\"secrets\":${i64_str(m.secrets)},\"ticks\":${i64_str(m.ticks)},\"boss_hp\":${i64_str(m.boss_hp)},\"boss_phase\":${i64_str(m.boss_phase)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"rpg\",\"boss\":${boss_str},\"intensity\":${intensity},\"track\":\"${active_track_name(m)}\",\"mml\":\"${mml}\"},\"audio_cues\":[${cues}],\"scene\":${sc},\"app_result\":{\"app_id\":\"ember-quest\",\"result_kind\":\"score\",\"players\":[\"player\"],\"score\":${i64_str(m.score)},\"outcome\":\"${outcome}\",\"summary\":\"Ember Quest Q${i64_str(m.quest)} ${rname} score ${i64_str(m.score)} (${m.phase})\"}}"
+    "{\"phase\":\"${m.phase}\",\"quest\":${i64_str(m.quest)},\"room\":${i64_str(m.room)},\"room_name\":\"${rname}\",\"hp\":${i64_str(m.hp)},\"max_hp\":${i64_str(m.max_hp)},\"rupees\":${i64_str(m.rupees)},\"keys\":${i64_str(m.keys)},\"bombs\":${i64_str(m.bombs)},\"score\":${i64_str(m.score)},\"best_score\":${i64_str(m.best_score)},\"secrets\":${i64_str(m.secrets)},\"ticks\":${i64_str(m.ticks)},\"boss_hp\":${i64_str(m.boss_hp)},\"boss_phase\":${i64_str(m.boss_phase)},\"mml\":\"${mml}\",\"music\":{\"theme\":\"${theme}\",\"boss\":${boss_str},\"intensity\":${intensity},\"track\":\"${active_track_name(m)}\",\"mml\":\"${mml}\"},\"audio_cues\":[${cues}],\"scene\":${sc},\"app_result\":{\"app_id\":\"ember-quest\",\"result_kind\":\"score\",\"players\":[\"player\"],\"score\":${i64_str(m.score)},\"outcome\":\"${outcome}\",\"summary\":\"Ember Quest Q${i64_str(m.quest)} ${rname} score ${i64_str(m.score)} (${m.phase})\"}}"
 }
 
 ## Stop time.tick subscription while paused, won, lost, or viewing help!
@@ -1625,20 +1649,24 @@ restore = |text|
             } else {
                 fresh = init(0)
                 ph = json_str(doc, "phase")
-                phase = if ph == "paused" or ph == "won" or ph == "lost" { ph } else { "playing" }
+                raw_phase = if ph == "paused" or ph == "won" or ph == "lost" { ph } else { "playing" }
                 quest = clamp_i64(json_i64(doc, "quest", 1), 1, 99)
                 room = clamp_i64(json_i64(doc, "room", 0), 0, 7)
                 max_hp = clamp_i64(json_i64(doc, "max_hp", 6), 4, 12)
                 hp = clamp_i64(json_i64(doc, "hp", max_hp), 0, max_hp)
+                phase = if raw_phase == "playing" and hp == 0 { "lost" } else { raw_phase }
                 bmax = clamp_i64(json_i64(doc, "boss_max_hp", 12), 4, 60)
                 bdef = if json_i64(doc, "boss_defeated", 0) == 1 { 1 } else { 0 }
-                {
+                raw_px = clamp_i64(json_i64(doc, "px", fresh.px), 1, room_w - 2)
+                raw_py = clamp_i64(json_i64(doc, "py", fresh.py), 1, room_h - 2)
+                crown_on = if json_i64(doc, "crown_on", 0) == 1 { 1 } else { 0 }
+                base = {
                     ..fresh,
                     phase: phase,
                     quest: quest,
                     room: room,
-                    px: clamp_i64(json_i64(doc, "px", fresh.px), 1, room_w - 2),
-                    py: clamp_i64(json_i64(doc, "py", fresh.py), 1, room_h - 2),
+                    px: raw_px,
+                    py: raw_py,
                     dir: clamp_i64(json_i64(doc, "dir", 0), 0, 3),
                     hp: hp,
                     max_hp: max_hp,
@@ -1662,13 +1690,18 @@ restore = |text|
                     boss_max_hp: bmax,
                     boss_phase: clamp_i64(json_i64(doc, "boss_phase", 1), 1, 2),
                     boss_defeated: bdef,
-                    crown_on: if json_i64(doc, "crown_on", 0) == 1 { 1 } else { 0 },
+                    crown_on: crown_on,
                     help_open: if json_i64(doc, "help_open", 0) == 1 { 1 } else { 0 },
                     enemies: json_enemies(doc, room, quest, bdef),
                     projs: json_projs(doc),
-                    dyn_pickups: if json_i64(doc, "crown_on", 0) == 1 {
+                    dyn_pickups: if crown_on == 1 {
                         [{ id: 9999, kind: 6, x: 11, y: 5, room: 7, value: 1 }]
                     } else { [] },
+                }
+                if is_solid_for_player(tile_at(base, raw_px, raw_py)) {
+                    { ..base, px: 9, py: 6 }
+                } else {
+                    base
                 }
             }
         }
@@ -1685,24 +1718,30 @@ json_str = |doc, key| match RocJson.get(doc, key) {
     Err(_) => ""
 }
 
+parse_u64_bounded : List(U8), U64, U64 -> Try(U64, {})
+parse_u64_bounded = |bytes, max_div10, max_mod10|
+    if List.is_empty(bytes) {
+        Err({})
+    } else {
+        parsed = List.fold(bytes, { ok: Bool.True, acc: 0.U64 }, |st_acc, b| {
+            if st_acc.ok and b >= 48 and b <= 57 {
+                d = (b - 48).to_u64()
+                if st_acc.acc > max_div10 or (st_acc.acc == max_div10 and d > max_mod10) {
+                    { ok: Bool.False, acc: 0 }
+                } else {
+                    { ok: Bool.True, acc: st_acc.acc * 10 + d }
+                }
+            } else {
+                { ok: Bool.False, acc: 0 }
+            }
+        })
+        if parsed.ok { Ok(parsed.acc) } else { Err({}) }
+    }
+
 parse_u64_val : RocJson -> Try(U64, {})
 parse_u64_val = |v| match RocJson.as_number(v) {
     Err(_) => Err({})
-    Ok(text) => {
-        bytes = Str.to_utf8(text)
-        if List.is_empty(bytes) {
-            Err({})
-        } else {
-            parsed = List.fold(bytes, { ok: Bool.True, acc: 0.U64 }, |st_acc, b| {
-                if st_acc.ok and b >= 48 and b <= 57 {
-                    { ok: Bool.True, acc: st_acc.acc * 10 + (b - 48).to_u64() }
-                } else {
-                    { ok: Bool.False, acc: 0 }
-                }
-            })
-            if parsed.ok { Ok(parsed.acc) } else { Err({}) }
-        }
-    }
+    Ok(text) => parse_u64_bounded(Str.to_utf8(text), 1844674407370955161, 5)
 }
 
 parse_i64_val : RocJson -> Try(I64, {})
@@ -1710,26 +1749,21 @@ parse_i64_val = |v| match RocJson.as_number(v) {
     Err(_) => Err({})
     Ok(text) => {
         bytes = Str.to_utf8(text)
-        if List.is_empty(bytes) {
-            Err({})
-        } else {
-            neg = (List.first(bytes) ?? 0) == 45
-            digits = if neg { List.drop_first(bytes, 1) } else { bytes }
-            if List.is_empty(digits) {
-                Err({})
-            } else {
-                parsed = List.fold(digits, { ok: Bool.True, acc: 0.I64 }, |st_acc, b| {
-                    if st_acc.ok and b >= 48 and b <= 57 {
-                        { ok: Bool.True, acc: st_acc.acc * 10 + (b - 48).to_u64().to_i64_wrap() }
-                    } else {
-                        { ok: Bool.False, acc: 0 }
-                    }
-                })
-                if parsed.ok {
-                    Ok(if neg { 0 - parsed.acc } else { parsed.acc })
+        neg = (List.first(bytes) ?? 0) == 45
+        digits = if neg { List.drop_first(bytes, 1) } else { bytes }
+        if neg {
+            match parse_u64_bounded(digits, 922337203685477580, 8) {
+                Err(_) => Err({})
+                Ok(n) => if n == 9223372036854775808 {
+                    Ok(n.to_i64_wrap())
                 } else {
-                    Err({})
+                    Ok(0 - n.to_i64_wrap())
                 }
+            }
+        } else {
+            match parse_u64_bounded(digits, 922337203685477580, 7) {
+                Err(_) => Err({})
+                Ok(n) => Ok(n.to_i64_wrap())
             }
         }
     }
@@ -2065,14 +2099,14 @@ expect {
     bad = restore("{\"v\":1,\"room\":99,\"px\":999,\"py\":-5,\"hp\":99,\"max_hp\":99,\"bombs\":999}")
     corrupt = restore("{not valid json")
     m1.room == 4 and m1.px == 7 and m1.py == 5 and m1.hp == 5 and m1.max_hp == 8 and m1.rupees == 42 and m1.keys == 2 and m1.best_score == 500 and list_has(m1.switches, 4)
-        and bad.room == 7 and bad.px == 18 and bad.py == 1 and bad.max_hp == 12 and bad.hp == 12 and bad.bombs == 20
+        and bad.room == 7 and bad.px == 9 and bad.py == 6 and bad.max_hp == 12 and bad.hp == 12 and bad.bombs == 20
         and corrupt.room == 0 and corrupt.phase == "playing"
 }
 
 # Oracle 32: records JSON includes M2 music/mml/audio_cues/scene and app_result
 expect {
     rec = records({ ..init(1), room: 7 })
-    Str.contains(rec, "\"theme\":\"rpg\"")
+    Str.contains(rec, "\"theme\":\"boss\"")
         and Str.contains(rec, "\"boss\":true")
         and Str.contains(rec, "\"mml\":")
         and Str.contains(rec, "\"audio_cues\":")
@@ -2104,3 +2138,108 @@ expect {
     vc = active_track_name({ ..init(1), phase: "won" })
     ow == "overworld" and dg == "dungeon" and bs == "boss" and vc == "victory"
 }
+
+# Oracle 36: Overflow-safe restore() handles U64/I64 boundary & 30-digit integers cleanly
+expect {
+    r_u64max = restore("{\"v\":1,\"rng\":18446744073709551615,\"score\":18446744073709551615,\"room\":18446744073709551615,\"switches\":[18446744073709551615]}")
+    r_u64over = restore("{\"v\":1,\"rng\":18446744073709551616,\"room\":18446744073709551616}")
+    r_i64max_p1 = restore("{\"v\":1,\"score\":9223372036854775808}")
+    r_i64min = restore("{\"v\":1,\"score\":-9223372036854775808,\"switches\":[-9223372036854775808],\"enemies\":[[-9223372036854775808,0,5,5,2,2,0,1,0,0]]}")
+    r_i64min_m1 = restore("{\"v\":1,\"score\":-9223372036854775809}")
+    r_huge = restore("{\"v\":1,\"rng\":999999999999999999999999999999,\"score\":999999999999999999999999999999,\"hp\":-999999999999999999999999999999}")
+    r_ver_over = restore("{\"v\":18446744073709551615}")
+    enemy_id_ok = match List.first(r_i64min.enemies) {
+        Ok(e) => e.id == -9223372036854775808
+        Err(_) => Bool.False
+    }
+    r_u64max.rng == 18446744073709551615 and r_u64max.score == 0 and r_u64max.room == 0 and List.is_empty(r_u64max.switches)
+        and r_u64over.rng == (init(0)).rng and r_u64over.room == 0
+        and r_i64max_p1.score == 0
+        and r_i64min.score == 0 and list_has(r_i64min.switches, -9223372036854775808) and enemy_id_ok
+        and r_i64min_m1.score == 0
+        and r_huge.rng == (init(0)).rng and r_huge.score == 0 and r_huge.hp == 6
+        and r_ver_over.room == 0 and r_ver_over.phase == "playing"
+}
+
+# Oracle 37: Single bomb deals at most 4 dmg per enemy (no multi-hit) and knocks radially away from bomb
+expect {
+    boss_e = { id: 70, kind: 4, x: 11, y: 5, hp: 12, max_hp: 12, dir: 3, cd: 20, stun: 5, tele: 0 }
+    me0 = { ..init(1), room: 7, px: 11, py: 5, dir: 1, iframe: 10, bombs: 4, boss_hp: 12, boss_max_hp: 12, enemies: [boss_e] }
+    me1 = update(me0, 0, "e")
+    me2 = step_tick(step_tick(step_tick(me1)))
+    boss_east_ok = match List.first(me2.enemies) {
+        Ok(b) => b.hp == 8 and b.x == 10 and b.y == 5
+        Err(_) => Bool.False
+    }
+    boss_s = { id: 70, kind: 4, x: 12, y: 5, hp: 12, max_hp: 12, dir: 3, cd: 20, stun: 5, tele: 0 }
+    ms0 = { ..init(1), room: 7, px: 12, py: 4, dir: 2, iframe: 10, bombs: 4, boss_hp: 12, boss_max_hp: 12, enemies: [boss_s] }
+    ms1 = update(ms0, 0, "e")
+    ms2 = step_tick(step_tick(step_tick(ms1)))
+    boss_south_ok = match List.first(ms2.enemies) {
+        Ok(b) => b.hp == 8 and b.x == 12 and b.y == 6
+        Err(_) => Bool.False
+    }
+    knight_q2 = { id: 50, kind: 2, x: 10, y: 5, hp: 5, max_hp: 5, dir: 3, cd: 20, stun: 5, tele: 0 }
+    mk0 = { ..init(1), room: 5, px: 10, py: 5, dir: 1, iframe: 10, bombs: 4, enemies: [knight_q2] }
+    mk1 = update(mk0, 0, "e")
+    mk2 = step_tick(step_tick(step_tick(mk1)))
+    knight_ok = match List.first(mk2.enemies) {
+        Ok(k) => k.hp == 1 and k.x == 9 and k.y == 5
+        Err(_) => Bool.False
+    }
+    boss_east_ok and me2.boss_hp == 8 and me2.boss_phase == 1 and me2.boss_defeated == 0
+        and boss_south_ok and ms2.boss_hp == 8 and ms2.boss_phase == 1 and ms2.boss_defeated == 0
+        and knight_ok
+}
+
+# Oracle 38: records.music.theme always emits a valid community/audio.mjs MUSIC_THEMES value
+expect {
+    valid = ["harbor", "arcade", "cavern", "parlor", "synthwave", "tactics", "boss", "retro8bit"]
+    t_ow = active_music_theme({ ..init(1), room: 0 })
+    t_dg = active_music_theme({ ..init(1), room: 4 })
+    t_bs = active_music_theme({ ..init(1), room: 7, boss_defeated: 0 })
+    t_vc = active_music_theme({ ..init(1), phase: "won" })
+    List.any(valid, |v| v == t_ow)
+        and List.any(valid, |v| v == t_dg)
+        and List.any(valid, |v| v == t_bs)
+        and List.any(valid, |v| v == t_vc)
+}
+
+# Oracle 39: Pause/help symmetry and r/Enter ignored while help overlay is open
+expect {
+    m0 = { ..init(1), room: 4, score: 500, best_score: 500 }
+    mp = update(m0, 0, "p")
+    mph = update(mp, 0, "h")
+    mphp = update(mph, 0, "p")
+    mh = update(m0, 0, "h")
+    mhr = update(mh, 0, "r")
+    mw = { ..init(1), phase: "won", help_open: 1, quest: 1, score: 1000, best_score: 1000 }
+    mwr = update(mw, 0, "r")
+    mwe = update(mw, 0, "\r")
+    mphp.phase == "playing" and mphp.help_open == 0 and Str.contains(wants(mphp), "time.tick:300")
+        and mhr.room == 4 and mhr.score == 500 and mhr.help_open == 1
+        and mwr.phase == "won" and mwr.quest == 1
+        and mwe.phase == "won" and mwe.quest == 1
+}
+
+# Oracle 40: restore() normalizes hp==0 playing to lost and resets solid-tile spawns to (9,6)
+expect {
+    z = restore("{\"v\":1,\"phase\":\"playing\",\"hp\":0,\"max_hp\":6}")
+    water = restore("{\"v\":1,\"room\":2,\"px\":6,\"py\":6}")
+    gate_open = restore("{\"v\":1,\"room\":2,\"px\":5,\"py\":2,\"switches\":[2]}")
+    z.phase == "lost" and z.hp == 0 and Str.contains(wants(z), "\"subscribe\":[]")
+        and water.room == 2 and water.px == 9 and water.py == 6
+        and gate_open.room == 2 and gate_open.px == 5 and gate_open.py == 2
+}
+
+# Oracle 41: Cross-room bomb detonation clears bomb without cue or blast bleed into new room
+expect {
+    m0 = { ..init(1), room: 0, px: 17, py: 5, dir: 1, bombs: 4 }
+    m1 = update(m0, 0, "e")
+    m2 = update(update(m1, 0, "d"), 0, "d")
+    m3 = step_tick(step_tick(step_tick(m2)))
+    m2.room == 1 and m3.room == 1 and m3.bomb.on == 0 and m3.blast_t == 0
+        and Bool.not(List.any(m3.audio_cues, |c| c == "bomb"))
+        and Bool.not(Str.contains(view(m3), "***"))
+}
+
