@@ -6,6 +6,10 @@
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 use id_sync::announcement::{
     Announcement, MAX_LIFETIME_SECONDS, Occupancy, SignedAnnouncement, Subject, Visibility,
 };
@@ -26,7 +30,7 @@ fn make_announcement(
     issued_at: u64,
     lifetime: u64,
     seq: u64,
-) -> SignedAnnouncement {
+) -> Result<SignedAnnouncement, TestCaseError> {
     let world_id = world_key.verifying_key().to_bytes();
     let ann = Announcement {
         world_id,
@@ -44,7 +48,8 @@ fn make_announcement(
         seq,
         facts_hash: None,
     };
-    SignedAnnouncement::sign(world_key, ann).expect("valid signed announcement")
+    SignedAnnouncement::sign(world_key, ann)
+        .map_err(failed("valid signed announcement"))
 }
 
 proptest! {
@@ -60,28 +65,28 @@ proptest! {
         let reg_key = SigningKey::from_bytes(&reg_seed);
         let world_key = SigningKey::from_bytes(&world_seed);
         let world_id = world_key.verifying_key().to_bytes();
-        let ann = make_announcement(&world_key, &name, Occupancy::HasRoom, issued_at, lifetime, 1);
+        let ann = make_announcement(&world_key, &name, Occupancy::HasRoom, issued_at, lifetime, 1)?;
 
-        let mut reg = Registry::new(reg_key.clone(), "open test policy").expect("new registry");
-        let seq1 = reg.include(ann, issued_at).expect("include world");
+        let mut reg = Registry::new(reg_key.clone(), "open test policy").map_err(failed("new registry"))?;
+        let seq1 = reg.include(ann, issued_at).map_err(failed("include world"))?;
         prop_assert_eq!(seq1, 1);
 
-        let published = reg.publish(issued_at).expect("publish list");
+        let published = reg.publish(issued_at).map_err(failed("publish list"))?;
         prop_assert!(published.verify().is_ok());
         prop_assert!(published.verify_from(&reg.registry_key()).is_ok());
         prop_assert!(published.list.entry(&world_id).is_some());
         prop_assert!(published.list.tombstone(&world_id).is_none());
 
         // Wire round-trip preserves exact signed list.
-        let bytes = published.to_bytes().expect("encode list");
-        let decoded = SignedRegistryList::from_bytes(&bytes).expect("decode list");
+        let bytes = published.to_bytes().map_err(failed("encode list"))?;
+        let decoded = SignedRegistryList::from_bytes(&bytes).map_err(failed("decode list"))?;
         prop_assert_eq!(&decoded, &published);
 
         // Resume preserves state and advances sequence on delist.
-        let mut resumed = Registry::resume(reg_key, &decoded).expect("resume registry");
-        let seq2 = resumed.delist(world_id, &reason, issued_at + 1).expect("delist world");
+        let mut resumed = Registry::resume(reg_key, &decoded).map_err(failed("resume registry"))?;
+        let seq2 = resumed.delist(world_id, &reason, issued_at + 1).map_err(failed("delist world"))?;
         prop_assert!(seq2 > seq1);
-        let published2 = resumed.publish(issued_at + 1).expect("publish after delist");
+        let published2 = resumed.publish(issued_at + 1).map_err(failed("publish after delist"))?;
         prop_assert!(published2.list.entry(&world_id).is_none());
         prop_assert!(published2.list.tombstone(&world_id).is_some());
     }
@@ -101,19 +106,19 @@ proptest! {
         let world_key = SigningKey::from_bytes(&world_seed);
         let world_id = world_key.verifying_key().to_bytes();
 
-        let ann1 = make_announcement(&world_key, &name, Occupancy::HasRoom, issued_at, lifetime, 1);
-        let ann2 = make_announcement(&world_key, &name, Occupancy::NearFull, issued_at + 10, lifetime, 2);
+        let ann1 = make_announcement(&world_key, &name, Occupancy::HasRoom, issued_at, lifetime, 1)?;
+        let ann2 = make_announcement(&world_key, &name, Occupancy::NearFull, issued_at + 10, lifetime, 2)?;
 
-        let mut reg1 = Registry::new(reg1_key, "policy one").expect("reg1");
-        reg1.include(ann1.clone(), issued_at).expect("include ann1");
-        let list1_v1 = reg1.publish(issued_at).expect("publish reg1 v1");
-        reg1.include(ann2, issued_at + 10).expect("include ann2");
-        let list1_v2 = reg1.publish(issued_at + 10).expect("publish reg1 v2");
+        let mut reg1 = Registry::new(reg1_key, "policy one").map_err(failed("reg1"))?;
+        reg1.include(ann1.clone(), issued_at).map_err(failed("include ann1"))?;
+        let list1_v1 = reg1.publish(issued_at).map_err(failed("publish reg1 v1"))?;
+        reg1.include(ann2, issued_at + 10).map_err(failed("include ann2"))?;
+        let list1_v2 = reg1.publish(issued_at + 10).map_err(failed("publish reg1 v2"))?;
 
-        let mut reg2 = Registry::new(reg2_key, "policy two").expect("reg2");
-        reg2.include(ann1, issued_at).expect("include reg2");
-        reg2.delist(world_id, "policy violation", issued_at + 5).expect("delist reg2");
-        let list2 = reg2.publish(issued_at + 10).expect("publish reg2");
+        let mut reg2 = Registry::new(reg2_key, "policy two").map_err(failed("reg2"))?;
+        reg2.include(ann1, issued_at).map_err(failed("include reg2"))?;
+        reg2.delist(world_id, "policy violation", issued_at + 5).map_err(failed("delist reg2"))?;
+        let list2 = reg2.publish(issued_at + 10).map_err(failed("publish reg2"))?;
 
         let now = issued_at + 15;
         let bound = staleness_bound(&list1_v2.list);
@@ -152,7 +157,7 @@ proptest! {
 
         // SignalLists computes curators, history, and monotonic continuity.
         let history_lists = vec![list1_v1, list1_v2, list2];
-        let sig_lists = SignalLists::verified(&history_lists).expect("verify signal lists");
+        let sig_lists = SignalLists::verified(&history_lists).map_err(failed("verify signal lists"))?;
         let sigs = sig_lists.signals(&world_id, now);
         prop_assert_eq!(sigs.world_id, world_id);
         prop_assert_eq!(sigs.curators.len(), 1);

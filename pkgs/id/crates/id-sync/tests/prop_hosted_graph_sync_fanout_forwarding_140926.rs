@@ -6,6 +6,10 @@ use id_sync::host::{Availability, EnvelopeReceived};
 use id_sync::hosted_graph_sync::HostedGraphSyncCoordinator;
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -50,10 +54,10 @@ proptest! {
             FanoutCollector::new("local".to_owned(), local_items.clone(), t0, t0 + 100);
         ok_collector
             .plan("peer-a", vec!["local".to_owned(), "peer-a".to_owned()])
-            .expect("plan peer-a");
+            .map_err(failed("plan peer-a"))?;
         ok_collector
             .record_answer("peer-a", remote_items, "sig-peer-a".to_owned(), None, t0 + 10)
-            .expect("record answer");
+            .map_err(failed("record answer"))?;
         let complete = ok_collector.finish();
         prop_assert_eq!(complete.completeness, Some(Completeness::Complete));
 
@@ -61,10 +65,10 @@ proptest! {
             FanoutCollector::new("local".to_owned(), local_items, t0, t0 + 100);
         partial_collector
             .plan("peer-b", vec!["local".to_owned(), "peer-b".to_owned()])
-            .expect("plan peer-b");
+            .map_err(failed("plan peer-b"))?;
         partial_collector
             .record_status("peer-b", HopStatus::Timeout, t0 + 100)
-            .expect("record timeout");
+            .map_err(failed("record timeout"))?;
         let partial = partial_collector.finish();
         prop_assert_eq!(partial.completeness, Some(Completeness::Partial));
         prop_assert!(HopStatus::Timeout.leaves_partial());

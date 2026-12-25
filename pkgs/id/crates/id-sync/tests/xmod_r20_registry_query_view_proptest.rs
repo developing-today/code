@@ -10,6 +10,10 @@ use id_sync::registry_query::{Standing, attributed_search, list_freshness};
 use id_sync::registry_view::{RegistryFilter, SHORT_ID_CHARS, normalized_name, query};
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 fn make_signed_world(
     world_key: &SigningKey,
     name: String,
@@ -18,7 +22,7 @@ fn make_signed_world(
     issued_at: u64,
     lifetime: u64,
     seq: u64,
-) -> SignedAnnouncement {
+) -> Result<SignedAnnouncement, TestCaseError> {
     let ann = Announcement {
         world_id: world_key.verifying_key().to_bytes(),
         name,
@@ -35,7 +39,8 @@ fn make_signed_world(
         seq,
         facts_hash: None,
     };
-    SignedAnnouncement::sign(world_key, ann).expect("valid listed announcement signs")
+    SignedAnnouncement::sign(world_key, ann)
+        .map_err(failed("valid listed announcement signs"))
 }
 
 proptest! {
@@ -53,23 +58,23 @@ proptest! {
         let world_key = SigningKey::from_bytes(&world_seed);
         let world_id = world_key.verifying_key().to_bytes();
 
-        let mut reg = Registry::new(reg_key.clone(), "open test policy").expect("Registry::new succeeds");
-        let signed = make_signed_world(&world_key, name, tag, Occupancy::HasRoom, issued_at, lifetime, seq);
-        reg.include(signed, issued_at).expect("include succeeds");
+        let mut reg = Registry::new(reg_key.clone(), "open test policy").map_err(failed("Registry::new succeeds"))?;
+        let signed = make_signed_world(&world_key, name, tag, Occupancy::HasRoom, issued_at, lifetime, seq)?;
+        reg.include(signed, issued_at).map_err(failed("include succeeds"))?;
 
-        let published = reg.publish(issued_at).expect("publish succeeds");
+        let published = reg.publish(issued_at).map_err(failed("publish succeeds"))?;
         prop_assert!(published.verify().is_ok());
         prop_assert!(published.verify_from(&reg.registry_key()).is_ok());
         prop_assert!(published.list.entry(&world_id).is_some());
         prop_assert!(published.list.tombstone(&world_id).is_none());
 
-        let bytes = published.to_bytes().expect("to_bytes succeeds");
-        let decoded = SignedRegistryList::from_bytes(&bytes).expect("from_bytes round-trips");
+        let bytes = published.to_bytes().map_err(failed("to_bytes succeeds"))?;
+        let decoded = SignedRegistryList::from_bytes(&bytes).map_err(failed("from_bytes round-trips"))?;
         prop_assert_eq!(decoded, published);
 
         reg.delist(world_id, "policy test removal", issued_at + 1)
-            .expect("delist succeeds");
-        let after_delist = reg.publish(issued_at + 1).expect("second publish succeeds");
+            .map_err(failed("delist succeeds"))?;
+        let after_delist = reg.publish(issued_at + 1).map_err(failed("second publish succeeds"))?;
         prop_assert!(after_delist.list.entry(&world_id).is_none());
         prop_assert!(after_delist.list.tombstone(&world_id).is_some());
     }
@@ -95,17 +100,17 @@ proptest! {
         let seq_high = seq_low + seq_bump;
         let now = issued_at + age_delta;
 
-        let mut reg_a = Registry::new(reg_a_key, "registry A").expect("reg_a");
-        let mut reg_b = Registry::new(reg_b_key, "registry B").expect("reg_b");
+        let mut reg_a = Registry::new(reg_a_key, "registry A").map_err(failed("reg_a"))?;
+        let mut reg_b = Registry::new(reg_b_key, "registry B").map_err(failed("reg_b"))?;
 
-        let ann_low = make_signed_world(&world_key, name.clone(), tag.clone(), Occupancy::HasRoom, issued_at, 3600, seq_low);
-        let ann_high = make_signed_world(&world_key, name.clone(), tag.clone(), Occupancy::NearFull, issued_at, 3600, seq_high);
+        let ann_low = make_signed_world(&world_key, name.clone(), tag.clone(), Occupancy::HasRoom, issued_at, 3600, seq_low)?;
+        let ann_high = make_signed_world(&world_key, name.clone(), tag.clone(), Occupancy::NearFull, issued_at, 3600, seq_high)?;
 
-        reg_a.include(ann_low, issued_at).expect("reg_a include");
-        reg_b.include(ann_high, issued_at).expect("reg_b include");
+        reg_a.include(ann_low, issued_at).map_err(failed("reg_a include"))?;
+        reg_b.include(ann_high, issued_at).map_err(failed("reg_b include"))?;
 
-        let list_a = reg_a.publish(now).expect("publish A");
-        let list_b = reg_b.publish(now).expect("publish B");
+        let list_a = reg_a.publish(now).map_err(failed("publish A"))?;
+        let list_b = reg_b.publish(now).map_err(failed("publish B"))?;
 
         prop_assert!(list_freshness(&list_a, now).is_ok());
         prop_assert!(list_freshness(&list_b, now).is_ok());
