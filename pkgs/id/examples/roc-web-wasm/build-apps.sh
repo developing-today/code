@@ -4,6 +4,7 @@
 #
 # Scans `../../apps/*/web/build.sh` automatically (supporting all 41+ apps
 # as they are added), or builds only the app IDs passed as arguments.
+# Builds run ID_WEB_BUILD_JOBS at a time (default: the number of CPUs).
 #
 # ABI reference: staged `.wasm` modules target `./platform.roc` and `./ABI.md`
 # (`web_*` ABI v1, 14 exports + linear memory, `web_abi_version() -> 1`) linked
@@ -68,26 +69,60 @@ build_one() (
   exit "$status"
 )
 
-built=0
-failed=()
+# Apps build in parallel: each writes only inside its own web/ directory,
+# and the Roc cache is safe to share (roc-check-apps.sh does the same).
+# A serial catalog of 377 apps no longer fits the hosted CI job.
+jobs=${ID_WEB_BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || {
+  echo "Invalid ID_WEB_BUILD_JOBS" >&2
+  exit 2
+}
+logs=$(mktemp -d)
+trap 'rm -rf "$logs"' EXIT
+
+stage_one() {
+  local app=$1 wasm_out="../../apps/$1/web/$1-web.wasm"
+  if build_one "$app" >"$logs/$app.log" 2>&1; then
+    if [ -f "$wasm_out" ]; then
+      cp "$wasm_out" "web/apps/${app}-web.wasm"
+      echo ok >"$logs/$app.status"
+    else
+      echo "WARN: $app built without producing $wasm_out" >>"$logs/$app.log"
+      echo failed >"$logs/$app.status"
+    fi
+  else
+    echo "WARN: failed to build $app" >>"$logs/$app.log"
+    echo failed >"$logs/$app.status"
+  fi
+  echo "=== Built $app for roc-web-wasm ($(cat "$logs/$app.status")) ==="
+}
+
+queued=()
+running=0
 for app in "${apps[@]}"; do
   build_script="../../apps/$app/web/build.sh"
   if [ ! -f "$build_script" ]; then
     echo "=== Skipping $app (no web/build.sh) ==="
     continue
   fi
-  echo "=== Building $app for roc-web-wasm ==="
-  if build_one "$app"; then
-    wasm_out="../../apps/$app/web/${app}-web.wasm"
-    if [ -f "$wasm_out" ]; then
-      cp "$wasm_out" "web/apps/${app}-web.wasm"
-      built=$((built + 1))
-    else
-      echo "WARN: $app built without producing $wasm_out" >&2
-      failed+=("$app")
-    fi
+  queued+=("$app")
+  if ((running >= jobs)); then
+    wait -n || true
+    running=$((running - 1))
+  fi
+  stage_one "$app" &
+  running=$((running + 1))
+done
+wait || true
+
+built=0
+failed=()
+for app in "${queued[@]}"; do
+  if [[ $(cat "$logs/$app.status" 2>/dev/null) == ok ]]; then
+    built=$((built + 1))
   else
-    echo "WARN: failed to build $app" >&2
+    echo "=== Log for $app ===" >&2
+    cat "$logs/$app.log" >&2 2>/dev/null || true
     failed+=("$app")
   fi
 done

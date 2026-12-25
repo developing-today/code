@@ -33,4 +33,14 @@ if run; then exit 1; fi
 [[ $(wc -l <"$app/attempts") -eq 3 ]]
 [[ ! -e "$web/web/apps/sample-web.wasm" ]]
 if ID_WEB_BUILD_SECONDS=0 run; then exit 1; fi
+# Parallel builds: a failure leaves the other apps staged and is reported.
+other="$root/apps/other/web"
+mkdir -p "$other"
+echo 'sleep 1; echo ok > sample-web.wasm' >"$app/build.sh"
+echo 'sleep 1; exit 3' >"$other/build.sh"
+export ID_WEB_BUILD_SECONDS=30
+if ID_WEB_BUILD_JOBS=2 bash "$web/build-apps.sh" sample other >"$root/par.log" 2>&1; then exit 1; fi
+grep -qx ok "$web/web/apps/sample-web.wasm"
+grep -q "Failed apps (1): other" "$root/par.log"
+if ID_WEB_BUILD_JOBS=0 bash "$web/build-apps.sh" sample 2>/dev/null; then exit 1; fi
 echo "Catalog deadline checks passed"
