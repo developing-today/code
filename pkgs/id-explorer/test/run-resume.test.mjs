@@ -197,3 +197,17 @@ test("Oracle: disabling sync stops future starts, batches and verification witho
   assert.equal((await client.deleteRun(header.runId)).ok, true);
   assert.deepEqual(sent, [["POST", "frames"], ["DELETE", header.runId]]);
 });
+
+test("Oracle: re-enabling sync cannot upload local-only history or another player's bundle", async () => {
+  const client = createRunSyncClient({
+    ownerId: () => owner, requireOwner: true, canUpload: () => true,
+    fetchFn: async () => assert.fail("the private replay left this device"),
+  });
+  for (const saved of [
+    { ...header, consent: { privateArchive: false, publicGraph: true } },
+    { ...header, consent: undefined },
+    { ...header, participants: [{ seat: 1, playerId: other }] },
+  ]) {
+    assert.deepEqual(await client.uploadBundle({ header: saved, frames }), { skipped: true });
+  }
+});

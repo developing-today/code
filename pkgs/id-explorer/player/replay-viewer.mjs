@@ -706,6 +706,10 @@ export function createRunSyncClient({
     async uploadBundle(bundle, opts = {}) {
       const expectedOwner = ownerId();
       const { header, frames } = bundle;
+      // The verifier can display a local-only export or another player's
+      // replay. Re-enabling sync later must not upload either as this owner.
+      if (requireOwner && (!expectedOwner || header.participants?.[0]?.playerId !== expectedOwner ||
+          header.consent?.privateArchive !== true)) return { skipped: true };
       // RunSession exports cumulative offline state. The original /start
       // may have been online before a later frame was recorded offline.
       const resumeOffline = expectedOwner && header.offline === true && frames.some(f => f.offline === true);
