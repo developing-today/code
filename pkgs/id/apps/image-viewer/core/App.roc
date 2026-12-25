@@ -107,7 +107,7 @@ update = |model, _pid, raw_ev| {
     match List.first(tokens) {
         Err(_) => model
         Ok(head_bytes) => {
-            cmd = RocText.text_of(lowercase_bytes(strip_leading_slash(head_bytes)))
+            cmd = RocText.text_of(RocText.lowercase_bytes(strip_leading_slash(head_bytes)))
             arg0 = token_str_at(tokens, 1)
             arg0_low = lowercase_ascii(arg0)
             if ch_is_challenge_cmd(cmd, model) {
@@ -397,7 +397,7 @@ exceeds_pixel_ceiling = |w, h| {
 
 verify_mime_magic : Str, List(U8) -> Str
 verify_mime_magic = |mime_lower, header_bytes| {
-    lower = lowercase_bytes(header_bytes)
+    lower = RocText.lowercase_bytes(header_bytes)
     if is_html_spoof(lower) {
         ""
     } else if mime_lower == "image/png" {
@@ -1091,10 +1091,7 @@ bytes_match_at = |hay, needle, pos, i, nlen| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 parse_i64_or : Str, I64 -> I64
 parse_i64_or = |s, fallback| {
@@ -1126,7 +1123,6 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
         }
     }
 }
-
 
 json_i64_or : RocJson, Str, I64 -> I64
 json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {

@@ -1071,7 +1071,7 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            cmd: RocText.text_of(RocText.lowercase_bytes(cmd_clean)),
             rest: RocText.text_of(rest_bytes),
         }
     }
@@ -1144,9 +1144,6 @@ trim_end_idx = |bytes, end| {
         if b == 32 or b == 9 or b == 10 or b == 13 { trim_end_idx(bytes, end - 1) } else { end }
     }
 }
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
