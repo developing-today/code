@@ -103,10 +103,10 @@ proptest! {
             );
             if exp.admitted_at < suspected_from {
                 prop_assert_eq!(exp.window, Window::Prior);
-                prop_assert!(matches!(exp.status, RecordStatus::Flagged { .. }));
+                prop_assert!(matches!(exp.status, RecordStatus::Flagged { .. }), "expected RecordStatus::Flagged");
             } else {
                 prop_assert_eq!(exp.window, Window::Suspect);
-                prop_assert!(matches!(exp.status, RecordStatus::Quarantined { .. }));
+                prop_assert!(matches!(exp.status, RecordStatus::Quarantined { .. }), "expected RecordStatus::Quarantined");
             }
         }
 

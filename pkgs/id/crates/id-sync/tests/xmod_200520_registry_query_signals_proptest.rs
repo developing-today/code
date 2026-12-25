@@ -220,9 +220,9 @@ proptest! {
         prop_assert_eq!(rows.len(), 1);
         let b_standing = &rows[0].attribution[1].1;
         if relist_b {
-            prop_assert!(matches!(b_standing, Standing::Listed { seq, .. } if *seq == seq_relist));
+            prop_assert!(matches!(b_standing, Standing::Listed { seq, .. } if *seq == seq_relist), "expected Standing::Listed");
         } else {
-            prop_assert!(matches!(b_standing, Standing::Delisted { reason, .. } if reason == "offline"));
+            prop_assert!(matches!(b_standing, Standing::Delisted { reason, .. } if reason == "offline"), "expected Standing::Delisted");
         }
 
         // Cross-check with SignalLists over full history
@@ -238,9 +238,9 @@ proptest! {
             .expect("registry b history");
         prop_assert_eq!(b_hist.relisted(), relist_b);
         if relist_b {
-            prop_assert!(matches!(b_hist.current(), Some(HistoryState::Listed { .. })));
+            prop_assert!(matches!(b_hist.current(), Some(HistoryState::Listed { .. })), "expected Some");
         } else {
-            prop_assert!(matches!(b_hist.current(), Some(HistoryState::Delisted { .. })));
+            prop_assert!(matches!(b_hist.current(), Some(HistoryState::Delisted { .. })), "expected Some");
         }
     }
 

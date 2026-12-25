@@ -98,7 +98,7 @@ proptest! {
             prop_assert_eq!(page.is_empty(), page.objects == 0);
 
             if let Some(cap) = page.capped_by {
-                prop_assert!(matches!(cap, FetchCap::Objects | FetchCap::Bytes));
+                prop_assert!(matches!(cap, FetchCap::Objects | FetchCap::Bytes), "expected FetchCap::Objects");
                 prop_assert!(page.objects > 0);
             }
 

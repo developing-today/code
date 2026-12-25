@@ -113,7 +113,7 @@ proptest! {
         prop_assert!(matches!(
             reg.apply_revocation(bad_rev),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected Err(RevocationError::InvertedInterval)");
 
         let rev = RevocationRecord {
             record_id: "rev-1".to_owned(),
@@ -130,11 +130,11 @@ proptest! {
         prop_assert!(matches!(
             reg.find_record("rec-before").unwrap().status,
             RecordStatus::Flagged { .. }
-        ));
+        ), "expected RecordStatus::Flagged");
         prop_assert!(matches!(
             reg.find_record("rec-after").unwrap().status,
             RecordStatus::Quarantined { .. }
-        ));
+        ), "expected RecordStatus::Quarantined");
         prop_assert_eq!(
             reg.find_record("rec-other").unwrap().status,
             RecordStatus::Accepted

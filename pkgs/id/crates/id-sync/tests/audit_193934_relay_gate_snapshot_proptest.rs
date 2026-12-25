@@ -177,7 +177,7 @@ proptest! {
         prop_assert!(matches!(
             serving.begin_owner_fetch("owner-audit"),
             Err(ServingRefusal::OwnerConcurrencyExceeded { .. })
-        ));
+        ), "expected Err(ServingRefusal::OwnerConcurrencyExceeded)");
         for _ in 0..max_conc {
             serving.end_owner_fetch("owner-audit");
         }

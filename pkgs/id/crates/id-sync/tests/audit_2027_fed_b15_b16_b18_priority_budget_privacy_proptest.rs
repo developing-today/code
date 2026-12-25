@@ -303,7 +303,7 @@ proptest! {
         prop_assert!(matches!(
             PrivacyPolicy::new(bad_scopes),
             Err(PolicyError::RetentionAboveCeiling { .. })
-        ));
+        ), "expected Err(PolicyError::RetentionAboveCeiling)");
 
         // Valid policy with Accepted decision and all fields.
         let mut scopes = BTreeMap::new();

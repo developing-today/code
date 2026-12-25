@@ -112,7 +112,7 @@ proptest! {
 
         // Duplicate extension kind refuses lookup with Malformed.
         frame.extensions.push((ext_kind, val_b));
-        prop_assert!(matches!(frame.extension(ext_kind), Err(FrameError::Malformed(_))));
+        prop_assert!(matches!(frame.extension(ext_kind), Err(FrameError::Malformed(_))), "expected Err(FrameError::Malformed)");
 
         // Extension kind 0x0000 refuses encode with ReservedExtension.
         frame.extensions = vec![(0, vec![1, 2, 3])];

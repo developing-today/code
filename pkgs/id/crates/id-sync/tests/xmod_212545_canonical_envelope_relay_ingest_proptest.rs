@@ -42,7 +42,7 @@ proptest! {
 
         let mut trailing = encoded;
         trailing.push(extra_byte);
-        prop_assert!(matches!(ReplyRouteV1::decode(&trailing), Err(EnvelopeError::Malformed(_))));
+        prop_assert!(matches!(ReplyRouteV1::decode(&trailing), Err(EnvelopeError::Malformed(_))), "expected Err(EnvelopeError::Malformed)");
     }
 
     #[test]

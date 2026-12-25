@@ -171,7 +171,7 @@ proptest! {
         // Tampering with the second event's prev digest breaks chain verification.
         let mut tampered = gate.log().events().to_vec();
         tampered[1].prev[0] ^= 0x01;
-        prop_assert!(matches!(verify_chain(&tampered), Err(ChainError::Link { index: 1, .. })));
+        prop_assert!(matches!(verify_chain(&tampered), Err(ChainError::Link { index: 1, .. })), "expected Err(ChainError::Link)");
 
         // Tampering with sequence breaks chain verification.
         let mut bad_seq = gate.log().events().to_vec();
@@ -179,7 +179,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&bad_seq),
             Err(ChainError::Sequence { index: 0, .. })
-        ));
+        ), "expected Err(ChainError::Sequence)");
     }
 
     #[test]
@@ -224,7 +224,7 @@ proptest! {
         prop_assert!(matches!(
             store.ingest(IngressPath::Local, &env_base, 100),
             Ok(IngestOutcome::Admitted { .. })
-        ));
+        ), "expected Ok(IngestOutcome::Admitted)");
 
         let left_hdr = VersionHeader {
             object_id: obj_a,
@@ -236,7 +236,7 @@ proptest! {
         prop_assert!(matches!(
             store.ingest(IngressPath::Remote, &env_left, 101),
             Ok(IngestOutcome::Admitted { .. })
-        ));
+        ), "expected Ok(IngestOutcome::Admitted)");
 
         // Concurrent sibling version sharing ev_base triggers a ConflictReported outcome.
         let right_hdr = VersionHeader {
@@ -249,7 +249,7 @@ proptest! {
         let outcome = store
             .ingest(IngressPath::Remote, &env_right, 102)
             .expect("concurrent fork produces conflict report");
-        prop_assert!(matches!(outcome, IngestOutcome::ConflictReported { .. }));
+        prop_assert!(matches!(outcome, IngestOutcome::ConflictReported { .. }), "expected IngestOutcome::ConflictReported");
         prop_assert!(store.is_diverged(&obj_a));
         prop_assert!(store.open_report(&obj_a).is_some());
         prop_assert_eq!(store.open_report_count(), 1);
@@ -265,7 +265,7 @@ proptest! {
         prop_assert!(matches!(
             store.ingest(IngressPath::Remote, &env_other, 103),
             Ok(IngestOutcome::Admitted { .. })
-        ));
+        ), "expected Ok(IngestOutcome::Admitted)");
         prop_assert!(!store.is_diverged(&obj_b));
     }
 }

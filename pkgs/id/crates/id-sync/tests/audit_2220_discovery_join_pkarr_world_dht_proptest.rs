@@ -44,10 +44,10 @@ proptest! {
 
         let (route, disclosure) = route_for(&ann, &cfg);
         if require_relay {
-            prop_assert!(matches!(route, JoinRoute::RelayOnly { .. }));
+            prop_assert!(matches!(route, JoinRoute::RelayOnly { .. }), "expected JoinRoute::RelayOnly");
             prop_assert_eq!(disclosure, RELAY_REQUIRED_DISCLOSURE);
         } else {
-            prop_assert!(matches!(route, JoinRoute::DirectAllowed { .. }));
+            prop_assert!(matches!(route, JoinRoute::DirectAllowed { .. }), "expected JoinRoute::DirectAllowed");
             prop_assert_eq!(disclosure, DIRECT_DISCLOSURE);
         }
     }

@@ -86,7 +86,7 @@ proptest! {
                 now,
             ),
             Err(ReplayError::Replay { .. })
-        ));
+        ), "expected Err(ReplayError::Replay)");
         prop_assert!(matches!(
             guard.admit(
                 PresentedEvent {
@@ -97,7 +97,7 @@ proptest! {
                 now,
             ),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected Err(ReplayError::BindingConflict)");
     }
 
     #[test]

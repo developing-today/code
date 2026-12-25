@@ -29,11 +29,11 @@ proptest! {
         prop_assert!(matches!(
             FileOps::validate_name(&dotted),
             Err(FileOpError::ReservedArchiveName(_))
-        ));
+        ), "expected Err(FileOpError::ReservedArchiveName)");
         prop_assert!(matches!(
             FileOps::validate_name(&dir_form),
             Err(FileOpError::ReservedArchiveName(_))
-        ));
+        ), "expected Err(FileOpError::ReservedArchiveName)");
     }
 
     #[test]
@@ -48,25 +48,25 @@ proptest! {
         prop_assert!(matches!(
             FileOps::validate_name(&spaces),
             Err(FileOpError::EmptyName)
-        ));
+        ), "expected Err(FileOpError::EmptyName)");
 
         let rooted = format!("/{clean}");
         prop_assert!(matches!(
             FileOps::validate_name(&rooted),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(FileOpError::InvalidName)");
 
         let traversal = format!("{seg_a}/../{seg_b}");
         prop_assert!(matches!(
             FileOps::validate_name(&traversal),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(FileOpError::InvalidName)");
 
         let padded = format!(" {clean}");
         prop_assert!(matches!(
             FileOps::validate_name(&padded),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(FileOpError::InvalidName)");
     }
 
     #[test]

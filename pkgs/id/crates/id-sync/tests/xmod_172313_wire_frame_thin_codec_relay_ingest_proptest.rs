@@ -143,14 +143,14 @@ proptest! {
             sync_state,
             &decoded,
         );
-        prop_assert!(matches!(bulk_err, Err(ThinCodecError::Invalid(_))));
+        prop_assert!(matches!(bulk_err, Err(ThinCodecError::Invalid(_))), "expected Err(ThinCodecError::Invalid)");
 
         // Frames exceeding THIN_MAX_FRAME_BYTES are rejected before parsing.
         let oversized = vec![0u8; THIN_MAX_FRAME_BYTES + extra];
         prop_assert!(matches!(
             decode_thin_frame(&oversized),
             Err(ThinCodecError::Oversized(_))
-        ));
+        ), "expected Err(ThinCodecError::Oversized)");
     }
 
     #[test]

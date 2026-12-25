@@ -135,6 +135,6 @@ proptest! {
         prop_assert!(matches!(
             res,
             Err(JoinRefusal::BodyNotEnvelope | JoinRefusal::BodyNotValidRecord)
-        ));
+        ), "expected Err(JoinRefusal::BodyNotEnvelope)");
     }
 }

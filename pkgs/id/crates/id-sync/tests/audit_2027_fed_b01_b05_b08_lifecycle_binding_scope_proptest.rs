@@ -83,7 +83,7 @@ proptest! {
         prop_assert!(matches!(
             registry.bind("bob", vk1),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err(BindingError::IdentityMismatch)");
 
         let sig1: [u8; 64] = sk1.sign(&msg).to_bytes();
         let sig2: [u8; 64] = sk2.sign(&msg).to_bytes();
@@ -103,7 +103,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&registry, "bob", &vk1, &msg, &sig1),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err(BindingError::IdentityMismatch)");
 
         // Tampered signature is rejected by both lineage and bound verification.
         let mut bad_sig = sig1;
@@ -151,7 +151,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&registry, "alice", &vk_a1, &msg, &sig),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(BindingError::UnboundKey)");
     }
 
     #[test]

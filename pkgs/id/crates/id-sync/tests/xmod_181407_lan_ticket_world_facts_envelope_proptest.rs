@@ -100,7 +100,7 @@ proptest! {
         prop_assert!(matches!(
             Shape2Ticket::sign(zero_ttl, &signer),
             Err(LanTicketError::InvalidTtl)
-        ));
+        ), "expected Err(LanTicketError::InvalidTtl)");
 
         let ticket = Shape2Ticket::sign(payload.clone(), &signer).expect("sign shape2 ticket");
         let expires_at = ticket.expires_at_ms();
@@ -118,13 +118,13 @@ proptest! {
         prop_assert!(matches!(
             Shape2Ticket::from_uri("https://wrong.prefix/abc", None),
             Err(LanTicketError::InvalidUriPrefix)
-        ));
+        ), "expected Err(LanTicketError::InvalidUriPrefix)");
 
         // Expired timestamp is rejected.
         prop_assert!(matches!(
             ticket.verify(Some(expires_at)),
             Err(LanTicketError::Expired { .. })
-        ));
+        ), "expected Err(LanTicketError::Expired)");
 
         // Tampering with signature fails verification.
         let mut tampered = ticket.clone();
@@ -132,7 +132,7 @@ proptest! {
         prop_assert!(matches!(
             tampered.verify(None),
             Err(LanTicketError::InvalidSignature)
-        ));
+        ), "expected Err(LanTicketError::InvalidSignature)");
 
         // Directory enforces signer consistency for the same (world_id, instance_id).
         let mut dir = LanGameDirectory::new(4);
