@@ -13,6 +13,10 @@ import lib.RocText
 ## - Decodes QR matrices (`Qr.decode_matrix`) and detects corruption (`ReedSolomonError`).
 ## - Validates canonical D1 URIs with exact D1 rejection codes and indistinguishable
 ##   `unavailable` resolution collapse.
+## - Arcade CHALLENGE mode (additive, `challenge` to start): 6 escalating
+##   multiple-choice rounds on QR/D1 as implemented above, 3 lives, streak
+##   scoring, `hint`/`next`/`answer <n>`/bare `1`-`4`; `challenge off` or
+##   `quit` while playing exits back to the viewer. Idle behaviour unchanged.
 
 Model : {
     payload : Str,
@@ -36,6 +40,7 @@ Model : {
     resolve_status : Str,
     resolve_uri : Str,
     steps : U64,
+    game : Str,
     last_msg : Str,
 }
 
@@ -101,6 +106,7 @@ init = |_seed| {
         resolve_status: "idle",
         resolve_uri: "",
         steps: 0,
+        game: "",
         last_msg: "READY v${U64.to_str(encoded.qr_version)}-${encoded.qr_ec} ${U64.to_str(encoded.qr_size)}x${U64.to_str(encoded.qr_size)} mode=${encoded.qr_mode}",
     }
 }
@@ -128,6 +134,7 @@ empty_model = {
     resolve_status: "idle",
     resolve_uri: "",
     steps: 0,
+    game: "",
     last_msg: "READY",
 }
 
@@ -142,6 +149,20 @@ update = |model, _pid, raw_ev| {
     split = split_command_and_rest(raw_ev)
     if split.cmd == "" {
         model
+    } else if split.cmd == "challenge" {
+        cmd_challenge(model, split.rest)
+    } else if model.game != "" and (split.cmd == "answer" or split.cmd == "1" or split.cmd == "2" or split.cmd == "3" or split.cmd == "4" or split.cmd == "hint" or split.cmd == "next" or split.cmd == "quit" or split.cmd == "help" or split.cmd == "usage") {
+        match split.cmd {
+            "answer" => cmd_game_answer(model, RocText.digits_u64_or(trim_str(Line.sanitize(split.rest)), 19, 0))
+            "1" => cmd_game_answer(model, 1)
+            "2" => cmd_game_answer(model, 2)
+            "3" => cmd_game_answer(model, 3)
+            "4" => cmd_game_answer(model, 4)
+            "hint" => cmd_game_hint(model)
+            "next" => cmd_game_next(model)
+            "quit" => cmd_game_quit(model)
+            _ => cmd_game_help(model)
+        }
     } else {
         match split.cmd {
             "encode" => cmd_encode(model, split.rest)
@@ -190,6 +211,7 @@ cmd_encode = |model, raw_text| {
                     resolve_status: m.resolve_status,
                     resolve_uri: m.resolve_uri,
                     steps: model.steps + 1,
+                    game: m.game,
                     last_msg: "ENCODED v${U64.to_str(m.qr_version)}-${m.qr_ec} ${U64.to_str(m.qr_size)}x${U64.to_str(m.qr_size)} mode=${m.qr_mode}",
                 }
             }
@@ -236,6 +258,7 @@ cmd_encode_d1 = |model, raw_uri| {
                     resolve_status: m.resolve_status,
                     resolve_uri: m.resolve_uri,
                     steps: model.steps + 1,
+                    game: m.game,
                     last_msg: "ENCODED_D1 v${U64.to_str(m.qr_version)}-${m.qr_ec} ${U64.to_str(m.qr_size)}x${U64.to_str(m.qr_size)} mode=${m.qr_mode}",
                 }
             }
@@ -278,6 +301,7 @@ cmd_validate_d1 = |model, raw_uri| {
             resolve_status: model.resolve_status,
             resolve_uri: model.resolve_uri,
             steps: model.steps + 1,
+            game: model.game,
             last_msg: "D1_VALID portable=true authority=${chk.authority}",
         }
     }
@@ -310,6 +334,7 @@ cmd_decode_roundtrip = |model| {
                 resolve_status: model.resolve_status,
                 resolve_uri: model.resolve_uri,
                 steps: model.steps + 1,
+                game: model.game,
                 last_msg: "DECODED ${decoded}",
             }
         }
@@ -377,6 +402,7 @@ cmd_format = |model, raw_fmt| {
         resolve_status: model.resolve_status,
         resolve_uri: model.resolve_uri,
         steps: model.steps + 1,
+        game: model.game,
         last_msg: msg,
     }
 }
@@ -414,6 +440,7 @@ cmd_resolve = |model, rest| {
             resolve_status: "available",
             resolve_uri: uri,
             steps: model.steps + 1,
+            game: model.game,
             last_msg: "RESOLVE status=available uri=${uri}",
         }
     } else {
@@ -439,6 +466,7 @@ cmd_resolve = |model, rest| {
             resolve_status: "unavailable",
             resolve_uri: "",
             steps: model.steps + 1,
+            game: model.game,
             last_msg: "RESOLVE status=unavailable",
         }
     }
@@ -497,6 +525,7 @@ store_qr_matrix = |model, payload, is_d1, qr, carrier_text| {
         resolve_status: model.resolve_status,
         resolve_uri: model.resolve_uri,
         steps: model.steps,
+        game: model.game,
         last_msg: model.last_msg,
     }
 }
@@ -551,6 +580,7 @@ with_msg = |model, msg| {
     resolve_status: model.resolve_status,
     resolve_uri: model.resolve_uri,
     steps: model.steps + 1,
+    game: model.game,
     last_msg: msg,
 }
 
@@ -577,6 +607,7 @@ with_error = |model, err_code, msg| {
     resolve_status: model.resolve_status,
     resolve_uri: model.resolve_uri,
     steps: model.steps + 1,
+    game: model.game,
     last_msg: msg,
 }
 
@@ -603,6 +634,7 @@ with_d1_error = |model, valid, portable, err_code, msg| {
     resolve_status: model.resolve_status,
     resolve_uri: model.resolve_uri,
     steps: model.steps + 1,
+    game: model.game,
     last_msg: msg,
 }
 
@@ -696,8 +728,8 @@ is_valid_resolver_hint = |bytes| {
     if len == 0 {
         Bool.False
     } else {
-        first = RocText.byte_at(bytes, 0)
-        last = RocText.byte_at(bytes, len - 1)
+        first = byte_at(bytes, 0)
+        last = byte_at(bytes, len - 1)
         if first == 46 or first == 45 or last == 46 or last == 45 {
             Bool.False
         } else {
@@ -711,7 +743,7 @@ check_resolver_bytes = |bytes, idx, len, prev_dot| {
     if idx >= len {
         Bool.True
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         is_ok = (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 46 or b == 45
         if !is_ok or (prev_dot and b == 46) {
             Bool.False
@@ -735,13 +767,13 @@ check_percent_loop = |bytes, idx, len, decoded| {
             Err(_) => "noncanonical_spelling"
         }
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b == 37 {
             if idx + 2 >= len {
                 "invalid_percent_escape"
             } else {
-                h1 = RocText.byte_at(bytes, idx + 1)
-                h2 = RocText.byte_at(bytes, idx + 2)
+                h1 = byte_at(bytes, idx + 1)
+                h2 = byte_at(bytes, idx + 2)
                 if !is_upper_hex(h1) or !is_upper_hex(h2) {
                     "invalid_percent_escape"
                 } else {
@@ -932,7 +964,7 @@ is_canonical_decimal = |bytes| {
     len = List.len(bytes)
     if len == 0 {
         Bool.False
-    } else if len > 1 and RocText.byte_at(bytes, 0) == 48 {
+    } else if len > 1 and byte_at(bytes, 0) == 48 {
         Bool.False
     } else {
         all_digits(bytes, 0, len)
@@ -944,7 +976,7 @@ all_digits = |bytes, idx, len| {
     if idx >= len {
         Bool.True
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b >= 48 and b <= 57 {
             all_digits(bytes, idx + 1, len)
         } else {
@@ -968,10 +1000,516 @@ all_lower_hex : List(U8), U64, U64 -> Bool
 all_lower_hex = |bytes, idx, len| {
     if idx >= len {
         Bool.True
-    } else if is_lower_hex(RocText.byte_at(bytes, idx)) {
+    } else if is_lower_hex(byte_at(bytes, idx)) {
         all_lower_hex(bytes, idx + 1, len)
     } else {
         Bool.False
+    }
+}
+
+# --- Arcade Challenge Mode (additive; idle viewer behaviour unchanged) ---
+#
+# Rules (also in README): 6 escalating multiple-choice rounds on QR and
+# canonical D1 URIs as implemented above. State lives in the additive
+# `game : Str` field (empty while idle), encoded as comma-separated
+# run,round,score,banked,lives,streak,correct,hint_used,over,won.
+# One answer per round: a wrong answer or a mid-game `next` skip costs
+# 1 of 3 lives, resets the streak, and advances. Correct gains
+# 100 * run + 25 * streak. `hint` costs 25 points (floored at score 0),
+# once per round. `next` after game over banks the score into a harder
+# run (run + 1: lives 3 then 2 then 1, choices rotated by run). Win is
+# at least 4/6 correct when round 6 ends; running out of lives loses at
+# once. Grade on a win, by score: S at least 900, A at least 700,
+# B at least 500, else C. `challenge off` or `quit` while playing exits
+# back to the viewer. While idle, `answer`, bare `1`-`4`, `hint`,
+# `next`, `help` and `quit` keep their legacy replies untouched.
+
+GameState : {
+    run : U64,
+    round : U64,
+    score : U64,
+    banked : U64,
+    lives : U64,
+    streak : U64,
+    correct : U64,
+    hint_used : Bool,
+    over : Bool,
+    won : Bool,
+}
+
+GameQuestion : {
+    prompt : Str,
+    opt1 : Str,
+    opt2 : Str,
+    opt3 : Str,
+    opt4 : Str,
+    correct : U64,
+    hint_text : Str,
+}
+
+game_bool_num : Bool -> U64
+game_bool_num = |b| if b { 1 } else { 0 }
+
+game_encode : GameState -> Str
+game_encode = |g| "${U64.to_str(g.run)},${U64.to_str(g.round)},${U64.to_str(g.score)},${U64.to_str(g.banked)},${U64.to_str(g.lives)},${U64.to_str(g.streak)},${U64.to_str(g.correct)},${U64.to_str(game_bool_num(g.hint_used))},${U64.to_str(game_bool_num(g.over))},${U64.to_str(game_bool_num(g.won))}"
+
+game_num : List(List(U8)), U64, U64 -> U64
+game_num = |parts, idx, fallback| RocText.digits_u64_or(RocText.text_of(List.get(parts, idx) ?? []), 19, fallback)
+
+game_decode : Str -> GameState
+game_decode = |raw| {
+    parts = split_byte(Str.to_utf8(raw), 44)
+    {
+        run: game_num(parts, 0, 1),
+        round: game_num(parts, 1, 1),
+        score: game_num(parts, 2, 0),
+        banked: game_num(parts, 3, 0),
+        lives: game_num(parts, 4, 3),
+        streak: game_num(parts, 5, 0),
+        correct: game_num(parts, 6, 0),
+        hint_used: game_num(parts, 7, 0) == 1,
+        over: game_num(parts, 8, 0) == 1,
+        won: game_num(parts, 9, 0) == 1,
+    }
+}
+
+game_is_over : Str -> Bool
+game_is_over = |raw| raw != "" and game_decode(raw).over
+
+game_lives_for_run : U64 -> U64
+game_lives_for_run = |run| {
+    if run <= 1 { 3 } else if run == 2 { 2 } else { 1 }
+}
+
+game_fresh : U64, U64 -> GameState
+game_fresh = |banked, run| {
+    run: run,
+    round: 1,
+    score: 0,
+    banked: banked,
+    lives: game_lives_for_run(run),
+    streak: 0,
+    correct: 0,
+    hint_used: Bool.False,
+    over: Bool.False,
+    won: Bool.False,
+}
+
+game_grade_for : U64, U64 -> Str
+game_grade_for = |score, correct| {
+    if correct < 4 {
+        "-"
+    } else if score >= 900 {
+        "S"
+    } else if score >= 700 {
+        "A"
+    } else if score >= 500 {
+        "B"
+    } else {
+        "C"
+    }
+}
+
+game_mod4 : U64 -> U64
+game_mod4 = |n| {
+    if n < 4 { n } else { game_mod4(n - 4) }
+}
+
+game_shift : U64 -> U64
+game_shift = |run| {
+    if run <= 1 { 0 } else { game_mod4(run - 1) }
+}
+
+# Choices rotate by run: run 1 shows them in base order, run 2 starts
+# at base option 2, and so on, so the correct position moves each run.
+game_option_at : GameQuestion, U64, U64 -> Str
+game_option_at = |q, run, pos| {
+    base = game_mod4(pos - 1 + game_shift(run)) + 1
+    match base {
+        1 => q.opt1
+        2 => q.opt2
+        3 => q.opt3
+        _ => q.opt4
+    }
+}
+
+game_correct_pos : GameQuestion, U64 -> U64
+game_correct_pos = |q, run| {
+    shift = game_shift(run)
+    if q.correct > shift { q.correct - shift } else { q.correct + 4 - shift }
+}
+
+# Questions are derived from this app's own code/README (default D1 obj
+# URI, EC level M, Alphanumeric carrier, portable authority, digest id
+# shape, and corrupt_decode). Run 1 answers: 1, 2, 3, 2, 1, 4.
+game_question : U64 -> GameQuestion
+game_question = |round| match round {
+    1 => {
+        prompt: "Init pre-encodes the default 101-char D1 obj URI as what QR?",
+        opt1: "v5-M, 37x37, Alphanumeric",
+        opt2: "v8-M, 49x49, Alphanumeric",
+        opt3: "v5-L, 37x37, Byte",
+        opt4: "v1-M, 21x21, Numeric",
+        correct: 1,
+        hint_text: "The READY line and qr_version/qr_size/qr_mode report it; v8-M is the 185-char pinned head URI.",
+    }
+    2 => {
+        prompt: "Which error-correction level does encode use, and the default QR carry?",
+        opt1: "L",
+        opt2: "M",
+        opt3: "Q",
+        opt4: "H",
+        correct: 2,
+        hint_text: "cmd_encode calls Qr.encode with this level; qr_ec shows it.",
+    }
+    3 => {
+        prompt: "Why is qr_text for a D1 URI uppercase when the URI itself is lowercase?",
+        opt1: "SVG rendering uppercases text",
+        opt2: "Percent-escapes must use uppercase hex",
+        opt3: "The Alphanumeric carrier uppercases the stripped URI",
+        opt4: "Resolver hints are case-insensitive",
+        correct: 3,
+        hint_text: "compute_d1_carrier_text strips query/fragment, then uppercases in Alphanumeric mode.",
+    }
+    4 => {
+        prompt: "Which authority makes a D1 URI portable enough for encode_d1 QR transport?",
+        opt1: "id://alice/graph/v2/obj/...",
+        opt2: "id://any/graph/v2/obj/...",
+        opt3: "id://home.lan/graph/v2/obj/...",
+        opt4: "https://any/graph/v2/obj/...",
+        correct: 2,
+        hint_text: "Portable means authority any; anything else is qr_form_requires_portable_identity.",
+    }
+    5 => {
+        prompt: "A canonical digest id after obj/ is what shape?",
+        opt1: "raw-blake3-256. plus 64 lowercase hex chars (79 bytes)",
+        opt2: "raw-blake3-256. plus 64 uppercase hex chars (79 bytes)",
+        opt3: "raw-blake3-256. plus 32 lowercase hex chars (47 bytes)",
+        opt4: "raw-sha256. plus 64 lowercase hex chars (75 bytes)",
+        correct: 1,
+        hint_text: "is_canonical_digest_id checks a 15-byte prefix plus 64 lowercase hex chars.",
+    }
+    _ => {
+        prompt: "corrupt_decode flips the last module and decodes the copy. What error comes back?",
+        opt1: "It decodes silently with no error",
+        opt2: "InvalidMatrixSize",
+        opt3: "DataTooLong",
+        opt4: "ReedSolomonError",
+        correct: 4,
+        hint_text: "Qr.decode_matrix detects the flipped module via Reed-Solomon checking; InvalidMatrixSize is the empty matrix.",
+    }
+}
+
+game_hud : GameState -> Str
+game_hud = |g| {
+    danger = if !g.over and g.lives == 1 { " DANGER: last life!" } else { "" }
+    "CHALLENGE goal=answer at least 4/6 correct run=${U64.to_str(g.run)} round=${U64.to_str(g.round)}/6 score=${U64.to_str(g.score)} banked=${U64.to_str(g.banked)} lives=${U64.to_str(g.lives)} streak=${U64.to_str(g.streak)} correct=${U64.to_str(g.correct)}${danger}"
+}
+
+game_banner : GameState -> Str
+game_banner = |g| {
+    grade = game_grade_for(g.score, g.correct)
+    if g.won {
+        "CHALLENGE WIN grade=${grade} correct=${U64.to_str(g.correct)}/6 score=${U64.to_str(g.score)} banked=${U64.to_str(g.banked)}"
+    } else {
+        "CHALLENGE LOSE correct=${U64.to_str(g.correct)}/6 score=${U64.to_str(g.score)} banked=${U64.to_str(g.banked)} - the matrix keeps its secrets"
+    }
+}
+
+game_lines : GameState -> List(Str)
+game_lines = |g| {
+    if g.over {
+        [
+            game_hud(g),
+            game_banner(g),
+            "GAME OVER - 'next' banks the score into a harder run, 'challenge' starts fresh, 'quit' or 'challenge off' returns to the viewer.",
+            "[Next] [Challenge] [Help]",
+        ]
+    } else {
+        q = game_question(g.round)
+        danger = if g.lives == 1 {
+            ["DANGER: last life - one more wrong answer ends the run!"]
+        } else {
+            []
+        }
+        List.concat(
+            List.concat([game_hud(g)], danger),
+            [
+                "Q${U64.to_str(g.round)}: ${q.prompt}",
+                "1) ${game_option_at(q, g.run, 1)}",
+                "2) ${game_option_at(q, g.run, 2)}",
+                "3) ${game_option_at(q, g.run, 3)}",
+                "4) ${game_option_at(q, g.run, 4)}",
+                "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]",
+            ],
+        )
+    }
+}
+
+# HUD, question, choices and button row shared by last_msg, the
+# semantic view and the stdio view; idle only advertises the game.
+game_view_lines : Model -> List(Str)
+game_view_lines = |model| {
+    if model.game == "" {
+        ["[Challenge] type 'challenge' to play the QR and D1 quiz"]
+    } else {
+        game_lines(game_decode(model.game))
+    }
+}
+
+game_msg : GameState, Str -> Str
+game_msg = |g, prefix| Str.join_with(List.concat([prefix], game_lines(g)), " | ")
+
+game_with : Model, GameState, Str -> Model
+game_with = |model, g, prefix| {
+    payload: model.payload,
+    is_d1: model.is_d1,
+    format: model.format,
+    qr_version: model.qr_version,
+    qr_size: model.qr_size,
+    qr_ec: model.qr_ec,
+    qr_mode: model.qr_mode,
+    qr_text: model.qr_text,
+    qr_svg: model.qr_svg,
+    qr_halfblock: model.qr_halfblock,
+    qr_ascii: model.qr_ascii,
+    qr_modules: model.qr_modules,
+    d1_valid: model.d1_valid,
+    d1_portable: model.d1_portable,
+    d1_error: model.d1_error,
+    last_decoded: model.last_decoded,
+    last_canonical_uri: model.last_canonical_uri,
+    last_error: model.last_error,
+    resolve_status: model.resolve_status,
+    resolve_uri: model.resolve_uri,
+    steps: model.steps + 1,
+    game: game_encode(g),
+    last_msg: game_msg(g, prefix),
+}
+
+game_exit : Model, Str -> Model
+game_exit = |model, how| {
+    banked = game_decode(model.game).banked
+    {
+        payload: model.payload,
+        is_d1: model.is_d1,
+        format: model.format,
+        qr_version: model.qr_version,
+        qr_size: model.qr_size,
+        qr_ec: model.qr_ec,
+        qr_mode: model.qr_mode,
+        qr_text: model.qr_text,
+        qr_svg: model.qr_svg,
+        qr_halfblock: model.qr_halfblock,
+        qr_ascii: model.qr_ascii,
+        qr_modules: model.qr_modules,
+        d1_valid: model.d1_valid,
+        d1_portable: model.d1_portable,
+        d1_error: model.d1_error,
+        last_decoded: model.last_decoded,
+        last_canonical_uri: model.last_canonical_uri,
+        last_error: model.last_error,
+        resolve_status: model.resolve_status,
+        resolve_uri: model.resolve_uri,
+        steps: model.steps + 1,
+        game: "",
+        last_msg: "CHALLENGE OFF (${how}) back to viewer banked=${U64.to_str(banked)} [Challenge]",
+    }
+}
+
+cmd_challenge : Model, Str -> Model
+cmd_challenge = |model, rest| {
+    sub = lowercase_ascii(trim_str(Line.sanitize(rest)))
+    if sub == "off" {
+        if model.game != "" {
+            game_exit(model, "challenge off")
+        } else {
+            with_msg(model, "CHALLENGE already off - type 'challenge' to start [Challenge]")
+        }
+    } else if sub == "" or sub == "on" or sub == "start" {
+        if model.game != "" and !game_decode(model.game).over {
+            game_with(model, game_decode(model.game), "CHALLENGE already active - answer 1-4, hint, next (skip, -1 life), quit to exit")
+        } else if model.game != "" {
+            old = game_decode(model.game)
+            game_with(model, game_fresh(old.banked + old.score, 1), "CHALLENGE START run=1 lives=3 goal=4/6 correct - answer 1-4 or 'answer <n>', hint costs 25 pts, next skips (-1 life)")
+        } else {
+            game_with(model, game_fresh(0, 1), "CHALLENGE START run=1 lives=3 goal=4/6 correct - answer 1-4 or 'answer <n>', hint costs 25 pts, next skips (-1 life)")
+        }
+    } else {
+        with_msg(model, "ERR challenge usage: 'challenge' to start, 'challenge off' to exit")
+    }
+}
+
+cmd_game_quit : Model -> Model
+cmd_game_quit = |model| game_exit(model, "quit")
+
+cmd_game_help : Model -> Model
+cmd_game_help = |model| {
+    game_with(model, game_decode(model.game), "HELP challenge: answer 1-4 (or bare 1-4), hint (-25 pts, once per round), next (skip round, -1 life; after game over: harder run), challenge off / quit exits to viewer")
+}
+
+cmd_game_answer : Model, U64 -> Model
+cmd_game_answer = |model, n| {
+    g = game_decode(model.game)
+    if g.over {
+        game_with(model, g, "CHALLENGE game over - 'next' for a harder run, 'challenge' to restart, 'quit' to exit")
+    } else if n < 1 or n > 4 {
+        game_with(model, g, "ERR answer must be 1-4")
+    } else {
+        q = game_question(g.round)
+        if n == game_correct_pos(q, g.run) {
+            gained = 100 * g.run + 25 * g.streak
+            game_advance(
+                model,
+                {
+                    run: g.run,
+                    round: g.round,
+                    score: g.score + gained,
+                    banked: g.banked,
+                    lives: g.lives,
+                    streak: g.streak + 1,
+                    correct: g.correct + 1,
+                    hint_used: g.hint_used,
+                    over: Bool.False,
+                    won: Bool.False,
+                },
+                "CORRECT +${U64.to_str(gained)} pts",
+            )
+        } else {
+            game_advance(
+                model,
+                {
+                    run: g.run,
+                    round: g.round,
+                    score: g.score,
+                    banked: g.banked,
+                    lives: if g.lives == 0 { 0 } else { g.lives - 1 },
+                    streak: 0,
+                    correct: g.correct,
+                    hint_used: g.hint_used,
+                    over: Bool.False,
+                    won: Bool.False,
+                },
+                "WRONG correct was ${U64.to_str(game_correct_pos(q, g.run))}",
+            )
+        }
+    }
+}
+
+cmd_game_hint : Model -> Model
+cmd_game_hint = |model| {
+    g = game_decode(model.game)
+    q = game_question(g.round)
+    if g.over {
+        game_with(model, g, "CHALLENGE game over - 'next' for a harder run, 'challenge' to restart, 'quit' to exit")
+    } else if g.hint_used {
+        game_with(model, g, "HINT (already paid this round) ${q.hint_text}")
+    } else {
+        new_score = if g.score > 25 { g.score - 25 } else { 0 }
+        game_with(
+            model,
+            {
+                run: g.run,
+                round: g.round,
+                score: new_score,
+                banked: g.banked,
+                lives: g.lives,
+                streak: g.streak,
+                correct: g.correct,
+                hint_used: Bool.True,
+                over: Bool.False,
+                won: Bool.False,
+            },
+            "HINT -25 pts score=${U64.to_str(new_score)}: ${q.hint_text}",
+        )
+    }
+}
+
+cmd_game_next : Model -> Model
+cmd_game_next = |model| {
+    g = game_decode(model.game)
+    if g.over {
+        next_run = g.run + 1
+        game_with(
+            model,
+            game_fresh(g.banked + g.score, next_run),
+            "CHALLENGE NEXT run=${U64.to_str(next_run)} banked=${U64.to_str(g.banked + g.score)} lives=${U64.to_str(game_lives_for_run(next_run))} choices rotated - harder run, goal=4/6 correct",
+        )
+    } else {
+        game_advance(
+            model,
+            {
+                run: g.run,
+                round: g.round,
+                score: g.score,
+                banked: g.banked,
+                lives: if g.lives == 0 { 0 } else { g.lives - 1 },
+                streak: 0,
+                correct: g.correct,
+                hint_used: g.hint_used,
+                over: Bool.False,
+                won: Bool.False,
+            },
+            "SKIPPED round ${U64.to_str(g.round)} (-1 life)",
+        )
+    }
+}
+
+# Advance after an answer/skip: death loses at once; ending round 6
+# with lives left wins iff at least 4/6 were correct.
+game_advance : Model, GameState, Str -> Model
+game_advance = |model, g, prefix| {
+    if g.lives == 0 {
+        game_with(
+            model,
+            {
+                run: g.run,
+                round: g.round,
+                score: g.score,
+                banked: g.banked,
+                lives: 0,
+                streak: g.streak,
+                correct: g.correct,
+                hint_used: g.hint_used,
+                over: Bool.True,
+                won: Bool.False,
+            },
+            "${prefix} lives=0 GAME OVER",
+        )
+    } else if g.round >= 6 {
+        game_with(
+            model,
+            {
+                run: g.run,
+                round: g.round,
+                score: g.score,
+                banked: g.banked,
+                lives: g.lives,
+                streak: g.streak,
+                correct: g.correct,
+                hint_used: g.hint_used,
+                over: Bool.True,
+                won: g.correct >= 4,
+            },
+            "${prefix} GAME OVER",
+        )
+    } else {
+        game_with(
+            model,
+            {
+                run: g.run,
+                round: g.round + 1,
+                score: g.score,
+                banked: g.banked,
+                lives: g.lives,
+                streak: g.streak,
+                correct: g.correct,
+                hint_used: Bool.False,
+                over: Bool.False,
+                won: Bool.False,
+            },
+            prefix,
+        )
     }
 }
 
@@ -983,10 +1521,30 @@ view = |model| layout(model, 80, 24)
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| {
     preview = active_render_output(model)
+    game_nodes = List.map(game_view_lines(model), |ln| Ui.text(ln))
+    game_actions = if model.game == "" {
+        [Ui.action("challenge", "challenge", "Challenge")]
+    } else if game_is_over(model.game) {
+        [
+            Ui.action("next", "next", "Next"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("challenge_help", "help", "Help"),
+        ]
+    } else {
+        [
+            Ui.action("answer_1", "answer 1", "Answer 1"),
+            Ui.action("answer_2", "answer 2", "Answer 2"),
+            Ui.action("answer_3", "answer 3", "Answer 3"),
+            Ui.action("answer_4", "answer 4", "Answer 4"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
+            Ui.action("challenge_help", "help", "Help"),
+        ]
+    }
     doc = Ui.doc(
         "QR Code & D1 URI",
         Ui.document([
-            Ui.page("QR Code & D1 URI", [
+            Ui.page("QR Code & D1 URI", List.concat([
                 Ui.heading(1, "ISO/IEC 18004 QR & D1 Portable URI"),
                 Ui.status_bar_text(
                     "QR",
@@ -1003,9 +1561,9 @@ layout = |model, _width, _height| {
                 ]),
                 Ui.note(model.last_msg),
                 Ui.text(help_text),
-            ]),
+            ], game_nodes)),
         ]),
-        [
+        List.concat([
             Ui.action("fmt_halfblock", "format halfblock", "Halfblock"),
             Ui.action("fmt_ascii", "format ascii", "ASCII"),
             Ui.action("fmt_svg", "format svg", "SVG"),
@@ -1013,7 +1571,7 @@ layout = |model, _width, _height| {
             Ui.action("corrupt_dec", "corrupt_decode", "Corrupt Decode"),
             Ui.action("reset", "reset", "Reset QR"),
             Ui.action("help", "help", "Show Help"),
-        ],
+        ], game_actions),
     )
     Ui.render_json(doc)
 }
@@ -1045,7 +1603,7 @@ stdio_view = |model| {
         raw_out = active_render_output(model)
         List.map(Line.split_newlines_bytes(Str.to_utf8(raw_out)), RocText.text_of)
     }
-    Line.format_lines(List.concat(List.concat(header, extra), body_lines))
+    Line.format_lines(List.concat(List.concat(List.concat(header, extra), game_view_lines(model)), body_lines))
 }
 
 records : Model -> Str
@@ -1071,6 +1629,7 @@ records = |model| {
             { key: "resolve_status", value: RocJson.String(model.resolve_status) },
             { key: "resolve_uri", value: RocJson.String(model.resolve_uri) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+            { key: "game", value: RocJson.String(model.game) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
     "{}")
@@ -1094,6 +1653,7 @@ snapshot = |model| {
             { key: "resolve_status", value: RocJson.String(model.resolve_status) },
             { key: "resolve_uri", value: RocJson.String(model.resolve_uri) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
+            { key: "game", value: RocJson.String(model.game) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
     "{}")
@@ -1138,6 +1698,7 @@ restore = |raw| {
                         resolve_status: RocJson.get_string_or(obj, "resolve_status", "idle"),
                         resolve_uri: RocJson.get_string_or(obj, "resolve_uri", ""),
                         steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
+                        game: RocJson.get_string_or(obj, "game", ""),
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                     }
                 }
@@ -1157,7 +1718,7 @@ split_command_and_rest = |raw| {
     } else {
         sp = find_space_or_tab(bytes, 0, len)
         cmd_raw = List.sublist(bytes, { start: 0, len: sp })
-        cmd_clean = if List.len(cmd_raw) > 0 and RocText.byte_at(cmd_raw, 0) == 47 {
+        cmd_clean = if List.len(cmd_raw) > 0 and byte_at(cmd_raw, 0) == 47 {
             List.sublist(cmd_raw, { start: 1, len: List.len(cmd_raw) - 1 })
         } else {
             cmd_raw
@@ -1180,7 +1741,7 @@ find_space_or_tab = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b == 32 or b == 9 { idx } else { find_space_or_tab(bytes, idx + 1, len) }
     }
 }
@@ -1190,7 +1751,7 @@ skip_space_or_tab = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b == 32 or b == 9 { skip_space_or_tab(bytes, idx + 1, len) } else { idx }
     }
 }
@@ -1218,7 +1779,7 @@ split_byte_loop = |bytes, delim, idx, len, cur, acc| {
     if idx >= len {
         List.append(acc, cur)
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b == delim {
             split_byte_loop(bytes, delim, idx + 1, len, [], List.append(acc, cur))
         } else {
@@ -1231,7 +1792,7 @@ find_byte_from : List(U8), U8, U64, U64 -> U64
 find_byte_from = |bytes, needle, idx, len| {
     if idx >= len {
         len
-    } else if RocText.byte_at(bytes, idx) == needle {
+    } else if byte_at(bytes, idx) == needle {
         idx
     } else {
         find_byte_from(bytes, needle, idx + 1, len)
@@ -1243,7 +1804,7 @@ find_query_or_frag = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b == 63 or b == 35 { idx } else { find_query_or_frag(bytes, idx + 1, len) }
     }
 }
@@ -1258,7 +1819,7 @@ bytes_match_at : List(U8), List(U8), U64, U64 -> Bool
 bytes_match_at = |hay, prefix, idx, plen| {
     if idx >= plen {
         Bool.True
-    } else if RocText.byte_at(hay, idx) == RocText.byte_at(prefix, idx) {
+    } else if byte_at(hay, idx) == byte_at(prefix, idx) {
         bytes_match_at(hay, prefix, idx + 1, plen)
     } else {
         Bool.False
@@ -1281,7 +1842,7 @@ trim_start_idx = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 {
             trim_start_idx(bytes, idx + 1, len)
         } else {
@@ -1295,7 +1856,7 @@ trim_end_idx = |bytes, end| {
     if end == 0 {
         0
     } else {
-        b = RocText.byte_at(bytes, end - 1)
+        b = byte_at(bytes, end - 1)
         if b == 32 or b == 9 or b == 10 or b == 13 {
             trim_end_idx(bytes, end - 1)
         } else {
@@ -1318,6 +1879,9 @@ is_true_word = |s| s == "true" or s == "1" or s == "yes"
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Inline expect tests ---
 
@@ -1474,4 +2038,85 @@ expect {
     and m_clear.payload == default_d1_obj_uri
     and Str.contains(view(init(0)), "\"id\":\"reset\"")
     and Str.contains(view(init(0)), "\"id\":\"help\"")
+}
+
+# 10. Challenge WIN path: answers 1,2,3,2,1,4, streak scoring, grade S,
+# HUD/button row in last_msg/view actions/stdio, next banks a harder run
+# with fewer lives and rotated choices (run 2 Q1 correct moves to 4).
+expect {
+    c0 = update(init(0), 1, "challenge")
+    c1 = update(c0, 1, "answer 1")
+    c6 = update(update(update(update(c1, 1, "2"), 1, "3"), 1, "answer 2"), 1, "1")
+    win = update(c6, 1, "4")
+    harder = update(win, 1, "next")
+    harder_q1 = update(harder, 1, "4")
+    Str.contains(c0.last_msg, "CHALLENGE START")
+    and Str.contains(c0.last_msg, "CHALLENGE goal=answer at least 4/6 correct")
+    and Str.contains(c0.last_msg, "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and Str.contains(view(c0), "\"id\":\"answer_1\"")
+    and Str.contains(view(c0), "[Answer 1]")
+    and Str.contains(stdio_view(c0), "[Answer 1]")
+    and Str.contains(win.last_msg, "CHALLENGE WIN grade=S correct=6/6 score=975")
+    and win.game == "1,6,975,0,3,6,6,0,1,1"
+    and Str.contains(records(win), "\"game\":\"1,6,975,0,3,6,6,0,1,1\"")
+    and Str.contains(view(win), "[Next] [Challenge] [Help]")
+    and Str.contains(harder.last_msg, "CHALLENGE NEXT run=2 banked=975 lives=2")
+    and harder.game == "2,1,0,975,2,0,0,0,0,0"
+    and Str.contains(harder_q1.last_msg, "CORRECT +200 pts")
+}
+
+# 11. Challenge LOSE path: hint costs 25 once per round, wrong answers
+# spend lives with DANGER on the last life, third wrong loses at once.
+expect {
+    c0 = update(init(0), 1, "challenge")
+    c1 = update(c0, 1, "1")
+    h1 = update(c1, 1, "hint")
+    h2 = update(h1, 1, "hint")
+    w1 = update(h2, 1, "1")
+    w2 = update(w1, 1, "1")
+    lose = update(w2, 1, "1")
+    Str.contains(h1.last_msg, "HINT -25 pts score=75")
+    and Str.contains(h2.last_msg, "HINT (already paid this round)")
+    and h2.game == "1,2,75,0,3,1,1,1,0,0"
+    and Str.contains(w2.last_msg, "DANGER")
+    and Str.contains(stdio_view(w2), "DANGER")
+    and Str.contains(lose.last_msg, "CHALLENGE LOSE correct=1/6 score=75")
+    and lose.game == "1,4,75,0,0,0,1,0,1,0"
+    and Str.contains(view(lose), "CHALLENGE LOSE")
+}
+
+# 12. Snapshot round-trip mid-challenge, legacy snapshot restores with
+# game defaulting to empty, idle commands keep legacy replies, and
+# quit/challenge off while playing exit back to the viewer.
+expect {
+    idle = init(0)
+    c1 = update(update(idle, 1, "challenge"), 1, "1")
+    rt = restore(snapshot(c1))
+    legacy = restore("{\"v\":1,\"app\":\"qr\",\"payload\":\"id://any/graph/v2/obj/raw-blake3-256.000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\",\"is_d1\":true,\"format\":\"halfblock\",\"steps\":0,\"last_msg\":\"READY\"}")
+    off = update(c1, 1, "challenge off")
+    qt = update(c1, 1, "quit")
+    snapshot(rt) == snapshot(c1)
+    and records(rt) == records(c1)
+    and view(rt) == view(c1)
+    and rt.game == c1.game
+    and Str.contains(snapshot(c1), "\"game\":\"1,2,100,0,3,1,1,0,0,0\"")
+    and legacy.game == ""
+    and legacy.qr_version == 5
+    and Str.contains(snapshot(legacy), "\"game\":\"\"")
+    and idle.game == ""
+    and Str.contains(view(idle), "[Challenge]")
+    and Str.contains(view(idle), "\"id\":\"challenge\"")
+    and Str.contains(stdio_view(idle), "[Challenge]")
+    and update(idle, 1, "answer 1").last_msg == "OK ev=answer"
+    and update(idle, 1, "1").last_msg == "OK ev=1"
+    and update(idle, 1, "hint").last_msg == "OK ev=hint"
+    and update(idle, 1, "next").last_msg == "OK ev=next"
+    and update(idle, 1, "help").last_msg == help_text
+    and update(idle, 1, "quit").last_msg == "BYE"
+    and off.game == ""
+    and Str.contains(off.last_msg, "CHALLENGE OFF")
+    and qt.game == ""
+    and Str.contains(qt.last_msg, "CHALLENGE OFF")
+    and Str.contains(update(c1, 1, "help").last_msg, "HELP challenge")
+    and update(c1, 1, "format ascii").game == c1.game
 }
