@@ -16,6 +16,11 @@ import kit.Commands
 ##   `snapshot` (pinned to snapshot text) modes, rendering `"unavailable"` for
 ##   private targets without leaking title, body, or existence details.
 ## - Semantic JSON v1 (`Ui.render_json`) and escape-free `roc-stdio` line CLI.
+## - A deterministic `challenge` game over graph objects, parent links and
+##   collection visibility: `answer <...>` scores points and builds a streak,
+##   wrong answers take strikes (three lose), reaching the goal wins, `hint`
+##   costs points, `next` banks the score into a harder round, and `quit`
+##   leaves the game back to the graph commands.
 
 GraphObj : {
     id : Str,
@@ -49,6 +54,15 @@ Model : {
     last_payload : Str,
     outcome : Str,
     stdio_reply : Str,
+    game_status : Str,
+    game_round : U64,
+    game_score : U64,
+    game_banked : U64,
+    game_streak : U64,
+    game_strikes : U64,
+    game_goal : U64,
+    game_step : U64,
+    game_hinted : Bool,
 }
 
 App := {}.{
@@ -88,6 +102,15 @@ init = |_seed| {
     last_payload: "",
     outcome: "init",
     stdio_reply: "READY core-graph objects=0 collections=0",
+    game_status: "idle",
+    game_round: 0,
+    game_score: 0,
+    game_banked: 0,
+    game_streak: 0,
+    game_strikes: 0,
+    game_goal: 0,
+    game_step: 0,
+    game_hinted: Bool.False,
 }
 
 stdio_init : U64 -> Model
@@ -150,7 +173,16 @@ apply_line_cmd = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
     match cmd.command {
         "" => model
-        "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
+        "quit" =>
+            if model.game_status == "idle" {
+                { ..model, outcome: "quit", stdio_reply: "BYE" }
+            } else {
+                quit_challenge(model)
+            }
+        "challenge" => start_challenge_cmd(model)
+        "answer" => answer_challenge(model, Line.arg(cmd, 0) ?? "")
+        "hint" => hint_challenge(model)
+        "next" => next_challenge(model)
         "object" => {
             rest = tail_after_first_space(cmd.raw)
             sp = RocText.split_first_word(rest)
@@ -208,7 +240,197 @@ apply_line_cmd = |model, raw_line| {
 }
 
 help_text : Str
-help_text = "COMMANDS: object <id> <body> | parent <child> <parent> | collect <col> <obj> | transclude <live|snapshot> <target> | graph-plan | list | reset | clear | help | usage | quit"
+help_text = "COMMANDS: object <id> <body> | parent <child> <parent> | collect <col> <obj> | transclude <live|snapshot> <target> | graph-plan | list | challenge | answer <count|id> | hint | next | reset | clear | help | usage | quit"
+
+# --- Challenge game --------------------------------------------------------
+#
+# Deterministic rounds over the app's own domain. Questions cycle through
+# counting public objects, identifying a correct parent link, and counting
+# collection members visible to a non-owner; the numbers, the goal and the
+# points per answer all grow with the round. The puzzle graph is synthetic,
+# so playing never reads or leaks the model's private objects.
+
+challenge_goal : U64 -> U64
+challenge_goal = |rnd| if rnd <= 1 { 50 } else { 50 + 30 * (rnd - 1) }
+
+round_bonus : U64 -> U64
+round_bonus = |rnd| if rnd <= 1 { 0 } else { 5 * (rnd - 1) }
+
+game_lives : Model -> U64
+game_lives = |model| if model.game_strikes >= 3 { 0 } else { 3 - model.game_strikes }
+
+mod_three : U64 -> U64
+mod_three = |n| if n < 3 { n } else { mod_three(n - 3) }
+
+third_of : U64 -> U64
+third_of = |n| if n < 3 { 0 } else { 1 + third_of(n - 3) }
+
+question_kind : Model -> U64
+question_kind = |model| mod_three(model.game_step)
+
+public_total : Model -> U64
+public_total = |model| 6 + model.game_round + model.game_step
+
+parent_key : Model -> U64
+parent_key = |model| 2 + model.game_round + model.game_step
+
+collection_members : Model -> U64
+collection_members = |model| 5 + model.game_round + model.game_step
+
+collection_private : Model -> U64
+collection_private = |model| 1 + model.game_round
+
+expected_answer : Model -> Str
+expected_answer = |model| {
+    kind = question_kind(model)
+    if kind == 0 {
+        U64.to_str(public_total(model) - third_of(public_total(model)))
+    } else if kind == 1 {
+        "oak-${U64.to_str(parent_key(model))}"
+    } else {
+        U64.to_str(collection_members(model) - collection_private(model))
+    }
+}
+
+question_text : Model -> Str
+question_text = |model| {
+    kind = question_kind(model)
+    if kind == 0 {
+        "A graph holds ${U64.to_str(public_total(model))} objects and every 3rd object is private. How many objects are public? Reply: answer <count>"
+    } else if kind == 1 {
+        k = U64.to_str(parent_key(model))
+        "Parent links: leaf-${k} -> oak-${k}, leaf-${k} -> root-${k}, sprout-${k} -> pine-${U64.to_str(parent_key(model) + 1)}, sprout-${k} -> birch-${U64.to_str(parent_key(model) + 2)}. Besides root-${k}, which object is a parent of leaf-${k}? Reply: answer <id>"
+    } else {
+        "Collection basket-${U64.to_str(model.game_round)} holds ${U64.to_str(collection_members(model))} members and ${U64.to_str(collection_private(model))} of them are private. How many members are visible to a non-owner? Reply: answer <count>"
+    }
+}
+
+hint_text : Model -> Str
+hint_text = |model| {
+    kind = question_kind(model)
+    if kind == 0 {
+        "Private objects stay out of public views, so exclude every 3rd object from the total instead of counting the whole graph."
+    } else if kind == 1 {
+        k = U64.to_str(parent_key(model))
+        "Follow only the parent links that start at leaf-${k}, and set aside the root-${k} link the question already names."
+    } else {
+        "Collections filter private members out of non-owner views, so subtract the private members from the collection total."
+    }
+}
+
+challenge_summary : Model -> Str
+challenge_summary = |model|
+    "round=${U64.to_str(model.game_round)} goal=${U64.to_str(model.game_goal)} score=${U64.to_str(model.game_score)} banked=${U64.to_str(model.game_banked)} lives=${U64.to_str(game_lives(model))} streak=${U64.to_str(model.game_streak)} status=${model.game_status}"
+
+challenge_line : Model -> Str
+challenge_line = |model|
+    "CHALLENGE ${challenge_summary(model)} step=${U64.to_str(model.game_step + 1)} | ${question_text(model)}"
+
+start_round : Model, U64 -> Model
+start_round = |model, rnd| {
+    m1 = {
+        ..model,
+        game_status: "playing",
+        game_round: rnd,
+        game_score: 0,
+        game_streak: 0,
+        game_strikes: 0,
+        game_goal: challenge_goal(rnd),
+        game_step: 0,
+        game_hinted: Bool.False,
+        outcome: "challenge",
+    }
+    { ..m1, stdio_reply: challenge_line(m1) }
+}
+
+start_challenge_cmd : Model -> Model
+start_challenge_cmd = |model|
+    if model.game_status == "playing" {
+        { ..model, outcome: "challenge", stdio_reply: challenge_line(model) }
+    } else if model.game_status == "won" or model.game_status == "lost" {
+        { ..model, stdio_reply: "CHALLENGE_FINISHED ${challenge_summary(model)} | use next for a harder round (banks score) or quit to go back" }
+    } else {
+        start_round(model, if model.game_round == 0 { 1 } else { model.game_round })
+    }
+
+answer_challenge : Model, Str -> Model
+answer_challenge = |model, given|
+    if model.game_status != "playing" {
+        { ..model, stdio_reply: "ERR: no challenge in progress (start with challenge)" }
+    } else if given == "" {
+        { ..model, stdio_reply: "ERR: usage answer <count|id>" }
+    } else if given == expected_answer(model) or given == "id://${expected_answer(model)}" {
+        points = 10 + round_bonus(model.game_round) + 5 * model.game_streak
+        score2 = model.game_score + points
+        m1 = {
+            ..model,
+            game_score: score2,
+            game_streak: model.game_streak + 1,
+            game_step: model.game_step + 1,
+            game_hinted: Bool.False,
+        }
+        if score2 >= model.game_goal {
+            m2 = { ..m1, game_status: "won", outcome: "challenge-won" }
+            { ..m2, stdio_reply: "WIN ${challenge_summary(m2)} points=+${U64.to_str(points)} | use next for a harder round (banks score) or quit to go back" }
+        } else {
+            m2 = { ..m1, outcome: "challenge-correct" }
+            { ..m2, stdio_reply: "CORRECT points=+${U64.to_str(points)} | ${challenge_line(m2)}" }
+        }
+    } else {
+        strikes2 = model.game_strikes + 1
+        m1 = {
+            ..model,
+            game_strikes: strikes2,
+            game_streak: 0,
+            game_step: model.game_step + 1,
+            game_hinted: Bool.False,
+        }
+        if strikes2 >= 3 {
+            m2 = { ..m1, game_status: "lost", outcome: "challenge-lost" }
+            { ..m2, stdio_reply: "LOSE ${challenge_summary(m2)} strikes=${U64.to_str(strikes2)} | use next for a harder round (banks score) or quit to go back" }
+        } else {
+            m2 = { ..m1, outcome: "challenge-wrong" }
+            { ..m2, stdio_reply: "WRONG strike=${U64.to_str(strikes2)} lives=${U64.to_str(game_lives(m2))} streak=0 | ${challenge_line(m2)}" }
+        }
+    }
+
+hint_challenge : Model -> Model
+hint_challenge = |model|
+    if model.game_status != "playing" {
+        { ..model, stdio_reply: "ERR: no challenge in progress (start with challenge)" }
+    } else if model.game_hinted {
+        { ..model, stdio_reply: "HINT already shown for this question (no extra cost) | ${hint_text(model)} | ${challenge_line(model)}" }
+    } else {
+        cost = if model.game_score >= 5 { 5 } else { model.game_score }
+        m1 = { ..model, game_score: model.game_score - cost, game_hinted: Bool.True, outcome: "challenge-hint" }
+        { ..m1, stdio_reply: "HINT cost=${U64.to_str(cost)} score=${U64.to_str(m1.game_score)} | ${hint_text(model)} | ${challenge_line(m1)}" }
+    }
+
+next_challenge : Model -> Model
+next_challenge = |model|
+    if model.game_status == "won" or model.game_status == "lost" {
+        banked = model.game_banked + model.game_score
+        m1 = start_round({ ..model, game_banked: banked }, model.game_round + 1)
+        { ..m1, outcome: "challenge-next", stdio_reply: "NEXT banked=${U64.to_str(banked)} | ${challenge_line(m1)}" }
+    } else {
+        { ..model, stdio_reply: "ERR: next is available after winning or losing a challenge round" }
+    }
+
+quit_challenge : Model -> Model
+quit_challenge = |model| {
+    m1 = {
+        ..model,
+        game_status: "idle",
+        game_score: 0,
+        game_streak: 0,
+        game_strikes: 0,
+        game_goal: 0,
+        game_step: 0,
+        game_hinted: Bool.False,
+        outcome: "challenge-quit",
+    }
+    { ..m1, stdio_reply: "CHALLENGE_QUIT back to core-graph round=${U64.to_str(m1.game_round)} banked=${U64.to_str(m1.game_banked)} (unbanked score cleared; challenge restarts the round)" }
+}
 
 # --- Domain operations -----------------------------------------------------
 
@@ -382,6 +604,13 @@ view = |model| {
     } else {
         [Ui.text(model.stdio_reply)]
     }
+    challenge_prompt = if model.game_status == "playing" {
+        question_text(model)
+    } else if model.game_status == "won" or model.game_status == "lost" {
+        "Round ${model.game_status}: use next for a harder round (banks score) or quit to go back."
+    } else {
+        "Start a deterministic graph challenge with challenge, then reply with answer <count|id>."
+    }
     doc = Ui.doc(
         "Core Graph",
         Ui.document([
@@ -392,6 +621,11 @@ view = |model| {
                         Ui.section("Graph Objects", [Ui.list("unordered", obj_items)]),
                         Ui.section("Rummager Collections", [Ui.list("unordered", col_items)]),
                         Ui.section("Cobweb Transclusions", [Ui.list("unordered", tr_items)]),
+                        Ui.section("Challenge", [
+                            Ui.text("Challenge ${challenge_summary(model)}"),
+                            Ui.text(challenge_prompt),
+                            Ui.text("[Challenge] [Hint] [Next]"),
+                        ]),
                     ],
                     List.append(reply_nodes, Ui.status_bar_text("core-graph", status_summary)),
                 ),
@@ -402,6 +636,9 @@ view = |model| {
             Ui.action("transclude", "transclude", "Transclude"),
             Ui.action("reset", "reset", "Reset"),
             Ui.action("help", "help", "Help"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
         ],
     )
     Ui.render_json(doc)
@@ -421,7 +658,7 @@ records = |model| {
     o_j = Str.join_with(List.map(pub_objs, encode_obj), ",")
     c_j = Str.join_with(List.map(model.collections, |c| encode_col_public(model.objects, c)), ",")
     t_j = Str.join_with(List.map(model.transclusions, |tr| encode_tr_resolved(model.objects, tr)), ",")
-    "{\"app_id\":\"core-graph\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"objects\":[${o_j}],\"collections\":[${c_j}],\"transclusions\":[${t_j}]}"
+    "{\"app_id\":\"core-graph\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"objects\":[${o_j}],\"collections\":[${c_j}],\"transclusions\":[${t_j}],\"score\":${U64.to_str(model.game_banked + model.game_score)},\"challenge\":{\"status\":${Line.json_quote(model.game_status)},\"round\":${U64.to_str(model.game_round)},\"goal\":${U64.to_str(model.game_goal)},\"score\":${U64.to_str(model.game_score)},\"banked\":${U64.to_str(model.game_banked)},\"lives\":${U64.to_str(game_lives(model))},\"streak\":${U64.to_str(model.game_streak)},\"strikes\":${U64.to_str(model.game_strikes)}}}"
 }
 
 encode_obj : GraphObj -> Str
@@ -466,7 +703,8 @@ snapshot = |model| {
     o_j = Str.join_with(List.map(model.objects, encode_obj), ",")
     c_j = Str.join_with(List.map(model.collections, encode_col_raw), ",")
     t_j = Str.join_with(List.map(model.transclusions, encode_tr_raw), ",")
-    "{\"v\":\"CG1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"objects\":[${o_j}],\"collections\":[${c_j}],\"transclusions\":[${t_j}]}"
+    hinted_no = if model.game_hinted { 1 } else { 0 }
+    "{\"v\":\"CG1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"objects\":[${o_j}],\"collections\":[${c_j}],\"transclusions\":[${t_j}],\"game_status\":${Line.json_quote(model.game_status)},\"game_round\":${U64.to_str(model.game_round)},\"game_score\":${U64.to_str(model.game_score)},\"game_banked\":${U64.to_str(model.game_banked)},\"game_streak\":${U64.to_str(model.game_streak)},\"game_strikes\":${U64.to_str(model.game_strikes)},\"game_goal\":${U64.to_str(model.game_goal)},\"game_step\":${U64.to_str(model.game_step)},\"game_hinted\":${U64.to_str(hinted_no)}}"
 }
 
 restore : Str -> Model
@@ -496,6 +734,10 @@ restore = |text| match RocJson.decode(text) {
                 kind: str_field(i, "kind"),
                 pinned_body: str_field(i, "pinned_body"),
             })
+            # Challenge fields are additive: legacy CG1 snapshots without
+            # them restore to an idle game with zeroed score/round.
+            status2 = if str_field(doc, "game_status") == "" { "idle" } else { str_field(doc, "game_status") }
+            hinted2 = if RocJson.get_number_u64_or(doc, "game_hinted", 0) != 0 { Bool.True } else { Bool.False }
             {
                 objects: objs,
                 collections: cols,
@@ -505,6 +747,15 @@ restore = |text| match RocJson.decode(text) {
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY core-graph",
+                game_status: status2,
+                game_round: RocJson.get_number_u64_or(doc, "game_round", 0),
+                game_score: RocJson.get_number_u64_or(doc, "game_score", 0),
+                game_banked: RocJson.get_number_u64_or(doc, "game_banked", 0),
+                game_streak: RocJson.get_number_u64_or(doc, "game_streak", 0),
+                game_strikes: RocJson.get_number_u64_or(doc, "game_strikes", 0),
+                game_goal: RocJson.get_number_u64_or(doc, "game_goal", 0),
+                game_step: RocJson.get_number_u64_or(doc, "game_step", 0),
+                game_hinted: hinted2,
             }
         }
 }
@@ -637,4 +888,142 @@ expect {
     and List.len(after_json.objects) == 2
     and Str.contains(view(listed_priv), "GRAPH objects=0 ")
     and !Str.contains(view(listed_priv), "objects=1")
+}
+
+# Challenge win: deterministic round 1 answers (public count, correct
+# parent, visible collection members, public count) reach the goal with a
+# growing streak; view and records expose goal/score/lives/streak/round.
+expect {
+    m1 = stdio_update(init(0), "challenge")
+    m2 = stdio_update(m1, "answer 5")
+    m3 = stdio_update(m2, "answer oak-4")
+    m4 = stdio_update(m3, "answer 6")
+    won = stdio_update(m4, "answer 7")
+    m1.game_status == "playing"
+    and m1.game_round == 1
+    and m1.game_goal == 50
+    and Str.contains(stdio_view(m1), "CHALLENGE")
+    and m2.game_score == 10
+    and m3.game_score == 25
+    and m4.game_score == 45
+    and won.game_status == "won"
+    and won.game_score == 70
+    and won.game_streak == 4
+    and won.game_strikes == 0
+    and Str.starts_with(stdio_view(won), "WIN")
+    and Str.contains(view(won), "round=1")
+    and Str.contains(view(won), "goal=50")
+    and Str.contains(view(won), "score=70")
+    and Str.contains(view(won), "lives=3")
+    and Str.contains(view(won), "streak=4")
+    and Str.contains(view(won), "[Challenge] [Hint] [Next]")
+    and Str.contains(view(won), "\"challenge\"")
+    and Str.contains(view(won), "\"hint\"")
+    and Str.contains(view(won), "\"next\"")
+    and Str.contains(records(won), "\"score\":70")
+}
+
+# Challenge lose: three wrong answers take three strikes and lose the
+# round; next is then available and starts a harder round.
+expect {
+    m1 = stdio_update(init(0), "challenge")
+    m2 = stdio_update(m1, "answer 999")
+    m3 = stdio_update(m2, "answer 999")
+    lost = stdio_update(m3, "answer 999")
+    harder = stdio_update(lost, "next")
+    m2.game_strikes == 1
+    and m2.game_streak == 0
+    and Str.contains(stdio_view(m2), "WRONG")
+    and lost.game_status == "lost"
+    and lost.game_strikes == 3
+    and game_lives(lost) == 0
+    and Str.starts_with(stdio_view(lost), "LOSE")
+    and Str.contains(view(lost), "lives=0")
+    and harder.game_status == "playing"
+    and harder.game_round == 2
+    and harder.game_goal == 80
+    and harder.game_banked == 0
+}
+
+# Challenge hint: costs 5 points once per question, gives a real clue
+# about parent links, and the clue itself does not state the answer.
+expect {
+    m1 = stdio_update(init(0), "challenge")
+    m2 = stdio_update(m1, "answer 5")
+    hinted = stdio_update(m2, "hint")
+    hinted_again = stdio_update(hinted, "hint")
+    m2.game_score == 10
+    and hinted.game_score == 5
+    and hinted.game_streak == 1
+    and Str.contains(stdio_view(hinted), "HINT cost=5")
+    and Str.contains(stdio_view(hinted), "parent links")
+    and !Str.contains(hint_text(m2), expected_answer(m2))
+    and hinted_again.game_score == 5
+    and Str.contains(stdio_view(hinted_again), "no extra cost")
+}
+
+# Challenge next after a win banks the score and escalates: round 2 has a
+# higher goal and pays more points for its first correct answer.
+expect {
+    m1 = stdio_update(init(0), "challenge")
+    m2 = stdio_update(m1, "answer 5")
+    m3 = stdio_update(m2, "answer oak-4")
+    m4 = stdio_update(m3, "answer 6")
+    won = stdio_update(m4, "answer 7")
+    early_next = stdio_update(m2, "next")
+    harder = stdio_update(won, "next")
+    scored = stdio_update(harder, "answer 6")
+    Str.starts_with(stdio_view(early_next), "ERR:")
+    and early_next.game_round == 1
+    and harder.game_status == "playing"
+    and harder.game_round == 2
+    and harder.game_goal == 80
+    and harder.game_score == 0
+    and harder.game_banked == 70
+    and harder.game_streak == 0
+    and harder.game_strikes == 0
+    and Str.contains(stdio_view(harder), "NEXT banked=70")
+    and Str.contains(records(harder), "\"score\":70")
+    and scored.game_score == 15
+}
+
+# Legacy restore: a pre-challenge CG1 snapshot (no game fields) restores
+# its graph with an idle, zeroed game that can still start; a new snapshot
+# round-trips the in-progress challenge state additively.
+expect {
+    legacy = "{\"v\":\"CG1\",\"events\":3,\"lp\":1,\"pl\":\"\",\"outcome\":\"object-saved\",\"objects\":[{\"id\":\"n1\",\"uri\":\"id://n1\",\"title\":\"n1\",\"body\":\"hi\",\"owner\":\"alice\",\"policy\":\"public\",\"parents\":[]}],\"collections\":[],\"transclusions\":[]}"
+    restored = restore(legacy)
+    started = stdio_update(restored, "challenge")
+    m1 = stdio_update(init(0), "challenge")
+    m2 = stdio_update(m1, "answer 5")
+    m3 = stdio_update(m2, "hint")
+    round_tripped = restore(snapshot(m3))
+    List.len(restored.objects) == 1
+    and restored.events == 3
+    and restored.game_status == "idle"
+    and restored.game_round == 0
+    and restored.game_score == 0
+    and restored.game_goal == 0
+    and started.game_status == "playing"
+    and started.game_round == 1
+    and round_tripped.game_status == "playing"
+    and round_tripped.game_round == 1
+    and round_tripped.game_score == 5
+    and round_tripped.game_step == 1
+    and round_tripped.game_hinted == Bool.True
+}
+
+# Challenge quit goes back to the graph commands without losing objects;
+# quitting again outside the game keeps the original BYE behaviour.
+expect {
+    m1 = stdio_update(init(0), "object n1 hello")
+    m2 = stdio_update(m1, "challenge")
+    back = stdio_update(m2, "quit")
+    bye = stdio_update(back, "quit")
+    idle_answer = stdio_update(back, "answer 5")
+    back.game_status == "idle"
+    and List.len(back.objects) == 1
+    and Str.contains(stdio_view(back), "CHALLENGE_QUIT back to core-graph")
+    and stdio_view(bye) == "BYE"
+    and Str.starts_with(stdio_view(idle_answer), "ERR:")
 }
