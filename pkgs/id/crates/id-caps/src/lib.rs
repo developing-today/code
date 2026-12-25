@@ -85,6 +85,7 @@ pub mod mcp_bridge;
 pub mod mcp_gateway;
 pub mod mcp_policy;
 pub mod membrane;
+pub mod metering_schedule;
 pub mod owner_review;
 pub mod parcel;
 pub mod performance_rank;
