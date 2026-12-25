@@ -66,7 +66,7 @@ proptest! {
             .get(&target)
             .ok_or_else(|| TestCaseError::fail("staged target must appear after begin_tick"))?;
         prop_assert_eq!(att.origin, origin);
-        prop_assert_eq!(att.endpoint, format!("ep://{target}"));
+        prop_assert_eq!(att.endpoint.clone(), format!("ep://{target}"));
 
         let detach_res = reg.detach(&target);
         if reg.removable(origin) {
@@ -93,8 +93,8 @@ proptest! {
         let mut bad_defs = defs;
         bad_defs.push(ToolDefinition {
             name: forbidden_name.to_owned(),
-            description: extra_desc,
-            input_schema: serde_json::json!({"type": "object"}),
+            command: extra_desc,
+            ceiling: "presence".to_owned(),
         });
         prop_assert!(BridgeSession::start(&bad_defs).is_err());
     }
@@ -107,7 +107,14 @@ proptest! {
         prop_assert_eq!(z, Quota::zero());
         prop_assert!(!QUOTA_PARK_EVENT.is_empty());
 
-        for leg in [CeilingLeg::World, CeilingLeg::Server, CeilingLeg::Account] {
+        for leg in [
+            CeilingLeg::Tool(noise.clone()),
+            CeilingLeg::World(noise.clone()),
+            CeilingLeg::ObjectClass(noise.clone()),
+            CeilingLeg::ClassNotEstablished,
+            CeilingLeg::Program(noise.clone()),
+            CeilingLeg::NoProgram,
+        ] {
             let text = leg.to_string();
             prop_assert!(!text.is_empty());
             prop_assert_eq!(CeilingLeg::from_detail(&text), Some(leg));

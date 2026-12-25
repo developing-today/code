@@ -101,11 +101,11 @@ proptest! {
 
         let narrower = expires_at.saturating_sub(delta);
         prop_assert!(qcap.attenuate(narrower).is_ok());
-        prop_assert!(ccap.attenuate(frontier_at(10), narrower).is_ok());
+        prop_assert!(ccap.attenuate(narrower, frontier_at(10)).is_ok());
 
         let wider = expires_at.saturating_add(delta.max(1));
         prop_assert!(qcap.attenuate(wider).is_err());
-        prop_assert!(ccap.attenuate(frontier_at(10), wider).is_err());
+        prop_assert!(ccap.attenuate(wider, frontier_at(10)).is_err());
     }
 
     #[test]
