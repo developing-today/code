@@ -4,7 +4,7 @@ name: mcpx nix build
 
 # Narrow package-build verification (#297).
 #
-# The mcpx workflow's PR gate is a direct-Go test job — it no longer builds
+# The mcpx workflow's main-push test job runs direct Go — it no longer builds
 # the Nix package. That removed the only CI build of the package: nix-ci
 # only evaluates the .drvPath, which cannot catch a stale vendorHash in
 # pkgs/mcpx/package.nix (the hash is just a string at eval time; it fails
