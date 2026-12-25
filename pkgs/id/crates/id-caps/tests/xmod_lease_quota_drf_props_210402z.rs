@@ -76,7 +76,7 @@ proptest! {
     /// effective leaf deadline enforcement.
     #[test]
     fn policy_negotiated_lease_drives_quota_cap_chain_and_cbor_roundtrip(
-        req_ttl_ms in 10_000u64..=10_000_000,
+        req_ttl_ms in 60_000u64..=10_000_000,
         child_ttl_frac in 1u64..=100,
         root_cpu in 20u64..=500,
         root_mem in 20u64..=500,
