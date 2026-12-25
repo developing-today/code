@@ -519,6 +519,9 @@ enum Tok {
     /// A string literal: its text when it has no interpolation. The
     /// interpolated expressions follow as ordinary tokens.
     Str(Option<String>),
+    /// Literal text with interpolation holes, followed by the hole
+    /// expressions as ordinary tokens.
+    InterpolatedStr(String),
     /// A number or character literal.
     Lit,
     /// Punctuation or an operator.
@@ -674,7 +677,10 @@ impl<'a> Lexer<'a> {
             } else if c == '.'
                 && self.peek(1).is_some_and(is_ident_start)
                 && self.out.last().is_some_and(|t| {
-                    matches!(t.tok, Tok::Op(")" | "]" | "}") | Tok::Str(_) | Tok::Lit)
+                    matches!(
+                        t.tok,
+                        Tok::Op(")" | "]" | "}") | Tok::Str(_) | Tok::InterpolatedStr(_) | Tok::Lit
+                    )
                 })
             {
                 self.bump();
@@ -718,6 +724,7 @@ impl<'a> Lexer<'a> {
             self.bump();
         }
         let mut text = String::new();
+        let mut interpolated = false;
         // Interpolated expressions are lexed into their own buffer and
         // appended after the string token, so the string stays one token.
         let mut inner: Vec<Token> = Vec::new();
@@ -741,6 +748,7 @@ impl<'a> Lexer<'a> {
             if c == '$' && self.peek(1) == Some('{') {
                 self.bump();
                 self.bump();
+                interpolated = true;
                 text.push_str(INTERPOLATION_MARKER);
                 let saved = std::mem::take(&mut self.out);
                 let saved_last = self.last_line;
@@ -777,7 +785,15 @@ impl<'a> Lexer<'a> {
                 None => return Err(self.err("unterminated string literal")),
             }
         }
-        self.push(Tok::Str(Some(text)), line, col);
+        self.push(
+            if interpolated {
+                Tok::InterpolatedStr(text)
+            } else {
+                Tok::Str(Some(text))
+            },
+            line,
+            col,
+        );
         for mut t in inner {
             t.line_start = false;
             self.out.push(t);
@@ -1473,6 +1489,9 @@ impl<'c> Scanner<'c> {
                     )?;
                 }
                 Tok::Str(Some(text)) => {
+                    Self::serialized_document(text, &mut facts, &mut use_name)?;
+                }
+                Tok::InterpolatedStr(text) => {
                     Self::serialized_document(text, &mut facts, &mut use_name)?;
                 }
                 _ => {}
