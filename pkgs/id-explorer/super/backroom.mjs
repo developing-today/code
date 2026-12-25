@@ -344,7 +344,7 @@ function pool(root,api) {
   const nudgeUp=find('[data-nudge="up"]'), nudgeLeft=find('[data-nudge="left"]'), nudgeDown=find('[data-nudge="down"]'), nudgeRight=find('[data-nudge="right"]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, fine=false, rolling=false, drag=null, activePointer=null, picked=-1, last=null
+  let angle=0, edit=false, fine=false, rolling=false, closed=false, drag=null, activePointer=null, picked=-1, last=null
   let repeatDelay=null, repeatTick=null, repeatPointer=null
   let balls=rack().balls
   const hostWindow=globalThis.window
@@ -405,19 +405,24 @@ function pool(root,api) {
     else ctx.setTransform(2,0,0,2,0,0)
     draw()
   }
+  const onPageHide=()=>{
+    finishDrag()
+  }
   const onVisibilityChange=()=>{
-    if (hostDocument?.hidden) stopRepeat()
+    if (hostDocument?.hidden) finishDrag()
   }
   portrait.addEventListener('change',orient)
   hostWindow?.addEventListener?.('blur',stopRepeat)
-  hostWindow?.addEventListener?.('pagehide',stopRepeat)
+  hostWindow?.addEventListener?.('pagehide',onPageHide)
   hostDocument?.addEventListener?.('visibilitychange',onVisibilityChange)
   api.onClose(()=>{
+    closed=true
     portrait.removeEventListener('change',orient)
     hostWindow?.removeEventListener?.('blur',stopRepeat)
-    hostWindow?.removeEventListener?.('pagehide',stopRepeat)
+    hostWindow?.removeEventListener?.('pagehide',onPageHide)
     hostDocument?.removeEventListener?.('visibilitychange',onVisibilityChange)
-    stopRepeat()
+    finishDrag()
+    animator.stop(false)
   })
   const accept=(s,localFrames,{keepRepeat=false}={})=>{
     if (!validBalls(s?.balls) || s.id && last===s.id) return
@@ -441,7 +446,6 @@ function pool(root,api) {
   const saved=api.read('pool',rack())
   if (validBalls(saved?.balls)) { balls=saved.balls; last=saved.id }
   api.watch('pool',s=>accept(s??rack()))
-  api.onClose(()=>{finishDrag();animator.stop(false)})
   function save(s,frames,opts) {
     s.id=crypto.randomUUID()
     accept(s,frames,opts)
@@ -475,7 +479,7 @@ function pool(root,api) {
     let pointerActed=false
     btn.oncontextmenu=e=>e.preventDefault()
     btn.onpointerdown=e=>{
-      if (rolling || (e.button!==undefined && e.button!==0)) return
+      if (closed || hostDocument?.hidden || rolling || (e.button!==undefined && e.button!==0)) return
       stopRepeat()
       pointerActed=true
       const pid=e.pointerId??0
@@ -485,15 +489,15 @@ function pool(root,api) {
       try { btn.setPointerCapture?.(pid) } catch {}
       e.preventDefault?.()
       action()
-      if (repeatPointer!==pid || rolling) {
+      if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) {
         if (repeatPointer===pid) stopRepeat()
         return
       }
       repeatDelay=setTimeout(()=>{
         repeatDelay=null
-        if (repeatPointer!==pid || rolling) { stopRepeat(); return }
+        if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) { stopRepeat(); return }
         repeatTick=setInterval(()=>{
-          if (repeatPointer!==pid || rolling) { stopRepeat(); return }
+          if (closed || hostDocument?.hidden || repeatPointer!==pid || rolling) { stopRepeat(); return }
           action()
         },rate)
       },240)
@@ -505,6 +509,7 @@ function pool(root,api) {
     btn.onpointercancel=endHold
     btn.onlostpointercapture=endHold
     btn.onclick=e=>{
+      if (closed || hostDocument?.hidden) return
       if (pointerActed && e?.detail) { pointerActed=false; return }
       pointerActed=false
       action()
@@ -542,7 +547,7 @@ function pool(root,api) {
   }
   el.oncontextmenu=e=>e.preventDefault()
   el.onpointerdown=e=>{
-    if (rolling || drag || !e.isPrimary || e.button!==0) return
+    if (closed || hostDocument?.hidden || rolling || drag || !e.isPrimary || e.button!==0) return
     activePointer=e.pointerId
     hostWindow?.addEventListener?.('pointerup',onWindowUp)
     hostWindow?.addEventListener?.('pointercancel',onWindowCancel)

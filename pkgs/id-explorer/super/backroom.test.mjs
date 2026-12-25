@@ -1139,4 +1139,142 @@ test('ORA-BR-POOL-REPEAT-VISIBILITY-PAGEHIDE • Pool hold-repeat stops on docum
   for(const [ev,set] of docListeners) assert.equal(set.size,0,`zero leaked document ${ev} listeners after close`)
 })
 
+test('ORA-BR-POOL-DRAG-LIFECYCLE-GUARDS • Pool canvas drag cleans up on pagehide/visibilitychange(hidden)/onClose and ignores pointerdown while hidden or closed',t=>{
+  const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document')
+  const oldWin=Object.getOwnPropertyDescriptor(globalThis,'window')
+  const oldMM=Object.getOwnPropertyDescriptor(globalThis,'matchMedia')
+  const oldOpt=Object.getOwnPropertyDescriptor(globalThis,'Option')
+  const oldRAF=Object.getOwnPropertyDescriptor(globalThis,'requestAnimationFrame')
+  const oldCAF=Object.getOwnPropertyDescriptor(globalThis,'cancelAnimationFrame')
+  const oldST=Object.getOwnPropertyDescriptor(globalThis,'setTimeout')
+  const oldCT=Object.getOwnPropertyDescriptor(globalThis,'clearTimeout')
+  const oldSI=Object.getOwnPropertyDescriptor(globalThis,'setInterval')
+  const oldCI=Object.getOwnPropertyDescriptor(globalThis,'clearInterval')
+  const winListeners=new Map(), docListeners=new Map()
+  const addTo=(map,ev,fn)=>{if(!map.has(ev))map.set(ev,new Set());map.get(ev).add(fn)}
+  const rmFrom=(map,ev,fn)=>{map.get(ev)?.delete(fn)}
+  const fireFrom=(map,ev,e)=>{for(const fn of [...(map.get(ev)||[])])fn(e)}
+  let nextTimer=1,now=0
+  const timeouts=new Map(),intervals=new Map()
+  const makeBtn=()=>({
+    disabled:false,hidden:false,textContent:'',
+    setAttribute(){},
+    setPointerCapture(){throw Error('NotFoundError')}
+  })
+  const ctx=new Proxy({canvas:{width:1360,height:848},createRadialGradient:()=>({addColorStop(){}})},{get:(o,k)=>o[k]??(()=>{})})
+  const canvas={
+    width:1360,height:848,classList:{toggle(){}},
+    getContext:()=>ctx,
+    getBoundingClientRect:()=>({left:0,top:0,width:680,height:424}),
+    setPointerCapture(){throw Error('NotFoundError')}
+  }
+  const bySel={
+    canvas,
+    '[data-hit]':makeBtn(),
+    '[data-edit]':makeBtn(),
+    '[data-rack]':makeBtn(),
+    '[data-aim-controls]':{hidden:false},
+    '[data-aim="-1"]':makeBtn(),
+    '[data-aim="1"]':makeBtn(),
+    '[data-fine]':makeBtn(),
+    '[data-edit-pad]':{hidden:true},
+    '[data-nudge="up"]':makeBtn(),
+    '[data-nudge="left"]':makeBtn(),
+    '[data-nudge="down"]':makeBtn(),
+    '[data-nudge="right"]':makeBtn(),
+    input:{value:'85',parentNode:{hidden:false}},
+    select:{value:'0',hidden:true,add(){}}
+  }
+  const root={innerHTML:'',className:'',querySelector:s=>bySel[s]}
+  const closers=[],writes=[]
+  const fakeDoc={
+    hidden:false,
+    createElement:tag=>tag==='div'?root:{textContent:''},
+    addEventListener:(ev,fn)=>addTo(docListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(docListeners,ev,fn),
+  }
+  const fakeWin={
+    document:fakeDoc,
+    addEventListener:(ev,fn)=>addTo(winListeners,ev,fn),
+    removeEventListener:(ev,fn)=>rmFrom(winListeners,ev,fn),
+  }
+  Object.defineProperty(globalThis,'document',{value:fakeDoc,configurable:true})
+  Object.defineProperty(globalThis,'window',{value:fakeWin,configurable:true})
+  Object.defineProperty(globalThis,'matchMedia',{value:()=>({matches:false,addEventListener(){},removeEventListener(){}}),configurable:true})
+  Object.defineProperty(globalThis,'Option',{value:function(label,value){this.label=label;this.value=value},configurable:true})
+  Object.defineProperty(globalThis,'requestAnimationFrame',{value:()=>1,configurable:true})
+  Object.defineProperty(globalThis,'cancelAnimationFrame',{value(){},configurable:true})
+  Object.defineProperty(globalThis,'setTimeout',{value:(fn,ms=0)=>{const id=nextTimer++;timeouts.set(id,{fn,at:now+Math.max(0,ms)});return id},configurable:true})
+  Object.defineProperty(globalThis,'clearTimeout',{value:id=>{timeouts.delete(id)},configurable:true})
+  Object.defineProperty(globalThis,'setInterval',{value:(fn,ms=1)=>{const id=nextTimer++;intervals.set(id,{fn,ms:Math.max(1,ms),at:now+Math.max(1,ms)});return id},configurable:true})
+  Object.defineProperty(globalThis,'clearInterval',{value:id=>{intervals.delete(id)},configurable:true})
+  t.after(()=>{
+    for(const fn of closers)fn()
+    for(const [k,d] of [['document',oldDoc],['window',oldWin],['matchMedia',oldMM],['Option',oldOpt],['requestAnimationFrame',oldRAF],['cancelAnimationFrame',oldCAF],['setTimeout',oldST],['clearTimeout',oldCT],['setInterval',oldSI],['clearInterval',oldCI]]){
+      if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]
+    }
+  })
 
+  backroom('pool',{
+    panel:()=>({append(){}}),
+    read:()=>rack(),
+    write:(k,v)=>{writes.push([k,v]);return true},
+    watch(){},
+    sound(){},
+    onClose:fn=>closers.push(fn)
+  })
+  const aimLeft=bySel['[data-aim="-1"]']
+  const nudgeRight=bySel['[data-nudge="right"]']
+
+  // (a) Active canvas drag cleaned up on window pagehide (0 pointerup/pointercancel drag listeners, blur back to baseline 1).
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:10,clientX:250,clientY:190})
+  assert.equal(winListeners.get('pointerup')?.size??0,1,'canvas drag attaches pointerup')
+  assert.equal(winListeners.get('pointercancel')?.size??0,1,'canvas drag attaches pointercancel')
+  assert.equal(winListeners.get('blur')?.size??0,2,'canvas drag attaches second blur listener')
+  fireFrom(winListeners,'pagehide',{})
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'pagehide removes canvas drag pointerup')
+  assert.equal(winListeners.get('pointercancel')?.size??0,0,'pagehide removes canvas drag pointercancel')
+  assert.equal(winListeners.get('blur')?.size??0,1,'pagehide removes canvas drag blur listener')
+  // Confirm drag state cleared: pointerup at distant point does not trigger shot.
+  canvas.onpointerup({isPrimary:true,pointerId:10,clientX:120,clientY:190})
+  assert.equal(writes.length,0,'pagehide cleared active canvas drag so pointerup does not shoot')
+
+  // (b) visibilitychange(hidden=false) preserves drag; visibilitychange(hidden=true) cleans up drag.
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:11,clientX:250,clientY:190})
+  fakeDoc.hidden=false
+  fireFrom(docListeners,'visibilitychange',{})
+  assert.equal(winListeners.get('pointerup')?.size??0,1,'visible visibilitychange keeps active drag')
+  fakeDoc.hidden=true
+  fireFrom(docListeners,'visibilitychange',{})
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'hidden visibilitychange removes canvas drag pointerup')
+  assert.equal(winListeners.get('pointercancel')?.size??0,0,'hidden visibilitychange removes canvas drag pointercancel')
+  assert.equal(winListeners.get('blur')?.size??0,1,'hidden visibilitychange removes canvas drag blur')
+
+  // (c) Synthetic pointerdown while document.hidden === true arms zero timers/listeners on hold buttons & canvas.
+  aimLeft.onpointerdown({button:0,pointerId:20,preventDefault(){}})
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:21,clientX:250,clientY:190})
+  assert.equal(timeouts.size,0,'hidden hold button pointerdown arms zero timeouts')
+  assert.equal(intervals.size,0,'hidden hold button pointerdown arms zero intervals')
+  assert.equal(winListeners.get('pointerup')?.size??0,0,'hidden pointerdown attaches zero pointerup listeners')
+  assert.equal(winListeners.get('pointercancel')?.size??0,0,'hidden pointerdown attaches zero pointercancel listeners')
+  assert.equal(winListeners.get('blur')?.size??0,1,'hidden canvas pointerdown attaches zero extra blur listeners')
+
+  // (d) Active canvas drag cleaned up on api.onClose(), and post-close synthetic pointerdown arms zero timers/listeners.
+  fakeDoc.hidden=false
+  bySel['[data-edit]'].onclick()
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:30,clientX:250,clientY:190})
+  assert.equal(winListeners.get('pointerup')?.size??0,1)
+  for(const fn of closers.splice(0)) fn()
+  for(const [ev,set] of winListeners) assert.equal(set.size,0,`onClose clears window ${ev} listeners`)
+  for(const [ev,set] of docListeners) assert.equal(set.size,0,`onClose clears document ${ev} listeners`)
+
+  const writesAfterClose=writes.length
+  nudgeRight.onpointerdown({button:0,pointerId:40,preventDefault(){}})
+  nudgeRight.onclick({detail:0})
+  aimLeft.onpointerdown({button:0,pointerId:41,preventDefault(){}})
+  canvas.onpointerdown({isPrimary:true,button:0,pointerId:42,clientX:250,clientY:190})
+  assert.equal(writes.length,writesAfterClose,'post-close clicks/pointerdowns perform zero writes')
+  assert.equal(timeouts.size,0,'post-close pointerdown arms zero timeouts')
+  assert.equal(intervals.size,0,'post-close pointerdown arms zero intervals')
+  for(const [ev,set] of winListeners) assert.equal(set.size,0,`post-close pointerdown leaks zero window ${ev} listeners`)
+})

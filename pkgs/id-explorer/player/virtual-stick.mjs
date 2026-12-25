@@ -77,8 +77,9 @@ export function quantizeStick(dx, dy, radius, opts = {}) {
 
   if (mode === "2way-x") {
     const ax = Math.abs(cx);
-    if (ax < dz || ax === 0) return zeroState();
+    if (ax <= dz) return zeroState();
     const rescaled = Math.min(1, Math.max(0, (ax - dz) / (1 - dz)));
+    if (rescaled === 0) return zeroState();
     const sector = cx < 0 ? "w" : "e";
     return {
       x: clean((cx < 0 ? -1 : 1) * rescaled),
@@ -91,8 +92,9 @@ export function quantizeStick(dx, dy, radius, opts = {}) {
 
   if (mode === "2way-y") {
     const ay = Math.abs(cy);
-    if (ay < dz || ay === 0) return zeroState();
+    if (ay <= dz) return zeroState();
     const rescaled = Math.min(1, Math.max(0, (ay - dz) / (1 - dz)));
+    if (rescaled === 0) return zeroState();
     const sector = cy < 0 ? "n" : "s";
     return {
       x: 0,
@@ -103,9 +105,10 @@ export function quantizeStick(dx, dy, radius, opts = {}) {
     };
   }
 
-  if (mag < dz || mag === 0) return zeroState();
+  if (mag <= dz) return zeroState();
 
   const rescaled = Math.min(1, Math.max(0, (mag - dz) / (1 - dz)));
+  if (rescaled === 0) return zeroState();
   const ux = cx / mag;
   const uy = cy / mag;
   const ox = clean(ux * rescaled);
@@ -178,7 +181,12 @@ function sameState(a, b) {
 }
 
 function resolveNumber(val, fallback) {
-  const n = typeof val === "function" ? val() : val;
+  let n;
+  try {
+    n = typeof val === "function" ? val() : val;
+  } catch {
+    return fallback;
+  }
   return Number.isFinite(n) ? n : fallback;
 }
 
@@ -277,7 +285,7 @@ export function createVirtualStick({
       ? win.clearTimeout.bind(win)
       : clearTimeout;
 
-  const elementAbort =
+  let elementAbort =
     typeof AbortController === "function" ? new AbortController() : null;
   const elementBag = [];
   const globalBag = [];
@@ -287,12 +295,14 @@ export function createVirtualStick({
   let wasConnected = false;
   let destroyed = false;
   let timer = null;
-  let epoch = 0;
+  let stateEpoch = 0;
+  let timerEpoch = 0;
   let current = zeroState();
   let lastSector = null;
   let lastEvent = null;
 
   function stopTimer() {
+    timerEpoch += 1;
     if (timer !== null) {
       clearTimer(timer);
       timer = null;
@@ -349,31 +359,39 @@ export function createVirtualStick({
     const delay = first
       ? Math.max(0, resolveNumber(initialDelayMs, 240))
       : rate;
-    const gen = epoch;
+    const tGen = timerEpoch;
     timer = setTimer(() => {
       timer = null;
-      if (gen !== epoch) return;
+      if (tGen !== timerEpoch) return;
       if (!canRun() || !lastSector) {
         reset();
         return;
       }
       onStep(lastSector, current);
-      if (gen !== epoch || !canRun()) return;
+      if (tGen !== timerEpoch) return;
+      if (!canRun()) {
+        reset();
+        return;
+      }
       scheduleRepeat(false);
     }, delay);
   }
 
   function applyState(next, radius) {
-    const gen = epoch;
+    const gen = ++stateEpoch;
     const changed = !sameState(current, next);
+    if (next.sector !== lastSector) {
+      stopTimer();
+      lastSector = null;
+    }
     current = next;
     updateKnob(next, radius);
     if (changed && typeof onChange === "function") {
       onChange(next);
     }
-    if (gen !== epoch) return;
+    if (gen !== stateEpoch) return;
     if (!canRun()) {
-      stopTimer();
+      reset();
       return;
     }
     if (typeof onStep === "function") {
@@ -384,9 +402,9 @@ export function createVirtualStick({
         lastSector = next.sector;
         stopTimer();
         onStep(next.sector, next);
-        if (gen !== epoch) return;
+        if (gen !== stateEpoch) return;
         if (!canRun()) {
-          stopTimer();
+          reset();
           return;
         }
         scheduleRepeat(true);
@@ -425,7 +443,7 @@ export function createVirtualStick({
   }
 
   function reset() {
-    epoch += 1;
+    stateEpoch += 1;
     stopTimer();
     const pid = pointerId;
     pointerId = null;
@@ -530,12 +548,18 @@ export function createVirtualStick({
   function destroy() {
     if (destroyed) return;
     destroyed = true;
-    epoch += 1;
-    reset();
-    lastEvent = null;
-    if (elementAbort) elementAbort.abort();
-    clearBag(elementBag);
-    element.remove?.();
+    stateEpoch += 1;
+    try {
+      reset();
+    } finally {
+      lastEvent = null;
+      if (elementAbort) {
+        elementAbort.abort();
+        elementAbort = null;
+      }
+      clearBag(elementBag);
+      element.remove?.();
+    }
   }
 
   return {
