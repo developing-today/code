@@ -109,6 +109,17 @@ class TimerEvidence(unittest.TestCase):
         self.db.execute("UPDATE agent_repo_snapshots SET head_sha=?", ("0"*40,))
         self.assertFalse(check.live_checks(self.read)["consistent"])
 
+    def test_sparse_marker_under_bounded_like_limit(self):
+        # Oracle: only in-range priorities blocked by the retired claim validator.
+        self.db.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 50)
+        self.db.execute("CREATE TABLE tasks(priority,status,last_error)")
+        reason = "quarantined by claim path: packet.priority: 15 is not on the design scale"
+        self.db.executemany("INSERT INTO tasks VALUES (?,?,?)", [
+            (15, "blocked", reason), (1000, "blocked", reason),
+            (15, "done", reason), (15, "blocked", "other reason"),
+        ])
+        self.assertEqual(self.read(check.QUARANTINES), [{"priority": 15, "blocked": 1}])
+
     def test_legacy_rejected_before_network_and_d1_needs_only_cf(self):
         with patch.object(check.parity, "_read_d1") as read:
             with self.assertRaises(SystemExit) as err:
