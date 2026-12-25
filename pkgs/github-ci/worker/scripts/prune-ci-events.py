@@ -5,7 +5,7 @@ The ci events ledger lives in Turso `fleet-platform.ci_events`. The
 design's retention rule is 90 days hot; this script is the prune that
 enforces it:
 
-    DELETE FROM ci_events WHERE received_at < datetime('now', '-90 days')
+    DELETE FROM ci_events WHERE datetime(received_at) < datetime('now', '-90 days')
 
 Usage: prune-ci-events.py [--days N] [--dry-run]
 
@@ -102,7 +102,9 @@ def main():
         ap.error(f"--days must be between 1 and {MAX_DAYS}")
 
     token = get_token()
-    where = f"received_at < datetime('now', '-{args.days} days')"
+    # Normalize ISO-8601 values (including their `T` separator and offset)
+    # before comparison. The Worker cron uses the same SQLite expression.
+    where = f"datetime(received_at) < datetime('now', '-{args.days} days')"
     total = scalar(execute(token, "SELECT count(*) FROM ci_events"))
     stale = scalar(execute(token, f"SELECT count(*) FROM ci_events WHERE {where}"))
     print(f"ci_events total={total} past-{args.days}d={stale}")

@@ -1,4 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { readFileSync } from "node:fs";
 import { fetchMock } from "./fetch-mock";
 import { describe, expect, it, beforeAll, afterEach, vi } from "vitest";
 import worker from "../src/index";
@@ -358,6 +359,13 @@ describe("GET /version (#15793)", () => {
 });
 
 describe("github-ci scheduled retention (#6581)", () => {
+  it("keeps the manual prune on the same normalized 90-day SQLite boundary", () => {
+    // Oracle: the scheduled Worker SQL below is the deployed policy. The
+    // operator script must normalize ISO timestamps and use that same cutoff.
+    const script = readFileSync(new URL("../scripts/prune-ci-events.py", import.meta.url), "utf8");
+    expect(script).toContain("datetime(received_at) < datetime('now', '-{args.days} days')");
+  });
+
   it("prunes ci_events older than 90 days on the daily cron only", async () => {
     // Oracle: #5693 defines the 90-day hot window, so the daily
     // scheduled path must issue the matching idempotent DELETE.
