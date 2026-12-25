@@ -406,6 +406,10 @@ serves no authoritative snapshot.
   RESUME_PAGED and send no heads; the server answers with its heads
   in HEADS pages of at most 2,048, so no opening frame grows with
   the author count (#30609).
+- A pull may name a window of authors, `from` (inclusive) and
+  `until` (exclusive), and send only that window's positions; a page
+  with more answers `x-bridge-next-from`, where the next window
+  starts (#31335). A pull without a window covers every author.
 - Routes: `GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
   `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
   `GET /v1/bridge/export`, `GET /v1/bridge/export/objects`,

@@ -4,16 +4,17 @@ A turn-based tactical river-foraging puzzle-action game across three escalating 
 
 ## Controls
 
-The HUD footer shows the core actions as a button row: `[W Up] [A Left] [S Down] [D Right] [X Brace] [Z Dive/Surface] [N Wait] [H Hint] [U Undo] [reset Restart]`, under a live goal/escalation line, score/best readout, and a warnings line (low air, nightfall approaching, expiring combo, locked den, and predators about to reach your tile).
+Every spelling below canonicalises to the same tape key, so WASD, arrows, plain words, and the on-screen button row (`[^] [<] [v] [>] [Brace] [Dive] [Hint] [Undo] [Next] [Reset]`, shown in the view for the host's default-controls deck / text box / terminal) are interchangeable. Text input is preserved: type a word like `hint` or `reset` as a whole command.
 
-- **W A S D** — walk on mossy banks or swim in water (one tile per stroke). Blocked strokes (boulder, or a log while surfaced) spend no step or breath, keep any brace, and explain themselves in the status line.
-- **X** — brace for your next stroke (resists current push and whirlpool spin at +1 extra breath; blocked moves keep the brace).
-- **Z** — dive or surface in water (costs 2 breath per stroke while submerged; dodges the Heron `G`, slips under log jams `=`, and avoids whirlpool spin; auto-surfaces on dry ground). You cannot dive on dry ground or surface directly beneath a log jam — attempting either explains why.
-- **N** — wait/next: spend a stroke in place so patrols shift. Costs breath like a swim stroke in water (free and refilling on dry bank), decays the combo, consumes any brace, and still faces predators and nightfall — waiting in kelp `K` or on a bank is the safe way to let a patrol pass.
-- **H** — hint: a free compass bearing toward the nearest remaining pearl (or the den `H` once all pearls are gathered), with low-air, diving/kelp, and predator cautions. Costs no step, breath, or combo time; also works after victory/defeat.
-- **U** — undo the last taped stroke by replaying the tape minus one byte from the run start, restoring the exact prior state — including across stage clears, deaths, and game over (redoing the stroke reproduces the undone state exactly). Empty tape is a no-op, and a `reset` cannot itself be undone.
-- **`reset`** — restart the run from Stage 1 at the same seed while keeping your **Best** score.
-- **Aliases** — Arrow keys, `north`/`south`/`east`/`west`, uppercase WASD/X/Z/N/H/U, `brace`, `dive`/`surface`, `next`/`wait`/`pass`, `hint`/`help`, `undo`/`back`, and `restart`/`new` all work. Aliases canonicalize before dispatch, so the tape (and every snapshot) only ever stores `wasd`/`x`/`z`/`n`/`h`; undo and reset are actions, never tape bytes.
+- **W A S D**, **arrow keys** (`^` `<` `v` `>`), or **`up` / `down` / `left` / `right`** — walk on mossy banks or swim in water (one tile per stroke).
+- **X** or **`brace`** — brace for your next stroke (resists current push and whirlpool spin at +1 extra breath; blocked moves keep the brace).
+- **Z** or **`dive`** (also `surface`) — dive or surface in water (costs 2 breath per stroke while submerged; dodges the Heron `G`, slips under log jams `=`, and avoids whirlpool spin; auto-surfaces on dry ground). You cannot dive on dry ground or surface directly beneath a log jam.
+- **H** or **`hint`** — free hint: names the nearest uncollected pearl (or the den `H` once all pearls are gathered), its coordinates and distance, and the first heading toward it (`head right`, etc.). Costs no score, no step, and no combo time. Ties break by pearl list order, so the hint is deterministic.
+- **U** or **`undo`** — take back the last taped action (stroke, brace, dive, hint, or next) by replaying the tape without its final key. Works after a stage clear, a win, or a loss; a no-op on an empty tape.
+- **N** or **`next`** — the way out of a terminal state (a no-op mid-run). After **victory** it starts a new **lap**: score, best, and total steps carry over, lives refill, the seed increments (re-phasing predator patrols), and nightfall comes 4 steps sooner per lap (capped at 20). After a **loss** it **retries** the run from Stage 1 at the base seed with score reset and best kept.
+- **`reset`** — restart the run from Stage 1 at the base seed (lap 1) while keeping your **Best** score.
+
+The HUD always shows lives, air, pearls, combo, score, best, par, steps left before nightfall, and lap. A persistent `DANGER:` line warns when air is low (≤2) in the water, when a predator you are exposed to is adjacent, or when its next patrol tile is the tile you are standing on (kelp and dry bank shelter from both predators; diving shelters only from the heron). After a win or loss the same line prompts for Next / Undo / Reset instead of leaving a dead end.
 
 ## Legend
 
@@ -36,15 +37,14 @@ The HUD footer shows the core actions as a button row: `[W Up] [A Left] [S Down]
 
 ## Scoring, Combos & Stages
 
-- **Combo chains:** Each pickup (`*`, `s`, `b`) increments your multiplier (up to **x5**) and refreshes a 7-step combo window. Switching item types mid-chain awards a **+50 diversity bonus**. Pickups resolve before the out-of-air check, so a berry reached on your last breath still restores +2 air instead of drowning you on its tile.
-- **Lives:** Start with 3 hearts (`♥3/3`). Running out of air or getting caught by a predator costs 1 heart and respawns you at the stage's starting bank with full breath (breaking your combo). Losing all 3 hearts or hitting nightfall ends the run — reaching the den on the final stroke beats nightfall, and `U` undo can take back even the fatal stroke.
+- **Combo chains:** Each pickup (`*`, `s`, `b`) increments your multiplier (up to **x5**) and refreshes a 7-step combo window. Switching item types mid-chain awards a **+50 diversity bonus**.
+- **Lives:** Start with 3 hearts (`♥3/3`). Running out of air or getting caught by a predator costs 1 heart and respawns you at the stage's starting bank with full breath (breaking your combo). Losing all 3 hearts or hitting nightfall ends the run — then `next` retries, `undo` takes back the fatal stroke, or `reset` restarts.
 - **Stage progression & Par bonus:**
   1. **Mossy Creek** — Par `28`, limit `72` steps (currents, kelp, heron, log jam).
   2. **Whirlpool Bend** — Par `34`, limit `88` steps (adds whirlpools and pike patrol).
   3. **Rapids Gorge** — Par `56`, limit `96` steps (NW den behind log jam, twin whirlpools, dual patrols).
-- Clearing a stage awards `+100` plus remaining `air * 15` and a par bonus (`150 + (par - steps) * 10` when `steps <= par`). Clearing Stage 3 adds `lives * 100`.
-- **Seeds & saves:** The seed deterministically shifts predator patrol phases (`seed % 4`). Snapshots use the canonical versioned format `GO2:<seed>:<start_best>:<tape>` (up to 20,000 bytes), validated by full replay on restore. The format is unchanged: legacy `GO2` saves (tape bytes `wasd`/`x`/`z` only) restore identically, including the full verified 3-stage run below; new canonical bytes `n` (wait) and `h` (hint) extend the tape alphabet, and blocked-stroke attempts are now taped so their warnings replay exactly.
-- **Records:** `records` reports live JSON — stage/name/count, pearls/total, air/max, lives/max, combo and combo timer, braced/diving, score, best, total and per-stage steps, steps left before nightfall, par, and the goal — alongside the `app_result` completion summary.
+- Clearing a stage awards `+100` plus remaining `air * 15` and a par bonus (`150 + (par - steps) * 10` when `steps <= par`). Clearing Stage 3 adds `lives * 100`. Winning is not a dead end: `next` starts a harder lap (seed +1, nightfall 4 steps sooner per lap up to 20) with your score carried over.
+- **Seeds & saves:** The seed deterministically shifts predator patrol phases (`seed % 4`). Snapshots use the canonical versioned format `GO2:<base_seed>:<start_best>:<tape>` (up to 20,000 bytes), validated by full replay on restore. The tape holds canonical keys only (`w`/`a`/`s`/`d`/`x`/`z`, plus `h` for hint and `n` for next); undo truncates the tape and is never stored. Legacy `GO2` saves from before hint/next/laps (tape of `w`/`a`/`s`/`d`/`x`/`z` only) restore unchanged, since lap 1 plays exactly as before.
 
 ## Verified Seed-0 Playthrough (Par on All 3 Stages)
 
@@ -54,9 +54,11 @@ Stage 2 (Whirlpool Bend, 29 steps): wwdddddssddsssdssdwwwawwdwzddd
 Stage 3 (Rapids Gorge, 50 steps):   ssssddddwaaawwddddwddsdwddwwxsssaasxaawaawwaaxaadwzaaa
 ```
 
+After the Stage 3 clear, `next` begins lap 2 at seed 1 with the victory score carried over.
+
 ## Platforms and verification
 
-`app.toml` declares `route = "/glimmer-otter"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 78 `expect` checks).
+`app.toml` declares `route = "/glimmer-otter"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 87 `expect` checks).
 
 From this app's directory inside the pinned `pkgs/id` Nix development shell:
 
