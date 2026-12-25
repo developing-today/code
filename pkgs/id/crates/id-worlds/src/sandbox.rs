@@ -252,6 +252,26 @@ pub enum RuntimeProfile {
     LegacyV1,
     /// Bounded, CoW-initialized hub pool. Hosts must opt in explicitly.
     PooledHubV1,
+    /// Replay-certified engine (IDEA-0616): on top of the legacy
+    /// determinism pins it refuses relaxed SIMD and threads outright
+    /// and initializes memory by copy rather than copy-on-write, so a
+    /// certified compute phase cannot depend on any of them.
+    StrictV1,
+}
+
+/// The determinism settings a [`RuntimeProfile::StrictV1`] engine
+/// pins, in the shape a replay record states them (`id-pcap`'s
+/// runtime profile carries the same four fields).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StrictPins {
+    /// NaN canonicalization is on.
+    pub nan_canonicalization: bool,
+    /// Relaxed SIMD is enabled.
+    pub relaxed_simd: bool,
+    /// Memory initialization is copy-on-write.
+    pub memory_init_cow: bool,
+    /// Wasm threads are enabled.
+    pub wasm_threads: bool,
 }
 
 impl RuntimeProfile {
@@ -260,6 +280,21 @@ impl RuntimeProfile {
         match self {
             Self::LegacyV1 => "legacy-v1",
             Self::PooledHubV1 => "pooled-hub-v1",
+            Self::StrictV1 => "strict-v1",
+        }
+    }
+
+    /// The settings this profile pins for certified replay, or `None`
+    /// for a profile that is not replay-certified.
+    pub const fn strict_pins(self) -> Option<StrictPins> {
+        match self {
+            Self::StrictV1 => Some(StrictPins {
+                nan_canonicalization: true,
+                relaxed_simd: false,
+                memory_init_cow: false,
+                wasm_threads: false,
+            }),
+            Self::LegacyV1 | Self::PooledHubV1 => None,
         }
     }
 
@@ -267,6 +302,7 @@ impl RuntimeProfile {
         match self {
             Self::LegacyV1 => MODULE_CACHE_SALT,
             Self::PooledHubV1 => "cfg3-pooled-hub-v1",
+            Self::StrictV1 => "cfg3-strict-v1",
         }
     }
 }
@@ -277,6 +313,14 @@ const POOLED_HUB_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 fn profile_engine(profile: RuntimeProfile) -> Result<Engine> {
     if profile == RuntimeProfile::LegacyV1 {
         return sandbox_engine();
+    }
+    if profile == RuntimeProfile::StrictV1 {
+        static STRICT: std::sync::OnceLock<std::result::Result<Engine, String>> =
+            std::sync::OnceLock::new();
+        return STRICT
+            .get_or_init(|| new_sandbox_engine(profile, 0).map_err(|e| e.to_string()))
+            .clone()
+            .map_err(anyhow::Error::msg);
     }
     // Share the allocator across ALL modules; a pool per module would
     // multiply the host's slot budget. Initialization failure is stable.
@@ -330,6 +374,14 @@ fn new_sandbox_engine(profile: RuntimeProfile, slots: u32) -> Result<Engine> {
     // unchanged.
     config.cranelift_nan_canonicalization(true);
     config.relaxed_simd_deterministic(true);
+    if let Some(pins) = profile.strict_pins() {
+        config.cranelift_nan_canonicalization(pins.nan_canonicalization);
+        config.wasm_relaxed_simd(pins.relaxed_simd);
+        config.memory_init_cow(pins.memory_init_cow);
+        // `pins.wasm_threads` is false by construction: this crate builds
+        // wasmtime without its `threads` feature, so shared memory never
+        // validates. The strict refusal test pins that.
+    }
     config.max_wasm_stack(512 * 1024);
     config.wasm_multi_memory(false);
     config.wasm_memory64(false);
@@ -2793,6 +2845,69 @@ mod tests {
             );
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn strict_profile_has_its_own_engine_and_caches() {
+        // Oracle (IDEA-0616): StrictV1 compiles under its own engine and
+        // cache salt, so no legacy or pooled code is ever reused for a
+        // certified phase.
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let legacy = Sandbox::compile(&wasm, SandboxLimits::default()).unwrap();
+        let strict =
+            Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), RuntimeProfile::StrictV1)
+                .unwrap();
+        let again =
+            Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), RuntimeProfile::StrictV1)
+                .unwrap();
+        assert!(!Module::same(&legacy.module, &strict.module));
+        assert!(Module::same(&strict.module, &again.module));
+        assert_eq!(strict.runtime_profile().runtime_profile_id(), "strict-v1");
+        assert_ne!(
+            module_cache_key_for_profile(&wasm, RuntimeProfile::StrictV1),
+            module_cache_key_for_profile(&wasm, RuntimeProfile::LegacyV1)
+        );
+        assert_eq!(RuntimeProfile::LegacyV1.strict_pins(), None);
+        let pins = RuntimeProfile::StrictV1.strict_pins().unwrap();
+        assert!(pins.nan_canonicalization);
+        assert!(!pins.relaxed_simd && !pins.memory_init_cow && !pins.wasm_threads);
+    }
+
+    #[test]
+    fn strict_profile_refuses_relaxed_simd_and_threads() {
+        // Oracle: the legacy engine runs relaxed SIMD deterministically;
+        // the strict engine does not accept it at all, and refuses shared
+        // memory, so a certified module cannot depend on either.
+        let relaxed = wat::parse_str(
+            r#"(module (func (export "f") (param v128 v128 v128) (result v128)
+                 (f32x4.relaxed_madd (local.get 0) (local.get 1) (local.get 2))))"#,
+        )
+        .unwrap();
+        let shared = wat::parse_str("(module (memory 1 1 shared))").unwrap();
+        let legacy = sandbox_engine().unwrap();
+        let strict = profile_engine(RuntimeProfile::StrictV1).unwrap();
+        assert!(Module::new(&legacy, &relaxed).is_ok());
+        assert!(Module::new(&strict, &relaxed).is_err());
+        assert!(Module::new(&strict, &shared).is_err());
+    }
+
+    #[test]
+    fn strict_profile_keeps_the_canonical_nan_and_the_legacy_output() {
+        // Oracle: a strict run of the NaN guest observes only the
+        // canonical NaN, byte for byte what the legacy engine gives.
+        let wasm = wat::parse_str(NAN_GUEST).unwrap();
+        let mut strict =
+            Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), RuntimeProfile::StrictV1)
+                .unwrap()
+                .instantiate(1)
+                .unwrap();
+        let mut legacy = Sandbox::compile(&wasm, SandboxLimits::default())
+            .unwrap()
+            .instantiate(1)
+            .unwrap();
+        let view = strict.view().unwrap();
+        assert_eq!(view, 0x7fc0_0000_u32.to_le_bytes());
+        assert_eq!(view, legacy.view().unwrap());
     }
 
     #[test]
