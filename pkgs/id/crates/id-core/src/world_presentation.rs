@@ -53,6 +53,8 @@
 //! and bold of overlapping style spans and retain their background. Text
 //! strips styling. Rendering and dithering are trusted adapter operations.
 
+use std::fmt::Write as _;
+
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -739,16 +741,16 @@ impl AudioSurface {
         for (index, cue) in self.cues.iter().enumerate() {
             let mut details = format!("{}; {} ms", cue.format.as_str(), cue.duration_ms);
             if let Some(bus) = cue.bus {
-                details.push_str(&format!("; bus {}", bus.as_str()));
+                let _ = write!(details, "; bus {}", bus.as_str());
             }
             if let Some(gain) = cue.gain_percent {
-                details.push_str(&format!("; {gain}%"));
+                let _ = write!(details, "; {gain}%");
             }
             if let Some(bpm) = cue.tempo_bpm {
-                details.push_str(&format!("; {bpm} BPM"));
+                let _ = write!(details, "; {bpm} BPM");
             }
             if let Some([x, y, z]) = cue.spatial {
-                details.push_str(&format!("; at {x}, {y}, {z}"));
+                let _ = write!(details, "; at {x}, {y}, {z}");
             }
             if cue.repeat {
                 details.push_str("; repeats");
