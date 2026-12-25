@@ -48,7 +48,7 @@ version getter.
 
 ## Viewer projection contract (pre-v2)
 
-`id-worlds::program_bundle::Viewer` defines the tagged JSON value reserved for
+`id_worlds::program_bundle::Viewer` defines the tagged JSON value reserved for
 future viewer-scoped projection calls:
 
 ```json
@@ -217,8 +217,9 @@ outstanding requests after replay.
 - Full capability protocol specification:
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - Capability schema, limits, and catalog:
-  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs) and
-  [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs).
+  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs),
+  [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs),
+  and [`../../crates/id-caps/src/world_caps/client.rs`](../../crates/id-caps/src/world_caps/client.rs).
 - Capability execution and result values:
   [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs) and
   [`../../crates/id-worlds/src/world/actor/execution/requests.rs`](../../crates/id-worlds/src/world/actor/execution/requests.rs).
