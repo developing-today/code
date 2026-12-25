@@ -96,13 +96,13 @@ proptest! {
             Some(record.facts.digest_bytes()),
         );
         let err_registry = verify_listing(&ann, None, ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(err_registry, ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(err_registry.code(), "listing.unlisted_in_registry");
+        prop_assert_eq!(err_registry, ListingRefusal::UnlistedInRegistry);
 
         // The same announcement via Direct bypasses UnlistedInRegistry and hits FactsOnApp.
         let err_direct = verify_listing(&ann, None, ListingSource::Direct, now).unwrap_err();
-        prop_assert_eq!(err_direct, ListingRefusal::FactsOnApp);
         prop_assert_eq!(err_direct.code(), "listing.facts_on_app");
+        prop_assert_eq!(err_direct, ListingRefusal::FactsOnApp);
     }
 
     #[test]
@@ -143,8 +143,8 @@ proptest! {
 
         let err = verify_listing(&ann, Some(&mismatched_and_forged), ListingSource::Registry, now)
             .unwrap_err();
-        prop_assert_eq!(err, ListingRefusal::FactsMismatch);
         prop_assert_eq!(err.code(), "listing.facts_mismatch");
+        prop_assert_eq!(err, ListingRefusal::FactsMismatch);
     }
 
     #[test]

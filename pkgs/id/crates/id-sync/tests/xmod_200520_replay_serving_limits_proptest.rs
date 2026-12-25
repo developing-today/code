@@ -224,7 +224,7 @@ proptest! {
         prop_assert_eq!(progress.pinned(), copied.saturating_sub(quarantined));
 
         let val = serde_json::to_value(&progress).expect("serialize Progress");
-        prop_assert_eq!(val["copied"], serde_json::json!(copied));
-        prop_assert_eq!(val["quarantined"], serde_json::json!(quarantined));
+        prop_assert_eq!(&val["copied"], &serde_json::json!(copied));
+        prop_assert_eq!(&val["quarantined"], &serde_json::json!(quarantined));
     }
 }

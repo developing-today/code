@@ -87,7 +87,7 @@ proptest! {
             namespace: prefix,
             topic: format!("{mid}{suffix}"),
         };
-        prop_assert_ne!(i1, i2);
+        prop_assert_ne!(&i1, &i2);
         prop_assert_ne!(bind_hash(&i1, &cap_h), bind_hash(&i2, &cap_h));
     }
 

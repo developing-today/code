@@ -80,7 +80,7 @@ proptest! {
         prop_assert_eq!(a.is_available(), opt.is_some());
         prop_assert_eq!(a.is_busy(), opt.is_none());
         prop_assert_eq!(a.is_available(), !a.is_busy());
-        prop_assert!(format!("{a:?}").contains(if opt.is_some() { "Available" } else { "Busy" }));
+        { let __prop_ok = (format!("{a:?}").contains(if opt.is_some() { "Available" } else { "Busy" })); prop_assert!(__prop_ok); };
         prop_assert_eq!(a.into_option(), opt);
 
         // Functor identity: map(|x| x) preserves value.
@@ -152,7 +152,7 @@ fn session_host_is_send_sync_and_preserves_availability_across_spawn() -> Result
             calls: Arc::clone(&calls),
         };
         let host_clone = host.clone();
-        prop_assert!(format!("{host:?}").contains("StubHost"));
+        { let __prop_ok = (format!("{host:?}").contains("StubHost")); prop_assert!(__prop_ok); };
 
         let is_err_case = account.is_empty() && after == u64::MAX;
         let result = rt

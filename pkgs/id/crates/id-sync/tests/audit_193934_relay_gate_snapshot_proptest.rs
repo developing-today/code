@@ -79,7 +79,8 @@ proptest! {
         };
         prop_assert_eq!(forwarded.message_id().unwrap(), expected_id);
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id().as_str());
+        let gate_relay = gate.relay_id();
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate_relay.as_str());
         prop_assert_eq!(gate.forwarded(), 1);
         prop_assert_eq!(gate.dedupe_remaining_capacity(), 7);
 

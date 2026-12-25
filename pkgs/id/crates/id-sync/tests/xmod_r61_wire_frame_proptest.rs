@@ -82,8 +82,8 @@ proptest! {
         let mut with_trailing = wrapped.clone();
         with_trailing.extend_from_slice(&extra);
         let err_trailing = carrier::unwrap(CarrierClass::Stream, &with_trailing).unwrap_err();
-        prop_assert_eq!(err_trailing, FrameError::Trailing(extra.len()));
         prop_assert_eq!(err_trailing.code(), ErrorCode::TruncatedFrame);
+        prop_assert_eq!(err_trailing, FrameError::Trailing(extra.len()));
 
         // Truncated by 1 byte -> FrameError::Truncated.
         let truncated = &wrapped[..wrapped.len() - 1];
@@ -93,8 +93,8 @@ proptest! {
         // Declared length > MAX_FRAME_BYTES -> FrameError::Oversized.
         let over_len = u32::try_from(MAX_FRAME_BYTES + 1).unwrap();
         let err_over = carrier::unwrap(CarrierClass::Stream, &over_len.to_be_bytes()).unwrap_err();
-        prop_assert_eq!(err_over, FrameError::Oversized(MAX_FRAME_BYTES + 1));
         prop_assert_eq!(err_over.code(), ErrorCode::OversizedFrame);
+        prop_assert_eq!(err_over, FrameError::Oversized(MAX_FRAME_BYTES + 1));
     }
 
     #[test]
@@ -117,8 +117,8 @@ proptest! {
         // Extension kind 0x0000 refuses encode with ReservedExtension.
         frame.extensions = vec![(0, vec![1, 2, 3])];
         let err = frame.encode().unwrap_err();
-        prop_assert_eq!(err, FrameError::ReservedExtension);
         prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
+        prop_assert_eq!(err, FrameError::ReservedExtension);
     }
 
     #[test]
@@ -132,15 +132,15 @@ proptest! {
         let encoded = frame.encode().unwrap();
         let decoded = FrameV1::decode(&encoded).unwrap();
         let err_kind = decoded.endpoint_kind().unwrap_err();
-        prop_assert_eq!(err_kind, FrameError::UnknownKind(unknown_kind));
         prop_assert_eq!(err_kind.code(), ErrorCode::UnknownType);
+        prop_assert_eq!(err_kind, FrameError::UnknownKind(unknown_kind));
 
         // Unsupported major refuses decode with UnsupportedMajor.
         frame.major = bad_major;
         let bad_major_bytes = frame.encode().unwrap();
         let err_major = FrameV1::decode(&bad_major_bytes).unwrap_err();
-        prop_assert_eq!(err_major, FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(err_major.code(), ErrorCode::UnsupportedVersion);
+        prop_assert_eq!(err_major, FrameError::UnsupportedMajor(bad_major));
     }
 }
 

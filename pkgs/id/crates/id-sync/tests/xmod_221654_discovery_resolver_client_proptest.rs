@@ -96,7 +96,7 @@ proptest! {
         prop_assert!(cfg.subscribed_registries.is_empty());
 
         let hosted = ClientDiscoveryConfig::hosted_with_curated(curated);
-        prop_assert_eq!(hosted.subscribed_registries, vec![curated]);
+        prop_assert_eq!(&hosted.subscribed_registries, &vec![curated]);
         prop_assert!(hosted.is_subscribed(&curated));
     }
 

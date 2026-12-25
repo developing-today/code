@@ -68,9 +68,9 @@ proptest! {
         prop_assert_eq!(MAX_PEERS, 32);
 
         let kind = VALID_KINDS[kind_idx];
-        prop_assert!(validate(&format!("{kind}:{valid_name}")).is_ok());
-        prop_assert!(validate(&format!("{kind}:")).is_err());
-        prop_assert!(validate(&format!("{kind}:{overlong_name}")).is_err());
-        prop_assert!(validate(&format!("unknown:{valid_name}")).is_err());
+        { let __prop_ok = (validate(&format!("{kind}:{valid_name}")).is_ok()); prop_assert!(__prop_ok); };
+        { let __prop_ok = (validate(&format!("{kind}:")).is_err()); prop_assert!(__prop_ok); };
+        { let __prop_ok = (validate(&format!("{kind}:{overlong_name}")).is_err()); prop_assert!(__prop_ok); };
+        { let __prop_ok = (validate(&format!("unknown:{valid_name}")).is_err()); prop_assert!(__prop_ok); };
     }
 }

@@ -72,8 +72,8 @@ proptest! {
             base_entries(unknown_suite, "k1", b"ev", b"obj", issued_at, b"dig", payload_len, "sync"),
         );
         let err_unknown = empty.verify(&unknown_env, &pk).unwrap_err();
-        prop_assert_eq!(err_unknown, SuiteError::UnknownSuite(unknown_suite));
         prop_assert!(err_unknown.is_policy_rejection());
+        prop_assert_eq!(err_unknown, SuiteError::UnknownSuite(unknown_suite));
         prop_assert_eq!(err_unknown.label(), "unknown_suite");
 
         let known_env = sign_entries(
@@ -90,8 +90,8 @@ proptest! {
             ),
         );
         let err_disallowed = empty.verify(&known_env, &pk).unwrap_err();
-        prop_assert_eq!(err_disallowed, SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
         prop_assert!(err_disallowed.is_policy_rejection());
+        prop_assert_eq!(err_disallowed, SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
         prop_assert_eq!(err_disallowed.label(), "disallowed_suite");
     }
 
@@ -147,8 +147,8 @@ proptest! {
         let tampered_wire = encode_canonical(&Value::Map(tampered_entries)).unwrap();
 
         let err = registry.verify(&tampered_wire, &pk).unwrap_err();
-        prop_assert_eq!(err, SuiteError::InvalidSignature);
         prop_assert!(!err.is_policy_rejection());
+        prop_assert_eq!(err, SuiteError::InvalidSignature);
     }
 
     #[test]

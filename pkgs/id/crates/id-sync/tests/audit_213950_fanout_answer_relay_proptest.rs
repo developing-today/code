@@ -201,7 +201,7 @@ proptest! {
         prop_assert_eq!(sinks.bases(), &[canonical]);
 
         // Duplicate after normalization must be rejected.
-        prop_assert!(RelaySinks::new([raw.clone(), format!("{raw}/")]).is_err());
+        { let __prop_ok = (RelaySinks::new([raw.clone(), format!("{raw}/")]).is_err()); prop_assert!(__prop_ok); };
     }
 
     #[test]
@@ -209,8 +209,8 @@ proptest! {
         host in "[a-z0-9]{1,10}\\.[a-z]{2,4}",
         bad_suffix in prop_oneof![Just("?a=1"), Just("#frag"), Just(" extra"), Just("\tpath")]
     ) {
-        prop_assert!(RelaySinks::new([format!("ftp://{host}")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}{bad_suffix}")]).is_err());
+        { let __prop_ok = (RelaySinks::new([format!("ftp://{host}")]).is_err()); prop_assert!(__prop_ok); };
+        { let __prop_ok = (RelaySinks::new([format!("https://{host}{bad_suffix}")]).is_err()); prop_assert!(__prop_ok); };
         prop_assert!(RelaySinks::new(["https://"]).is_err());
         prop_assert!(RelaySinks::new(["https:///no-host"]).is_err());
     }

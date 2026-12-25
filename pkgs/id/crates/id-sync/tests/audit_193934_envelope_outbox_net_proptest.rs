@@ -118,18 +118,29 @@ proptest! {
             outbox
                 .record(&id_r, clock, Outcome::Retry(err_msg.clone()))
                 .unwrap();
-            let entry = outbox.entry(&id_r).unwrap();
-            prop_assert_eq!(entry.attempts, attempt);
+            // Snapshot the entry's state first: withdrawing needs
+            // &mut outbox, which the entry borrow cannot span.
+            let (attempts, finished, next_at, finish, due_at_max) = {
+                let entry = outbox.entry(&id_r).unwrap();
+                (
+                    entry.attempts,
+                    entry.is_finished(),
+                    entry.next_at,
+                    entry.finish,
+                    entry.is_due(u64::MAX),
+                )
+            };
+            prop_assert_eq!(attempts, attempt);
             // Once attempted, withdraw must always fail.
             prop_assert!(outbox.withdraw(&id_r).is_err());
             if attempt < MAX_ATTEMPTS {
-                prop_assert!(!entry.is_finished());
-                prop_assert!(entry.next_at > clock);
-                clock = entry.next_at;
+                prop_assert!(!finished);
+                prop_assert!(next_at > clock);
+                clock = next_at;
             } else {
-                prop_assert!(entry.is_finished());
-                prop_assert_eq!(entry.finish, Some(Finish::GaveUp));
-                prop_assert!(!entry.is_due(u64::MAX));
+                prop_assert!(finished);
+                prop_assert_eq!(finish, Some(Finish::GaveUp));
+                prop_assert!(!due_at_max);
             }
         }
 
