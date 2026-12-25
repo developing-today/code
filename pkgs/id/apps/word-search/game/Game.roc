@@ -87,6 +87,7 @@ select_attempt : Model, U64, U64 -> Model
 select_attempt = |model, start, finish| {
     next = select_path(model, start, finish)
     if List.len(next.found) > List.len(model.found) { next }
+    else if already_found(model, start, finish) { model }
     else if !model.won and List.len(path_cells(start, finish)) >= 2 {
         { ..model, mistakes: model.mistakes + 1, anchor: 100, selected: [] }
     } else { model }
@@ -171,6 +172,17 @@ path_word : Str, List(U64) -> Str
 path_word = |board, cells| {
     letters = Str.to_utf8(board)
     bytes_to_str(List.map(cells, |cell| RocText.byte_at(letters, cell)), "")
+}
+
+## True when the path spells a word the player already found, either way
+## round. Finding it again scores nothing and costs nothing.
+already_found : Model, U64, U64 -> Bool
+already_found = |model, start, finish| {
+    cells = path_cells(start, finish)
+    reversed = reverse_cells(cells)
+    forward = path_word(model.board, cells)
+    backward = path_word(model.board, reversed)
+    List.any(model.placements, |p| List.contains(model.found, p.word) and (p.cells == cells or p.cells == reversed or p.word == forward or p.word == backward))
 }
 
 select_path : Model, U64, U64 -> Model
@@ -551,4 +563,14 @@ expect {
 expect {
     played = update(update(fixture, 0, "hint"), 0, "select 0 9")
     restore(snapshot(played)) == played and Str.contains(view(fixture), "[Hint]")
+}
+
+# Re-selecting a found word, either way round, costs no mistake (#32066 nightly).
+expect {
+    g = deal(73, ["ROCKET", "PLANET", "ORBIT", "COMET", "STAR"])
+    p = List.first(g.placements) ?? { word: "", start: 0, direction: 0, cells: [] }
+    finish = List.last(p.cells) ?? 0
+    found = update(g, 1, "select ${p.start.to_str()} ${finish.to_str()}")
+    again = update(found, 1, "select ${finish.to_str()} ${p.start.to_str()}")
+    List.len(found.found) == 1 and again == found
 }
