@@ -494,9 +494,6 @@ body:has(#compose:not([hidden])) :is(#controls, #keys, #hint, #motion-note) {
   #controls button {
     font-size: 11px;
   }
-  #motion-note {
-    bottom: calc(146px + env(safe-area-inset-bottom));
-  }
 }
 @media (max-width: 480px), (max-height: 520px) {
   #controls[data-size="compact"] {

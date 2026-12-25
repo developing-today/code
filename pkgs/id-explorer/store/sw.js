@@ -1,21 +1,29 @@
-// Offline shell and stale-while-revalidate asset cache for ID Launchpad.
+// Offline shell and stale-while-revalidate asset cache for ID Launchpad Store/community UI.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
+// Note: /try/player/ is intentionally bypassed below (see fetch handler), and build-time
+// modules (store/runtime.mjs, player/midway.mjs) are not precached here.
 const SHELL_CACHE = "id-launchpad-shell-v10";
-const ASSET_CACHE = "id-launchpad-assets-v4";
+const ASSET_CACHE = "id-launchpad-assets-v5";
 
 const PRECACHE_URLS = [
   "/try/store/",
   "/try/graph/",
   "/try/",
+  "/try/community/activity.mjs",
   "/try/community/appearance.css",
   "/try/community/appearance.mjs",
   "/try/community/audio.css",
   "/try/community/audio.mjs",
   "/try/community/follow.css",
+  "/try/community/id-links.mjs",
   "/try/community/id-open.css",
   "/try/community/id-open.mjs",
   "/try/community/palette.mjs",
   "/try/community/panel.css",
+  "/try/community/people.mjs",
+  "/try/community/presence.mjs",
+  "/try/community/recents.mjs",
+  "/try/community/refresh.mjs",
   "/try/community/target.mjs",
   "/try/store/store.css",
   "/try/store/store.mjs",
@@ -273,7 +281,7 @@ self.addEventListener("fetch", (event) => {
           })
           .catch(() => null);
         const shellFallback = () => caches.match(request, { cacheName: SHELL_CACHE });
-        if (ui) return (await update) || cached || (await shellFallback()) || Response.error();
+        if (ui) return (await update) || (await shellFallback()) || cached || Response.error();
         if (cached) {
           event.waitUntil(update);
           return cached;

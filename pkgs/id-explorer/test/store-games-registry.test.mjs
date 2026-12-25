@@ -12,32 +12,30 @@ function extractStoreCategorizer() {
   assert.ok(legacyMatch, "Expected LEGACY_GAME_GENRES set in store/store.mjs");
   const sectionsMatch = src.match(/const sections = new Map\((\[[\s\S]*?\])\.flatMap/);
   assert.ok(sectionsMatch, "Expected sections map in store/store.mjs");
+  const raceTitlesMatch = src.match(/const RACE_TITLES = (\[[\s\S]*?\]);/);
+  assert.ok(raceTitlesMatch, "Expected RACE_TITLES in store/store.mjs");
+  const recommendableMatch = src.match(/function recommendable\(x\) \{[\s\S]*?\n\}/);
+  assert.ok(recommendableMatch, "Expected recommendable() in store/store.mjs");
+  const racingMatch = src.match(/function racing\(x\) \{[\s\S]*?\n\}/);
+  assert.ok(racingMatch, "Expected racing() in store/store.mjs");
+  const categoryMatch = src.match(/function category\(x\) \{[\s\S]*?\n\}/);
+  assert.ok(categoryMatch, "Expected category() in store/store.mjs");
 
-  const LEGACY_GAME_GENRES = new Set(new Function(`return ${legacyMatch[1]};`)());
-  const sectionEntries = new Function(`return ${sectionsMatch[1]};`)();
-  const sections = new Map();
-  for (const [label, names] of sectionEntries) {
-    for (const id of names.split(/\s+/).filter(Boolean)) {
-      sections.set(id, label);
-    }
-  }
+  const factory = new Function(
+    `const LEGACY_GAME_GENRES = new Set(${legacyMatch[1]});
+     const sections = new Map(${sectionsMatch[1]}.flatMap(([label, names]) => names.split(" ").map(id => [id, label])));
+     const RACE_TITLES = ${raceTitlesMatch[1]};
+     ${recommendableMatch[0]}
+     ${racingMatch[0]}
+     ${categoryMatch[0]}
+     return { sections, LEGACY_GAME_GENRES, category };`,
+  );
 
-  function category(x) {
-    if (x.namespace && x.namespace !== "id") return "Community";
-    if (x.kind === "platform") return "Platforms";
-    const mapped = sections.get(x.id);
-    if (mapped) return mapped;
-    if (x.category === "game" || x.category === "simulation") return "Games";
-    if (x.category === "social") return "Social";
-    if (x.category == null && LEGACY_GAME_GENRES.has(x.primaryGenre)) return "Games";
-    return x.id.endsWith("-viewer") ? "Viewers" : "Tools";
-  }
-
-  return { src, sections, LEGACY_GAME_GENRES, category };
+  return { src, ...factory() };
 }
 
 test("oracle: store.mjs derives Games from packaged.json category without stale hardcoded ID list", () => {
-  const { src, sections, category } = extractStoreCategorizer();
+  const { src, sections, LEGACY_GAME_GENRES, category } = extractStoreCategorizer();
   const packaged = JSON.parse(readFileSync(resolve(PKG_DIR, "src/packaged.json"), "utf8"));
   const fixtures = new Set(["burrow", "colony", "cells", "orbit"]);
 
@@ -53,6 +51,23 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
     assert.equal(category({ ...game, namespace: "id" }), expected, `Misclassified ${game.id}`);
   }
 
+  // Every packaged game primaryGenre is covered by LEGACY_GAME_GENRES (incl. the 14 previously missing genres).
+  const gameGenres = [...new Set(games.map((entry) => entry.primaryGenre).filter(Boolean))].sort();
+  const missingGenres = gameGenres.filter((genre) => !LEGACY_GAME_GENRES.has(genre));
+  assert.deepEqual(missingGenres, [], `Game primaryGenres missing from LEGACY_GAME_GENRES: ${missingGenres.join(", ")}`);
+  for (const genre of [
+    "deduction", "tactics", "programming", "deckbuilder", "bbs-door",
+    "precision-platformer", "incremental", "mmorpg", "economy",
+    "bullet-heaven", "casual", "falling-sand", "beat-em-up", "stealth-puzzle",
+  ]) {
+    assert.ok(LEGACY_GAME_GENRES.has(genre), `Expected ${genre} in LEGACY_GAME_GENRES`);
+    assert.equal(
+      category({ id: `cached-${genre}`, namespace: "id", primaryGenre: genre }),
+      "Games",
+      `Legacy entry with primaryGenre=${genre} should map to Games`,
+    );
+  }
+
   // Flagship games that were missing from the old 190-ID hardcoded list now resolve as Games.
   for (const id of [
     "missile-command", "defender-scroll", "bomber-arena", "centipede-trail",
@@ -65,10 +80,39 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
     assert.equal(category({ ...entry, namespace: "id" }), "Games", `${id} must be Games`);
   }
 
-  // Utility entries like codenames are no longer forced into Games by a hardcoded list.
+  // Utility entries like codenames and dice-notation-lab remain Tools (even if cached copy omits category).
   const codenames = packaged.find((x) => x.id === "codenames");
   assert.ok(codenames && codenames.category === "utility");
   assert.equal(category({ ...codenames, namespace: "id" }), "Tools");
+
+  const diceLab = packaged.find((x) => x.id === "dice-notation-lab");
+  assert.ok(diceLab && diceLab.category === "utility" && diceLab.primaryGenre === "dice");
+  assert.equal(category({ ...diceLab, namespace: "id" }), "Tools");
+  const { category: _omitted, ...diceLabNoCategory } = diceLab;
+  assert.equal(category({ ...diceLabNoCategory, namespace: "id" }), "Tools");
+
+  // Real dice games still classify as Games even when legacy category is omitted.
+  const farkle = packaged.find((x) => x.id === "farkle");
+  assert.ok(farkle && farkle.category === "game" && farkle.primaryGenre === "dice");
+  const { category: _farkleCat, ...farkleNoCategory } = farkle;
+  assert.equal(category({ ...farkleNoCategory, namespace: "id" }), "Games");
+
+  // Namespace and racing() oracle parity with store/store.mjs.
+  assert.equal(category({ id: "missing-ns", category: "game" }), "Community");
+  assert.equal(category({ id: "evil-ns", namespace: "evil", category: "game" }), "Community");
+  assert.equal(
+    category({ id: "custom-racer", namespace: "id", category: "game", primaryGenre: "racing", launch: "/try/player/?app=custom-racer" }),
+    "Games",
+  );
+  assert.equal(
+    category({ id: "custom-viewer", namespace: "id", category: "utility" }),
+    "Viewers",
+  );
+
+  // Hostile x.id values never throw TypeError.
+  for (const hostileId of [null, undefined, 123]) {
+    assert.equal(category({ id: hostileId, namespace: "id", category: "utility" }), "Tools");
+  }
 
   // Legacy cached entries missing category fall back cleanly via primaryGenre.
   assert.equal(category({ id: "cached-arcade", namespace: "id", primaryGenre: "arcade" }), "Games");

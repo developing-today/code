@@ -360,11 +360,15 @@ function artwork(item, small = false) {
 // derive directly from item.category === "game" (with LEGACY_GAME_GENRES as a
 // fallback solely when an older cached entry omits category).
 const LEGACY_GAME_GENRES = new Set([
-  "action", "adventure", "arcade", "board", "card", "casino", "cozy", "dice",
-  "dungeon-crawler", "fighting", "idle", "indie", "interactive-fiction", "maze",
-  "party", "pinball", "platformer", "puzzle", "racing", "rhythm", "roguelike",
-  "rpg", "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
-  "strategy", "survival", "tabletop", "tower-defense", "trivia", "word",
+  "action", "adventure", "arcade", "bbs-door", "beat-em-up", "board",
+  "bullet-heaven", "card", "casino", "casual", "cozy", "deckbuilder",
+  "deduction", "dice", "dungeon-crawler", "economy", "falling-sand",
+  "fighting", "idle", "incremental", "indie", "interactive-fiction",
+  "maze", "mmorpg", "party", "pinball", "platformer", "precision-platformer",
+  "programming", "puzzle", "racing", "rhythm", "roguelike", "rpg",
+  "sailing", "sandbox", "shooter", "simulation", "sports", "stealth",
+  "stealth-puzzle", "strategy", "survival", "tabletop", "tactics",
+  "tower-defense", "trivia", "word",
 ]);
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
@@ -381,8 +385,13 @@ function category(x) {
   if (mapped) return mapped;
   if (x.category === "game" || x.category === "simulation") return "Games";
   if (x.category === "social") return "Social";
-  if (x.category == null && LEGACY_GAME_GENRES.has(x.primaryGenre)) return "Games";
-  return x.id.endsWith("-viewer") ? "Viewers" : "Tools";
+  if (
+    x.category == null &&
+    x.qualityTier !== "utility" &&
+    x.playStyle !== "tool" &&
+    LEGACY_GAME_GENRES.has(x.primaryGenre)
+  ) return "Games";
+  return typeof x.id === "string" && x.id.endsWith("-viewer") ? "Viewers" : "Tools";
 }
 const isGame = x => !x.hidden && category(x)==="Games";
 const keywords = new Map([
