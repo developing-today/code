@@ -10,7 +10,7 @@ The low six seed bits choose a teaching deal or a shuffled pack. Seed zero takes
 
 ## Platforms and build
 
-`app.toml` declares `id = "orchard-eights"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), web adapter route `/orchard-eights`, all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orchard-eights-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 13 inline `expect` tests).
+`app.toml` declares `id = "orchard-eights"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/orchard-eights"`), all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orchard-eights-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 19 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
