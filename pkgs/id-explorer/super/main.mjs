@@ -1136,18 +1136,22 @@ if (HAS_DOM) {
     scheduler?.markDirty()
     scheduleFrame()
   }
+  const mouse=matchMedia('(hover: hover), (pointer: fine)')
+  mouse.addEventListener('change',applyChatButton)
   function applyChatButton(){
     const talk=$('talk');if(!talk)return
-    if(preferences.chatButton==='top')$('hud').insertBefore(talk,$('settings'))
+    // hotel.css hides the touch footer when a mouse is present, unless the
+    // stick is forced on. Chat moves to the top bar there to stay visible.
+    if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
     else $('controls').append(talk)
   }
   function showSettings(){
     settings(api,preferences,next=>{
       Object.assign(preferences,next)
-      applyChatButton()
       save('controls',preferences)
       log('settings',{...preferences})
       touch.configure(preferences)
+      applyChatButton()
       api.layout.apply()
       walker.cancel();wake()
     })
@@ -1497,7 +1501,7 @@ if (HAS_DOM) {
     const commandHost=createSuperCommandHost({
       storage:localStorage,local,save,preferences,
       user:()=>scope,
-      persist:next=>{Object.assign(preferences,next);applyChatButton();save('controls',preferences);touch?.configure(preferences);wake()},
+      persist:next=>{Object.assign(preferences,next);save('controls',preferences);touch?.configure(preferences);applyChatButton();wake()},
       safety:{muteUser:id=>api.safety?.muteUser?.(id),blockMessage:id=>{api.safety?.blockMessage?.(id);const seq=Number(id);if(Number.isFinite(seq))api.chatBlocked?.(seq)}},
     })
     api.commands=commandHost
