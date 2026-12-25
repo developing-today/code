@@ -83,6 +83,7 @@ pub mod discovery_search;
 pub mod durable_write;
 pub mod effect_recovery;
 pub mod existence_receipt;
+pub mod fork_quarantine;
 pub mod frames;
 pub mod fresh_host_import;
 pub mod freshness;
