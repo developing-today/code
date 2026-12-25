@@ -19,6 +19,30 @@ Commands work the same on every host:
 - `to json`, `to toml` or `to kdl` converts the document and makes the result
   the new document.
 - `example`, `reset` and `help`.
+- `challenge` starts the arcade challenge (below); `quit` or `off` leaves it.
+
+## Arcade challenge
+
+`challenge` starts five escalating rounds derived from the app's own logic:
+counting JSON values with `check`, counting TOML lines from `format`,
+counting KDL nodes, counting `minify` bytes, and counting the lines a
+JSON-to-KDL conversion produces. Documents grow every round and again at
+every level. Answer with `answer <n>` or a bare number. A correct answer
+scores 100 points plus 25 per round past the first, 50 per level past the
+first and a 10-point streak bonus per consecutive correct answer; winning
+adds 50 points per remaining life and a grade from S to D. `hint` costs 30
+points once per round. A wrong answer loses one of 3 lives and resets the
+streak; losing the last life ends the run and reveals the answer.
+
+DANGER: challenge mode pauses document commands and leaves the document
+untouched; `quit` or `off` restores the exact pre-challenge view. After a
+win or loss, `next` banks the run score and starts a harder level (up to
+20). The view declares a `[Challenge] [Hint] [Next] [Help]` button row and
+a HUD line with the goal, level, round, score, banked score, lives and
+streak. Challenge state is stored in snapshots only once a run exists (or a
+banked score survives quitting), so idle snapshots and records are
+byte-identical to before and legacy snapshots restore with the challenge
+off; malformed challenge state fails closed like other corrupt snapshots.
 
 ## Errors
 
@@ -78,4 +102,4 @@ Declared in `app.toml`:
 - **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/data-schema-format"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/data-schema-format-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 70 inline `expect` tests)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"` and 73 inline `expect` tests)
