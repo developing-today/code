@@ -198,7 +198,10 @@ the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is
 
 - **Host address:** an Iroh endpoint ID, `node-id@ip:port` for a direct socket,
   or a serialized Iroh `EndpointAddr` for other direct transport addresses.
-- **World:** optional world name; blank uses the host default.
+- **World:** optional world name; blank uses the host default. "Find worlds"
+  lists the host's public world directory (#32081, `directory.rs`): each world
+  with its default mark and whether it is asleep, open or how many are present.
+  A tap fills the name. Listing needs no capability and opens no world.
 - **Join capability:** supplied by the operator for this session; it is not
   saved by the app.
 

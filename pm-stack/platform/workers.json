@@ -40,7 +40,7 @@
       "workflow": "pm-search-door-deploy.yml",
       "address": "https://pm-search-door.developing-today.workers.dev",
       "next": "The PM Console Android app calls this door. Worker source changes use pm-search-door-deploy.yml and the shared staged versions gate; the Android APK release is handled separately by pm-search-release.yml.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c"
     },
     {
       "name": "pm-dispatch-hosted",
@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "87962b02745f7d0ffa94972120e225b055868bb6"
+      "lastDeployedCommit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c"
     },
     {
       "name": "voice-line",
@@ -300,7 +300,7 @@
       "workflow": "developing-today-backup-deploy.yml",
       "address": "https://developing-today-backup.developing-today.workers.dev",
       "next": "Main pushes under infra/github-backup/worker/ run Worker tests, upload the exact merge SHA with the required runtime secrets, verify the candidate at 0% traffic, promote only after /version matches, and record the deployed commit. Roll back a full Worker version id through cf-worker-versions-release.yml.",
-      "lastDeployedCommit": "87962b02745f7d0ffa94972120e225b055868bb6"
+      "lastDeployedCommit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c"
     },
     {
       "name": "fleet-git-rehost",

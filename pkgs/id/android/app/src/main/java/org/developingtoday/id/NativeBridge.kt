@@ -180,6 +180,21 @@ class NativeBridge {
      */
     external fun nativePutBlob(sessionId: Long, bytes: ByteArray): Boolean
 
+    /**
+     * Read the public world directory of the host at [address] (#32081): world
+     * names, open state and presence, with no capability and without opening a
+     * world. Returns the read's id for [nativeDirectoryResult], 0 when it could
+     * not start.
+     */
+    external fun nativeDirectory(address: String): Long
+
+    /**
+     * Where directory read [readId] stands, as JSON: status `reading`, `done`
+     * with its `directory`, or `error` with its `error`. A finished read is
+     * returned once.
+     */
+    external fun nativeDirectoryResult(readId: Long): String
+
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(
         sessionId: Long,

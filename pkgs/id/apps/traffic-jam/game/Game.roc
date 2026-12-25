@@ -814,7 +814,7 @@ restore = |text| match RocJson.decode(text) {
             m = replayed.model
             base_ok = replayed.ok and RocJson.get_number_u64_or(doc, "episode", 0) == m.episode + 1 and RocJson.get_strings_or(doc, "rows", []) == grid_rows(m) and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
             notice = RocJson.get_string_or(doc, "notice", "")
-            arcade_ok = legacy or (RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost and RocJson.get_number_u64_or(doc, "fuel", 0) == m.fuel and RocJson.get_number_u64_or(doc, "hints", 0) == m.hints and RocJson.get_number_u64_or(doc, "loop", 0) == m.loop and RocJson.get_number_u64_or(doc, "banked", 0) == m.banked and List.len(Str.to_utf8(notice)) <= 240)
+            arcade_ok = legacy or (RocJson.get_bool_or(doc, "lost", Bool.False) == m.lost and RocJson.get_number_u64_or(doc, "fuel", 0) == m.fuel and RocJson.get_number_u64_or(doc, "hints", 0) == m.hints and RocJson.get_number_u64_or(doc, "loop", 0) == m.loop and RocJson.get_number_u64_or(doc, "banked", 0) == m.banked and List.len(Str.to_utf8(notice)) <= 1024)
             if base_ok and arcade_ok {
                 if legacy and !(m.won) and m.fuel == 0 {
                     { ..m, fuel: 1, notice }

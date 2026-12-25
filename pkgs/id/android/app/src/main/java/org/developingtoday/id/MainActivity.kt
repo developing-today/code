@@ -103,8 +103,14 @@ class MainActivity : Activity() {
     // #31492: whether this session lets the world nudge the phone with
     // client.notify re-sync hints; off for every new session.
     private var notifyToggle: CheckBox? = null
+    // #32081: the host's public world directory, listed under the world field.
+    private var directoryList: LinearLayout? = null
+    private var directoryPoller: Runnable? = null
     // #32029: the receipt of the last small file put into the world.
     private var blobView: TextView? = null
+    // The system file picker covers this activity; while it is up the
+    // session keeps running, so the picked file has a session to go to.
+    private var pickingBlob = false
     private var shownBlob: String? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
@@ -271,6 +277,17 @@ class MainActivity : Activity() {
             contentDescription = "World name"
             setText(savedInstanceState?.getString(STATE_WORLD).orEmpty())
         }.also { worldInput = it }
+        val findWorlds = Button(this).apply {
+            text = "Find worlds"
+            isAllCaps = false
+            contentDescription = "List the worlds this host offers"
+            setOnClickListener { findWorlds(address.text.toString(), status) }
+        }
+        directoryList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            contentDescription = "Worlds this host offers"
+        }
         val capability = EditText(this).apply {
             hint = capabilityHintText(capabilityNeedsReentry)
             setSingleLine(true)
@@ -462,6 +479,8 @@ class MainActivity : Activity() {
             addView(ndefDetailsButton, LinearLayout.LayoutParams(-1, -2))
             addView(address, LinearLayout.LayoutParams(-1, -2))
             addView(world, LinearLayout.LayoutParams(-1, -2))
+            addView(findWorlds, LinearLayout.LayoutParams(-2, -2))
+            addView(directoryList, LinearLayout.LayoutParams(-1, -2))
             addView(capability, LinearLayout.LayoutParams(-1, -2))
             addView(connect, LinearLayout.LayoutParams(-1, -2))
             addView(disconnect, LinearLayout.LayoutParams(-1, -2))
@@ -858,6 +877,78 @@ class MainActivity : Activity() {
         documentClose?.visibility = View.GONE
     }
 
+    /** Read the host's public world directory and list it under the world field (#32081). */
+    private fun findWorlds(address: String, status: TextView) {
+        val native = bridge
+        if (native == null) {
+            status.text = "Native transport is not loaded."
+            return
+        }
+        if (address.isBlank()) {
+            status.text = "Enter a host address to find its worlds."
+            return
+        }
+        directoryPoller?.let { mainHandler.removeCallbacks(it) }
+        val readId = native.nativeDirectory(address.trim())
+        if (readId == 0L) {
+            status.text = "Could not start reading the host's worlds."
+            return
+        }
+        status.text = "Finding worlds on this host…"
+        val poll = object : Runnable {
+            override fun run() {
+                val result = try {
+                    JSONObject(native.nativeDirectoryResult(readId))
+                } catch (error: Exception) {
+                    status.text = "The host's world list could not be read."
+                    directoryPoller = null
+                    return
+                }
+                when (result.optString("status")) {
+                    "reading" -> mainHandler.postDelayed(this, DIRECTORY_POLL_MS)
+                    "done" -> {
+                        directoryPoller = null
+                        showDirectory(result.optJSONObject("directory"), status)
+                    }
+                    else -> {
+                        directoryPoller = null
+                        status.text = "Worlds not found: ${result.optString("error")}"
+                    }
+                }
+            }
+        }
+        directoryPoller = poll
+        mainHandler.postDelayed(poll, DIRECTORY_POLL_MS)
+    }
+
+    /** One button per listed world; a tap fills the world field. */
+    private fun showDirectory(directory: JSONObject?, status: TextView) {
+        val list = directoryList ?: return
+        list.removeAllViews()
+        val worlds = directory?.optJSONArray("worlds")
+        if (worlds == null || worlds.length() == 0) {
+            list.visibility = View.GONE
+            status.text = "This host lists no worlds."
+            return
+        }
+        for (index in 0 until worlds.length()) {
+            val entry = worlds.optJSONObject(index) ?: continue
+            val name = entry.optString("name")
+            list.addView(Button(this).apply {
+                text = formatListedWorld(entry)
+                isAllCaps = false
+                contentDescription = "Use world $name"
+                setOnClickListener {
+                    worldInput.setText(name)
+                    status.text = "World set to $name. Enter its join capability and connect."
+                }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        list.visibility = View.VISIBLE
+        val more = if (directory?.optBoolean("more") == true) " (more not shown)" else ""
+        status.text = "Pick a world to join$more."
+    }
+
     /** Open the system file picker for a file to put into the world (#32029). */
     private fun pickBlob(status: TextView) {
         if (bridge == null || activeSession == null) {
@@ -868,9 +959,11 @@ class MainActivity : Activity() {
             .addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*")
         try {
+            pickingBlob = true
             @Suppress("DEPRECATION")
             startActivityForResult(pick, REQUEST_PICK_BLOB)
         } catch (error: android.content.ActivityNotFoundException) {
+            pickingBlob = false
             status.text = "This phone has no file picker."
         }
     }
@@ -879,7 +972,9 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_PICK_BLOB || resultCode != RESULT_OK) return
+        if (requestCode != REQUEST_PICK_BLOB) return
+        pickingBlob = false
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         val status = statusView
         val native = bridge
@@ -1295,6 +1390,12 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        // The file picker is in front: keep the session for the file it
+        // returns (#32029). Leaving the app any other way still stops it.
+        if (pickingBlob && !isFinishing) {
+            super.onStop()
+            return
+        }
         stopSession()
         statusView?.text = "Not connected"
         surfaceView?.text = "Remote app surface\n\nConnect to a live app to view its screen."
@@ -1309,6 +1410,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        directoryPoller?.let { mainHandler.removeCallbacks(it) }
+        directoryPoller = null
         stopSession()
         super.onDestroy()
     }
@@ -1316,6 +1419,23 @@ class MainActivity : Activity() {
     internal companion object {
         private const val LOG_TAG = "IdRemote"
         private const val REQUEST_PICK_BLOB = 4201
+        private const val DIRECTORY_POLL_MS = 300L
+
+        /** A listed world's button text: its name, default mark and presence (#32081). */
+        internal fun formatListedWorld(entry: JSONObject): String {
+            val name = entry.optString("name")
+            val default = if (entry.optBoolean("default")) " (default)" else ""
+            val state = if (entry.optBoolean("open")) {
+                when (val present = entry.optLong("presence")) {
+                    0L -> "open"
+                    1L -> "1 here"
+                    else -> "$present here"
+                }
+            } else {
+                "asleep"
+            }
+            return "$name$default · $state"
+        }
         // The shell contract's blob_put limit (#32029).
         private const val MAX_BLOB_BYTES = 4096
         // Label, spoken label and `NativeBridge.KEY_*` code for each key button.

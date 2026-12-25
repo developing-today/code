@@ -42,22 +42,40 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: display_lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.with_actions(panel(model), "Try an example", [
-    { id: "play", action: "play", label: "Play" },
-    { id: "answer", action: "answer", label: "Answer" },
-    { id: "plus1000", action: "++", label: "++" },
-    { id: "plus", action: "+", label: "+" },
-    { id: "plus5", action: "+5", label: "+5" },
-    { id: "minus5", action: "-5", label: "-5" },
-    { id: "minus", action: "-", label: "-" },
-    { id: "minus1000", action: "--", label: "--" },
-    { id: "hint", action: "hint", label: "Hint" },
-    { id: "undo", action: "undo", label: "Undo" },
-    { id: "next", action: "next", label: "Next" },
-    { id: "quit", action: "quit", label: "Quit" },
-    { id: "reset", action: "reset", label: "Reset" },
-    { id: "help", action: "help", label: "How to use" },
-])
+layout = |model, _w, _h| {
+    actions = if model.game_status == 1 {
+        [
+            { id: "answer", action: "answer", label: "answer" },
+            { id: "plus1000", action: "++", label: "++" },
+            { id: "plus", action: "+", label: "+" },
+            { id: "plus5", action: "+5", label: "+5" },
+            { id: "minus5", action: "-5", label: "-5" },
+            { id: "minus", action: "-", label: "-" },
+            { id: "minus1000", action: "--", label: "--" },
+            { id: "hint", action: "hint", label: "hint" },
+            { id: "undo", action: "undo", label: "undo" },
+            { id: "score", action: "score", label: "score" },
+            { id: "quit", action: "quit", label: "quit" },
+            { id: "help", action: "help", label: "help" },
+        ]
+    } else if model.game_status == 2 or model.game_status == 3 {
+        [
+            { id: "next", action: "next", label: "next" },
+            { id: "score", action: "score", label: "score" },
+            { id: "quit", action: "quit", label: "quit" },
+            { id: "reset", action: "reset", label: "reset" },
+            { id: "help", action: "help", label: "help" },
+        ]
+    } else {
+        [
+            { id: "play", action: "play", label: "play" },
+            { id: "example", action: "example", label: "example" },
+            { id: "reset", action: "reset", label: "reset" },
+            { id: "help", action: "help", label: "help" },
+        ]
+    }
+    Panel.with_actions(panel(model), "Buttons", actions)
+}
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -66,7 +84,41 @@ records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| Commands.dispatch(model, canon_input(raw), 160, "Include return miles for a round trip and use the fuel price per gallon. ${help} ${ws_help}", { reset: init, example, apply: run_words })
+update = |model, _pid, raw| {
+    canon = canon_input(raw)
+    words = Str.split_on(canon, " ")
+    if Commands.arg(words, 0) == "reset" {
+        handle_reset(model, words)
+    } else {
+        Commands.dispatch(model, canon, 160, "Include return miles for a round trip and use the fuel price per gallon. ${help} ${ws_help}", { reset: init, example, apply: run_words })
+    }
+}
+
+## Reset clears the calculator/workspace like init, but hint debt, the
+## attempt salt and the tier stand: resetting mid-job forfeits that
+## attempt (salt re-rolls, tier eases) instead of erasing the debt or
+## replaying identical questions for free.
+handle_reset : Model, List(Str) -> Model
+handle_reset = |model, words| if List.len(words) != 1 {
+    { ..model, ok: Bool.False, message: "ERROR: type reset on its own. Nothing changed." }
+} else {
+    salt = if model.game_status == 1 { model.game_salt + 1 } else { model.game_salt }
+    next_tier = if model.game_status == 1 { ease_tier(model.game_tier) } else { model.game_next_tier }
+    fresh = init(0)
+    { ..fresh,
+        game_debt: model.game_debt,
+        game_salt: salt,
+        game_tier: next_tier,
+        game_next_tier: next_tier,
+        message: if model.game_status == 1 {
+            "Forfeited job ${model.game_level.to_str()}/8 (grade F) and reset. Hint debt ${model.game_debt.to_str()} stands; the next attempt re-rolls its trips. Type play or use the calculator."
+        } else if model.game_debt == 0 and salt == 0 and next_tier == 0 {
+            help
+        } else {
+            "Reset. Hint debt ${model.game_debt.to_str()} and tier ${next_tier.to_str()} stand. Type play or use the calculator."
+        },
+    }
+}
 
 ## Lowercase the command word and strip its brackets: [Play], Play and
 ## PLAY are one command, and an unknown word stays whole (never split
@@ -134,7 +186,7 @@ dispatch_game = |model, words| match Commands.arg(words, 0) {
     "score" => if List.len(words) == 1 {
         Handled({ ..model, ok: Bool.True, message: score_text(model) })
     } else {
-        Handled({ ..model, ok: Bool.False, message: "Type score on its own." })
+        Handled({ ..model, ok: Bool.False, message: "ERROR: type score on its own. Nothing changed." })
     }
     "quit" => Handled(quit_game(model, words))
     "stop" => Handled(quit_game(model, words))
@@ -142,19 +194,21 @@ dispatch_game = |model, words| match Commands.arg(words, 0) {
         if model.has_prev and model.prev_level == model.game_level and List.len(words) == 1 {
             Handled(game_undo(model))
         } else {
-            Handled({ ..model, ok: Bool.False, message: "Nothing to undo on this job; undo only restores the pick." })
+            Handled({ ..model, ok: Bool.False, message: "ERROR: nothing to undo on this job; undo only restores the pick. Nothing changed." })
         }
     } else if model.game_status == 2 or model.game_status == 3 {
-        Handled({ ..model, ok: Bool.False, message: "That campaign is finished and cannot be undone. Type next to play again or reset to clear." })
+        Handled({ ..model, ok: Bool.False, message: "ERROR: that campaign is finished and cannot be undone. Type next to play again or reset to clear. Nothing changed." })
     } else { NotGame }
     _ => if model.game_status == 1 and List.len(words) == 1 and Commands.arg(words, 0) == "0" {
-        Handled({ ..model, ok: Bool.False, message: "Answer 1 to 99999 cents. That try was not used." })
+        Handled({ ..model, ok: Bool.False, message: "ERROR: answer 1 to 99999 cents. That try was not used; nothing changed." })
     } else if model.game_status == 1 and List.len(words) == 1 and Portions.amount(Commands.arg(words, 0), 0) >= 1 and Portions.amount(Commands.arg(words, 0), 0) <= 99999 {
         Handled(handle_answer(model, ["answer", Commands.arg(words, 0)]))
     } else if model.game_status == 1 {
-        Handled({ ..model, ok: Bool.False, message: "Unknown command - the calculator is paused during job ${model.game_level.to_str()}/8. Answer, hint, undo, or quit first." })
+        Handled({ ..model, ok: Bool.False, message: "ERROR: unknown command - the calculator is paused during job ${model.game_level.to_str()}/8. Answer, hint, undo, or quit first. Nothing changed." })
     } else if (model.game_status == 2 or model.game_status == 3) and !calc_starter(Commands.arg(words, 0)) {
-        Handled({ ..model, ok: Bool.False, message: "Unknown command - that campaign is finished. Type next to play again, reset to clear, or trip ... for the calculator." })
+        Handled({ ..model, ok: Bool.False, message: "ERROR: unknown command - that campaign is finished. Type next to play again, reset to clear, or trip ... for the calculator. Nothing changed." })
+    } else if model.game_status == 0 and !calc_starter(Commands.arg(words, 0)) {
+        Handled({ ..model, ok: Bool.False, message: "ERROR: unknown command. Type play, trip <miles> <mpg> <price> <people>, example, or help. Nothing changed." })
     } else {
         NotGame
     }
@@ -189,12 +243,16 @@ Model : {
     prev_streak : U64,
     prev_status : U64,
     has_prev : Bool,
+    game_debt : U64,
+    game_salt : U64,
+    game_tier : U64,
+    game_next_tier : U64,
 }
 
 title = "Trip Cost"
 app_id = "trip-cost"
 history_cap = 32
-help = "Play the 8-job challenge with play (answer <n>, ++/+/+5 and --/-/-5 set the pick, hint, undo restores the pick, next, quit), or use the calculator. Enter total miles, miles per gallon, fuel price and travelers. Try trip 300 30 3.5 2"
+help = "Play the 8-job challenge with play (answer <n>, ++/+/+5 and --/-/-5 set the pick, hint adds 15 hint debt, undo restores the pick, next, quit forfeits), or use the calculator. Enter total miles, miles per gallon, fuel price and travelers. Try trip 300 30 3.5 2"
 ws_help = "Workspace: preset save|load|del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 init : U64 -> Model
@@ -224,6 +282,10 @@ init = |_seed| {
     prev_streak: 0,
     prev_status: 0,
     has_prev: Bool.False,
+    game_debt: 0,
+    game_salt: 0,
+    game_tier: 0,
+    game_next_tier: 0,
 }
 
 reset_fields : Model -> Model
@@ -231,7 +293,7 @@ reset_fields = |model| { ..model, miles: 0, mpg: 0, mills: 0, people: 0 }
 
 example : Model -> Model
 example = |model| if model.game_status == 1 {
-    { ..model, ok: Bool.False, message: "The calculator (and its example) is paused during job ${model.game_level.to_str()}/8 - answer, hint, undo, or quit first." }
+    { ..model, ok: Bool.False, message: "ERROR: the calculator (and its example) is paused during job ${model.game_level.to_str()}/8 - answer, hint, undo, or quit first. Nothing changed." }
 } else {
     apply(Campaign.cleared(model), ["trip", "300", "30", "3.5", "2"])
 }
@@ -248,15 +310,15 @@ parse_calc = |model, words| {
     mills = Portions.amount(Commands.arg(words, 3), 3)
     people = Portions.amount(Commands.arg(words, 4), 0)
     if Commands.arg(words, 0) != "trip" or List.len(words) != 5 {
-        { ..model, ok: Bool.False, message: help }
+        { ..model, ok: Bool.False, message: "ERROR: use trip <miles> <mpg> <price> <people>. Nothing changed." }
     } else if miles == 0 or miles > 9999999 {
-        { ..model, ok: Bool.False, message: "Enter the total trip distance from 0.01 to 99999.99 miles." }
+        { ..model, ok: Bool.False, message: "ERROR: enter the total trip distance from 0.01 to 99999.99 miles." }
     } else if mpg == 0 or mpg > 999999 {
-        { ..model, ok: Bool.False, message: "Enter fuel economy from 0.01 to 9999.99 miles per gallon." }
+        { ..model, ok: Bool.False, message: "ERROR: enter fuel economy from 0.01 to 9999.99 miles per gallon." }
     } else if mills > 999999 {
-        { ..model, ok: Bool.False, message: "Enter a gallon price from 0 to 999.999 with up to three decimals." }
+        { ..model, ok: Bool.False, message: "ERROR: enter a gallon price from 0 to 999.999 with up to three decimals." }
     } else if people < 1 or people > 100 {
-        { ..model, ok: Bool.False, message: "Enter a whole number of travelers from 1 to 100." }
+        { ..model, ok: Bool.False, message: "ERROR: enter a whole number of travelers from 1 to 100." }
     } else {
         { ..model, miles, mpg, mills, people, ok: Bool.True, message: "Estimate for fuel only. Include return miles for a round trip." }
     }
@@ -288,7 +350,7 @@ apply_snapshot = |model, next_ws, input, msg| {
     if input == "" {
         { ..base, ok: Bool.True, message: msg }
     } else {
-        loaded = parse_calc(base, Str.split_on(input, " "))
+        loaded = parse_calc(base, Str.split_on(strip_arcade(input), " "))
         if loaded.ok {
             { ..loaded, workspace: next_ws, workspace_view: Calc, ok: Bool.True, message: msg }
         } else {
@@ -374,44 +436,90 @@ restore_base = |text| if Str.starts_with(text, "trip ") { update(init(0), 1, tex
 ## --- Challenge campaign (lane UA, tranche CX) --------------------------
 ## Eight escalating exact-answer jobs over the calculator's own maths:
 ## too low falls short, too high overshoots. Three tries per job, three
-## lives per campaign, staged hints shave the award, undo takes back one
-## move, next restarts after a win/loss, quit returns to the calculator.
-## Status: 0 idle, 1 playing, 2 won, 3 lost. The calculator/workspace is
-## paused mid-job so a stale result can never answer a job; using it
-## after a win/loss clears the campaign. The declared button row and
-## Panel actions drive the same commands as the text box / terminal.
+## lives per campaign, staged hints add capped hint debt paid out of
+## awards (kept through quit/reset/restore), undo restores only the
+## pick, next restarts after a win/loss, quit/reset mid-job forfeits
+## (grade F). Wins raise the tier, losses/forfeits ease it, and the
+## attempt salt re-rolls the trips so no attempt replays identical
+## questions. Status: 0 idle, 1 playing, 2 won, 3 lost. The
+## calculator/workspace is paused mid-job so it cannot leak an answer;
+## using it after a win/loss clears the campaign. The state-aware
+## Buttons row and Panel actions carry verbatim lowercase commands.
 
-job_prompt : U64 -> Str
-job_prompt = |level| if level == 1 { "Job 1: 240 miles at 30 mpg, fuel $3.60/gal. Cost in cents?" } else if level == 2 { "Job 2: 120 miles at 40 mpg, fuel $4.00/gal. Cost in cents?" } else if level == 3 { "Job 3: 450 miles at 25 mpg, fuel $3.20/gal. Cost in cents?" } else if level == 4 { "Job 4: 1000 miles at 50 mpg, fuel $4.50/gal. Cost in cents?" } else if level == 5 { "Job 5: 260 miles at 20 mpg, fuel $3.75/gal. Cost in cents?" } else if level == 6 { "Job 6: 75 miles at 15 mpg, fuel $4.20/gal. Cost in cents?" } else if level == 7 { "Job 7: 600 miles at 35 mpg, fuel $3.85/gal. Cost in cents?" } else if level == 8 { "Job 8: 900 miles at 45 mpg, fuel $4.99/gal. Cost in cents?" } else { "" }
+## Attempt salt + tier re-roll every trip: salt 0 / tier 0 is the
+## original table; each later attempt (and each life lost) shifts the
+## gallons, and a higher tier shifts them further, so quitting,
+## resetting or burning a life never replays an identical question.
+## Answers stay multiples of 5 cents, reachable with the pick buttons.
+hint_price = 15
+debt_cap = 360
 
-job_answer : U64 -> U64
-job_answer = |level| if level == 1 { 2880 } else if level == 2 { 1200 } else if level == 3 { 5760 } else if level == 4 { 9000 } else if level == 5 { 4875 } else if level == 6 { 2100 } else if level == 7 { 6600 } else if level == 8 { 9980 } else { 0 }
+ease_tier : U64 -> U64
+ease_tier = |tier| if tier == 0 { 0 } else { tier - 1 }
 
-job_unit : U64 -> Str
-job_unit = |level| if level == 1 { "cents" } else if level == 2 { "cents" } else if level == 3 { "cents" } else if level == 4 { "cents" } else if level == 5 { "cents" } else if level == 6 { "cents" } else if level == 7 { "cents" } else if level == 8 { "cents" } else { "" }
+raise_tier : U64 -> U64
+raise_tier = |tier| if tier >= 3 { 3 } else { tier + 1 }
 
+job_mpg : U64 -> U64
+job_mpg = |level| if level == 1 { 30 } else if level == 2 { 40 } else if level == 3 { 25 } else if level == 4 { 50 } else if level == 5 { 20 } else if level == 6 { 15 } else if level == 7 { 35 } else { 45 }
 
-job_hint : U64, U64 -> Str
-job_hint = |level, which| if which == 1 {
-    if level == 1 { "Gallons = miles / mpg." } else if level == 2 { "Gallons = miles / mpg." } else if level == 3 { "Gallons = miles / mpg." } else if level == 4 { "Gallons = miles / mpg." } else if level == 5 { "Gallons = miles / mpg." } else if level == 6 { "Gallons = miles / mpg." } else if level == 7 { "Gallons = miles / mpg." } else if level == 8 { "Gallons = miles / mpg." } else { "" }
-} else if which == 2 {
-    if level == 1 { "That is 8 gallons." } else if level == 2 { "That is 3 gallons." } else if level == 3 { "That is 18 gallons." } else if level == 4 { "That is 20 gallons." } else if level == 5 { "That is 13 gallons." } else if level == 6 { "That is 5 gallons." } else if level == 7 { "That is about 17.143 gallons." } else if level == 8 { "That is 20 gallons." } else { "" }
+base_gallons : U64 -> U64
+base_gallons = |level| if level == 1 { 8 } else if level == 2 { 3 } else if level == 3 { 18 } else if level == 4 { 20 } else if level == 5 { 13 } else if level == 6 { 5 } else { 20 }
+
+base_price : U64 -> U64
+base_price = |level| if level == 1 { 360 } else if level == 2 { 400 } else if level == 3 { 320 } else if level == 4 { 450 } else if level == 5 { 375 } else if level == 6 { 420 } else if level == 7 { 385 } else { 499 }
+
+job_gallons : U64, U64, U64 -> U64
+job_gallons = |level, salt, tier| base_gallons(level) + salt % 9 + 2 * tier
+
+job_miles : U64, U64, U64 -> U64
+job_miles = |level, salt, tier| if level == 7 {
+    600 + 35 * (salt % 9 + 2 * tier)
 } else {
-    if level == 1 { "8 x 360 cents." } else if level == 2 { "3 x 400 cents." } else if level == 3 { "18 x 320 cents." } else if level == 4 { "20 x 450 cents." } else if level == 5 { "13 x 375 cents." } else if level == 6 { "5 x 420 cents." } else if level == 7 { "600/35 x 385 cents is exact." } else if level == 8 { "20 x 499 cents." } else { "" }
+    job_gallons(level, salt, tier) * job_mpg(level)
 }
 
-grade_for : U64 -> Str
-grade_for = |score| if score >= 1700 { "S" } else if score >= 1400 { "A" } else if score >= 1000 { "B" } else { "C" }
+job_price : U64, U64 -> U64
+job_price = |level, salt| if level == 7 { 385 } else { base_price(level) + 5 * ((salt / 9) % 4) }
+
+job_prompt : U64, U64, U64 -> Str
+job_prompt = |level, salt, tier| "Job ${level.to_str()}: ${job_miles(level, salt, tier).to_str()} miles at ${job_mpg(level).to_str()} mpg, fuel $${fixed(job_price(level, salt), 100)}/gal. Cost in cents?"
+
+job_answer : U64, U64, U64 -> U64
+job_answer = |level, salt, tier| if level == 7 {
+    job_miles(level, salt, tier) * 11
+} else {
+    job_gallons(level, salt, tier) * job_price(level, salt)
+}
+
+job_unit : U64 -> Str
+job_unit = |_level| "cents"
+
+job_hint : U64, U64, U64, U64 -> Str
+job_hint = |level, which, salt, tier| if which == 1 {
+    "Gallons = miles / mpg, then multiply by the price in cents."
+} else if which == 2 {
+    if level == 7 {
+        "That is about ${fixed((job_miles(level, salt, tier) * 1000 + job_mpg(level) / 2) / job_mpg(level), 1000)} gallons."
+    } else {
+        "That is ${job_gallons(level, salt, tier).to_str()} gallons."
+    }
+} else {
+    "${job_miles(level, salt, tier).to_str()}/${job_mpg(level).to_str()} x ${job_price(level, salt).to_str()} cents."
+}
+
+grade_for : U64, U64 -> Str
+grade_for = |score, tier| if score >= 1700 + 80 * tier { "S" } else if score >= 1400 + 80 * tier { "A" } else if score >= 1000 + 80 * tier { "B" } else if score >= 600 + 80 * tier { "C" } else { "D" }
 
 score_text : Model -> Str
 score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}"
+    "SCORE: ${m.game_score.to_str()}  GOAL: clear 8/8 at tier ${m.game_tier.to_str()} (S at ${(1700 + 80 * m.game_tier).to_str()})  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hint debt: ${m.game_debt.to_str()}"
 } else if m.game_status == 2 {
-    "YOU WIN! Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score)}). Type next to play again."
+    "YOU WIN! SCORE: ${m.game_score.to_str()}  GRADE: ${grade_for(m.game_score, m.game_tier)}  Hint debt: ${m.game_debt.to_str()}. Type next for tier ${m.game_next_tier.to_str()}."
 } else if m.game_status == 3 {
-    "GAME OVER. Final score: ${m.game_score.to_str()}. Type next to retry."
+    "GAME OVER. SCORE: ${m.game_score.to_str()}  GRADE: F  Hint debt: ${m.game_debt.to_str()}. Type next to retry at tier ${m.game_next_tier.to_str()}."
 } else {
-    "No game running. Type play to start the 8-job challenge."
+    "No game running. Type play to start the 8-job challenge. Hint debt: ${m.game_debt.to_str()}  Tier: ${m.game_next_tier.to_str()}."
 }
 
 ## Undo restores only the pick. Tries, hints, score and lives stand,
@@ -429,17 +537,18 @@ start_campaign : Model -> Model
 start_campaign = |m| {
     started = Campaign.started(m)
     { ..started,
+        game_tier: m.game_next_tier,
         ok: Bool.True,
-        message: "Job 1/8: answer exactly - no shortage, no overshoot. ++/+/+5 and --/-/-5 set your pick, answer commits it (or answer <n>).",
+        message: "Job 1/8 at tier ${m.game_next_tier.to_str()}: answer exactly - no shortage, no overshoot. ++/+/+5 and --/-/-5 set your pick, answer commits it (or answer <n>). Hint debt ${m.game_debt.to_str()} is paid out of awards.",
     }
 }
 
 handle_next : Model, List(Str) -> Model
 handle_next = |model, words| {
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Type play or next on its own to start a campaign." }
+        { ..model, ok: Bool.False, message: "ERROR: type play or next on its own to start a campaign. Nothing changed." }
     } else if model.game_status == 1 {
-        { ..model, ok: Bool.False, message: "Finish job ${model.game_level.to_str()}/8 first: answer, hint, undo, or quit. Next restarts after a win or loss." }
+        { ..model, ok: Bool.False, message: "ERROR: finish job ${model.game_level.to_str()}/8 first: answer, hint, undo, or quit (quit forfeits). Next restarts after a win or loss. Nothing changed." }
     } else {
         start_campaign(model)
     }
@@ -447,23 +556,35 @@ handle_next = |model, words| {
 
 quit_game : Model, List(Str) -> Model
 quit_game = |m, words| if List.len(words) != 1 {
-    { ..m, ok: Bool.False, message: "Type quit on its own to leave the game." }
+    { ..m, ok: Bool.False, message: "ERROR: type quit on its own. Nothing changed." }
 } else if m.game_status == 0 {
-    { ..m, ok: Bool.False, message: "No game running. Type play to start the 8-job challenge." }
+    { ..m, ok: Bool.False, message: "ERROR: no game running. Type play to start the 8-job challenge. Nothing changed." }
+} else if m.game_status == 1 {
+    { ..m,
+        game_lives: 0,
+        game_tries: 0,
+        game_streak: 0,
+        game_status: 3,
+        game_salt: m.game_salt + 1,
+        game_next_tier: ease_tier(m.game_tier),
+        has_prev: Bool.False,
+        ok: Bool.True,
+        message: "Forfeited job ${m.game_level.to_str()}/8. GAME OVER. SCORE: ${m.game_score.to_str()}  GRADE: F  Hint debt ${m.game_debt.to_str()} stands. Type next to retry at tier ${ease_tier(m.game_tier).to_str()} with re-rolled trips, reset to clear, or trip ... for the calculator.",
+    }
 } else {
     cleared = Campaign.cleared(m)
     { ..cleared,
         ok: Bool.True,
-        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}. Type play to start again, or use the calculator.",
+        message: "Left the finished campaign. Hint debt ${m.game_debt.to_str()} and tier ${m.game_next_tier.to_str()} stand. Type play to start again, or use the calculator.",
     }
 }
 
 adjust_pick : Model, List(Str), U64, Bool -> Model
 adjust_pick = |model, words, amount, up| {
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Type ++, +, +5, -5, - or -- on its own to set the pick." }
+        { ..model, ok: Bool.False, message: "ERROR: type ++, +, +5, -5, - or -- on its own to set the pick. Nothing changed." }
     } else if model.game_status != 1 {
-        { ..model, ok: Bool.False, message: "Type play first, then ++/+/+5 and --/-/-5 set your pick." }
+        { ..model, ok: Bool.False, message: "ERROR: type play first, then ++/+/+5 and --/-/-5 set your pick. Nothing changed." }
     } else {
         ## Snap to a multiple of the step: from the starting pick of 1,
         ## + lands on 100 and +5 on 5, so every exact answer (all are
@@ -475,7 +596,7 @@ adjust_pick = |model, words, amount, up| {
         }
         pick = if snapped == 0 { 1 } else { snapped }
         if pick == model.game_pick or pick > 99999 {
-            { ..model, ok: Bool.False, message: "Pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 99999." }
+            { ..model, ok: Bool.False, message: "ERROR: pick stays at ${model.game_pick.to_str()}; the pick range is 1 to 99999. Nothing changed." }
         } else {
             base = Campaign.save_prev(model)
             { ..base,
@@ -491,24 +612,28 @@ handle_commit : Model, List(Str) -> Model
 handle_commit = |model, words| if List.len(words) == 1 {
     handle_answer(model, ["answer"])
 } else {
-    { ..model, ok: Bool.False, message: "Type go on its own to commit the pick, or answer <n>." }
+    { ..model, ok: Bool.False, message: "ERROR: type go on its own to commit the pick, or answer <n>. Nothing changed." }
 }
 
 handle_hint : Model, List(Str) -> Model
 handle_hint = |model, words| {
     if List.len(words) != 1 {
-        { ..model, ok: Bool.False, message: "Type hint on its own." }
+        { ..model, ok: Bool.False, message: "ERROR: type hint on its own. Nothing changed." }
     } else if model.game_status != 1 {
-        { ..model, ok: Bool.False, message: "Type play first; hints belong to a running job." }
+        { ..model, ok: Bool.False, message: "ERROR: type play first; hints belong to a running job. Nothing changed." }
     } else if model.game_hints >= 3 {
-        { ..model, ok: Bool.True, message: "Hint 3/3: ${job_hint(model.game_level, 3)} No hints left on this job." }
+        { ..model, ok: Bool.False, message: "ERROR: no hints left on this job (3/3 used). Nothing changed." }
+    } else if model.game_debt + hint_price > debt_cap {
+        { ..model, ok: Bool.False, message: "ERROR: hint debt is capped at ${debt_cap.to_str()}; pay it down with awards first. Nothing changed." }
     } else {
         hints = model.game_hints + 1
+        debt = model.game_debt + hint_price
         base = Campaign.save_prev(model)
         { ..base,
             game_hints: hints,
+            game_debt: debt,
             ok: Bool.True,
-            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, hints)} Each hint takes 15 points off this job's award.",
+            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, hints, model.game_salt, model.game_tier)} +${hint_price.to_str()} hint debt (now ${debt.to_str()}), paid out of awards and kept through quit, reset and restore.",
         }
     }
 }
@@ -516,13 +641,13 @@ handle_hint = |model, words| {
 handle_answer : Model, List(Str) -> Model
 handle_answer = |model, words| {
     if model.game_status != 1 {
-        { ..model, ok: Bool.False, message: "Type play to start a job, then answer the exact count." }
+        { ..model, ok: Bool.False, message: "ERROR: type play to start a job, then answer the exact count. Nothing changed." }
     } else if List.len(words) > 2 {
-        { ..model, ok: Bool.False, message: "Answer 1 to 99999: answer <n>, or + / - then answer." }
+        { ..model, ok: Bool.False, message: "ERROR: answer 1 to 99999: answer <n>, or + / - then answer. Nothing changed." }
     } else {
         pick = if List.len(words) == 1 { model.game_pick } else { Portions.amount(Commands.arg(words, 1), 0) }
         if pick < 1 or pick > 99999 {
-            { ..model, ok: Bool.False, message: "Answer 1 to 99999: answer <n>, or + / - then answer. That try was not used." }
+            { ..model, ok: Bool.False, message: "ERROR: answer 1 to 99999: answer <n>, or + / - then answer. That try was not used; nothing changed." }
         } else {
             settle_answer(Campaign.save_prev(model), pick)
         }
@@ -532,29 +657,37 @@ handle_answer = |model, words| {
 settle_answer : Model, U64 -> Model
 settle_answer = |model, pick| {
     level = model.game_level
-    exact = job_answer(level)
+    exact = job_answer(level, model.game_salt, model.game_tier)
     if pick == exact {
-        award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak - 15 * model.game_hints
+        gross = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak + 10 * model.game_tier
+        pay = if model.game_debt < gross { model.game_debt } else { gross }
+        award = gross - pay
+        debt = model.game_debt - pay
         score = model.game_score + award
+        debt_note = if pay > 0 { " (${pay.to_str()} paid hint debt, ${debt.to_str()} left)" } else { "" }
         if level >= 8 {
             { ..model,
                 game_pick: pick,
                 game_score: score,
+                game_debt: debt,
                 game_streak: model.game_streak + 1,
                 game_status: 2,
+                game_salt: model.game_salt + 1,
+                game_next_tier: raise_tier(model.game_tier),
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points (grade ${grade_for(score)})! Type next to play again or reset to clear.",
+                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points${debt_note}. YOU WIN! SCORE: ${score.to_str()}  GRADE: ${grade_for(score, model.game_tier)}  GOAL: tier ${raise_tier(model.game_tier).to_str()} next. Type next to play again or reset to clear.",
             }
         } else {
             { ..model,
                 game_level: level + 1,
                 game_pick: 1,
                 game_score: score,
+                game_debt: debt,
                 game_tries: 3,
                 game_hints: 0,
                 game_streak: model.game_streak + 1,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. Job ${(level + 1).to_str()}/8 is harder.",
+                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points${debt_note}. Job ${(level + 1).to_str()}/8 is harder.",
             }
         }
     } else {
@@ -583,8 +716,9 @@ settle_answer = |model, pick| {
                 game_hints: 0,
                 game_streak: 0,
                 game_lives: lives,
+                game_salt: model.game_salt + 1,
                 ok: Bool.True,
-                message: "${miss} Out of tries - the exact answer was ${exact.to_str()} ${job_unit(level)}. That costs a life; ${lives.to_str()} left. Retry job ${level.to_str()}/8.",
+                message: "${miss} Out of tries - that costs a life; ${lives.to_str()} left. The answer is not revealed: job ${level.to_str()}/8 re-rolls with new numbers, and hint debt ${model.game_debt.to_str()} stands.",
             }
         } else {
             { ..model,
@@ -594,48 +728,60 @@ settle_answer = |model, pick| {
                 game_streak: 0,
                 game_lives: 0,
                 game_status: 3,
+                game_salt: model.game_salt + 1,
+                game_next_tier: ease_tier(model.game_tier),
                 ok: Bool.True,
-                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER with ${score.to_str()} points. Type next to retry or reset to clear.",
+                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER. SCORE: ${score.to_str()}  GRADE: F  Hint debt ${model.game_debt.to_str()} stands. Type next to retry at tier ${ease_tier(model.game_tier).to_str()} or reset to clear.",
             }
         }
     }
 }
 
-button_row = "[Play] [Answer] [++] [+] [+5] [-5] [-] [--] [Hint] [Undo] [Next] [Quit] [Reset]"
+button_row : Model -> Str
+button_row = |m| if m.game_status == 1 {
+    "Buttons: [answer] [++] [+] [+5] [-5] [-] [--] [hint] [undo] [score] [quit] [help]"
+} else if m.game_status == 2 or m.game_status == 3 {
+    "Buttons: [next] [score] [quit] [reset] [help]"
+} else {
+    "Buttons: [play] [example] [reset] [help]"
+}
 
 game_lines : Model -> List(Str)
 game_lines = |m| {
     if m.game_status == 1 {
+        danger = if m.game_lives == 1 and m.game_tries == 1 {
+            "DANGER: last life, last try - a miss ends the campaign (grade F); quit forfeits."
+        } else if m.game_lives == 1 {
+            "DANGER: last life - three misses end the campaign (grade F); quit forfeits."
+        } else if m.game_tries == 1 {
+            "DANGER: last try on this job - a miss costs a life and re-rolls the job; quit forfeits."
+        } else {
+            "DANGER: ${m.game_lives.to_str()} lives, ${m.game_tries.to_str()} tries - misses cost 10 points; quit forfeits (grade F)."
+        }
         head = [
-            "Job ${m.game_level.to_str()}/8  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
-            job_prompt(m.game_level),
-            "GOAL: the exact fuel cost in cents - too low falls short, too high overshoots.",
+            "Job ${m.game_level.to_str()}/8  Tier: ${m.game_tier.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
+            job_prompt(m.game_level, m.game_salt, m.game_tier),
+            "GOAL: the exact fuel cost in cents - too low falls short, too high overshoots. Clear 8/8 (S-grade at ${(1700 + 80 * m.game_tier).to_str()}).",
+            "SCORE: ${m.game_score.to_str()}  Hint debt: ${m.game_debt.to_str()}  GRADE: F until 8/8 are cleared",
+            danger,
             "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)}. Answer the exact count!",
         ]
-        with_tries = if m.game_tries == 1 {
-            List.append(head, "DANGER: last try on this job - a miss costs a life.")
+        if m.game_level == 8 {
+            List.append(head, "FINAL JOB: clear it to win the campaign and raise the tier.")
         } else {
             head
         }
-        with_lives = if m.game_lives == 1 {
-            List.append(with_tries, "DANGER: last life - three misses end the campaign.")
-        } else {
-            with_tries
-        }
-        if m.game_level == 8 {
-            List.append(with_lives, "FINAL JOB: clear it to win the campaign.")
-        } else {
-            with_lives
-        }
     } else if m.game_status == 2 {
         [
-            "YOU WIN! Cleared 8/8 jobs. Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score)}).",
-            "Type next to play again, reset to clear, or use the calculator.",
+            "YOU WIN! Cleared 8/8 jobs at tier ${m.game_tier.to_str()}.",
+            "SCORE: ${m.game_score.to_str()}  GRADE: ${grade_for(m.game_score, m.game_tier)}  Hint debt: ${m.game_debt.to_str()}",
+            "GOAL: tier ${m.game_next_tier.to_str()} next, with re-rolled trips. Type next to play again, reset to clear, or use the calculator.",
         ]
     } else if m.game_status == 3 {
         [
-            "GAME OVER on job ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()}.",
-            "Type next to retry the campaign, or reset to clear.",
+            "GAME OVER on job ${m.game_level.to_str()}/8 at tier ${m.game_tier.to_str()}.",
+            "SCORE: ${m.game_score.to_str()}  GRADE: F  Hint debt: ${m.game_debt.to_str()}",
+            "GOAL: retry eased to tier ${m.game_next_tier.to_str()} with re-rolled trips. Type next to retry, reset to clear, or trip ... for the calculator.",
         ]
     } else {
         [
@@ -651,7 +797,7 @@ display_lines : Model -> List(Str)
 display_lines = |m| if m.game_status == 0 {
     lines(m)
 } else {
-    List.append(game_lines(m), button_row)
+    List.append(game_lines(m), button_row(m))
 }
 
 game_valid : List(Str) -> Bool
@@ -660,22 +806,22 @@ game_valid = |words| Campaign.valid_words(words, 99999)
 ## Best possible score after clearing that many jobs (first-try,
 ## no hints, full streak): a restored campaign above the cap, or with
 ## impossible lives/tries/streak for its status, was forged.
-max_score : U64 -> U64
-max_score = |cleared| if cleared == 1 { 125 } else if cleared == 2 { 285 } else if cleared == 3 { 480 } else if cleared == 4 { 710 } else if cleared == 5 { 975 } else if cleared == 6 { 1275 } else if cleared == 7 { 1610 } else if cleared >= 8 { 1980 } else { 0 }
+max_score : U64, U64 -> U64
+max_score = |cleared, tier| (if cleared == 1 { 125 } else if cleared == 2 { 285 } else if cleared == 3 { 480 } else if cleared == 4 { 710 } else if cleared == 5 { 975 } else if cleared == 6 { 1275 } else if cleared == 7 { 1610 } else if cleared >= 8 { 1980 } else { 0 }) + 10 * tier * cleared
 
 reachable : Model -> Bool
-reachable = |m| m.game_pick >= 1 and m.game_pick <= 99999 and m.game_hints <= 3 and (
+reachable = |m| m.game_pick >= 1 and m.game_pick <= 99999 and m.game_hints <= 3 and m.game_debt <= debt_cap and m.game_debt % hint_price == 0 and m.game_salt <= 999999 and m.game_tier <= 3 and m.game_next_tier <= 3 and (
     if m.game_status == 1 {
         m.game_level >= 1 and m.game_level <= 8 and m.game_lives >= 1 and m.game_lives <= 3
             and m.game_tries >= 1 and m.game_tries <= 3 and m.game_streak <= m.game_level - 1
-            and m.game_score <= max_score(m.game_level - 1)
+            and m.game_score <= max_score(m.game_level - 1, m.game_tier)
     } else if m.game_status == 2 {
         m.game_level == 8 and m.game_lives >= 1 and m.game_lives <= 3
             and m.game_tries >= 1 and m.game_tries <= 3 and m.game_streak <= 8
-            and m.game_score >= 1 and m.game_score <= max_score(8)
+            and m.game_score <= max_score(8, m.game_tier)
     } else if m.game_status == 3 {
         m.game_level >= 1 and m.game_level <= 8 and m.game_lives == 0 and m.game_tries == 0
-            and m.game_streak == 0 and m.game_score <= max_score(m.game_level - 1)
+            and m.game_streak == 0 and m.game_score <= max_score(m.game_level - 1, m.game_tier)
     } else {
         Bool.False
     }
@@ -691,11 +837,67 @@ with_game = |m, words| {
     }
 }
 
+## Additive arcade record: hint debt, attempt salt and tiers ride as a
+## trailing "arcade <debt> <salt> <tier> <next-tier>" record so they
+## survive quit/reset/restore. A fresh model (all zero) snapshots
+## byte-identically to the legacy form, and legacy snapshots without
+## the record restore with zero debt/salt/tier.
+arcade_record : Model -> Str
+arcade_record = |m| if m.game_debt == 0 and m.game_salt == 0 and m.game_tier == 0 and m.game_next_tier == 0 {
+    ""
+} else {
+    "arcade ${m.game_debt.to_str()} ${m.game_salt.to_str()} ${m.game_tier.to_str()} ${m.game_next_tier.to_str()}"
+}
+
+strip_arcade : Str -> Str
+strip_arcade = |text| if Str.starts_with(text, "arcade ") {
+    ""
+} else {
+    Commands.arg(Str.split_on(text, " arcade "), 0)
+}
+
+arcade_fields : Str -> { debt : U64, salt : U64, tier : U64, next_tier : U64 }
+arcade_fields = |text| {
+    words = Str.split_on(text, " ")
+    count = List.len(words)
+    if count < 5 {
+        { debt: 0, salt: 0, tier: 0, next_tier: 0 }
+    } else if Commands.arg(words, count - 5) == "arcade" {
+        debt = Portions.amount(Commands.arg(words, count - 4), 0)
+        salt = Portions.amount(Commands.arg(words, count - 3), 0)
+        tier = Portions.amount(Commands.arg(words, count - 2), 0)
+        next_tier = Portions.amount(Commands.arg(words, count - 1), 0)
+        if debt <= debt_cap and debt % hint_price == 0 and salt <= 999999 and tier <= 3 and next_tier <= 3 {
+            { debt, salt, tier, next_tier }
+        } else {
+            { debt: 0, salt: 0, tier: 0, next_tier: 0 }
+        }
+    } else {
+        { debt: 0, salt: 0, tier: 0, next_tier: 0 }
+    }
+}
+
+with_arcade : Model, { debt : U64, salt : U64, tier : U64, next_tier : U64 } -> Model
+with_arcade = |m, fields| { ..m, game_debt: fields.debt, game_salt: fields.salt, game_tier: fields.tier, game_next_tier: fields.next_tier }
+
 snapshot : Model -> Str
-snapshot = |model| Campaign.attach(snapshot_base(model), model)
+snapshot = |model| {
+    base = Campaign.attach(snapshot_base(model), model)
+    record = arcade_record(model)
+    if base == "" {
+        record
+    } else if record == "" {
+        base
+    } else {
+        "${base} ${record}"
+    }
+}
 
 restore : Str -> Model
-restore = |text| Campaign.restore(text, restore_base, game_valid, with_game, init(0))
+restore = |text| {
+    fields = arcade_fields(text)
+    Campaign.restore(strip_arcade(text), |base| with_arcade(restore_base(base), fields), game_valid, with_game, with_arcade(init(0), fields))
+}
 
 
 ## Oracles: exact fuel quantities, half cents, unrounded ratios and remainder conservation.
@@ -822,9 +1024,9 @@ expect {
     m4 = update(m3, 1, "undo")
     m1.game_status == 1 and m2.game_tries == 2 and m3.game_hints == 1
         and m4.game_hints == 1 and m4.game_tries == 2 and m4.game_score == 0
-        and Str.contains(view(m1), "[Answer]")
+        and Str.contains(view(m1), "Buttons: [answer] [++] [+] [+5] [-5] [-] [--] [hint] [undo] [score] [quit] [help]")
         and snapshot(restore(snapshot(m2))) == snapshot(m2)
-        and update(m1, 1, "quit").game_status == 0
+        and update(m1, 1, "quit").game_status == 3
         and !update(m1, 1, "trip 300 30 3.5 2").ok
 }
 expect {
@@ -861,7 +1063,8 @@ expect {
         and again.game_status == 1 and again.game_level == 1 and again.game_lives == 3 and again.game_score == 0
 }
 
-## Button labels and capitalised commands are canonicalised whole;
+## Capitalised/bracketed input is canonicalised whole (the button
+## row itself is verbatim lowercase);
 ## unknown words and stray arguments change nothing mid-job, and the
 ## calculator example cannot leak an answer while a job is running.
 expect {
@@ -872,7 +1075,7 @@ expect {
     m5 = update(m1, 1, "banana")
     m6 = update(m1, 1, "quit now")
     m7 = update(m1, 1, "go 2880")
-    m1.game_status == 1 and m2.game_hints == 1
+    m1.game_status == 1 and m2.game_hints == 1 and m2.game_debt == 15
         and m3.game_level == 2 and m3.game_score == 110
         and m4.game_status == 1 and !m4.ok
         and m5.game_status == 1 and !m5.ok and m5.game_tries == 3
@@ -881,7 +1084,7 @@ expect {
 }
 
 ## The pick buttons snap to their step, so exact answers are reachable
-## with buttons alone; three hints shave 45 points off the award.
+## with buttons alone; three hints add 45 hint debt paid from the award.
 expect {
     m1 = update(init(0), 1, "play")
     m2 = update(m1, 1, "+")
@@ -905,4 +1108,83 @@ expect {
         and !reachable({ ..won, game_score: 99999 })
         and !reachable({ ..won, game_lives: 0 })
         and !reachable({ ..won, game_status: 1, game_level: 1 })
+}
+
+## Buttons are verbatim lowercase commands, state-aware; junk is a loud
+## ERROR with zero game-state change in every state.
+expect {
+    m1 = update(init(0), 1, "play")
+    junk = update(m1, 1, "banana split")
+    idle_junk = update(example(init(0)), 1, "banana")
+    forfeited = update(m1, 1, "quit")
+    finished_junk = update(forfeited, 1, "banana")
+    Str.contains(view(m1), "Buttons: [answer] [++] [+] [+5] [-5] [-] [--] [hint] [undo] [score] [quit] [help]")
+        and !Str.contains(view(m1), "[Play]")
+        and Str.contains(view(forfeited), "Buttons: [next] [score] [quit] [reset] [help]")
+        and !junk.ok and Str.starts_with(junk.message, "ERROR:")
+        and snapshot(junk) == snapshot(m1) and junk.game_tries == 3 and junk.game_debt == 0
+        and !idle_junk.ok and Str.starts_with(idle_junk.message, "ERROR:")
+        and snapshot(idle_junk) == snapshot(example(init(0)))
+        and !finished_junk.ok and Str.starts_with(finished_junk.message, "ERROR:")
+        and finished_junk.game_status == 3 and snapshot(finished_junk) == snapshot(forfeited)
+}
+
+## Hint debt survives quit (forfeit, grade F) and is paid out of the
+## next attempt's award; the re-rolled job 1 is 270 miles / 3240 cents.
+expect {
+    m1 = update(update(init(0), 1, "play"), 1, "hint")
+    quit = update(m1, 1, "quit")
+    again = update(quit, 1, "next")
+    answered = update(again, 1, "answer 3240")
+    m1.game_debt == 15 and quit.game_status == 3 and quit.game_debt == 15
+        and Str.contains(view(quit), "GRADE: F")
+        and Str.contains(view(again), "270 miles")
+        and answered.game_level == 2 and answered.game_score == 110 and answered.game_debt == 0
+}
+
+## Hint debt survives reset and snapshot restore; a fresh snapshot is
+## byte-identical to the legacy form and a forged arcade record with
+## out-of-bounds fields is discarded.
+expect {
+    m1 = update(update(init(0), 1, "play"), 1, "hint")
+    reset = update(m1, 1, "reset")
+    restored = restore(snapshot(reset))
+    answered = update(update(restored, 1, "play"), 1, "answer 3240")
+    reset.game_status == 0 and reset.game_debt == 15 and reset.game_salt == 1
+        and restored.game_debt == 15 and restored.game_salt == 1
+        and answered.game_score == 110 and answered.game_debt == 0
+        and snapshot(init(0)) == ""
+        and snapshot(example(init(0))) == "trip 300.00 30.00 3.500 2"
+        and restore("arcade 9999 1 9 9").game_debt == 0
+        and restore("arcade 15 1 0 0").game_debt == 15
+}
+
+## Hints are capped per job with no free repeat; burning a life does
+## not reveal the answer, re-rolls the job, and keeps the hint debt.
+expect {
+    m1 = update(init(0), 1, "play")
+    hinted = List.fold(List.repeat("hint", 3), m1, |m, cmd| update(m, 1, cmd))
+    extra = update(hinted, 1, "hint")
+    burned = List.fold(List.repeat("answer 1", 3), update(m1, 1, "hint"), |m, cmd| update(m, 1, cmd))
+    answered = update(burned, 1, "answer 3240")
+    hinted.game_debt == 45 and !extra.ok and extra.game_debt == 45 and extra.game_hints == 3
+        and Str.starts_with(extra.message, "ERROR:")
+        and burned.game_lives == 2 and burned.game_hints == 0 and burned.game_debt == 15
+        and Str.contains(view(burned), "270 miles")
+        and answered.game_level == 2 and answered.game_score == 110 and answered.game_debt == 0
+}
+
+## A win escalates the tier (and goal) for the next campaign; a
+## forfeit at that tier eases it back down.
+expect {
+    won = List.fold(["answer 2880", "answer 1200", "answer 5760", "answer 9000", "answer 4875", "answer 2100", "answer 6600", "answer 9980"], update(init(0), 1, "play"), |m, cmd| update(m, 1, cmd))
+    harder = update(won, 1, "next")
+    answered = update(harder, 1, "answer 3960")
+    forfeited = update(harder, 1, "quit")
+    eased = update(forfeited, 1, "next")
+    won.game_status == 2 and won.game_next_tier == 1
+        and harder.game_tier == 1 and Str.contains(view(harder), "330 miles")
+        and answered.game_level == 2 and answered.game_score == 135
+        and forfeited.game_status == 3 and forfeited.game_next_tier == 0
+        and eased.game_tier == 0
 }

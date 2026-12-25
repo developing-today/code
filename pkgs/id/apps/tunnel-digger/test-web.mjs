@@ -366,24 +366,65 @@ for (const seed of [1, 11, 42]) {
     "dance",
     "new x",
     "new 2000000",
-    "restart",
     "w w",
+    "",
+    "undo",
     click("middle", 1, 1),
     click("primary", 40, 2),
     "{bad",
   ])
     game.update(1, bad);
-  // Rejected input changes nothing but the explanatory notice.
+  // Rejected input is a loud ERROR notice and changes nothing else.
   const afterBad = game.records();
   assert.equal(afterBad.notice, 1);
   assert.deepEqual({ ...afterBad, notice: 0 }, JSON.parse(start));
+  // `new` re-deals an attempt-salted layout (seed + 7919) for 25 debt,
+  // so a memorised seed tape does not replay.
   game.update(1, "new 7");
-  same(game, new Dig(7), "new 7");
+  same(game, new Dig(7926), "new 7 salted");
+  assert.equal(game.records().attempt, 1);
+  assert.equal(game.records().debt, 25);
   const forged = JSON.parse(game.snapshot());
   game.update(1, "s");
   forged.score = 900;
   game.restore(JSON.stringify(forged));
   same(game, new Dig(0), "forged snapshot");
+}
+
+// Hint/undo are priced in debt, debt survives reset and quit, quit
+// forfeits at grade F, and next after a loss keeps the debt.
+{
+  const game = await WebWasmApp.instantiate(bytes, 5n);
+  game.update(1, "[hint]");
+  assert.deepEqual(
+    [game.records().tick, game.records().debt, game.records().hints],
+    [1, 50, 1],
+  );
+  game.update(1, "[undo]");
+  assert.deepEqual(
+    [game.records().tick, game.records().debt, game.records().undos],
+    [0, 100, 1],
+  );
+  game.update(1, "[reset]");
+  assert.deepEqual(
+    [game.records().attempt, game.records().debt, game.records().tick],
+    [1, 125, 0],
+  );
+  game.update(1, "[quit]");
+  assert.deepEqual(
+    [game.records().phase, game.records().forfeit, game.records().debt, game.records().grade],
+    ["over", 1, 175, "F"],
+  );
+  const saved = game.snapshot();
+  const copy = await WebWasmApp.instantiate(bytes, 99n);
+  copy.restore(saved);
+  assert.equal(copy.snapshot(), saved);
+  assert.deepEqual(copy.records(), game.records(), "forfeit restore");
+  game.update(1, "[next]");
+  assert.deepEqual(
+    [game.records().phase, game.records().attempt, game.records().debt],
+    ["play", 2, 175],
+  );
 }
 
 console.log(
