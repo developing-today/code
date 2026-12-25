@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_caps::agent_quota_ledger::QuotaClass;
+use id_caps::role_config::QuotaClass;
 use id_caps::mcp_bridge::{
     BridgeError, BridgeSession, FORBIDDEN_TOOL_NAMES, ToolDefinition, v1_tool_definitions,
 };
@@ -54,25 +54,33 @@ proptest! {
         prop_assert!(!session.is_terminated());
         prop_assert!(session.verify_definitions(&defs).is_ok());
 
-        // Adding a forbidden tool name must be rejected at start.
+        // The current bridge pins the v1 surface by definition hash:
+        // a forbidden name is refused at call time (UnknownTool), and
+        // serving an extended definition set is a DefinitionChanged
+        // refusal at verification.
         let mut with_forbidden = defs.clone();
         with_forbidden.push(ToolDefinition {
             name: FORBIDDEN_TOOL_NAMES[forbidden_idx].to_owned(),
-            description: "forbidden".to_owned(),
-            input_schema: serde_json::json!({ "type": "object" }),
+            command: "host.exec".to_owned(),
+            ceiling: "none".to_owned(),
         });
+        let mut fresh = BridgeSession::start(&defs).expect("v1 definitions must start");
         prop_assert!(matches!(
-            BridgeSession::start(&with_forbidden),
-            Err(BridgeError::ForbiddenTool { .. })
-        ), "expected Err(BridgeError::ForbiddenTool)");
+            fresh.tool_action(FORBIDDEN_TOOL_NAMES[forbidden_idx], &serde_json::json!({})),
+            Err(BridgeError::UnknownTool { .. })
+        ), "expected Err(BridgeError::UnknownTool)");
+        prop_assert!(matches!(
+            fresh.verify_definitions(&with_forbidden),
+            Err(BridgeError::DefinitionChanged { .. })
+        ), "expected Err(BridgeError::DefinitionChanged)");
 
         // Mutating definitions mid-session must fail verification and terminate the session.
         let mut mutated = defs;
-        mutated[0].description = format!("mutated-{extra_suffix}");
+        mutated[0].command = format!("mutated-{extra_suffix}");
         prop_assert!(matches!(
             session.verify_definitions(&mutated),
-            Err(BridgeError::DefinitionMismatch { .. })
-        ), "expected Err(BridgeError::DefinitionMismatch)");
+            Err(BridgeError::DefinitionChanged { .. })
+        ), "expected Err(BridgeError::DefinitionChanged)");
         prop_assert!(session.is_terminated());
     }
 

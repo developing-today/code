@@ -78,15 +78,20 @@ proptest! {
         let mut with_forbidden = defs.clone();
         with_forbidden.push(ToolDefinition {
             name: FORBIDDEN_TOOL_NAMES[forbidden_idx].to_owned(),
-            description: "forbidden".to_owned(),
-            input_schema: serde_json::json!({}),
+            command: "host.exec".to_owned(),
+            ceiling: "none".to_owned(),
         });
-        prop_assert!(BridgeSession::start(&with_forbidden).is_err());
+        // Start pins any definition set by hash; the forbidden name is
+        // refused at call time because it is not on the pinned surface.
+        prop_assert!(matches!(
+            session.tool_action(FORBIDDEN_TOOL_NAMES[forbidden_idx], &serde_json::json!({})),
+            Err(BridgeError::UnknownTool { .. })
+        ), "expected Err(BridgeError::UnknownTool)");
 
         // Mutating any definition terminates the session permanently.
         let mut drifted = defs.clone();
         if let Some(first) = drifted.first_mut() {
-            first.description = format!("{}-drifted", mutated_desc);
+            first.command = format!("{}-drifted", mutated_desc);
         }
         let drift_err = session.verify_definitions(&drifted);
         prop_assert!(matches!(drift_err, Err(BridgeError::DefinitionChanged { .. })), "expected Err(BridgeError::DefinitionChanged)");
