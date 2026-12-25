@@ -98,6 +98,9 @@ init = |_seed| { contacts: [], selected: "", importing: Bool.False, card: [], st
 
 ## ---- update ----------------------------------------------------------------
 
+help_text : Str
+help_text = "Commands: add <key> <petname> | rename <old> <new> | suggest <petname> <from> <name> | who <key> | show <petname> | list | find <text> | verify <petname> <fp> | unverify <petname> | email|phone|note <petname> <text> | remove <petname> | export <petname|all> | import | reset | clear | help"
+
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     line = Str.trim(Line.format_line(raw_ev))
@@ -124,6 +127,8 @@ update = |model, _pid, raw_ev| {
             "remove" => remove(model, lower(arg0))
             "export" => export(model, lower(arg0))
             "import" => next(model, { contacts: model.contacts, selected: model.selected, importing: Bool.True, card: [], steps: 0, last_msg: "" }, "IMPORT paste vCard lines; END:VCARD adds the card, cancel stops")
+            "help" | "usage" => say(model, help_text)
+            "reset" | "clear" => init(0)
             _ => say(model, "ERROR unknown command ${cmd.command}")
         }
     }
@@ -654,7 +659,7 @@ layout = |model, _w, _h| {
                 Ui.text("Your petnames always win; names others suggest are marked as theirs."),
                 Ui.card("Book", [Ui.list("unordered", items)]),
             ],
-            List.concat(detail, [Ui.text("Status: ${model.last_msg}")]),
+            List.concat(detail, [Ui.text("Status: ${model.last_msg}"), Ui.text(help_text)]),
         )),
     ])
     Ui.render_json(
@@ -662,6 +667,8 @@ layout = |model, _w, _h| {
             Ui.action("list", "list", "List contacts"),
             Ui.action("export", "export all", "Export all as vCard"),
             Ui.action("import", "import", "Import a vCard"),
+            Ui.action("reset", "reset", "Reset contacts"),
+            Ui.action("help", "help", "Show help"),
         ]),
     )
 }
@@ -857,3 +864,23 @@ expect Str.contains(view(init(0)), "\"kind\":\"semantic\"")
 expect Str.contains(view(run(["add ${alice} alice", "show alice"])), "fingerprint k7x9-m2p4-q8r3-s6t1 unverified")
 expect !Line.has_escape(stdio_view(run(["add ${alice} alice", "note alice \u(001b)[31mred"])))
 expect Str.contains(records(run(["add ${alice} alice"])), "\"petname\":\"alice\"")
+
+## UX conformance oracle: help/usage preserve state without leaking across mutations; reset/clear restore init(0); semantic view exposes help and reset.
+expect {
+    m_added = run(["add ${alice} alice", "verify alice k7x9-m2p4"])
+    m_help = update(m_added, 1, "help")
+    m_usage = update(m_added, 1, "usage")
+    m_after = update(m_help, 1, "list")
+    m_reset = update(m_added, 1, "reset")
+    m_clear = update(m_added, 1, "clear")
+    m_help.last_msg == help_text
+    and m_usage.last_msg == help_text
+    and m_help.contacts == m_added.contacts
+    and !Str.contains(m_after.last_msg, "Commands:")
+    and m_reset.contacts == []
+    and m_reset.selected == ""
+    and m_reset.last_msg == "READY contacts"
+    and m_clear.contacts == []
+    and Str.contains(view(init(0)), "\"id\":\"reset\"")
+    and Str.contains(view(init(0)), "\"id\":\"help\"")
+}
