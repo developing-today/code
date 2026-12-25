@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/paycheck-estimator-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const HELP = "Try salary 80000 biweekly, then withhold 22. Rates are yours to enter; this is an estimate, not tax advice.";
@@ -115,7 +117,20 @@ function snapshot(m) {
   const pay = m.basis === 1 ? [`salary ${fixed(m.amount)} ${p}`] : m.basis === 2 ? [`wage ${fixed(m.amount)} ${p}`] : m.basis === 3 ? [`hourly ${fixed(m.amount)} ${fixed(m.hours)} ${p}`] : [];
   return [...pay, ...m.rates.map(r => `withhold ${r.name} ${fixed(r.pct)}`)].join("\n");
 }
+// The app keeps its status line after the body, as Panel.with_status writes it.
 function restore(text) {
+  const [body, status, ...rest] = text.split("\n#status ");
+  const m = restoreBody(body);
+  if (status === undefined || rest.length > 0) return m;
+  if (!/^[01] /.test(status)) return m;
+  const message = status
+    .slice(2)
+    .split("\\\\")
+    .map((piece) => piece.split("\\n").join("\n"))
+    .join("\\");
+  return snapshot(m) === body ? { ...m, message, ok: status[0] === "1" } : m;
+}
+function restoreBody(text) {
   const entries = text === "" ? [] : text.split("\n");
   let m = init();
   for (const [i, e] of entries.entries()) {
@@ -147,7 +162,7 @@ assert.deepEqual(app.records().lines.slice(1, 4), [
   "combined 22%: $676.92 a cheque, $17,600.00 a year",
   "Net: $2,400.00 a cheque, $62,400.00 a year",
 ]);
-assert.equal(app.snapshot(), "salary 80000.00 biweekly\nwithhold combined 22.00");
+assert.equal(snapshotBody(app.snapshot()), "salary 80000.00 biweekly\nwithhold combined 22.00");
 // Random sessions over every command, alias and refusal.
 let seed = 2104;
 const rand = n => {
@@ -176,7 +191,7 @@ for (let round = 0; round < 6; round++) {
     send(cmd, `round ${round} step ${step}`);
     if (step % 20 === 19) {
       const saved = app.snapshot();
-      assert.equal(saved, snapshot(ref), `round ${round} step ${step} snapshot`);
+      assert.equal(snapshotBody(saved), snapshot(ref), `round ${round} step ${step} snapshot`);
       app.update(1, "reset");
       app.restore(saved);
       ref = restore(saved);

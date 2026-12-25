@@ -50,6 +50,7 @@ Model : {
     round_score : U64,
     total_score : U64,
     undos_used : U64,
+    banked_answers : List(Str),
     archived : Bool,
     timeline : Overlay.Timeline,
     replay_ctrl : Overlay.Control,
@@ -269,6 +270,7 @@ init = |seed| {
         round_score: 0,
         total_score: 0,
         undos_used: 0,
+        banked_answers: [],
         archived: Bool.False,
         timeline: Overlay.empty_with_cap(max_overlay_attempts),
         replay_ctrl: Overlay.control_init,
@@ -583,11 +585,34 @@ calc_round_win_score = |guesses, hard_mode, clue_revealed, streak, lvl_bonus, un
     if gross > penalty { gross - penalty } else { 0 }
 }
 
+# Anti-farm: an answer that already banked points (win, loss, giveup, or
+# forfeit revealed it) replays as practice: 0 pts, streak/quarter/dist
+# unchanged. Explicit day/sprint selectors cannot farm a known word.
+is_practice : Model -> Bool
+is_practice = |m| List.any(m.banked_answers, |w| w == m.answer)
+
+bank_answer : Model -> List(Str)
+bank_answer = |m|
+    if is_practice(m) { m.banked_answers } else { List.append(m.banked_answers, m.answer) }
+
+# Session grade from average banked points per scored game.
+grade_of : Model -> Str
+grade_of = |m| {
+    if m.games_played == 0 {
+        "-"
+    } else {
+        avg = m.total_score / m.games_played
+        if avg >= 650 { "S" } else if avg >= 500 { "A" } else if avg >= 350 { "B" } else if avg >= 200 { "C" } else if avg >= 100 { "D" } else { "F" }
+    }
+}
+
 # Live score: points banked if the NEXT guess wins (0 once finished,
 # where round_score already holds the banked/consolation points).
 potential_score : Model -> U64
 potential_score = |m| {
-    if m.status != Playing {
+    if is_practice(m) and m.status == Playing {
+        0
+    } else if m.status != Playing {
         m.round_score
     } else {
         calc_round_win_score(List.len(m.rows) + 1, m.hard_mode, m.clue_revealed, m.current_streak + 1, level_bonus(m), m.undos_used)
@@ -629,7 +654,9 @@ daily_replay_ok = |m| match m.mode {
 # against the canonicalised tape (see restore).
 canonicalise : Str -> Str
 canonicalise = |raw| {
-    collapsed = Str.join_with(List.keep_if(Str.split_on(RocText.lowercase(Str.trim(raw)), " "), |w| w != ""), " ")
+    # sanitize_cmd strips tape delimiters (: ;) so live dispatch and the
+    # recorded tape can never diverge (e.g. "amber;" cannot restore as a win).
+    collapsed = Str.join_with(List.keep_if(Str.split_on(sanitize_cmd(raw), " "), |w| w != ""), " ")
     bytes = Str.to_utf8(collapsed)
     unbracketed = if List.len(bytes) > 2 and List.first(bytes) == Ok(91.U8) and List.last(bytes) == Ok(93.U8) {
         Str.from_utf8(List.drop_last(List.drop_first(bytes, 1), 1)) ?? collapsed
@@ -679,6 +706,8 @@ update = |m, _pid, raw| {
                 Err(_) => { ..m, notice: "Usage: seed <nonnegative integer> (no leading zeros)." }
             }
         }
+    } else if List.len(m.command_log) >= max_command_log {
+        { ..m, inspect: "", notice: "Tape full (${max_command_log.to_str()} commands): snapshot frozen, no state changed. Type 'reset' or 'seed <n>' to start fresh." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
@@ -701,6 +730,15 @@ dispatch = |m, cmd| {
     verb = List.first(parts) ?? ""
     arg1 = List.get(parts, 1) ?? ""
     arg2 = List.get(parts, 2) ?? ""
+    argc = List.len(parts)
+    fixed_one = List.any(["help", "?", "legend", "stats", "dist", "records", "clue", "hint", "undo", "giveup", "next"], |v| v == verb)
+    if fixed_one and argc != 1 {
+        { ..m, inspect: "", notice: "Usage: ${verb} (no arguments). No turn used." }
+    } else if verb == "guess" and argc != 2 {
+        { ..m, inspect: "", notice: "Usage: guess <5-letter word>. No turn used." }
+    } else if verb == "hard" and argc > 2 {
+        { ..m, inspect: "", notice: "Usage: hard [on|off]. No turn used." }
+    } else {
     match verb {
         "help" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
         "?" => { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
@@ -728,6 +766,7 @@ dispatch = |m, cmd| {
                 { ..m, inspect: "", notice: "Unknown command '${cmd}'. Type 'help' for commands." }
             }
         }
+    }
     }
 }
 
@@ -763,7 +802,7 @@ cmd_hard = |m, arg| {
                 { ..m, notice: "Hard mode must be ON before your first guess (no late +150). No turn used." }
             } else {
             state_txt = if on { "ON" } else { "OFF" }
-            bonus_txt = if on { " (+150 win bonus; must reuse G/Y clues)." } else { " (standard rules)." }
+            bonus_txt = if is_practice(m) { " (practice word: 0 pts either way)." } else if on { " (+150 win bonus; must reuse G/Y clues)." } else { " (standard rules)." }
             { ..m, hard_mode: on, notice: "Hard mode is now ${state_txt}${bonus_txt}" }
             }
         }
@@ -774,14 +813,16 @@ start_new_round : Model, PuzzleMode, U64, U64, Str, Str -> Model
 start_new_round = |m, next_mode, next_day, next_sprint_idx, next_answer, notice| {
     # Abandoning a started round is a forfeit (streak lost, consolation
     # banked), not a free skip; switching before any guess is free.
+    practice = is_practice(m)
     forfeited = if m.status == Playing and List.len(m.rows) > 0 {
-        pts = consolation_score(m.rows)
+        pts = if practice { 0 } else { consolation_score(m.rows) }
         {
             ..m,
             status: Lost,
-            games_played: m.games_played + 1,
-            games_lost: m.games_lost + 1,
-            current_streak: 0,
+            banked_answers: bank_answer(m),
+            games_played: if practice { m.games_played } else { m.games_played + 1 },
+            games_lost: if practice { m.games_lost } else { m.games_lost + 1 },
+            current_streak: if practice { m.current_streak } else { 0 },
             round_score: pts,
             total_score: m.total_score + pts,
         }
@@ -789,10 +830,15 @@ start_new_round = |m, next_mode, next_day, next_sprint_idx, next_answer, notice|
         m
     }
     base = archive_current_if_needed(forfeited, m.status == Playing)
-    full_notice = if m.status == Playing and List.len(m.rows) > 0 {
-        "Forfeited '${ascii_upper(m.answer)}' (+${consolation_score(m.rows).to_str()} consolation, streak lost). ${notice}"
+    practice_tag = if List.any(base.banked_answers, |w| w == next_answer) {
+        " PRACTICE word (already banked): 0 pts, streak/quarter unchanged."
     } else {
-        notice
+        ""
+    }
+    full_notice = if m.status == Playing and List.len(m.rows) > 0 {
+        "Forfeited '${ascii_upper(m.answer)}' (+${forfeited.round_score.to_str()} consolation${if practice { ", practice" } else { ", streak lost" }}). ${notice}${practice_tag}"
+    } else {
+        "${notice}${practice_tag}"
     }
     {
         ..base,
@@ -818,16 +864,18 @@ cmd_giveup = |m| {
         { ..m, notice: "Round already finished! Type 'next' for a new word." }
     } else {
         entry = current_entry(m)
-        pts = consolation_score(m.rows)
+        practice = is_practice(m)
+        pts = if practice { 0 } else { consolation_score(m.rows) }
         finished = {
             ..m,
             status: Lost,
-            games_played: m.games_played + 1,
-            games_lost: m.games_lost + 1,
-            current_streak: 0,
+            banked_answers: bank_answer(m),
+            games_played: if practice { m.games_played } else { m.games_played + 1 },
+            games_lost: if practice { m.games_lost } else { m.games_lost + 1 },
+            current_streak: if practice { m.current_streak } else { 0 },
             round_score: pts,
             total_score: m.total_score + pts,
-            notice: "GAVE UP. Word was '${ascii_upper(m.answer)}' (+${pts.to_str()} consolation). Fact: ${entry.fact} Type 'next'.",
+            notice: "GAVE UP. Word was '${ascii_upper(m.answer)}' (+${pts.to_str()} consolation${if practice { ", practice" } else { "" }}). Fact: ${entry.fact} Type 'next'.",
         }
         archive_current_if_needed(finished, Bool.True)
     }
@@ -1005,32 +1053,36 @@ apply_valid_guess = |m, word| {
                     }
                 }
                 Won => {
+                    practice = is_practice(m)
                     streak = m.current_streak + 1
                     best = if streak > m.max_streak { streak } else { m.max_streak }
-                    pts = calc_round_win_score(n, m.hard_mode, m.clue_revealed, streak, level_bonus(m), m.undos_used)
+                    pts = if practice { 0 } else { calc_round_win_score(n, m.hard_mode, m.clue_revealed, streak, level_bonus(m), m.undos_used) }
                     finished = {
                         ..base,
-                        games_played: m.games_played + 1,
-                        games_won: m.games_won + 1,
-                        current_streak: streak,
-                        max_streak: best,
-                        dist: inc_dist_bucket(m.dist, n),
+                        banked_answers: bank_answer(m),
+                        games_played: if practice { m.games_played } else { m.games_played + 1 },
+                        games_won: if practice { m.games_won } else { m.games_won + 1 },
+                        current_streak: if practice { m.current_streak } else { streak },
+                        max_streak: if practice { m.max_streak } else { best },
+                        dist: if practice { m.dist } else { inc_dist_bucket(m.dist, n) },
                         round_score: pts,
                         total_score: m.total_score + pts,
-                        notice: "SOLVED '${ascii_upper(m.answer)}' in ${n.to_str()}/6 (+${pts.to_str()} pts, streak ${streak.to_str()})!${if (m.games_won + 1) % wins_to_clear == 0 { " QUARTER CLEARED! Next quarter: harder sprint words, bigger level bonus. Type 'next'." } else { " Type 'next'." }} Fact: ${entry.fact}",
+                        notice: if practice { "PRACTICE SOLVED '${ascii_upper(m.answer)}' in ${n.to_str()}/6 (+0 pts, already banked; streak/quarter unchanged). Type 'next'. Fact: ${entry.fact}" } else { "SOLVED '${ascii_upper(m.answer)}' in ${n.to_str()}/6 (+${pts.to_str()} pts, streak ${streak.to_str()}, grade ${grade_of({ ..m, games_played: m.games_played + 1, total_score: m.total_score + pts })})!${if (m.games_won + 1) % wins_to_clear == 0 { " QUARTER CLEARED! Next quarter: harder sprint words, bigger level bonus. Type 'next'." } else { " Type 'next'." }} Fact: ${entry.fact}" },
                     }
                     archive_current_if_needed(finished, Bool.False)
                 }
                 Lost => {
-                    pts = consolation_score(next_rows)
+                    practice = is_practice(m)
+                    pts = if practice { 0 } else { consolation_score(next_rows) }
                     finished = {
                         ..base,
-                        games_played: m.games_played + 1,
-                        games_lost: m.games_lost + 1,
-                        current_streak: 0,
+                        banked_answers: bank_answer(m),
+                        games_played: if practice { m.games_played } else { m.games_played + 1 },
+                        games_lost: if practice { m.games_lost } else { m.games_lost + 1 },
+                        current_streak: if practice { m.current_streak } else { 0 },
                         round_score: pts,
                         total_score: m.total_score + pts,
-                        notice: "OUT OF GUESSES! Word was '${ascii_upper(m.answer)}' (+${pts.to_str()} consolation). Fact: ${entry.fact} Type 'next'.",
+                        notice: "OUT OF GUESSES! Word was '${ascii_upper(m.answer)}' (+${pts.to_str()} consolation${if practice { ", practice" } else { "" }}). Fact: ${entry.fact} Type 'next'.",
                     }
                     archive_current_if_needed(finished, Bool.False)
                 }
@@ -1045,6 +1097,10 @@ cmd_replay = |m, arg1, arg2, argc| {
     dur = Overlay.duration_ticks(filtered)
     if argc <= 1 or arg1 == "" {
         { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
+    } else if List.any(["step", "seek", "speed", "loop", "filter"], |v| v == arg1) and argc != 3 {
+        { ..m, inspect: "replay", notice: "Usage: replay ${arg1} <value> (exactly one value)." }
+    } else if List.any(["play", "pause", "toggle", "next", "prev"], |v| v == arg1) and argc != 2 {
+        { ..m, inspect: "replay", notice: "Usage: replay ${arg1} (no arguments)." }
     } else {
         match arg1 {
             "play" => {
@@ -1233,6 +1289,44 @@ progress_bar = |pct_x, slots| {
     "[${inner}]"
 }
 
+# State-aware default-controls deck: every label is an exact command the
+# parser accepts verbatim (case/bracket-insensitive), whether pressed as a
+# button, typed in the text box, or sent from a Quake-style terminal.
+# Dead controls for the current state are omitted, never shown misleadingly.
+buttons_row : Model -> Str
+buttons_row = |m| {
+    if m.inspect == "replay" {
+        "Buttons: [Replay Play] [Replay Pause] [Replay Next] [Replay Prev] [Replay]"
+    } else if m.status != Playing {
+        "Buttons: [Next] [Replay] [Stats] [Help] [Reset]"
+    } else {
+        hint = if m.clue_revealed { "" } else { "[Hint] " }
+        hard = if List.len(m.rows) == 0 { "[Hard] " } else { "" }
+        undo = if List.len(m.rows) > 0 and m.undos_used < max_undos_per_round { "[Undo] " } else { "" }
+        "Buttons: ${hint}${hard}${undo}[Give Up] [Next] [Stats] [Help] [Reset]"
+    }
+}
+
+danger_line : Model -> Str
+danger_line = |m| {
+    rows = List.len(m.rows)
+    if m.status == Playing and is_practice(m) {
+        "DANGER: practice word (already banked) - 0 pts, streak/quarter safe."
+    } else if m.status == Won {
+        "DANGER: none - round banked, grade ${grade_of(m)}. [Next] deals a new word."
+    } else if m.status == Lost {
+        "DANGER: streak reset, grade ${grade_of(m)}. [Next] to start recovering it."
+    } else if rows == 5 {
+        "DANGER: LAST guess - a miss loses the round and streak ${m.current_streak.to_str()}."
+    } else if rows == 4 {
+        "DANGER: 2 guesses left - miss both and streak ${m.current_streak.to_str()} is lost."
+    } else if rows > 0 {
+        "DANGER: [Give Up]/[Next]/day/sprint now forfeits round + streak ${m.current_streak.to_str()}."
+    } else {
+        "DANGER: 6 misses lose streak ${m.current_streak.to_str()}; clue costs +100 bonus, undo -50."
+    }
+}
+
 status_header : Model -> Str
 status_header = |m| {
     mode_tag = match m.mode {
@@ -1242,13 +1336,12 @@ status_header = |m| {
     hard_tag = if m.hard_mode { "HARD" } else { "STD" }
     win_pct = if m.games_played == 0 { 0 } else { (m.games_won * 100) / m.games_played }
     l1 = "=== DAILY LEXICON ===  ${mode_tag} | ${hard_tag} | Seed ${m.seed.to_str()} | R${m.round.to_str()}"
-    l2 = "Score ${m.total_score.to_str()} | Streak ${m.current_streak.to_str()} (Max ${m.max_streak.to_str()}) | W ${m.games_won.to_str()}/${m.games_played.to_str()} (${win_pct.to_str()}%) | Runs ${List.len(m.timeline.attempts).to_str()}"
+    l2 = "Score ${m.total_score.to_str()} | Grade ${grade_of(m)} | Streak ${m.current_streak.to_str()} (Max ${m.max_streak.to_str()}) | W ${m.games_won.to_str()}/${m.games_played.to_str()} (${win_pct.to_str()}%) | Runs ${List.len(m.timeline.attempts).to_str()}"
     goal_done = m.games_won % wins_to_clear
     quarters = m.games_won / wins_to_clear
     pot_tag = if m.status == Playing { "Win-next +${potential_score(m).to_str()}" } else { "Round +${m.round_score.to_str()}" }
     l3 = "GOAL ${wins_to_clear.to_str()} wins/quarter: ${goal_done.to_str()}/${wins_to_clear.to_str()} (cleared ${quarters.to_str()}) | Lv${level_of(m).to_str()} (+${level_bonus(m).to_str()}) | ${pot_tag} | Undo ${(max_undos_per_round - m.undos_used).to_str()}"
-    buttons = "[Hint] [Undo] [Give Up] [Next] [Stats] [Help] [Reset]"
-    "${clip_ascii(l1, max_line_width)}\n${clip_ascii(l2, max_line_width)}\n${clip_ascii(l3, max_line_width)}\n${buttons}"
+    "${clip_ascii(l1, max_line_width)}\n${clip_ascii(l2, max_line_width)}\n${clip_ascii(l3, max_line_width)}\n${clip_ascii(danger_line(m), max_line_width)}\n${buttons_row(m)}"
 }
 
 format_board_row : U64, List(GradedRow) -> Str
@@ -1285,7 +1378,7 @@ view_main = |m| {
         clip_ascii(".: ${letters_with_rank(m.rows, Absent)}", max_line_width),
     ]
     notice_lines = wrap_text("> ", m.notice, max_line_width)
-    hint = "Guess: type a word (text box) | [Clue] [Undo] [Giveup] [Next] [Hard] [Sprint] [Stats] [Help]"
+    hint = "Text box: type a 5-letter word, or any Buttons: label/command above."
     sections = List.concat(
         List.concat(
             [status_header(m), "--- GUESS BOARD (${List.len(m.rows).to_str()}/6, ${(6 - List.len(m.rows)).to_str()} left${if List.len(m.rows) == 5 and m.status == Playing { " - LAST GUESS" } else { "" }}) ---"],
@@ -1325,7 +1418,7 @@ view_stats = |m| {
         ],
         bars,
     )
-    Str.join_with(List.append(lines, "Type 'stats' to close."), "\n")
+    Str.join_with(List.concat(lines, [clip_ascii("> ${m.notice}", max_line_width), "Type 'stats' to close."]), "\n")
 }
 
 view_replay : Model -> Str
@@ -1360,7 +1453,7 @@ view_replay = |m| {
     ctrl_hint = "Cmd: replay play|pause|next|prev|seek <t>|speed <n>|loop on|off|filter <f>"
     lines = List.concat(
         [status_header(m), "--- REPLAY OVERLAY (id-replay-overlay) ---", clip_ascii(ctrl_line, max_line_width)],
-        List.concat(ghost_lines, List.concat(marker_lines, [clip_ascii(ctrl_hint, max_line_width)])),
+        List.concat(ghost_lines, List.concat(marker_lines, [clip_ascii(ctrl_hint, max_line_width), clip_ascii("> ${m.notice}", max_line_width)])),
     )
     Str.join_with(lines, "\n")
 }
@@ -1385,6 +1478,10 @@ view_legend = |m| {
         "  Goal        : win 5 rounds to clear a quarter, then chase the next",
         "Duplicate Example: answer 'AMBER', guess 'ABBEY' => G.GG.",
         "  (First B is absent because position 3 already claimed the only B.)",
+        "  Grade: S/A/B/C/D/F by avg banked pts per scored game (650/500/350/200/100).",
+        "  Practice: a word that already banked points replays for 0 pts,",
+        "            streak/quarter/dist unchanged (no day/sprint farming).",
+        clip_ascii("> ${m.notice}", max_line_width),
         "Type 'legend' to close.",
     ], "\n")
 }
@@ -1409,7 +1506,10 @@ view_help = |m| {
         "  stats / dist            Toggle streak & guess distribution histogram",
         "  legend | help | ?       Toggle scoring legend or this help screen",
         "  records | reset/[Reset] Export JSON records or reset current seed",
-        "  Buttons: [Hint] [Undo] [Give Up] [Next] [Stats] [Help] [Reset]",
+        "  Buttons: row in header is state-aware; press it or type it verbatim",
+        "           (same parser for buttons, text box, and terminal).",
+        "  Practice words (already banked) score 0; grade is in the header.",
+        clip_ascii("> ${m.notice}", max_line_width),
     ], "\n")
 }
 
@@ -1485,6 +1585,8 @@ records = |m| {
         "\"goal_progress\":${(m.games_won % wins_to_clear).to_str()}",
         "\"quarters_cleared\":${(m.games_won / wins_to_clear).to_str()}",
         "\"potential_score\":${potential_score(m).to_str()}",
+        "\"practice\":${if is_practice(m) { "true" } else { "false" }}",
+        "\"grade\":${JsonText.quote(grade_of(m))}",
         "\"undos_used\":${m.undos_used.to_str()}",
         "\"score\":${m.total_score.to_str()}",
         "\"daily_verified\":${if verified { "true" } else { "false" }}",
@@ -1565,7 +1667,7 @@ no_escape_bytes : Str -> Bool
 no_escape_bytes = |text| !List.any(Str.to_utf8(text), |b| b == 27)
 
 # ---------------------------------------------------------------------------
-# Authored Expect Tests (44 tests)
+# Authored Expect Tests (49 tests + Lane RE/XZ)
 # ---------------------------------------------------------------------------
 
 # 1. Init defaults: seed 0 -> day 0 ("amber"), DailyMode, playing, 0 guesses.
@@ -1903,12 +2005,12 @@ expect {
     List.all(views, |v| no_escape_bytes(v) and all_lines_within(v, 78))
 }
 
-# 36. Layout matches view, wants declares v1 schema, and `reset` restores seed state.
+# 36. Layout matches view, wants is the empty document, and `reset` restores seed state.
 expect {
     s = play(init(9), ["clue", "crane"])
     reset_s = update(s, 1, "reset")
     layout(s, 80, 24) == view(s) and
-        Str.starts_with(wants(s), "{") and
+        wants(s) == "{}" and
         reset_s.seed == 9 and
         List.len(reset_s.rows) == 0 and
         !reset_s.clue_revealed
@@ -1993,13 +2095,95 @@ expect {
         !Str.contains(snapshot(s), "give up")
 }
 
-# 44. Escalation: Level 2 sprint/next draws med/hard only; buttons on every view.
+# 44. Escalation: Level 2 sprint/next draws med/hard only; state-aware
+# buttons deck on every view (replay swaps in its playback deck, no [Hint]).
 expect {
     s = play(init(0), ["amber", "day 1", "apart", "next"])
-    views = [view(s), view(update(s, 1, "help")), view(update(s, 1, "stats")), view(update(s, 1, "replay"))]
+    main_v = view(s)
+    help_v = view(update(s, 1, "help"))
+    stats_v = view(update(s, 1, "stats"))
+    replay_v = view(update(s, 1, "replay"))
+    views = [main_v, help_v, stats_v, replay_v]
+    play_deck = "Buttons: [Hint] [Hard] [Give Up] [Next] [Stats] [Help] [Reset]"
     level_of(s) == 2 and current_entry(s).difficulty != "easy" and
-        List.all(views, |v| Str.contains(v, "[Hint]") and no_escape_bytes(v) and all_lines_within(v, 78))
+        List.all([main_v, help_v, stats_v], |v| Str.contains(v, play_deck)) and
+        Str.contains(replay_v, "Buttons: [Replay Play] [Replay Pause] [Replay Next] [Replay Prev] [Replay]") and
+        !Str.contains(replay_v, "[Hint]") and
+        List.all(views, |v| no_escape_bytes(v) and all_lines_within(v, 78))
 }
 
 # Lane RE: button hint + guesses-left board header.
-expect Str.contains(view(init(1)), "[Clue]") and Str.contains(view(init(1)), "6 left")
+expect Str.contains(view(init(1)), "Buttons: [Hint] [Hard]") and Str.contains(view(init(1)), "6 left")
+
+# 45. XZ anti-farm: repeat known word via day selector is practice (win+lose).
+expect {
+    farm_win = play(init(0), ["amber", "day 0"])
+    farm_win2 = update(farm_win, 1, "amber")
+    farm_lose = play(init(0), ["crane", "giveup", "day 0", "crane", "giveup"])
+    potential_score(farm_win) == 0 and is_practice(farm_win) and
+        Str.contains(farm_win.notice, "PRACTICE") and
+        farm_win2.status == Won and farm_win2.round_score == 0 and
+        farm_win2.games_won == 1 and farm_win2.total_score == 700 and
+        farm_win2.current_streak == 1 and
+        farm_lose.games_lost == 1 and farm_lose.round_score == 0 and
+        farm_lose.total_score == 15 and
+        Str.contains(records(farm_win), "\"practice\":true")
+}
+
+# 46. XZ Buttons: state-aware verbatim deck; every label parses as shown.
+expect {
+    start = init(0)
+    mid = update(start, 1, "crane")
+    clued = update(start, 1, "clue")
+    won = update(start, 1, "amber")
+    replay_v = update(won, 1, "[Replay]")
+    Str.contains(view(start), "Buttons: [Hint] [Hard] [Give Up] [Next] [Stats] [Help] [Reset]") and
+        !Str.contains(view(start), "[Undo]") and
+        Str.contains(view(mid), "Buttons: [Hint] [Undo] [Give Up] [Next] [Stats] [Help] [Reset]") and
+        !Str.contains(view(clued), "[Hint]") and
+        Str.contains(view(won), "Buttons: [Next] [Replay] [Stats] [Help] [Reset]") and
+        Str.contains(view(replay_v), "Buttons: [Replay Play]") and
+        update(start, 1, "[Hard]").hard_mode and
+        Str.contains(update(replay_v, 1, "[Replay Play]").notice, "Replay playing") and
+        update(won, 1, "[Next]").status == Playing
+}
+
+# 47. XZ GOAL/DANGER/grade feedback; win and lose both reach completion.
+expect {
+    start = init(0)
+    last = play(start, ["slate", "crane", "flint", "quilt", "woven"])
+    won = update(start, 1, "amber")
+    lost = update(last, 1, "tulip")
+    Str.contains(view(start), "GOAL 5 wins/quarter: 0/5") and
+        Str.contains(view(start), "DANGER: 6 misses") and
+        Str.contains(view(last), "DANGER: LAST guess") and
+        won.status == Won and grade_of(won) == "S" and
+        Str.contains(view(won), "Grade S") and
+        lost.status == Lost and grade_of(lost) == "F" and
+        Str.contains(view(lost), "DANGER: streak reset")
+}
+
+# 48. XZ strict arity + delimiter canonicalisation: no silent/divergent input.
+expect {
+    start = init(0)
+    bad_clue = update(start, 1, "clue please")
+    bad_guess = update(start, 1, "guess amber extra")
+    bad_next = update(update(start, 1, "crane"), 1, "next please")
+    semi = update(start, 1, "amber;")
+    !bad_clue.clue_revealed and Str.contains(bad_clue.notice, "Usage: clue") and
+        List.len(bad_guess.rows) == 0 and Str.contains(bad_guess.notice, "Usage: guess") and
+        bad_next.status == Playing and List.len(bad_next.rows) == 1 and
+        semi.status == Won and snapshot(semi) == "DL1:0:1:amber" and
+        same_model(restore(snapshot(semi)), semi)
+}
+
+# 49. XZ tape-full freeze: snapshot cannot silently truncate; reset recovers.
+expect {
+    full = play(init(0), List.repeat("help", 240))
+    blocked = update(full, 1, "crane")
+    List.len(full.command_log) == 240 and
+        List.len(blocked.rows) == 0 and
+        Str.contains(blocked.notice, "Tape full") and
+        snapshot(blocked) == snapshot(full) and
+        List.len(update(blocked, 1, "reset").command_log) == 0
+}
